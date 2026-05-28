@@ -41,10 +41,9 @@
 #endif
 #include <platform/internal/GenericConnectivityManagerImpl_WiFi.h>
 
-#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
-#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/osi_kernel.h>
 #include <network_lwip.h>
-
+#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/osi_kernel.h>
+#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
 
 namespace chip {
 namespace Inet {
@@ -127,7 +126,6 @@ private:
     void _OnWiFiStationProvisionChange();
     void OnStationConnected();
     void RefreshMessageLayer();
-    void OnIPv6AddressAvailable();
     void OnIPv4AddressLost();
     void OnIPv4AddressAvailable();
     void UpdateInternetConnectivityState(void);
@@ -135,7 +133,7 @@ private:
     CHIP_ERROR ConfigureWiFiAP();
     void OnStationIPv4AddressAvailable();
     void OnStationIPv4AddressLost();
-
+    void OnIPv6AddressAvailable();
 };
 
 /**

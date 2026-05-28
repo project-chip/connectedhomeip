@@ -35,9 +35,9 @@
 #include <platform/ConnectivityManager.h>
 #include <platform/internal/BLEManager.h>
 
-#include <platform/ti/cc35xx/ti_wifi_structs.h>
 #include <platform/ti/cc35xx/CC35XXConfig.h>
 #include <platform/ti/cc35xx/ConnectivityManagerImpl.h>
+#include <platform/ti/cc35xx/ti_wifi_structs.h>
 
 #include <lwip/dns.h>
 #include <lwip/ip_addr.h>
@@ -47,8 +47,8 @@
 #include <type_traits>
 
 #include <network_lwip.h>
-#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
 #include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/osi_kernel.h>
+#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
 
 #include <ti/drivers/Board.h>
 
@@ -64,19 +64,17 @@
 #error "WiFi AP support must be enabled when building for CC35XX"
 #endif
 
-#define SHOW_WARNING(ret, errortype)        Report( \
-        "\n\r[line:%d, error code:%d] %s\n\r", __LINE__, ret, errortype);
+#define SHOW_WARNING(ret, errortype) Report("\n\r[line:%d, error code:%d] %s\n\r", __LINE__, ret, errortype);
 
-#define OS_ERROR                ( \
-        "OS error, please refer \"NETAPP ERRORS CODES\" section in errno.h")
+#define OS_ERROR ("OS error, please refer \"NETAPP ERRORS CODES\" section in errno.h")
 
-#define HWREG(x) (*((volatile unsigned long *)(x))) //TODO temporary need to be removed
-#define ICACHE_BASE 0x41902000  //TODO temporary need to be removed, only for M3, M33 has different address
+#define HWREG(x) (*((volatile unsigned long *) (x))) // TODO temporary need to be removed
+#define ICACHE_BASE 0x41902000                       // TODO temporary need to be removed, only for M3, M33 has different address
 
 // Configure the AP SSID, Password and Security
 // This release supports only hardcoded configs for Wi-Fi Access Points
 
-#define AP_SSID "test-tplink"
+#define AP_SSID "WLP_Test_2p4Ghz"
 #define AP_PASSWORD "12345678"
 #define WLAN_SEC_TYPE WLAN_SEC_TYPE_WPA_WPA2
 
@@ -209,307 +207,253 @@ ConnectivityManager::WiFiAPMode ConnectivityManagerImpl::_GetWiFiAPMode(void)
  *  This is registered via Wlan_Start(WlanStackEventHandler)
  *
  */
-void WlanStackEventHandler(WlanEvent_t *pWlanEvent)
+void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
 {
-    void *staif = NULL;
-    if(!pWlanEvent)
+    void * staif = NULL;
+    if (!pWlanEvent)
     {
         return;
     }
 
     Report("\n\r--> WlanStackEventHandler Id = %d\n\r", pWlanEvent->Id);
 
-    switch(pWlanEvent->Id)
+    switch (pWlanEvent->Id)
     {
-        case WLAN_EVENT_CONNECT:
+    case WLAN_EVENT_CONNECT: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CONNECT\n\r");
+        WlanEventConnect_t * pWlanEventConnect = &pWlanEvent->Data.Connect;
+
+        // Check connection status
+        if (pWlanEventConnect->Status < 0)
         {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CONNECT\n\r");
-            WlanEventConnect_t  *pWlanEventConnect = &pWlanEvent->Data.Connect;
-
-            // Check connection status
-            if (pWlanEventConnect->Status < 0)
-            {
-                Report("\n\r[WLAN EVENT HANDLER] Connection failed with status: %d\n\r", pWlanEventConnect->Status);
-                osi_SyncObjSignal(&app_CB.CON_CB.connectEventSyncObj);
-                break;
-            }
-
-            char ssid[WLAN_SSID_MAX_LENGTH+1];
-            char bssid[WLAN_BSSID_LENGTH+1];
-
-            os_memset(ssid, 0, sizeof(ssid));
-            os_memcpy(ssid, pWlanEventConnect->SsidName, pWlanEventConnect->SsidLen);
-            os_memset(bssid, 0, sizeof(bssid));
-            os_memcpy(bssid, pWlanEventConnect->Bssid, WLAN_BSSID_LENGTH);
-
-            Report("[WLAN EVENT HANDLER] STA Connected to the AP: %s, "
-                "BSSID: %x:%x:%x:%x:%x:%x, "
-                "Channel : %d"
-                "\n\r",
-                ssid,
-                bssid[0],
-                bssid[1],
-                bssid[2],
-                bssid[3],
-                bssid[4],
-                bssid[5],
-                pWlanEventConnect->Channel);
-
-            // Set connection status bit
-            SET_STATUS_BIT(app_CB.Status, STATUS_BIT_STA_CONNECTION);
-
-            // Copy connection info
-            os_memcpy(app_CB.CON_CB.ConnectionSSID, pWlanEventConnect->SsidName, pWlanEventConnect->SsidLen);
-            os_memcpy(app_CB.CON_CB.ConnectionBSSID, pWlanEventConnect->Bssid, WLAN_BSSID_LENGTH);
-
-            staif = network_get_sta_if();
-            if(staif != NULL)
-            {
-                network_set_up(staif);
-            }
-
+            Report("\n\r[WLAN EVENT HANDLER] Connection failed with status: %d\n\r", pWlanEventConnect->Status);
             osi_SyncObjSignal(&app_CB.CON_CB.connectEventSyncObj);
-            }
             break;
-
-        case WLAN_EVENT_DISCONNECT:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_DISCONNECT\n\r");
-            WlanEventDisconnect_t *pWlanEventDisconnect = &pWlanEvent->Data.Disconnect;
-
-            Report("[WLAN EVENT HANDLER] STA Disconnected - Reason Code: %d\n\r",
-                   pWlanEventDisconnect->ReasonCode);
-
-            CLR_STATUS_BIT(app_CB.Status, STATUS_BIT_STA_CONNECTION);
-            osi_SyncObjSignal(&app_CB.CON_CB.disconnectEventSyncObj);
         }
-        break;
-        case WLAN_EVENT_SCAN_RESULT:
+
+        char ssid[WLAN_SSID_MAX_LENGTH + 1];
+        char bssid[WLAN_BSSID_LENGTH + 1];
+
+        os_memset(ssid, 0, sizeof(ssid));
+        os_memcpy(ssid, pWlanEventConnect->SsidName, pWlanEventConnect->SsidLen);
+        os_memset(bssid, 0, sizeof(bssid));
+        os_memcpy(bssid, pWlanEventConnect->Bssid, WLAN_BSSID_LENGTH);
+
+        Report("[WLAN EVENT HANDLER] STA Connected to the AP: %s, "
+               "BSSID: %x:%x:%x:%x:%x:%x, "
+               "Channel : %d"
+               "\n\r",
+               ssid, bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], pWlanEventConnect->Channel);
+
+        // Set connection status bit
+        SET_STATUS_BIT(app_CB.Status, STATUS_BIT_STA_CONNECTION);
+
+        // Copy connection info
+        os_memcpy(app_CB.CON_CB.ConnectionSSID, pWlanEventConnect->SsidName, pWlanEventConnect->SsidLen);
+        os_memcpy(app_CB.CON_CB.ConnectionBSSID, pWlanEventConnect->Bssid, WLAN_BSSID_LENGTH);
+
+        staif = network_get_sta_if();
+        if (staif != NULL)
         {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_SCAN_RESULT\n\r");
-            WlanEventScanResult_t  *pEventScanResult = &pWlanEvent->Data.ScanResult;
-
-            uint32_t numResults = pEventScanResult->NetworkListResultLen;
-            Report("[WLAN EVENT HANDLER] Number of scan results received: %d \n\r", numResults);
-            Report("[WLAN SCAN] Results:\n\r");
-
-            char ssid[WLAN_SSID_MAX_LENGTH+1];
-            char bssid[WLAN_BSSID_LENGTH+1];
-            bool targetApFound = false;
-
-            for(int index = 0; index < numResults ; index++)
-            {
-                os_memset(ssid, 0, sizeof(ssid));
-                os_memcpy(ssid, pEventScanResult->NetworkListResult[index].Ssid, pEventScanResult->NetworkListResult[index].SsidLen);
-                os_memset(bssid, 0, sizeof(bssid));
-                os_memcpy(bssid, pEventScanResult->NetworkListResult[index].Bssid, WLAN_BSSID_LENGTH);
-
-                // Check if this is our target AP
-                bool isTargetAP = (strcmp(ssid, AP_SSID) == 0);
-                if (isTargetAP) {
-                    targetApFound = true;
-                }
-
-                Report("SCAN : %02d : %32s : %02x:%02x:%02x:%02x:%02x:%02x : CH=%2d, SEC=%04x, RSSI=%3d %s\n\r",
-                    index,
-                    ssid,
-                    bssid[0],
-                    bssid[1],
-                    bssid[2],
-                    bssid[3],
-                    bssid[4],
-                    bssid[5],
-                    pEventScanResult->NetworkListResult[index].Channel,
-                    pEventScanResult->NetworkListResult[index].SecurityInfo,
-                    pEventScanResult->NetworkListResult[index].Rssi,
-                    isTargetAP ? "<<< TARGET AP" : "");
-            }
-
-            if (!targetApFound)
-            {
-                Report("\n\r[WARNING] Target AP '%s' NOT FOUND in scan results!\n\r", AP_SSID);
-            }
-            else
-            {
-                Report("\n\r[INFO] Target AP '%s' found in scan results\n\r", AP_SSID);
-            }
-
-            // Signal scan completion
-            osi_SyncObjSignal(&app_CB.eventCompletedScanObj);
+            network_set_up(staif);
         }
-        break;
-        case WLAN_EVENT_ADD_PEER:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ADD_PEER\n\r");
-        }
-        break;
-        case WLAN_EVENT_REMOVE_PEER:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_REMOVE_PEER\n\r");
-        }
-        break;
-        case WLAN_EVENT_CONNECTING:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CONNECTING\n\r");
-            WlanEventConnecting_t  *pWlanEventConnecting = &pWlanEvent->Data.Connecting;
 
-            char ssid[WLAN_SSID_MAX_LENGTH+1];
-            char bssid[WLAN_BSSID_LENGTH+1];
+        osi_SyncObjSignal(&app_CB.CON_CB.connectEventSyncObj);
+    }
+    break;
 
-            /* Copy new connection SSID and BSSID to global parameters */
+    case WLAN_EVENT_DISCONNECT: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_DISCONNECT\n\r");
+        WlanEventDisconnect_t * pWlanEventDisconnect = &pWlanEvent->Data.Disconnect;
+
+        Report("[WLAN EVENT HANDLER] STA Disconnected - Reason Code: %d\n\r", pWlanEventDisconnect->ReasonCode);
+
+        CLR_STATUS_BIT(app_CB.Status, STATUS_BIT_STA_CONNECTION);
+        osi_SyncObjSignal(&app_CB.CON_CB.disconnectEventSyncObj);
+    }
+    break;
+    case WLAN_EVENT_SCAN_RESULT: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_SCAN_RESULT\n\r");
+        WlanEventScanResult_t * pEventScanResult = &pWlanEvent->Data.ScanResult;
+
+        uint32_t numResults = pEventScanResult->NetworkListResultLen;
+        Report("[WLAN EVENT HANDLER] Number of scan results received: %d \n\r", numResults);
+        Report("[WLAN SCAN] Results:\n\r");
+
+        char ssid[WLAN_SSID_MAX_LENGTH + 1];
+        char bssid[WLAN_BSSID_LENGTH + 1];
+        bool targetApFound = false;
+
+        for (int index = 0; index < numResults; index++)
+        {
             os_memset(ssid, 0, sizeof(ssid));
-            os_memcpy(ssid, pWlanEventConnecting->SsidName, pWlanEventConnecting->SsidLen);
+            os_memcpy(ssid, pEventScanResult->NetworkListResult[index].Ssid, pEventScanResult->NetworkListResult[index].SsidLen);
             os_memset(bssid, 0, sizeof(bssid));
-            os_memcpy(bssid, pWlanEventConnecting->Bssid, WLAN_BSSID_LENGTH);
+            os_memcpy(bssid, pEventScanResult->NetworkListResult[index].Bssid, WLAN_BSSID_LENGTH);
 
-            Report("[WLAN EVENT HANDLER] STA Connecting to the AP: %s, "
-                "BSSID: %x:%x:%x:%x:%x:%x, "
-                "\n\r",
-                ssid,
-                bssid[0],
-                bssid[1],
-                bssid[2],
-                bssid[3],
-                bssid[4],
-                bssid[5]);
+            // Check if this is our target AP
+            bool isTargetAP = (strcmp(ssid, AP_SSID) == 0);
+            if (isTargetAP)
+            {
+                targetApFound = true;
+            }
+
+            Report("SCAN : %02d : %32s : %02x:%02x:%02x:%02x:%02x:%02x : CH=%2d, SEC=%04x, RSSI=%3d %s\n\r", index, ssid, bssid[0],
+                   bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], pEventScanResult->NetworkListResult[index].Channel,
+                   pEventScanResult->NetworkListResult[index].SecurityInfo, pEventScanResult->NetworkListResult[index].Rssi,
+                   isTargetAP ? "<<< TARGET AP" : "");
         }
-        break;
-        case WLAN_EVENT_ACTION_FRAME_RX:
+
+        if (!targetApFound)
         {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ACTION_FRAME_RX\n\r");
+            Report("\n\r[WARNING] Target AP '%s' NOT FOUND in scan results!\n\r", AP_SSID);
         }
-        break;
-        case WLAN_EVENT_ASSOCIATED:
+        else
         {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ASSOCIATED\n\r");
+            Report("\n\r[INFO] Target AP '%s' found in scan results\n\r", AP_SSID);
         }
-        break;
-        case WLAN_EVENT_AP_EXT_WPS_SETTING_FAILED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_AP_EXT_WPS_SETTING_FAILED\n\r");
-        }
-        break;
-        case WLAN_EVENT_BLE_ENABLED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_BLE_ENABLED\n\r");
-        }
-        break;
-        case WLAN_EVENT_CS_FINISH:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CS_FINISH\n\r");
-        }
-        break;
-        case WLAN_EVENT_ROC_DONE:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ROC_DONE\n\r");
-        }
-        break;
-        case WLAN_EVENT_CROC_DONE:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CROC_DONE\n\r");
-        }
-        break;
-        case WLAN_EVENT_SEND_ACTION_DONE:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_SEND_ACTION_DONE\n\r");
-        }
-        break;
-        case WLAN_EVENT_EXTENDED_SCAN_RESULT:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_EXTENDED_SCAN_RESULT\n\r");
-        }
-        break;
-        case WLAN_EVENT_P2P_GROUP_STARTED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_GROUP_STARTED\n\r");
-        }
-        break;
-        case WLAN_EVENT_P2P_GROUP_REMOVED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_GROUP_REMOVED\n\r");
-        }
-        break;
-        case WLAN_EVENT_P2P_SCAN_COMPLETED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_SCAN_COMPLETED\n\r");
-        }
-        break;
-        case WLAN_EVENT_P2P_GROUP_FORMATION_FAILED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_GROUP_FORMATION_FAILED\n\r");
-        }
-        break;
-        case WLAN_EVENT_P2P_PEER_NOT_FOUND:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_PEER_NOT_FOUND\n\r");
-        }
-        break;
-        case WLAN_EVENT_CONNECT_PERIODIC_SCAN_COMPLETE:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CONNECT_PERIODIC_SCAN_COMPLETE\n\r");
-        }
-        break;
-        case WLAN_EVENT_FW_CRASH:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_FW_CRASH\n\r");
-        }
-        break;
-        case WLAN_EVENT_COMMAND_TIMEOUT:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_COMMAND_TIMEOUT\n\r");
-        }
-        break;
-        case WLAN_EVENT_GENERAL_ERROR:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_GENERAL_ERROR\n\r");
-        }
-        break;
-        case WLAN_EVENT_BSS_TRANSITION_INITIATED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_BSS_TRANSITION_INITIATED\n\r");
-        }
-        break;
-        case WLAN_EVENT_PEER_AGING:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_PEER_AGING\n\r");
-        }
-        break;
-        case WLAN_EVENT_ERROR:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ERROR\n\r");
-        }
-        break;
-        case WLAN_EVENT_AUTHENTICATION_REJECTED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_AUTHENTICATION_REJECTED\n\r");
-            Report("\n\r[WLAN EVENT] Authentication rejected - check credentials\n\r");
-            // Signal connection event to unblock waiting code
-            osi_SyncObjSignal(&app_CB.CON_CB.connectEventSyncObj);
-        }
-        break;
-        case WLAN_EVENT_ASSOCIATION_REJECTED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ASSOCIATION_REJECTED\n\r");
-            Report("\n\r[WLAN EVENT] Association rejected\n\r");
-            // Signal connection event to unblock waiting code
-            osi_SyncObjSignal(&app_CB.CON_CB.connectEventSyncObj);
-        }
-        break;
-        case WLAN_EVENT_WPS_INVALID_PIN:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_WPS_INVALID_PIN\n\r");
-        }
-        break;
-        case WLAN_EVENT_AP_WPS_START_FAILED:
-        {
-            Report("\n\r--> WlanStackEventHandler WLAN_EVENT_AP_WPS_START_FAILED\n\r");
-        }
-        break;
-        default:
-        {
-            Report("\n\r--> WlanStackEventHandler !! UNEXPECTED !! Event ID: %d\n\r", pWlanEvent->Id);
-        }
-        break;
+
+        // Signal scan completion
+        osi_SyncObjSignal(&app_CB.eventCompletedScanObj);
+    }
+    break;
+    case WLAN_EVENT_ADD_PEER: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ADD_PEER\n\r");
+    }
+    break;
+    case WLAN_EVENT_REMOVE_PEER: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_REMOVE_PEER\n\r");
+    }
+    break;
+    case WLAN_EVENT_CONNECTING: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CONNECTING\n\r");
+        WlanEventConnecting_t * pWlanEventConnecting = &pWlanEvent->Data.Connecting;
+
+        char ssid[WLAN_SSID_MAX_LENGTH + 1];
+        char bssid[WLAN_BSSID_LENGTH + 1];
+
+        /* Copy new connection SSID and BSSID to global parameters */
+        os_memset(ssid, 0, sizeof(ssid));
+        os_memcpy(ssid, pWlanEventConnecting->SsidName, pWlanEventConnecting->SsidLen);
+        os_memset(bssid, 0, sizeof(bssid));
+        os_memcpy(bssid, pWlanEventConnecting->Bssid, WLAN_BSSID_LENGTH);
+
+        Report("[WLAN EVENT HANDLER] STA Connecting to the AP: %s, "
+               "BSSID: %x:%x:%x:%x:%x:%x, "
+               "\n\r",
+               ssid, bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
+    }
+    break;
+    case WLAN_EVENT_ACTION_FRAME_RX: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ACTION_FRAME_RX\n\r");
+    }
+    break;
+    case WLAN_EVENT_ASSOCIATED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ASSOCIATED\n\r");
+    }
+    break;
+    case WLAN_EVENT_AP_EXT_WPS_SETTING_FAILED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_AP_EXT_WPS_SETTING_FAILED\n\r");
+    }
+    break;
+    case WLAN_EVENT_BLE_ENABLED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_BLE_ENABLED\n\r");
+    }
+    break;
+    case WLAN_EVENT_CS_FINISH: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CS_FINISH\n\r");
+    }
+    break;
+    case WLAN_EVENT_ROC_DONE: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ROC_DONE\n\r");
+    }
+    break;
+    case WLAN_EVENT_CROC_DONE: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CROC_DONE\n\r");
+    }
+    break;
+    case WLAN_EVENT_SEND_ACTION_DONE: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_SEND_ACTION_DONE\n\r");
+    }
+    break;
+    case WLAN_EVENT_EXTENDED_SCAN_RESULT: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_EXTENDED_SCAN_RESULT\n\r");
+    }
+    break;
+    case WLAN_EVENT_P2P_GROUP_STARTED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_GROUP_STARTED\n\r");
+    }
+    break;
+    case WLAN_EVENT_P2P_GROUP_REMOVED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_GROUP_REMOVED\n\r");
+    }
+    break;
+    case WLAN_EVENT_P2P_SCAN_COMPLETED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_SCAN_COMPLETED\n\r");
+    }
+    break;
+    case WLAN_EVENT_P2P_GROUP_FORMATION_FAILED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_GROUP_FORMATION_FAILED\n\r");
+    }
+    break;
+    case WLAN_EVENT_P2P_PEER_NOT_FOUND: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_P2P_PEER_NOT_FOUND\n\r");
+    }
+    break;
+    case WLAN_EVENT_CONNECT_PERIODIC_SCAN_COMPLETE: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_CONNECT_PERIODIC_SCAN_COMPLETE\n\r");
+    }
+    break;
+    case WLAN_EVENT_FW_CRASH: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_FW_CRASH\n\r");
+    }
+    break;
+    case WLAN_EVENT_COMMAND_TIMEOUT: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_COMMAND_TIMEOUT\n\r");
+    }
+    break;
+    case WLAN_EVENT_GENERAL_ERROR: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_GENERAL_ERROR\n\r");
+    }
+    break;
+    case WLAN_EVENT_BSS_TRANSITION_INITIATED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_BSS_TRANSITION_INITIATED\n\r");
+    }
+    break;
+    case WLAN_EVENT_PEER_AGING: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_PEER_AGING\n\r");
+    }
+    break;
+    case WLAN_EVENT_ERROR: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ERROR\n\r");
+    }
+    break;
+    case WLAN_EVENT_AUTHENTICATION_REJECTED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_AUTHENTICATION_REJECTED\n\r");
+        Report("\n\r[WLAN EVENT] Authentication rejected - check credentials\n\r");
+        // Signal connection event to unblock waiting code
+        osi_SyncObjSignal(&app_CB.CON_CB.connectEventSyncObj);
+    }
+    break;
+    case WLAN_EVENT_ASSOCIATION_REJECTED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ASSOCIATION_REJECTED\n\r");
+        Report("\n\r[WLAN EVENT] Association rejected\n\r");
+        // Signal connection event to unblock waiting code
+        osi_SyncObjSignal(&app_CB.CON_CB.connectEventSyncObj);
+    }
+    break;
+    case WLAN_EVENT_WPS_INVALID_PIN: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_WPS_INVALID_PIN\n\r");
+    }
+    break;
+    case WLAN_EVENT_AP_WPS_START_FAILED: {
+        Report("\n\r--> WlanStackEventHandler WLAN_EVENT_AP_WPS_START_FAILED\n\r");
+    }
+    break;
+    default: {
+        Report("\n\r--> WlanStackEventHandler !! UNEXPECTED !! Event ID: %d\n\r", pWlanEvent->Id);
+    }
+    break;
     }
 }
 
@@ -517,62 +461,62 @@ int32_t initAppVariables(void)
 {
     int32_t ret = 0;
 
-    app_CB.Status = 0 ;
-    app_CB.Role = WLAN_ROLE_RESERVED;
-    app_CB.Exit = FALSE;
+    app_CB.Status = 0;
+    app_CB.Role   = WLAN_ROLE_RESERVED;
+    app_CB.Exit   = FALSE;
 
     os_memset(&app_CB.CmdBuffer, 0x0, CMD_BUFFER_LEN);
     os_memset(&app_CB.gDataBuffer, 0x0, sizeof(app_CB.gDataBuffer));
     os_memset(&app_CB.CON_CB, 0x0, sizeof(app_CB.CON_CB));
 
     ret = osi_SyncObjCreate(&app_CB.CON_CB.disconnectEventSyncObj);
-    if(ret != 0)
+    if (ret != 0)
     {
         SHOW_WARNING(ret, OS_ERROR);
-        return(-1);
+        return (-1);
     }
 
     ret = osi_SyncObjCreate(&app_CB.CON_CB.connectEventSyncObj);
-    if(ret != 0)
+    if (ret != 0)
     {
         SHOW_WARNING(ret, OS_ERROR);
-        return(-1);
+        return (-1);
     }
 
     ret = osi_SyncObjCreate(&app_CB.CON_CB.eventCompletedSyncObj);
-    if(ret != 0)
+    if (ret != 0)
     {
         SHOW_WARNING(ret, OS_ERROR);
-        return(-1);
+        return (-1);
     }
     ret = osi_SyncObjCreate(&app_CB.eventCompletedScanObj);
-    if(ret != 0)
+    if (ret != 0)
     {
         SHOW_WARNING(ret, OS_ERROR);
-        return(-1);
+        return (-1);
     }
     ret = osi_SyncObjCreate(&app_CB.CON_CB.dhcpIprecvSyncObj);
-    if(ret != 0)
+    if (ret != 0)
     {
         SHOW_WARNING(ret, OS_ERROR);
-        return(-1);
+        return (-1);
     }
 
     ret = osi_SyncObjCreate(&app_CB.CON_CB.staRoleupSyncObj);
-    if(ret != 0)
+    if (ret != 0)
     {
         SHOW_WARNING(ret, OS_ERROR);
-        return(-1);
+        return (-1);
     }
 
     ret = osi_SyncObjCreate(&app_CB.CON_CB.staRoledownSyncObj);
-    if(ret != 0)
+    if (ret != 0)
     {
         SHOW_WARNING(ret, OS_ERROR);
-        return(-1);
+        return (-1);
     }
 
-    return(ret);
+    return (ret);
 }
 
 CHIP_ERROR ConnectivityManagerImpl::_Init()
@@ -580,13 +524,13 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     int32_t ret = 0;
 
     HWREG(ICACHE_BASE + 0x84) |= 0x00000001;
-    HWREG(ICACHE_BASE + 0x4)  |= 0xc0000000;
+    HWREG(ICACHE_BASE + 0x4) |= 0xc0000000;
 
     Board_init();
 
-    //Initialize LWIP
+    // Initialize LWIP
     initAppVariables();
-    network_stack_init();    
+    network_stack_init();
 
     Report("\n\r\n\r");
     Report("**** CC35XX Wi-Fi Init ****\n\r");
@@ -602,8 +546,8 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
         Report("Wlan_Start success!\n\r");
 
         // Configure power management (ELP mode for CC35XX)
-        uint32_t powerManagement = (uint32_t)POWER_MANAGEMENT_ELP_MODE;
-        ret = Wlan_Set(WLAN_SET_POWER_MANAGEMENT, &powerManagement);
+        uint32_t powerManagement = (uint32_t) POWER_MANAGEMENT_ELP_MODE;
+        ret                      = Wlan_Set(WLAN_SET_POWER_MANAGEMENT, &powerManagement);
         if (ret == 0)
         {
             Report("Power management (ELP mode) configured successfully\n\r");
@@ -621,10 +565,10 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
 
     Report("\n\r** Wlan_Set(WLAN_SET_TX_CTRL) **\n\r");
     WlanCtrlBlk_t CtrlBlkParam;
-    CtrlBlkParam.TxSendPaceThresh = 1;
-    CtrlBlkParam.TransmitQOnTxComplete = 1;  // Changed from 0 to 1 to match working example
-    CtrlBlkParam.TxSendPaceTimeoutMsec = 1;  // Changed from 16 to 1 to match working example
-    ret = Wlan_Set(WLAN_SET_TX_CTRL, &CtrlBlkParam);
+    CtrlBlkParam.TxSendPaceThresh      = 1;
+    CtrlBlkParam.TransmitQOnTxComplete = 1; // Changed from 0 to 1 to match working example
+    CtrlBlkParam.TxSendPaceTimeoutMsec = 1; // Changed from 16 to 1 to match working example
+    ret                                = Wlan_Set(WLAN_SET_TX_CTRL, &CtrlBlkParam);
     if (ret == 0)
     {
         Report("Wlan_Set(WLAN_SET_TX_CTRL) success!\n\r");
@@ -649,11 +593,11 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
         os_memset(&RoleUpStaParams, 0, sizeof(RoleUpStaCmd_t));
 
         // Set 2.4G and 5G bands for CC35XX
-        uint8_t sta_wifi_band = (uint8_t)BAND_SEL_BOTH;
+        uint8_t sta_wifi_band = (uint8_t) BAND_SEL_BOTH;
         Wlan_Set(WLAN_SET_STA_WIFI_BAND, &sta_wifi_band);
 
         // Configure WPS parameters (disabled by default for Matter)
-        RoleUpStaParams.wpsDisabled = TRUE;
+        RoleUpStaParams.wpsDisabled      = TRUE;
         RoleUpStaParams.countryDomain[0] = '\0';
         RoleUpStaParams.countryDomain[1] = '\0';
 
@@ -690,7 +634,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     scanCommon_t scanCommo;
     os_memset(&scanCommo, 0x0, sizeof(scanCommon_t));
 
-    //options are BAND_SEL_ONLY_2_4GHZ , BAND_SEL_ONLY_5GHZ , BAND_SEL_BOTH
+    // options are BAND_SEL_ONLY_2_4GHZ , BAND_SEL_ONLY_5GHZ , BAND_SEL_BOTH
     scanCommo.Band = BAND_SEL_BOTH;
 
     // Clear scan sync object before starting scan
@@ -727,13 +671,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     // Clear the connect event sync object before attempting connection
     osi_SyncObjClear(&(app_CB.CON_CB.connectEventSyncObj));
 
-    ret = Wlan_Connect((const signed char *) AP_SSID,
-                       strlen(AP_SSID),
-                       NULL,
-                       WLAN_SEC_TYPE,
-                       AP_PASSWORD,
-                       strlen(AP_PASSWORD),
-                       0);
+    ret = Wlan_Connect((const signed char *) AP_SSID, strlen(AP_SSID), NULL, WLAN_SEC_TYPE, AP_PASSWORD, strlen(AP_PASSWORD), 0);
 
     if (ret != 0)
     {
@@ -758,7 +696,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     }
 
     Report("Wait for IP address assignment...\n\r");
-    while(isIp == 0)
+    while (isIp == 0)
     {
         Report(".");
         os_sleep(1, 0);
