@@ -38,8 +38,8 @@
 #endif
 
 #include <CHIPDeviceManager.h>
-#include <crypto/PSAOperationalKeystore.h>
 #include <DeviceCallbacks.h>
+#include <crypto/PSAOperationalKeystore.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CHIPPlatformMemory.h>
 
@@ -47,9 +47,9 @@
 
 #include <app/clusters/identify-server/identify-server.h>
 #include <app/clusters/on-off-server/on-off-server.h>
-#include <setup_payload/OnboardingCodesUtil.h>
 #include <app/server/Server.h>
 #include <app/util/attribute-storage.h>
+#include <setup_payload/OnboardingCodesUtil.h>
 
 #include <app/TestEventTriggerDelegate.h>
 #include <app/clusters/general-diagnostics-server/GenericFaultTestEventTriggerHandler.h>
@@ -57,7 +57,9 @@
 
 #include <platform/ti/cc35xx/ConnectivityManagerImpl.h>
 
+#include <app/clusters/network-commissioning/CodegenInstance.h>
 #include <data-model-providers/codegen/Instance.h>
+#include <platform/ti/cc35xx/NetworkCommissioningWiFiDriver.h>
 
 #include <ti/drivers/apps/Button.h>
 #include <ti/drivers/apps/LED.h>
@@ -65,7 +67,7 @@
 /* syscfg */
 #include <ti_drivers_config.h>
 
-#define APP_TASK_STACK_SIZE (9*1024)
+#define APP_TASK_STACK_SIZE (9 * 1024)
 #define APP_TASK_PRIORITY 4
 #define APP_EVENT_QUEUE_SIZE 10
 #define AUTO_PRINT_METRICS 0
@@ -300,6 +302,13 @@ int AppTask::Init()
     sExampleDeviceInfoProvider.SetStorageDelegate(initParams.persistentStorageDelegate);
     SetDeviceInfoProvider(&sExampleDeviceInfoProvider);
 
+    // Register the NetworkCommissioning cluster so its FeatureMap and other
+    // EXTERNAL_STORAGE attributes are served by the cluster implementation
+    // rather than falling through to ember (which returns kFailure for them).
+    static chip::app::Clusters::NetworkCommissioning::Instance sNetCommInstance(
+        0, &chip::DeviceLayer::NetworkCommissioning::CC35XXWiFiDriver::GetInstance());
+    LogErrorOnFailure(sNetCommInstance.Init());
+
     Server::GetInstance().Init(initParams);
 
     PlatformMgr().AddEventHandler(DeviceEventCallback, reinterpret_cast<intptr_t>(nullptr));
@@ -325,10 +334,11 @@ int AppTask::Init()
     // We only exit ConnectivityManager Init after acquiring an IP address
     ConnectivityManagerImpl::_OnIpAcquired();
 
-    //We only open a commissioning window during device init if we are not commissioned onto a fabric already
+    // We only open a commissioning window during device init if we are not commissioned onto a fabric already
     if (Server::GetInstance().GetFabricTable().FabricCount() == 0)
     {
-        if (Server::GetInstance().GetCommissioningWindowManager().OpenBasicCommissioningWindow(System::Clock::Seconds32(OPEN_COMMISSIONING_WINDOW_DURATION)) == CHIP_NO_ERROR)
+        if (Server::GetInstance().GetCommissioningWindowManager().OpenBasicCommissioningWindow(
+                System::Clock::Seconds32(OPEN_COMMISSIONING_WINDOW_DURATION)) == CHIP_NO_ERROR)
         {
             PLAT_LOG("Opened Matter Commissioning Window");
         }
@@ -354,7 +364,7 @@ void AppTask::AppTaskMain(void * pvParameter)
         {
             sAppTask.DispatchEvent(&event);
         }
- #else
+#else
         if (xQueueReceive(sAppEventQueue, &event, pdMS_TO_TICKS(5000)) == pdTRUE)
         {
             sAppTask.DispatchEvent(&event);
@@ -364,38 +374,38 @@ void AppTask::AppTaskMain(void * pvParameter)
             /* Print stack and heap usage */
             printStackAndHeapUsage();
         }
-    #endif
+#endif
     }
 }
 
 #if AUTO_PRINT_METRICS
- void printStackAndHeapUsage(void)
- {
-     /* Define the maximum number of tasks you expect */
-     const UBaseType_t uxArraySize = 10;
-     TaskStatus_t pxTaskStatusArray[10];
-     UBaseType_t uxTaskCount;
-     UBaseType_t x;
-     uint32_t ulTotalRunTime;
+void printStackAndHeapUsage(void)
+{
+    /* Define the maximum number of tasks you expect */
+    const UBaseType_t uxArraySize = 10;
+    TaskStatus_t pxTaskStatusArray[10];
+    UBaseType_t uxTaskCount;
+    UBaseType_t x;
+    uint32_t ulTotalRunTime;
 
-     uxTaskCount = uxTaskGetSystemState(pxTaskStatusArray, uxArraySize, &ulTotalRunTime);
-     /* Iterate through each task and print its stack high water mark */
-     for (x = 0; x < uxTaskCount; x++)
-     {
-         PLAT_LOG("Task: %s, Minimum free stack space: %u bytes", pxTaskStatusArray[x].pcTaskName,
-                  pxTaskStatusArray[x].usStackHighWaterMark);
-         // Report("Task Stack Base: %p\n", pxTaskStatusArray[x].pxStackBase );
-     }
+    uxTaskCount = uxTaskGetSystemState(pxTaskStatusArray, uxArraySize, &ulTotalRunTime);
+    /* Iterate through each task and print its stack high water mark */
+    for (x = 0; x < uxTaskCount; x++)
+    {
+        PLAT_LOG("Task: %s, Minimum free stack space: %u bytes", pxTaskStatusArray[x].pcTaskName,
+                 pxTaskStatusArray[x].usStackHighWaterMark);
+        // Report("Task Stack Base: %p\n", pxTaskStatusArray[x].pxStackBase );
+    }
 
-     size_t xFreeHeapSpace            = xPortGetFreeHeapSize();
-     size_t xMinimumEverFreeHeapSpace = xPortGetMinimumEverFreeHeapSize();
-     (void) xFreeHeapSpace;
-     (void) xMinimumEverFreeHeapSpace;
-     /* Print the heap usage statistics */
-     PLAT_LOG("Current free heap space: %u bytes", (unsigned int) xFreeHeapSpace);
-     PLAT_LOG("Minimum ever free heap space: %u bytes", (unsigned int) xMinimumEverFreeHeapSpace);
- }
- #endif
+    size_t xFreeHeapSpace            = xPortGetFreeHeapSize();
+    size_t xMinimumEverFreeHeapSpace = xPortGetMinimumEverFreeHeapSize();
+    (void) xFreeHeapSpace;
+    (void) xMinimumEverFreeHeapSpace;
+    /* Print the heap usage statistics */
+    PLAT_LOG("Current free heap space: %u bytes", (unsigned int) xFreeHeapSpace);
+    PLAT_LOG("Minimum ever free heap space: %u bytes", (unsigned int) xMinimumEverFreeHeapSpace);
+}
+#endif
 
 #if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
 void StartTimer(uint32_t aTimeoutMs)
@@ -493,7 +503,7 @@ void AppTask::DispatchEvent(AppEvent * aEvent)
         actor = aEvent->LightEvent.Actor;
         LightMgr().IsLightOn() ? LightMgr().InitiateAction(actor, LightingManager::OFF_ACTION)
                                : LightMgr().InitiateAction(actor, LightingManager::ON_ACTION);
-        break;                       
+        break;
     }
     case AppEvent::kEventType_ButtonLeft:
         if (AppEvent::kAppEventButtonType_Clicked == aEvent->ButtonEvent.Type)
