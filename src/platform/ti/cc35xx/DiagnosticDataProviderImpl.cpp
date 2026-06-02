@@ -24,6 +24,9 @@
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/DiagnosticDataProvider.h>
 #include <platform/internal/CHIPDeviceLayerInternal.h>
+
+#include <FreeRTOS.h>
+#include <portable.h>
 #include <platform/ti/cc35xx/DiagnosticDataProviderImpl.h>
 
 
@@ -42,23 +45,19 @@ DiagnosticDataProviderImpl & DiagnosticDataProviderImpl::GetDefaultInstance()
  */
 CHIP_ERROR DiagnosticDataProviderImpl::GetCurrentHeapFree(uint64_t & currentHeapFree)
 {
-    // long freeHeapSize, dummy;
-
-    // bstats(&dummy, &freeHeapSize, &dummy, &dummy, &dummy);
-
-    // currentHeapFree = static_cast<uint64_t>(freeHeapSize);
+    currentHeapFree = xPortGetFreeHeapSize();
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetCurrentHeapUsed(uint64_t & currentHeapUsed)
 {
-    // long heapUsed, dummy;
+    currentHeapUsed = configTOTAL_HEAP_SIZE - xPortGetFreeHeapSize();
+    return CHIP_NO_ERROR;
+}
 
-    // bstats(&heapUsed, &dummy, &dummy, &dummy, &dummy);
-
-    // VerifyOrReturnError(heapUsed >= 0, CHIP_ERROR_INVALID_INTEGER_VALUE);
-    // currentHeapUsed = static_cast<uint64_t>(heapUsed);
-
+CHIP_ERROR DiagnosticDataProviderImpl::GetCurrentHeapHighWatermark(uint64_t & currentHeapHighWatermark)
+{
+    currentHeapHighWatermark = configTOTAL_HEAP_SIZE - xPortGetMinimumEverFreeHeapSize();
     return CHIP_NO_ERROR;
 }
 
