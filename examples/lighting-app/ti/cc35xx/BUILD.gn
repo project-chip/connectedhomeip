@@ -67,7 +67,7 @@ ti_simplelink_executable("lighting_app") {
   deps = [
     ":sdk",
     ":sysconfig",
-    "${chip_root}/examples/lighting-app/lighting-common",
+    "${chip_root}/examples/lighting-app/ti/cc35xx/data_model:cc35xx-lighting",
     "${chip_root}/examples/platform/ti/cc35xx:ti-attestation-credentials",
     "${chip_root}/src/lib",
     "${chip_root}/src/platform/logging:default",
