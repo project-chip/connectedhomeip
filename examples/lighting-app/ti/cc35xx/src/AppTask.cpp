@@ -289,6 +289,8 @@ int AppTask::Init()
     PLAT_LOG("Initialize Server");
     static CommonCaseDeviceServerInitParams initParams;
     static DefaultTestEventTriggerDelegate sTestEventTriggerDelegate{ ByteSpan(sTestEventTriggerEnableKey) };
+    static DefaultTestEventTriggerHandler sTestEventTriggerHandler;
+    VerifyOrDie(sTestEventTriggerDelegate.AddHandler(&sTestEventTriggerHandler) == CHIP_NO_ERROR);
     initParams.testEventTriggerDelegate = &sTestEventTriggerDelegate;
 
     // Use PSAOperationalKeystore since PSA crypto implementation (chip_crypto = PSA) is used for CC35xx

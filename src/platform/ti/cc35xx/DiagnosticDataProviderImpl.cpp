@@ -18,9 +18,10 @@
 /**
  *    @file
  *          Provides an implementation of the DiagnosticDataProvider object
- *          for cc13xx platform.
+ *          for cc35xx platform.
  */
 
+#include <lib/support/CHIPMemString.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/DiagnosticDataProvider.h>
 #include <platform/internal/CHIPDeviceLayerInternal.h>
@@ -29,6 +30,10 @@
 #include <portable.h>
 #include <platform/ti/cc35xx/DiagnosticDataProviderImpl.h>
 
+#include <lwip/netif.h>
+#include <network_lwip.h>
+#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
+#include <platform/ti/cc35xx/ti_wifi_structs.h>
 
 namespace chip {
 namespace DeviceLayer {
@@ -61,226 +66,117 @@ CHIP_ERROR DiagnosticDataProviderImpl::GetCurrentHeapHighWatermark(uint64_t & cu
     return CHIP_NO_ERROR;
 }
 
-// CHIP_ERROR DiagnosticDataProviderImpl::GetThreadMetrics(ThreadMetrics ** threadMetricsOut)
-// {
-    // /* Obtain all available task information */
-    // TaskStatus_t * taskStatusArray;
-    // ThreadMetrics * head = nullptr;
-    // unsigned long arraySize, x, dummy;
-
-    // arraySize = uxTaskGetNumberOfTasks();
-
-    // taskStatusArray = (TaskStatus_t *) pvPortMalloc(arraySize * sizeof(TaskStatus_t));
-
-    // if (taskStatusArray != NULL)
-    // {
-    //     /* Generate raw status information about each task. */
-    //     arraySize = uxTaskGetSystemState(taskStatusArray, arraySize, &dummy);
-    //     /* For each populated position in the taskStatusArray array,
-    //        format the raw data as human readable ASCII data. */
-
-    //     for (x = 0; x < arraySize; x++)
-    //     {
-    //         ThreadMetrics * thread = (ThreadMetrics *) pvPortMalloc(sizeof(ThreadMetrics));
-
-    //         Platform::CopyString(thread->NameBuf, taskStatusArray[x].pcTaskName);
-    //         thread->name.Emplace(CharSpan::fromCharString(thread->NameBuf));
-    //         thread->id = taskStatusArray[x].xTaskNumber;
-
-    //         thread->stackFreeMinimum.Emplace(taskStatusArray[x].usStackHighWaterMark);
-    //         /* Unsupported metrics */
-    //         // thread->stackSize
-    //         // thread->stackFreeCurrent
-
-    //         thread->Next = head;
-    //         head         = thread;
-    //     }
-
-    //     *threadMetricsOut = head;
-    //     /* The array is no longer needed, free the memory it consumes. */
-    //     vPortFree(taskStatusArray);
-    // }
-
-    // return CHIP_NO_ERROR;
-// }
-
-// void DiagnosticDataProviderImpl::ReleaseThreadMetrics(ThreadMetrics * threadMetrics)
-// {
-    // while (threadMetrics)
-    // {
-    //     ThreadMetrics * del = threadMetrics;
-    //     threadMetrics       = threadMetrics->Next;
-    //     vPortFree(del);
-    // }
-// }
-
 // General Diagnostics Getters
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetRebootCount(uint16_t & rebootCount)
 {
-    // uint32_t count = 0;
-    // CHIP_ERROR err = ConfigurationMgr().GetRebootCount(count);
+    uint32_t count = 0;
+    CHIP_ERROR err = ConfigurationMgr().GetRebootCount(count);
 
-    // if (err == CHIP_NO_ERROR)
-    // {
-    //     VerifyOrReturnError(count <= UINT16_MAX, CHIP_ERROR_INVALID_INTEGER_VALUE);
-    //     rebootCount = static_cast<uint16_t>(count);
-    // }
+    if (err == CHIP_NO_ERROR)
+    {
+        VerifyOrReturnError(count <= UINT16_MAX, CHIP_ERROR_INVALID_INTEGER_VALUE);
+        rebootCount = static_cast<uint16_t>(count);
+    }
 
-    // return err;
-    return CHIP_NO_ERROR;
+    return err;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetBootReason(BootReasonType & bootReason)
 {
-    // switch (SysCtrlResetSourceGet())
-    // {
-    // case RSTSRC_PWR_ON:
-    // case RSTSRC_WAKEUP_FROM_SHUTDOWN:
-    //     bootReason = BootReasonType::kPowerOnReboot;
-    //     break;
-
-    // case RSTSRC_PIN_RESET:
-    // case RSTSRC_WAKEUP_FROM_TCK_NOISE:
-    //     bootReason = BootReasonType::kHardwareWatchdogReset;
-    //     break;
-
-    // case RSTSRC_VDDS_LOSS:
-    // case RSTSRC_VDDR_LOSS:
-    // case RSTSRC_CLK_LOSS:
-    //     bootReason = BootReasonType::kBrownOutReset;
-    //     break;
-
-    // case RSTSRC_SYSRESET:
-    // case RSTSRC_WARMRESET:
-    //     bootReason = BootReasonType::kSoftwareReset;
-    //     // We do not have a clean way to differentiate between a software reset
-    //     // and a completed software update.
-    //     // bootReason = kSoftwareUpdateCompleted;
-    //     break;
-
-    // default:
-    //     bootReason = BootReasonType::kUnknownEnumValue;
-    //     break;
-    // }
-
+    // TODO: CC35XX does not expose a reset source API equivalent to SysCtrlResetSourceGet().
+    // Map to correct BootReasonType once a TI SimpleLink reset source API is identified.
+    bootReason = BootReasonType::kUnspecified;
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetUpTime(uint64_t & upTime)
 {
-    // System::Clock::Timestamp currentTime = System::SystemClock().GetMonotonicTimestamp();
-    // System::Clock::Timestamp startTime   = PlatformMgrImpl().GetStartTime();
+    System::Clock::Timestamp currentTime = System::SystemClock().GetMonotonicTimestamp();
+    System::Clock::Timestamp startTime   = PlatformMgrImpl().GetStartTime();
 
-    // if (currentTime >= startTime)
-    // {
-    //     upTime = std::chrono::duration_cast<System::Clock::Seconds64>(currentTime - startTime).count();
-    //     return CHIP_NO_ERROR;
-    // }
+    if (currentTime >= startTime)
+    {
+        upTime = std::chrono::duration_cast<System::Clock::Seconds64>(currentTime - startTime).count();
+        return CHIP_NO_ERROR;
+    }
 
-    // return CHIP_ERROR_INVALID_TIME;
-
-    return CHIP_NO_ERROR;
+    return CHIP_ERROR_INVALID_TIME;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetTotalOperationalHours(uint32_t & totalOperationalHours)
 {
-    // uint64_t upTime = 0;
+    return ConfigurationMgr().GetTotalOperationalHours(totalOperationalHours);
+}
 
-    // if (GetUpTime(upTime) == CHIP_NO_ERROR)
-    // {
-    //     uint32_t totalHours = 0;
-    //     if (ConfigurationMgr().GetTotalOperationalHours(totalHours) == CHIP_NO_ERROR)
-    //     {
-    //         VerifyOrReturnError(upTime / 3600 <= UINT32_MAX, CHIP_ERROR_INVALID_INTEGER_VALUE);
-    //         totalOperationalHours = totalHours + static_cast<uint32_t>(upTime / 3600);
-    //         return CHIP_NO_ERROR;
-    //     }
-    // }
+CHIP_ERROR DiagnosticDataProviderImpl::GetNetworkInterfaces(NetworkInterface ** netifpp)
+{
+    NetworkInterface * ifp = new NetworkInterface();
 
-    // return CHIP_ERROR_INVALID_TIME;
+    constexpr char kWifiIfName[] = "wl0";
+    Platform::CopyString(ifp->Name, kWifiIfName);
+    ifp->name = CharSpan::fromCharString(ifp->Name);
+
+    ifp->type          = app::Clusters::GeneralDiagnostics::InterfaceTypeEnum::kWiFi;
+    ifp->isOperational = IS_STA_CONNECTED(app_CB.Status) && GET_STATUS_BIT(app_CB.Status, STATUS_BIT_IP_ACQUIRED);
+    ifp->offPremiseServicesReachableIPv4.SetNull();
+    ifp->offPremiseServicesReachableIPv6.SetNull();
+
+    struct netif * staNetif = static_cast<struct netif *>(network_get_sta_if());
+    if (staNetif != nullptr)
+    {
+        memcpy(ifp->MacAddress, staNetif->hwaddr, staNetif->hwaddr_len);
+        ifp->hardwareAddress = ByteSpan(ifp->MacAddress, staNetif->hwaddr_len);
+
+        const ip4_addr_t * ip4 = netif_ip4_addr(staNetif);
+        if (ip4 != nullptr && ip4->addr != 0)
+        {
+            memcpy(ifp->Ipv4AddressesBuffer[0], &ip4->addr, kMaxIPv4AddrSize);
+            ifp->Ipv4AddressSpans[0] = ByteSpan(ifp->Ipv4AddressesBuffer[0], kMaxIPv4AddrSize);
+            ifp->IPv4Addresses       = app::DataModel::List<ByteSpan>(ifp->Ipv4AddressSpans, 1);
+        }
+
+        uint8_t ipv6Count = 0;
+        for (uint8_t i = 0; i < LWIP_IPV6_NUM_ADDRESSES && ipv6Count < kMaxIPv6AddrCount; i++)
+        {
+            if (ip6_addr_isvalid(netif_ip6_addr_state(staNetif, i)))
+            {
+                memcpy(ifp->Ipv6AddressesBuffer[ipv6Count], netif_ip6_addr(staNetif, i)->addr, kMaxIPv6AddrSize);
+                ifp->Ipv6AddressSpans[ipv6Count] = ByteSpan(ifp->Ipv6AddressesBuffer[ipv6Count], kMaxIPv6AddrSize);
+                ipv6Count++;
+            }
+        }
+        ifp->IPv6Addresses = app::DataModel::List<ByteSpan>(ifp->Ipv6AddressSpans, ipv6Count);
+    }
+
+    *netifpp = ifp;
     return CHIP_NO_ERROR;
+}
+
+void DiagnosticDataProviderImpl::ReleaseNetworkInterfaces(NetworkInterface * netifp)
+{
+    while (netifp)
+    {
+        NetworkInterface * del = netifp;
+        netifp                 = netifp->Next;
+        delete del;
+    }
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetActiveHardwareFaults(GeneralFaults<kMaxHardwareFaults> & hardwareFaults)
 {
-// #if CHIP_CONFIG_TEST
-//     using app::Clusters::GeneralDiagnostics::HardwareFaultEnum;
-
-//     ReturnErrorOnFailure(hardwareFaults.add(to_underlying(HardwareFaultEnum::kRadio)));
-//     ReturnErrorOnFailure(hardwareFaults.add(to_underlying(HardwareFaultEnum::kSensor)));
-//     ReturnErrorOnFailure(hardwareFaults.add(to_underlying(HardwareFaultEnum::kPowerSource)));
-//     ReturnErrorOnFailure(hardwareFaults.add(to_underlying(HardwareFaultEnum::kUserInterfaceFault)));
-// #endif
-
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetActiveRadioFaults(GeneralFaults<kMaxRadioFaults> & radioFaults)
 {
-// #if CHIP_CONFIG_TEST
-//     ReturnErrorOnFailure(radioFaults.add(to_underlying(RadioFaultEnum::kThreadFault)));
-//     ReturnErrorOnFailure(radioFaults.add(to_underlying(RadioFaultEnum::kBLEFault)));
-// #endif
-
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetActiveNetworkFaults(GeneralFaults<kMaxNetworkFaults> & networkFaults)
 {
-// #if CHIP_CONFIG_TEST
-//     using app::Clusters::GeneralDiagnostics::NetworkFaultEnum;
-
-//     ReturnErrorOnFailure(networkFaults.add(to_underlying(NetworkFaultEnum::kHardwareFailure)));
-//     ReturnErrorOnFailure(networkFaults.add(to_underlying(NetworkFaultEnum::kNetworkJammed)));
-//     ReturnErrorOnFailure(networkFaults.add(to_underlying(NetworkFaultEnum::kConnectionFailed)));
-// #endif
-
     return CHIP_NO_ERROR;
 }
-
-// CHIP_ERROR DiagnosticDataProviderImpl::GetNetworkInterfaces(NetworkInterface ** netifpp)
-// {
-    // NetworkInterface * ifp = new NetworkInterface();
-
-    // const char * threadNetworkName = otThreadGetNetworkName(ThreadStackMgrImpl().OTInstance());
-    // ifp->name                      = Span<const char>(threadNetworkName, strlen(threadNetworkName));
-    // ifp->isOperational             = true;
-    // ifp->offPremiseServicesReachableIPv4.SetNull();
-    // ifp->offPremiseServicesReachableIPv6.SetNull();
-    // ifp->type = app::Clusters::GeneralDiagnostics::InterfaceTypeEnum::kThread;
-
-    // otExtAddress extAddr;
-    // ThreadStackMgrImpl().GetExtAddress(extAddr);
-    // ifp->hardwareAddress = ByteSpan(extAddr.m8, OT_EXT_ADDRESS_SIZE);
-
-    // /* Thread only support IPv6 */
-    // uint8_t ipv6AddressesCount = 0;
-    // for (Inet::InterfaceAddressIterator iterator; iterator.Next() && ipv6AddressesCount < kMaxIPv6AddrCount;)
-    // {
-    //     chip::Inet::IPAddress ipv6Address;
-    //     if (iterator.GetAddress(ipv6Address) == CHIP_NO_ERROR)
-    //     {
-    //         memcpy(ifp->Ipv6AddressesBuffer[ipv6AddressesCount], ipv6Address.Addr, kMaxIPv6AddrSize);
-    //         ifp->Ipv6AddressSpans[ipv6AddressesCount] = ByteSpan(ifp->Ipv6AddressesBuffer[ipv6AddressesCount]);
-    //         ipv6AddressesCount++;
-    //     }
-    // }
-    // ifp->IPv6Addresses = app::DataModel::List<const ByteSpan>(ifp->Ipv6AddressSpans, ipv6AddressesCount);
-
-    // *netifpp = ifp;
-//     return CHIP_NO_ERROR;
-// }
-
-// void DiagnosticDataProviderImpl::ReleaseNetworkInterfaces(NetworkInterface * netifp)
-// {
-    // while (netifp)
-    // {
-    //     NetworkInterface * del = netifp;
-    //     netifp                 = netifp->Next;
-    //     delete del;
-    // }
-// }
 
 DiagnosticDataProvider & GetDiagnosticDataProviderImpl()
 {

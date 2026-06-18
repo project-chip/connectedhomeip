@@ -73,7 +73,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     err = Internal::GenericConfigurationManagerImpl<CC35XXConfig>::Init();
     SuccessOrExit(err);
 
-    // IncreaseBootCount();
+    IncreaseBootCount();
 exit:
     return err;
 }

@@ -54,6 +54,8 @@ private:
     CHIP_ERROR _InitChipStack(void);
     void _Shutdown(void);
 
+    static void UpdateOperationalHours(System::Layer * systemLayer, void * appState);
+
     // ===== Members for internal use by the following friends.
 
     friend PlatformManager & PlatformMgr(void);

@@ -33,4 +33,25 @@ private:
     ByteSpan mEnableKey;
 };
 
+class DefaultTestEventTriggerHandler : public TestEventTriggerHandler
+{
+    // This is a sample EventTrigger value for testing purposes
+    static constexpr uint64_t kSampleTestEventTriggerAlwaysSuccess = static_cast<uint64_t>(0xFFFF'FFFF'0007'0000ull);
+
+public:
+    CHIP_ERROR HandleEventTrigger(uint64_t eventTrigger) override
+    {
+        ChipLogProgress(Support, "Saw TestEventTrigger: " ChipLogFormatX64, ChipLogValueX64(eventTrigger));
+
+        if (eventTrigger == kSampleTestEventTriggerAlwaysSuccess)
+        {
+            // Do nothing, successfully
+            ChipLogProgress(Support, "Handling \"Always success\" internal test event");
+            return CHIP_NO_ERROR;
+        }
+
+        return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+};
+
 } // namespace chip
