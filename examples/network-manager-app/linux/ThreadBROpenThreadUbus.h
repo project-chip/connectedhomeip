@@ -49,6 +49,8 @@ public:
 private:
     void OnDataReceived(blob_attr * msg);
     void ReportAttributeChanged(AttributeId attributeId);
+    CHIP_ERROR SubmitDeprovision();
+    void ResyncFromOtbr();
 
     // Invokes an otbr method that takes a hex encoded dataset argument.
     CHIP_ERROR InvokeWithDataset(const char * method, const Thread::OperationalDataset & dataset);
@@ -65,6 +67,9 @@ private:
     Thread::OperationalDataset mPendingDataset;
     ActivateDatasetCallback * mActivateDatasetCallback = nullptr;
     uint32_t mActivateDatasetSequence;
+    // A revert whose deprovision could not be delivered, e.g. at startup before
+    // otbr has resolved. Retried when otbr comes back.
+    bool mRevertPending = false;
 };
 
 } // namespace chip

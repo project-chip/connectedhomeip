@@ -52,6 +52,12 @@ CHIP_ERROR OpenThreadUbusBorderRouterDelegate::Init(AttributeChangeCallback * at
             &self->mUbusManager.Context(), watch.ObjectID(), "status", nullptr,
             ([](ubus_request * req, int type, blob_attr * msg) { static_cast<decltype(this)>(req->priv)->OnDataReceived(msg); }),
             self, kInvokeTimeout);
+        // A revert may have run while otbr was away; its deprovision could
+        // not be delivered then, so deliver it now.
+        if (self->mRevertPending && self->SubmitDeprovision() == CHIP_NO_ERROR)
+        {
+            self->mRevertPending = false;
+        }
     });
     mOtbr.SetNotificationCallback([](UbusWatch & watch, void * appState, ubus_request_data * req, const char * notification,
                                      blob_attr * msg) { static_cast<decltype(this)>(appState)->OnDataReceived(msg); });
@@ -116,7 +122,8 @@ void OpenThreadUbusBorderRouterDelegate::SetActiveDataset(const Thread::Operatio
     VerifyOrExit(activeDataset.IsCommissioned(), err = CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrExit(mActiveDataset.IsEmpty(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mActivateDatasetCallback == nullptr, err = CHIP_ERROR_BUSY);
-    VerifyOrExit(mOtbr.Resolved() && mBorderAgentIDValid, err = CHIP_ERROR_NOT_CONNECTED);
+    // Nothing has reached otbr yet: BUSY tells the cluster nothing changed, so it leaves nothing to revert.
+    VerifyOrExit(mOtbr.Resolved() && mBorderAgentIDValid, err = CHIP_ERROR_BUSY);
 
     {
         BlobMsgBuf buf;
@@ -203,10 +210,14 @@ CHIP_ERROR OpenThreadUbusBorderRouterDelegate::SetPendingDataset(const Thread::O
 
 CHIP_ERROR OpenThreadUbusBorderRouterDelegate::RevertActiveDataset()
 {
+    // The provision may still be in flight; without the callback its
+    // completion is a no-op instead of completing the reverted activation
+    // (and a new attempt meanwhile would read as Busy).
+    mActivateDatasetCallback = nullptr;
+
     // SetActiveDataset is only accepted when no dataset is configured, so
     // reverting means returning to the unprovisioned state rather than
     // restoring a previous dataset.
-    VerifyOrReturnError(mOtbr.Resolved(), CHIP_ERROR_NOT_CONNECTED);
 
     // deprovision detaches gracefully before erasing, so its reply can be
     // seconds away; fire the request asynchronously and let the otbr
@@ -214,6 +225,19 @@ CHIP_ERROR OpenThreadUbusBorderRouterDelegate::RevertActiveDataset()
     // away: returning to unprovisioned is the outcome either way.
     mActiveDataset.Clear();
     ReportAttributeChanged(ActiveDatasetTimestamp::Id);
+
+    if (SubmitDeprovision() != CHIP_NO_ERROR)
+    {
+        // The cluster does not retry a revert, and otbr being away is no
+        // failure: deliver the deprovision when it comes back.
+        mRevertPending = true;
+    }
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR OpenThreadUbusBorderRouterDelegate::SubmitDeprovision()
+{
+    VerifyOrReturnError(mOtbr.Resolved(), CHIP_ERROR_NOT_CONNECTED);
 
     auto * invoke    = new ProvisionRequest;
     invoke->delegate = this;
@@ -233,6 +257,14 @@ CHIP_ERROR OpenThreadUbusBorderRouterDelegate::RevertActiveDataset()
         if (ret != 0 || self->otError != 0)
         {
             ChipLogError(AppServer, "deprovision failed: ubus %d, otError %u", ret, self->otError);
+            // otbr kept state this delegate no longer reports. Pull its truth
+            // back into the cache so the two do not quietly diverge; a
+            // connection-failed completion needs no resync and the context
+            // may already be gone.
+            if (ret != UBUS_STATUS_CONNECTION_FAILED)
+            {
+                self->delegate->ResyncFromOtbr();
+            }
         }
         delete self;
     };
@@ -245,6 +277,15 @@ void OpenThreadUbusBorderRouterDelegate::ReportAttributeChanged(AttributeId attr
 {
     VerifyOrReturn(mAttributeChangeCallback != nullptr);
     mAttributeChangeCallback->ReportAttributeChanged(attributeId);
+}
+
+void OpenThreadUbusBorderRouterDelegate::ResyncFromOtbr()
+{
+    VerifyOrReturn(mOtbr.Resolved());
+    ubus_invoke(&mUbusManager.Context(), mOtbr.ObjectID(), "status", nullptr, ([](ubus_request * req, int type, blob_attr * msg) {
+        static_cast<OpenThreadUbusBorderRouterDelegate *>(req->priv)->OnDataReceived(msg);
+    }),
+                this, kInvokeTimeout);
 }
 
 void OpenThreadUbusBorderRouterDelegate::OnDataReceived(blob_attr * msg)
