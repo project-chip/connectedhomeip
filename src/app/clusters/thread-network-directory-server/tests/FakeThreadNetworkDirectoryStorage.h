@@ -86,18 +86,33 @@ public:
 
     CHIP_ERROR RemoveNetwork(const ExtendedPanId & exPanId) override
     {
+        if (mRejectRemove)
+        {
+            return CHIP_ERROR_PERSISTED_STORAGE_FAILED;
+        }
         for (auto it = mNetworks.begin(); it != mNetworks.end(); ++it)
         {
             if (it->panId == exPanId)
             {
                 mNetworks.erase(it);
-                return CHIP_NO_ERROR;
+                return mFailAfterRemove ? CHIP_ERROR_PERSISTED_STORAGE_FAILED : CHIP_NO_ERROR;
             }
         }
         return CHIP_ERROR_NOT_FOUND;
     }
 
+    // Makes RemoveNetwork fail without touching the list, as a storage whose
+    // index write did not commit would.
+    void SetRejectRemove(bool reject) { mRejectRemove = reject; }
+
+    // Makes RemoveNetwork fail after taking the network off the list, as the
+    // default storage does when deleting the dataset fails.
+    void SetFailAfterRemove(bool fail) { mFailAfterRemove = fail; }
+
 private:
+    bool mRejectRemove    = false;
+    bool mFailAfterRemove = false;
+
     struct NetworkEntry
     {
         ExtendedPanId panId;
