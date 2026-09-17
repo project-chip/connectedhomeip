@@ -267,6 +267,16 @@ void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
         Report("[WLAN EVENT HANDLER] STA Disconnected - Reason Code: %d\n\r", pWlanEventDisconnect->ReasonCode);
 
         CLR_STATUS_BIT(app_CB.Status, STATUS_BIT_STA_CONNECTION);
+
+        // Bring the netif down so LwIP re-issues IGMP/MLD reports on reconnect.
+        // Without this, the new AP has no record of DUT's mDNS multicast group
+        // subscriptions and inbound queries never reach us.
+        staif = network_get_sta_if();
+        if (staif != NULL)
+        {
+            network_set_down(staif);
+        }
+
         osi_SyncObjSignal(&app_CB.CON_CB.disconnectEventSyncObj);
     }
     break;
@@ -426,14 +436,17 @@ void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
     break;
     case WLAN_EVENT_FW_CRASH: {
         Report("\n\r--> WlanStackEventHandler WLAN_EVENT_FW_CRASH\n\r");
+        NetworkCommissioning::CC35XXWiFiDriver::GetInstance().OnConnectResult(false);
     }
     break;
     case WLAN_EVENT_COMMAND_TIMEOUT: {
         Report("\n\r--> WlanStackEventHandler WLAN_EVENT_COMMAND_TIMEOUT\n\r");
+        NetworkCommissioning::CC35XXWiFiDriver::GetInstance().OnConnectResult(false);
     }
     break;
     case WLAN_EVENT_GENERAL_ERROR: {
         Report("\n\r--> WlanStackEventHandler WLAN_EVENT_GENERAL_ERROR\n\r");
+        NetworkCommissioning::CC35XXWiFiDriver::GetInstance().OnConnectResult(false);
     }
     break;
     case WLAN_EVENT_BSS_TRANSITION_INITIATED: {
@@ -446,6 +459,7 @@ void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
     break;
     case WLAN_EVENT_ERROR: {
         Report("\n\r--> WlanStackEventHandler WLAN_EVENT_ERROR\n\r");
+        NetworkCommissioning::CC35XXWiFiDriver::GetInstance().OnConnectResult(false);
     }
     break;
     case WLAN_EVENT_AUTHENTICATION_REJECTED: {

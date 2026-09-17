@@ -72,6 +72,9 @@
 
 #define LWIP_IPV4 1
 #define LWIP_IPV6 1
+// Disable IPv6 DAD. MAC-derived LL is unique, and DAD's TENTATIVE window can
+// make minmDNS skip binding an IPv6 socket after an AP switch.
+#define LWIP_IPV6_DUP_DETECT_ATTEMPTS (0)
 #define LWIP_ARP (1)
 #define LWIP_DNS (0)
 #define LWIP_ICMP (0)

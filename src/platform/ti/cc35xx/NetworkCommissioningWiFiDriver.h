@@ -19,6 +19,7 @@
 #pragma once
 
 #include <platform/NetworkCommissioning.h>
+#include <system/SystemLayer.h>
 #include "wlan_if_cc35xx.h"
 
 namespace chip {
@@ -30,7 +31,7 @@ class CC35XXWiFiDriver final : public WiFiDriver
 public:
     static constexpr uint8_t kMaxWiFiNetworks                  = 1;
     static constexpr uint8_t kWiFiScanNetworksTimeOutSeconds   = 10;
-    static constexpr uint8_t kWiFiConnectNetworkTimeoutSeconds = 20;
+    static constexpr uint8_t kWiFiConnectNetworkTimeoutSeconds = 60;
     static constexpr uint8_t kMaxScanResults                   = WLAN_MAX_SCAN_COUNT;
     
     // Consolidated accessor for staged network credentials
@@ -68,8 +69,11 @@ public:
 
     bool HasStagedNetwork() const;
 
-    // Called from WlanStackEventHandler on WLAN_EVENT_CONNECT / auth+assoc rejection
+    // Called from WlanStackEventHandler on WLAN_EVENT_CONNECT / auth+assoc rejection / error
     void OnConnectResult(bool connected);
+
+    // Timer callback: fired if no WLAN event arrives within kWiFiConnectNetworkTimeoutSeconds
+    static void HandleConnectTimeout(chip::System::Layer * layer, void * context);
 
     // Clears staged network from memory and KVS
     void ClearNetworkConfig();

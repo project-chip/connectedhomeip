@@ -167,6 +167,35 @@ void CC35XXWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * call
     // Register callback only if profile add succeeded.
     // Callback will be invoked when WLAN_EVENT_CONNECT fires (async via OnConnectResult).
     mpConnectCallback = callback;
+
+    // Start a watchdog timer: if no WiFi event fires within the timeout, report failure.
+    DeviceLayer::SystemLayer().StartTimer(
+        chip::System::Clock::Seconds32(kWiFiConnectNetworkTimeoutSeconds), HandleConnectTimeout, this);
+
+    // If device is already connected to a different AP, issue an explicit Wlan_Connect
+    // to connect to the new network. This is necessary because the CME profile manager
+    // (triggered by AddWifiProfile above) only auto-connects when the SM is IDLE.
+    // When already connected, the SM is in CONNECTED_STATE, so profile manager silently
+    // returns without triggering connection. Wlan_Connect() bypasses this check.
+    // When device is NOT connected (fresh commissioning), AddWifiProfile alone is
+    // sufficient—profile manager will trigger auto-connect since SM is IDLE.
+    if (IS_STA_CONNECTED(app_CB.Status))
+    {
+        int ret = Wlan_Connect(reinterpret_cast<const signed char *>(mStagingNetwork.ssid),
+                               mStagingNetwork.ssidLen,
+                               nullptr,
+                               static_cast<char>(mStagingNetwork.secType),
+                               reinterpret_cast<const char *>(mStagingNetwork.credentials),
+                               static_cast<char>(mStagingNetwork.credentialsLen),
+                               0);
+        if (ret != 0)
+        {
+            ChipLogError(DeviceLayer, "WiFi driver: Wlan_Connect failed: %d", ret);
+            DeviceLayer::SystemLayer().CancelTimer(HandleConnectTimeout, this);
+            mpConnectCallback = nullptr;
+            DeviceLayer::SystemLayer().ScheduleLambda([callback]() { callback->OnResult(Status::kOtherConnectionFailure, CharSpan(), 0); });
+        }
+    }
 }
 
 CHIP_ERROR CC35XXWiFiDriver::CommitConfiguration()
@@ -212,6 +241,12 @@ CHIP_ERROR CC35XXWiFiDriver::RevertConfiguration()
     return CHIP_NO_ERROR;
 }
 
+void CC35XXWiFiDriver::HandleConnectTimeout(chip::System::Layer * layer, void * context)
+{
+    ChipLogError(DeviceLayer, "WiFi driver: connect timed out after %u seconds", kWiFiConnectNetworkTimeoutSeconds);
+    static_cast<CC35XXWiFiDriver *>(context)->OnConnectResult(false);
+}
+
 void CC35XXWiFiDriver::OnConnectResult(bool connected)
 {
     if (mpConnectCallback == nullptr)
@@ -219,6 +254,7 @@ void CC35XXWiFiDriver::OnConnectResult(bool connected)
         return;
     }
 
+    DeviceLayer::SystemLayer().CancelTimer(HandleConnectTimeout, this);
     auto * cb         = mpConnectCallback;
     mpConnectCallback = nullptr;
 
@@ -326,6 +362,21 @@ void CC35XXWiFiDriver::ScanNetworks(ByteSpan ssid, ScanCallback * callback)
     os_memset(&scanParams, 0x0, sizeof(scanCommon_t));
     scanParams.Band = BAND_SEL_BOTH;
 
+    // Perform a directed scan if ssid is not empty
+    if (!ssid.empty())
+    {
+        if (ssid.size() > WLAN_SSID_MAX_LENGTH)
+        {
+            ChipLogError(DeviceLayer, "WiFi driver: SSID too long (%u bytes), falling back to wildcard scan",
+                     static_cast<unsigned>(ssid.size()));
+        }
+        else
+        {
+            scanParams.ssidLst[0].ssidLen = static_cast<uint8_t>(ssid.size());
+            memcpy(scanParams.ssidLst[0].pSsid, ssid.data(), ssid.size());
+        }
+    }
+
     // Start WiFi scan in STA mode
     int32_t ret = Wlan_Scan(WLAN_ROLE_STA, &scanParams, CC35XXWiFiDriver::kMaxScanResults);
     if (ret != 0)
@@ -359,7 +410,8 @@ bool CC35XXWiFiDriver::WiFiNetworkIterator::Next(Network & item)
 
     memcpy(item.networkID, mDriver->mStagingNetwork.ssid, mDriver->mStagingNetwork.ssidLen);
     item.networkIDLen = mDriver->mStagingNetwork.ssidLen;
-    item.connected    = IS_STA_CONNECTED(app_CB.Status);
+    item.connected    = IS_STA_CONNECTED(app_CB.Status) &&
+        (memcmp(mDriver->mStagingNetwork.ssid, app_CB.CON_CB.ConnectionSSID, mDriver->mStagingNetwork.ssidLen) == 0);
     return true;
 }
 

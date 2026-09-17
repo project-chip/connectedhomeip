@@ -59,6 +59,8 @@
 /* lwIP netif includes */
 #include "lwip/etharp.h"
 #include "lwip/ethip6.h"
+#include "lwip/ip6_addr.h"
+#include "lwip/mld6.h"
 #include "netif/ethernet.h"
 
 /* applications includes */
@@ -271,6 +273,17 @@ void status_callback(struct netif * state_netif)
     else
     {
         Report("status_callback==DOWN\r\n");
+        isIp = 0;
+
+        // Invalidate IPv6 addresses. netif_set_down does not clear them, so on
+        // reconnect netif_create_ip6_linklocal_address sees the MAC-derived LL
+        // still marked valid and skips the add — no fresh MLD Report is sent
+        // on the new AP for the solicited-node multicast, and mDNS over IPv6
+        // stops working.
+        for (int i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++)
+        {
+            netif_ip6_addr_set_state(state_netif, i, IP6_ADDR_INVALID);
+        }
     }
 }
 
@@ -466,6 +479,12 @@ void tcpinternal_network_set_up(void * newif)
     netif_set_up(nif);
     nif->mtu = ETH_FRAME_SIZE - ETHHDR_SIZE - VLAN_TAG_SIZE;
     netif_set_link_up(nif);
+
+    // Re-issue IPv6 MLD reports for all groups on this netif. LwIP re-issues
+    // IPv4 IGMP reports on netif_set_up automatically, but not IPv6 MLD —
+    // memberships like ff02::fb (mDNS) stay in the group list from before the
+    // down/up cycle but the new AP never learns DUT wants them.
+    mld6_report_groups(nif);
 }
 
 void tcpinternal_network_set_down(void * newif)
