@@ -44,7 +44,7 @@ Build a new version of the lighting application with incremented version numbers
 ```bash
 cd {matter-root}/examples/lighting-app/ti/cc35xx
 
-gn gen <output-path> --args="ti_sysconfig_root=\"$HOME/ti/sysconfig_1.26.3\" ti_simplelink_wifi_toolbox_root=\"$HOME/ti/simplelink_wifi_toolbox_lin_4_2_4\" chip_generate_link_map_file=true matter_software_ver=\"0x00020000\" matter_software_ver_str=\"0.2.0\"" --export-compile-commands
+gn gen <output-path> --args="ti_sysconfig_root=\"$HOME/ti/sysconfig_1.28.0\" ti_simplelink_wifi_toolbox_root=\"$HOME/ti/simplelink_wifi_toolbox_lin_4_3_23\" chip_generate_link_map_file=true matter_software_ver=\"0x00020000\" matter_software_ver_str=\"0.2.0\"" --export-compile-commands
 
 ninja -C <output-path>
 ```

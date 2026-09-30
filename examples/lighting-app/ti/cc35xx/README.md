@@ -51,9 +51,9 @@ the Texas Instruments devices.
 - XDS110 Programmer/Debugger
 
 **Software:**
-- SimpleLink Wi-Fi SDK `10.10.01.08`
-- SysConfig `1.26.3`
-- SimpleLink Wi-Fi Toolbox `4.2.4`
+- SimpleLink Wi-Fi SDK `10.20.00.39`
+- SysConfig `1.28.0`
+- SimpleLink Wi-Fi Toolbox `4.3.23`
 
 ## Building
 
@@ -89,7 +89,7 @@ Ninja to build the executable.
 
     ```
     $ cd {matter-root}/examples/lighting-app/ti/cc35xx
-    $ gn gen out/debug --args="ti_sysconfig_root=\"$HOME/ti/sysconfig_1.26.3\" ti_simplelink_wifi_toolbox_root=\"$HOME/ti/simplelink_wifi_toolbox_lin_4_2_4\""
+    $ gn gen out/debug --args="ti_sysconfig_root=\"$HOME/ti/sysconfig_1.28.0\" ti_simplelink_wifi_toolbox_root=\"$HOME/ti/simplelink_wifi_toolbox_lin_4_3_23\""
     $ ninja -C out/debug
 
     ```
@@ -98,7 +98,7 @@ Ninja to build the executable.
     version overrides for OTA updates or additional features:
 
     ```
-    gn gen out/debug --args="ti_sysconfig_root=\"$HOME/ti/sysconfig_1.26.3\" ti_simplelink_wifi_toolbox_root=\"$HOME/ti/simplelink_wifi_toolbox_lin_4_2_4\" matter_software_ver=\"0x00020000\" matter_software_ver_str=\"0.2.0\" target_defines=[\"TI_ATTESTATION_CREDENTIALS=1\"]"
+    gn gen out/debug --args="ti_sysconfig_root=\"$HOME/ti/sysconfig_1.28.0\" ti_simplelink_wifi_toolbox_root=\"$HOME/ti/simplelink_wifi_toolbox_lin_4_3_23\" matter_software_ver=\"0x00020000\" matter_software_ver_str=\"0.2.0\" target_defines=[\"TI_ATTESTATION_CREDENTIALS=1\"]"
     ```
     **Note:** build_cc35xx_lighting_app.sh script can be used for building this example. Modify the paths for syscfg and others in the script if the default is not valid for your setup.
 
@@ -108,7 +108,7 @@ Loading the built image onto a LaunchPad is supported via the SimpleLink Wi-Fi T
 
 ```
 cd {simplelink-wifi-toolbox-install-dir}
-sudo ./simplelink-wifi-toolbox programmer -i XDS110 -param1 auto programming --tool_settings {matter-root}/examples/lighting-app/ti/cc35xx/out/debug/tool_settings.json --verbose
+sudo ./simplelink-wifi-toolbox programmer -i XDS110 -param1 auto programming --tool_settings {matter-root}/examples/lighting-app/ti/cc35xx/out/debug/toolbox/tool_settings.json --verbose
 ```
 
 For more details on programming with the Wi-Fi Toolbox, refer to the [Programmer User Guide][programmer_user_guide].
@@ -253,7 +253,7 @@ Additionally, we welcome any feedback.
 [matter]: 
     https://csa-iot.org/all-solutions/matter/
 [simplelink-wifi-sdk]: 
-    https://www.ti.com/tool/download/SIMPLELINK-WIFI-SDK/9.22.00.15
+    https://www.ti.com/tool/download/SIMPLELINK-WIFI-SDK/10.20.00.39
 [ccs]: 
     https://www.ti.com/tool/CCSTUDIO
 [ccs_after_launch]:
@@ -271,6 +271,6 @@ Additionally, we welcome any feedback.
 [matter-fabric-formation]:
     https://dev.ti.com/tirex/explore/node?isTheia=false&node=A__AaOmgef6GwJcKObNX9npTQ__com.ti.SIMPLELINK_ACADEMY_CC13XX_CC26XX_SDK__AfkT0vQ__LATEST   
 [programmer_user_guide]:
-    https://software-dl.ti.com/simplelink/esd/simplelink_wifi_sdk/10.10.00.18/exports/docs/WiFi-toolbox/html/WiFi-toolbox/programmer_user_guide.html
+    https://dev.ti.com/tirex/explore/content/simplelink_wifi_sdk_10_20_00_39/docs/WiFi-toolbox/html/WiFi-toolbox/programmer_index.html#programmer-user-s-guide
 [ota-guide]: 
     ../../../../docs/platforms/ti/cc35xx_matter_v1.5_ota_update_guide.md

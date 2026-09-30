@@ -20,7 +20,7 @@
 
 #include <platform/NetworkCommissioning.h>
 #include <system/SystemLayer.h>
-#include "wlan_if_cc35xx.h"
+#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
 
 namespace chip {
 namespace DeviceLayer {

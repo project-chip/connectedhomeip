@@ -26,9 +26,7 @@
 #include <platform/ti/cc35xx/ti_wifi_structs.h>
 
 #include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/osi_kernel.h>
-// Use local copy of wlan_if.h with fix for profile API C linkage
-// TODO: [MATTER-455] Remove this and use SDK header once the fix is applied in SDK
-#include "wlan_if_cc35xx.h"
+#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
 
 #include <cstring>
 

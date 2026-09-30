@@ -39,7 +39,7 @@
 
 // ==================== Security Adaptations ====================
 
-#define CHIP_CONFIG_SHA256_CONTEXT_SIZE (sizeof(unsigned int) * 76)
+#define CHIP_CONFIG_SHA256_CONTEXT_SIZE (sizeof(unsigned int) * 172)
 
 // Workaround: TI DDK does not support psa_import_key with PSA_KEY_TYPE_DERIVE.
 // PSASessionKeystore will store raw HKDF key bytes and use the

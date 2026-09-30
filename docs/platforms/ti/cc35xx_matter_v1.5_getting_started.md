@@ -8,15 +8,15 @@
 
 **Software:**
 - Ubuntu 22.04 (host machine)
-- SimpleLink Wi-Fi SDK `10.10.01.08`
-- SysConfig `1.26.3`
-- SimpleLink Wi-Fi Toolbox `4.2.4`
+- SimpleLink Wi-Fi SDK `10.20.00.39`
+- SysConfig `1.28.0`
+- SimpleLink Wi-Fi Toolbox `4.3.23`
 - cmake `3.21.3`
 - arm gnu toolchain `12.3.rel1`
 
 > **Note:** 
->- The SimpleLink Wi-Fi SDK `10.10.01.08` is included as a git submodule and fetched via `checkout_submodules.py`
->- SysConfig and SimpleLink Wi-Fi Toolbox can be either installed separately or can be installed with SimpleLink Wi-Fi SDK `10.10.01.08` installer.
+>- The SimpleLink Wi-Fi SDK `10.20.00.39` is included as a git submodule and fetched via `checkout_submodules.py`
+>- SysConfig and SimpleLink Wi-Fi Toolbox can be either installed separately or can be installed with SimpleLink Wi-Fi SDK `10.20.00.39` installer.
 
 ---
 
