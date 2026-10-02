@@ -19,12 +19,6 @@ from zipfile import ZipFile
 
 logger = logging.getLogger(__name__)
 
-try:
-    import dload
-except ImportError:
-    logger.error("dload package is required. Install it with: pip install dload")
-    sys.exit(1)
-
 
 def setup_logging(verbose=False):
     """Configure logging level and format based on verbosity setting."""
@@ -39,6 +33,7 @@ def get_platform_vars():
         platform_name = "mac"
     elif platform == "linux":
         platform_name = "linux"
+        host_arch = "x64"
     else:
         logger.error("Platform %s is not supported (Linux and macOS only)", platform)
         sys.exit(1)
@@ -196,7 +191,7 @@ def download_slt_cli():
     logger.info("Downloading and unzipping slt-cli...")
     slt_zip_path = os.path.join(tools_folder_path, "slt.zip")
     try:
-        dload.save(slt_cli_url, slt_zip_path)
+        subprocess.run(["curl", "-fsSL", "--max-time", "120", slt_cli_url, "-o", slt_zip_path], check=True)
         with ZipFile(slt_zip_path, 'r') as zObject:
             # Check for path traversal vulnerabilities before extracting
             for member in zObject.infolist():
