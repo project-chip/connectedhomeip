@@ -267,6 +267,9 @@ std::optional<DataModel::ActionReturnStatus> CodegenDataModelProvider::InvokeCom
                                                                                      TLV::TLVReader & input_arguments,
                                                                                      CommandHandler * handler)
 {
+    VerifyOrReturnError(emberAfFindEndpointType(request.path.mEndpointId) != nullptr,
+                        Protocols::InteractionModel::Status::UnsupportedEndpoint);
+
     // Codegen logic specific: CommandHandlerInterface is tried BEFORE the server cluster interface, so that applications
     // that installed a CommandHandlerInterface before the cluster was converted to a server cluster interface keep working.
     // Same rule as AttributeAccessInterface in ReadAttribute/WriteAttribute, and only for ember-registered clusters.
@@ -290,7 +293,6 @@ std::optional<DataModel::ActionReturnStatus> CodegenDataModelProvider::InvokeCom
             }
         }
     }
-
     if (auto * cluster = mRegistry.Get(request.path); cluster != nullptr)
     {
         return cluster->InvokeCommand(request, input_arguments, handler);
@@ -357,6 +359,8 @@ std::optional<unsigned> CodegenDataModelProvider::TryFindEndpointIndex(EndpointI
 
 CHIP_ERROR CodegenDataModelProvider::EventInfo(const ConcreteEventPath & path, DataModel::EventEntry & eventInfo)
 {
+    VerifyOrReturnError(emberAfFindEndpointType(path.mEndpointId) != nullptr, CHIP_ERROR_NOT_FOUND);
+
     if (auto * cluster = mRegistry.Get(path); cluster != nullptr)
     {
         return cluster->EventInfo(path, eventInfo);
@@ -455,6 +459,9 @@ CHIP_ERROR CodegenDataModelProvider::ServerClusters(EndpointId endpointId,
 CHIP_ERROR CodegenDataModelProvider::Attributes(const ConcreteClusterPath & path,
                                                 ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder)
 {
+    // Cluster registrations can outlive endpoint enablement. Do not expose children of an unavailable endpoint.
+    VerifyOrReturnError(emberAfFindEndpointType(path.mEndpointId) != nullptr, CHIP_ERROR_NOT_FOUND);
+
     if (auto * cluster = mRegistry.Get(path); cluster != nullptr)
     {
         return cluster->Attributes(path, builder);
@@ -549,6 +556,8 @@ const EmberAfCluster * CodegenDataModelProvider::FindServerCluster(const Concret
 CHIP_ERROR CodegenDataModelProvider::AcceptedCommands(const ConcreteClusterPath & path,
                                                       ReadOnlyBufferBuilder<DataModel::AcceptedCommandEntry> & builder)
 {
+    VerifyOrReturnError(emberAfFindEndpointType(path.mEndpointId) != nullptr, CHIP_ERROR_NOT_FOUND);
+
     // Same precedence as InvokeCommand: CommandHandlerInterface first, then the server cluster interface.
     // Some CommandHandlerInterface instances are registered of ALL endpoints, so make sure first that
     // the cluster actually exists on this endpoint before asking the CommandHandlerInterface what commands
@@ -594,6 +603,8 @@ CHIP_ERROR CodegenDataModelProvider::AcceptedCommands(const ConcreteClusterPath 
 
 CHIP_ERROR CodegenDataModelProvider::GeneratedCommands(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<CommandId> & builder)
 {
+    VerifyOrReturnError(emberAfFindEndpointType(path.mEndpointId) != nullptr, CHIP_ERROR_NOT_FOUND);
+
     // Same precedence as InvokeCommand: CommandHandlerInterface first, then the server cluster interface.
     // Some CommandHandlerInterface instances are registered of ALL endpoints, so make sure first that
     // the cluster actually exists on this endpoint before asking the CommandHandlerInterface what commands
