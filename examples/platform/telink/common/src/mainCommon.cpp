@@ -35,6 +35,10 @@
 #include <platform/OpenThread/GenericNetworkCommissioningThreadDriver.h>
 #endif
 
+#if CONFIG_CHIP_NFC_BASED_COMMISSIONING
+#include <platform/internal/NFCCommissioningManager.h>
+#endif
+
 #ifdef CONFIG_USB_DEVICE_STACK
 #include <zephyr/usb/usb_device.h>
 #endif /* CONFIG_USB_DEVICE_STACK */
@@ -191,6 +195,14 @@ int main(void)
     err = CHIP_ERROR_INTERNAL;
     goto exit;
 #endif /* CHIP_DEVICE_CONFIG_ENABLE_THREAD */
+
+#if CONFIG_CHIP_NFC_BASED_COMMISSIONING
+    err = DeviceLayer::Internal::NFCCommissioningMgrImpl().ConfigureOnboardingPayload();
+    if (err != CHIP_NO_ERROR)
+    {
+        LOG_ERR("ConfigureOnboardingPayload fail");
+    }
+#endif /* CONFIG_CHIP_NFC_BASED_COMMISSIONING */
 
     err = GetAppTask().StartApp();
 
