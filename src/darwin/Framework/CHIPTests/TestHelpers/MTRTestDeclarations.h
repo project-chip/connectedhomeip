@@ -56,9 +56,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)syncRunOnWorkQueue:(void (^)(void))block error:(NSError * __autoreleasing *)error;
 - (void)asyncDispatchToMatterQueue:(dispatch_block_t)block errorHandler:(nullable MTRDeviceErrorHandler)errorHandler;
 - (nullable MTRDevice *)_existingDeviceForNodeID:(NSNumber *)nodeID;
+- (void)operationalInstanceAdded:(NSNumber *)nodeID;
 @property (nonatomic, readonly, nullable) id<MTRDeviceControllerDataStoreAttributeStoreMethods> controllerDataStore;
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDeviceController *> * concurrentSubscriptionPool;
 @property (nonatomic, readonly, nullable) NSNumber * compressedFabricID;
+@end
+
+@interface MTRBaseDevice (Test)
+- (void)invalidateCASESession;
 @end
 
 MTR_TESTABLE_DIRECT_MEMBERS
@@ -104,6 +109,7 @@ MTR_TESTABLE_DIRECT_MEMBERS
                          networkCommissioningStatus:(nullable NSNumber *)networkCommissioningStatus
                            connectNetworkErrorValue:(nullable NSNumber *)connectNetworkErrorValue
                                           debugText:(nullable NSString *)debugText;
+- (BOOL)unitTestIsResolvingAddressForNodeID:(NSNumber *)nodeID;
 @end
 
 @interface MTRBaseDevice (TestDebug)
