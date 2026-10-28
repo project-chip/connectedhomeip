@@ -218,7 +218,12 @@ int AppTask::Init()
     cc35xxLogInit();
 
     // Init Chip memory management before the stack
-    Platform::MemoryInit();
+    if (Platform::MemoryInit() != CHIP_NO_ERROR)
+    {
+        PLAT_LOG("Platform::MemoryInit() failed");
+        while (1)
+            ;
+    }
 
     PLAT_LOG("Software Version: %d", CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION);
     PLAT_LOG("Software Version String: %s", CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION_STRING);
@@ -279,9 +284,15 @@ int AppTask::Init()
         0, &chip::DeviceLayer::NetworkCommissioning::CC35XXWiFiDriver::GetInstance());
     LogErrorOnFailure(sNetCommInstance.Init());
 
-    Server::GetInstance().Init(initParams);
+    ret = Server::GetInstance().Init(initParams);
+    if (ret != CHIP_NO_ERROR)
+    {
+        PLAT_LOG("Server::Init() failed: %s", ErrorStr(ret));
+        while (1)
+            ;
+    }
 
-    PlatformMgr().AddEventHandler(DeviceEventCallback, reinterpret_cast<intptr_t>(nullptr));
+    LogErrorOnFailure(PlatformMgr().AddEventHandler(DeviceEventCallback, reinterpret_cast<intptr_t>(nullptr)));
 
     uiInit();
 

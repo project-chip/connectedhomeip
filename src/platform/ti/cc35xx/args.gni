@@ -30,6 +30,9 @@ chip_crypto_psa_aead_single_part = true
 lwip_platform = "cc35xx"
 
 chip_inet_config_enable_ipv4 = true
+# Disable tcp support as chip_crypto_psa_aead_single_part cannot be combined with chip_inet_config_enable_tcp_endpoint
+# See src/crypto/BUILD.gn
+chip_inet_config_enable_tcp_endpoint = false
 
 chip_build_tests = false
 

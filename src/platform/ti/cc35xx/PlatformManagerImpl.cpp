@@ -61,7 +61,7 @@ CHIP_ERROR PlatformManagerImpl::_InitChipStack(void)
     err = Internal::GenericPlatformManagerImpl_FreeRTOS<PlatformManagerImpl>::_InitChipStack();
     SuccessOrExit(err);
 
-    SystemLayer().StartTimer(System::Clock::Seconds32(kSecondsPerHour), UpdateOperationalHours, nullptr);
+    LogErrorOnFailure(SystemLayer().StartTimer(System::Clock::Seconds32(kSecondsPerHour), UpdateOperationalHours, nullptr));
 
 exit:
     return err;
@@ -73,14 +73,14 @@ void PlatformManagerImpl::UpdateOperationalHours(System::Layer * systemLayer, vo
 
     if (ConfigurationMgr().GetTotalOperationalHours(totalOperationalHours) == CHIP_NO_ERROR)
     {
-        ConfigurationMgr().StoreTotalOperationalHours(totalOperationalHours + 1);
+        LogErrorOnFailure(ConfigurationMgr().StoreTotalOperationalHours(totalOperationalHours + 1));
     }
     else
     {
         ChipLogError(DeviceLayer, "Failed to get total operational hours of the Node");
     }
 
-    SystemLayer().StartTimer(System::Clock::Seconds32(kSecondsPerHour), UpdateOperationalHours, nullptr);
+    LogErrorOnFailure(SystemLayer().StartTimer(System::Clock::Seconds32(kSecondsPerHour), UpdateOperationalHours, nullptr));
 }
 
 void PlatformManagerImpl::_Shutdown()

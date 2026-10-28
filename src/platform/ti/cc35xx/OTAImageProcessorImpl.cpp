@@ -45,25 +45,25 @@ namespace chip {
 
 CHIP_ERROR OTAImageProcessorImpl::PrepareDownload()
 {
-    PlatformMgr().ScheduleWork(HandlePrepareDownload, reinterpret_cast<intptr_t>(this));
+    ReturnErrorOnFailure(PlatformMgr().ScheduleWork(HandlePrepareDownload, reinterpret_cast<intptr_t>(this)));
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR OTAImageProcessorImpl::Finalize()
 {
-    PlatformMgr().ScheduleWork(HandleFinalize, reinterpret_cast<intptr_t>(this));
+    ReturnErrorOnFailure(PlatformMgr().ScheduleWork(HandleFinalize, reinterpret_cast<intptr_t>(this)));
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR OTAImageProcessorImpl::Apply()
 {
-    PlatformMgr().ScheduleWork(HandleApply, reinterpret_cast<intptr_t>(this));
+    ReturnErrorOnFailure(PlatformMgr().ScheduleWork(HandleApply, reinterpret_cast<intptr_t>(this)));
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR OTAImageProcessorImpl::Abort()
 {
-    PlatformMgr().ScheduleWork(HandleAbort, reinterpret_cast<intptr_t>(this));
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(HandleAbort, reinterpret_cast<intptr_t>(this)));
     return CHIP_NO_ERROR;
 }
 
@@ -81,7 +81,7 @@ CHIP_ERROR OTAImageProcessorImpl::ProcessBlock(ByteSpan & block)
         return err;
     }
 
-    PlatformMgr().ScheduleWork(HandleProcessBlock, reinterpret_cast<intptr_t>(this));
+    ReturnErrorOnFailure(PlatformMgr().ScheduleWork(HandleProcessBlock, reinterpret_cast<intptr_t>(this)));
     return CHIP_NO_ERROR;
 }
 

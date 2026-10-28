@@ -73,7 +73,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     err = Internal::GenericConfigurationManagerImpl<CC35XXConfig>::Init();
     SuccessOrExit(err);
 
-    IncreaseBootCount();
+    LogErrorOnFailure(IncreaseBootCount());
 exit:
     return err;
 }
@@ -86,7 +86,7 @@ bool ConfigurationManagerImpl::CanFactoryReset()
 
 void ConfigurationManagerImpl::InitiateFactoryReset()
 {
-    PlatformMgr().ScheduleWork(DoFactoryReset);
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(DoFactoryReset));
 }
 
 CHIP_ERROR ConfigurationManagerImpl::GetRebootCount(uint32_t & rebootCount)
