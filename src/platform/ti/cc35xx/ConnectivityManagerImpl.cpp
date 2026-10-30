@@ -306,7 +306,8 @@ void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
             memcpy(scanResults[index].ssid, entry.Ssid, ssidLen);
             memcpy(scanResults[index].bssid, entry.Bssid, 6);
             scanResults[index].channel = entry.Channel;
-            scanResults[index].rssi    = entry.Rssi;
+            scanResults[index].signal.type = chip::DeviceLayer::NetworkCommissioning::WirelessSignalType::kdBm;
+            scanResults[index].signal.strength = entry.Rssi;
 
             // Map SDK SecurityInfo bits to Matter WiFiSecurityBitmap
             using WiFiSecBitmap = chip::app::Clusters::NetworkCommissioning::WiFiSecurityBitmap;
@@ -614,7 +615,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
 
     // Load saved WiFi credentials from KVS
     NetworkCommissioning::CC35XXWiFiDriver & wifiDriver = NetworkCommissioning::CC35XXWiFiDriver::GetInstance();
-    wifiDriver.Init();
+    ReturnErrorOnFailure(wifiDriver.Init());
     
      if (!wifiDriver.HasStagedNetwork())
     {

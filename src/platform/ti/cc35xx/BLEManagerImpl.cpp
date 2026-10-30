@@ -143,7 +143,7 @@ CHIP_ERROR BLEManagerImpl::_Init()
     SuccessOrExit(err);
 
     // Kick off the BLE state machine on the CHIP task.
-    PlatformMgr().ScheduleWork(DriveBLEState, 0);
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
 
 exit:
     return err;
@@ -166,7 +166,7 @@ CHIP_ERROR BLEManagerImpl::_SetAdvertisingEnabled(bool val)
     mFlags.Set(Flags::kFastAdvertisingEnabled, val);
     mFlags.Set(Flags::kAdvertisingRefreshNeeded, 1);
     mFlags.Set(Flags::kAdvertisingEnabled, val);
-    PlatformMgr().ScheduleWork(DriveBLEState, 0);
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
     return CHIP_NO_ERROR;
 }
 
@@ -184,7 +184,7 @@ CHIP_ERROR BLEManagerImpl::_SetAdvertisingMode(BLEAdvertisingMode mode)
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
     mFlags.Set(Flags::kAdvertisingRefreshNeeded);
-    PlatformMgr().ScheduleWork(DriveBLEState, 0);
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
     return CHIP_NO_ERROR;
 }
 
@@ -326,7 +326,7 @@ CHIP_ERROR BLEManagerImpl::CloseConnection(BLE_CONNECTION_OBJECT conId)
     }
 
     mFlags.Set(Flags::kAdvertisingRefreshNeeded);
-    PlatformMgr().ScheduleWork(DriveBLEState, 0);
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
     return CHIP_NO_ERROR;
 }
 
@@ -340,7 +340,7 @@ uint16_t BLEManagerImpl::GetMTU(BLE_CONNECTION_OBJECT conId) const
 void BLEManagerImpl::NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId)
 {
     ChipLogDetail(DeviceLayer, "CHIPoBLE connection closed notification (con %u)", conId);
-    CloseConnection(conId);
+    LogErrorOnFailure(CloseConnection(conId));
 }
 
 // ===== Internal helpers =====
@@ -756,13 +756,13 @@ int BLEManagerImpl::ble_svr_gap_event(struct ble_gap_event * event, void * arg)
         if (event->connect.status == 0)
         {
             ChipLogProgress(DeviceLayer, "BLE: GAP connected (con %u)", connHandle);
-            PlatformMgr().ScheduleWork(HandleGAPConnect, static_cast<intptr_t>(connHandle));
+            LogErrorOnFailure(PlatformMgr().ScheduleWork(HandleGAPConnect, static_cast<intptr_t>(connHandle)));
         }
         else
         {
             ChipLogError(DeviceLayer, "BLE: GAP connect failed status=%d", event->connect.status);
             // Restart advertising
-            PlatformMgr().ScheduleWork(DriveBLEState, 0);
+            LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
         }
         break;
     }
@@ -771,7 +771,7 @@ int BLEManagerImpl::ble_svr_gap_event(struct ble_gap_event * event, void * arg)
         // Pack conn_handle + reason into intptr_t
         intptr_t disconnArg = (static_cast<intptr_t>(event->disconnect.conn.conn_handle) << 8) |
                               static_cast<intptr_t>(event->disconnect.reason);
-        PlatformMgr().ScheduleWork(HandleGAPDisconnect, disconnArg);
+        LogErrorOnFailure(PlatformMgr().ScheduleWork(HandleGAPDisconnect, disconnArg));
         break;
     }
 
@@ -812,7 +812,7 @@ int BLEManagerImpl::ble_svr_gap_event(struct ble_gap_event * event, void * arg)
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
         // Advertising instance stopped — refresh state
-        PlatformMgr().ScheduleWork(DriveBLEState, 0);
+        LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
         break;
 
     default:
@@ -864,7 +864,7 @@ void BLEManagerImpl::HandleGAPConnect(intptr_t connHandle)
     // Stop advertising immediately when at max connections (don't wait for DriveBLEState)
     if (sInstance.mNumGAPCons >= kMaxConnections && sInstance.mFlags.Has(Flags::kAdvertising))
     {
-        sInstance.StopAdvertising();
+        LogErrorOnFailure(sInstance.StopAdvertising());
         sInstance.mFlags.Clear(Flags::kAdvertising);
         ChipLogProgress(DeviceLayer, "CHIPoBLE advertising stopped (max connections)");
     }
@@ -893,7 +893,7 @@ void BLEManagerImpl::HandleGAPDisconnect(intptr_t arg)
     if (sInstance.mNumGAPCons < kMaxConnections && sInstance.mFlags.Has(Flags::kAdvertisingEnabled))
     {
         sInstance.mFlags.Set(Flags::kAdvertisingRefreshNeeded);
-        PlatformMgr().ScheduleWork(DriveBLEState, 0);
+        LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
     }
 }
 
@@ -918,7 +918,7 @@ void BLEManagerImpl::HandleTXCharCCCDWrite(intptr_t arg)
 
     if (indicationsEnabled)
     {
-        sInstance.SetSubscribed(connHandle);
+        LogErrorOnFailure(sInstance.SetSubscribed(connHandle));
     }
     else
     {

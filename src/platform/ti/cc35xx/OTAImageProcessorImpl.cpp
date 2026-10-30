@@ -125,7 +125,11 @@ CHIP_ERROR OTAImageProcessorImpl::ConfirmCurrentImage()
     {
         ChipLogError(SoftwareUpdate, "Version mismatch: running %" PRIu32 ", expected %" PRIu32, currentVersion, targetVersion);
         // Roll back — bootloader will revert to the previous image on next boot
-        psa_fwu_reject(PSA_ERROR_INVALID_ARGUMENT);
+        psa_status_t status = psa_fwu_reject(PSA_ERROR_INVALID_ARGUMENT);
+        if (status != PSA_SUCCESS && status != PSA_SUCCESS_REBOOT)
+        {
+            ChipLogError(SoftwareUpdate, "psa_fwu_reject failed: %" PRId32, (int32_t) status);
+        }
         psa_fwu_request_reboot();
         return CHIP_ERROR_INCORRECT_STATE;
     }
@@ -263,7 +267,7 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
     if (s1 != PSA_SUCCESS || s2 != PSA_SUCCESS)
     {
         ChipLogError(SoftwareUpdate, "Failed to query Vendor Image slots");
-        imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
+        LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL));
         return;
     }
 
@@ -279,7 +283,7 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
     {
         ChipLogError(SoftwareUpdate, "Cannot determine staging slot (primary flags: %d %d)", (int) info1.impl.Primary,
                      (int) info2.impl.Primary);
-        imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
+        LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL));
         return;
     }
 
@@ -288,7 +292,7 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
     CHIP_ERROR err = PrepareSlot(imageProcessor->mStagingSlot);
     if (err != CHIP_NO_ERROR)
     {
-        imageProcessor->mDownloader->OnPreparedForDownload(err);
+        LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(err));
         return;
     }
 
@@ -301,7 +305,7 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
     imageProcessor->mParams.downloadedBytes = 0;
     imageProcessor->mHeaderParser.Init();
 
-    imageProcessor->mDownloader->OnPreparedForDownload(CHIP_NO_ERROR);
+    LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_NO_ERROR));
 }
 
 void OTAImageProcessorImpl::HandleProcessBlock(intptr_t context)
@@ -330,7 +334,7 @@ void OTAImageProcessorImpl::HandleProcessBlock(intptr_t context)
         {
             // Header not yet complete — entire block was consumed by the parser
             imageProcessor->mParams.downloadedBytes += imageProcessor->mBlock.size();
-            imageProcessor->mDownloader->FetchNextData();
+            LogErrorOnFailure(imageProcessor->mDownloader->FetchNextData());
             return;
         }
         if (err != CHIP_NO_ERROR)
@@ -404,7 +408,7 @@ void OTAImageProcessorImpl::HandleProcessBlock(intptr_t context)
 
     cc35xxLog("Downloaded %lu / %lu bytes", (unsigned long) imageProcessor->mParams.downloadedBytes,
              (unsigned long) imageProcessor->mParams.totalFileBytes);
-    imageProcessor->mDownloader->FetchNextData();
+    LogErrorOnFailure(imageProcessor->mDownloader->FetchNextData());
 }
 
 void OTAImageProcessorImpl::HandleFinalize(intptr_t context)
@@ -421,7 +425,7 @@ void OTAImageProcessorImpl::HandleFinalize(intptr_t context)
         ChipLogError(SoftwareUpdate, "psa_fwu_finish failed: %" PRId32, (int32_t) status);
     }
 
-    imageProcessor->ReleaseBlock();
+    LogErrorOnFailure(imageProcessor->ReleaseBlock());
     cc35xxLog("OTA image download complete (%lu bytes)", (unsigned long) imageProcessor->mParams.downloadedBytes);
 }
 
@@ -463,8 +467,16 @@ void OTAImageProcessorImpl::HandleAbort(intptr_t context)
         {
         case PSA_FWU_WRITING:
         case PSA_FWU_CANDIDATE:
-            psa_fwu_cancel(slot);
-            psa_fwu_clean(slot);
+            status = psa_fwu_cancel(slot);
+            if (status != PSA_SUCCESS)
+            {
+                ChipLogError(SoftwareUpdate, "psa_fwu_cancel(%d) failed: %" PRId32, (int) slot, (int32_t) status);
+            }
+            status = psa_fwu_clean(slot);
+            if (status != PSA_SUCCESS)
+            {
+                ChipLogError(SoftwareUpdate, "psa_fwu_clean(%d) failed: %" PRId32, (int) slot, (int32_t) status);
+            }
             break;
 
         case PSA_FWU_STAGED:
@@ -478,7 +490,11 @@ void OTAImageProcessorImpl::HandleAbort(intptr_t context)
         case PSA_FWU_FAILED:
         case PSA_FWU_UPDATED:
         case PSA_FWU_REJECTED:
-            psa_fwu_clean(slot);
+            status = psa_fwu_clean(slot);
+            if (status != PSA_SUCCESS)
+            {
+                ChipLogError(SoftwareUpdate, "psa_fwu_clean(%d) failed: %" PRId32, (int) slot, (int32_t) status);
+            }
             break;
 
         default:
@@ -486,7 +502,7 @@ void OTAImageProcessorImpl::HandleAbort(intptr_t context)
         }
     }
 
-    imageProcessor->ReleaseBlock();
+    LogErrorOnFailure(imageProcessor->ReleaseBlock());
     ChipLogProgress(SoftwareUpdate, "OTA aborted, staging slot %d cleaned up", (int) slot);
 }
 
@@ -496,14 +512,14 @@ CHIP_ERROR OTAImageProcessorImpl::SetBlock(ByteSpan & block)
 {
     if (!IsSpanUsable(block))
     {
-        ReleaseBlock();
+        LogErrorOnFailure(ReleaseBlock());
         return CHIP_NO_ERROR;
     }
     if (mBlock.size() < block.size())
     {
         if (!mBlock.empty())
         {
-            ReleaseBlock();
+            LogErrorOnFailure(ReleaseBlock());
         }
         uint8_t * buf = static_cast<uint8_t *>(chip::Platform::MemoryAlloc(block.size()));
         if (buf == nullptr)
