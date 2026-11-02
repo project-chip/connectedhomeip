@@ -245,12 +245,22 @@ CHIP_ERROR CommissionerDeclaration::ReadPayload(uint8_t * udcPayload, size_t pay
         default:
             break;
         }
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(AppServer, "CommissionerDeclaration::ReadPayload read error %" CHIP_ERROR_FORMAT, err.Format());
+            return err;
+        }
     }
 
     if (err == CHIP_END_OF_TLV)
     {
         // Exiting container
         ReturnErrorOnFailure(reader.ExitContainer(outerContainerType));
+    }
+    else
+    {
+        ChipLogError(AppServer, "CommissionerDeclaration::ReadPayload exiting early error %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
     }
 
     ChipLogProgress(AppServer, "UDC TLV parse complete");
