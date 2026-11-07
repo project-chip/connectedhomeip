@@ -61,6 +61,8 @@ public:
         mPairer->mCurrentPASEParameters.SetValue(params);
     }
 
+    void SetConnectionType(Controller::SetupCodePairerBehaviour type) { mPairer->mConnectionType = type; }
+
     void ExpectPASEEstablishment() { mPairer->ExpectPASEEstablishment(); }
 
     void SetSetupPayload(const SetupPayload & payload) { mPairer->mSetupPayloads = { payload }; }
