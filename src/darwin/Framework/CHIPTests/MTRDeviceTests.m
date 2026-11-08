@@ -98,6 +98,28 @@ static MTRBaseDevice * GetConnectedDevice(void)
 - (void)asyncDispatchToMatterQueue:(dispatch_block_t)block errorHandler:(nullable MTRDeviceErrorHandler)errorHandler;
 @end
 
+@interface MTRDevice (ExpectedValueTests)
+// The value a read returns right now: the expected value if one is in effect, else the cached value.
+- (nullable NSDictionary<NSString *, id> *)_attributeValueDictionaryForAttributePath:(MTRAttributePath *)attributePath;
+@end
+
+// Enqueues a work item that holds the device's work queue for `seconds`, so that work enqueued after it stays
+// queued until then.  The returned array gets one entry, the time the hold ended, just before the queue moves on.
+static NSMutableArray<NSDate *> * HoldDeviceWorkQueue(MTRDevice * device, NSTimeInterval seconds)
+{
+    NSMutableArray<NSDate *> * releaseTimes = [NSMutableArray array];
+    MTRAsyncWorkItem * holdItem = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
+    [holdItem setReadyHandler:^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+        [NSThread sleepForTimeInterval:seconds];
+        @synchronized(releaseTimes) {
+            [releaseTimes addObject:[NSDate now]];
+        }
+        workCompletion(MTRAsyncWorkComplete);
+    }];
+    [device.asyncWorkQueue enqueueWorkItem:holdItem description:@"Blocking work item"];
+    return releaseTimes;
+}
+
 @interface MTRDeviceTests : MTRTestCase
 
 @end
@@ -8771,6 +8793,432 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertNotNil(values);
     // Conservatively assume all-clusters-app has more than 100 attributes ready by MTRDevice by subscription establishment time (last count 1308)
     XCTAssertGreaterThan(values.count, 100);
+}
+
+#pragma mark - Expected value test helpers
+
+// These tests use the Int8u attribute of the Unit Testing cluster on endpoint 1.  The device's cache is given a
+// value (kExpectedValueTestCachedValue) that differs from the expected value, so that setting an expected value and
+// rolling it back are both reported.  No subscription is set up, so nothing else changes the cached value.
+static const unsigned kExpectedValueTestCachedValue = 3;
+
+- (MTRAttributePath *)_expectedValueTestPath
+{
+    return [MTRAttributePath attributePathWithEndpointID:@(1)
+                                               clusterID:@(MTRClusterIDTypeUnitTestingID)
+                                             attributeID:@(MTRAttributeIDTypeClusterUnitTestingAttributeInt8uID)];
+}
+
+- (NSDictionary<NSString *, id> *)_expectedValueTestDataValue:(unsigned)value
+{
+    return @{ MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(value) };
+}
+
+// Returns the device for kDeviceId1 with a delegate attached, no subscription, and kExpectedValueTestCachedValue in
+// its cache for the test path.
+- (MTRDevice *)_expectedValueTestDeviceWithDelegate:(MTRDeviceTestDelegateWithSubscriptionSetupOverride * __autoreleasing *)delegateOut
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    XCTestExpectation * cached = [[XCTestExpectation alloc] initWithDescription:@"Cached value injected"];
+    delegate.onReportEnd = ^{
+        [cached fulfill];
+    };
+    MTRAttributePath * path = [self _expectedValueTestPath];
+    [device unitTestInjectAttributeReport:@[ TestAttributeResponseValue(path.endpoint, path.cluster, path.attribute, kExpectedValueTestCachedValue) ]
+                         fromSubscription:YES];
+    [self waitForExpectations:@[ cached ] timeout:kTimeoutInSeconds];
+    delegate.onReportEnd = nil;
+
+    XCTAssertEqualObjects([device _attributeValueDictionaryForAttributePath:path][MTRValueKey], @(kExpectedValueTestCachedValue));
+    *delegateOut = delegate;
+    return device;
+}
+
+// Returns once everything already dispatched to the device queue has run.
+- (void)_waitForDeviceQueue:(MTRDevice *)device
+{
+    __block BOOL ran = NO;
+    [device unitTestSyncRunOnDeviceQueue:^{
+        ran = YES;
+    }];
+    XCTAssertTrue(ran);
+}
+
+// Waits until a hold from HoldDeviceWorkQueue has ended, and returns the time it ended.
+- (NSDate *)_waitForHoldRelease:(NSMutableArray<NSDate *> *)releaseTimes
+{
+    XCTNSPredicateExpectation * released = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary<NSString *, id> * _Nullable bindings) {
+        @synchronized(releaseTimes) {
+            return releaseTimes.count > 0;
+        }
+    }]
+                                                                                         object:nil];
+    [self waitForExpectations:@[ released ] timeout:(3 * kTimeoutInSeconds)];
+    @synchronized(releaseTimes) {
+        return releaseTimes.firstObject;
+    }
+}
+
+// Holds the Matter queue until the returned block is called.  Getting a session for a node completes on the Matter
+// queue, so a request that starts while the hold is in place waits for its session until then.  The hold also ends
+// when the test does.
+- (dispatch_block_t)_holdMatterQueue
+{
+    dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
+    __block BOOL released = NO;
+    [self addTeardownBlock:^{
+        if (!released) {
+            dispatch_semaphore_signal(matterQueueBlocker);
+        }
+    }];
+    [sController asyncDispatchToMatterQueue:^{
+        dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
+    } errorHandler:nil];
+    return ^{
+        released = YES;
+        dispatch_semaphore_signal(matterQueueBlocker);
+    };
+}
+
+
+#pragma mark - User commands ahead of queued reads
+
+// A read of an attribute the device has not cached, so that a read-through is queued (no subscription is set up).
+- (MTRAttributePath *)_userInvokeReadPath
+{
+    return [MTRAttributePath attributePathWithEndpointID:@(1)
+                                               clusterID:@(MTRClusterIDTypeUnitTestingID)
+                                             attributeID:@(MTRAttributeIDTypeClusterUnitTestingAttributeInt16uID)];
+}
+
+// Records "read" in `events` when the read-through for _userInvokeReadPath reports.
+- (void)_recordReadOfUserInvokeReadPathOnDelegate:(MTRDeviceTestDelegate *)delegate events:(NSMutableArray<NSString *> *)events
+{
+    MTRAttributePath * path = [self _userInvokeReadPath];
+    delegate.forceAttributeReportsIfMatchingCache = YES;
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        for (NSDictionary<NSString *, id> * value in data) {
+            if ([value[MTRAttributePathKey] isEqual:path]) {
+                @synchronized(events) {
+                    [events addObject:@"read"];
+                }
+            }
+        }
+    };
+}
+
+- (void)_queueReadThroughOfUserInvokeReadPathOnDevice:(MTRDevice *)device
+{
+    MTRAttributePath * path = [self _userInvokeReadPath];
+    [device readAttributeWithEndpointID:path.endpoint clusterID:path.cluster attributeID:path.attribute params:nil];
+}
+
+- (void)_waitForEvents:(NSMutableArray<NSString *> *)events count:(NSUInteger)count timeout:(NSTimeInterval)timeout
+{
+    XCTNSPredicateExpectation * done = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary * _Nullable bindings) {
+        @synchronized(events) {
+            return events.count >= count;
+        }
+    }]
+                                                                                     object:nil];
+    // The callers check `events` afterwards, so a timeout shows up there as a missing or out-of-order event.
+    (void) [XCTWaiter waitForExpectations:@[ done ] timeout:timeout];
+}
+
+- (void)_userInvokeUnitTestingTestOnDevice:(MTRDevice *)device
+                             expectedValue:(NSNumber * _Nullable)expectedValue
+                                     token:(MTRUserInvokeToken * _Nullable)token
+                                completion:(MTRDeviceResponseHandler)completion
+{
+    NSArray * expectedValues = nil;
+    if (expectedValue) {
+        expectedValues = @[ @{ MTRAttributePathKey : [self _expectedValueTestPath], MTRDataKey : [self _expectedValueTestDataValue:expectedValue.unsignedIntValue] } ];
+    }
+    [device invokeCommandWithEndpointID:@(1)
+                              clusterID:@(MTRClusterIDTypeUnitTestingID)
+                              commandID:@(MTRCommandIDTypeClusterUnitTestingCommandTestID)
+                          commandFields:@{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] }
+                         expectedValues:expectedValues
+                  expectedValueInterval:expectedValues ? @(60000) : nil
+                     timedInvokeTimeout:nil
+                        userInvokeToken:token
+                                  queue:dispatch_get_main_queue()
+                             completion:completion];
+}
+
+- (void)test064_UserInvokeSentBeforeQueuedRead
+{
+    // A user command queued behind a read that has sent nothing is sent first.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    NSMutableArray<NSString *> * events = [NSMutableArray array];
+    [self _recordReadOfUserInvokeReadPathOnDelegate:delegate events:events];
+
+    HoldDeviceWorkQueue(device, 1);
+    [self _queueReadThroughOfUserInvokeReadPathOnDevice:device];
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:[[MTRUserInvokeToken alloc] initWithTimeout:nil] completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        @synchronized(events) {
+            [events addObject:@"invoke"];
+        }
+    }];
+    [self _waitForEvents:events count:2 timeout:(3 * kTimeoutInSeconds)];
+    @synchronized(events) {
+        XCTAssertEqualObjects(events, (@[ @"invoke", @"read" ]));
+    }
+}
+
+- (void)test065_CancelledQueuedInvokeNeverSends
+{
+    // A user command cancelled while still queued completes once, with a cancelled error, is never sent, and leaves
+    // no expected value behind.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    [MTRBaseDevice unitTestResetSingleInvokeSendCount];
+    NSMutableArray<NSError *> * errors = [NSMutableArray array];
+    MTRUserInvokeToken * token = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+
+    NSMutableArray<NSDate *> * releaseTimes = HoldDeviceWorkQueue(device, 1);
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:@(9) token:token completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        [errors addObject:error ?: (NSError *) NSNull.null];
+    }];
+    XCTAssertTrue([token cancel]);
+    [self _waitForHoldRelease:releaseTimes];
+    XCTestExpectation * settle = [[XCTestExpectation alloc] initWithDescription:@"Nothing more arrives"];
+    settle.inverted = YES;
+    [self waitForExpectations:@[ settle ] timeout:1];
+
+    XCTAssertEqual(errors.count, 1);
+    XCTAssertEqual(errors.firstObject.code, MTRErrorCodeCancelled);
+    XCTAssertEqual([MTRBaseDevice unitTestSingleInvokeSendCount], 0);
+    [self _waitForDeviceQueue:device];
+    XCTAssertEqualObjects([device _attributeValueDictionaryForAttributePath:[self _expectedValueTestPath]][MTRValueKey], @(kExpectedValueTestCachedValue));
+}
+
+- (void)test066_CancelAfterSendStillCompletes
+{
+    // A user command already sent is not cancelled: it completes as usual.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    MTRUserInvokeToken * token = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    XCTestExpectation * invokeDone = [[XCTestExpectation alloc] initWithDescription:@"Invoke done"];
+    [device invokeCommandWithEndpointID:@(1)
+                              clusterID:@(MTRClusterIDTypeUnitTestingID)
+                              commandID:@(MTRCommandIDTypeClusterUnitTestingCommandTestBatchHelperRequestID)
+                          commandFields:@{
+                              MTRTypeKey : MTRStructureValueType,
+                              MTRValueKey : @[
+                                  @{ MTRContextTagKey : @(0), MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(1000) } },
+                                  @{ MTRContextTagKey : @(1), MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(1) } },
+                                  @{ MTRContextTagKey : @(2), MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @('a') } },
+                              ]
+                          }
+                         expectedValues:nil
+                  expectedValueInterval:nil
+                     timedInvokeTimeout:nil
+                        userInvokeToken:token
+                                  queue:dispatch_get_main_queue()
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 XCTAssertNil(error);
+                                 [invokeDone fulfill];
+                             }];
+    // The accessory sleeps 1 s before answering, so the command is in flight here.
+    XCTestExpectation * inFlight = [[XCTestExpectation alloc] initWithDescription:@"In flight"];
+    inFlight.inverted = YES;
+    [self waitForExpectations:@[ inFlight ] timeout:0.5];
+    XCTAssertFalse([token cancel]);
+    [self waitForExpectations:@[ invokeDone ] timeout:(3 * kTimeoutInSeconds)];
+}
+
+- (void)test067_CancelWhileWaitingForSessionCompletesOnce
+{
+    // A user command cancelled while it waits for its session is never sent, and its caller hears about it exactly
+    // once: the session arriving later does not complete it a second time.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    [MTRBaseDevice unitTestResetSingleInvokeSendCount];
+    NSMutableArray<NSError *> * errors = [NSMutableArray array];
+    MTRUserInvokeToken * token = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+
+    dispatch_block_t releaseSession = [self _holdMatterQueue];
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:token completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        [errors addObject:error ?: (NSError *) NSNull.null];
+    }];
+    // The work item has started and is waiting for its session.
+    [self _waitForDeviceQueue:device];
+    XCTAssertTrue([token cancel]);
+    releaseSession();
+    XCTestExpectation * settle = [[XCTestExpectation alloc] initWithDescription:@"Nothing more arrives"];
+    settle.inverted = YES;
+    [self waitForExpectations:@[ settle ] timeout:2];
+
+    XCTAssertEqual(errors.count, 1);
+    XCTAssertEqual(errors.firstObject.code, MTRErrorCodeCancelled);
+    XCTAssertEqual([MTRBaseDevice unitTestSingleInvokeSendCount], 0);
+}
+
+- (void)test068_QueuedInvokeFailsAtCallerTimeout
+{
+    // A user command still queued when its caller's timeout elapses fails then with a timeout error, and is never
+    // sent.  The minimum is lowered so the test need not wait for one whole session attempt.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    [MTRDevice unitTestSetUserInvokeMinimumTimeoutOverrideMs:500];
+    [self addTeardownBlock:^{
+        [MTRDevice unitTestSetUserInvokeMinimumTimeoutOverrideMs:0];
+    }];
+    [MTRBaseDevice unitTestResetSingleInvokeSendCount];
+    NSMutableArray<NSDate *> * releaseTimes = HoldDeviceWorkQueue(device, 3);
+    __block NSDate * failedAt;
+    __block NSError * failure;
+    XCTestExpectation * invokeDone = [[XCTestExpectation alloc] initWithDescription:@"Invoke done"];
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:[[MTRUserInvokeToken alloc] initWithTimeout:@(1000)] completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        failedAt = [NSDate now];
+        failure = error;
+        [invokeDone fulfill];
+    }];
+    [self waitForExpectations:@[ invokeDone ] timeout:(3 * kTimeoutInSeconds)];
+    NSDate * releaseTime = [self _waitForHoldRelease:releaseTimes];
+    XCTAssertEqual(failure.code, MTRErrorCodeTimeout);
+    XCTAssertLessThan([failedAt timeIntervalSinceDate:releaseTime], 0, @"failed while still queued");
+    XCTAssertEqual([MTRBaseDevice unitTestSingleInvokeSendCount], 0);
+}
+
+- (void)test069_TimeoutBelowOneSessionAttemptRefused
+{
+    // A caller timeout shorter than one session attempt is refused up front instead of being queued to fail.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    XCTAssertGreaterThan([MTRDevice unitTestUserInvokeMinimumTimeoutMs], 1000);
+    NSUInteger itemsBefore = device.asyncWorkQueue.itemCount;
+    __block NSError * failure;
+    XCTestExpectation * invokeDone = [[XCTestExpectation alloc] initWithDescription:@"Invoke done"];
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:[[MTRUserInvokeToken alloc] initWithTimeout:@(1000)] completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        failure = error;
+        [invokeDone fulfill];
+    }];
+    XCTAssertEqual(device.asyncWorkQueue.itemCount, itemsBefore);
+    [self waitForExpectations:@[ invokeDone ] timeout:kTimeoutInSeconds];
+    XCTAssertEqual(failure.code, MTRErrorCodeInvalidArgument);
+}
+
+- (void)test070_CopiedParamsShareToken
+{
+    // A command made with a copy of its params object is cancelled through the original's token: copies share it.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    MTRUnitTestingClusterTestParams * params = [[MTRUnitTestingClusterTestParams alloc] init];
+    params.userInvokeToken = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    MTRUnitTestingClusterTestParams * copied = [params copy];
+    XCTAssertIdentical(copied.userInvokeToken, params.userInvokeToken);
+
+    __auto_type * cluster = [[MTRClusterUnitTesting alloc] initWithDevice:device endpointID:@(1) queue:dispatch_get_main_queue()];
+    NSMutableArray<NSError *> * errors = [NSMutableArray array];
+    NSMutableArray<NSDate *> * releaseTimes = HoldDeviceWorkQueue(device, 1);
+    [cluster testWithParams:copied expectedValues:nil expectedValueInterval:nil completion:^(NSError * _Nullable error) {
+        [errors addObject:error ?: (NSError *) NSNull.null];
+    }];
+    XCTAssertTrue([params.userInvokeToken cancel]);
+    [self _waitForHoldRelease:releaseTimes];
+    XCTestExpectation * settle = [[XCTestExpectation alloc] initWithDescription:@"Nothing more arrives"];
+    settle.inverted = YES;
+    [self waitForExpectations:@[ settle ] timeout:1];
+    XCTAssertEqual(errors.count, 1);
+    XCTAssertEqual(errors.firstObject.code, MTRErrorCodeCancelled);
+}
+
+- (void)test071_InvokeWithoutTokenStaysInOrder
+{
+    // A command with no token is queued in order, as before: behind the read queued ahead of it.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    NSMutableArray<NSString *> * events = [NSMutableArray array];
+    [self _recordReadOfUserInvokeReadPathOnDelegate:delegate events:events];
+
+    HoldDeviceWorkQueue(device, 1);
+    [self _queueReadThroughOfUserInvokeReadPathOnDevice:device];
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:nil completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        @synchronized(events) {
+            [events addObject:@"invoke"];
+        }
+    }];
+    [self _waitForEvents:events count:2 timeout:(3 * kTimeoutInSeconds)];
+    @synchronized(events) {
+        XCTAssertEqualObjects(events, (@[ @"read", @"invoke" ]));
+    }
+}
+
+- (void)test072_ReadSendsWhenUserInvokeAheadOfItIsCancelled
+{
+    // A read's send is never cancelled: a cancelled user command ahead of it does not stop the read.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    NSMutableArray<NSString *> * events = [NSMutableArray array];
+    [self _recordReadOfUserInvokeReadPathOnDelegate:delegate events:events];
+    MTRUserInvokeToken * token = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+
+    HoldDeviceWorkQueue(device, 1);
+    [self _queueReadThroughOfUserInvokeReadPathOnDevice:device];
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:token completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        @synchronized(events) {
+            [events addObject:@"invoke"];
+        }
+    }];
+    [token cancel];
+    [self _waitForEvents:events count:2 timeout:(3 * kTimeoutInSeconds)];
+    @synchronized(events) {
+        XCTAssertTrue([events containsObject:@"read"]);
+    }
+}
+
+- (void)test073_ReadNotHeldByUserInvokeSendingAlongsideIt
+{
+    // A read and a user command that both get their session in the same Matter queue turn both send: the read does
+    // not wait for the command's response.  The accessory takes 2 s to answer the command.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    NSMutableArray<NSString *> * events = [NSMutableArray array];
+    [self _recordReadOfUserInvokeReadPathOnDelegate:delegate events:events];
+
+    dispatch_block_t releaseSession = [self _holdMatterQueue];
+    [self _queueReadThroughOfUserInvokeReadPathOnDevice:device];
+    [self _waitForDeviceQueue:device];
+    [device invokeCommandWithEndpointID:@(1)
+                              clusterID:@(MTRClusterIDTypeUnitTestingID)
+                              commandID:@(MTRCommandIDTypeClusterUnitTestingCommandTestBatchHelperRequestID)
+                          commandFields:@{
+                              MTRTypeKey : MTRStructureValueType,
+                              MTRValueKey : @[
+                                  @{ MTRContextTagKey : @(0), MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(2000) } },
+                                  @{ MTRContextTagKey : @(1), MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(1) } },
+                                  @{ MTRContextTagKey : @(2), MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @('a') } },
+                              ]
+                          }
+                         expectedValues:nil
+                  expectedValueInterval:nil
+                     timedInvokeTimeout:nil
+                        userInvokeToken:[[MTRUserInvokeToken alloc] initWithTimeout:nil]
+                                  queue:dispatch_get_main_queue()
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 @synchronized(events) {
+                                     [events addObject:@"invoke"];
+                                 }
+                             }];
+    [self _waitForDeviceQueue:device];
+    NSDate * releaseTime = [NSDate now];
+    releaseSession();
+    [self _waitForEvents:events count:1 timeout:(3 * kTimeoutInSeconds)];
+    NSDate * firstEventTime = [NSDate now];
+    @synchronized(events) {
+        XCTAssertEqualObjects(events.firstObject, @"read");
+    }
+    XCTAssertLessThan([firstEventTime timeIntervalSinceDate:releaseTime], 1.5, @"the read did not wait for the command's 2 s response");
+    [self _waitForEvents:events count:2 timeout:(3 * kTimeoutInSeconds)];
 }
 
 @end
