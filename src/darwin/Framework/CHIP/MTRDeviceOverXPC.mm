@@ -23,6 +23,7 @@
 #import "MTRDeviceControllerOverXPC_Internal.h"
 #import "MTRDeviceControllerXPCConnection.h"
 #import "MTRError.h"
+#import "MTRError_Internal.h"
 #import "MTRLogging_Internal.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -43,7 +44,8 @@ typedef void (^MTRFetchProxyHandleCompletion)(MTRDeviceControllerXPCProxyHandle 
 - (void)fetchProxyHandleWithQueue:(dispatch_queue_t)queue completion:(MTRFetchProxyHandleCompletion)completion;
 
 // The XPC paths for writes and invokes.  requestWillBeSent, if not nil, is called right before the request goes to
-// the XPC proxy, and is handled as MTRBaseDevice's own paths handle it.
+// the XPC proxy, and is handled as MTRBaseDevice's own paths handle it: writes always send, and an invoke whose
+// requestWillBeSent returns NO is not sent and completes with CHIP_ERROR_CANCELLED.
 - (void)_writeAttributeOverXPCWithEndpointID:(NSNumber *)endpointID
                                    clusterID:(NSNumber *)clusterID
                                  attributeID:(NSNumber *)attributeID
@@ -363,9 +365,13 @@ typedef void (^MTRFetchProxyHandleCompletion)(MTRDeviceControllerXPCProxyHandle 
             return;
         }
 
-        // The invoke request goes to the XPC proxy now.
-        if (requestWillBeSent) {
-            (void) requestWillBeSent();
+        // The invoke request goes to the XPC proxy now.  As in MTRBaseDevice's own path, NO means the caller cancelled
+        // the command before it was sent: send nothing.
+        if (requestWillBeSent && !requestWillBeSent()) {
+            dispatch_async(queue, ^{
+                completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_CANCELLED]);
+            });
+            return;
         }
         [handle.proxy invokeCommandWithController:self.controllerID
                                            nodeId:self.nodeID.unsignedLongLongValue
