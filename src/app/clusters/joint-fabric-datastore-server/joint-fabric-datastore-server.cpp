@@ -179,13 +179,8 @@ CHIP_ERROR JointFabricDatastoreAttrAccess::ReadGroupList(AttributeValueEncoder &
 CHIP_ERROR JointFabricDatastoreAttrAccess::ReadNodeList(AttributeValueEncoder & aEncoder)
 {
     return aEncoder.EncodeList([&](const auto & encoder) -> CHIP_ERROR {
-        auto entries = Server::GetInstance().GetJointFabricDatastore().GetNodeInformationEntries();
-
-        for (auto & entry : entries)
-        {
-            ReturnErrorOnFailure(encoder.Encode(entry));
-        }
-        return CHIP_NO_ERROR;
+        return Server::GetInstance().GetJointFabricDatastore().ForEachNodeEntry(
+            [&encoder](const app::GenericDatastoreNodeInformationEntry & entry) { return encoder.Encode(entry); });
     });
 }
 
