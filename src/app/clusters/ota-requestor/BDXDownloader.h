@@ -113,6 +113,7 @@ public:
     //   StatusReport START_OFFSET_N/S      kept                discarded             0, restarted in the same attempt
     //   other failure, local abort         kept                discarded             0
     //   BlockAckEOF sent                   cleared             complete image        0
+    //   processor reports a failed check   cleared             discarded             0
     //   EndDownload() with none running    cleared             discarded             0
     //   EndDownload() while preparing      cleared             discarded             0, the queued prepare is stale
     void SetImageIdentity(uint32_t softwareVersion, const ScopedNodeId & provider);

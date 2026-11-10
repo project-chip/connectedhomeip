@@ -253,7 +253,10 @@ CHIP_ERROR BDXDownloader::OnFinalized(CHIP_ERROR status)
 
     if (status != CHIP_NO_ERROR)
     {
+        // The image failed the processor's checks, e.g. its digest does not match its header. The abort discards it, so it is not
+        // resumed either.
         ChipLogError(BDX, "OTA finalize failed: %" CHIP_ERROR_FORMAT, status.Format());
+        mResumeIdentity.reset();
         if (PrepareAbortTransfer(status) && !calledFromFinalize)
         {
             PollTransferSession();
