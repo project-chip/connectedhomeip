@@ -773,7 +773,18 @@ TEST_F(TestOOBAccessors, ModeSelectOOBAccessor)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
-class MockBridgedDeviceManager : public BridgedDeviceManager
+class MockIdentifyDelegate : public Clusters::IdentifyDelegate
+{
+public:
+    void OnIdentifyStart(Clusters::IdentifyCluster &) override {}
+    void OnIdentifyStop(Clusters::IdentifyCluster &) override {}
+    void OnTriggerEffect(Clusters::IdentifyCluster &) override {}
+    bool IsTriggerEffectEnabled() const override { return false; }
+};
+
+// The IdentifyDelegate subobject is a base listed before BridgedDeviceManager, so it outlives the
+// base destructor that unregisters the default aggregator and its Identify cluster.
+class MockBridgedDeviceManager : private MockIdentifyDelegate, public BridgedDeviceManager
 {
 public:
     MockBridgedDeviceManager(CodeDrivenDataModelProvider & provider, EndpointIdAllocator & allocator, TimerDelegate & delegate) :
@@ -796,7 +807,9 @@ public:
 
     DeviceRegistrationEntryOfConcreteType<Aggregator> CreateAggregator() override
     {
-        return { std::make_unique<Aggregator>(mTimerDelegate), nullptr, nullptr };
+        return { std::make_unique<Aggregator>(
+                     Aggregator::Config{ .timerDelegate = mTimerDelegate, .identifyDelegate = *this }),
+                 nullptr, nullptr };
     }
 
 private:
