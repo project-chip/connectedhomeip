@@ -2794,6 +2794,7 @@ endpoint 1 {
     handle command Stop;
     handle command MoveTo;
     handle command Calibrate;
+    handle command GroupedMoveTo;
   }
 }
 endpoint 2 {
