@@ -162,8 +162,8 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             TestStep(4, "Allow the DUT transfer data before canceling the transfer by forcing an error during the download of the OTA image to the DUT (the single full update is reserved for Step 9). Wait for the Idle timeout which should be no less than 5 minutes.",
                      "Verify that there is a transfer of the software image from the TH/OTA-P to the DUT."
                      "Verify that the Maximum Block Size requested by DUT should be - no larger than 1024 (2^10) bytes over non-TCP transports."
-                     "Verify that the Maximum Block Size requested by DUT should be- no larger than 8192 (2^13) bytes over TCP transport "
-                     "Verify that the OTA-Subscriber receives a StateTransition event notification for the state change to Idle. "
+                     "Verify that the Maximum Block Size requested by DUT should be- no larger than 8192 (2^13) bytes over TCP transport."
+                     "Verify that the OTA-Subscriber receives a StateTransition event notification for the state change to Idle."
                      "Verify that the OTA-Subscriber receives a DownloadError event notification on BDX Idle timeout. "
                      "Verify that the data in this event has the following: "
                      "SoftwareVersion - Set to the value of the SoftwareVersion being downloaded. "
@@ -186,7 +186,7 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                      "Verify that there is a transfer of the software image from the TH/OTA-P to the DUT. "
                      "Verify that the OTA-Subscriber receives a StateTransition event notification for all the state changes i.e. Querying, Downloading, Applying, Idle (optional)."
                      "Verify that the OTA-Subscriber receives a StateTransition event notification for the state change to DelayedOnApply."
-                     "Verify that the VersionApplied event is generated whenever a new version starts executing after being applied due to a software update.Verify that the data in this event has the following"
+                     "Verify that the VersionApplied event is generated whenever a new version starts executing after being applied due to a software update. Verify that the data in this event has the following"
                      "SoftwareVersion - Same as the one available in the SoftwareVersion attribute of the Basic Information Cluster for the newly executing version"
                      "ProductID - Same as what is available in the ProductID attribute of the Basic Information Cluster"),
             TestStep(10, "DUT sends a QueryImage command to the TH/OTA-P. TH/OTA-P sends a QueryImageResponse back to DUT. QueryStatus is set to 'UpdateAvailable' "
