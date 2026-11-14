@@ -282,6 +282,7 @@ typedef NS_ENUM(NSUInteger, MTRDeviceWriteRequestFieldIndex) {
     MTRDeviceWriteRequestFieldValueIndex = 1,
     MTRDeviceWriteRequestFieldTimeoutIndex = 2,
     MTRDeviceWriteRequestFieldExpectedValueIDIndex = 3,
+    MTRDeviceWriteRequestFieldHasExpectedValueIndex = 4,
 };
 
 typedef NS_ENUM(NSUInteger, MTRDeviceWorkItemBatchingID) {
@@ -3869,15 +3870,18 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
 
     MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
     uint64_t workItemID = workItem.uniqueID; // capture only the ID, not the work item
+    MTRAsyncWorkItem * __weak weakWorkItem = workItem; // the queue owns the item
     NSNumber * nodeID = _nodeID;
 
     // Write request data is an array of items (for now always length 1).  Each
     // item is an array containing:
     //
-    //   [ attribute path, value, timedWriteTimeout, expectedValueID ]
+    //   [ attribute path, value, timedWriteTimeout, expectedValueID, hasExpectedValue ]
     //
-    // where expectedValueID is stored as NSNumber and NSNull represents nil timeouts
-    auto * writeData = @[ attributePath, value, timeout ?: [NSNull null], @(expectedValueID) ];
+    // where expectedValueID and hasExpectedValue are stored as NSNumber and NSNull represents nil timeouts.
+    // hasExpectedValue says whether expectedValueID names an expected value: it travels with the request when a
+    // later write is merged into an earlier work item.
+    auto * writeData = @[ attributePath, value, timeout ?: [NSNull null], @(expectedValueID), @(useValueAsExpectedValue) ];
 
     NSMutableArray<NSArray *> * writeRequests = [NSMutableArray arrayWithObject:writeData];
 
@@ -3933,6 +3937,23 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             timedWriteTimeout = nil;
         }
 
+        // A write with an expected value, its own or that of a later write merged into this work item, reports right
+        // before it is sent.  Until then it has sent nothing, and the device going away can still cancel it.
+        BOOL requestHasExpectedValue = [request[MTRDeviceWriteRequestFieldHasExpectedValueIndex] boolValue];
+        MTRRequestWillBeSentHandler requestWillBeSent = nil;
+        if (useValueAsExpectedValue || requestHasExpectedValue) {
+            MTRAsyncWorkQueue * workQueue = self.asyncWorkQueue;
+            requestWillBeSent = ^BOOL {
+                // A write that has sent nothing can be cancelled up to here (the device is going away): if it was,
+                // send nothing.  Its cancel handler has already removed its expected values.
+                if (weakWorkItem && ![workQueue workItem:weakWorkItem readyToSend:^ {}]) {
+                    MTR_LOG("Write attribute work item [%llu] was cancelled before it was sent", workItemID);
+                    return NO;
+                }
+                return YES;
+            };
+        }
+
         mtr_weakify(self);
         [baseDevice
             _writeAttributeWithEndpointID:path.endpoint
@@ -3940,6 +3961,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                               attributeID:path.attribute
                                     value:request[MTRDeviceWriteRequestFieldValueIndex]
                         timedWriteTimeout:timedWriteTimeout
+                        requestWillBeSent:requestWillBeSent
                                     queue:self.queue
                                completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
                                    mtr_strongify(self);
@@ -3953,6 +3975,23 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                    }
                                    completion(MTRAsyncWorkComplete);
                                }];
+    }];
+    // The work queue cancels its work items when the device is invalidated.  A write cancelled before it was sent is
+    // never sent, so remove its expected value, and that of a write merged into this one, even if this write did not
+    // set one.  Removal only touches expected values that still carry these IDs; a write already in flight loses its
+    // expected value too only when the device is going away.
+    mtr_weakify(self);
+    [workItem setCancelHandler:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        if (useValueAsExpectedValue) {
+            [self removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID];
+        }
+        auto * request = writeRequests[0];
+        if ([request[MTRDeviceWriteRequestFieldHasExpectedValueIndex] boolValue]) {
+            [self removeExpectedValueForAttributePath:request[MTRDeviceWriteRequestFieldPathIndex]
+                                      expectedValueID:[request[MTRDeviceWriteRequestFieldExpectedValueIDIndex] unsignedLongLongValue]];
+        }
     }];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"write %@ 0x%llx (%@) 0x%llx (%@): %@",
                                               endpointID,
