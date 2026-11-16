@@ -74,6 +74,24 @@ CHIP_ERROR InvokeRequestMessage::Parser::PrettyPrint() const
             PRETTY_PRINT_DECDEPTH();
         }
         break;
+        case to_underlying(Tag::kReportDelayMin):
+#if CHIP_DETAIL_LOGGING
+        {
+            uint16_t reportDelayMin;
+            ReturnErrorOnFailure(reader.Get(reportDelayMin));
+            PRETTY_PRINT("\treportDelayMin = %u, ", reportDelayMin);
+        }
+#endif // CHIP_DETAIL_LOGGING
+        break;
+        case to_underlying(Tag::kReportDelayJitterWindow):
+#if CHIP_DETAIL_LOGGING
+        {
+            uint16_t reportDelayJitterWindow;
+            ReturnErrorOnFailure(reader.Get(reportDelayJitterWindow));
+            PRETTY_PRINT("\treportDelayJitterWindow = %u, ", reportDelayJitterWindow);
+        }
+#endif // CHIP_DETAIL_LOGGING
+        break;
         case Revision::kInteractionModelRevisionTag:
             ReturnErrorOnFailure(MessageParser::CheckInteractionModelRevision(reader));
             break;
@@ -111,6 +129,25 @@ CHIP_ERROR InvokeRequestMessage::Parser::GetInvokeRequests(InvokeRequests::Parse
     TLV::TLVReader reader;
     ReturnErrorOnFailure(mReader.FindElementWithTag(TLV::ContextTag(Tag::kInvokeRequests), reader));
     return apInvokeRequests->Init(reader);
+}
+
+CHIP_ERROR InvokeRequestMessage::Parser::GetReportDelay(ReportDelay & aReportDelay) const
+{
+    auto getOptionalValue = [this](Tag aTag, std::optional<uint16_t> & aValue) -> CHIP_ERROR {
+        aValue.reset();
+        uint16_t value;
+        CHIP_ERROR err = GetUnsignedInteger(to_underlying(aTag), &value);
+        if (err == CHIP_END_OF_TLV)
+        {
+            return CHIP_NO_ERROR;
+        }
+        ReturnErrorOnFailure(err);
+        aValue.emplace(value);
+        return CHIP_NO_ERROR;
+    };
+
+    ReturnErrorOnFailure(getOptionalValue(Tag::kReportDelayMin, aReportDelay.reportDelayMin));
+    return getOptionalValue(Tag::kReportDelayJitterWindow, aReportDelay.reportDelayJitterWindow);
 }
 
 CHIP_ERROR InvokeRequestMessage::Parser::GetDelayReportData(std::optional<DelayReportData> & aDelayReportData) const
@@ -186,6 +223,24 @@ InvokeRequestMessage::Builder & InvokeRequestMessage::Builder::TimedRequest(cons
 InvokeRequestMessage::Builder & InvokeRequestMessage::Builder::RequestFlags(const RequestFlagsOptions & options)
 {
     mError = EncodeRequestFlags(options, TLV::ContextTag(Tag::kSuppressResponse), TLV::ContextTag(Tag::kTimedRequest));
+    return *this;
+}
+
+InvokeRequestMessage::Builder & InvokeRequestMessage::Builder::ReportDelayMin(const uint16_t aReportDelayMin)
+{
+    if (mError == CHIP_NO_ERROR)
+    {
+        mError = mpWriter->Put(TLV::ContextTag(Tag::kReportDelayMin), aReportDelayMin);
+    }
+    return *this;
+}
+
+InvokeRequestMessage::Builder & InvokeRequestMessage::Builder::ReportDelayJitterWindow(const uint16_t aReportDelayJitterWindow)
+{
+    if (mError == CHIP_NO_ERROR)
+    {
+        mError = mpWriter->Put(TLV::ContextTag(Tag::kReportDelayJitterWindow), aReportDelayJitterWindow);
+    }
     return *this;
 }
 

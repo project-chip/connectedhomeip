@@ -413,6 +413,7 @@ void CommandSender::Close()
 {
     mSuppressResponse = false;
     mTimedRequest     = false;
+    mReportDelay      = InvokeRequestMessage::ReportDelay();
     mDelayReportData.reset();
     MoveToState(State::AwaitingDestruction);
     mRequestSession.Release();
@@ -700,6 +701,14 @@ CHIP_ERROR CommandSender::Finalize(System::PacketBufferHandle & commandPacket)
     if (mDelayReportData.has_value())
     {
         mInvokeRequestBuilder.DelayReport(mDelayReportData.value());
+    }
+    if (mReportDelay.reportDelayMin.has_value())
+    {
+        mInvokeRequestBuilder.ReportDelayMin(mReportDelay.reportDelayMin.value());
+    }
+    if (mReportDelay.reportDelayJitterWindow.has_value())
+    {
+        mInvokeRequestBuilder.ReportDelayJitterWindow(mReportDelay.reportDelayJitterWindow.value());
     }
     ReturnErrorOnFailure(mInvokeRequestBuilder.EndOfInvokeRequestMessage());
     return mCommandMessageWriter.Finalize(&commandPacket);

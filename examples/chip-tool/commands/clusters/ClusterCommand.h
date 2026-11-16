@@ -257,10 +257,15 @@ protected:
         AddArgument("suppressResponse", 0, 1, &mSuppressResponse);
         AddArgument("repeat-count", 1, UINT16_MAX, &mRepeatCount);
         AddArgument("repeat-delay-ms", 0, UINT16_MAX, &mRepeatDelayInMs);
+        AddArgument("report-delay-min", 0, UINT16_MAX, &mReportDelayMin,
+                    "If provided, sets ReportDelayMin, in units of 40 ms, in InvokeRequestMessage.");
+        AddArgument("report-delay-jitter-window", 0, UINT16_MAX, &mReportDelayJitterWindow,
+                    "If provided, sets ReportDelayJitterWindow, in units of 40 ms, in InvokeRequestMessage.");
         AddArgument("delay-report-min-ms", 0, UINT16_MAX, &mDelayReportMinMs,
-                    "If provided, sets DelayReportData.delayMinMs in InvokeRequestMessage.");
+                    "Deprecated: use report-delay-min. If provided, sets DelayReportData.delayMinMs in InvokeRequestMessage.");
         AddArgument("delay-report-jitter-ms", 0, UINT16_MAX, &mDelayReportJitterWindowMs,
-                    "If provided, sets DelayReportData.delayJitterWindowMs in InvokeRequestMessage.");
+                    "Deprecated: use report-delay-jitter-window. If provided, sets DelayReportData.delayJitterWindowMs in "
+                    "InvokeRequestMessage.");
         ModelCommand::AddArguments();
     }
 

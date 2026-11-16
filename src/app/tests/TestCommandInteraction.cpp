@@ -477,18 +477,22 @@ public:
         mLastTargetedEndpoints.assign(targetedEndpoints.begin(), targetedEndpoints.end());
     }
 
+    bool IsReportDeferralActive() override { return mReportDeferralActive; }
+
     void ResetCounter()
     {
         onFinalCalledTimes       = 0;
         onDelayReportCalledTimes = 0;
         mLastDelayReport         = System::Clock::Timeout::zero();
         mLastTargetedEndpoints.clear();
+        mReportDeferralActive = false;
     }
 
     int onFinalCalledTimes                  = 0;
     int onDelayReportCalledTimes            = 0;
     System::Clock::Timeout mLastDelayReport = System::Clock::Timeout::zero();
     std::vector<EndpointId> mLastTargetedEndpoints;
+    bool mReportDeferralActive = false;
 } mockCommandHandlerDelegate;
 
 class TestCommandInteractionModel : public TestImCustomDataModel
@@ -584,13 +588,25 @@ public:
     void TestCommandHandler_GetExchangeContextWhenAsync();
     void TestCommandHandler_DelayReportData();
     void TestCommandHandler_DelayReportData_Deduplication();
+    void TestCommandHandler_ReportDelay();
+    void TestCommandHandler_ReportDelay_Deduplication();
 #if CHIP_CONFIG_MAX_PATHS_PER_INVOKE > 1
     void TestCommandHandler_DelayReportData_MultipleEndpoints();
+    void TestCommandHandler_ReportDelay_MultipleEndpoints();
 #endif // CHIP_CONFIG_MAX_PATHS_PER_INVOKE > 1
     void TestCommandHandler_DelayReportData_InvalidCommandPath();
     void TestCommandHandler_DelayReportData_Groupcast();
-    void TestInteractionModelCommands_SendCommand_DelayReportData();
+    void TestCommandHandler_ReportDelay_InvalidCommandPath();
+    void TestCommandHandler_ReportDelay_Groupcast();
+    void TestCommandHandler_ReportDelay_UnicastDefaults();
+    void TestCommandHandler_ReportDelay_GroupcastDefaults();
+    void TestInteractionModelCommands_SendCommand_ReportDelay();
+    void TestInteractionModelCommands_SendGroupCommand_ReportDelay();
     void TestInteractionModelCommands_SendGroupCommand_DelayReportData();
+    void TestCommandHandler_ReportDelay_DeprecatedDelayReportData();
+    void TestCommandHandler_ReportDelay_DelayReportDataPrecedence();
+    void TestCommandSender_SendsReportDelayWithDelayReportData();
+    void TestInteractionModelCommands_SendCommand_DelayReportData();
     void TestCommandHandler_SmallResponseBufferKeepsHandlerUsable();
     void TestCommandHandler_SmallResponseBufferTwoCommandInvoke();
     void TestCommandHandler_UnicastMissingSuppressResponseAndTimedRequestAreFalse();
@@ -619,6 +635,14 @@ public:
     // Like AddTwoResponsesAndCount, but sends a two-command InvokeRequest through OnInvokeCommandRequest;
     // each command answers with a status.
     size_t InvokeTwoCommandsAndCountResponses(size_t aAppMessageLen);
+
+    // Sends one command carrying aReportDelay through a CommandHandlerImpl, unicast to kTestEndpointId or, given aGroupId,
+    // groupcast, while mockCommandHandlerDelegate reports aReportDeferralActive.  mockCommandHandlerDelegate records the
+    // resulting OnDelayReport call, if any.
+    Protocols::InteractionModel::Status
+    ProcessCommandWithReportDelay(const InvokeRequestMessage::ReportDelay & aReportDelay, bool aReportDeferralActive,
+                                  std::optional<GroupId> aGroupId                                               = std::nullopt,
+                                  const std::optional<InvokeRequestMessage::DelayReportData> & aDelayReportData = std::nullopt);
 
     /**
      * With the introduction of batch invoke commands, CommandHandler keeps track of incoming
@@ -3133,6 +3157,467 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_DelayReportData_G
     EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
 }
 
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay)
+{
+    isCommandDispatched = false;
+    mockCommandSenderExtendedDelegate.ResetCounter();
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+
+    app::CommandSender::ConfigParameters configParameters;
+    configParameters.SetRemoteMaxPathsPerInvoke(1);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.SetCommandSenderConfig(configParameters));
+
+    InvokeRequestMessage::ReportDelay reportDelay;
+    reportDelay.reportDelayMin          = 25; // 1000 ms
+    reportDelay.reportDelayJitterWindow = 13; // 520 ms
+    commandSender.SetReportDelay(reportDelay);
+
+    // Prepare a command
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdWithData);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+    }
+
+    BasicCommandPathRegistry<4> basicCommandPathRegistry;
+    MockCommandResponder mockCommandResponder;
+    CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockCommandResponder };
+    CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+    System::PacketBufferHandle commandDatabuf;
+    EXPECT_EQ(commandSender.Finalize(commandDatabuf), CHIP_NO_ERROR);
+
+    mockCommandHandlerDelegate.ResetCounter();
+    commandDispatchedCount = 0;
+
+    Protocols::InteractionModel::Status status = commandHandler.ProcessInvokeRequest(std::move(commandDatabuf), false);
+    EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    uint64_t delayMs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(mockCommandHandlerDelegate.mLastDelayReport).count());
+    EXPECT_GE(delayMs, 1000u);
+    EXPECT_LT(delayMs, 1520u);
+    ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 1u);
+    EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_Deduplication)
+{
+    isCommandDispatched = false;
+    mockCommandSenderExtendedDelegate.ResetCounter();
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+
+    app::CommandSender::ConfigParameters configParameters;
+    configParameters.SetRemoteMaxPathsPerInvoke(2);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.SetCommandSenderConfig(configParameters));
+
+    InvokeRequestMessage::ReportDelay reportDelay;
+    reportDelay.reportDelayMin          = 25; // 1000 ms
+    reportDelay.reportDelayJitterWindow = 13; // 520 ms
+    commandSender.SetReportDelay(reportDelay);
+
+    // Prepare 2 commands targeting the SAME endpoint (kTestEndpointId) with different command IDs
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdWithData);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true).SetCommandRef(0);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true).SetCommandRef(0);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+    }
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdCommandSpecificResponse);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true).SetCommandRef(1);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true).SetCommandRef(1);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+    }
+
+    BasicCommandPathRegistry<4> basicCommandPathRegistry;
+    MockCommandResponder mockCommandResponder;
+    CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockCommandResponder };
+    CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+    System::PacketBufferHandle commandDatabuf;
+    EXPECT_EQ(commandSender.Finalize(commandDatabuf), CHIP_NO_ERROR);
+
+    mockCommandHandlerDelegate.ResetCounter();
+    commandDispatchedCount = 0;
+
+    Protocols::InteractionModel::Status status = commandHandler.ProcessInvokeRequest(std::move(commandDatabuf), false);
+    EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 1u);
+    EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+}
+
+#if CHIP_CONFIG_MAX_PATHS_PER_INVOKE > 1
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_MultipleEndpoints)
+{
+    isCommandDispatched = false;
+    mockCommandSenderExtendedDelegate.ResetCounter();
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+
+    app::CommandSender::ConfigParameters configParameters;
+    configParameters.SetRemoteMaxPathsPerInvoke(2);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.SetCommandSenderConfig(configParameters));
+
+    InvokeRequestMessage::ReportDelay reportDelay;
+    reportDelay.reportDelayMin          = 25; // 1000 ms
+    reportDelay.reportDelayJitterWindow = 13; // 520 ms
+    commandSender.SetReportDelay(reportDelay);
+
+    // Command 1 on Endpoint 1
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestEndpointId, kTestClusterId, kTestCommandIdWithData);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true).SetCommandRef(0);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true).SetCommandRef(0);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+    }
+    // Command 2 on Endpoint 2
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestEndpointId2, kTestClusterId, kTestCommandIdWithData);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true).SetCommandRef(1);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true).SetCommandRef(1);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+    }
+
+    BasicCommandPathRegistry<4> basicCommandPathRegistry;
+    MockCommandResponder mockCommandResponder;
+    CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockCommandResponder };
+    CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+    System::PacketBufferHandle commandDatabuf;
+    EXPECT_EQ(commandSender.Finalize(commandDatabuf), CHIP_NO_ERROR);
+
+    mockCommandHandlerDelegate.ResetCounter();
+    commandDispatchedCount = 0;
+
+    Protocols::InteractionModel::Status status = commandHandler.ProcessInvokeRequest(std::move(commandDatabuf), false);
+    EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 2u);
+    EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+    EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[1], kTestEndpointId2);
+}
+#endif // CHIP_CONFIG_MAX_PATHS_PER_INVOKE > 1
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_InvalidCommandPath)
+{
+    isCommandDispatched = false;
+    mockCommandSenderExtendedDelegate.ResetCounter();
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+
+    app::CommandSender::ConfigParameters configParameters;
+    configParameters.SetRemoteMaxPathsPerInvoke(1);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.SetCommandSenderConfig(configParameters));
+
+    InvokeRequestMessage::ReportDelay reportDelay;
+    reportDelay.reportDelayMin          = 25; // 1000 ms
+    reportDelay.reportDelayJitterWindow = 13; // 520 ms
+    commandSender.SetReportDelay(reportDelay);
+
+    // Command with non-existent / unsupported command ID
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestNonExistCommandId);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+    }
+
+    BasicCommandPathRegistry<4> basicCommandPathRegistry;
+    MockCommandResponder mockCommandResponder;
+    CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockCommandResponder };
+    CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+    System::PacketBufferHandle commandDatabuf;
+    EXPECT_EQ(commandSender.Finalize(commandDatabuf), CHIP_NO_ERROR);
+
+    mockCommandHandlerDelegate.ResetCounter();
+    commandDispatchedCount = 0;
+
+    Protocols::InteractionModel::Status status = commandHandler.ProcessInvokeRequest(std::move(commandDatabuf), false);
+    EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+
+    // When all commands in invoke are invalid/unsupported, no endpoints should be recorded and OnDelayReport must not be called.
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 0);
+    EXPECT_TRUE(mockCommandHandlerDelegate.mLastTargetedEndpoints.empty());
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_Groupcast)
+{
+    isCommandDispatched = false;
+    mockCommandSenderExtendedDelegate.ResetCounter();
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+
+    InvokeRequestMessage::ReportDelay reportDelay;
+    reportDelay.reportDelayMin          = 25; // 1000 ms
+    reportDelay.reportDelayJitterWindow = 13; // 520 ms
+    commandSender.SetReportDelay(reportDelay);
+
+    constexpr GroupId kTestGroupId = 0x0101; // Group 1 in GroupTesting::InitData maps to endpoint 1
+
+    // Prepare group command
+    {
+        CommandPathParams commandPath = MakeTestGroupCommandPath(kTestGroupId, kTestClusterId, kTestCommandIdWithData);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true);
+        EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+    }
+
+    BasicCommandPathRegistry<4> basicCommandPathRegistry;
+    MockGroupCommandResponder mockGroupCommandResponder(kTestGroupId, GetBobFabricIndex());
+    CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockGroupCommandResponder };
+    CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+    System::PacketBufferHandle commandDatabuf;
+    EXPECT_EQ(commandSender.Finalize(commandDatabuf), CHIP_NO_ERROR);
+
+    mockCommandHandlerDelegate.ResetCounter();
+    commandDispatchedCount = 0;
+
+    Protocols::InteractionModel::Status status = commandHandler.ProcessInvokeRequest(std::move(commandDatabuf), false);
+    EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 1u);
+    EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+}
+
+Protocols::InteractionModel::Status
+TestCommandInteraction::ProcessCommandWithReportDelay(const InvokeRequestMessage::ReportDelay & aReportDelay,
+                                                      bool aReportDeferralActive, std::optional<GroupId> aGroupId,
+                                                      const std::optional<InvokeRequestMessage::DelayReportData> & aDelayReportData)
+{
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+    commandSender.SetReportDelay(aReportDelay);
+    commandSender.SetDelayReportData(aDelayReportData);
+
+    CommandPathParams commandPath = aGroupId.has_value()
+        ? MakeTestGroupCommandPath(*aGroupId, kTestClusterId, kTestCommandIdWithData)
+        : MakeTestCommandPath(kTestCommandIdWithData);
+    app::CommandSender::PrepareCommandParameters prepareCommandParams;
+    prepareCommandParams.SetStartDataStruct(true);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+    app::CommandSender::FinishCommandParameters finishCommandParams;
+    finishCommandParams.SetEndDataStruct(true);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+
+    System::PacketBufferHandle commandDatabuf;
+    EXPECT_EQ(commandSender.Finalize(commandDatabuf), CHIP_NO_ERROR);
+
+    BasicCommandPathRegistry<4> basicCommandPathRegistry;
+    MockCommandResponder mockCommandResponder;
+    MockGroupCommandResponder mockGroupCommandResponder(aGroupId.value_or(0), GetBobFabricIndex());
+    CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry,
+                                                             aGroupId.has_value() ? &mockGroupCommandResponder
+                                                                                  : &mockCommandResponder };
+    CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+    mockCommandHandlerDelegate.ResetCounter();
+    mockCommandHandlerDelegate.mReportDeferralActive = aReportDeferralActive;
+    Protocols::InteractionModel::Status status       = commandHandler.ProcessInvokeRequest(std::move(commandDatabuf), false);
+    mockCommandHandlerDelegate.mReportDeferralActive = false;
+    return status;
+}
+
+namespace {
+
+uint64_t LastDelayReportMs()
+{
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(mockCommandHandlerDelegate.mLastDelayReport).count());
+}
+
+// Enough requests that a jitter window of 2 ms or more all but certainly adds nonzero jitter to at least one of them, and that a
+// wrongly applied window of 1000 ms all but certainly shows up in at least one of them.
+constexpr int kReportDelayRequestCount = 20;
+
+} // namespace
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_UnicastDefaults)
+{
+    using Protocols::InteractionModel::Status;
+
+    // With neither field, a unicast request's delay is 0, which changes nothing when no deferral is active...
+    EXPECT_EQ(ProcessCommandWithReportDelay({}, /* aReportDeferralActive = */ false), Status::Success);
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 0);
+
+    // ...and ends one that is.
+    EXPECT_EQ(ProcessCommandWithReportDelay({}, /* aReportDeferralActive = */ true), Status::Success);
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    EXPECT_EQ(LastDelayReportMs(), 0u);
+    ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 1u);
+    EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+
+    InvokeRequestMessage::ReportDelay minOnly;
+    minOnly.reportDelayMin = 20; // 800 ms
+    for (int i = 0; i < kReportDelayRequestCount; ++i)
+    {
+        EXPECT_EQ(ProcessCommandWithReportDelay(minOnly, /* aReportDeferralActive = */ false), Status::Success);
+        ASSERT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        // A missing ReportDelayJitterWindow adds no jitter to a unicast request.
+        EXPECT_EQ(LastDelayReportMs(), 800u);
+    }
+
+    InvokeRequestMessage::ReportDelay jitterOnly;
+    jitterOnly.reportDelayJitterWindow = 8; // 320 ms
+    for (int i = 0; i < kReportDelayRequestCount; ++i)
+    {
+        // The deferral is active so that a random jitter of 0 is still passed on.
+        EXPECT_EQ(ProcessCommandWithReportDelay(jitterOnly, /* aReportDeferralActive = */ true), Status::Success);
+        ASSERT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        // A missing ReportDelayMin is 0 for a unicast request, and the jitter is less than its window.
+        EXPECT_LT(LastDelayReportMs(), 320u);
+    }
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_GroupcastDefaults)
+{
+    using Protocols::InteractionModel::Status;
+    constexpr GroupId kTestGroupId            = 0x0101; // Group 1 in GroupTesting::InitData maps to endpoint 1
+    constexpr uint64_t kDefaultMinMs          = CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS;
+    constexpr uint64_t kDefaultJitterWindowMs = CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS;
+    constexpr uint64_t kMaxDefaultJitterMs    = kDefaultJitterWindowMs > 0 ? kDefaultJitterWindowMs - 1 : 0;
+
+    uint64_t maxDelayMs = 0;
+    for (int i = 0; i < kReportDelayRequestCount; ++i)
+    {
+        // The deferral is active so that a default delay of 0 is still passed on.
+        EXPECT_EQ(ProcessCommandWithReportDelay({}, /* aReportDeferralActive = */ true, kTestGroupId), Status::Success);
+        ASSERT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        // With neither field, a groupcast request gets the configured default delay and jitter.
+        EXPECT_GE(LastDelayReportMs(), kDefaultMinMs);
+        EXPECT_LE(LastDelayReportMs(), kDefaultMinMs + kMaxDefaultJitterMs);
+        maxDelayMs = std::max(maxDelayMs, LastDelayReportMs());
+    }
+    ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 1u);
+    EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+    if constexpr (kDefaultJitterWindowMs >= 2)
+    {
+        // The default jitter really is added, rather than only being allowed for by the bounds above.
+        EXPECT_GT(maxDelayMs, kDefaultMinMs);
+    }
+
+    InvokeRequestMessage::ReportDelay minOnly;
+    minOnly.reportDelayMin = 13; // 520 ms
+    maxDelayMs             = 0;
+    for (int i = 0; i < kReportDelayRequestCount; ++i)
+    {
+        EXPECT_EQ(ProcessCommandWithReportDelay(minOnly, /* aReportDeferralActive = */ false, kTestGroupId), Status::Success);
+        ASSERT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        // A missing ReportDelayJitterWindow takes the groupcast default.
+        EXPECT_GE(LastDelayReportMs(), 520u);
+        EXPECT_LE(LastDelayReportMs(), 520u + kMaxDefaultJitterMs);
+        maxDelayMs = std::max(maxDelayMs, LastDelayReportMs());
+    }
+    if constexpr (kDefaultJitterWindowMs >= 2)
+    {
+        EXPECT_GT(maxDelayMs, 520u);
+    }
+
+    InvokeRequestMessage::ReportDelay noJitter;
+    noJitter.reportDelayJitterWindow = 0;
+    // The deferral is active so that a default minimum of 0 is still passed on.
+    EXPECT_EQ(ProcessCommandWithReportDelay(noJitter, /* aReportDeferralActive = */ true, kTestGroupId), Status::Success);
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    // A missing ReportDelayMin takes the groupcast default, and an explicit window of 0 adds no jitter.
+    EXPECT_EQ(LastDelayReportMs(), kDefaultMinMs);
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_DeprecatedDelayReportData)
+{
+    using Protocols::InteractionModel::Status;
+    constexpr GroupId kTestGroupId = 0x0101; // Group 1 in GroupTesting::InitData maps to endpoint 1
+
+    EXPECT_EQ(ProcessCommandWithReportDelay({}, /* aReportDeferralActive = */ false, std::nullopt,
+                                            InvokeRequestMessage::DelayReportData{ 700, 0 }),
+              Status::Success);
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    // With neither ReportDelay field, the deprecated DelayReportData gives the delay, already in milliseconds.
+    EXPECT_EQ(LastDelayReportMs(), 700u);
+
+    for (int i = 0; i < kReportDelayRequestCount; ++i)
+    {
+        EXPECT_EQ(ProcessCommandWithReportDelay({}, /* aReportDeferralActive = */ false, kTestGroupId,
+                                                InvokeRequestMessage::DelayReportData{ 500, 0 }),
+                  Status::Success);
+        ASSERT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        // DelayReportData's window of 0 replaces the groupcast default jitter.
+        EXPECT_EQ(LastDelayReportMs(), 500u);
+    }
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_ReportDelay_DelayReportDataPrecedence)
+{
+    using Protocols::InteractionModel::Status;
+
+    InvokeRequestMessage::ReportDelay minOnly;
+    minOnly.reportDelayMin = 20; // 800 ms
+    for (int i = 0; i < kReportDelayRequestCount; ++i)
+    {
+        EXPECT_EQ(ProcessCommandWithReportDelay(minOnly, /* aReportDeferralActive = */ false, std::nullopt,
+                                                InvokeRequestMessage::DelayReportData{ 100, 300 }),
+                  Status::Success);
+        ASSERT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        // With ReportDelayMin present, DelayReportData is ignored: the missing ReportDelayJitterWindow takes the unicast
+        // default of 0, not DelayReportData's window.
+        EXPECT_EQ(LastDelayReportMs(), 800u);
+    }
+
+    InvokeRequestMessage::ReportDelay noJitter;
+    noJitter.reportDelayJitterWindow = 0;
+    // The deferral is active so that a delay of 0 is still passed on.
+    EXPECT_EQ(ProcessCommandWithReportDelay(noJitter, /* aReportDeferralActive = */ true, std::nullopt,
+                                            InvokeRequestMessage::DelayReportData{ 700, 0 }),
+              Status::Success);
+    EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+    // With ReportDelayJitterWindow present, the missing ReportDelayMin takes the unicast default, not DelayReportData's 700.
+    EXPECT_EQ(LastDelayReportMs(), 0u);
+}
+
 namespace {
 
 class TestInteractionModelCommands : public InteractionModelCommands
@@ -3141,12 +3626,19 @@ public:
     TestInteractionModelCommands(CommandSender::Callback * callback) : InteractionModelCommands(callback) {}
     ~TestInteractionModelCommands() { Shutdown(); }
 
+    void SetReportDelayMin(const Optional<uint16_t> & reportDelayMin) { mReportDelayMin = reportDelayMin; }
+    void SetReportDelayJitterWindow(const Optional<uint16_t> & reportDelayJitterWindow)
+    {
+        mReportDelayJitterWindow = reportDelayJitterWindow;
+    }
     void SetDelayReportMinMs(const Optional<uint16_t> & delayReportMinMs) { mDelayReportMinMs = delayReportMinMs; }
     void SetDelayReportJitterWindowMs(const Optional<uint16_t> & delayReportJitterWindowMs)
     {
         mDelayReportJitterWindowMs = delayReportJitterWindowMs;
     }
 
+    Optional<uint16_t> GetReportDelayMin() const { return mReportDelayMin; }
+    Optional<uint16_t> GetReportDelayJitterWindow() const { return mReportDelayJitterWindow; }
     Optional<uint16_t> GetDelayReportMinMs() const { return mDelayReportMinMs; }
     Optional<uint16_t> GetDelayReportJitterWindowMs() const { return mDelayReportJitterWindowMs; }
 
@@ -3155,6 +3647,16 @@ public:
     using InteractionModelCommands::SendGroupCommand;
     using InteractionModelCommands::Shutdown;
 };
+
+CHIP_ERROR ParseReportDelayFromMessage(const System::PacketBufferHandle & payload,
+                                       InvokeRequestMessage::ReportDelay & outReportDelay)
+{
+    System::PacketBufferTLVReader reader;
+    reader.Init(payload.Retain());
+    InvokeRequestMessage::Parser invokeRequestMessageParser;
+    ReturnErrorOnFailure(invokeRequestMessageParser.Init(reader));
+    return invokeRequestMessageParser.GetReportDelay(outReportDelay);
+}
 
 CHIP_ERROR ParseDelayReportDataFromMessage(const System::PacketBufferHandle & payload,
                                            std::optional<InvokeRequestMessage::DelayReportData> & outDelayReportData)
@@ -3168,6 +3670,41 @@ CHIP_ERROR ParseDelayReportDataFromMessage(const System::PacketBufferHandle & pa
 
 } // namespace
 
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_SendsReportDelayWithDelayReportData)
+{
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+    InvokeRequestMessage::ReportDelay reportDelay;
+    reportDelay.reportDelayJitterWindow = 10;
+    commandSender.SetReportDelay(reportDelay);
+    commandSender.SetDelayReportData(InvokeRequestMessage::DelayReportData{ 200, 400 });
+
+    CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdWithData);
+    app::CommandSender::PrepareCommandParameters prepareCommandParams;
+    prepareCommandParams.SetStartDataStruct(true);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.PrepareCommand(commandPath, prepareCommandParams));
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
+    app::CommandSender::FinishCommandParameters finishCommandParams;
+    finishCommandParams.SetEndDataStruct(true);
+    EXPECT_EQ(CHIP_NO_ERROR, commandSender.FinishCommand(finishCommandParams));
+
+    System::PacketBufferHandle commandDatabuf;
+    // Sending both is discouraged, not forbidden, so CommandSender sends whatever it was given.
+    ASSERT_EQ(commandSender.Finalize(commandDatabuf), CHIP_NO_ERROR);
+
+    InvokeRequestMessage::ReportDelay sentReportDelay;
+    EXPECT_EQ(ParseReportDelayFromMessage(commandDatabuf, sentReportDelay), CHIP_NO_ERROR);
+    EXPECT_FALSE(sentReportDelay.reportDelayMin.has_value());
+    ASSERT_TRUE(sentReportDelay.reportDelayJitterWindow.has_value());
+    EXPECT_EQ(*sentReportDelay.reportDelayJitterWindow, 10u);
+    std::optional<InvokeRequestMessage::DelayReportData> sentDelayReportData;
+    EXPECT_EQ(ParseDelayReportDataFromMessage(commandDatabuf, sentDelayReportData), CHIP_NO_ERROR);
+    ASSERT_TRUE(sentDelayReportData.has_value());
+    EXPECT_EQ(sentDelayReportData->delayMinMs, 200u);
+    EXPECT_EQ(sentDelayReportData->delayJitterWindowMs, 400u);
+}
+
 TEST_F_FROM_FIXTURE(TestCommandInteraction, TestInteractionModelCommands_SendCommandWithoutSession)
 {
     TestInteractionModelCommands commands(&mockCommandSenderDelegate);
@@ -3178,6 +3715,140 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestInteractionModelCommands_SendCom
     EXPECT_EQ(commands.SendCommand(&device, kTestEndpointId, kTestClusterId, kTestCommandIdWithData, Fields()),
               CHIP_ERROR_INCORRECT_STATE);
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestInteractionModelCommands_SendCommand_ReportDelay)
+{
+    mockCommandSenderDelegate.ResetCounter();
+    TestInteractionModelCommands commands(&mockCommandSenderDelegate);
+    OperationalDeviceProxy device(&GetExchangeManager(), GetSessionBobToAlice());
+
+    EXPECT_FALSE(commands.GetReportDelayMin().HasValue());
+    EXPECT_FALSE(commands.GetReportDelayJitterWindow().HasValue());
+
+    // 1. Neither report-delay-min nor report-delay-jitter-window set: neither field is sent.
+    {
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendCommand(&device, kTestEndpointId, kTestClusterId, kTestCommandIdWithData, Fields()), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+        commands.Shutdown();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        EXPECT_FALSE(reportDelay.reportDelayJitterWindow.has_value());
+    }
+
+    // 2. Only report-delay-min set: only ReportDelayMin is sent.
+    {
+        commands.SetReportDelayMin(MakeOptional<uint16_t>(static_cast<uint16_t>(25)));
+        commands.SetReportDelayJitterWindow(NullOptional);
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendCommand(&device, kTestEndpointId, kTestClusterId, kTestCommandIdWithData, Fields()), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+        commands.Shutdown();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        ASSERT_TRUE(reportDelay.reportDelayMin.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayMin, 25u);
+        EXPECT_FALSE(reportDelay.reportDelayJitterWindow.has_value());
+    }
+
+    // 3. Only report-delay-jitter-window set: only ReportDelayJitterWindow is sent.
+    {
+        commands.SetReportDelayMin(NullOptional);
+        commands.SetReportDelayJitterWindow(MakeOptional<uint16_t>(static_cast<uint16_t>(13)));
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendCommand(&device, kTestEndpointId, kTestClusterId, kTestCommandIdWithData, Fields()), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+        commands.Shutdown();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        ASSERT_TRUE(reportDelay.reportDelayJitterWindow.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayJitterWindow, 13u);
+    }
+
+    // 4. Both report-delay-min and report-delay-jitter-window set: both fields are sent and processed by CommandHandlerImpl.
+    {
+        commands.SetReportDelayMin(MakeOptional<uint16_t>(static_cast<uint16_t>(25)));
+        commands.SetReportDelayJitterWindow(MakeOptional<uint16_t>(static_cast<uint16_t>(13)));
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendCommand(&device, kTestEndpointId, kTestClusterId, kTestCommandIdWithData, Fields()), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+        commands.Shutdown();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        ASSERT_TRUE(reportDelay.reportDelayMin.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayMin, 25u);
+        ASSERT_TRUE(reportDelay.reportDelayJitterWindow.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayJitterWindow, 13u);
+
+        BasicCommandPathRegistry<4> basicCommandPathRegistry;
+        MockCommandResponder mockCommandResponder;
+        CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockCommandResponder };
+        CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+        mockCommandHandlerDelegate.ResetCounter();
+        Protocols::InteractionModel::Status status =
+            commandHandler.ProcessInvokeRequest(messageLog.MessagePayload(0).Retain(), false);
+        EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+        EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        uint64_t delayMs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(mockCommandHandlerDelegate.mLastDelayReport).count());
+        EXPECT_GE(delayMs, 1000u);
+        EXPECT_LT(delayMs, 1520u);
+        ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 1u);
+        EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+    }
+
+    // 5. ResetOptions() clears both report delay options so subsequent commands send neither field.
+    {
+        commands.ResetOptions();
+        EXPECT_FALSE(commands.GetReportDelayMin().HasValue());
+        EXPECT_FALSE(commands.GetReportDelayJitterWindow().HasValue());
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendCommand(&device, kTestEndpointId, kTestClusterId, kTestCommandIdWithData, Fields()), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+        commands.Shutdown();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        EXPECT_FALSE(reportDelay.reportDelayJitterWindow.has_value());
+    }
 }
 
 TEST_F_FROM_FIXTURE(TestCommandInteraction, TestInteractionModelCommands_SendCommand_DelayReportData)
@@ -3308,6 +3979,138 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestInteractionModelCommands_SendCom
         std::optional<InvokeRequestMessage::DelayReportData> delayReportData;
         EXPECT_EQ(ParseDelayReportDataFromMessage(messageLog.MessagePayload(0), delayReportData), CHIP_NO_ERROR);
         EXPECT_FALSE(delayReportData.has_value());
+    }
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestInteractionModelCommands_SendGroupCommand_ReportDelay)
+{
+    mockCommandSenderDelegate.ResetCounter();
+    TestInteractionModelCommands commands(&mockCommandSenderDelegate);
+    constexpr GroupId kTestGroupId = 0x0101;
+    GetSecureSessionManager().FabricRemoved(GetBobFabricIndex());
+
+    // 1. Neither report-delay-min nor report-delay-jitter-window set: neither field is sent.
+    {
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendGroupCommand(kTestGroupId, GetBobFabricIndex(), kTestClusterId, kTestCommandIdWithData, Fields()),
+                  CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        EXPECT_FALSE(reportDelay.reportDelayJitterWindow.has_value());
+    }
+
+    // 2. Only report-delay-min set: only ReportDelayMin is sent.
+    {
+        commands.SetReportDelayMin(MakeOptional<uint16_t>(static_cast<uint16_t>(30)));
+        commands.SetReportDelayJitterWindow(NullOptional);
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendGroupCommand(kTestGroupId, GetBobFabricIndex(), kTestClusterId, kTestCommandIdWithData, Fields()),
+                  CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        ASSERT_TRUE(reportDelay.reportDelayMin.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayMin, 30u);
+        EXPECT_FALSE(reportDelay.reportDelayJitterWindow.has_value());
+    }
+
+    // 3. Only report-delay-jitter-window set: only ReportDelayJitterWindow is sent.
+    {
+        commands.SetReportDelayMin(NullOptional);
+        commands.SetReportDelayJitterWindow(MakeOptional<uint16_t>(static_cast<uint16_t>(10)));
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendGroupCommand(kTestGroupId, GetBobFabricIndex(), kTestClusterId, kTestCommandIdWithData, Fields()),
+                  CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        ASSERT_TRUE(reportDelay.reportDelayJitterWindow.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayJitterWindow, 10u);
+    }
+
+    // 4. Both report-delay-min and report-delay-jitter-window set: both fields are sent and processed by CommandHandlerImpl.
+    {
+        commands.SetReportDelayMin(MakeOptional<uint16_t>(static_cast<uint16_t>(30)));
+        commands.SetReportDelayJitterWindow(MakeOptional<uint16_t>(static_cast<uint16_t>(10)));
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendGroupCommand(kTestGroupId, GetBobFabricIndex(), kTestClusterId, kTestCommandIdWithData, Fields()),
+                  CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        ASSERT_TRUE(reportDelay.reportDelayMin.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayMin, 30u);
+        ASSERT_TRUE(reportDelay.reportDelayJitterWindow.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayJitterWindow, 10u);
+
+        BasicCommandPathRegistry<4> basicCommandPathRegistry;
+        MockGroupCommandResponder mockGroupCommandResponder(kTestGroupId, GetBobFabricIndex());
+        CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockGroupCommandResponder };
+        CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+        mockCommandHandlerDelegate.ResetCounter();
+        Protocols::InteractionModel::Status status =
+            commandHandler.ProcessInvokeRequest(messageLog.MessagePayload(0).Retain(), false);
+        EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+        EXPECT_EQ(mockCommandHandlerDelegate.onDelayReportCalledTimes, 1);
+        uint64_t delayMs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(mockCommandHandlerDelegate.mLastDelayReport).count());
+        EXPECT_GE(delayMs, 1200u);
+        EXPECT_LT(delayMs, 1600u);
+        ASSERT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints.size(), 1u);
+        EXPECT_EQ(mockCommandHandlerDelegate.mLastTargetedEndpoints[0], kTestEndpointId);
+    }
+
+    // 5. ResetOptions() clears both report delay options so subsequent group commands send neither field.
+    {
+        commands.ResetOptions();
+        EXPECT_FALSE(commands.GetReportDelayMin().HasValue());
+        EXPECT_FALSE(commands.GetReportDelayJitterWindow().HasValue());
+
+        chip::Testing::MessageCapturer messageLog(*this);
+        messageLog.mCaptureStandaloneAcks = false;
+
+        EXPECT_EQ(commands.SendGroupCommand(kTestGroupId, GetBobFabricIndex(), kTestClusterId, kTestCommandIdWithData, Fields()),
+                  CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        ASSERT_GE(messageLog.MessageCount(), 1u);
+        ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::InvokeCommandRequest));
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        EXPECT_EQ(ParseReportDelayFromMessage(messageLog.MessagePayload(0), reportDelay), CHIP_NO_ERROR);
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        EXPECT_FALSE(reportDelay.reportDelayJitterWindow.has_value());
     }
 }
 
