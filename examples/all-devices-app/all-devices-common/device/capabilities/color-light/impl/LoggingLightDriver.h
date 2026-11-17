@@ -30,12 +30,16 @@ namespace app {
  *   - LoggingDimmableDelegate: OnOffDelegate, OnOffEffectDelegate, LevelControlDelegate
  *   - ColorConverter:          ColorControlDelegate
  *   - IdentifyDelegate:        IdentifyDelegate
+ *   - DynamicLightingDelegate: two fixed effects whose start, stop and speed changes are logged
  *
  * A real product does not use this: it implements the delegate interfaces against its PWM/LED
  * channels and hands them to ColorLight, which is why ColorLight itself knows nothing about this
  * class.
  */
-class LoggingLightDriver : public LoggingDimmableDelegate, public ColorConverter, public Clusters::IdentifyDelegate
+class LoggingLightDriver : public LoggingDimmableDelegate,
+                           public ColorConverter,
+                           public Clusters::IdentifyDelegate,
+                           public Clusters::DynamicLightingDelegate
 {
 public:
     LoggingLightDriver()           = default;
@@ -63,6 +67,12 @@ protected:
     void OnIdentifyStop(Clusters::IdentifyCluster & cluster) override;
     void OnTriggerEffect(Clusters::IdentifyCluster & cluster) override;
     bool IsTriggerEffectEnabled() const override;
+
+    // DynamicLightingDelegate
+    Span<const Clusters::DynamicLighting::Structs::EffectStruct::Type> GetAvailableEffects() override;
+    CHIP_ERROR StartEffect(const Clusters::DynamicLighting::Structs::EffectStruct::Type & effect, uint16_t speed) override;
+    void StopEffect() override;
+    CHIP_ERROR SetEffectSpeed(uint16_t speed) override;
 };
 
 } // namespace app

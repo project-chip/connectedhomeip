@@ -70,6 +70,7 @@ public:
         Clusters::OnOffEffectDelegate & effect;
         Clusters::ColorControlDelegate & color;
         Clusters::IdentifyDelegate & identify;
+        Clusters::DynamicLightingDelegate & dynamicLighting;
     };
 
     ~ColorLight() override = default;
@@ -126,6 +127,7 @@ private:
     Clusters::OnOffEffectDelegate & mEffectDelegate;
     Clusters::ColorControlDelegate & mColorDelegate;
     Clusters::IdentifyDelegate & mIdentifyDelegate;
+    Clusters::DynamicLightingDelegate & mDynamicLightingDelegate;
 
     DefaultScenesManagementTableProvider mScenesTableProvider;
 
