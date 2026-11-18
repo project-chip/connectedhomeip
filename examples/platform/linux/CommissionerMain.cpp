@@ -335,6 +335,12 @@ void PairingCommand::OnPairingComplete(CHIP_ERROR err)
     if (err == CHIP_NO_ERROR)
     {
         ChipLogProgress(AppServer, "Pairing Success");
+#if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
+        if (cdc != nullptr)
+        {
+            cdc->CommissioningPASESucceeded();
+        }
+#endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
     }
     else
     {
