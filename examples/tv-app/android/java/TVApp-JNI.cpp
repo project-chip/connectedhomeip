@@ -1,5 +1,5 @@
 /*
- *   Copyright (c) 2021 Project CHIP Authors
+ *   Copyright (c) 2021-2026 Project CHIP Authors
  *   All rights reserved.
  *
  *   Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,6 +33,7 @@
 #include "WakeOnLanManager.h"
 #include "application-launcher/ApplicationLauncherManager.h"
 #include "credentials/DeviceAttestationCredsProvider.h"
+#include <FixedPasscodeCommissioningStorage.h>
 #include <app/app-platform/ContentAppPlatform.h>
 #include <app/server/Dnssd.h>
 #include <app/server/java/AndroidAppServerWrapper.h>
@@ -204,6 +205,12 @@ JNI_METHOD(void, setChipDeviceEventProvider)(JNIEnv *, jobject, jobject provider
 #if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
 class MyPincodeService : public PasscodeService
 {
+public:
+    explicit MyPincodeService(FixedPasscodeCommissioningStorageDelegate & fixedPasscodeStorage) :
+        PasscodeService(fixedPasscodeStorage)
+    {}
+
+private:
     void LookupTargetContentApp(uint16_t vendorId, uint16_t productId, chip::CharSpan rotatingId,
                                 chip::Protocols::UserDirectedCommissioning::TargetAppInfo & info) override
     {
@@ -244,7 +251,18 @@ class MyPincodeService : public PasscodeService
         }
     }
 };
-MyPincodeService gMyPincodeService;
+KvsFixedPasscodeCommissioningStorage gFixedPasscodeCommissioningStorage;
+MyPincodeService gMyPincodeService(gFixedPasscodeCommissioningStorage);
+
+CHIP_ERROR SetExampleFixedPasscodeCommissioningPasscode(uint32_t passcode)
+{
+    return gMyPincodeService.SetFixedPasscodeCommissioningPasscode(passcode);
+}
+
+CHIP_ERROR SetExampleFixedPasscodeCommissioningEnabled(bool enabled, bool & stateChanged)
+{
+    return gMyPincodeService.SetFixedPasscodeCommissioningEnabled(enabled, stateChanged);
+}
 
 class SampleTvAppInstallationService : public AppInstallationService
 {
