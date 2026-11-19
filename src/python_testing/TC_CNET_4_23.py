@@ -60,7 +60,9 @@ TIMED_REQUEST_TIMEOUT_MS = 5000         # Matter timed-request window (5s)
 MDNS_DISCOVERY_TIMEOUT = 10             # mDNS discovery timeout per attempt (10s)
 SCAN_RETRY_DELAY = 3                    # Delay between scan retries (3s)
 MAX_ATTEMPTS = 3                        # Maximum discovery/retry attempts
-TIMEOUT = 180                           # Overall test timeout (3 min)
+# ConnectMaxTimeSeconds is 1..255 and this test waits it out three times.
+# Leave room for commissioning, scans, mDNS, and the transport slack on each ConnectNetwork.
+TIMEOUT = 180 + 3 * (255 + 30)          # Overall test timeout 1035s
 
 # Cluster references
 cnet = Clusters.NetworkCommissioning
@@ -249,7 +251,7 @@ class TC_CNET_4_23(MatterTestCommissioner):
         return [
             TestStep(0, "TH begins commissioning the DUT over the initial commissioning radio (PASE):\n"
                         "Skip CommissioningComplete to manually configure WiFi with incorrect then correct credentials\n"
-                        "Extend fail-safe to 300 seconds to allow time for credential testing",
+                        "Extend fail-safe to 900 seconds to allow time for credential testing",
                         is_commissioning=False),
             TestStep(1, "TH reads Networks attribute and removes all configured networks",
                         "Verify that DUT successfully removed all networks configured during commissioning"),
@@ -337,13 +339,13 @@ class TC_CNET_4_23(MatterTestCommissioner):
         finally:
             self.matter_test_config.wifi_passphrase = correct_password.decode('utf-8', errors='replace')
 
-        # Extend fail-safe to 300 seconds to allow time for credential testing
+        # Extend fail-safe to 900 seconds to allow time for credential testing
         await self.send_single_cmd(
             dev_ctrl=self.default_controller,
             node_id=self.dut_node_id,
-            cmd=cgen.Commands.ArmFailSafe(expiryLengthSeconds=300, breadcrumb=0)
+            cmd=cgen.Commands.ArmFailSafe(expiryLengthSeconds=900, breadcrumb=0)
         )
-        logger.info(" --- Extended fail-safe timer to 300 seconds")
+        logger.info(" --- Extended fail-safe timer to 900 seconds")
 
         # Step 1: Remove all configured networks
         self.step(1)
@@ -378,9 +380,13 @@ class TC_CNET_4_23(MatterTestCommissioner):
         # Step 3: ConnectNetwork with incorrect SSID — expect failure
         self.step(3)
         logger.info(" --- Sending ConnectNetwork with incorrect SSID...")
+        connect_max_time_s = await self.read_single_attribute_check_success(cluster=cnet, attribute=cnet.Attributes.ConnectMaxTimeSeconds)
+        connect_interaction_timeout_ms = self.default_controller.ComputeRoundTripTimeout(
+            self.dut_node_id, upperLayerProcessingTimeoutMs=connect_max_time_s * 1000)
         response = await self.send_single_cmd(
             endpoint=endpoint,
-            cmd=cnet.Commands.ConnectNetwork(networkID=incorrect_ssid, breadcrumb=2))
+            cmd=cnet.Commands.ConnectNetwork(networkID=incorrect_ssid, breadcrumb=2),
+            interactionTimeoutMs=connect_interaction_timeout_ms)
         await self._validate_connect_network_response(response, expect_success=False)
         logger.info(" --- ConnectNetwork failed as expected for incorrect SSID: %s", incorrect_ssid.decode())
 
@@ -428,7 +434,8 @@ class TC_CNET_4_23(MatterTestCommissioner):
         logger.info(" --- Sending ConnectNetwork with incorrect credentials...")
         response = await self.send_single_cmd(
             endpoint=endpoint,
-            cmd=cnet.Commands.ConnectNetwork(networkID=correct_ssid, breadcrumb=5))
+            cmd=cnet.Commands.ConnectNetwork(networkID=correct_ssid, breadcrumb=5),
+            interactionTimeoutMs=connect_interaction_timeout_ms)
         await self._validate_connect_network_response(response, expect_success=False)
         logger.info(" --- ConnectNetwork failed as expected with incorrect credentials")
 
@@ -489,7 +496,8 @@ class TC_CNET_4_23(MatterTestCommissioner):
         logger.info(" --- Sending ConnectNetwork with correct credentials...")
         response = await self.send_single_cmd(
             endpoint=endpoint,
-            cmd=cnet.Commands.ConnectNetwork(networkID=correct_ssid, breadcrumb=8))
+            cmd=cnet.Commands.ConnectNetwork(networkID=correct_ssid, breadcrumb=8),
+            interactionTimeoutMs=connect_interaction_timeout_ms)
         await self._validate_connect_network_response(response, expect_success=True)
         logger.info(" --- ConnectNetwork succeeded for SSID: %s", correct_ssid.decode('utf-8', errors='replace'))
 
