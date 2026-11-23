@@ -235,7 +235,18 @@ void CameraApp::InitializeCameraAVStreamMgmt()
 void CameraApp::InitCameraDeviceClusters()
 {
     // Initialize Cluster Servers
+<<<<<<< HEAD
     mWebRTCTransportProviderPtr->Init();
+=======
+    mWebRTCTransportProviderServer.Create(mEndpoint, mCameraDevice->GetWebRTCProviderDelegate(),
+                                          Server::GetInstance().GetFabricTable());
+    CHIP_ERROR err = CodegenDataModelProvider::Instance().Registry().Register(mWebRTCTransportProviderServer.Registration());
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to register WebRTCTransportProvider on endpoint %u: %" CHIP_ERROR_FORMAT, mEndpoint,
+                     err.Format());
+    }
+>>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
 
     mChimeServerPtr->Init();
 
