@@ -29,6 +29,7 @@
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/NodeId.h>
 #include <lib/support/ReadOnlyBuffer.h>
+#include <lib/support/TimerDelegate.h>
 #include <lib/support/TypeTraits.h>
 #include <map>
 #include <optional>
@@ -296,8 +297,20 @@ public:
         return sInstance;
     }
 
+    // Inline, like DeadlineTimer::TimerFired. The deadline timer runs only while a node operation is in flight.
+    ~JointFabricDatastore()
+    {
+        if (mTimerDelegate != nullptr && !mNodeSyncQueues.empty())
+        {
+            mTimerDelegate->CancelTimer(&mDeadlineTimer);
+        }
+    }
+
     // Single-entry syncs that may wait per node while another runs. Commands that would exceed it fail with BUSY.
     static constexpr size_t kMaxQueuedNodeSyncs = 64;
+
+    // How long a node operation waits for a delegate callback: each step of a refresh, or a single-entry sync.
+    static constexpr System::Clock::Seconds32 kNodeOperationTimeout{ 120 };
 
     /**
      * Pushes datastore changes to nodes and reads their current state.
@@ -628,6 +641,22 @@ public:
         return CHIP_NO_ERROR;
     }
 
+    /**
+     * Sets the timer that ends a node operation whose delegate callback has not come within kNodeOperationTimeout.
+     *
+     * - An ended refresh finishes with CHIP_ERROR_TIMEOUT. The entries of the write it was waiting for keep their state.
+     * - An ended single-entry sync fails as with CHIP_ERROR_TIMEOUT: its entry is CommitFailed with FailureCode TIMEOUT,
+     *   which the next refresh retries, and the node's next queued sync starts. The value of an ACL write is recorded,
+     *   so that the next refresh removes it from the node if the entry no longer has that value.
+     *
+     * Either way the node is set Pending, because the node may still apply the ended operation's writes. A callback that
+     * comes after its operation ended is ignored. Without a timer, an operation waits for its callback indefinitely.
+     *
+     * Operations already in flight get a full kNodeOperationTimeout from this call, and the timer of a previous
+     * `timerDelegate` is cancelled. `timerDelegate` must outlive the datastore's use of it.
+     */
+    void SetTimerDelegate(TimerDelegate * timerDelegate);
+
 private:
     // Epoch keys are raw group-key secret material. Hold them in a self-zeroizing buffer so they are
     // wiped on every deallocation path (per-record erase, overwrite, and whole-map/object destruction),
@@ -694,11 +723,15 @@ private:
         mNodeKeySetEntries.clear();
         mACLEntries.clear();
         mEndpointEntries.clear();
-        // Operations in flight complete later; their completions find a new generation and return. Queued ones
-        // never start.
+        // Operations in flight complete later; their completions find a new generation or no current operation, and
+        // return. Queued ones never start.
         ++mSyncGeneration;
         ResetRefreshState();
         mNodeSyncQueues.clear();
+        if (mTimerDelegate != nullptr)
+        {
+            mTimerDelegate->CancelTimer(&mDeadlineTimer);
+        }
         mAclTombstones.clear();
         mBindingTombstones.clear();
         mEndpointGroupTombstones.clear();
@@ -729,13 +762,40 @@ private:
     struct NodeSyncQueue
     {
         bool inFlight = false;
+        // Identifies the operation in flight. Its callbacks check it, so that a callback of an operation that ended at its
+        // deadline does nothing.
+        uint32_t operation = 0;
+        System::Clock::Timestamp deadline;
+        // A single-entry sync's completion. At the deadline it runs with CHIP_ERROR_TIMEOUT, so that the timeout is
+        // recorded as any failed sync is: CommitFailed with FailureCode TIMEOUT. Empty for a refresh.
+        std::function<void(CHIP_ERROR)> onTimeout;
         std::deque<std::function<CHIP_ERROR()>> waiting;
     };
     // Present only for nodes with an operation in flight.
     std::map<NodeId, NodeSyncQueue> mNodeSyncQueues;
+    uint32_t mLastNodeSyncOperation = 0;
+
+    // TimerFired is inline and calls the handler that SetTimerDelegate sets, so that constructing a datastore needs
+    // nothing from JointFabricDatastore.cpp (see ResetRefreshState).
+    struct DeadlineTimer : public TimerContext
+    {
+        explicit DeadlineTimer(JointFabricDatastore & datastore) : mDatastore(datastore) {}
+        void TimerFired() override
+        {
+            if (mOnFired != nullptr)
+            {
+                mOnFired(mDatastore);
+            }
+        }
+        JointFabricDatastore & mDatastore;
+        void (*mOnFired)(JointFabricDatastore & datastore) = nullptr;
+    };
+    TimerDelegate * mTimerDelegate = nullptr;
+    DeadlineTimer mDeadlineTimer{ *this };
 
     // Values whose removal failed with an unrecoverable status. RefreshNode drops such an entry, as the
-    // specification requires, and would then adopt the node's copy as a new entry. A tombstoned value that
+    // specification requires, and would then adopt the node's copy as a new entry. Also the values of ACL writes that
+    // timed out, which can reach the node after their entry changed or was removed. A tombstoned value that
     // a later refresh finds on the node is added back as DeletePending and removed instead. A tombstone is
     // dropped when the node no longer holds its value, or when an add for the same value cancels it.
     struct AclTombstone
@@ -858,6 +918,18 @@ private:
     CHIP_ERROR RunOrQueueNodeSync(NodeId nodeId, std::function<CHIP_ERROR()> start);
     void FinishNodeSync(NodeId nodeId);
     bool IsNodeSyncIdle(NodeId nodeId) const;
+
+    // Marks `queue` in flight with a new operation and starts its deadline.
+    void StartNodeSyncOperation(NodeSyncQueue & queue);
+    void RestartNodeOperationDeadline(NodeSyncQueue & queue);
+    void SetNodeSyncTimeoutHandler(NodeId nodeId, std::function<void(CHIP_ERROR)> onTimeout);
+    // The operation in flight for `nodeId`, or 0 if none. A refresh is the operation in flight for its node.
+    uint32_t NodeSyncOperation(NodeId nodeId) const;
+    bool IsCurrentNodeSyncOperation(NodeId nodeId, uint32_t operation) const;
+    bool IsCurrentRefresh(uint32_t operation) const;
+    void ScheduleDeadlineTimer();
+    void EndTimedOutNodeOperations();
+    void MarkNodePending(NodeId nodeId);
     bool HasNodeSyncCapacity(NodeId nodeId, size_t count = 1) const;
     bool HasNodeSyncCapacity(const std::map<NodeId, size_t> & countsPerNode) const;
 
@@ -943,8 +1015,8 @@ private:
 
     Delegate * mDelegate = nullptr;
 
-    // Changed by ClearAllRecords. Refresh and queued-sync completions capture it when their operation starts, and
-    // return without touching the datastore if it has changed since.
+    // Changed by ClearAllRecords. The refresh's group and key set writes, which the refresh does not wait for, capture it
+    // when they start, and return without touching the datastore if it has changed since.
     uint32_t mSyncGeneration = 0;
 
     NodeId mRefreshingNodeId           = kUndefinedNodeId;
