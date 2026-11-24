@@ -1836,8 +1836,23 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
     if (group.groupCAT.ValueOr(0) == kAdminCATIdentifier || group.groupCAT.ValueOr(0) == kAnchorCATIdentifier)
     {
-        // If the group is an AdminCAT or AnchorCAT, we cannot update it
-        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+        // UpdateGroup forbids a GroupCAT change, the GroupList struct requires a null GroupKeySetID for a group with
+        // Administer permission, and a permission change would apply to every administrator.
+        VerifyOrReturnError(commandData.groupCAT.IsNull() && commandData.groupKeySetID.IsNull(),
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        VerifyOrReturnError(commandData.groupPermission.IsNull() || commandData.groupPermission.Value() == group.groupPermission,
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        // Administrators are revoked by incrementing the Administrator CAT version, so that version may only increase. The
+        // Anchor CAT version may not change: only the Anchor ICAC issues NOCs with the Anchor CAT, and the specification
+        // describes no update of that version. Resending the stored version changes nothing, so that a client can retry an
+        // update whose response it did not receive.
+        const bool versionChanged =
+            !commandData.groupCATVersion.IsNull() && !(commandData.groupCATVersion == group.groupCATVersion);
+        VerifyOrReturnError(
+            !versionChanged ||
+                (group.groupCAT.Value() == kAdminCATIdentifier &&
+                 (group.groupCATVersion.IsNull() || commandData.groupCATVersion.Value() > group.groupCATVersion.Value())),
+            CHIP_IM_GLOBAL_STATUS(ConstraintError));
     }
     VerifyOrReturnError(IsAssignableGroupCat(commandData.groupCAT), CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
@@ -1872,6 +1887,12 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
         ? NodeIdFromCASEAuthTag((static_cast<CASEAuthTag>(newCat.Value()) << kTagIdentifierShift) | newVersion.Value())
         : kUndefinedNodeId;
     const auto newPermission   = permissionSet ? commandData.groupPermission.Value() : group.groupPermission;
+    // An ACL entry can require a higher Administrator CAT version than the group. Lowering that subject would admit the NOCs
+    // that the higher version revoked, so it keeps its version.
+    auto rewritesCatSubject = [&](NodeId subject) {
+        return previousCat.IsNull() || previousCat.Value() != kAdminCATIdentifier ||
+            GetCASEAuthTagVersion(CASEAuthTagFromNodeId(subject)) < newVersion.Value();
+    };
 
     // Indices of the subjects in `acl` that name this group: its GroupID in a Group-auth entry, or its CAT, at any
     // version, in a CASE entry.
@@ -1920,7 +1941,9 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
         if (!change.groupSubjects.empty())
         {
             change.rewrite = catChanged &&
-                acl.ACLEntry.authMode == Clusters::JointFabricDatastore::DatastoreAccessControlEntryAuthModeEnum::kCase;
+                acl.ACLEntry.authMode == Clusters::JointFabricDatastore::DatastoreAccessControlEntryAuthModeEnum::kCase &&
+                std::any_of(change.groupSubjects.begin(), change.groupSubjects.end(),
+                            [&](size_t i) { return rewritesCatSubject(acl.ACLEntry.subjects[i]); });
             change.changePrivilege = permissionChanged && acl.ACLEntry.privilege != newPermission;
         }
         return change;
@@ -2068,7 +2091,10 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
             {
                 for (const auto subjectIndex : change.groupSubjects)
                 {
-                    acl.ACLEntry.subjects[subjectIndex] = newCatSubject;
+                    if (rewritesCatSubject(acl.ACLEntry.subjects[subjectIndex]))
+                    {
+                        acl.ACLEntry.subjects[subjectIndex] = newCatSubject;
+                    }
                 }
             }
 
