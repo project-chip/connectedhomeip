@@ -23,6 +23,7 @@
 
 #include <app/server/Server.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <platform/DefaultTimerDelegate.h>
 #include <platform/DeviceInstanceInfoProvider.h>
 
 using namespace chip::DeviceLayer;
@@ -30,6 +31,8 @@ using namespace chip::DeviceLayer;
 namespace chip {
 
 namespace {
+
+app::DefaultTimerDelegate gDatastoreTimerDelegate;
 
 // Wraps the platform DeviceInstanceInfoProvider and overrides GetJointFabricMode
 // so the JointFabricAdministrator cluster can report the local JF mode. All
@@ -93,6 +96,7 @@ CHIP_ERROR JFAInitialize(Server & server)
 
     TEMPORARY_RETURN_IGNORED server.GetJointFabricAdministrator().SetDelegate(&JFAMgr());
     TEMPORARY_RETURN_IGNORED server.GetJointFabricDatastore().SetDelegate(&JFADSync());
+    server.GetJointFabricDatastore().SetTimerDelegate(&gDatastoreTimerDelegate);
 
     auto * defaultProvider = GetDeviceInstanceInfoProvider();
     if (defaultProvider != &gJFADeviceInstanceInfoProvider)
