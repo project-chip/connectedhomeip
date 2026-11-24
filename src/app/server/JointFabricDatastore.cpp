@@ -933,9 +933,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                         tombstone = mNodeKeySetTombstones.erase(tombstone);
                     }
 
-                    // Advance the state machine to process the group key sets.
-                    mRefreshState               = kFetchingGroupKeySets;
-                    mRefreshingGroupKeySetIndex = 0;
+                    // Only the IDs are used: key material cannot be read back from a node.
+                    mRefreshState = kRefreshingGroupKeySets;
                 }
                 else
                 {
@@ -944,69 +943,12 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     return;
                 }
 
-                // Continue the state machine to let the kFetchingGroupKeySets branch process mRefreshingGroupKeySetIDs.
                 CHIP_ERROR continueErr = ContinueRefresh();
                 if (continueErr != CHIP_NO_ERROR)
                 {
                     FinishRefresh(continueErr);
                 }
             }));
-    }
-    break;
-    case kFetchingGroupKeySets: {
-        // Request each Group Key Set from the device and transition to kRefreshingGroupKeySets once all indices are read.
-        if (mRefreshingGroupKeySetIndex < mRefreshingGroupKeySetIDs.size())
-        {
-            const uint16_t groupKeySetID = mRefreshingGroupKeySetIDs[mRefreshingGroupKeySetIndex];
-
-            return mDelegate->FetchGroupKeySet(
-                mRefreshingNodeId, groupKeySetID,
-                [this, generation = mSyncGeneration](
-                    CHIP_ERROR err, const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet) {
-                    VerifyOrReturn(generation == mSyncGeneration);
-                    if (err == CHIP_NO_ERROR)
-                    {
-                        auto it = std::find_if(
-                            mGroupKeySetList.begin(), mGroupKeySetList.end(),
-                            [&groupKeySet](
-                                const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & entry) {
-                                return entry.groupKeySetID == groupKeySet.groupKeySetID;
-                            });
-
-                        if (it == mGroupKeySetList.end())
-                        {
-                            Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
-                            mGroupKeySetList.push_back(copiedKeySet);
-                        }
-                        else
-                        {
-                            // Update existing entry
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, *it));
-                        }
-
-                        ++mRefreshingGroupKeySetIndex;
-                    }
-                    else
-                    {
-                        // Leave node as pending but tear down the refresh state.
-                        FinishRefresh(err);
-                        return;
-                    }
-
-                    // Continue fetching key sets until complete, then process mGroupKeySetList in kRefreshingGroupKeySets.
-                    CHIP_ERROR continueErr = ContinueRefresh();
-                    if (continueErr != CHIP_NO_ERROR)
-                    {
-                        FinishRefresh(continueErr);
-                    }
-                });
-        }
-
-        // No group key sets to fetch; advance the state machine to process group key sets (which will be empty) and sync to
-        // nodes.
-        mRefreshState = kRefreshingGroupKeySets;
-        return ContinueRefresh();
     }
     break;
     case kRefreshingGroupKeySets: {

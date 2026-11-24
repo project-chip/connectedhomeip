@@ -327,14 +327,14 @@ public:
         return CHIP_NO_ERROR;
     }
 
+    // A node answers KeySetRead with null epoch keys.
     CHIP_ERROR FetchGroupKeySet(NodeId nodeId, uint16_t groupKeySetID,
                                 std::function<void(CHIP_ERROR, const GroupKeySetType &)> onSuccess) override
     {
         ++fetchGroupKeySetCalls;
-
         fetchedGroupKeySet.groupKeySetID = groupKeySetID;
-        fetchedGroupKeySet.epochKey0.SetNonNull(ByteSpan(epochKey0));
-        fetchedGroupKeySet.epochKey1.SetNonNull(ByteSpan(epochKey1));
+        fetchedGroupKeySet.epochKey0.SetNull();
+        fetchedGroupKeySet.epochKey1.SetNull();
         fetchedGroupKeySet.epochKey2.SetNull();
         onSuccess(CHIP_NO_ERROR, fetchedGroupKeySet);
         return CHIP_NO_ERROR;
@@ -402,11 +402,9 @@ public:
     std::vector<EndpointEntryType> endpointsToFetch;
     std::vector<uint16_t> fetchedGroupKeySetIDs;
     GroupKeySetType fetchedGroupKeySet;
-    EpochKey epochKey0            = kEpochKeyA;
-    EpochKey epochKey1            = kEpochKeyB;
     int fetchEndpointListCalls    = 0;
-    int fetchGroupKeySetListCalls = 0;
     int fetchGroupKeySetCalls     = 0;
+    int fetchGroupKeySetListCalls = 0;
     int fetchAclListCalls         = 0;
     EndpointGroupIdEntryType lastEndpointGroupSync;
     NodeKeySetEntryType lastNodeKeySetSync;
@@ -781,7 +779,8 @@ TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATVersionSucceeds)
     EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 7u);
 }
 
-TEST(JointFabricDatastoreTest, RefreshNodeFetchesGroupKeySetsAndCommitsNode)
+// Key material cannot be read back from a node, so a refresh does not add the key sets a node lists to GroupKeySetList.
+TEST(JointFabricDatastoreTest, RefreshNodeDoesNotAddKeySetsTheNodeHolds)
 {
     JointFabricDatastore store;
     TrackingDelegate delegate;
@@ -794,18 +793,10 @@ TEST(JointFabricDatastoreTest, RefreshNodeFetchesGroupKeySetsAndCommitsNode)
     ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
     EXPECT_EQ(delegate.fetchEndpointListCalls, 1);
     EXPECT_EQ(delegate.fetchGroupKeySetListCalls, 1);
-    EXPECT_EQ(delegate.fetchGroupKeySetCalls, 1);
+    EXPECT_EQ(delegate.fetchGroupKeySetCalls, 0);
     EXPECT_EQ(delegate.fetchAclListCalls, 1);
 
-    ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
-
-    delegate.epochKey0[0] = 0xAA;
-    delegate.epochKey1[0] = 0xBB;
-
-    const auto & storedKeySet = store.GetGroupKeySetList()[0];
-    EXPECT_EQ(storedKeySet.groupKeySetID, 77);
-    ExpectNullableByteSpanEquals(storedKeySet.epochKey0, ByteSpan(kEpochKeyA));
-    ExpectNullableByteSpanEquals(storedKeySet.epochKey1, ByteSpan(kEpochKeyB));
+    EXPECT_TRUE(store.GetGroupKeySetList().empty());
 
     ASSERT_EQ(store.GetNodeInformationEntries().size(), 1u);
     EXPECT_EQ(store.GetNodeInformationEntries()[0].commissioningStatusEntry.state,
@@ -2731,6 +2722,29 @@ void AddPendingKeySetElevenEntry(JointFabricDatastore & store)
     keySetEntry.groupKeySetID     = 11;
     keySetEntry.statusEntry.state = State::kPending;
     store.GetNodeKeySetList().push_back({ keySetEntry });
+}
+
+// A refresh of a node that holds a key set keeps the datastore's keys for it, and writes those keys to the node.
+TEST(JointFabricDatastoreTest, RefreshKeepsStoredKeysOfKeySetTheNodeHolds)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddKeySetEleven(store);
+    AddPendingKeySetElevenEntry(store);
+    delegate.fetchedGroupKeySetIDs = { 11 };
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    EXPECT_EQ(delegate.fetchGroupKeySetCalls, 0);
+
+    ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
+    ExpectNullableByteSpanEquals(store.GetGroupKeySetList()[0].epochKey0, ByteSpan(kEpochKeyA));
+    ASSERT_EQ(delegate.groupKeySetSyncs.size(), 1u);
+    EXPECT_EQ(delegate.groupKeySetSyncs[0].groupKeySetID, 11u);
+    ASSERT_FALSE(delegate.groupKeySetSyncs[0].epochKeys[0].IsNull());
+    EXPECT_EQ(delegate.groupKeySetSyncs[0].epochKeys[0].Value(), KeyBytes(kEpochKeyA));
 }
 
 // A key set updated while the node's write of its previous value is in flight is written again once that write
