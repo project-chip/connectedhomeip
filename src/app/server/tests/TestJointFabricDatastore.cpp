@@ -4082,6 +4082,51 @@ TEST(JointFabricDatastoreTest, AddGroupRejectsCatOrVersionOutOfRange)
     EXPECT_EQ(store.GetGroupEntries().size(), 1u);
 }
 
+TEST(JointFabricDatastoreTest, AddGroupRejectsUnknownPermission)
+{
+    JointFabricDatastore store;
+    JointFabricCluster::Commands::AddGroup::DecodableType addGroup;
+    addGroup.groupID         = 0x000A;
+    addGroup.friendlyName    = "group-a"_span;
+    addGroup.groupPermission = Privilege::kUnknownEnumValue;
+
+    EXPECT_EQ(store.AddGroup(addGroup), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_TRUE(store.GetGroupEntries().empty());
+}
+
+TEST(JointFabricDatastoreTest, UpdateGroupRejectsUnknownPermissionAndChangesNothing)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    SetUpCatGroup(store);
+
+    EXPECT_EQ(UpdateCatGroup(store, std::nullopt, 2, Privilege::kUnknownEnumValue), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+
+    const auto & group = store.GetGroupEntries()[0];
+    EXPECT_EQ(group.groupCATVersion.Value(), 1u);
+    EXPECT_EQ(group.groupPermission, Privilege::kOperate);
+    EXPECT_TRUE(delegate.syncCalls.empty());
+}
+
+TEST(JointFabricDatastoreTest, UpdateGroupOfUnknownGroupIsNotFound)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+
+    EXPECT_EQ(UpdateCatGroup(store, std::nullopt, 2, std::nullopt), CHIP_IM_GLOBAL_STATUS(NotFound));
+}
+
+TEST(JointFabricDatastoreTest, RemoveGroupOfUnknownGroupIsNotFound)
+{
+    JointFabricDatastore store;
+    JointFabricCluster::Commands::RemoveGroup::DecodableType removeGroup;
+    removeGroup.groupID = 0x000A;
+
+    EXPECT_EQ(store.RemoveGroup(removeGroup), CHIP_IM_GLOBAL_STATUS(NotFound));
+}
+
 // A rewrite whose sync failed is retried by RefreshNode as a replace: the node's old subject is not adopted.
 TEST(JointFabricDatastoreTest, FailedCatRewriteIsRetriedAsReplaceAtRefresh)
 {

@@ -1780,6 +1780,9 @@ CHIP_ERROR JointFabricDatastore::AddGroup(const Clusters::JointFabricDatastore::
     VerifyOrReturnError(commandData.groupCATVersion.IsNull() ||
                             (commandData.groupCATVersion.Value() >= 1 && commandData.groupCATVersion.Value() <= 65534),
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(commandData.groupPermission !=
+                            Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kUnknownEnumValue,
+                        CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
     Clusters::JointFabricDatastore::Structs::DatastoreGroupInformationEntryStruct::Type groupEntry;
     groupEntry.groupID         = commandData.groupID;
@@ -1824,9 +1827,13 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
 
     size_t index = 0;
     // Check if the group ID exists in the datastore
-    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(NotFound));
 
     auto & group = mGroupInformationEntries[index];
+    VerifyOrReturnError(commandData.groupPermission.IsNull() ||
+                            commandData.groupPermission.Value() !=
+                                Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kUnknownEnumValue,
+                        CHIP_IM_GLOBAL_STATUS(ConstraintError));
     if (group.groupCAT.ValueOr(0) == kAdminCATIdentifier || group.groupCAT.ValueOr(0) == kAnchorCATIdentifier)
     {
         // If the group is an AdminCAT or AnchorCAT, we cannot update it
@@ -1843,9 +1850,7 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
         !commandData.friendlyName.IsNull() && !group.friendlyName.data_equal(commandData.friendlyName.Value());
     const bool keySetChanged = !commandData.groupKeySetID.IsNull() &&
         (group.groupKeySetID.IsNull() || group.groupKeySetID.Value() != commandData.groupKeySetID.Value());
-    const bool permissionSet = !commandData.groupPermission.IsNull() &&
-        commandData.groupPermission.Value() !=
-            Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kUnknownEnumValue;
+    const bool permissionSet     = !commandData.groupPermission.IsNull();
     const bool permissionChanged = permissionSet && commandData.groupPermission.Value() != group.groupPermission;
     const bool anyGroupCATFieldUpdated =
         (!commandData.groupCAT.IsNull() && (group.groupCAT.IsNull() || group.groupCAT.Value() != commandData.groupCAT.Value())) ||
@@ -2127,7 +2132,7 @@ JointFabricDatastore::RemoveGroup(const Clusters::JointFabricDatastore::Commands
 {
     size_t index = 0;
     // Check if the group ID exists in the datastore
-    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(NotFound));
 
     // Remove the group entry from the datastore
     auto it = mGroupInformationEntries.begin();
