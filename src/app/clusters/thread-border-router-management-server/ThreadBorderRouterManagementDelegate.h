@@ -31,6 +31,12 @@
 
 namespace chip::app::Clusters {
 
+/**
+ * Legacy interface between the Thread Border Router Management cluster and the Border Router. The cluster
+ * uses it through the adapter returned by AsDriver().
+ *
+ * Deprecated: implement DeviceLayer::ThreadBorderRouterDriver instead.
+ */
 class ThreadBorderRouterManagementDelegate
 {
 public:
