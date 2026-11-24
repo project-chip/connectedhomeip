@@ -352,8 +352,7 @@ bool emberAfJointFabricDatastoreClusterRemoveKeySetCallback(
     uint16_t groupKeySetId                           = commandData.groupKeySetID;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
-    VerifyOrExit(jointFabricDatastore.IsGroupKeySetEntryPresent(groupKeySetId), err = CHIP_IM_GLOBAL_STATUS(NotFound));
-    SuccessOrExit(err = jointFabricDatastore.RemoveGroupKeySetEntry(groupKeySetId));
+    SuccessOrExit(err = jointFabricDatastore.RemoveKeySet(groupKeySetId));
 
 exit:
     if (err == CHIP_NO_ERROR)

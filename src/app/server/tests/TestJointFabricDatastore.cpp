@@ -2747,6 +2747,116 @@ TEST(JointFabricDatastoreTest, RefreshKeepsStoredKeysOfKeySetTheNodeHolds)
     EXPECT_EQ(delegate.groupKeySetSyncs[0].epochKeys[0].Value(), KeyBytes(kEpochKeyA));
 }
 
+void AddKeySetElevenEntry(JointFabricDatastore & store, NodeId nodeId, State state, bool pendingRemoval = false)
+{
+    datastore::NodeKeySetEntryStruct entry;
+    entry.nodeID            = nodeId;
+    entry.groupKeySetID     = 11;
+    entry.statusEntry.state = state;
+    entry.pendingRemoval    = pendingRemoval;
+    store.GetNodeKeySetList().push_back(entry);
+}
+
+TEST(JointFabricDatastoreTest, RemoveKeySetRemovesUnusedKeySet)
+{
+    JointFabricDatastore store;
+    AddKeySetEleven(store);
+
+    EXPECT_EQ(store.RemoveKeySet(11), CHIP_NO_ERROR);
+    EXPECT_TRUE(store.GetGroupKeySetList().empty());
+}
+
+TEST(JointFabricDatastoreTest, RemoveKeySetOfUnknownKeySetIsNotFound)
+{
+    JointFabricDatastore store;
+    EXPECT_EQ(store.RemoveKeySet(11), CHIP_IM_GLOBAL_STATUS(NotFound));
+}
+
+TEST(JointFabricDatastoreTest, RemoveKeySetOfIpkIsConstraintError)
+{
+    JointFabricDatastore store;
+    GroupKeySetType ipk;
+    ipk.groupKeySetID = 0;
+    ASSERT_EQ(store.AddGroupKeySetEntry(ipk), CHIP_NO_ERROR);
+
+    EXPECT_EQ(store.RemoveKeySet(0), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(store.GetGroupKeySetList().size(), 1u);
+}
+
+TEST(JointFabricDatastoreTest, RemoveKeySetUsedByGroupIsConstraintError)
+{
+    JointFabricDatastore store;
+    AddKeySetEleven(store);
+    AddGroupTen(store, 11);
+
+    EXPECT_EQ(store.RemoveKeySet(11), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(store.GetGroupKeySetList().size(), 1u);
+}
+
+// RemoveKeySet: "If the NodeKeySetList list contains an entry with the given GroupKeySetID, and the entry does NOT have
+// Status DeletePending, then this command SHALL fail with a CONSTRAINT_ERROR status code." Every node is checked.
+TEST(JointFabricDatastoreTest, RemoveKeySetUsedByAnyNodeIsConstraintError)
+{
+    JointFabricDatastore store;
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    AddKeySetEleven(store);
+    AddKeySetElevenEntry(store, 123, State::kDeletePending);
+    AddKeySetElevenEntry(store, 456, State::kCommitted);
+
+    EXPECT_EQ(store.RemoveKeySet(11), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(store.GetGroupKeySetList().size(), 1u);
+    EXPECT_EQ(store.GetNodeKeySetList().size(), 2u);
+}
+
+// A removal from a node that failed is CommitFailed with removal intent, and counts as DeletePending.
+TEST(JointFabricDatastoreTest, RemoveKeySetBeingRemovedFromNodesRemovesKeySet)
+{
+    JointFabricDatastore store;
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    AddKeySetEleven(store);
+    AddKeySetElevenEntry(store, 123, State::kCommitFailed, true);
+    AddKeySetElevenEntry(store, 456, State::kDeletePending);
+
+    EXPECT_EQ(store.RemoveKeySet(11), CHIP_NO_ERROR);
+    EXPECT_TRUE(store.GetGroupKeySetList().empty());
+    EXPECT_EQ(store.GetNodeKeySetList().size(), 2u);
+}
+
+// After RemoveKeySet, RefreshNode still removes the key set from a node that holds it.
+TEST(JointFabricDatastoreTest, RefreshRemovesKeySetFromNodeAfterRemoveKeySet)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddKeySetEleven(store);
+    AddKeySetElevenEntry(store, 123, State::kDeletePending, true);
+    ASSERT_EQ(store.RemoveKeySet(11), CHIP_NO_ERROR);
+    delegate.fetchedGroupKeySetIDs = { 11 };
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    ASSERT_EQ(delegate.nodeKeySetSyncs.size(), 1u);
+    EXPECT_EQ(delegate.nodeKeySetSyncs[0].groupKeySetID, 11u);
+    EXPECT_EQ(delegate.nodeKeySetSyncs[0].statusEntry.state, State::kDeletePending);
+    EXPECT_EQ(FindNodeKeySet(store, 123, 11), nullptr);
+}
+
+// RemoveKeySet iterates the NodeList, so the entries of a node that RemoveNode removed do not count.
+TEST(JointFabricDatastoreTest, RemoveKeySetIgnoresEntriesOfRemovedNode)
+{
+    JointFabricDatastore store;
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddKeySetEleven(store);
+    AddKeySetElevenEntry(store, 123, State::kCommitted);
+    ASSERT_EQ(store.RemoveNode(123), CHIP_NO_ERROR);
+
+    EXPECT_EQ(store.RemoveKeySet(11), CHIP_NO_ERROR);
+    EXPECT_TRUE(store.GetGroupKeySetList().empty());
+}
+
 // A key set updated while the node's write of its previous value is in flight is written again once that write
 // completes. The earlier write's success does not commit the entry.
 TEST(JointFabricDatastoreTest, KeySetUpdatedDuringItsWriteIsWrittenAgain)

@@ -1493,6 +1493,12 @@ CHIP_ERROR JointFabricDatastore::SetNode(NodeId nodeId, Clusters::JointFabricDat
     return CHIP_NO_ERROR;
 }
 
+bool JointFabricDatastore::IsNodeInNodeList(NodeId nodeId) const
+{
+    return std::any_of(mNodeInformationEntries.begin(), mNodeInformationEntries.end(),
+                       [nodeId](const auto & node) { return node.nodeID == nodeId; });
+}
+
 CHIP_ERROR JointFabricDatastore::IsNodeIDInDatastore(NodeId nodeId, size_t & index)
 {
     for (auto & entry : mNodeInformationEntries)
@@ -1692,22 +1698,24 @@ CHIP_ERROR JointFabricDatastore::UpdateNodeKeySetList(uint16_t groupKeySetId)
 
 CHIP_ERROR JointFabricDatastore::RemoveKeySet(uint16_t groupKeySetId)
 {
-    for (auto it = mNodeKeySetEntries.begin(); it != mNodeKeySetEntries.end(); ++it)
-    {
-        if (it->groupKeySetID == groupKeySetId)
-        {
-            if (it->statusEntry.state != Clusters::JointFabricDatastore::DatastoreStateEnum::kDeletePending)
-            {
-                return CHIP_IM_GLOBAL_STATUS(ConstraintError); // Cannot remove a key set that is not pending
-            }
+    VerifyOrReturnError(groupKeySetId != 0, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(IsGroupKeySetEntryPresent(groupKeySetId), CHIP_IM_GLOBAL_STATUS(NotFound));
 
-            ReturnErrorOnFailure(RemoveGroupKeySetEntry(groupKeySetId));
+    const bool usedByGroup =
+        std::any_of(mGroupInformationEntries.begin(), mGroupInformationEntries.end(), [groupKeySetId](const auto & group) {
+            return !group.groupKeySetID.IsNull() && group.groupKeySetID.Value() == groupKeySetId;
+        });
+    VerifyOrReturnError(!usedByGroup, CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
-            return CHIP_NO_ERROR;
-        }
-    }
+    // A failed removal from a node is CommitFailed with removal intent, which counts as DeletePending here. The command
+    // iterates the NodeList, so entries left by RemoveNode do not count.
+    const bool usedByNode =
+        std::any_of(mNodeKeySetEntries.begin(), mNodeKeySetEntries.end(), [this, groupKeySetId](const auto & entry) {
+            return entry.groupKeySetID == groupKeySetId && !HasRemovalIntent(entry) && IsNodeInNodeList(entry.nodeID);
+        });
+    VerifyOrReturnError(!usedByNode, CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
-    return CHIP_IM_GLOBAL_STATUS(NotFound);
+    return RemoveGroupKeySetEntry(groupKeySetId);
 }
 
 CHIP_ERROR JointFabricDatastore::AddGroup(const Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType & commandData)
