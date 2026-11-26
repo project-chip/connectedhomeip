@@ -283,6 +283,7 @@ typedef NS_ENUM(NSUInteger, MTRDeviceWriteRequestFieldIndex) {
     MTRDeviceWriteRequestFieldTimeoutIndex = 2,
     MTRDeviceWriteRequestFieldExpectedValueIDIndex = 3,
     MTRDeviceWriteRequestFieldHasExpectedValueIndex = 4,
+    MTRDeviceWriteRequestFieldMergedOutExpectedValuesIndex = 5,
 };
 
 typedef NS_ENUM(NSUInteger, MTRDeviceWorkItemBatchingID) {
@@ -443,6 +444,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (void)unitTestReportEndForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSetUpSubscriptionForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSkipExpectedValuesForWrite:(MTRDevice *)device;
+- (void)unitTestWriteDidInstallExpectedValue:(MTRDevice *)device attributePath:(MTRAttributePath *)attributePath;
 - (NSNumber *)unitTestMaxIntervalOverrideForSubscription:(MTRDevice *)device;
 - (BOOL)unitTestForceAttributeReportsIfMatchingCache:(MTRDevice *)device;
 - (BOOL)unitTestPretendThreadEnabled:(MTRDevice *)device;
@@ -3868,6 +3870,20 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                   expectedValueID:&expectedValueID];
     }
 
+#ifdef DEBUG
+    if (useValueAsExpectedValue) {
+        // Called without the lock held, so a test can hold this write here while other writes run.
+        id testDelegate;
+        {
+            std::lock_guard lock(_lock);
+            testDelegate = [_delegateManager firstDelegate];
+        }
+        if ([testDelegate respondsToSelector:@selector(unitTestWriteDidInstallExpectedValue:attributePath:)]) {
+            [testDelegate unitTestWriteDidInstallExpectedValue:self attributePath:attributePath];
+        }
+    }
+#endif
+
     MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
     uint64_t workItemID = workItem.uniqueID; // capture only the ID, not the work item
     MTRAsyncWorkItem * __weak weakWorkItem = workItem; // the queue owns the item
@@ -3876,12 +3892,13 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     // Write request data is an array of items (for now always length 1).  Each
     // item is an array containing:
     //
-    //   [ attribute path, value, timedWriteTimeout, expectedValueID, hasExpectedValue ]
+    //   [ attribute path, value, timedWriteTimeout, expectedValueID, hasExpectedValue, mergedOutExpectedValues ]
     //
     // where expectedValueID and hasExpectedValue are stored as NSNumber and NSNull represents nil timeouts.
     // hasExpectedValue says whether expectedValueID names an expected value: it travels with the request when a
-    // later write is merged into an earlier work item.
-    auto * writeData = @[ attributePath, value, timeout ?: [NSNull null], @(expectedValueID), @(useValueAsExpectedValue) ];
+    // later write is merged into an earlier work item.  mergedOutExpectedValues lists the [ path, expectedValueID ]
+    // of each write that a later write replaced while merging, whose value is never sent.
+    auto * writeData = @[ attributePath, value, timeout ?: [NSNull null], @(expectedValueID), @(useValueAsExpectedValue), [NSMutableArray array] ];
 
     NSMutableArray<NSArray *> * writeRequests = [NSMutableArray arrayWithObject:writeData];
 
@@ -3906,8 +3923,19 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                 return outcome;
             }
 
-            // Replace our one request with the first one from the next item.
-            auto writeItem = writeRequestsNext.firstObject;
+            // Replace our one request with the first one from the next item.  The replaced request's value is
+            // never sent, so its expected value is removed when this work item sends, fails or is cancelled.  This
+            // work item's own request is not listed: those paths already handle its expected value.
+            NSArray * replacedRequest = writeRequestsCurrent[0];
+            NSMutableArray<NSArray *> * mergedOutExpectedValues = replacedRequest[MTRDeviceWriteRequestFieldMergedOutExpectedValuesIndex];
+            NSNumber * replacedExpectedValueID = replacedRequest[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
+            if ([replacedRequest[MTRDeviceWriteRequestFieldHasExpectedValueIndex] boolValue]
+                && replacedExpectedValueID.unsignedLongLongValue != expectedValueID) {
+                [mergedOutExpectedValues addObject:@[ replacedRequest[MTRDeviceWriteRequestFieldPathIndex], replacedExpectedValueID ]];
+            }
+            NSMutableArray * writeItem = [writeRequestsNext.firstObject mutableCopy];
+            [mergedOutExpectedValues addObjectsFromArray:writeItem[MTRDeviceWriteRequestFieldMergedOutExpectedValuesIndex]];
+            writeItem[MTRDeviceWriteRequestFieldMergedOutExpectedValuesIndex] = mergedOutExpectedValues;
             [writeRequestsNext removeObjectAtIndex:0];
             [writeRequestsCurrent replaceObjectAtIndex:0 withObject:writeItem];
             MTR_LOG("Batching write attribute work item [%llu]: replaced with new write value %@ [0x%016llX]",
@@ -3939,17 +3967,23 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
 
         // A write with an expected value, its own or that of a later write merged into this work item, reports right
         // before it is sent.  Until then it has sent nothing, and the device going away can still cancel it.
+        // Writes that a later write replaced while merging into this work item are not sent: their expected values
+        // are removed once this work item sends.
         BOOL requestHasExpectedValue = [request[MTRDeviceWriteRequestFieldHasExpectedValueIndex] boolValue];
+        NSArray<NSArray *> * mergedOutExpectedValues = [request[MTRDeviceWriteRequestFieldMergedOutExpectedValuesIndex] copy];
         MTRRequestWillBeSentHandler requestWillBeSent = nil;
-        if (useValueAsExpectedValue || requestHasExpectedValue) {
+        if (useValueAsExpectedValue || requestHasExpectedValue || mergedOutExpectedValues.count) {
+            mtr_weakify(self);
             MTRAsyncWorkQueue * workQueue = self.asyncWorkQueue;
             requestWillBeSent = ^BOOL {
+                mtr_strongify(self);
                 // A write that has sent nothing can be cancelled up to here (the device is going away): if it was,
                 // send nothing.  Its cancel handler has already removed its expected values.
                 if (weakWorkItem && ![workQueue workItem:weakWorkItem readyToSend:^ {}]) {
                     MTR_LOG("Write attribute work item [%llu] was cancelled before it was sent", workItemID);
                     return NO;
                 }
+                [self _removeMergedOutWriteExpectedValues:mergedOutExpectedValues];
                 return YES;
             };
         }
@@ -3972,6 +4006,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                            NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
                                            [self removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID.unsignedLongLongValue];
                                        }
+                                       [self _removeMergedOutWriteExpectedValues:mergedOutExpectedValues];
                                    }
                                    completion(MTRAsyncWorkComplete);
                                }];
@@ -3992,6 +4027,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             [self removeExpectedValueForAttributePath:request[MTRDeviceWriteRequestFieldPathIndex]
                                       expectedValueID:[request[MTRDeviceWriteRequestFieldExpectedValueIDIndex] unsignedLongLongValue]];
         }
+        [self _removeMergedOutWriteExpectedValues:request[MTRDeviceWriteRequestFieldMergedOutExpectedValuesIndex]];
     }];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"write %@ 0x%llx (%@) 0x%llx (%@): %@",
                                               endpointID,
@@ -5521,6 +5557,14 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
     for (MTRAttributePath * attributePath in attributePaths) {
         [self _removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID];
+    }
+}
+
+// Removes the expected values of writes a later write replaced while merging; each entry is [ path, expectedValueID ].
+- (void)_removeMergedOutWriteExpectedValues:(NSArray<NSArray *> *)mergedOutExpectedValues
+{
+    for (NSArray * mergedOut in mergedOutExpectedValues) {
+        [self removeExpectedValueForAttributePath:mergedOut[0] expectedValueID:[mergedOut[1] unsignedLongLongValue]];
     }
 }
 
