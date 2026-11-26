@@ -455,21 +455,11 @@ GstFlowReturn OnNewVideoSampleFromAppSink(GstAppSink * appsink, gpointer user_da
                 rawPts = 0;
             }
         }
-        int64_t ts         = 0;
-        int64_t firstPtsMs = 0;
-        if (self->ComputeVideoStreamPtsMs(videoStreamID, rawPts, ts, firstPtsMs))
-        {
-            // Forward raw H.264 encoded frames to media controller with timestamp,
-            // serialized with privacy zone generation updates and pre-roll buffer clearing.
-            self->DistributeVideoIfCurrentGeneration(reinterpret_cast<const uint8_t *>(map.data), map.size, videoStreamID, ts,
-                                                     *bufferGen);
-        }
-        else
-        {
-            ChipLogError(Camera,
-                         "Dropping video frame with PTS %" G_GUINT64_FORMAT " <= first PTS %" G_GINT64_FORMAT " for stream %u",
-                         rawPts, firstPtsMs, videoStreamID);
-        }
+        const int64_t ts = self->ComputeVideoStreamPtsMs(videoStreamID, rawPts);
+        // Forward raw H.264 encoded frames to media controller with timestamp,
+        // serialized with privacy zone generation updates and pre-roll buffer clearing.
+        self->DistributeVideoIfCurrentGeneration(reinterpret_cast<const uint8_t *>(map.data), map.size, videoStreamID, ts,
+                                                 *bufferGen);
         gst_buffer_unmap(buffer, &map);
     }
 
@@ -519,21 +509,11 @@ static GstFlowReturn OnNewAudioSampleFromAppSink(GstAppSink * appsink, gpointer 
                 rawPts = 0;
             }
         }
-        int64_t ts         = 0;
-        int64_t firstPtsMs = 0;
-        if (self->ComputeAudioStreamPtsMs(audioStreamID, rawPts, ts, firstPtsMs))
-        {
-            // Forward raw Opus encoded frames to media controller with timestamp
-            // The PreRollBuffer will distribute to ALL transports registered for this audioStreamID
-            // Each transport will handle its own SFrame encryption (if configured) during RTP packetization
-            self->GetMediaController().DistributeAudio(reinterpret_cast<const uint8_t *>(map.data), map.size, audioStreamID, ts);
-        }
-        else
-        {
-            ChipLogError(Camera,
-                         "Dropping audio frame with PTS %" G_GUINT64_FORMAT " <= first PTS %" G_GINT64_FORMAT " for stream %u",
-                         rawPts, firstPtsMs, audioStreamID);
-        }
+        const int64_t ts = self->ComputeAudioStreamPtsMs(audioStreamID, rawPts);
+        // Forward raw Opus encoded frames to media controller with timestamp
+        // The PreRollBuffer will distribute to ALL transports registered for this audioStreamID
+        // Each transport will handle its own SFrame encryption (if configured) during RTP packetization
+        self->GetMediaController().DistributeAudio(reinterpret_cast<const uint8_t *>(map.data), map.size, audioStreamID, ts);
         gst_buffer_unmap(buffer, &map);
     }
 
@@ -1751,38 +1731,32 @@ void CameraDevice::UpdateCurrentVideoFrameRate()
     mCurrentVideoFrameRate = maxFrameRate;
 }
 
-bool CameraDevice::ComputeVideoStreamPtsMs(uint16_t videoStreamID, GstClockTime rawPts, int64_t & outTimestampMs,
-                                           int64_t & outFirstPtsMs)
+int64_t CameraDevice::ComputeVideoStreamPtsMs(uint16_t videoStreamID, GstClockTime rawPts)
 {
     std::lock_guard<std::mutex> lock(mPtsOffsetMutex);
-    auto firstPtsIt = mVideoStreamPtsOffsetMs.find(videoStreamID);
-    if (firstPtsIt == mVideoStreamPtsOffsetMs.end())
+    const int64_t rawMs = static_cast<int64_t>(rawPts / 1000000);
+    auto offsetIt       = mVideoStreamPtsOffsetMs.find(videoStreamID);
+    if (offsetIt == mVideoStreamPtsOffsetMs.end())
     {
         const auto now      = std::chrono::steady_clock::now().time_since_epoch();
         const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-        const int64_t rawMs = static_cast<int64_t>(rawPts / 1000000);
-        firstPtsIt          = mVideoStreamPtsOffsetMs.emplace(videoStreamID, nowMs - rawMs).first;
+        offsetIt            = mVideoStreamPtsOffsetMs.emplace(videoStreamID, nowMs - rawMs).first;
     }
-    outFirstPtsMs  = firstPtsIt->second;
-    outTimestampMs = outFirstPtsMs + static_cast<int64_t>(rawPts / 1000000);
-    return outTimestampMs >= outFirstPtsMs;
+    return offsetIt->second + rawMs;
 }
 
-bool CameraDevice::ComputeAudioStreamPtsMs(uint16_t audioStreamID, GstClockTime rawPts, int64_t & outTimestampMs,
-                                           int64_t & outFirstPtsMs)
+int64_t CameraDevice::ComputeAudioStreamPtsMs(uint16_t audioStreamID, GstClockTime rawPts)
 {
     std::lock_guard<std::mutex> lock(mPtsOffsetMutex);
-    auto firstPtsIt = mAudioStreamPtsOffsetMs.find(audioStreamID);
-    if (firstPtsIt == mAudioStreamPtsOffsetMs.end())
+    const int64_t rawMs = static_cast<int64_t>(rawPts / 1000000);
+    auto offsetIt       = mAudioStreamPtsOffsetMs.find(audioStreamID);
+    if (offsetIt == mAudioStreamPtsOffsetMs.end())
     {
         const auto now      = std::chrono::steady_clock::now().time_since_epoch();
         const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-        const int64_t rawMs = static_cast<int64_t>(rawPts / 1000000);
-        firstPtsIt          = mAudioStreamPtsOffsetMs.emplace(audioStreamID, nowMs - rawMs).first;
+        offsetIt            = mAudioStreamPtsOffsetMs.emplace(audioStreamID, nowMs - rawMs).first;
     }
-    outFirstPtsMs  = firstPtsIt->second;
-    outTimestampMs = outFirstPtsMs + static_cast<int64_t>(rawPts / 1000000);
-    return outTimestampMs >= outFirstPtsMs;
+    return offsetIt->second + rawMs;
 }
 
 CameraError CameraDevice::StartVideoStream(const VideoStreamStruct & allocatedStream)

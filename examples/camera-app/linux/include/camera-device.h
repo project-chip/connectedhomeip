@@ -390,8 +390,8 @@ public:
     CameraError StartAudioPlaybackStream();
     CameraError StopAudioPlaybackStream();
 
-    bool ComputeVideoStreamPtsMs(uint16_t videoStreamID, GstClockTime rawPts, int64_t & outTimestampMs, int64_t & outFirstPtsMs);
-    bool ComputeAudioStreamPtsMs(uint16_t audioStreamID, GstClockTime rawPts, int64_t & outTimestampMs, int64_t & outFirstPtsMs);
+    int64_t ComputeVideoStreamPtsMs(uint16_t videoStreamID, GstClockTime rawPts);
+    int64_t ComputeAudioStreamPtsMs(uint16_t audioStreamID, GstClockTime rawPts);
     void HandleCapturePipelineRuntimeError(GstElement * faultedPipeline);
     void HandleBranchRuntimeError(GstElement * faultedPipeline, GstElement * faultedBranch);
 
