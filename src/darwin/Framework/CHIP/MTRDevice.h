@@ -267,7 +267,10 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  *                               attributes that had expected values provided will return the
  *                               expected values. If the value is less than 1, both this value and
  *                               expectedValues will be ignored. If this value is greater than
- *                               UINT32_MAX, it will be clamped to UINT32_MAX.
+ *                               UINT32_MAX, it will be clamped to UINT32_MAX.  An invoke that
+ *                               sets expected values and has no user command token, still unsent
+ *                               after 10 seconds, fails with MTRErrorCodeTimeout, its expected
+ *                               values are removed, and it is never sent.
  *
  * @param completion  response handler will receive either values or error.  A
  *                    path-specific error status from the command invocation
