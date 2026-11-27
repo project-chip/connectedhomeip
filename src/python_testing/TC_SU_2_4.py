@@ -247,8 +247,6 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         await self.announce_ota_provider(controller, self.provider_node_id, self.requestor_node_id)
 
         # Verify if the Download has started and some values for UpdateStateProgress is seen.
-        state_sequence = []
-        progress_values = []
         downloading_seen = False
         progress_seen = False
 
@@ -259,7 +257,7 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             - Validates UpdateState reaches kDownloading
             - UpdateStateProgress has any value 1-100
             """
-            nonlocal state_sequence, progress_values, downloading_seen, progress_seen
+            nonlocal downloading_seen, progress_seen
             val = getattr(report.value, "value", report.value)
             current_time = time.time()
             # UpdateState
@@ -267,7 +265,6 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                 if val is not None and val == Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading:
                     if not downloading_seen:
                         downloading_seen = True
-                        state_sequence.append(Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading)
                         logger.info('%s: State observed: %s at %s', step_number_s1, val, current_time)
 
             # UpdateStateProgress
@@ -275,7 +272,6 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                 if val is not None and isinstance(val, int) and 1 <= val <= 100:
                     if not progress_seen:
                         progress_seen = True
-                        progress_values.append(val)
                         logger.info('%s: Progress observed: %s at %s', step_number_s1, val, current_time)
 
             return downloading_seen and progress_seen
@@ -289,16 +285,6 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             [matcher_combined_obj],
             timeout_sec=self.remaining_test_budget_sec(reserve_sec=60))
         logger.info('%s: UpdateState (updateAvailable sequence) matcher has completed.', step_number_s1)
-
-        # Flow check
-        expected_flows = [
-            [Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading]
-        ]
-        if state_sequence in expected_flows:
-            logger.info('%s: OTA flow is valid: %s', step_number_s1, state_sequence)
-        else:
-            msg = f"Observed OTA flow: {state_sequence}, Expected one of: {expected_flows}"
-            asserts.fail(msg)
 
         # Read the last QueryImageResponse the OTA-P sent, in order to capture the UpdateToken.
         # Reads the QuerySnapshot when the Download is in progress to then retrieve the values for
