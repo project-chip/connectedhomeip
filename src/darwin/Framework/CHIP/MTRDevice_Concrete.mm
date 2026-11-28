@@ -489,6 +489,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     NSDate * _Nullable _lastSubscriptionFailureTime;
     // Bumped each time a reattempt is scheduled; a timer whose captured value no longer matches was superseded.
     NSUInteger _subscriptionReattemptGeneration;
+    // When the device last answered Busy, the end of the wait it asked for.
+    // Nil if it has not answered Busy.
+    NSDate * _Nullable _busyWaitEndTime;
     MTRDeviceConnectivityMonitor * _connectivityMonitor;
 
     // This boolean keeps track of any device configuration changes received in an attribute report.
@@ -1568,6 +1571,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         // wait before trying again.  Do not report it as unreachable while we
         // wait out the delay it asked for.
         std::lock_guard lock(_lock);
+        _busyWaitEndTime = [NSDate dateWithTimeIntervalSinceNow:retryDelay.doubleValue];
         [self _changeInternalState:MTRInternalDeviceStateUnsubscribed];
         _unreportedEvents = nil;
         [self _doHandleSubscriptionReset:retryDelay];
@@ -2078,6 +2082,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         std::lock_guard lock(self->_lock);
 
         if (HadSubscriptionEstablishedOnce(self->_internalDeviceState)) {
+            return;
+        }
+
+        // A device that answered Busy is reachable until the wait it asked
+        // for is over.
+        if (self->_busyWaitEndTime != nil && [self->_busyWaitEndTime timeIntervalSinceNow] > 0) {
+            MTR_LOG("%@ still not subscribed, but waiting until %@ as the device asked; not marking it unreachable", self, self->_busyWaitEndTime);
             return;
         }
 

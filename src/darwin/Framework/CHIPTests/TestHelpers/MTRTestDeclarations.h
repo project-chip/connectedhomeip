@@ -86,6 +86,7 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)_handleSubscriptionReset:(NSNumber * _Nullable)retryDelay;
 - (void)_handleSessionError:(NSError *)error retryDelay:(NSNumber * _Nullable)retryDelay;
 - (void)_handleUnsolicitedMessageFromPublisher;
+- (void)_markDeviceAsUnreachableIfNeverSubscribed;
 
 @property (nonatomic) BOOL reattemptingSubscription;
 
