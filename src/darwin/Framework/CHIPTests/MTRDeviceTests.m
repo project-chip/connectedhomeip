@@ -8837,6 +8837,67 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller shutdown];
 }
 
+// A device that has never subscribed and answered Busy is reachable for as
+// long as the wait it asked for: the never-subscribed timeout must not mark it
+// unreachable during that wait.
+- (void)test003_NeverSubscribedDeviceIsNotMarkedUnreachableDuringBusyWait
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344403) controller:controller];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_queue_create("busy-never-subscribed", DISPATCH_QUEUE_SERIAL)];
+
+    NSError * busy = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil];
+    [controller syncRunOnWorkQueue:^{
+        device.reattemptingSubscription = NO;
+        [device _handleSessionError:busy retryDelay:@(65.535)];
+    } error:nil];
+
+    [device _markDeviceAsUnreachableIfNeverSubscribed];
+    // The check above runs asynchronously on the Matter queue; wait for it.
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    XCTAssertNotEqual(device.state, MTRDeviceStateUnreachable);
+
+    [controller shutdown];
+}
+
+// Once the Busy wait has ended without a subscription, the never-subscribed
+// timeout marks the device unreachable as before.
+- (void)test004_NeverSubscribedDeviceIsMarkedUnreachableAfterBusyWaitEnds
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344404) controller:controller];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_queue_create("busy-wait-ended", DISPATCH_QUEUE_SERIAL)];
+
+    NSError * busy = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil];
+    [controller syncRunOnWorkQueue:^{
+        device.reattemptingSubscription = NO;
+        [device _handleSessionError:busy retryDelay:@(0.1)];
+    } error:nil];
+
+    // Let the 0.1 s Busy wait run out.
+    __auto_type * waitEnded = [self expectationWithDescription:@"Busy wait ended"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [waitEnded fulfill];
+    });
+    [self waitForExpectations:@[ waitEnded ] timeout:5];
+
+    [device _markDeviceAsUnreachableIfNeverSubscribed];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    XCTAssertEqual(device.state, MTRDeviceStateUnreachable);
+
+    [controller shutdown];
+}
+
 - (void)_checkSupersededResubscriptionTimersWithThread:(BOOL)thread
                                  subscriptionPoolWidth:(NSInteger)poolWidth
                                 blockingMatterQueueFor:(NSTimeInterval)blockSeconds
