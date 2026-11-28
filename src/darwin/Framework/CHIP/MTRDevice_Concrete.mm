@@ -1558,6 +1558,15 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _doHandleSubscriptionError:error];
 }
 
+// Called on the Matter queue when getting a CASE session for a subscription fails.
+- (void)_handleSessionError:(NSError *)error retryDelay:(nullable NSNumber *)retryDelay
+{
+    assertChipStackLockedByCurrentThread();
+
+    [self _handleSubscriptionError:error];
+    [self _handleSubscriptionReset:retryDelay];
+}
+
 - (void)_doHandleSubscriptionError:(nullable NSError *)error
 {
     assertChipStackLockedByCurrentThread();
@@ -3329,8 +3338,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                    mtr_strongify(self);
                                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-                                   [self _handleSubscriptionError:error];
-                                   [self _handleSubscriptionReset:retryDelay];
+                                   [self _handleSessionError:error retryDelay:retryDelay];
                                } errorHandler:nil];
                                return;
                            }
