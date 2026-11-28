@@ -84,6 +84,8 @@ MTR_TESTABLE_DIRECT_MEMBERS
           expectedValueID:(uint64_t *)expectedValueID;
 - (void)removeExpectedValuesForAttributePaths:(NSArray<MTRAttributePath *> *)attributePaths expectedValueID:(uint64_t)expectedValueID;
 - (void)_handleSubscriptionReset:(NSNumber * _Nullable)retryDelay;
+- (void)_handleSessionError:(NSError *)error retryDelay:(NSNumber * _Nullable)retryDelay;
+- (void)_handleUnsolicitedMessageFromPublisher;
 
 @property (nonatomic) BOOL reattemptingSubscription;
 

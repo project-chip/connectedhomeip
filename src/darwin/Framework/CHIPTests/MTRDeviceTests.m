@@ -8780,6 +8780,63 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
 @implementation MTRDeviceResubscriptionTimerTests
 
+// A device whose session lookup fails with a Busy answer is reachable: it
+// asked us to wait, so it must not be reported unreachable while we do.
+- (void)test001_BusySessionAnswersKeepDeviceReachable
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344401) controller:controller];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_queue_create("busy-session", DISPATCH_QUEUE_SERIAL)];
+
+    [controller syncRunOnWorkQueue:^{
+        [device _handleUnsolicitedMessageFromPublisher];
+    } error:nil];
+    XCTAssertEqual(device.state, MTRDeviceStateReachable);
+
+    // Two consecutive Busy answers asking for the protocol maximum wait.
+    NSError * busy = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil];
+    for (int i = 0; i < 2; i++) {
+        [controller syncRunOnWorkQueue:^{
+            device.reattemptingSubscription = NO;
+            [device _handleSessionError:busy retryDelay:@(65.535)];
+        } error:nil];
+        XCTAssertNotEqual(device.state, MTRDeviceStateUnreachable, @"Busy answer %d marked the device unreachable", i + 1);
+    }
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+
+    [controller shutdown];
+}
+
+// A session lookup that fails without a Busy answer still makes the device
+// unreachable.
+- (void)test002_SessionFailureWithoutBusyMarksDeviceUnreachable
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344402) controller:controller];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_queue_create("timeout-session", DISPATCH_QUEUE_SERIAL)];
+
+    [controller syncRunOnWorkQueue:^{
+        [device _handleUnsolicitedMessageFromPublisher];
+    } error:nil];
+    XCTAssertEqual(device.state, MTRDeviceStateReachable);
+
+    [controller syncRunOnWorkQueue:^{
+        device.reattemptingSubscription = NO;
+        [device _handleSessionError:[NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil] retryDelay:nil];
+    } error:nil];
+    XCTAssertEqual(device.state, MTRDeviceStateUnreachable);
+
+    [controller shutdown];
+}
+
 - (void)_checkSupersededResubscriptionTimersWithThread:(BOOL)thread
                                  subscriptionPoolWidth:(NSInteger)poolWidth
                                 blockingMatterQueueFor:(NSTimeInterval)blockSeconds

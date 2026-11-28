@@ -1563,6 +1563,17 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     assertChipStackLockedByCurrentThread();
 
+    if (retryDelay != nil) {
+        // The device answered Busy, so it is reachable; it only asked us to
+        // wait before trying again.  Do not report it as unreachable while we
+        // wait out the delay it asked for.
+        std::lock_guard lock(_lock);
+        [self _changeInternalState:MTRInternalDeviceStateUnsubscribed];
+        _unreportedEvents = nil;
+        [self _doHandleSubscriptionReset:retryDelay];
+        return;
+    }
+
     [self _handleSubscriptionError:error];
     [self _handleSubscriptionReset:retryDelay];
 }
