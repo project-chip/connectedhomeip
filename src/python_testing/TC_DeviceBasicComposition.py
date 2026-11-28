@@ -271,7 +271,7 @@ from matter.testing.problem_notices import AttributePathLocation, ClusterPathLoc
 from matter.testing.runner import TestStep, default_matter_test_main
 from matter.testing.taglist_and_topology_test import (create_device_type_list_for_root, create_device_type_lists,
                                                       find_tag_list_problems, find_tree_roots, flat_list_ok,
-                                                      get_direct_children_of_root, parts_list_problems, separate_endpoint_types)
+                                                      get_direct_children_of_root, parts_list_contain_itself, root_parts_list_valid, separate_endpoint_types, create_topology_problem, parts_list_problems, get_all_descendants)
 from matter.tlv import uint
 
 log = logging.getLogger(__name__)
@@ -900,38 +900,26 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                               problem='duplicate endpoint ids found in the returned data', spec_location="PartsList Attribute")
             self.fail_current_test()
 
-        if len(parts_list_0) != len(set(parts_list_0)):
-            self.record_error(self.get_test_name(), location=location,
-                              problem='Duplicate endpoint ids found in the parts list on ep0', spec_location="PartsList Attribute")
-            self.fail_current_test()
-
-        expected_parts = set(self.endpoints.keys())
-        expected_parts.remove(0)
-        if set(parts_list_0) != expected_parts:
-            self.record_error(self.get_test_name(), location=location,
-                              problem='EP0 Descriptor parts list does not match the set of returned endpoints', spec_location="PartsList Attribute")
-            self.fail_current_test()
+        problems = root_parts_list_valid(self.endpoints)
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("Problems with root endpoint")
 
         self.print_step(
             3, "For each endpoint on the DUT (including EP 0), verify the PartsList in the Descriptor cluster on that endpoint does not include itself")
-        for endpoint_id, endpoint in self.endpoints.items():
-            if endpoint_id in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
-                location = AttributePathLocation(endpoint_id=endpoint_id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem=f"Endpoint {endpoint_id} parts list includes itself", spec_location="PartsList Attribute")
-                self.fail_current_test()
+        problems = parts_list_contain_itself(self.endpoints)
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("Problems with one or more endpoints not having partsList attributes or containing themselves in their own partsList")
 
         self.print_step(4, "Separate endpoints into flat and tree style")
         flat, tree = separate_endpoint_types(self.endpoints)
 
         self.print_step(5, "Check for cycles in the tree endpoints")
-        part_list_errors = parts_list_problems(tree, self.endpoints)
-        if len(part_list_errors) != 0:
-            for _id in part_list_errors:
-                location = AttributePathLocation(endpoint_id=_id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem=f"Endpoint {_id} parts list includes a cycle or endpoint with multiple paths to the root or non-existent endpoint", spec_location="PartsList Attribute")
-            self.fail_current_test()
+
+        for ep in tree:
+            if ep in get_all_descendants(ep, self.endpoints):
+                self.problems.append(create_topology_problem(ep, "Endpoint appears in its descendants, indicates a cycle"))
 
         self.print_step(6, "Check flat lists include all sub ids")
         ok = True
@@ -944,6 +932,13 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                 ok = False
         if not ok:
             self.fail_current_test()
+
+        # Try to create the endpoint tree and if problems arise, report them
+        problems = parts_list_problems(self.endpoints)
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("Problems with endpoint tree")
+
 
     def test_TC_PS_3_1(self):
         BRIDGED_NODE_DEVICE_TYPE_ID = 0x13
@@ -1052,11 +1047,15 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             self.fail_current_test("power source EndpointList attribute is incorrect")
 
     def test_TC_DESC_2_2(self):
+        CONTENT_APP_DEVICE_TYPE = 0x0024
+
         self.print_step(0, "Wildcard read of device - already done")
 
         self.print_step(
             1, "Identify all endpoints that are roots of a tree-composition. Omit any endpoints that include the Content App device type.")
         _, tree = separate_endpoint_types(self.endpoints)
+        # remove any endpoint with content app device type
+        tree = [ep for ep in tree if CONTENT_APP_DEVICE_TYPE in self.endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]]
         roots = find_tree_roots(tree, self.endpoints)
 
         self.print_step(

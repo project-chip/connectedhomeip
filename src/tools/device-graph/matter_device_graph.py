@@ -27,7 +27,7 @@ from matter.testing.basic_composition import BasicCompositionTests
 from matter.testing.decorators import async_test_body
 from matter.testing.runner import default_matter_test_main
 from matter.testing.spec_parsing import XmlNamespace, build_xml_namespaces
-from matter.testing.taglist_and_topology_test import build_tree_for_graph
+from matter.testing.taglist_and_topology_test import build_endpoint_tree
 
 console = None
 
@@ -220,7 +220,7 @@ def create_graph(wildcardResponse, xml_device_types, xml_namespaces=None, outfil
 
     console.print("[blue]Generating graph")
     # Loop through each endpoint in the response from the wildcard read
-    tree, problems = build_tree_for_graph(wildcardResponse)
+    tree, problems = build_endpoint_tree(wildcardResponse)
     if problems:
         console.print("Found problems parsing topology:")
         for p in problems:
@@ -238,7 +238,7 @@ def create_graph(wildcardResponse, xml_device_types, xml_namespaces=None, outfil
 
     def create_subgraph(endpoint: int):
         nonlocal currentAggregator
-        # The Root Node carries the is_aggregator_or_root flag but has no application children
+        # The Root Node carries the is_flat flag but has no application children
         # of its own, it collects every other endpoint underneath it. Nesting all the
         # children inside a cluster_EP0 subgraph makes the root box visually swallow the rest
         # of the device, so render the root label and recurse children at the top level.
@@ -249,7 +249,7 @@ def create_graph(wildcardResponse, xml_device_types, xml_namespaces=None, outfil
                 create_subgraph(c)
             for c in tree[endpoint].children:
                 deviceGraph.edge(f"ep{endpoint}", f'ep{c}', style='invis')
-        elif tree[endpoint].is_aggregator_or_root:
+        elif tree[endpoint].is_flat:
             print(f"adding aggregator on EP {endpoint}")
             with currentAggregator.subgraph(name=f'cluster_EP{endpoint}') as subgraph[endpoint]:
                 AddNodeLabel(subgraph[endpoint], endpoint, wildcardResponse, xml_device_types, True, xml_namespaces)

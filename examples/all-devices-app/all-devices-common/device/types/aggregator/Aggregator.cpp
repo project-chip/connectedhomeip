@@ -96,7 +96,7 @@ AggregatorIdentifyDelegate & GetIdentifyDelegate()
 
 } // namespace
 
-Aggregator::Aggregator(TimerDelegate & timerDelegate) :
+Aggregator::Aggregator(TimerDelegate & timerDelegate):
     SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kAggregator, 1)), mTimerDelegate(timerDelegate)
 {}
 
