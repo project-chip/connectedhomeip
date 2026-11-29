@@ -4424,6 +4424,10 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             // Cancelled after the check above: its cancel returned YES, so do not queue it.  Like the check above,
             // complete the caller with a cancelled error, and remove the expected values set since.
             MTR_LOG("%@ user command was cancelled before it was queued; not sent", self);
+            // Never queued, so the queue never completes it and releases its handlers; they capture the work item, so
+            // clear them here or the item and its handlers keep each other alive.
+            [workItem setReadyHandler:nil];
+            [workItem setCancelHandler:nil];
             if (expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
             }
