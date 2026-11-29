@@ -6,16 +6,30 @@
 #include <app/clusters/push-av-stream-transport-server/constants.h>
 #include <app/clusters/push-av-stream-transport-server/push-av-stream-transport-delegate.h>
 #include <app/clusters/push-av-stream-transport-server/push-av-stream-transport-storage.h>
-#include <app/clusters/tls-certificate-management-server/TlsCertificateManagementCluster.h>
-#include <app/clusters/tls-client-management-server/TlsClientManagementCluster.h>
+#include <app/clusters/tls-certificate-management-server/TLSCertificateManagementCluster.h>
+#include <app/clusters/tls-client-management-server/TLSClientManagementCluster.h>
+#include <app/persistence/AttributePersistenceProvider.h>
 #include <app/server-cluster/DefaultServerCluster.h>
+#include <credentials/FabricTable.h>
 #include <functional>
 #include <protocols/interaction_model/StatusCode.h>
+#include <string>
+#include <uriparser/Uri.h>
 #include <vector>
 
 namespace chip {
 namespace app {
 namespace Clusters {
+
+class PushAvStreamTransportServer;
+
+// Internal namespace for helper functions
+namespace Internal {
+
+std::string extractTextRange(const UriTextRangeA & range);
+std::string extractPath(const UriPathSegmentA * pathHead);
+
+} // namespace Internal
 
 class PushAvStreamTransportServerLogic
 {
@@ -33,7 +47,7 @@ public:
         }
     }
 
-    void SetTLSClientManagementDelegate(TlsClientManagementDelegate * delegate)
+    void SetTLSClientManagementDelegate(TLSClientManagementDelegate * delegate)
     {
         mTLSClientManagementDelegate = delegate;
         if (mTLSClientManagementDelegate == nullptr)
@@ -43,15 +57,17 @@ public:
         }
     }
 
-    void SetTlsCertificateManagementDelegate(TlsCertificateManagementDelegate * delegate)
+    void SetTLSCertificateManagementDelegate(TLSCertificateManagementDelegate * delegate)
     {
-        mTlsCertificateManagementDelegate = delegate;
-        if (mTlsCertificateManagementDelegate == nullptr)
+        mTLSCertificateManagementDelegate = delegate;
+        if (mTLSCertificateManagementDelegate == nullptr)
         {
             ChipLogError(Zcl, "Push AV Stream Transport: Trying to set TLS Certificate Management delegate to null");
             return;
         }
     }
+
+    void SetCluster(PushAvStreamTransportServer * cluster) { mCluster = cluster; }
 
     Protocols::InteractionModel::Status
     NotifyTransportStarted(uint16_t connectionID, PushAvStreamTransport::TransportTriggerTypeEnum triggerType,
@@ -65,6 +81,7 @@ public:
     {
         kInserted = 0x00,
         kUpdated  = 0x01,
+        kFailed   = 0x02,
     };
 
     struct PushAVStreamTransportDeallocateCallbackContext
@@ -83,14 +100,32 @@ public:
 
     std::vector<PushAvStreamTransport::TransportConfigurationStorage> mCurrentConnections;
 
-    CHIP_ERROR Init();
+    /**
+     * Loads the persisted CurrentConnections from `attributeStorage` and notifies the delegate.
+     *
+     * Connections whose fabric no longer exists in `fabricTable` are dropped before the
+     * delegate is notified, so the delegate does not re-allocate transports for removed
+     * fabrics. `attributeStorage` is used for all later CurrentConnections writes and must
+     * stay valid until Shutdown().
+     */
+    CHIP_ERROR Init(AttributePersistenceProvider & attributeStorage, const FabricTable & fabricTable);
 
     void Shutdown();
+
+    /// Tears down every connection created by the removed fabric: notifies the delegate and
+    /// removes the connection entries. Skips busy-status and accessing-fabric validation since
+    /// fabric removal is mandatory.
+    void OnFabricRemoved(FabricIndex fabricIndex);
 
     bool HasFeature(PushAvStreamTransport::Feature feature) const;
 
     Protocols::InteractionModel::Status ValidateIncomingTransportOptions(
         const PushAvStreamTransport::Structs::TransportOptionsStruct::DecodableType & transportOptions);
+
+    std::optional<DataModel::ActionReturnStatus>
+    ValidateStreamParameters(CommandHandler & handler, const ConcreteCommandPath & commandPath,
+                             const PushAvStreamTransport::Structs::TransportOptionsStruct::DecodableType & transportOptions,
+                             const std::shared_ptr<PushAvStreamTransport::TransportOptionsStorage> transportOptionsPtr);
 
     std::optional<DataModel::ActionReturnStatus>
     HandleAllocatePushTransport(CommandHandler & handler, const ConcreteCommandPath & commandPath,
@@ -116,25 +151,38 @@ public:
     HandleFindTransport(CommandHandler & handler, const ConcreteCommandPath & commandPath,
                         const PushAvStreamTransport::Commands::FindTransport::DecodableType & commandData);
 
+    std::optional<DataModel::ActionReturnStatus>
+    HandleUpdateMotionZoneOptions(CommandHandler & handler, const ConcreteCommandPath & commandPath,
+                                  const PushAvStreamTransport::Commands::UpdateMotionZoneOptions::DecodableType & commandData);
+
     // Send Push AV Stream Transport events
     Protocols::InteractionModel::Status
     GeneratePushTransportBeginEvent(const uint16_t connectionID, const PushAvStreamTransport::TransportTriggerTypeEnum triggerType,
-                                    const Optional<PushAvStreamTransport::TriggerActivationReasonEnum> activationReason);
+                                    const Optional<PushAvStreamTransport::TriggerActivationReasonEnum> activationReason,
+                                    const PushAvStreamTransport::ContainerFormatEnum containerType,
+                                    const Optional<uint64_t> cmafSessionNumber = Optional<uint64_t>());
     Protocols::InteractionModel::Status GeneratePushTransportEndEvent(const uint16_t connectionID);
 
 private:
     PushAvStreamTransportDelegate * mDelegate                            = nullptr;
-    TlsClientManagementDelegate * mTLSClientManagementDelegate           = nullptr;
-    TlsCertificateManagementDelegate * mTlsCertificateManagementDelegate = nullptr;
+    TLSClientManagementDelegate * mTLSClientManagementDelegate           = nullptr;
+    TLSCertificateManagementDelegate * mTLSCertificateManagementDelegate = nullptr;
+    PushAvStreamTransportServer * mCluster                               = nullptr;
+    AttributePersistenceProvider * mAttributeStorage                     = nullptr;
 
     /// Convenience method that returns if the internal delegate is null and will log
     /// an error if the check returns true
     bool IsNullDelegateWithLogging(EndpointId endpointIdForLogging);
 
-    /**
-     * Helper function that loads all the persistent attributes from the KVS.
-     */
-    void LoadPersistentAttributes();
+    // Helpers to store and load CurrentConnections list
+    CHIP_ERROR StoreCurrentConnections();
+    CHIP_ERROR LoadCurrentConnections();
+
+    /// Removes connections whose fabric no longer exists in `fabricTable`.
+    ///
+    /// Fabric removal can leave entries in storage when persisting the removal failed;
+    /// called during Init so a restart does not resurrect entries for removed fabrics.
+    void RemoveConnectionsForMissingFabrics(const FabricTable & fabricTable);
 
     // Helper functions
     uint16_t GenerateConnectionID();
@@ -148,7 +196,7 @@ private:
     UpsertResultEnum
     UpsertStreamTransportConnection(const PushAvStreamTransport::TransportConfigurationStorage & transportConfiguration);
 
-    void RemoveStreamTransportConnection(const uint16_t connectionID);
+    CHIP_ERROR RemoveStreamTransportConnection(const uint16_t connectionID, bool revertOnStoreFailure = true);
 
     static void PushAVStreamTransportDeallocateCallback(chip::System::Layer *, void * callbackContext);
 
@@ -175,5 +223,6 @@ private:
 };
 
 } // namespace Clusters
+
 } // namespace app
 } // namespace chip

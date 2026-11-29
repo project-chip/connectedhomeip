@@ -1,4 +1,4 @@
-# Copyright (c) 2021 Project CHIP Authors
+# Copyright (c) 2021-2026 Project CHIP Authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -24,7 +24,7 @@ import("${matter_support_root}/provision/args.gni")
 
 assert(chip_device_platform == "efr32")
 
-if (chip_enable_openthread) {
+if (chip_enable_thread) {
   import("//build_overrides/openthread.gni")
 }
 
@@ -48,6 +48,7 @@ static_library("efr32") {
     "${silabs_platform_dir}/CHIPDevicePlatformEvent.h",
     "${silabs_platform_dir}/CHIPMem-Platform.cpp",
     "${silabs_platform_dir}/CHIPPlatformConfig.h",
+    "${silabs_platform_dir}/ChipDie.cpp",
     "${silabs_platform_dir}/ConfigurationManagerImpl.cpp",
     "${silabs_platform_dir}/ConfigurationManagerImpl.h",
     "${silabs_platform_dir}/ConnectivityManagerImpl.h",
@@ -62,11 +63,12 @@ static_library("efr32") {
     "${silabs_platform_dir}/SilabsConfig.cpp",
     "${silabs_platform_dir}/SilabsConfig.h",
     "${silabs_platform_dir}/SystemPlatformConfig.h",
+    "${silabs_platform_dir}/SystemTimeSupport.cpp",
+    "${silabs_platform_dir}/SystemTimeSupport.h",
     "${silabs_platform_dir}/platformAbstraction/GsdkSpam.cpp",
     "${silabs_platform_dir}/platformAbstraction/SilabsPlatform.cpp",
     "${silabs_platform_dir}/platformAbstraction/SilabsPlatform.h",
     "${silabs_platform_dir}/platformAbstraction/SilabsPlatformBase.h",
-    "../../FreeRTOS/SystemTimeSupport.cpp",
     "../../SingletonConfigurationManager.cpp",
   ]
 
@@ -108,7 +110,7 @@ static_library("efr32") {
     ]
   }
 
-  if (chip_enable_openthread) {
+  if (chip_enable_thread) {
     public_deps += [ "${chip_root}/third_party/openthread:openthread" ]
 
     deps += [
@@ -129,6 +131,8 @@ static_library("efr32") {
         "../../OpenThread/DnssdImpl.cpp",
         "../../OpenThread/OpenThreadDnssdImpl.cpp",
         "../../OpenThread/OpenThreadDnssdImpl.h",
+        "../../OpenThread/OpenThreadTxtEntries.h",
+        "../../OpenThread/TxtEntries.h",
       ]
       deps += [ "${chip_root}/src/lib/dnssd:platform_header" ]
     }
@@ -148,8 +152,10 @@ static_library("efr32") {
     public_deps += [ "${silabs_platform_dir}/multi-ota:multi-ota-efr32" ]
   } else if (chip_enable_ota_requestor) {
     sources += [
+      "${silabs_platform_dir}/BootloaderError.cpp",
       "${silabs_platform_dir}/OTAImageProcessorImpl.h",
       "OTAImageProcessorImpl.cpp",
     ]
+    deps += [ "${chip_root}/src/app/clusters/ota-requestor:interface" ]
   }
 }

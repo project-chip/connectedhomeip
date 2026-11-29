@@ -20,6 +20,9 @@
 #include <app/data-model-provider/MetadataTypes.h>
 #include <app/data-model/Decode.h>
 #include <app/server-cluster/DefaultServerCluster.h>
+#include <app/server-cluster/testing/ClusterTester.h>
+#include <app/server-cluster/testing/FabricTestFixture.h>
+#include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <app/server-cluster/testing/ValidateGlobalAttributes.h>
 #include <clusters/WebRTCTransportProvider/Attributes.h>
 #include <clusters/WebRTCTransportProvider/Commands.h>
@@ -27,7 +30,6 @@
 #include <clusters/WebRTCTransportProvider/Metadata.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
-#include <lib/support/ReadOnlyBuffer.h>
 #include <protocols/interaction_model/StatusCode.h>
 
 namespace {
@@ -36,14 +38,17 @@ using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::WebRTCTransportProvider;
+using namespace chip::Testing;
 
-using ICEServerDecodableStruct = chip::app::Clusters::Globals::Structs::ICEServerStruct::DecodableType;
-using WebRTCSessionStruct      = chip::app::Clusters::Globals::Structs::WebRTCSessionStruct::Type;
-using ICECandidateStruct       = chip::app::Clusters::Globals::Structs::ICECandidateStruct::Type;
-using StreamUsageEnum          = chip::app::Clusters::Globals::StreamUsageEnum;
-using WebRTCEndReasonEnum      = chip::app::Clusters::Globals::WebRTCEndReasonEnum;
+using chip::app::ClusterShutdownType;
 
-static constexpr chip::EndpointId kTestEndpointId = 1;
+using ICEServerDecodableStruct = Clusters::Globals::Structs::ICEServerStruct::DecodableType;
+using WebRTCSessionStruct      = Clusters::Globals::Structs::WebRTCSessionStruct::Type;
+using ICECandidateStruct       = Clusters::Globals::Structs::ICECandidateStruct::Type;
+using StreamUsageEnum          = Clusters::Globals::StreamUsageEnum;
+using WebRTCEndReasonEnum      = Clusters::Globals::WebRTCEndReasonEnum;
+
+static constexpr EndpointId kTestEndpointId = 1;
 
 // Mock delegate for testing WebRTCTransportProvider
 class MockWebRTCTransportProviderDelegate : public Delegate
@@ -53,6 +58,11 @@ public:
 
     CHIP_ERROR HandleSolicitOffer(const OfferRequestArgs & args, WebRTCSessionStruct & outSession, bool & outDeferredOffer) override
     {
+        outSession.id             = args.sessionId;
+        outSession.peerNodeID     = args.peerNodeId;
+        outSession.peerEndpointID = args.originatingEndpointId;
+        outSession.streamUsage    = args.streamUsage;
+        outSession.SetFabricIndex(args.fabricIndex);
         return CHIP_NO_ERROR;
     }
 
@@ -68,14 +78,16 @@ public:
         return CHIP_NO_ERROR;
     }
 
-    CHIP_ERROR HandleEndSession(uint16_t sessionId, WebRTCEndReasonEnum reasonCode, DataModel::Nullable<uint16_t> videoStreamID,
-                                DataModel::Nullable<uint16_t> audioStreamID) override
+    std::vector<uint16_t> endedSessionIds;
+
+    CHIP_ERROR HandleEndSession(uint16_t sessionId, WebRTCEndReasonEnum reasonCode) override
     {
+        endedSessionIds.push_back(sessionId);
         return CHIP_NO_ERROR;
     }
 
-    CHIP_ERROR ValidateStreamUsage(StreamUsageEnum streamUsage, Optional<DataModel::Nullable<uint16_t>> & videoStreamId,
-                                   Optional<DataModel::Nullable<uint16_t>> & audioStreamId) override
+    CHIP_ERROR ValidateStreamUsage(StreamUsageEnum streamUsage, Optional<std::vector<uint16_t>> & videoStreams,
+                                   Optional<std::vector<uint16_t>> & audioStreams) override
     {
         return CHIP_NO_ERROR;
     }
@@ -83,6 +95,10 @@ public:
     CHIP_ERROR ValidateVideoStreamID(uint16_t videoStreamId) override { return CHIP_NO_ERROR; }
 
     CHIP_ERROR ValidateAudioStreamID(uint16_t audioStreamId) override { return CHIP_NO_ERROR; }
+
+    CHIP_ERROR ValidateVideoStreams(const std::vector<uint16_t> & videoStreams) override { return CHIP_NO_ERROR; }
+
+    CHIP_ERROR ValidateAudioStreams(const std::vector<uint16_t> & audioStreams) override { return CHIP_NO_ERROR; }
 
     CHIP_ERROR IsStreamUsageSupported(Globals::StreamUsageEnum streamUsage) override { return CHIP_NO_ERROR; }
 
@@ -120,37 +136,40 @@ public:
 // initialize memory as ReadOnlyBufferBuilder may allocate
 struct TestWebRTCTransportProviderCluster : public ::testing::Test
 {
-    static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
-    static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
+    static void SetUpTestSuite() { ASSERT_EQ(Platform::MemoryInit(), CHIP_NO_ERROR); }
+    static void TearDownTestSuite() { Platform::MemoryShutdown(); }
 };
 
 TEST_F(TestWebRTCTransportProviderCluster, TestAttributes)
 {
     MockWebRTCTransportProviderDelegate mockDelegate;
-    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate);
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
 
-    ASSERT_TRUE(Testing::IsAttributesListEqualTo(server, { WebRTCTransportProvider::Attributes::CurrentSessions::kMetadataEntry }));
+    ASSERT_TRUE(IsAttributesListEqualTo(server, { WebRTCTransportProvider::Attributes::CurrentSessions::kMetadataEntry }));
 }
 
 TEST_F(TestWebRTCTransportProviderCluster, TestCommands)
 {
     MockWebRTCTransportProviderDelegate mockDelegate;
-    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate);
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
 
-    ASSERT_TRUE(Testing::IsAcceptedCommandsListEqualTo(server,
-                                                       {
-                                                           WebRTCTransportProvider::Commands::SolicitOffer::kMetadataEntry,
-                                                           WebRTCTransportProvider::Commands::ProvideOffer::kMetadataEntry,
-                                                           WebRTCTransportProvider::Commands::ProvideAnswer::kMetadataEntry,
-                                                           WebRTCTransportProvider::Commands::ProvideICECandidates::kMetadataEntry,
-                                                           WebRTCTransportProvider::Commands::EndSession::kMetadataEntry,
-                                                       }));
+    ASSERT_TRUE(IsAcceptedCommandsListEqualTo(server,
+                                              {
+                                                  WebRTCTransportProvider::Commands::SolicitOffer::kMetadataEntry,
+                                                  WebRTCTransportProvider::Commands::ProvideOffer::kMetadataEntry,
+                                                  WebRTCTransportProvider::Commands::ProvideAnswer::kMetadataEntry,
+                                                  WebRTCTransportProvider::Commands::ProvideICECandidates::kMetadataEntry,
+                                                  WebRTCTransportProvider::Commands::EndSession::kMetadataEntry,
+                                              }));
 }
 
 TEST_F(TestWebRTCTransportProviderCluster, TestCurrentSessionsAttribute)
 {
     MockWebRTCTransportProviderDelegate mockDelegate;
-    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate);
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
 
     // Initially, no sessions should exist
     auto sessions = server.GetCurrentSessions();
@@ -160,7 +179,8 @@ TEST_F(TestWebRTCTransportProviderCluster, TestCurrentSessionsAttribute)
 TEST_F(TestWebRTCTransportProviderCluster, TestSessionManagement)
 {
     MockWebRTCTransportProviderDelegate mockDelegate;
-    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate);
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
 
     // Verify initial state
     auto sessions = server.GetCurrentSessions();
@@ -174,94 +194,108 @@ TEST_F(TestWebRTCTransportProviderCluster, TestSessionManagement)
 
 TEST_F(TestWebRTCTransportProviderCluster, TestReadCurrentSessionsAttribute)
 {
+    TestServerClusterContext context;
     MockWebRTCTransportProviderDelegate mockDelegate;
-    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate);
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
 
-    // Create a mock attribute request for CurrentSessions
-    chip::app::DataModel::ReadAttributeRequest request;
-    request.path.mEndpointId  = kTestEndpointId;
-    request.path.mClusterId   = WebRTCTransportProvider::Id;
-    request.path.mAttributeId = WebRTCTransportProvider::Attributes::CurrentSessions::Id;
-
-    // Create a buffer for encoding
-    chip::Platform::ScopedMemoryBufferWithSize<uint8_t> buffer;
-    ASSERT_TRUE(buffer.Alloc(1024));
-    chip::TLV::TLVWriter writer;
-    writer.Init(buffer.Get(), buffer.AllocatedSize());
-
-    // Create AttributeReportIBs::Builder for the encoder
-    chip::app::AttributeReportIBs::Builder attributeReportIBsBuilder;
-    chip::TLV::TLVWriter reportWriter;
-    reportWriter.Init(buffer.Get(), buffer.AllocatedSize());
-    CHIP_ERROR err = attributeReportIBsBuilder.Init(&reportWriter);
-    ASSERT_EQ(err, CHIP_NO_ERROR);
-
-    chip::app::AttributeValueEncoder encoder(attributeReportIBsBuilder, chip::Access::SubjectDescriptor{}, request.path,
-                                             0 /* dataVersion */);
+    ClusterTester tester(server);
 
     // Test reading empty sessions
-    auto status = server.ReadAttribute(request, encoder);
+    WebRTCTransportProvider::Attributes::CurrentSessions::TypeInfo::DecodableType sessions;
+    auto status = tester.ReadAttribute(WebRTCTransportProvider::Attributes::CurrentSessions::Id, sessions);
     EXPECT_TRUE(status.IsSuccess());
+
+    auto iter = sessions.begin();
+    EXPECT_FALSE(iter.Next()); // Should be empty
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(TestWebRTCTransportProviderCluster, TestReadClusterRevisionAttribute)
 {
+    TestServerClusterContext context;
     MockWebRTCTransportProviderDelegate mockDelegate;
-    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate);
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
 
-    // Create a mock attribute request for ClusterRevision
-    chip::app::DataModel::ReadAttributeRequest request;
-    request.path.mEndpointId  = kTestEndpointId;
-    request.path.mClusterId   = WebRTCTransportProvider::Id;
-    request.path.mAttributeId = chip::app::Clusters::Globals::Attributes::ClusterRevision::Id;
-
-    // Create a buffer for encoding
-    chip::Platform::ScopedMemoryBufferWithSize<uint8_t> buffer;
-    ASSERT_TRUE(buffer.Alloc(1024));
-
-    // Create AttributeReportIBs::Builder for the encoder
-    chip::app::AttributeReportIBs::Builder attributeReportIBsBuilder;
-    chip::TLV::TLVWriter reportWriter;
-    reportWriter.Init(buffer.Get(), buffer.AllocatedSize());
-    CHIP_ERROR err = attributeReportIBsBuilder.Init(&reportWriter);
-    ASSERT_EQ(err, CHIP_NO_ERROR);
-
-    chip::app::AttributeValueEncoder encoder(attributeReportIBsBuilder, chip::Access::SubjectDescriptor{}, request.path,
-                                             0 /* dataVersion */);
+    ClusterTester tester(server);
 
     // Test reading cluster revision
-    auto status = server.ReadAttribute(request, encoder);
+    Globals::Attributes::ClusterRevision::TypeInfo::DecodableType clusterRevision = 0;
+    auto status = tester.ReadAttribute(Globals::Attributes::ClusterRevision::Id, clusterRevision);
     EXPECT_TRUE(status.IsSuccess());
+    EXPECT_EQ(clusterRevision, WebRTCTransportProvider::kRevision);
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(TestWebRTCTransportProviderCluster, TestReadUnsupportedAttribute)
 {
+    TestServerClusterContext context;
     MockWebRTCTransportProviderDelegate mockDelegate;
-    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate);
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
 
-    // Create a mock attribute request for an unsupported attribute
-    chip::app::DataModel::ReadAttributeRequest request;
-    request.path.mEndpointId  = kTestEndpointId;
-    request.path.mClusterId   = WebRTCTransportProvider::Id;
-    request.path.mAttributeId = 0xFFFF; // Invalid attribute ID
-
-    // Create a buffer for encoding
-    chip::Platform::ScopedMemoryBufferWithSize<uint8_t> buffer;
-    ASSERT_TRUE(buffer.Alloc(1024));
-
-    // Create AttributeReportIBs::Builder for the encoder
-    chip::app::AttributeReportIBs::Builder attributeReportIBsBuilder;
-    chip::TLV::TLVWriter reportWriter;
-    reportWriter.Init(buffer.Get(), buffer.AllocatedSize());
-    CHIP_ERROR err = attributeReportIBsBuilder.Init(&reportWriter);
-    ASSERT_EQ(err, CHIP_NO_ERROR);
-
-    chip::app::AttributeValueEncoder encoder(attributeReportIBsBuilder, chip::Access::SubjectDescriptor{}, request.path,
-                                             0 /* dataVersion */);
+    ClusterTester tester(server);
 
     // Test reading unsupported attribute
-    auto status = server.ReadAttribute(request, encoder);
-    EXPECT_EQ(status, chip::Protocols::InteractionModel::Status::UnsupportedAttribute);
+    uint32_t dummyValue;
+    auto status = tester.ReadAttribute(0xFFFF /* Invalid attribute ID */, dummyValue);
+    EXPECT_FALSE(status.IsSuccess());
+    EXPECT_EQ(status.GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::UnsupportedAttribute);
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+// Removing a fabric ends only that fabric's sessions; other fabrics' sessions survive.
+TEST_F(TestWebRTCTransportProviderCluster, TestFabricRemovedTearsDownSessions)
+{
+    TestServerClusterContext context;
+    FabricTestFixture fabricHelper{ &context.StorageDelegate() };
+
+    FabricIndex fabric1 = kTestFabricIndex;
+    ASSERT_EQ(fabricHelper.SetUpTestFabric(fabric1), CHIP_NO_ERROR);
+    FabricIndex fabric2 = static_cast<FabricIndex>(kTestFabricIndex + 1);
+    ASSERT_EQ(fabricHelper.AddAdditionalTestFabric(fabric2), CHIP_NO_ERROR);
+
+    MockWebRTCTransportProviderDelegate mockDelegate;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricHelper.GetFabricTable());
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
+
+    ClusterTester tester(server);
+
+    Commands::SolicitOffer::Type solicitRequest;
+    solicitRequest.streamUsage   = StreamUsageEnum::kLiveView;
+    solicitRequest.videoStreamID = Optional<DataModel::Nullable<uint16_t>>(1);
+
+    tester.SetFabricIndex(fabric1);
+    auto result = tester.Invoke(Commands::SolicitOffer::Id, solicitRequest);
+    ASSERT_TRUE(result.IsSuccess());
+    ASSERT_EQ(server.GetCurrentSessions().size(), 1u);
+    uint16_t session1 = server.GetCurrentSessions()[0].id;
+
+    tester.SetFabricIndex(fabric2);
+    auto result2 = tester.Invoke(Commands::SolicitOffer::Id, solicitRequest);
+    ASSERT_TRUE(result2.IsSuccess());
+    ASSERT_EQ(server.GetCurrentSessions().size(), 2u);
+    uint16_t session2 = server.GetCurrentSessions()[1].id;
+
+    // Removing fabric1 fires OnFabricRemoved: fabric1's session ends, fabric2's remains.
+    EXPECT_EQ(fabricHelper.GetFabricTable().Delete(fabric1), CHIP_NO_ERROR);
+
+    ASSERT_EQ(mockDelegate.endedSessionIds.size(), 1u);
+    EXPECT_EQ(mockDelegate.endedSessionIds[0], session1);
+
+    ASSERT_EQ(server.GetCurrentSessions().size(), 1u);
+    EXPECT_EQ(server.GetCurrentSessions()[0].id, session2);
+    EXPECT_EQ(server.GetCurrentSessions()[0].GetFabricIndex(), fabric2);
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_EQ(fabricHelper.TearDownTestFabric(fabric2), CHIP_NO_ERROR);
 }
 
 } // namespace

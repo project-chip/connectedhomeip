@@ -21,7 +21,7 @@
 #include <app/data-model-provider/MetadataTypes.h>
 #include <app/reporting/reporting.h>
 #include <app/server-cluster/AttributeListBuilder.h>
-#include <app/server/Server.h>
+#include <clusters/BasicInformation/Events.h>
 #include <clusters/OperationalCredentials/AttributeIds.h>
 #include <clusters/OperationalCredentials/Commands.h>
 #include <clusters/OperationalCredentials/Enums.h>
@@ -30,7 +30,9 @@
 #include <credentials/CertificationDeclaration.h>
 #include <credentials/DeviceAttestationConstructor.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/SafeInt.h>
 #include <tracing/macros.h>
+#include <transport/raw/MessageHeader.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -41,8 +43,12 @@ using namespace chip::Protocols::InteractionModel;
 using namespace chip::Transport;
 namespace {
 
-constexpr auto kDACCertificate                = CertificateChainTypeEnum::kDACCertificate;
-constexpr auto kPAICertificate                = CertificateChainTypeEnum::kPAICertificate;
+constexpr auto kDACCertificate                    = CertificateChainTypeEnum::kDACCertificate;
+constexpr auto kPAICertificate                    = CertificateChainTypeEnum::kPAICertificate;
+constexpr uint16_t kDefaultCertificateSegmentSize = 600;
+// RESP_MAX bounds the requested size even though responses use fixed 600-byte segments.
+constexpr uint16_t kMaxCertificateSegmentSize = 900;
+constexpr uint16_t kMaxCertificateSegmentId   = 100;
 constexpr auto kNocResponseMaxDebugTextLength = 128;
 
 // Get the attestation challenge for the current session in progress. Only valid when called
@@ -61,6 +67,32 @@ ByteSpan GetAttestationChallengeFromCurrentSession(app::CommandHandler * command
     return attestationChallenge;
 }
 
+BitMask<Credentials::DeviceAttestationCertProfileBitmap>
+ToDeviceAttestationProfileBitmap(Credentials::DeviceAttestationCertProfile profile)
+{
+    return BitMask<Credentials::DeviceAttestationCertProfileBitmap>(static_cast<uint16_t>(1u << to_underlying(profile)));
+}
+
+CHIP_ERROR BuildSegmentedCertificateResponse(const ByteSpan & segment, size_t documentSize, size_t offset, uint16_t segmentId,
+                                             Commands::CertificateChainResponse::Type & response)
+{
+    VerifyOrReturnError(documentSize != 0 && documentSize <= Credentials::kMaxDERCertLengthMlDsa65, CHIP_ERROR_MESSAGE_TOO_LONG);
+    VerifyOrReturnError(offset < documentSize, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(CanCastTo<uint16_t>(documentSize), CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(segment.size() == std::min(documentSize - offset, static_cast<size_t>(kDefaultCertificateSegmentSize)),
+                        CHIP_ERROR_INVALID_ARGUMENT);
+
+    response.certificate = segment;
+    response.totalDocumentSize.SetValue(static_cast<uint16_t>(documentSize));
+
+    if (offset + segment.size() < documentSize)
+    {
+        response.nextSegmentID.SetValue(static_cast<uint16_t>(segmentId + 1));
+    }
+
+    return CHIP_NO_ERROR;
+}
+
 const FabricInfo * RetrieveCurrentFabric(CommandHandler * aCommandHandler, FabricTable & fabricTable)
 {
     FabricIndex index = aCommandHandler->GetAccessingFabricIndex();
@@ -68,7 +100,8 @@ const FabricInfo * RetrieveCurrentFabric(CommandHandler * aCommandHandler, Fabri
 }
 
 CHIP_ERROR CreateAccessControlEntryForNewFabricAdministrator(const Access::SubjectDescriptor & subjectDescriptor,
-                                                             FabricIndex fabricIndex, uint64_t subject)
+                                                             FabricIndex fabricIndex, uint64_t subject,
+                                                             Access::AccessControl & accessControl)
 {
     NodeId subjectAsNodeID = static_cast<NodeId>(subject);
 
@@ -78,12 +111,12 @@ CHIP_ERROR CreateAccessControlEntryForNewFabricAdministrator(const Access::Subje
     }
 
     Access::AccessControl::Entry entry;
-    ReturnErrorOnFailure(Access::GetAccessControl().PrepareEntry(entry));
+    ReturnErrorOnFailure(accessControl.PrepareEntry(entry));
     ReturnErrorOnFailure(entry.SetFabricIndex(fabricIndex));
     ReturnErrorOnFailure(entry.SetPrivilege(Access::Privilege::kAdminister));
     ReturnErrorOnFailure(entry.SetAuthMode(Access::AuthMode::kCase));
     ReturnErrorOnFailure(entry.AddSubject(nullptr, subject));
-    CHIP_ERROR err = Access::GetAccessControl().CreateEntry(&subjectDescriptor, fabricIndex, nullptr, entry);
+    CHIP_ERROR err = accessControl.CreateEntry(&subjectDescriptor, fabricIndex, nullptr, entry);
 
     if (err != CHIP_NO_ERROR)
     {
@@ -271,10 +304,11 @@ CHIP_ERROR ReadRootCertificates(AttributeValueEncoder & aEncoder, FabricTable & 
     });
 }
 
-std::optional<DataModel::ActionReturnStatus> HandleCSRRequest(CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
-                                                              TLV::TLVReader & input_arguments, FabricTable & fabricTable,
-                                                              FailSafeContext & failSafeContext,
-                                                              Credentials::DeviceAttestationCredentialsProvider * dacProvider)
+std::optional<DataModel::ActionReturnStatus>
+HandleCSRRequest(CommandHandler * commandObj, const ConcreteCommandPath & commandPath, TLV::TLVReader & input_arguments,
+                 FabricTable & fabricTable, FailSafeContext & failSafeContext,
+                 Credentials::DeviceAttestationCredentialsProvider & dacProvider,
+                 const ByteSpan (&vendorReserved)[OperationalCredentialsCluster::kMaxCSRVendorReservedFields])
 {
     MATTER_TRACE_SCOPE("CSRRequest", "OperationalCredentials");
     Commands::CSRRequest::DecodableType commandData;
@@ -311,7 +345,6 @@ std::optional<DataModel::ActionReturnStatus> HandleCSRRequest(CommandHandler * c
     {
         constexpr size_t csrLength = Crypto::kMIN_CSR_Buffer_Size;
         size_t nocsrLengthEstimate = 0;
-        ByteSpan kNoVendorReserved;
         Platform::ScopedMemoryBuffer<uint8_t> csr;
         MutableByteSpan csrSpan;
 
@@ -345,10 +378,11 @@ std::optional<DataModel::ActionReturnStatus> HandleCSRRequest(CommandHandler * c
         ChipLogProgress(Zcl, "OpCreds: AllocatePendingOperationalKey succeeded");
 
         // Encode the NOCSR elements with the CSR and Nonce
-        nocsrLengthEstimate = TLV::EstimateStructOverhead(csrSpan.size(),  // CSR buffer
-                                                          CSRNonce.size(), // CSR Nonce
-                                                          0u               // no vendor reserved data
-        );
+        nocsrLengthEstimate = TLV::EstimateStructOverhead(csrSpan.size(),            // CSR buffer
+                                                          CSRNonce.size(),           // CSR Nonce
+                                                          vendorReserved[0].size(),  // vendor_reserved1
+                                                          vendorReserved[1].size(),  // vendor_reserved2
+                                                          vendorReserved[2].size()); // vendor_reserved3
 
         if (!nocsrElements.Alloc(nocsrLengthEstimate + attestationChallenge.size()))
         {
@@ -360,8 +394,8 @@ std::optional<DataModel::ActionReturnStatus> HandleCSRRequest(CommandHandler * c
 
         VerifyOrExit(nocsrElementsSpan.size() >= nocsrLengthEstimate, errorStatus = Status::ConstraintError);
 
-        err = Credentials::ConstructNOCSRElements(ByteSpan{ csrSpan.data(), csrSpan.size() }, CSRNonce, kNoVendorReserved,
-                                                  kNoVendorReserved, kNoVendorReserved, nocsrElementsSpan);
+        err = Credentials::ConstructNOCSRElements(ByteSpan{ csrSpan.data(), csrSpan.size() }, CSRNonce, vendorReserved[0],
+                                                  vendorReserved[1], vendorReserved[2], nocsrElementsSpan);
         VerifyOrExit(err == CHIP_NO_ERROR, errorStatus = Status::Failure);
 
         // Append attestation challenge in the back of the reserved space for the signature
@@ -373,7 +407,7 @@ std::optional<DataModel::ActionReturnStatus> HandleCSRRequest(CommandHandler * c
             MutableByteSpan signatureSpan{ signature.Bytes(), signature.Capacity() };
 
             // Generate attestation signature
-            err = dacProvider->SignWithDeviceAttestationKey(tbsSpan, signatureSpan);
+            err = dacProvider.SignWithDeviceAttestationKey(tbsSpan, signatureSpan);
             Crypto::ClearSecretData(nocsrElements.Get() + nocsrElementsSpan.size(), attestationChallenge.size());
             VerifyOrExit(err == CHIP_NO_ERROR, errorStatus = Status::Failure);
             VerifyOrExit(signatureSpan.size() == Crypto::P256ECDSASignature::Capacity(), errorStatus = Status::Failure);
@@ -399,20 +433,20 @@ std::optional<DataModel::ActionReturnStatus> HandleAddNOC(CommandHandler * comma
                                                           TLV::TLVReader & input_arguments, FabricTable & fabricTable,
                                                           FailSafeContext & failSafeContext, DnssdServer & dnssdServer,
                                                           CommissioningWindowManager & commissioningWindowManager,
-                                                          bool & reportChange)
+                                                          Credentials::GroupDataProvider & groupDataProvider,
+                                                          Access::AccessControl & accessControl, bool & reportChange)
 {
     MATTER_TRACE_SCOPE("AddNOC", "OperationalCredentials");
     Commands::AddNOC::DecodableType commandData;
     ReturnErrorOnFailure(commandData.Decode(input_arguments));
 
-    auto & NOCValue          = commandData.NOCValue;
-    auto & ICACValue         = commandData.ICACValue;
-    auto & adminVendorId     = commandData.adminVendorId;
-    auto & ipkValue          = commandData.IPKValue;
-    auto * groupDataProvider = Credentials::GetGroupDataProvider();
-    auto nocResponse         = NodeOperationalCertStatusEnum::kOk;
-    auto errorStatus         = Status::Success;
-    bool needRevert          = false;
+    auto & NOCValue      = commandData.NOCValue;
+    auto & ICACValue     = commandData.ICACValue;
+    auto & adminVendorId = commandData.adminVendorId;
+    auto & ipkValue      = commandData.IPKValue;
+    auto nocResponse     = NodeOperationalCertStatusEnum::kOk;
+    auto errorStatus     = Status::Success;
+    bool needRevert      = false;
 
     CHIP_ERROR err             = CHIP_NO_ERROR;
     FabricIndex newFabricIndex = kUndefinedFabricIndex;
@@ -442,9 +476,6 @@ std::optional<DataModel::ActionReturnStatus> HandleAddNOC(CommandHandler * comma
     // Must have had a previous CSR request, not tagged for UpdateNOC
     VerifyOrExit(hasPendingKey, nocResponse = NodeOperationalCertStatusEnum::kMissingCsr);
     VerifyOrExit(!csrWasForUpdateNoc, errorStatus = Status::ConstraintError);
-
-    // Internal error that would prevent IPK from being added
-    VerifyOrExit(groupDataProvider != nullptr, errorStatus = Status::Failure);
 
     // We can't possibly have a matching root based on the fact that we don't have
     // a shared root store. Therefore we would later fail path validation due to
@@ -494,7 +525,7 @@ std::optional<DataModel::ActionReturnStatus> HandleAddNOC(CommandHandler * comma
     err = newFabricInfo->GetCompressedFabricIdBytes(compressed_fabric_id);
     VerifyOrExit(err == CHIP_NO_ERROR, errorStatus = Status::Failure);
 
-    err = groupDataProvider->SetKeySet(newFabricIndex, compressed_fabric_id, keyset);
+    err = groupDataProvider.SetKeySet(newFabricIndex, compressed_fabric_id, keyset);
     VerifyOrExit(err == CHIP_NO_ERROR, nocResponse = ConvertToNOCResponseStatus(err));
 
     /**
@@ -518,7 +549,7 @@ std::optional<DataModel::ActionReturnStatus> HandleAddNOC(CommandHandler * comma
     // Creating the initial ACL must occur after the PASE session has adopted the fabric index
     // (see above) so that the concomitant event, which is fabric scoped, is properly handled.
     err = CreateAccessControlEntryForNewFabricAdministrator(commandObj->GetSubjectDescriptor(), newFabricIndex,
-                                                            commandData.caseAdminSubject);
+                                                            commandData.caseAdminSubject, accessControl);
     VerifyOrExit(err != CHIP_ERROR_INTERNAL, errorStatus = Status::Failure);
     VerifyOrExit(err == CHIP_NO_ERROR, nocResponse = ConvertToNOCResponseStatus(err));
 
@@ -548,12 +579,8 @@ exit:
 
         // Revert IPK and ACL entries added, ignoring errors, since some steps may have been skipped
         // and error handling does not assist.
-        if (groupDataProvider != nullptr)
-        {
-            (void) groupDataProvider->RemoveFabric(newFabricIndex);
-        }
-
-        (void) Access::GetAccessControl().DeleteAllEntriesForFabric(newFabricIndex);
+        (void) groupDataProvider.RemoveFabric(newFabricIndex);
+        (void) accessControl.DeleteAllEntriesForFabric(newFabricIndex);
 
         reportChange = true;
     }
@@ -914,30 +941,68 @@ std::optional<DataModel::ActionReturnStatus> HandleSignVIDVerificationRequest(Co
 
 std::optional<DataModel::ActionReturnStatus>
 HandleCertificateChainRequest(CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
-                              TLV::TLVReader & input_arguments, Credentials::DeviceAttestationCredentialsProvider * dacProvider)
+                              TLV::TLVReader & input_arguments, Credentials::DeviceAttestationCredentialsProvider & dacProvider,
+                              BitFlags<OperationalCredentials::Feature> featureMap)
 {
     MATTER_TRACE_SCOPE("CertificateChainRequest", "OperationalCredentials");
     Commands::CertificateChainRequest::DecodableType commandData;
     ReturnErrorOnFailure(commandData.Decode(input_arguments));
 
-    auto & certificateType = commandData.certificateType;
+    const auto certificateType = commandData.certificateType;
+    const bool pqcDaEnabled    = featureMap.Has(OperationalCredentials::Feature::kPQCDeviceAttestation);
+    const bool profileRequest  = pqcDaEnabled && commandData.cryptoProfile.HasValue();
+    const auto profiles        = commandData.cryptoProfile.ValueOr(Structs::CryptoProfileChainStruct::Type{});
+    const uint16_t segmentId   = profileRequest ? commandData.segmentID.ValueOr(0) : 0;
+    const uint16_t requestedSegmentSize =
+        profileRequest ? commandData.maxSegmentSize.ValueOr(kDefaultCertificateSegmentSize) : kDefaultCertificateSegmentSize;
+    const auto profileSupport = dacProvider.GetDeviceAttestationProfileSupport();
 
     CHIP_ERROR err = CHIP_NO_ERROR;
-
-    uint8_t derBuf[Credentials::kMaxDERCertLength];
-    MutableByteSpan derBufSpan(derBuf);
+    Credentials::DeviceAttestationDocumentType documentType;
+    uint8_t documentBuffer[kDefaultCertificateSegmentSize];
+    MutableByteSpan documentSpan(documentBuffer);
+    size_t documentSize = 0;
+    size_t offset       = 0;
 
     Commands::CertificateChainResponse::Type response;
+
+    if (pqcDaEnabled && !profileRequest && (commandData.segmentID.HasValue() || commandData.maxSegmentSize.HasValue()))
+    {
+        return Status::InvalidCommand;
+    }
+
+    if (profileRequest)
+    {
+        VerifyOrReturnValue(profiles.PAACrypto <= AttestationCryptoProfileEnum::kMlDsa65 &&
+                                profiles.PAICrypto <= profiles.PAACrypto &&
+                                profiles.DACCrypto == AttestationCryptoProfileEnum::kEcdsaMatterLegacy,
+                            Status::InvalidCommand);
+        VerifyOrReturnValue(profileSupport.PAASupportedProfiles.HasAll(ToDeviceAttestationProfileBitmap(profiles.PAACrypto)) &&
+                                profileSupport.PAISupportedProfiles.HasAll(ToDeviceAttestationProfileBitmap(profiles.PAICrypto)) &&
+                                profileSupport.DACSupportedProfiles.HasAll(ToDeviceAttestationProfileBitmap(profiles.DACCrypto)),
+                            Status::InvalidCommand);
+        VerifyOrReturnValue(segmentId <= kMaxCertificateSegmentId, Status::InvalidCommand);
+        VerifyOrReturnValue(requestedSegmentSize >= kDefaultCertificateSegmentSize &&
+                                requestedSegmentSize <= kMaxCertificateSegmentSize,
+                            Status::InvalidCommand);
+        offset = static_cast<size_t>(segmentId) * kDefaultCertificateSegmentSize;
+    }
 
     if (certificateType == kDACCertificate)
     {
         ChipLogProgress(Zcl, "OpCreds: Certificate Chain request received for DAC");
-        SuccessOrExit(err = dacProvider->GetDeviceAttestationCert(derBufSpan));
+        documentType = Credentials::DeviceAttestationDocumentType::kDACCertificate;
+        SuccessOrExit(err = profileRequest ? dacProvider.GetDeviceAttestationDocumentSegmentForChain(documentType, profiles, offset,
+                                                                                                     documentSpan, documentSize)
+                                           : dacProvider.GetDeviceAttestationCert(documentSpan));
     }
     else if (certificateType == kPAICertificate)
     {
         ChipLogProgress(Zcl, "OpCreds: Certificate Chain request received for PAI");
-        SuccessOrExit(err = dacProvider->GetProductAttestationIntermediateCert(derBufSpan));
+        documentType = Credentials::DeviceAttestationDocumentType::kPAICertificate;
+        SuccessOrExit(err = profileRequest ? dacProvider.GetDeviceAttestationDocumentSegmentForChain(documentType, profiles, offset,
+                                                                                                     documentSpan, documentSize)
+                                           : dacProvider.GetProductAttestationIntermediateCert(documentSpan));
     }
     else
     {
@@ -945,18 +1010,30 @@ HandleCertificateChainRequest(CommandHandler * commandObj, const ConcreteCommand
         return Status::InvalidCommand;
     }
 
-    response.certificate = derBufSpan;
+    if (!profileRequest)
+    {
+        response.certificate = documentSpan;
+    }
+    else
+    {
+        VerifyOrReturnValue(BuildSegmentedCertificateResponse(documentSpan, documentSize, offset, segmentId, response) ==
+                                CHIP_NO_ERROR,
+                            Status::InvalidCommand);
+    }
+
     commandObj->AddResponse(commandPath, response);
     return std::nullopt;
 
 exit:
     ChipLogError(Zcl, "OpCreds: Failed CertificateChainRequest: %" CHIP_ERROR_FORMAT, err.Format());
+    VerifyOrReturnValue(!profileRequest || (err != CHIP_ERROR_INVALID_ARGUMENT && err != CHIP_ERROR_NOT_FOUND),
+                        Status::InvalidCommand);
     return err;
 }
 
 std::optional<DataModel::ActionReturnStatus>
 HandleAttestationRequest(CommandHandler * commandObj, const ConcreteCommandPath & commandPath, TLV::TLVReader & input_arguments,
-                         Credentials::DeviceAttestationCredentialsProvider * dacProvider)
+                         Credentials::DeviceAttestationCredentialsProvider & dacProvider)
 {
     MATTER_TRACE_SCOPE("AttestationRequest", "OperationalCredentials");
     OperationalCredentials::Commands::AttestationRequest::DecodableType commandData;
@@ -987,13 +1064,7 @@ HandleAttestationRequest(CommandHandler * commandObj, const ConcreteCommandPath 
 
     VerifyOrExit(attestationNonce.size() == Credentials::kExpectedAttestationNonceSize, errorStatus = Status::InvalidCommand);
 
-    if (dacProvider == nullptr)
-    {
-        err = CHIP_ERROR_INTERNAL;
-        VerifyOrExit(dacProvider != nullptr, errorStatus = Status::Failure);
-    }
-
-    err = dacProvider->GetCertificationDeclaration(certDeclSpan);
+    err = dacProvider.GetCertificationDeclaration(certDeclSpan);
     VerifyOrExit(err == CHIP_NO_ERROR, errorStatus = Status::Failure);
 
     attestationElementsLen = TLV::EstimateStructOverhead(certDeclSpan.size(), attestationNonce.size(), sizeof(uint64_t) * 8);
@@ -1018,7 +1089,7 @@ HandleAttestationRequest(CommandHandler * commandObj, const ConcreteCommandPath 
         MutableByteSpan signatureSpan{ signature.Bytes(), signature.Capacity() };
 
         // Generate attestation signature
-        err = dacProvider->SignWithDeviceAttestationKey(tbsSpan, signatureSpan);
+        err = dacProvider.SignWithDeviceAttestationKey(tbsSpan, signatureSpan);
         Crypto::ClearSecretData(attestationElements.Get() + attestationElementsSpan.size(), attestationChallenge.size());
         VerifyOrExit(err == CHIP_NO_ERROR, errorStatus = Status::Failure);
         VerifyOrExit(signatureSpan.size() == Crypto::P256ECDSASignature::Capacity(), errorStatus = Status::Failure);
@@ -1048,6 +1119,18 @@ void OnPlatformEventHandler(const chip::DeviceLayer::ChipDeviceEvent * event, in
     }
 }
 } // anonymous namespace
+
+CHIP_ERROR OperationalCredentialsCluster::SetCSRVendorReserved(CSRVendorReservedField field, ByteSpan data)
+{
+    auto index = static_cast<size_t>(field);
+    VerifyOrReturnError(index < kMaxCSRVendorReservedFields, CHIP_ERROR_INVALID_ARGUMENT);
+
+    mCsrVendorReserved[index] = data;
+
+    ChipLogProgress(Zcl, "OpCreds: CSR vendor_reserved%u set (%u bytes)", static_cast<unsigned>(index + 1),
+                    static_cast<unsigned>(data.size()));
+    return CHIP_NO_ERROR;
+}
 
 void OperationalCredentialsCluster::FailSafeCleanup(const DeviceLayer::ChipDeviceEvent * event,
                                                     OperationalCredentialsCluster * cluster)
@@ -1083,17 +1166,17 @@ void OperationalCredentialsCluster::FailSafeCleanup(const DeviceLayer::ChipDevic
     // Session Context at the Server.
     if (nocAddedOrUpdatedDuringFailsafe)
     {
-        cluster->GetSessionManager().ExpireAllSessionsForFabric(fabricIndex);
+        cluster->mOpCredsContext.sessionManager.ExpireAllSessionsForFabric(fabricIndex);
     }
 
-    cluster->GetFabricTable().RevertPendingFabricData();
+    cluster->mOpCredsContext.fabricTable.RevertPendingFabricData();
 
     // If an AddNOC command had been successfully invoked, achieve the equivalent effect of invoking the RemoveFabric command
     // against the Fabric Index stored in the Fail-Safe Context for the Fabric Index that was the subject of the AddNOC
     // command.
     if (nocAddedDuringFailsafe)
     {
-        CHIP_ERROR err = cluster->GetFabricTable().Delete(fabricIndex);
+        CHIP_ERROR err = cluster->mOpCredsContext.fabricTable.Delete(fabricIndex);
         if (err != CHIP_NO_ERROR)
         {
             ChipLogError(Zcl, "OpCreds: failed to delete fabric at index %u: %" CHIP_ERROR_FORMAT, fabricIndex, err.Format());
@@ -1104,20 +1187,28 @@ void OperationalCredentialsCluster::FailSafeCleanup(const DeviceLayer::ChipDevic
     {
         // Operational identities/records available may have changed due to NodeID update. Need to refresh all records.
         // The case of fabric removal that reverts AddNOC is handled by the `DeleteFabricFromTable` flow above.
-        cluster->GetDNSSDServer().StartServer();
+        cluster->mOpCredsContext.dnssdServer.StartServer();
     }
+}
+
+OperationalCredentialsCluster::OperationalCredentialsCluster(EndpointId endpoint, const Context context) :
+    DefaultServerCluster({ endpoint, OperationalCredentials::Id }), mOpCredsContext(context)
+{
+    VerifyOrDieWithMsg(!HasFeature(OperationalCredentials::Feature::kPQCDeviceAttestation) ||
+                           mOpCredsContext.dacProvider.HasRequiredPqcCredentials(),
+                       AppServer, "PQC Device Attestation requires a legacy chain and PQC PAA or PAI credentials");
 }
 
 CHIP_ERROR OperationalCredentialsCluster::Startup(ServerClusterContext & context)
 {
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
     ReturnErrorOnFailure(mOpCredsContext.fabricTable.AddFabricDelegate(this));
-    return DeviceLayer::PlatformMgrImpl().AddEventHandler(OnPlatformEventHandler, reinterpret_cast<intptr_t>(this));
+    return mOpCredsContext.platformManager.AddEventHandler(OnPlatformEventHandler, reinterpret_cast<intptr_t>(this));
 }
 
 void OperationalCredentialsCluster::Shutdown(ClusterShutdownType shutdownType)
 {
-    DeviceLayer::PlatformMgrImpl().RemoveEventHandler(OnPlatformEventHandler);
+    mOpCredsContext.platformManager.RemoveEventHandler(OnPlatformEventHandler, reinterpret_cast<intptr_t>(this));
     mOpCredsContext.fabricTable.RemoveFabricDelegate(this);
     DefaultServerCluster::Shutdown(shutdownType);
 }
@@ -1127,8 +1218,12 @@ CHIP_ERROR OperationalCredentialsCluster::Attributes(const ConcreteClusterPath &
 {
     AttributeListBuilder listBuilder(builder);
 
-    return listBuilder.Append(Span(OperationalCredentials::Attributes::kMandatoryMetadata),
-                              Span<const AttributeListBuilder::OptionalAttributeEntry>());
+    const AttributeListBuilder::OptionalAttributeEntry optionalAttributes[] = {
+        { HasFeature(OperationalCredentials::Feature::kPQCDeviceAttestation),
+          OperationalCredentials::Attributes::PQCDeviceAttestationProfile::kMetadataEntry },
+    };
+
+    return listBuilder.Append(Span(OperationalCredentials::Attributes::kMandatoryMetadata), Span(optionalAttributes));
 }
 
 DataModel::ActionReturnStatus OperationalCredentialsCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
@@ -1139,7 +1234,7 @@ DataModel::ActionReturnStatus OperationalCredentialsCluster::ReadAttribute(const
     case OperationalCredentials::Attributes::ClusterRevision::Id:
         return encoder.Encode(OperationalCredentials::kRevision);
     case OperationalCredentials::Attributes::FeatureMap::Id:
-        return encoder.Encode(static_cast<uint32_t>(0));
+        return encoder.Encode(mOpCredsContext.featureMap.Raw());
     case OperationalCredentials::Attributes::NOCs::Id:
         return ReadNOCs(encoder, mOpCredsContext.fabricTable);
     case OperationalCredentials::Attributes::Fabrics::Id:
@@ -1152,6 +1247,10 @@ DataModel::ActionReturnStatus OperationalCredentialsCluster::ReadAttribute(const
         return ReadRootCertificates(encoder, mOpCredsContext.fabricTable);
     case OperationalCredentials::Attributes::CurrentFabricIndex::Id:
         return encoder.Encode(static_cast<uint8_t>(encoder.AccessingFabricIndex()));
+    case OperationalCredentials::Attributes::PQCDeviceAttestationProfile::Id:
+        VerifyOrReturnError(HasFeature(OperationalCredentials::Feature::kPQCDeviceAttestation),
+                            Protocols::InteractionModel::Status::UnsupportedAttribute);
+        return encoder.Encode(mOpCredsContext.dacProvider.GetDeviceAttestationProfileSupport());
     default:
         return Protocols::InteractionModel::Status::UnsupportedAttribute;
     }
@@ -1191,16 +1290,19 @@ std::optional<DataModel::ActionReturnStatus> OperationalCredentialsCluster::Invo
     switch (request.path.mCommandId)
     {
     case OperationalCredentials::Commands::AttestationRequest::Id:
-        return HandleAttestationRequest(handler, request.path, input_arguments, GetDACProvider());
+        return HandleAttestationRequest(handler, request.path, input_arguments, mOpCredsContext.dacProvider);
     case OperationalCredentials::Commands::CertificateChainRequest::Id:
-        return HandleCertificateChainRequest(handler, request.path, input_arguments, GetDACProvider());
+        return HandleCertificateChainRequest(handler, request.path, input_arguments, mOpCredsContext.dacProvider,
+                                             mOpCredsContext.featureMap);
     case OperationalCredentials::Commands::CSRRequest::Id:
-        return HandleCSRRequest(handler, request.path, input_arguments, GetFabricTable(), GetFailSafeContext(), GetDACProvider());
+        return HandleCSRRequest(handler, request.path, input_arguments, mOpCredsContext.fabricTable,
+                                mOpCredsContext.failSafeContext, mOpCredsContext.dacProvider, mCsrVendorReserved);
     case OperationalCredentials::Commands::AddNOC::Id: {
         bool reportChange = false;
         std::optional<DataModel::ActionReturnStatus> returnStatus =
-            HandleAddNOC(handler, request.path, input_arguments, GetFabricTable(), GetFailSafeContext(), GetDNSSDServer(),
-                         GetCommissioningWindowManager(), reportChange);
+            HandleAddNOC(handler, request.path, input_arguments, mOpCredsContext.fabricTable, mOpCredsContext.failSafeContext,
+                         mOpCredsContext.dnssdServer, mOpCredsContext.commissioningWindowManager, mOpCredsContext.groupDataProvider,
+                         mOpCredsContext.accessControl, reportChange);
         if (reportChange)
         {
             // Notify the attributes containing fabric metadata can be read with new data
@@ -1211,10 +1313,11 @@ std::optional<DataModel::ActionReturnStatus> OperationalCredentialsCluster::Invo
         return returnStatus;
     }
     case OperationalCredentials::Commands::UpdateNOC::Id:
-        return HandleUpdateNOC(handler, input_arguments, request, GetFabricTable(), GetFailSafeContext(), GetDNSSDServer());
+        return HandleUpdateNOC(handler, input_arguments, request, mOpCredsContext.fabricTable, mOpCredsContext.failSafeContext,
+                               mOpCredsContext.dnssdServer);
     case OperationalCredentials::Commands::UpdateFabricLabel::Id: {
         std::optional<DataModel::ActionReturnStatus> returnStatus =
-            HandleUpdateFabricLabel(handler, input_arguments, request, GetFabricTable());
+            HandleUpdateFabricLabel(handler, input_arguments, request, mOpCredsContext.fabricTable);
         if (!returnStatus.has_value())
         {
             // Succeeded at updating the label, mark Fabrics table changed.
@@ -1223,13 +1326,14 @@ std::optional<DataModel::ActionReturnStatus> OperationalCredentialsCluster::Invo
         return returnStatus;
     }
     case OperationalCredentials::Commands::RemoveFabric::Id:
-        return HandleRemoveFabric(handler, request.path, input_arguments, GetFabricTable());
+        return HandleRemoveFabric(handler, request.path, input_arguments, mOpCredsContext.fabricTable);
     case OperationalCredentials::Commands::AddTrustedRootCertificate::Id:
-        return HandleAddTrustedRootCertificate(handler, request.path, input_arguments, GetFabricTable(), GetFailSafeContext());
+        return HandleAddTrustedRootCertificate(handler, request.path, input_arguments, mOpCredsContext.fabricTable,
+                                               mOpCredsContext.failSafeContext);
     case OperationalCredentials::Commands::SetVIDVerificationStatement::Id: {
         bool reportChange                                         = false;
         std::optional<DataModel::ActionReturnStatus> returnStatus = HandleSetVIDVerificationStatement(
-            handler, input_arguments, request, GetFabricTable(), GetFailSafeContext(), reportChange);
+            handler, input_arguments, request, mOpCredsContext.fabricTable, mOpCredsContext.failSafeContext, reportChange);
         if (reportChange)
         {
             // Handle dirty-marking if anything changed. Only `Fabrics` attribute is reported since `NOCs`
@@ -1241,7 +1345,7 @@ std::optional<DataModel::ActionReturnStatus> OperationalCredentialsCluster::Invo
         return returnStatus;
     }
     case OperationalCredentials::Commands::SignVIDVerificationRequest::Id:
-        return HandleSignVIDVerificationRequest(handler, request.path, input_arguments, GetFabricTable());
+        return HandleSignVIDVerificationRequest(handler, request.path, input_arguments, mOpCredsContext.fabricTable);
     default:
         return Protocols::InteractionModel::Status::UnsupportedCommand;
     }
@@ -1273,9 +1377,9 @@ void OperationalCredentialsCluster::OnFabricRemoved(const FabricTable & fabricTa
 
     // We need to withdraw the advertisement for the now-removed fabric, so need
     // to restart advertising altogether.
-    GetDNSSDServer().StartServer();
+    mOpCredsContext.dnssdServer.StartServer();
 
-    TEMPORARY_RETURN_IGNORED EventManagement::GetInstance().FabricRemoved(fabricIndex);
+    TEMPORARY_RETURN_IGNORED mOpCredsContext.eventManagement.FabricRemoved(fabricIndex);
 
     NotifyAttributeChanged(OperationalCredentials::Attributes::CommissionedFabrics::Id);
     NotifyAttributeChanged(OperationalCredentials::Attributes::Fabrics::Id);
@@ -1285,37 +1389,6 @@ void OperationalCredentialsCluster::OnFabricUpdated(const FabricTable & fabricTa
 {
     NotifyAttributeChanged(OperationalCredentials::Attributes::CommissionedFabrics::Id);
     NotifyAttributeChanged(OperationalCredentials::Attributes::Fabrics::Id);
-}
-
-FabricTable & OperationalCredentialsCluster::GetFabricTable()
-{
-    return mOpCredsContext.fabricTable;
-}
-
-FailSafeContext & OperationalCredentialsCluster::GetFailSafeContext()
-{
-    return mOpCredsContext.failSafeContext;
-}
-
-Credentials::DeviceAttestationCredentialsProvider * OperationalCredentialsCluster::GetDACProvider()
-{
-    // TODO: This dependency should be removed after fixing #41122 so we don't depend on external singletons,
-    return Credentials::GetDeviceAttestationCredentialsProvider();
-}
-
-SessionManager & OperationalCredentialsCluster::GetSessionManager()
-{
-    return mOpCredsContext.sessionManager;
-}
-
-DnssdServer & OperationalCredentialsCluster::GetDNSSDServer()
-{
-    return mOpCredsContext.dnssdServer;
-}
-
-CommissioningWindowManager & OperationalCredentialsCluster::GetCommissioningWindowManager()
-{
-    return mOpCredsContext.commissioningWindowManager;
 }
 
 void OperationalCredentialsCluster::OnFabricCommitted(const FabricTable & fabricTable, FabricIndex fabricIndex)

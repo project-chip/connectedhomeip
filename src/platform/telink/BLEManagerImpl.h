@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2022-2024 Project CHIP Authors
+ *    Copyright (c) 2022-2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -38,8 +38,6 @@ namespace DeviceLayer {
 namespace Internal {
 
 using namespace chip::Ble;
-
-class InternalScanCallback;
 
 /**
  * Concrete implementation of the BLEManager singleton object for the Zephyr platforms.
@@ -80,6 +78,7 @@ private:
     // ===== Members that implement virtual methods on BleApplicationDelegate.
 
     void NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId) override;
+    void CheckNonConcurrentBleClosing() override;
 
     // ===== Private members reserved for use by this class only.
 
@@ -92,27 +91,31 @@ private:
         kAdvertisingRefreshNeeded =
             0x0010, /**< The advertising state/configuration has changed, but the SoftDevice has yet to be updated. */
         kChipoBleGattServiceRegister = 0x0020, /**< The system has currently CHIPoBLE GATT service registered. */
+        kExtendedAdvertisingEnabled  = 0x0040, /**< The application has enabled extended advertising. */
+        kRasGattServiceRegistered    = 0x0080, /**< The system has currently RAS GATT service registered. */
     };
 
     struct ServiceData;
 
     BitFlags<Flags> mFlags;
-    uint16_t mGAPConns;
+    uint16_t mMatterConnNum;
     CHIPoBLEServiceMode mServiceMode;
     bool mSubscribedConns[CONFIG_BT_MAX_CONN];
     bt_gatt_indicate_params mIndicateParams[CONFIG_BT_MAX_CONN];
     bt_conn_cb mConnCallbacks;
-    bt_conn * mconId;
     BLEAdvertisingArbiter::Request mAdvertisingRequest = {};
 #if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
     PacketBufferHandle c3CharDataBufferHandle;
 #endif
-    bool mBLERadioInitialized;
-    bool mReadyToAttachThread;
-    bool mNeedToResetFailSafeTimer;
+    // The summarized number of Bluetooth LE connections related to the device (including these not related to Matter service).
+    uint16_t mTotalConnNum;
+#ifdef CONFIG_CHIP_CUSTOM_BLE_ADV_DATA
+    Span<bt_data> mCustomAdvertising  = {};
+    Span<bt_data> mCustomScanResponse = {};
+#endif
 
     void DriveBLEState(void);
-    CHIP_ERROR PrepareAdvertisingRequest(void);
+    CHIP_ERROR PrepareAdvertisingRequest();
     CHIP_ERROR StartAdvertising(void);
     CHIP_ERROR StopAdvertising(void);
     CHIP_ERROR HandleGAPConnect(const ChipDeviceEvent * event);
@@ -120,42 +123,55 @@ private:
     CHIP_ERROR HandleRXCharWrite(const ChipDeviceEvent * event);
     CHIP_ERROR HandleTXCharCCCDWrite(const ChipDeviceEvent * event);
     CHIP_ERROR HandleTXCharComplete(const ChipDeviceEvent * event);
-    CHIP_ERROR HandleBleConnectionClosed(const ChipDeviceEvent * event);
-
-    /*
-        WORKAROUND: Due to abscense of non-cuncurrent mode in Matter
-        we are emulating connection to Thread with this events and manually
-        disconnect BLE ass soon as OperationalNetworkEnabled occures.
-        This functionality shall be removed as soon as non-cuncurrent mode
-        would be implemented
-     */
-#if CHIP_DEVICE_CONFIG_ENABLE_THREAD
-    CHIP_ERROR HandleThreadStateChange(const ChipDeviceEvent * event);
-    CHIP_ERROR HandleOperationalNetworkEnabled(const ChipDeviceEvent * event);
-#endif // CHIP_DEVICE_CONFIG_ENABLE_THREAD
-
-    InternalScanCallback * mInternalScanCallback;
-
 #if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
-    CHIP_ERROR PrepareC3CharData(void);
+    CHIP_ERROR PrepareC3CharData();
 #endif
     bool IsSubscribed(bt_conn * conn);
     bool SetSubscribed(bt_conn * conn);
     bool UnsetSubscribed(bt_conn * conn);
     uint32_t GetAdvertisingInterval();
+    CHIP_ERROR RegisterGattService();
+    CHIP_ERROR UnregisterGattService();
 
     static void DriveBLEState(intptr_t arg);
+#if CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION && CHIP_DEVICE_CONFIG_ENABLE_POST_COMMISSIONING_BLE_ADVERTISING
+    /* Re-enables BLE advertising after commissioning completes (line-powered /
+     * Channel Sounding). Runs after CommissioningWindowManager::Cleanup() has
+     * disabled advertising, so the re-enable is not immediately overridden. */
+    static void HandleConcurrentModeReAdv(intptr_t arg);
+#endif
+#if CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION && defined(CONFIG_CHIP_CONCURRENT_BLE_OFF_AFTER_COMMISSIONING)
+    /* k_work handler: runs in Zephyr sysworkq; only a delayed retry trigger
+     * that defers the teardown state machine to the CHIP task. */
+    static void HandleBleTeardownWork(struct k_work * work);
+    /* Runs on the CHIP task with the CHIP stack lock held: performs the state
+     * checks and the BLE/RF teardown transitions. */
+    static void DoBleTeardown(intptr_t arg);
+#endif
 
     // Below callbacks run from the system workqueue context and have a limited stack capacity.
     static void HandleTXIndicated(bt_conn * conn, bt_gatt_indicate_params * attr, uint8_t err);
     static void HandleConnect(bt_conn * conn, uint8_t err);
     static void HandleDisconnect(bt_conn * conn, uint8_t reason);
-    static void HandleBLEAdvertisementIntervalChange(System::Layer * layer, void * param);
+    static void HandleSlowBLEAdvertisementInterval(System::Layer * layer, void * param);
+    static void HandleExtendedBLEAdvertisementInterval(System::Layer * layer, void * param);
 
     // ===== Members for internal use by the following friends.
 
     friend BLEManager & BLEMgr(void);
     friend BLEManagerImpl & BLEMgrImpl(void);
+    bool mBLERadioInitialized = false;
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD && !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    friend class InitScanCallback;
+
+    enum class PrescanState : uint8_t
+    {
+        kIdle,
+        kInProgress,
+        kCompleted,
+    };
+    PrescanState mPrescanState = PrescanState::kIdle;
+#endif
 
     static BLEManagerImpl sInstance;
 
@@ -169,30 +185,46 @@ public:
     static ssize_t HandleC3Read(struct bt_conn * conn, const struct bt_gatt_attr * attr, void * buf, uint16_t len, uint16_t offset);
 #endif
 
-    bool NeedToResetFailSafeTimer(void);
-    void ClearResetFailSafeTimerFlag(void);
+#ifdef CONFIG_EXPOSE_CHIP_ID_VIA_BLE
+    static ssize_t HandleChipIDRead(struct bt_conn * conn, const struct bt_gatt_attr * attr, void * buf, uint16_t len,
+                                    uint16_t offset);
+#endif
 
-#if CHIP_DEVICE_CONFIG_ENABLE_THREAD
-    // Switch context from BLE to Thread
-    void SwitchToIeee802154(void);
-#endif // CHIP_DEVICE_CONFIG_ENABLE_THREAD
+#if defined(CONFIG_CHIP_CONCURRENT_BLE_RESUME_AFTER_COMMISSIONING)
+    /* Re-enable BLE after the post-commissioning teardown: restores the
+     * BLE/802.15.4 RF time-sharing, re-initializes the BLE stack and starts
+     * a connectable advertisement. Returns false if BLE has not been torn
+     * down yet or the resume failed. Must run in application task context
+     * (blocking). Port of the ot_ble_pm sample ble_enable(). */
+    bool ResumeBleAfterTeardown(void);
+    void RearmBleTeardown(void);
+#endif
 
-    CHIP_ERROR StartAdvertisingProcess(void);
+#ifdef CONFIG_CHIP_CUSTOM_BLE_ADV_DATA
+    void SetCustomAdvertising(Span<bt_data> CustomAdvertising);
+    void SetCustomScanResponse(Span<bt_data> CustomScanResponse);
+#endif
 };
 
-class InternalScanCallback : public DeviceLayer::NetworkCommissioning::ThreadDriver::ScanCallback
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD && !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+class InitScanCallback : public DeviceLayer::NetworkCommissioning::ThreadDriver::ScanCallback
 {
 public:
-    explicit InternalScanCallback(BLEManagerImpl * aBLEManagerImpl) { mBLEManagerImpl = aBLEManagerImpl; }
     void OnFinished(NetworkCommissioning::Status err, CharSpan debugText,
-                    NetworkCommissioning::ThreadScanResponseIterator * networks)
+                    NetworkCommissioning::ThreadScanResponseIterator * networks) override
     {
-        TEMPORARY_RETURN_IGNORED mBLEManagerImpl->StartAdvertisingProcess();
+        BLEManagerImpl & mBLEManagerImpl = BLEMgrImpl();
+        if (mBLEManagerImpl.mPrescanState != BLEManagerImpl::PrescanState::kInProgress ||
+            !mBLEManagerImpl._IsAdvertisingEnabled() ||
+            mBLEManagerImpl.mServiceMode != ConnectivityManager::kCHIPoBLEServiceMode_Enabled)
+        {
+            return;
+        }
+        mBLEManagerImpl.mPrescanState = BLEManagerImpl::PrescanState::kCompleted;
+        TEMPORARY_RETURN_IGNORED mBLEManagerImpl.StartAdvertising();
     };
-
-private:
-    BLEManagerImpl * mBLEManagerImpl;
 };
+#endif
 
 /**
  * Returns a reference to the public interface of the BLEManager singleton object.
@@ -214,16 +246,6 @@ inline BLEManager & BLEMgr(void)
 inline BLEManagerImpl & BLEMgrImpl(void)
 {
     return BLEManagerImpl::sInstance;
-}
-
-inline bool BLEManagerImpl::NeedToResetFailSafeTimer(void)
-{
-    return mNeedToResetFailSafeTimer;
-}
-
-inline void BLEManagerImpl::ClearResetFailSafeTimerFlag(void)
-{
-    mNeedToResetFailSafeTimer = false;
 }
 
 inline BleLayer * BLEManagerImpl::_GetBleLayer()

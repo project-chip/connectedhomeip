@@ -31,6 +31,7 @@
 #include <credentials/CHIPCertificateSet.h>
 #include <lib/asn1/ASN1.h>
 #include <lib/asn1/ASN1Macros.h>
+#include <lib/core/CASEAuthTag.h>
 #include <lib/core/CHIPCore.h>
 #include <lib/core/CHIPSafeCasts.h>
 #include <lib/core/TLV.h>
@@ -38,7 +39,7 @@
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/SafeInt.h>
-#include <lib/support/ScopedBuffer.h>
+#include <lib/support/ScopedMemoryBuffer.h>
 #include <lib/support/TimeUtils.h>
 #include <protocols/Protocols.h>
 
@@ -661,7 +662,8 @@ CHIP_ERROR ChipDN::GetCertType(CertType & certType) const
         else if (rdn[i].mAttrOID == kOID_AttributeType_MatterCASEAuthTag)
         {
             VerifyOrReturnError(CanCastTo<CASEAuthTag>(rdn[i].mChipVal), CHIP_ERROR_WRONG_CERT_DN);
-            VerifyOrReturnError(IsValidCASEAuthTag(static_cast<CASEAuthTag>(rdn[i].mChipVal)), CHIP_ERROR_WRONG_CERT_DN);
+            CASEAuthTag cat = static_cast<CASEAuthTag>(rdn[i].mChipVal);
+            VerifyOrReturnError(IsValidCASEAuthTag(cat), CHIP_ERROR_WRONG_CERT_DN);
             catsPresent = true;
         }
     }
@@ -1550,6 +1552,21 @@ CHIP_ERROR ExtractIdentifierFromChipNetworkIdentity(const ByteSpan & cert, Mutab
     return CHIP_NO_ERROR;
 }
 
+template <bool Deterministic>
+static CHIP_ERROR SignMessageECDSA(const P256Keypair & keypair, const uint8_t * msg, size_t msgLength,
+                                   P256ECDSASignature & outSignature)
+{
+    if constexpr (Deterministic)
+    {
+        return keypair.ECDSA_sign_msg_det(msg, msgLength, outSignature);
+    }
+    else
+    {
+        return keypair.ECDSA_sign_msg(msg, msgLength, outSignature);
+    }
+}
+
+template <bool Deterministic>
 static CHIP_ERROR GenerateNetworkIdentitySignature(const P256Keypair & keypair, P256ECDSASignature & signature)
 {
     // Create a buffer and writer to capture the TBS (to-be-signed) portion of the certificate.
@@ -1561,8 +1578,7 @@ static CHIP_ERROR GenerateNetworkIdentitySignature(const P256Keypair & keypair, 
 
     // Generate the TBSCertificate and sign it
     ReturnErrorOnFailure(EncodeNetworkIdentityTBSCert(keypair.Pubkey(), writer));
-    ReturnErrorOnFailure(keypair.ECDSA_sign_msg(asn1TBSBuf.Get(), writer.GetLengthWritten(), signature));
-
+    ReturnErrorOnFailure(SignMessageECDSA<Deterministic>(keypair, asn1TBSBuf.Get(), writer.GetLengthWritten(), signature));
     return CHIP_NO_ERROR;
 }
 
@@ -1577,13 +1593,11 @@ static CHIP_ERROR EncodeCompactIdentityCert(TLVWriter & writer, Tag tag, const P
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR NewChipNetworkIdentity(const Crypto::P256Keypair & keypair, MutableByteSpan & outCompactCert)
+template <bool Deterministic>
+static CHIP_ERROR GenerateNetworkIdentity(const Crypto::P256Keypair & keypair, MutableByteSpan & outCompactCert)
 {
-    VerifyOrReturnError(!outCompactCert.empty(), CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnError(CanCastTo<uint32_t>(outCompactCert.size()), CHIP_ERROR_INVALID_ARGUMENT);
-
     Crypto::P256ECDSASignature signature;
-    ReturnErrorOnFailure(GenerateNetworkIdentitySignature(keypair, signature));
+    ReturnErrorOnFailure(GenerateNetworkIdentitySignature<Deterministic>(keypair, signature));
 
     TLVWriter writer;
     writer.Init(outCompactCert);
@@ -1592,8 +1606,19 @@ CHIP_ERROR NewChipNetworkIdentity(const Crypto::P256Keypair & keypair, MutableBy
     P256ECDSASignatureSpan signatureSpan(signature.ConstBytes());
     ReturnErrorOnFailure(EncodeCompactIdentityCert(writer, AnonymousTag(), publicKeySpan, signatureSpan));
 
+    ReturnErrorOnFailure(writer.Finalize());
     outCompactCert.reduce_size(writer.GetLengthWritten());
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR NewChipNetworkIdentity(const Crypto::P256Keypair & keypair, MutableByteSpan & outCompactCert)
+{
+    return GenerateNetworkIdentity<false>(keypair, outCompactCert);
+}
+
+CHIP_ERROR DeriveChipNetworkIdentity(const Crypto::P256Keypair & keypair, MutableByteSpan & outCompactCert)
+{
+    return GenerateNetworkIdentity<true>(keypair, outCompactCert);
 }
 
 } // namespace Credentials

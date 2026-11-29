@@ -17,6 +17,7 @@
 #include <app/clusters/fixed-label-server/FixedLabelCluster.h>
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/FixedLabel/Metadata.h>
+#include <lib/support/AutoRelease.h>
 
 namespace chip::app::Clusters {
 
@@ -24,32 +25,10 @@ using namespace FixedLabel::Attributes;
 
 namespace {
 
-class AutoReleaseIterator
+CHIP_ERROR ReadLabelList(EndpointId endpoint, AttributeValueEncoder & encoder, DeviceLayer::DeviceInfoProvider & provider)
 {
-public:
-    AutoReleaseIterator(DeviceLayer::DeviceInfoProvider * provider, EndpointId endpointId) :
-        mIterator(provider != nullptr ? provider->IterateFixedLabel(endpointId) : nullptr)
-    {}
-    ~AutoReleaseIterator()
-    {
-        if (mIterator != nullptr)
-        {
-            mIterator->Release();
-        }
-    }
-
-    bool IsValid() const { return mIterator != nullptr; }
-
-    DeviceLayer::DeviceInfoProvider::FixedLabelIterator * operator->() { return mIterator; }
-
-private:
-    DeviceLayer::DeviceInfoProvider::FixedLabelIterator * mIterator;
-};
-
-CHIP_ERROR ReadLabelList(EndpointId endpoint, AttributeValueEncoder & encoder)
-{
-    AutoReleaseIterator it(DeviceLayer::GetDeviceInfoProvider(), endpoint);
-    VerifyOrReturnValue(it.IsValid(), encoder.EncodeEmptyList());
+    AutoRelease it(provider.IterateFixedLabel(endpoint));
+    VerifyOrReturnValue(!it.IsNull(), encoder.EncodeEmptyList());
 
     return encoder.EncodeList([&it](const auto & encod) -> CHIP_ERROR {
         FixedLabel::Structs::LabelStruct::Type fixedlabel;
@@ -63,7 +42,9 @@ CHIP_ERROR ReadLabelList(EndpointId endpoint, AttributeValueEncoder & encoder)
 
 } // namespace
 
-FixedLabelCluster::FixedLabelCluster(EndpointId endpoint) : DefaultServerCluster({ endpoint, FixedLabel::Id }) {}
+FixedLabelCluster::FixedLabelCluster(EndpointId endpoint, DeviceLayer::DeviceInfoProvider & deviceInfoProvider) :
+    DefaultServerCluster({ endpoint, FixedLabel::Id }), mDeviceInfoProvider(deviceInfoProvider)
+{}
 
 DataModel::ActionReturnStatus FixedLabelCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                AttributeValueEncoder & encoder)
@@ -71,7 +52,7 @@ DataModel::ActionReturnStatus FixedLabelCluster::ReadAttribute(const DataModel::
     switch (request.path.mAttributeId)
     {
     case LabelList::Id:
-        return ReadLabelList(mPath.mEndpointId, encoder);
+        return ReadLabelList(mPath.mEndpointId, encoder, mDeviceInfoProvider);
     case ClusterRevision::Id:
         return encoder.Encode(FixedLabel::kRevision);
     case FeatureMap::Id:

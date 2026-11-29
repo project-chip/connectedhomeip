@@ -17,7 +17,7 @@ namespace app {
 namespace Clusters {
 namespace OccupancySensing {
 
-inline constexpr uint32_t kRevision = 5;
+inline constexpr uint32_t kRevision = 8;
 
 namespace Attributes {
 
@@ -26,22 +26,31 @@ inline constexpr DataModel::AttributeEntry kMetadataEntry(Occupancy::Id, BitFlag
                                                           Access::Privilege::kView, std::nullopt);
 } // namespace Occupancy
 namespace OccupancySensorType {
-inline constexpr DataModel::AttributeEntry kMetadataEntry(OccupancySensorType::Id, BitFlags<DataModel::AttributeQualityFlags>(),
-                                                          Access::Privilege::kView, std::nullopt);
+inline constexpr DataModel::AttributeEntry
+    kMetadataEntry(OccupancySensorType::Id, BitFlags<DataModel::AttributeQualityFlags>(DataModel::AttributeQualityFlags::kFixed),
+                   Access::Privilege::kView, std::nullopt);
 } // namespace OccupancySensorType
 namespace OccupancySensorTypeBitmap {
-inline constexpr DataModel::AttributeEntry kMetadataEntry(OccupancySensorTypeBitmap::Id,
-                                                          BitFlags<DataModel::AttributeQualityFlags>(), Access::Privilege::kView,
-                                                          std::nullopt);
+inline constexpr DataModel::AttributeEntry
+    kMetadataEntry(OccupancySensorTypeBitmap::Id,
+                   BitFlags<DataModel::AttributeQualityFlags>(DataModel::AttributeQualityFlags::kFixed), Access::Privilege::kView,
+                   std::nullopt);
 } // namespace OccupancySensorTypeBitmap
 namespace HoldTime {
 inline constexpr DataModel::AttributeEntry kMetadataEntry(HoldTime::Id, BitFlags<DataModel::AttributeQualityFlags>(),
                                                           Access::Privilege::kView, Access::Privilege::kManage);
 } // namespace HoldTime
 namespace HoldTimeLimits {
-inline constexpr DataModel::AttributeEntry kMetadataEntry(HoldTimeLimits::Id, BitFlags<DataModel::AttributeQualityFlags>(),
-                                                          Access::Privilege::kView, std::nullopt);
+inline constexpr DataModel::AttributeEntry
+    kMetadataEntry(HoldTimeLimits::Id, BitFlags<DataModel::AttributeQualityFlags>(DataModel::AttributeQualityFlags::kFixed),
+                   Access::Privilege::kView, std::nullopt);
 } // namespace HoldTimeLimits
+namespace PredictedOccupancy {
+inline constexpr DataModel::AttributeEntry
+    kMetadataEntry(PredictedOccupancy::Id,
+                   BitFlags<DataModel::AttributeQualityFlags>(DataModel::AttributeQualityFlags::kListAttribute),
+                   Access::Privilege::kView, std::nullopt);
+} // namespace PredictedOccupancy
 namespace PIROccupiedToUnoccupiedDelay {
 inline constexpr DataModel::AttributeEntry kMetadataEntry(PIROccupiedToUnoccupiedDelay::Id,
                                                           BitFlags<DataModel::AttributeQualityFlags>(), Access::Privilege::kView,

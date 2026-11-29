@@ -14,6 +14,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+#include "app/data-model-provider/AttributeChangeListener.h"
 #include <pw_unit_test/framework.h>
 
 #include <app/data-model-provider/MetadataTypes.h>
@@ -42,11 +43,29 @@ using namespace chip::app;
 using namespace chip::app::DataModel;
 using namespace chip::Testing;
 
-class TestProviderChangeListener : public DataModel::ProviderChangeListener
+class TestProviderChangeListener : public DataModel::AttributeChangeListener
 {
 public:
-    void MarkDirty(const AttributePathParams & path) override { mDirtyList.push_back(path); }
-    std::vector<AttributePathParams> mDirtyList;
+    struct EndpointChange
+    {
+        EndpointId endpointId;
+        EndpointId parentEndpointId;
+        EndpointChangeType type;
+
+        bool operator==(const EndpointChange & other) const
+        {
+            return endpointId == other.endpointId && parentEndpointId == other.parentEndpointId && type == other.type;
+        }
+    };
+
+    void OnAttributeChanged(const ConcreteAttributePath & path, AttributeChangeType type) override { mDirtyList.push_back(path); }
+    void OnEndpointChanged(EndpointId endpointId, EndpointId parentEndpointId, EndpointChangeType type) override
+    {
+        mEndpointChanges.push_back({ endpointId, parentEndpointId, type });
+    }
+
+    std::vector<ConcreteAttributePath> mDirtyList;
+    std::vector<EndpointChange> mEndpointChanges;
 };
 
 class TestActionContext : public DataModel::ActionContext
@@ -101,7 +120,7 @@ public:
         {
             return DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::UnsupportedAttribute);
         }
-        mLastReadRequest = request;
+        mLastReadRequest.emplace(request);
         return encoder.Encode(mAttributeValue);
     }
 
@@ -116,7 +135,7 @@ public:
         {
             return DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::UnsupportedAttribute);
         }
-        mLastWriteRequest = request;
+        mLastWriteRequest.emplace(request);
         return decoder.Decode(mAttributeValue);
     }
 
@@ -131,7 +150,7 @@ public:
         {
             return DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::UnsupportedCommand);
         }
-        mLastInvokeRequest = request;
+        mLastInvokeRequest.emplace(request);
         return DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::Success);
     }
 
@@ -187,6 +206,7 @@ public:
     CHIP_ERROR Startup(ServerClusterContext & context) override
     {
         startupCallCount++;
+        ReturnErrorOnFailure(mStartupError);
         return DefaultServerCluster::Startup(context);
     }
 
@@ -196,12 +216,13 @@ public:
         DefaultServerCluster::Shutdown(shutdownType);
     }
 
-    int startupCallCount  = 0;
-    int shutdownCallCount = 0;
+    int startupCallCount     = 0;
+    int shutdownCallCount    = 0;
+    CHIP_ERROR mStartupError = CHIP_NO_ERROR;
 
-    DataModel::ReadAttributeRequest mLastReadRequest;
-    DataModel::WriteAttributeRequest mLastWriteRequest;
-    DataModel::InvokeRequest mLastInvokeRequest;
+    std::optional<DataModel::ReadAttributeRequest> mLastReadRequest;
+    std::optional<DataModel::WriteAttributeRequest> mLastWriteRequest;
+    std::optional<DataModel::InvokeRequest> mLastInvokeRequest;
     uint32_t mAttributeValue = 42;
     std::vector<ConcreteClusterPath> mPaths;
     DataVersion mDataVersion;
@@ -221,14 +242,12 @@ public:
     static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
     static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 
-protected:
     ::TestProviderChangeListener mChangeListener;
     chip::Testing::LogOnlyEvents mEventGenerator;
     TestActionContext mActionContext;
     DataModel::InteractionModelContext mContext{
-        .eventsGenerator         = mEventGenerator,
-        .dataModelChangeListener = mChangeListener,
-        .actionContext           = mActionContext,
+        .eventsGenerator = mEventGenerator,
+        .actionContext   = mActionContext,
     };
     chip::Testing::TestServerClusterContext mServerClusterTestContext;
     CodeDrivenDataModelProvider mProvider;
@@ -239,10 +258,12 @@ protected:
         mProvider(mServerClusterTestContext.StorageDelegate(), mServerClusterTestContext.AttributePersistenceProvider())
     {
         EXPECT_EQ(mProvider.Startup(mContext), CHIP_NO_ERROR);
+        mProvider.RegisterAttributeChangeListener(mChangeListener);
     }
 
     ~TestCodeDrivenDataModelProvider() override
     {
+        mProvider.UnregisterAttributeChangeListener(mChangeListener);
         EXPECT_SUCCESS(mProvider.Shutdown());
         mEndpointStorage.clear();
         mOwnedRegistrations.clear();
@@ -257,15 +278,15 @@ constexpr DataModel::EndpointEntry endpointEntry1 = { .id                 = 1,
                                                       .compositionPattern = DataModel::EndpointCompositionPattern::kFullFamily };
 
 constexpr DataModel::EndpointEntry endpointEntry2 = { .id                 = 2,
-                                                      .parentId           = kInvalidEndpointId,
+                                                      .parentId           = endpointEntry1.id,
                                                       .compositionPattern = DataModel::EndpointCompositionPattern::kTree };
 
 constexpr DataModel::EndpointEntry endpointEntry3 = { .id                 = 3,
-                                                      .parentId           = kInvalidEndpointId,
+                                                      .parentId           = endpointEntry1.id,
                                                       .compositionPattern = DataModel::EndpointCompositionPattern::kFullFamily };
 
 constexpr DataModel::EndpointEntry endpointEntry4 = { .id                 = 4,
-                                                      .parentId           = kInvalidEndpointId,
+                                                      .parentId           = endpointEntry3.id,
                                                       .compositionPattern = DataModel::EndpointCompositionPattern::kFullFamily };
 
 constexpr chip::EndpointId clientClusterId1 = 1;
@@ -440,8 +461,8 @@ TEST_F(TestCodeDrivenDataModelProvider, AddAndRemoveEndpoints)
     mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry3));
     ASSERT_EQ(mProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
 
-    EXPECT_EQ(mProvider.RemoveEndpoint(endpointEntry1.id), CHIP_NO_ERROR);
     EXPECT_EQ(mProvider.RemoveEndpoint(endpointEntry3.id), CHIP_NO_ERROR);
+    EXPECT_EQ(mProvider.RemoveEndpoint(endpointEntry1.id), CHIP_NO_ERROR);
 
     ReadOnlyBufferBuilder<DataModel::EndpointEntry> out;
     EXPECT_EQ(mProvider.Endpoints(out), CHIP_NO_ERROR);
@@ -675,7 +696,8 @@ TEST_F(TestCodeDrivenDataModelProvider, WriteAttribute)
     auto path             = ConcreteDataAttributePath(1, 10, 1);
     uint32_t valueToWrite = 123;
     EXPECT_EQ(WriteU32Attribute(mProvider, path, valueToWrite), CHIP_NO_ERROR);
-    EXPECT_EQ(testCluster.mLastWriteRequest.path, path);
+    ASSERT_TRUE(testCluster.mLastWriteRequest.has_value());
+    EXPECT_EQ(testCluster.mLastWriteRequest->path, path);
 
     uint32_t readValue;
     EXPECT_SUCCESS(ReadU32Attribute(mProvider, path, readValue));
@@ -697,14 +719,13 @@ TEST_F(TestCodeDrivenDataModelProvider, InvokeCommand)
     System::PacketBufferHandle buffer = System::PacketBufferHandle::New(128);
     TLV::TLVReader reader;
     reader.Init(buffer->Start(), buffer->DataLength());
-    DataModel::InvokeRequest request = { .path = ConcreteCommandPath(1, 10, 1) };
-    auto result                      = mProvider.InvokeCommand(request, reader, nullptr);
-    EXPECT_TRUE(result.has_value());
-    if (result.has_value())
-    {
-        EXPECT_EQ(result.value().GetUnderlyingError(), CHIP_NO_ERROR);
-    }
-    EXPECT_EQ(testCluster.mLastInvokeRequest.path, request.path);
+
+    DataModel::InvokeRequest request(ConcreteCommandPath(1, 10, 1), chip::Testing::kAdminSubjectDescriptor);
+    auto result = mProvider.InvokeCommand(request, reader, nullptr);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result.value().GetUnderlyingError(), CHIP_NO_ERROR);
+    ASSERT_TRUE(testCluster.mLastInvokeRequest.has_value());
+    EXPECT_EQ(testCluster.mLastInvokeRequest->path, request.path);
 }
 
 TEST_F(TestCodeDrivenDataModelProvider, IterateOverAttributes)
@@ -813,7 +834,7 @@ TEST_F(TestCodeDrivenDataModelProvider, ListAttributeWriteNotification)
     }
 }
 
-TEST_F(TestCodeDrivenDataModelProvider, Temporary_ReportAttributeChanged)
+TEST_F(TestCodeDrivenDataModelProvider, NotifyAttributeChanged)
 {
     static MockServerCluster testCluster({ 1, 10 }, 1, {});
     static ServerClusterRegistration registration(testCluster);
@@ -825,12 +846,11 @@ TEST_F(TestCodeDrivenDataModelProvider, Temporary_ReportAttributeChanged)
         *mEndpointStorage.back(), DataModel::EndpointEntry{ .id = 1, .compositionPattern = EndpointCompositionPattern(0) }));
     EXPECT_SUCCESS(mProvider.AddEndpoint(*mOwnedRegistrations.back()));
 
-    AttributePathParams path(1, 10, 1);
-    mProvider.Temporary_ReportAttributeChanged(path);
+    mProvider.NotifyAttributeChanged({ 1, 10, 1 }, AttributeChangeType::kReportable);
     ASSERT_EQ(mChangeListener.mDirtyList.size(), 1u);
-    EXPECT_EQ(mChangeListener.mDirtyList[0].mEndpointId, path.mEndpointId);
-    EXPECT_EQ(mChangeListener.mDirtyList[0].mClusterId, path.mClusterId);
-    EXPECT_EQ(mChangeListener.mDirtyList[0].mAttributeId, path.mAttributeId);
+    EXPECT_EQ(mChangeListener.mDirtyList[0].mEndpointId, 1u);
+    EXPECT_EQ(mChangeListener.mDirtyList[0].mClusterId, 10u);
+    EXPECT_EQ(mChangeListener.mDirtyList[0].mAttributeId, 1u);
 }
 
 TEST_F(TestCodeDrivenDataModelProvider, Shutdown)
@@ -894,8 +914,8 @@ TEST_F(TestCodeDrivenDataModelProvider, InvokeCommandOnInvalidEndpoint)
     TLV::TLVReader reader;
     reader.Init(buffer->Start(), buffer->DataLength());
 
-    DataModel::InvokeRequest requestUnsupportedEndpoint = { .path = ConcreteCommandPath(5, 10, 1) };
-    auto result                                         = mProvider.InvokeCommand(requestUnsupportedEndpoint, reader, nullptr);
+    DataModel::InvokeRequest requestUnsupportedEndpoint(ConcreteCommandPath(5, 10, 1), chip::Testing::kAdminSubjectDescriptor);
+    auto result = mProvider.InvokeCommand(requestUnsupportedEndpoint, reader, nullptr);
     ASSERT_TRUE(result.has_value());
     if (result)
     {
@@ -915,8 +935,8 @@ TEST_F(TestCodeDrivenDataModelProvider, InvokeCommandOnInvalidCluster)
     TLV::TLVReader reader;
     reader.Init(buffer->Start(), buffer->DataLength());
 
-    DataModel::InvokeRequest requestUnsupportedCluster = { .path = ConcreteCommandPath(1, 99, 1) };
-    auto result                                        = mProvider.InvokeCommand(requestUnsupportedCluster, reader, nullptr);
+    DataModel::InvokeRequest requestUnsupportedCluster(ConcreteCommandPath(1, 99, 1), chip::Testing::kAdminSubjectDescriptor);
+    auto result = mProvider.InvokeCommand(requestUnsupportedCluster, reader, nullptr);
     ASSERT_TRUE(result.has_value());
     if (result)
     {
@@ -1094,4 +1114,152 @@ TEST_F(TestCodeDrivenDataModelProvider, StartupOnlyStartsClustersWithRegisteredE
     EXPECT_EQ(clusterWithoutRegisteredEndpoint.startupCallCount, 0);
 
     EXPECT_SUCCESS(localProvider.Shutdown());
+}
+
+TEST_F(TestCodeDrivenDataModelProvider, NotifyEndpointChangedOnAddAndRemove)
+{
+    auto endpoint1 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+    auto endpoint2 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+
+    mEndpointStorage.push_back(std::move(endpoint1));
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry1));
+    ASSERT_EQ(mProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
+
+    ASSERT_EQ(mChangeListener.mEndpointChanges.size(), 1u);
+    EXPECT_EQ(
+        mChangeListener.mEndpointChanges[0],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry1.id, endpointEntry1.parentId, EndpointChangeType::kAdded }));
+
+    mEndpointStorage.push_back(std::move(endpoint2));
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry2));
+    ASSERT_EQ(mProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
+
+    ASSERT_EQ(mChangeListener.mEndpointChanges.size(), 2u);
+    EXPECT_EQ(
+        mChangeListener.mEndpointChanges[1],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry2.id, endpointEntry2.parentId, EndpointChangeType::kAdded }));
+
+    ASSERT_EQ(mProvider.RemoveEndpoint(endpointEntry1.id), CHIP_NO_ERROR);
+
+    ASSERT_EQ(mChangeListener.mEndpointChanges.size(), 3u);
+    EXPECT_EQ(
+        mChangeListener.mEndpointChanges[2],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry1.id, endpointEntry1.parentId, EndpointChangeType::kRemoved }));
+}
+
+TEST_F(TestCodeDrivenDataModelProvider, NotifyEndpointChangedBeforeStartupAndOnShutdown)
+{
+    CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
+                                              mServerClusterTestContext.AttributePersistenceProvider());
+    TestProviderChangeListener localListener;
+    localProvider.RegisterAttributeChangeListener(localListener);
+
+    auto endpoint1 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+    auto endpoint2 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+
+    mEndpointStorage.push_back(std::move(endpoint1));
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry1));
+    ASSERT_EQ(localProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
+    ASSERT_EQ(localListener.mEndpointChanges.size(), 1u);
+    EXPECT_EQ(
+        localListener.mEndpointChanges[0],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry1.id, endpointEntry1.parentId, EndpointChangeType::kAdded }));
+
+    ASSERT_EQ(localProvider.RemoveEndpoint(endpointEntry1.id), CHIP_NO_ERROR);
+    ASSERT_EQ(localListener.mEndpointChanges.size(), 2u);
+    EXPECT_EQ(
+        localListener.mEndpointChanges[1],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry1.id, endpointEntry1.parentId, EndpointChangeType::kRemoved }));
+
+    mEndpointStorage.push_back(std::move(endpoint2));
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry2));
+    ASSERT_EQ(localProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
+    ASSERT_EQ(localListener.mEndpointChanges.size(), 3u);
+    EXPECT_EQ(
+        localListener.mEndpointChanges[2],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry2.id, endpointEntry2.parentId, EndpointChangeType::kAdded }));
+
+    ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
+    EXPECT_EQ(localListener.mEndpointChanges.size(), 3u);
+
+    EXPECT_SUCCESS(localProvider.Shutdown());
+    ASSERT_EQ(localListener.mEndpointChanges.size(), 4u);
+    EXPECT_EQ(
+        localListener.mEndpointChanges[3],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry2.id, endpointEntry2.parentId, EndpointChangeType::kRemoved }));
+
+    localProvider.UnregisterAttributeChangeListener(localListener);
+}
+
+TEST_F(TestCodeDrivenDataModelProvider, NoEndpointChangedNotificationOnFailedAddOrRemove)
+{
+    static MockServerCluster multiEndpointCluster({ { endpointEntry1.id, 100 }, { endpointEntry2.id, 100 } }, 1, {});
+    static ServerClusterRegistration clusterRegistration(multiEndpointCluster);
+    ASSERT_EQ(mProvider.AddCluster(clusterRegistration), CHIP_NO_ERROR);
+
+    auto invalidEndpoint = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(
+        *invalidEndpoint,
+        DataModel::EndpointEntry{ .id = kInvalidEndpointId, .compositionPattern = EndpointCompositionPattern(0) }));
+    EXPECT_EQ(mProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_TRUE(mChangeListener.mEndpointChanges.empty());
+
+    auto endpoint1 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+    mEndpointStorage.push_back(std::move(endpoint1));
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry1));
+    ASSERT_EQ(mProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
+    ASSERT_EQ(mChangeListener.mEndpointChanges.size(), 1u);
+    EXPECT_EQ(multiEndpointCluster.startupCallCount, 1);
+
+    // Duplicate endpoint ID should fail without notifying
+    auto duplicateEndpoint1 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+    mEndpointStorage.push_back(std::move(duplicateEndpoint1));
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry1));
+    EXPECT_EQ(mProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_ERROR_DUPLICATE_KEY_ID);
+    EXPECT_EQ(mChangeListener.mEndpointChanges.size(), 1u);
+
+    // Removing an unregistered endpoint (even one referenced by a multi-endpoint cluster)
+    // should fail without notifying or shutting down the cluster.
+    EXPECT_EQ(mProvider.RemoveEndpoint(endpointEntry2.id), CHIP_ERROR_NOT_FOUND);
+    EXPECT_EQ(mChangeListener.mEndpointChanges.size(), 1u);
+    EXPECT_EQ(multiEndpointCluster.shutdownCallCount, 0);
+
+    EXPECT_EQ(mProvider.RemoveEndpoint(kInvalidEndpointId), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(mChangeListener.mEndpointChanges.size(), 1u);
+}
+
+TEST_F(TestCodeDrivenDataModelProvider, AddEndpointSucceedsAndNotifiesWhenClusterStartupFails)
+{
+    MockServerCluster failingCluster({ endpointEntry1.id, 100 }, 1, {});
+    failingCluster.mStartupError = CHIP_ERROR_INTERNAL;
+    ServerClusterRegistration failingRegistration(failingCluster);
+
+    MockServerCluster succeedingCluster({ endpointEntry1.id, 101 }, 1, {});
+    ServerClusterRegistration succeedingRegistration(succeedingCluster);
+
+    ASSERT_EQ(mProvider.AddCluster(failingRegistration), CHIP_NO_ERROR);
+    ASSERT_EQ(mProvider.AddCluster(succeedingRegistration), CHIP_NO_ERROR);
+
+    auto endpoint1 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
+    mEndpointStorage.push_back(std::move(endpoint1));
+    mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry1));
+
+    EXPECT_EQ(mProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
+    EXPECT_EQ(failingCluster.startupCallCount, 1);
+    EXPECT_EQ(succeedingCluster.startupCallCount, 1);
+    ASSERT_EQ(mChangeListener.mEndpointChanges.size(), 1u);
+    EXPECT_EQ(
+        mChangeListener.mEndpointChanges[0],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry1.id, endpointEntry1.parentId, EndpointChangeType::kAdded }));
+
+    ASSERT_EQ(mProvider.RemoveEndpoint(endpointEntry1.id), CHIP_NO_ERROR);
+    EXPECT_EQ(failingCluster.shutdownCallCount, 1);
+    EXPECT_EQ(succeedingCluster.shutdownCallCount, 1);
+    ASSERT_EQ(mChangeListener.mEndpointChanges.size(), 2u);
+    EXPECT_EQ(
+        mChangeListener.mEndpointChanges[1],
+        (TestProviderChangeListener::EndpointChange{ endpointEntry1.id, endpointEntry1.parentId, EndpointChangeType::kRemoved }));
+
+    EXPECT_EQ(mProvider.RemoveCluster(&failingCluster), CHIP_NO_ERROR);
+    EXPECT_EQ(mProvider.RemoveCluster(&succeedingCluster), CHIP_NO_ERROR);
 }

@@ -215,7 +215,9 @@ CHIP_ERROR JointFabricDatastoreAttrAccess::ReadEndpointGroupIDList(AttributeValu
 
         for (auto & entry : entries)
         {
-            ReturnErrorOnFailure(encoder.Encode(entry));
+            // Only the cluster's fields: the datastore's own state is not on the wire.
+            ReturnErrorOnFailure(encoder.Encode(
+                static_cast<const Clusters::JointFabricDatastore::Structs::DatastoreEndpointGroupIDEntryStruct::Type &>(entry)));
         }
         return CHIP_NO_ERROR;
     });
@@ -228,7 +230,9 @@ CHIP_ERROR JointFabricDatastoreAttrAccess::ReadEndpointBindingList(AttributeValu
 
         for (auto & entry : entries)
         {
-            ReturnErrorOnFailure(encoder.Encode(entry));
+            // Only the cluster's fields: the datastore's own state is not on the wire.
+            ReturnErrorOnFailure(encoder.Encode(
+                static_cast<const Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type &>(entry)));
         }
         return CHIP_NO_ERROR;
     });
@@ -241,7 +245,9 @@ CHIP_ERROR JointFabricDatastoreAttrAccess::ReadNodeKeySetList(AttributeValueEnco
 
         for (auto & entry : entries)
         {
-            ReturnErrorOnFailure(encoder.Encode(entry));
+            // Only the cluster's fields: the datastore's own state is not on the wire.
+            ReturnErrorOnFailure(encoder.Encode(
+                static_cast<const Clusters::JointFabricDatastore::Structs::DatastoreNodeKeySetEntryStruct::Type &>(entry)));
         }
         return CHIP_NO_ERROR;
     });
@@ -294,13 +300,10 @@ bool emberAfJointFabricDatastoreClusterAddKeySetCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddKeySet::DecodableType & commandData)
 {
-    CHIP_ERROR err                                                                              = CHIP_NO_ERROR;
-    JointFabricDatastoreCluster::Structs::DatastoreGroupKeySetStruct::DecodableType groupKeySet = commandData.groupKeySet;
+    CHIP_ERROR err                                   = CHIP_NO_ERROR;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
-    VerifyOrExit(jointFabricDatastore.IsGroupKeySetEntryPresent(groupKeySet.groupKeySetID) == false,
-                 err = CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    SuccessOrExit(err = jointFabricDatastore.AddGroupKeySetEntry(groupKeySet));
+    SuccessOrExit(err = jointFabricDatastore.AddGroupKeySetEntry(commandData.groupKeySet));
 
 exit:
     if (err == CHIP_NO_ERROR)
@@ -324,7 +327,7 @@ bool emberAfJointFabricDatastoreClusterUpdateKeySetCallback(
     JointFabricDatastoreCluster::Structs::DatastoreGroupKeySetStruct::DecodableType groupKeySet = commandData.groupKeySet;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
-    VerifyOrExit(jointFabricDatastore.IsGroupKeySetEntryPresent(groupKeySet.groupKeySetID), err = CHIP_ERROR_NOT_FOUND);
+    VerifyOrExit(jointFabricDatastore.IsGroupKeySetEntryPresent(groupKeySet.groupKeySetID), err = CHIP_IM_GLOBAL_STATUS(NotFound));
     SuccessOrExit(err = jointFabricDatastore.UpdateGroupKeySetEntry(groupKeySet));
 
 exit:
@@ -349,7 +352,7 @@ bool emberAfJointFabricDatastoreClusterRemoveKeySetCallback(
     uint16_t groupKeySetId                           = commandData.groupKeySetID;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
-    VerifyOrExit(jointFabricDatastore.IsGroupKeySetEntryPresent(groupKeySetId), err = CHIP_ERROR_NOT_FOUND);
+    VerifyOrExit(jointFabricDatastore.IsGroupKeySetEntryPresent(groupKeySetId), err = CHIP_IM_GLOBAL_STATUS(NotFound));
     SuccessOrExit(err = jointFabricDatastore.RemoveGroupKeySetEntry(groupKeySetId));
 
 exit:
@@ -472,12 +475,10 @@ bool emberAfJointFabricDatastoreClusterUpdateAdminCallback(
     const JointFabricDatastoreCluster::Commands::UpdateAdmin::DecodableType & commandData)
 {
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
-    auto nodeId                                      = commandData.nodeID.Value();
-    auto friendlyName                                = commandData.friendlyName.Value();
-    auto icac                                        = commandData.icac.Value();
+    auto nodeId                                      = commandData.nodeID;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
-    SuccessOrExit(err = jointFabricDatastore.UpdateAdmin(nodeId, friendlyName, icac));
+    SuccessOrExit(err = jointFabricDatastore.UpdateAdmin(nodeId, commandData.friendlyName, commandData.icac));
 
 exit:
     if (err == CHIP_NO_ERROR)
@@ -550,10 +551,7 @@ bool emberAfJointFabricDatastoreClusterRefreshNodeCallback(
 
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
-    ReadOnlyBufferBuilder<DataModel::EndpointEntry> endpointsList;
-    // TODO: Get Endpoints List from connected device with <nodeId>
-
-    SuccessOrExit(err = jointFabricDatastore.RefreshNode(nodeId, endpointsList.TakeBuffer()));
+    SuccessOrExit(err = jointFabricDatastore.RefreshNode(nodeId));
 
 exit:
     if (err == CHIP_NO_ERROR)

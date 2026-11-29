@@ -281,10 +281,19 @@ private:
 class LibDataChannelPeerConnection : public WebRTCPeerConnection
 {
 public:
-    LibDataChannelPeerConnection()
+    LibDataChannelPeerConnection(const std::vector<ICEServerInfo> & servers = {})
     {
         rtc::Configuration config;
-        // config.iceServers.emplace_back("stun.l.google.com:19302");
+        for (const auto & server : servers)
+        {
+            for (const auto & url : server.urls)
+            {
+                rtc::IceServer iceServer(url);
+                iceServer.username = server.username;
+                iceServer.password = server.credential;
+                config.iceServers.push_back(iceServer);
+            }
+        }
         mPeerConnection = std::make_shared<rtc::PeerConnection>(config);
     }
 
@@ -297,7 +306,7 @@ public:
 
             // Extract any candidates embedded in the SDP description
             std::vector<rtc::Candidate> candidates = desc.candidates();
-            ChipLogProgress(Camera, "Extracted %lu candidates from SDP description", candidates.size());
+            ChipLogProgress(Camera, "Extracted %zu candidates from SDP description", candidates.size());
 
             for (const auto & candidate : candidates)
             {
@@ -353,6 +362,7 @@ public:
         {
             mPeerConnection->close();
         }
+        mHeldRemoteCandidates.clear();
     }
 
     void CreateOffer() override { mPeerConnection->setLocalDescription(); }
@@ -363,7 +373,28 @@ public:
     {
         rtc::Description::Type rtcType = SDPTypeToRtcType(type);
         mPeerConnection->setRemoteDescription(rtc::Description(sdp, rtcType));
+
+        std::vector<rtc::Candidate> heldCandidates;
+        heldCandidates.swap(mHeldRemoteCandidates);
+        if (heldCandidates.empty())
+        {
+            return;
+        }
+        if (!HasRemoteDescription())
+        {
+            ChipLogError(Camera, "No remote description (peer connection closed); dropping %zu held remote candidate(s)",
+                         heldCandidates.size());
+            return;
+        }
+        ChipLogProgress(Camera, "Applying %zu remote candidate(s) held until the remote description was set",
+                        heldCandidates.size());
+        for (auto & candidate : heldCandidates)
+        {
+            mPeerConnection->addRemoteCandidate(std::move(candidate));
+        }
     }
+
+    bool HasRemoteDescription() override { return mPeerConnection->remoteDescription().has_value(); }
 
     int GetPayloadType(const std::string & sdp, SDPType type, const std::string & codec) override
     {
@@ -413,14 +444,13 @@ public:
 
     void AddRemoteCandidate(const std::string & candidate, const std::string & mid) override
     {
-        if (mid.empty())
+        rtc::Candidate remoteCandidate = mid.empty() ? rtc::Candidate(candidate) : rtc::Candidate(candidate, mid);
+        if (!HasRemoteDescription())
         {
-            mPeerConnection->addRemoteCandidate(rtc::Candidate(candidate));
+            mHeldRemoteCandidates.push_back(std::move(remoteCandidate));
+            return;
         }
-        else
-        {
-            mPeerConnection->addRemoteCandidate(rtc::Candidate(candidate, mid));
-        }
+        mPeerConnection->addRemoteCandidate(std::move(remoteCandidate));
     }
 
     std::shared_ptr<WebRTCTrack> AddTrack(MediaType mediaType, const std::string & mid, int payloadType) override
@@ -451,11 +481,14 @@ public:
 
 private:
     std::shared_ptr<rtc::PeerConnection> mPeerConnection;
+
+    // libdatachannel rejects a remote candidate while no remote description is set.
+    std::vector<rtc::Candidate> mHeldRemoteCandidates;
 };
 
 } // namespace
 
-std::shared_ptr<WebRTCPeerConnection> CreateWebRTCPeerConnection()
+std::shared_ptr<WebRTCPeerConnection> CreateWebRTCPeerConnection(const std::vector<ICEServerInfo> & iceServers)
 {
-    return std::make_shared<LibDataChannelPeerConnection>();
+    return std::make_shared<LibDataChannelPeerConnection>(iceServers);
 }

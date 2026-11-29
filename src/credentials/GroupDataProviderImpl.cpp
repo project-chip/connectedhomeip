@@ -14,6 +14,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+#include <algorithm>
 #include <credentials/GroupDataProviderImpl.h>
 #include <crypto/CHIPCryptoPAL.h>
 #include <lib/core/TLV.h>
@@ -22,6 +23,7 @@
 #include <lib/support/DefaultStorageKeyAllocator.h>
 #include <lib/support/PersistentData.h>
 #include <lib/support/Pool.h>
+#include <lib/support/logging/CHIPLogging.h>
 #include <stdlib.h>
 
 namespace chip {
@@ -51,12 +53,11 @@ struct LinkedData : public PersistableData<kPersistentBufferMax>
 
     LinkedData() = default;
     LinkedData(uint16_t linked_id) : id(linked_id) {}
-    uint16_t id     = kMinLinkId;
-    uint16_t index  = 0;
-    uint16_t next   = 0;
-    uint16_t prev   = 0;
-    uint16_t max_id = 0;
-    bool first      = true;
+    uint16_t id    = kMinLinkId;
+    uint16_t index = 0;
+    uint16_t next  = 0;
+    uint16_t prev  = 0;
+    bool first     = true;
 };
 
 struct FabricData : public PersistableData<kPersistentBufferMax>
@@ -92,6 +93,8 @@ struct FabricData : public PersistableData<kPersistentBufferMax>
     {
         first_group  = kUndefinedGroupId;
         group_count  = 0;
+        first_map    = 0;
+        map_count    = 0;
         first_keyset = kInvalidKeysetId;
         keyset_count = 0;
         next         = kUndefinedFabricIndex;
@@ -163,11 +166,7 @@ struct FabricData : public PersistableData<kPersistentBufferMax>
         FabricData fabric(fabric_list.first_entry);
         for (size_t i = 0; i < fabric_list.entry_count; i++)
         {
-            err = fabric.Load(storage);
-            if (CHIP_NO_ERROR != err)
-            {
-                break;
-            }
+            ReturnErrorOnFailure(fabric.Load(storage));
             if (fabric.fabric_index == this->fabric_index)
             {
                 // Fabric already registered
@@ -266,6 +265,7 @@ struct GroupData : public GroupDataProvider::GroupInfo, PersistableData<kPersist
     static constexpr TLV::Tag TagFirstEndpoint() { return TLV::ContextTag(2); }
     static constexpr TLV::Tag TagEndpointCount() { return TLV::ContextTag(3); }
     static constexpr TLV::Tag TagNext() { return TLV::ContextTag(4); }
+    static constexpr TLV::Tag TagFlags() { return TLV::ContextTag(5); }
 
     chip::FabricIndex fabric_index  = kUndefinedFabricIndex;
     chip::EndpointId first_endpoint = kInvalidEndpointId;
@@ -292,6 +292,7 @@ struct GroupData : public GroupDataProvider::GroupInfo, PersistableData<kPersist
         first_endpoint = kInvalidEndpointId;
         endpoint_count = 0;
         next           = 0;
+        flags          = 0;
     }
 
     CHIP_ERROR Serialize(TLV::TLVWriter & writer) const override
@@ -304,6 +305,7 @@ struct GroupData : public GroupDataProvider::GroupInfo, PersistableData<kPersist
         ReturnErrorOnFailure(writer.Put(TagFirstEndpoint(), static_cast<uint16_t>(first_endpoint)));
         ReturnErrorOnFailure(writer.Put(TagEndpointCount(), static_cast<uint16_t>(endpoint_count)));
         ReturnErrorOnFailure(writer.Put(TagNext(), static_cast<uint16_t>(next)));
+        ReturnErrorOnFailure(writer.Put(TagFlags(), static_cast<uint8_t>(flags)));
         return writer.EndContainer(container);
     }
 
@@ -329,6 +331,16 @@ struct GroupData : public GroupDataProvider::GroupInfo, PersistableData<kPersist
         // next
         ReturnErrorOnFailure(reader.Next(TagNext()));
         ReturnErrorOnFailure(reader.Get(next));
+
+        // Groupcast
+        CHIP_ERROR err = reader.Next(TagFlags());
+        if (CHIP_NO_ERROR == err)
+        {
+            // flags
+            uint8_t value = 0;
+            ReturnErrorOnFailure(reader.Get(value));
+            flags = value;
+        }
 
         return reader.ExitContainer(container);
     }
@@ -448,7 +460,6 @@ struct KeyMapData : public GroupDataProvider::GroupKey, LinkedData
     {
         fabric_index = fabric.fabric_index;
         id           = fabric.first_map;
-        max_id       = 0;
         index        = 0;
         first        = true;
 
@@ -463,14 +474,12 @@ struct KeyMapData : public GroupDataProvider::GroupKey, LinkedData
                 // Target index found
                 return true;
             }
-            max_id = std::max(id, max_id);
-            first  = false;
-            prev   = id;
-            id     = next;
+            first = false;
+            prev  = id;
+            id    = next;
             index++;
         }
 
-        id = static_cast<uint16_t>(max_id + 1);
         return false;
     }
 
@@ -478,7 +487,6 @@ struct KeyMapData : public GroupDataProvider::GroupKey, LinkedData
     {
         fabric_index = fabric.fabric_index;
         id           = fabric.first_map;
-        max_id       = 0;
         index        = 0;
         first        = true;
 
@@ -493,14 +501,12 @@ struct KeyMapData : public GroupDataProvider::GroupKey, LinkedData
                 // Match found
                 return true;
             }
-            max_id = std::max(id, max_id);
-            first  = false;
-            prev   = id;
-            id     = next;
+            first = false;
+            prev  = id;
+            id    = next;
             index++;
         }
 
-        id = static_cast<uint16_t>(max_id + 1);
         return false;
     }
 
@@ -509,7 +515,6 @@ struct KeyMapData : public GroupDataProvider::GroupKey, LinkedData
     {
         fabric_index = fabric.fabric_index;
         id           = fabric.first_map;
-        max_id       = 0;
         index        = 0;
         first        = true;
 
@@ -524,15 +529,53 @@ struct KeyMapData : public GroupDataProvider::GroupKey, LinkedData
                 // Match found
                 return index;
             }
-            max_id = std::max(id, max_id);
-            first  = false;
-            prev   = id;
-            id     = next;
+            first = false;
+            prev  = id;
+            id    = next;
             index++;
         }
 
-        id = static_cast<uint16_t>(max_id + 1);
         return std::numeric_limits<size_t>::max();
+    }
+
+    // A KeyMapData record is stored under a 16-bit link ID that is not derived from its content, so a new record needs
+    // an ID that no record of the fabric uses. Returns the lowest such ID, or 0 if the list cannot be read.
+    //
+    // The list holds map_count records, so the map_count + 1 candidates in [kMinLinkId, map_count + 1] always include
+    // an unused ID. IDs therefore stay within the capacity of the list and cannot wrap around uint16_t.
+    //
+    // The capacity is a runtime value and the heap is not used, so the search tracks kIdsPerWalk candidates in a bitmap
+    // on the stack and walks the list once per kIdsPerWalk candidates: one walk for up to 63 mappings, and at most
+    // ceil((map_count + 1) / kIdsPerWalk) walks above that.
+    static uint16_t FindUnusedLinkId(PersistentStorageDelegate * storage, const FabricData & fabric)
+    {
+        constexpr uint32_t kIdsPerWalk = 64;
+        const uint32_t last_candidate  = static_cast<uint32_t>(fabric.map_count) + kMinLinkId;
+
+        for (uint32_t first_candidate = kMinLinkId; first_candidate <= last_candidate; first_candidate += kIdsPerWalk)
+        {
+            uint64_t used_ids = 0;
+            KeyMapData entry(fabric.fabric_index, fabric.first_map);
+            for (uint16_t visited = 0; visited < fabric.map_count; visited++)
+            {
+                VerifyOrReturnValue(CHIP_NO_ERROR == entry.Load(storage), 0);
+                if (entry.id >= first_candidate && (entry.id - first_candidate) < kIdsPerWalk)
+                {
+                    used_ids |= (uint64_t{ 1 } << (entry.id - first_candidate));
+                }
+                entry.id = entry.next;
+            }
+
+            for (uint32_t offset = 0; offset < kIdsPerWalk; offset++)
+            {
+                if ((used_ids & (uint64_t{ 1 } << offset)) == 0)
+                {
+                    return static_cast<uint16_t>(first_candidate + offset);
+                }
+            }
+        }
+
+        return 0;
     }
 };
 
@@ -637,7 +680,7 @@ struct KeySetData : PersistableData<kPersistentBufferMax>
     bool first                     = true;
 
     uint16_t keyset_id                       = 0;
-    GroupDataProvider::SecurityPolicy policy = GroupDataProvider::SecurityPolicy::kCacheAndSync;
+    GroupDataProvider::SecurityPolicy policy = GroupDataProvider::SecurityPolicy::kTrustFirst;
     uint8_t keys_count                       = 0;
     Crypto::GroupOperationalCredentials operational_keys[KeySet::kEpochKeysMax];
 
@@ -657,9 +700,9 @@ struct KeySetData : PersistableData<kPersistentBufferMax>
 
     void Clear() override
     {
-        policy     = GroupDataProvider::SecurityPolicy::kCacheAndSync;
+        policy     = GroupDataProvider::SecurityPolicy::kTrustFirst;
         keys_count = 0;
-        memset(operational_keys, 0x00, sizeof(operational_keys));
+        Crypto::ClearSecretData(reinterpret_cast<uint8_t *>(operational_keys), sizeof(operational_keys));
         next = kInvalidKeysetId;
     }
 
@@ -735,10 +778,21 @@ struct KeySetData : PersistableData<kPersistentBufferMax>
         // policy
         ReturnErrorOnFailure(reader.Next(TagPolicy()));
         ReturnErrorOnFailure(reader.Get(policy));
+        // CacheAndSync is unimplemented, and should not have been used as the default security policy.
+        // If a KeySet was saved with this policy, we re-map it here to be TrustFirst.
+        if (policy == GroupDataProvider::SecurityPolicy::kCacheAndSync)
+        {
+            ChipLogDetail(NotSpecified,
+                          "Re-mapping security policy from CacheAndSync to TrustFirst for keyset %u (fabric index %u)", keyset_id,
+                          fabric_index);
+            policy = GroupDataProvider::SecurityPolicy::kTrustFirst;
+        }
         // keys_count
         ReturnErrorOnFailure(reader.Next(TagNumKeys()));
         ReturnErrorOnFailure(reader.Get(keys_count));
-        // TODO(#21614): Enforce maximum number of 3 keys in a keyset
+        // A keyset stores at most kEpochKeysMax operational keys; reject a corrupted count so callers that
+        // index operational_keys by keys_count (e.g. GroupSessionIteratorImpl::Count) stay in bounds.
+        VerifyOrReturnError(keys_count <= KeySet::kEpochKeysMax, CHIP_ERROR_INVALID_TLV_ELEMENT);
         {
             // operational_keys
             ReturnErrorOnFailure(reader.Next(TagGroupCredentials()));
@@ -840,6 +894,25 @@ void GroupDataProviderImpl::SetStorageDelegate(PersistentStorageDelegate * stora
     mStorage = storage;
 }
 
+namespace {
+
+CHIP_ERROR SaveExistingGroupInfo(PersistentStorageDelegate * storage, GroupData & group, const GroupDataProvider::GroupInfo & info,
+                                 bool groupcast_enabled, bool & aux_acl_notification_needed)
+{
+    const bool aux_acl_changed =
+        groupcast_enabled && group.endpoint_count > 0 && (group.HasAuxiliaryACL() != info.HasAuxiliaryACL());
+
+    group.Copy(info);
+    ReturnErrorOnFailure(group.Save(storage));
+    if (aux_acl_changed)
+    {
+        aux_acl_notification_needed = true;
+    }
+    return CHIP_NO_ERROR;
+}
+
+} // namespace
+
 //
 // Group Info
 //
@@ -857,14 +930,13 @@ CHIP_ERROR GroupDataProviderImpl::SetGroupInfo(chip::FabricIndex fabric_index, c
 
     if (group.Find(mStorage, fabric, info.group_id))
     {
-        // Existing group_id
-        group.SetName(info.name);
-        return group.Save(mStorage);
+        ReturnErrorOnFailure(SaveExistingGroupInfo(mStorage, group, info, IsGroupcastEnabled(), mAuxAclNotificationNeeded));
+        GroupModified(fabric_index, info.group_id);
+        return CHIP_NO_ERROR;
     }
 
     // New group_id
-    group.group_id = info.group_id;
-    group.SetName(info.name);
+    group.Copy(info);
     return SetGroupInfoAt(fabric_index, fabric.group_count, group);
 }
 
@@ -874,10 +946,10 @@ CHIP_ERROR GroupDataProviderImpl::GetGroupInfo(chip::FabricIndex fabric_index, c
     GroupData group;
 
     ReturnErrorOnFailure(fabric.Load(mStorage));
+    info.count = fabric.group_count;
     VerifyOrReturnError(group.Find(mStorage, fabric, group_id), CHIP_ERROR_NOT_FOUND);
 
-    info.group_id = group_id;
-    info.SetName(group.name);
+    info.Copy(group);
     return CHIP_NO_ERROR;
 }
 
@@ -891,6 +963,186 @@ CHIP_ERROR GroupDataProviderImpl::RemoveGroupInfo(chip::FabricIndex fabric_index
 
     return RemoveGroupInfoAt(fabric_index, group.index);
 }
+
+namespace {
+
+void DeleteGroupEndpoints(PersistentStorageDelegate * storage, const GroupData & group)
+{
+    EndpointData endpoint(group.fabric_index, group.group_id, group.first_endpoint);
+    size_t count = 0;
+    while (count++ < group.endpoint_count)
+    {
+        if (CHIP_NO_ERROR != endpoint.Load(storage))
+        {
+            break;
+        }
+        LogErrorOnFailure(endpoint.Delete(storage));
+        endpoint.endpoint_id = endpoint.next;
+    }
+}
+
+struct PendingKeyMapDeletes
+{
+    static constexpr size_t kCapacity = 8;
+
+    struct Entry
+    {
+        uint16_t id      = 0;
+        uint16_t prev_id = 0; // 0 when unlinked from fabric.first_map
+    };
+
+    Entry entries[kCapacity] = {};
+    size_t count             = 0;
+
+    bool IsFull() const { return count >= kCapacity; }
+
+    void Add(uint16_t id, uint16_t prev_id)
+    {
+        VerifyOrReturn(!IsFull());
+        entries[count++] = { id, prev_id };
+    }
+
+    void DeleteAll(PersistentStorageDelegate * storage, FabricIndex fabric_index)
+    {
+        for (size_t entry_index = 0; entry_index < count; entry_index++)
+        {
+            KeyMapData entry(fabric_index, entries[entry_index].id);
+            LogErrorOnFailure(entry.Delete(storage));
+        }
+        count = 0;
+    }
+
+    // Best-effort undo of predecessor `next` links written before a failed fabric.Save().
+    // Unlinked nodes stay intact in storage and entries sharing a predecessor are contiguous
+    // in list order, so the first entry for each predecessor holds its original `next`.
+    void RestorePredecessors(PersistentStorageDelegate * storage, FabricIndex fabric_index)
+    {
+        uint16_t last_restored_prev = 0;
+        for (size_t entry_index = 0; entry_index < count; entry_index++)
+        {
+            const uint16_t prev_id = entries[entry_index].prev_id;
+            if (prev_id == 0 || prev_id == last_restored_prev)
+            {
+                continue;
+            }
+            last_restored_prev = prev_id;
+
+            KeyMapData prev_data(fabric_index, prev_id);
+            CHIP_ERROR err = prev_data.Load(storage);
+            if (err == CHIP_NO_ERROR)
+            {
+                prev_data.next = entries[entry_index].id;
+                err            = prev_data.Save(storage);
+            }
+            LogErrorOnFailure(err);
+        }
+        count = 0;
+    }
+};
+
+// Unlinks up to `PendingKeyMapDeletes::kCapacity` KeyMapData entries for `group_id` from `fabric`
+// without deleting their records yet; the caller must save `fabric` before calling `pending.DeleteAll()`.
+CHIP_ERROR UnlinkGroupKeysBatch(PersistentStorageDelegate * storage, FabricData & fabric, GroupId group_id,
+                                PendingKeyMapDeletes & pending, bool & has_more)
+{
+    has_more                         = false;
+    const uint16_t initial_map_count = fabric.map_count;
+    KeyMapData current(fabric.fabric_index, fabric.first_map);
+    uint16_t prev_id = 0;
+    bool at_head     = true;
+
+    for (uint16_t visited = 0; visited < initial_map_count; visited++)
+    {
+        ReturnErrorOnFailure(current.Load(storage));
+        const uint16_t next_id = current.next;
+
+        if (current.group_id == group_id)
+        {
+            if (pending.IsFull())
+            {
+                has_more = true;
+                return CHIP_NO_ERROR;
+            }
+            if (at_head)
+            {
+                fabric.first_map = next_id;
+                pending.Add(current.id, 0);
+            }
+            else
+            {
+                KeyMapData prev_data(fabric.fabric_index, prev_id);
+                ReturnErrorOnFailure(prev_data.Load(storage));
+                prev_data.next = next_id;
+                ReturnErrorOnFailure(prev_data.Save(storage));
+                pending.Add(current.id, prev_id);
+            }
+            fabric.map_count--;
+        }
+        else
+        {
+            at_head = false;
+            prev_id = current.id;
+        }
+
+        current.id = next_id;
+    }
+
+    return CHIP_NO_ERROR;
+}
+
+// Saves `fabric` and, when `group_id_to_unlink` is set, removes all KeyMapData entries for that group
+// without emitting OnGroupModified (the GroupListener contract forbids OnGroupModified during group removal).
+//
+// Unlinked records are deleted only after `fabric.Save()` succeeds so a failed save never leaves persisted
+// links pointing to deleted records. Deletion failures after a successful save are logged and left
+// unreferenced in storage. Mapping unlink errors are best effort because the group record is already deleted.
+CHIP_ERROR SaveFabricAndUnlinkGroupKeys(PersistentStorageDelegate * storage, FabricData & fabric,
+                                        std::optional<GroupId> group_id_to_unlink)
+{
+    if (!group_id_to_unlink.has_value())
+    {
+        return fabric.Save(storage);
+    }
+
+    PendingKeyMapDeletes pending;
+    bool has_more = false;
+    LogErrorOnFailure(UnlinkGroupKeysBatch(storage, fabric, *group_id_to_unlink, pending, has_more));
+
+    CHIP_ERROR save_err = fabric.Save(storage);
+    if (save_err != CHIP_NO_ERROR)
+    {
+        pending.RestorePredecessors(storage, fabric.fabric_index);
+        return save_err;
+    }
+    pending.DeleteAll(storage, fabric.fabric_index);
+
+    while (has_more)
+    {
+        CHIP_ERROR unlink_err = UnlinkGroupKeysBatch(storage, fabric, *group_id_to_unlink, pending, has_more);
+        LogErrorOnFailure(unlink_err);
+
+        if (pending.count > 0)
+        {
+            CHIP_ERROR batch_save_err = fabric.Save(storage);
+            if (batch_save_err != CHIP_NO_ERROR)
+            {
+                LogErrorOnFailure(batch_save_err);
+                pending.RestorePredecessors(storage, fabric.fabric_index);
+                break;
+            }
+            pending.DeleteAll(storage, fabric.fabric_index);
+        }
+
+        if (unlink_err != CHIP_NO_ERROR)
+        {
+            break;
+        }
+    }
+
+    return CHIP_NO_ERROR;
+}
+
+} // namespace
 
 CHIP_ERROR GroupDataProviderImpl::SetGroupInfoAt(chip::FabricIndex fabric_index, size_t index, const GroupInfo & info)
 {
@@ -907,33 +1159,45 @@ CHIP_ERROR GroupDataProviderImpl::SetGroupInfoAt(chip::FabricIndex fabric_index,
     bool found = group.Find(mStorage, fabric, info.group_id);
     VerifyOrReturnError(!found || (group.index == index), CHIP_ERROR_DUPLICATE_KEY_ID);
 
-    group.group_id       = info.group_id;
-    group.endpoint_count = 0;
-    group.SetName(info.name);
-
     if (found)
     {
-        // Update existing entry
-        return group.Save(mStorage);
+        // Update existing entry while preserving its endpoint list
+        ReturnErrorOnFailure(SaveExistingGroupInfo(mStorage, group, info, IsGroupcastEnabled(), mAuxAclNotificationNeeded));
+        GroupModified(fabric_index, info.group_id);
+        return CHIP_NO_ERROR;
     }
+
+    group.Copy(info);
+    group.first_endpoint = kInvalidEndpointId;
+    group.endpoint_count = 0;
+    group.next           = 0;
+
+    std::optional<GroupId> replaced_group_id;
     if (index < fabric.group_count)
     {
         // Replace existing entry with a new group
         GroupData old_group;
-        old_group.Get(mStorage, fabric, index);
+        VerifyOrReturnError(old_group.Get(mStorage, fabric, index), CHIP_ERROR_NOT_FOUND);
         group.first = old_group.first;
         group.prev  = old_group.prev;
         group.next  = old_group.next;
 
-        ReturnErrorOnFailure(RemoveEndpoints(fabric_index, old_group.group_id));
+        const bool notifyNeeded = (IsGroupcastEnabled() && old_group.HasAuxiliaryACL() && old_group.endpoint_count > 0);
+        DeleteGroupEndpoints(mStorage, old_group);
         ReturnErrorOnFailure(old_group.Delete(mStorage));
+        replaced_group_id = old_group.group_id;
+        if (notifyNeeded)
+        {
+            mAuxAclNotificationNeeded = true;
+        }
         GroupRemoved(fabric_index, old_group);
     }
     else
     {
         // Insert last
         VerifyOrReturnError(fabric.group_count == index, CHIP_ERROR_INVALID_ARGUMENT);
-        VerifyOrReturnError(fabric.group_count < mMaxGroupsPerFabric, CHIP_ERROR_INVALID_LIST_LENGTH);
+        VerifyOrReturnError(fabric.group_count < GetMaxGroupsPerFabric(), CHIP_ERROR_INVALID_LIST_LENGTH);
+        VerifyOrReturnError(group.index == fabric.group_count, CHIP_ERROR_INTERNAL);
         fabric.group_count++;
     }
 
@@ -952,8 +1216,9 @@ CHIP_ERROR GroupDataProviderImpl::SetGroupInfoAt(chip::FabricIndex fabric_index,
         prev.next = group.group_id;
         ReturnErrorOnFailure(prev.Save(mStorage));
     }
-    // Update fabric
-    ReturnErrorOnFailure(fabric.Save(mStorage));
+    const std::optional<GroupId> group_to_unlink =
+        (replaced_group_id.has_value() && IsGroupcastEnabled()) ? replaced_group_id : std::nullopt;
+    ReturnErrorOnFailure(SaveFabricAndUnlinkGroupKeys(mStorage, fabric, group_to_unlink));
     GroupAdded(fabric_index, group);
     return CHIP_NO_ERROR;
 }
@@ -969,8 +1234,7 @@ CHIP_ERROR GroupDataProviderImpl::GetGroupInfoAt(chip::FabricIndex fabric_index,
     VerifyOrReturnError(group.Get(mStorage, fabric, index), CHIP_ERROR_NOT_FOUND);
 
     // Target group found
-    info.group_id = group.group_id;
-    info.SetName(group.name);
+    info.Copy(group);
     return CHIP_NO_ERROR;
 }
 
@@ -984,20 +1248,17 @@ CHIP_ERROR GroupDataProviderImpl::RemoveGroupInfoAt(chip::FabricIndex fabric_ind
     ReturnErrorOnFailure(fabric.Load(mStorage));
     VerifyOrReturnError(group.Get(mStorage, fabric, index), CHIP_ERROR_NOT_FOUND);
 
-    // Remove endpoints
-    EndpointData endpoint(fabric_index, group.group_id, group.first_endpoint);
-    size_t count = 0;
-    while (count++ < group.endpoint_count)
-    {
-        if (CHIP_NO_ERROR != endpoint.Load(mStorage))
-        {
-            break;
-        }
-        TEMPORARY_RETURN_IGNORED endpoint.Delete(mStorage);
-        endpoint.endpoint_id = endpoint.next;
-    }
+    bool notifyNeeded = (IsGroupcastEnabled() && group.HasAuxiliaryACL() && group.endpoint_count > 0);
+
+    DeleteGroupEndpoints(mStorage, group);
 
     ReturnErrorOnFailure(group.Delete(mStorage));
+
+    if (notifyNeeded)
+    {
+        mAuxAclNotificationNeeded = true;
+    }
+
     if (group.first)
     {
         // Remove first group
@@ -1015,8 +1276,9 @@ CHIP_ERROR GroupDataProviderImpl::RemoveGroupInfoAt(chip::FabricIndex fabric_ind
     {
         fabric.group_count--;
     }
-    // Update fabric info
-    ReturnErrorOnFailure(fabric.Save(mStorage));
+    // GroupKeyManagement rejects GroupKeyMap writes when Groupcast is enabled, so Groupcast owns the mapping lifecycle.
+    const std::optional<GroupId> group_to_unlink = IsGroupcastEnabled() ? std::make_optional(group.group_id) : std::nullopt;
+    ReturnErrorOnFailure(SaveFabricAndUnlinkGroupKeys(mStorage, fabric, group_to_unlink));
     GroupRemoved(fabric_index, group);
     return CHIP_NO_ERROR;
 }
@@ -1048,7 +1310,7 @@ CHIP_ERROR GroupDataProviderImpl::AddEndpoint(chip::FabricIndex fabric_index, ch
     if (!group.Find(mStorage, fabric, group_id))
     {
         // New group
-        VerifyOrReturnError(fabric.group_count < mMaxGroupsPerFabric, CHIP_ERROR_INVALID_LIST_LENGTH);
+        VerifyOrReturnError(fabric.group_count < GetMaxGroupsPerFabric(), CHIP_ERROR_INVALID_LIST_LENGTH);
         ReturnErrorOnFailure(EndpointData(fabric_index, group_id, endpoint_id).Save(mStorage));
         // Save the new group into the fabric
         group.group_id       = group_id;
@@ -1058,6 +1320,12 @@ CHIP_ERROR GroupDataProviderImpl::AddEndpoint(chip::FabricIndex fabric_index, ch
         group.next           = fabric.first_group;
         group.prev           = kUndefinedGroupId;
         ReturnErrorOnFailure(group.Save(mStorage));
+
+        if (IsGroupcastEnabled() && group.HasAuxiliaryACL())
+        {
+            mAuxAclNotificationNeeded = true;
+        }
+
         // Update fabric
         fabric.first_group = group.group_id;
         fabric.group_count++;
@@ -1073,6 +1341,12 @@ CHIP_ERROR GroupDataProviderImpl::AddEndpoint(chip::FabricIndex fabric_index, ch
     // New endpoint, insert last
     endpoint.endpoint_id = endpoint_id;
     ReturnErrorOnFailure(endpoint.Save(mStorage));
+
+    if (IsGroupcastEnabled() && group.HasAuxiliaryACL())
+    {
+        mAuxAclNotificationNeeded = true;
+    }
+
     if (endpoint.first)
     {
         // First endpoint of group
@@ -1088,11 +1362,13 @@ CHIP_ERROR GroupDataProviderImpl::AddEndpoint(chip::FabricIndex fabric_index, ch
         ReturnErrorOnFailure(prev.Save(mStorage));
     }
     group.endpoint_count++;
-    return group.Save(mStorage);
+    ReturnErrorOnFailure(group.Save(mStorage));
+    GroupModified(fabric_index, group.group_id);
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index, chip::GroupId group_id,
-                                                 chip::EndpointId endpoint_id)
+                                                 chip::EndpointId endpoint_id, GroupCleanupPolicy cleanupPolicy)
 {
     VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INTERNAL);
 
@@ -1106,6 +1382,11 @@ CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index,
 
     // Existing endpoint
     TEMPORARY_RETURN_IGNORED endpoint.Delete(mStorage);
+
+    if (IsGroupcastEnabled() && group.HasAuxiliaryACL())
+    {
+        mAuxAclNotificationNeeded = true;
+    }
 
     if (endpoint.first)
     {
@@ -1121,17 +1402,28 @@ CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index,
         ReturnErrorOnFailure(prev.Save(mStorage));
     }
 
-    if (group.endpoint_count > 1)
+    // Check if we should keep the group with no endpoints or not(Groupcast Sender usecase)
+    uint16_t kGroupEndpointCountMin = (cleanupPolicy == GroupCleanupPolicy::kKeepGroupIfEmpty) ? 0 : 1;
+    if (group.endpoint_count > kGroupEndpointCountMin)
     {
         group.endpoint_count--;
-        return group.Save(mStorage);
+        ReturnErrorOnFailure(group.Save(mStorage));
+        GroupModified(fabric_index, group.group_id);
+        return CHIP_NO_ERROR;
     }
 
-    // No more endpoints, remove the group
+    // No more endpoints and empty groups are not allowed: remove the group.
     return RemoveGroupInfoAt(fabric_index, group.index);
 }
 
-CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index, chip::EndpointId endpoint_id)
+CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index, chip::GroupId group_id,
+                                                 chip::EndpointId endpoint_id)
+{
+    return RemoveEndpoint(fabric_index, group_id, endpoint_id, GroupCleanupPolicy::kDeleteGroupIfEmpty);
+}
+
+CHIP_ERROR GroupDataProviderImpl::RemoveEndpointAllGroups(chip::FabricIndex fabric_index, chip::EndpointId endpoint_id,
+                                                          GroupCleanupPolicy cleanupPolicy)
 {
     VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INTERNAL);
 
@@ -1153,7 +1445,7 @@ CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index,
         if (endpoint.Find(mStorage, fabric, group, endpoint_id))
         {
             // Endpoint found in group
-            ReturnErrorOnFailure(RemoveEndpoint(fabric_index, group.group_id, endpoint_id));
+            ReturnErrorOnFailure(RemoveEndpoint(fabric_index, group.group_id, endpoint_id, cleanupPolicy));
         }
 
         group.group_id = group.next;
@@ -1161,6 +1453,11 @@ CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index,
     }
 
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR GroupDataProviderImpl::RemoveEndpoint(chip::FabricIndex fabric_index, chip::EndpointId endpoint_id)
+{
+    return RemoveEndpointAllGroups(fabric_index, endpoint_id, GroupCleanupPolicy::kDeleteGroupIfEmpty);
 }
 
 GroupDataProvider::GroupInfoIterator * GroupDataProviderImpl::IterateGroupInfo(chip::FabricIndex fabric_index)
@@ -1193,12 +1490,12 @@ bool GroupDataProviderImpl::GroupInfoIteratorImpl::Next(GroupInfo & output)
     VerifyOrReturnError(mCount < mTotal, false);
 
     GroupData group(mFabric, mNextId);
-    VerifyOrReturnError(CHIP_NO_ERROR == group.Load(mProvider.mStorage), false);
+    CHIP_ERROR err = group.Load(mProvider.mStorage);
+    VerifyOrReturnError(CHIP_NO_ERROR == err, false);
 
     mCount++;
-    mNextId         = group.next;
-    output.group_id = group.group_id;
-    output.SetName(group.name);
+    mNextId = group.next;
+    output.Copy(group);
     return true;
 }
 
@@ -1326,6 +1623,8 @@ CHIP_ERROR GroupDataProviderImpl::RemoveEndpoints(chip::FabricIndex fabric_index
     VerifyOrReturnError(CHIP_NO_ERROR == fabric.Load(mStorage), CHIP_ERROR_INVALID_FABRIC_INDEX);
     VerifyOrReturnError(group.Find(mStorage, fabric, group_id), CHIP_ERROR_KEY_NOT_FOUND);
 
+    bool notifyNeeded = (IsGroupcastEnabled() && group.HasAuxiliaryACL() && group.endpoint_count > 0);
+
     EndpointData endpoint(fabric_index, group.group_id, group.first_endpoint);
     size_t endpoint_index = 0;
     while (endpoint_index < group.endpoint_count)
@@ -1339,12 +1638,48 @@ CHIP_ERROR GroupDataProviderImpl::RemoveEndpoints(chip::FabricIndex fabric_index
     group.endpoint_count = 0;
     ReturnErrorOnFailure(group.Save(mStorage));
 
+    if (notifyNeeded)
+    {
+        mAuxAclNotificationNeeded = true;
+    }
+
+    GroupModified(fabric_index, group.group_id);
     return CHIP_NO_ERROR;
 }
 
 //
 // Group-Key map
 //
+
+CHIP_ERROR GroupDataProviderImpl::SetGroupKey(FabricIndex fabric_index, GroupId group_id, KeysetId keyset_id)
+{
+    VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INTERNAL);
+
+    FabricData fabric(fabric_index);
+    ReturnErrorOnFailure(fabric.Load(mStorage));
+
+    // Search for an existing mapping
+    size_t count = 0;
+    KeyMapData map(fabric_index, fabric.first_map);
+    while (count++ < fabric.map_count)
+    {
+        ReturnErrorOnFailure(map.Load(mStorage));
+        if (map.group_id == group_id)
+        {
+            // Existing group, replace keyset
+
+            map.keyset_id = keyset_id;
+            ReturnErrorOnFailure(map.Save(mStorage));
+            GroupModified(fabric_index, group_id);
+            return CHIP_NO_ERROR;
+        }
+        map.id = map.next;
+    }
+
+    // New group, insert last
+    GroupKey entry(group_id, keyset_id);
+    return SetGroupKeyAt(fabric_index, fabric.map_count, entry);
+}
 
 CHIP_ERROR GroupDataProviderImpl::SetGroupKeyAt(chip::FabricIndex fabric_index, size_t index, const GroupKey & in_map)
 {
@@ -1368,12 +1703,17 @@ CHIP_ERROR GroupDataProviderImpl::SetGroupKeyAt(chip::FabricIndex fabric_index, 
     if (found)
     {
         // Update existing map
-        return map.Save(mStorage);
+        ReturnErrorOnFailure(map.Save(mStorage));
+        GroupModified(fabric_index, in_map.group_id);
+        return CHIP_NO_ERROR;
     }
 
     // Insert last
     VerifyOrReturnError(fabric.map_count == index, CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnError(fabric.map_count < mMaxGroupsPerFabric, CHIP_ERROR_INVALID_LIST_LENGTH);
+    VerifyOrReturnError(fabric.map_count < GetMaxGroupsPerFabric(), CHIP_ERROR_INVALID_LIST_LENGTH);
+    VerifyOrReturnError(map.index == fabric.map_count, CHIP_ERROR_INTERNAL);
+    map.id = KeyMapData::FindUnusedLinkId(mStorage, fabric);
+    VerifyOrReturnError(map.id != 0, CHIP_ERROR_INTERNAL);
 
     map.next = 0;
     ReturnErrorOnFailure(map.Save(mStorage));
@@ -1393,7 +1733,30 @@ CHIP_ERROR GroupDataProviderImpl::SetGroupKeyAt(chip::FabricIndex fabric_index, 
     }
     // Update fabric
     fabric.map_count++;
+    GroupModified(fabric_index, in_map.group_id);
     return fabric.Save(mStorage);
+}
+
+CHIP_ERROR GroupDataProviderImpl::GetGroupKey(FabricIndex fabric_index, GroupId group_id, KeysetId & keyset_id)
+{
+    VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INTERNAL);
+
+    FabricData fabric(fabric_index);
+    ReturnErrorOnFailure(fabric.Load(mStorage));
+
+    size_t count = 0;
+    KeyMapData map(fabric_index, fabric.first_map);
+    while (count++ < fabric.map_count)
+    {
+        ReturnErrorOnFailure(map.Load(mStorage));
+        if (map.group_id == group_id)
+        {
+            keyset_id = map.keyset_id;
+            return CHIP_NO_ERROR;
+        }
+        map.id = map.next;
+    }
+    return CHIP_ERROR_NOT_FOUND;
 }
 
 CHIP_ERROR GroupDataProviderImpl::GetGroupKeyAt(chip::FabricIndex fabric_index, size_t index, GroupKey & out_map)
@@ -1441,6 +1804,7 @@ CHIP_ERROR GroupDataProviderImpl::RemoveGroupKeyAt(chip::FabricIndex fabric_inde
         fabric.map_count--;
     }
     // Update fabric
+    GroupModified(fabric_index, map.group_id);
     return fabric.Save(mStorage);
 }
 
@@ -1463,6 +1827,7 @@ CHIP_ERROR GroupDataProviderImpl::RemoveGroupKeys(chip::FabricIndex fabric_index
         map.id = map.next;
     }
 
+    GroupModified(fabric_index, 0 /* all groups affected*/);
     // Update fabric
     fabric.first_map = 0;
     fabric.map_count = 0;
@@ -1517,13 +1882,41 @@ void GroupDataProviderImpl::GroupKeyIteratorImpl::Release()
 // Key Sets
 //
 
+namespace {
+
+bool HasOverlappingEncryptionKey(
+    Span<const Crypto::GroupOperationalCredentials> currentKeys,
+    Span<const Crypto::SensitiveDataFixedBuffer<Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES>> previousKeys)
+{
+    for (const auto & current : currentKeys)
+    {
+        for (const auto & previous : previousKeys)
+        {
+            if (Crypto::IsBufferContentEqualConstantTime(current.encryption_key, previous.ConstBytes(),
+                                                         Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 constexpr size_t GroupDataProvider::EpochKey::kLengthBytes;
 
 CHIP_ERROR GroupDataProviderImpl::SetKeySet(chip::FabricIndex fabric_index, const ByteSpan & compressed_fabric_id,
                                             const KeySet & in_keyset)
 {
     VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INTERNAL);
-
+    VerifyOrReturnError(in_keyset.num_keys_used >= 1 && in_keyset.num_keys_used <= KeySet::kEpochKeysMax,
+                        CHIP_ERROR_INVALID_ARGUMENT);
+    if (in_keyset.policy != SecurityPolicy::kTrustFirst)
+    {
+        ChipLogError(NotSpecified, "Unsupported group key security policy: %d", static_cast<int>(in_keyset.policy));
+        return CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE;
+    }
     FabricData fabric(fabric_index);
     KeySetData keyset;
 
@@ -1534,17 +1927,28 @@ CHIP_ERROR GroupDataProviderImpl::SetKeySet(chip::FabricIndex fabric_index, cons
     // Search existing keyset
     bool found = keyset.Find(mStorage, fabric, in_keyset.keyset_id);
 
+    size_t previous_keys_count = 0;
+    Crypto::SensitiveDataFixedBuffer<Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES>
+        previous_encryption_keys[KeySet::kEpochKeysMax];
+    if (found)
+    {
+        previous_keys_count = std::min<size_t>(keyset.keys_count, KeySet::kEpochKeysMax);
+        for (size_t i = 0; i < previous_keys_count; ++i)
+        {
+            memcpy(previous_encryption_keys[i].Bytes(), keyset.operational_keys[i].encryption_key,
+                   Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
+        }
+    }
+
     keyset.keyset_id  = in_keyset.keyset_id;
     keyset.policy     = in_keyset.policy;
     keyset.keys_count = in_keyset.num_keys_used;
     memset(keyset.operational_keys, 0x00, sizeof(keyset.operational_keys));
-    keyset.operational_keys[0].start_time = in_keyset.epoch_keys[0].start_time;
-    keyset.operational_keys[1].start_time = in_keyset.epoch_keys[1].start_time;
-    keyset.operational_keys[2].start_time = in_keyset.epoch_keys[2].start_time;
 
     // Store the operational keys and hash instead of the epoch keys
     for (size_t i = 0; i < in_keyset.num_keys_used; ++i)
     {
+        keyset.operational_keys[i].start_time = in_keyset.epoch_keys[i].start_time;
         ByteSpan epoch_key(in_keyset.epoch_keys[i].key, Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
         ReturnErrorOnFailure(
             Crypto::DeriveGroupOperationalCredentials(epoch_key, compressed_fabric_id, keyset.operational_keys[i]));
@@ -1553,7 +1957,13 @@ CHIP_ERROR GroupDataProviderImpl::SetKeySet(chip::FabricIndex fabric_index, cons
     if (found)
     {
         // Update existing keyset info, keep next
-        return keyset.Save(mStorage);
+        ReturnErrorOnFailure(keyset.Save(mStorage));
+        if (!HasOverlappingEncryptionKey(Span(keyset.operational_keys, keyset.keys_count),
+                                         Span(previous_encryption_keys, previous_keys_count)))
+        {
+            KeySetRemoved(fabric_index, in_keyset.keyset_id);
+        }
+        return CHIP_NO_ERROR;
     }
 
     // New keyset
@@ -1601,6 +2011,9 @@ CHIP_ERROR GroupDataProviderImpl::RemoveKeySet(chip::FabricIndex fabric_index, u
     ReturnErrorOnFailure(fabric.Load(mStorage));
     VerifyOrReturnError(keyset.Find(mStorage, fabric, target_id), CHIP_ERROR_NOT_FOUND);
     ReturnErrorOnFailure(keyset.Delete(mStorage));
+    // Keyset is deleted from storage, so listeners must be notified even if later cleanup fails.
+    // Run on exit rather than inline so linked-list metadata and group mappings update before callbacks.
+    auto notifyKeySetRemoved = ScopeExit([&]() { KeySetRemoved(fabric_index, target_id); });
 
     if (keyset.first)
     {
@@ -1733,8 +2146,11 @@ CHIP_ERROR GroupDataProviderImpl::RemoveFabric(chip::FabricIndex fabric_index)
         keyset_count++;
     }
 
-    // Remove fabric
-    return fabric.Delete(mStorage);
+    // Remove fabric, and ensure no auxiliary acl changed
+    // event will be emitted from this action
+    err                       = fabric.Delete(mStorage);
+    mAuxAclNotificationNeeded = false;
+    return err;
 }
 
 //
@@ -1758,7 +2174,10 @@ Crypto::SymmetricKeyContext * GroupDataProviderImpl::GetKeyContext(FabricIndex f
         {
             // Group found, get the keyset
             KeySetData keyset;
-            VerifyOrReturnError(keyset.Find(mStorage, fabric, mapping.keyset_id), nullptr);
+            if (!keyset.Find(mStorage, fabric, mapping.keyset_id))
+            {
+                continue;
+            }
             Crypto::GroupOperationalCredentials * creds = keyset.GetCurrentGroupCredentials();
             if (nullptr != creds)
             {
@@ -1882,7 +2301,7 @@ size_t GroupDataProviderImpl::GroupSessionIteratorImpl::Count()
             KeySetData keyset;
             if (!keyset.Find(mProvider.mStorage, fabric, mapping.keyset_id))
             {
-                break;
+                continue;
             }
             for (uint16_t k = 0; k < keyset.keys_count; ++k)
             {
@@ -1903,13 +2322,15 @@ bool GroupDataProviderImpl::GroupSessionIteratorImpl::Next(GroupSession & output
         FabricData fabric(mFabric);
         VerifyOrReturnError(CHIP_NO_ERROR == fabric.Load(mProvider.mStorage), false);
 
-        if (mMapCount >= fabric.map_count)
+        KeyMapData mapping(mFabric, mFirstMap ? fabric.first_map : mMapping);
+        if (mMapCount >= fabric.map_count || CHIP_NO_ERROR != mapping.Load(mProvider.mStorage))
         {
-            // No more keyset/group mappings on the current fabric, try next fabric
+            // No more readable keyset/group mappings on the current fabric, try next fabric
             mFabric = fabric.next;
             mFabricCount++;
             mFirstMap = true;
             mMapCount = 0;
+            mKeyIndex = 0;
             continue;
         }
 
@@ -1919,16 +2340,12 @@ bool GroupDataProviderImpl::GroupSessionIteratorImpl::Next(GroupSession & output
             mFirstMap = false;
         }
 
-        KeyMapData mapping(mFabric, mMapping);
-        VerifyOrReturnError(CHIP_NO_ERROR == mapping.Load(mProvider.mStorage), false);
-
         // Group found, get the keyset
         KeySetData keyset;
-        VerifyOrReturnError(keyset.Find(mProvider.mStorage, fabric, mapping.keyset_id), false);
-
-        if (mKeyIndex >= keyset.keys_count || (mKeyIndex >= KeySet::kEpochKeysMax))
+        if (!keyset.Find(mProvider.mStorage, fabric, mapping.keyset_id) || (mKeyIndex >= keyset.keys_count) ||
+            (mKeyIndex >= KeySet::kEpochKeysMax))
         {
-            // No more keys in current keyset, try next
+            // KeySet not found, or no more keys are in the current keyset. Try next
             mMapping = mapping.next;
             mMapCount++;
             mKeyIndex = 0;
@@ -1941,6 +2358,7 @@ bool GroupDataProviderImpl::GroupSessionIteratorImpl::Next(GroupSession & output
             TEMPORARY_RETURN_IGNORED mGroupKeyContext.Initialize(creds.encryption_key, mSessionId, creds.privacy_key);
             output.fabric_index    = fabric.fabric_index;
             output.group_id        = mapping.group_id;
+            output.keyset_id       = keyset.keyset_id;
             output.security_policy = keyset.policy;
             output.keyContext      = &mGroupKeyContext;
             return true;
@@ -1954,6 +2372,48 @@ void GroupDataProviderImpl::GroupSessionIteratorImpl::Release()
 {
     mGroupKeyContext.ReleaseKeys();
     mProvider.mGroupSessionsIterator.ReleaseObject(this);
+}
+
+void GroupDataProvider::SetListener(GroupListener * listener)
+{
+    if (listener == nullptr)
+    {
+        return;
+    }
+
+    GroupListener ** freeSlot = nullptr;
+    for (auto & slot : mListeners)
+    {
+        if (slot == listener)
+        {
+            return;
+        }
+        if (slot == nullptr && freeSlot == nullptr)
+        {
+            freeSlot = &slot;
+        }
+    }
+
+    if (freeSlot != nullptr)
+    {
+        *freeSlot = listener;
+    }
+    else
+    {
+        ChipLogError(NotSpecified, "GroupDataProvider: max listeners (%u) reached", static_cast<unsigned>(kMaxListeners));
+    }
+}
+
+void GroupDataProvider::RemoveListener(GroupListener * listener)
+{
+    for (size_t i = 0; listener && (i < kMaxListeners); ++i)
+    {
+        if (listener == mListeners[i])
+        {
+            mListeners[i] = nullptr;
+            return;
+        }
+    }
 }
 
 namespace {

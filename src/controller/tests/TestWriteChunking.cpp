@@ -49,8 +49,6 @@ using namespace chip::app::Clusters;
 
 namespace {
 
-uint32_t gIterationCount = 0;
-
 //
 // The generated endpoint_config for the controller app has Endpoint 1
 // already used in the fixed endpoint set of size 1. Consequently, let's use the next
@@ -384,9 +382,7 @@ TEST_F(TestWriteChunking, TestListChunking)
 
             ChipLogDetail(DataManagement, "Running iteration %d\n", static_cast<int>(i));
 
-            gIterationCount = i;
-
-            app::WriteClient writeClient(&GetExchangeManager(), &writeCallback, Optional<uint16_t>::Missing(),
+            app::WriteClient writeClient(&GetExchangeManager(), &writeCallback, std::nullopt, Optional<uint16_t>::Missing(),
                                          static_cast<uint16_t>(minReservationSize + i) /* reserved buffer size */);
 
             ByteSpan list[kTestListLength];
@@ -479,7 +475,7 @@ TEST_F(TestWriteChunking, TestListChunking_NonEmptyReplaceAllList)
             ChipLogDetail(DataManagement, "Running iteration %d\n", static_cast<int>(reservationReduction));
 
             app::WriteClient writeClient(
-                &GetExchangeManager(), &writeCallback, NullOptional,
+                &GetExchangeManager(), &writeCallback, std::nullopt, NullOptional,
                 static_cast<uint16_t>(maxReservationSize - reservationReduction) /* reserved buffer size */);
 
             ByteSpan list[kTestListLength2];
@@ -568,9 +564,7 @@ TEST_F(TestWriteChunking, TestBadChunking)
 
         ChipLogDetail(DataManagement, "Running iteration with OCTET_STRING length = %d\n", i);
 
-        gIterationCount = (uint32_t) i;
-
-        app::WriteClient writeClient(&GetExchangeManager(), &writeCallback, Optional<uint16_t>::Missing());
+        app::WriteClient writeClient(&GetExchangeManager(), &writeCallback, std::nullopt, Optional<uint16_t>::Missing());
 
         ByteSpan list[kTestListLength];
         for (auto & item : list)
@@ -652,7 +646,7 @@ TEST_F(TestWriteChunking, TestBadChunking_NonEmptyReplaceAllList)
 
         ChipLogDetail(DataManagement, "Running iteration with OCTET_STRING length = %d\n", bufferSize);
 
-        app::WriteClient writeClient(&GetExchangeManager(), &writeCallback, NullOptional);
+        app::WriteClient writeClient(&GetExchangeManager(), &writeCallback, std::nullopt, NullOptional);
 
         ByteSpan list[kTestListLengthBadChunking];
         for (auto & item : list)
@@ -731,11 +725,11 @@ TEST_F(TestWriteChunking, TestConflictWrite)
     constexpr size_t kReserveSize = kMaxSecureSduLengthBytes - 128;
 
     TestWriteCallback writeCallback1;
-    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, Optional<uint16_t>::Missing(),
+    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, std::nullopt, Optional<uint16_t>::Missing(),
                                   static_cast<uint16_t>(kReserveSize));
 
     TestWriteCallback writeCallback2;
-    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, Optional<uint16_t>::Missing(),
+    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, std::nullopt, Optional<uint16_t>::Missing(),
                                   static_cast<uint16_t>(kReserveSize));
 
     ByteSpan list[kTestListLength];
@@ -810,10 +804,12 @@ TEST_F(TestWriteChunking, TestConflictWrite_NonEmptyReplaceAllList)
     ByteSpan list[kTestListLength2];
 
     TestWriteCallback writeCallback1;
-    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, NullOptional, static_cast<uint16_t>(kReserveSize));
+    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, std::nullopt, NullOptional,
+                                  static_cast<uint16_t>(kReserveSize));
 
     TestWriteCallback writeCallback2;
-    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, NullOptional, static_cast<uint16_t>(kReserveSize));
+    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, std::nullopt, NullOptional,
+                                  static_cast<uint16_t>(kReserveSize));
 
     CHIP_ERROR err = CHIP_NO_ERROR;
 
@@ -889,11 +885,11 @@ TEST_F(TestWriteChunking, TestNonConflictWrite)
     constexpr size_t kReserveSize = kMaxSecureSduLengthBytes - 128;
 
     TestWriteCallback writeCallback1;
-    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, Optional<uint16_t>::Missing(),
+    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, std::nullopt, Optional<uint16_t>::Missing(),
                                   static_cast<uint16_t>(kReserveSize));
 
     TestWriteCallback writeCallback2;
-    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, Optional<uint16_t>::Missing(),
+    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, std::nullopt, Optional<uint16_t>::Missing(),
                                   static_cast<uint16_t>(kReserveSize));
 
     ByteSpan list[kTestListLength];
@@ -955,10 +951,12 @@ TEST_F(TestWriteChunking, TestNonConflictWrite_NonEmptyReplaceAllList)
     constexpr uint8_t kTestListLength2 = 10;
 
     TestWriteCallback writeCallback1;
-    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, NullOptional, static_cast<uint16_t>(kReserveSize));
+    app::WriteClient writeClient1(&GetExchangeManager(), &writeCallback1, std::nullopt, NullOptional,
+                                  static_cast<uint16_t>(kReserveSize));
 
     TestWriteCallback writeCallback2;
-    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, NullOptional, static_cast<uint16_t>(kReserveSize));
+    app::WriteClient writeClient2(&GetExchangeManager(), &writeCallback2, std::nullopt, NullOptional,
+                                  static_cast<uint16_t>(kReserveSize));
 
     ByteSpan list[kTestListLength2];
 
@@ -1008,7 +1006,7 @@ void TestWriteChunking::RunTest(Instructions instructions, EncodingMethod encodi
 
     TestWriteCallback writeCallback;
     std::unique_ptr<WriteClient> writeClient = std::make_unique<WriteClient>(
-        &GetExchangeManager(), &writeCallback, Optional<uint16_t>::Missing(),
+        &GetExchangeManager(), &writeCallback, std::nullopt, Optional<uint16_t>::Missing(),
         static_cast<uint16_t>(kMaxSecureSduLengthBytes -
                               128) /* use a smaller chunk so we only need a few attributes in the write request. */);
 
@@ -1041,7 +1039,7 @@ void TestWriteChunking::RunTest(Instructions instructions, EncodingMethod encodi
     };
 
     ByteSpan list[kTestListLength];
-    uint8_t badList[kTestListLength];
+    uint8_t badList[kTestListLength] = {};
 
     if (instructions.data.size() == 0)
     {
@@ -1261,7 +1259,7 @@ void TestWriteChunking::RunTest_NonEmptyReplaceAll(Instructions instructions,
 
     TestWriteCallback writeCallback;
     std::unique_ptr<WriteClient> writeClient = std::make_unique<WriteClient>(
-        &GetExchangeManager(), &writeCallback, NullOptional,
+        &GetExchangeManager(), &writeCallback, std::nullopt, NullOptional,
         static_cast<uint16_t>(kMaxSecureSduLengthBytes -
                               66) /* use a smaller chunk so we only need a few attributes in the write request. */);
 
@@ -1296,7 +1294,7 @@ void TestWriteChunking::RunTest_NonEmptyReplaceAll(Instructions instructions,
     constexpr uint8_t kTestListLength2 = 10;
 
     ByteSpan list[kTestListLength2];
-    uint8_t badList[kTestListLength2];
+    uint8_t badList[kTestListLength2] = {};
 
     if (instructions.data.size() == 0)
     {

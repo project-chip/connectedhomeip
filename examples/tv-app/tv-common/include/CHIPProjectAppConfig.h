@@ -74,9 +74,21 @@
 #define CHIP_CONFIG_EXAMPLE_ACCESS_CONTROL_MAX_ENTRIES_PER_FABRIC 20
 
 // Change port to make it easy to run against tv-casting-app
-#define CHIP_PORT 5640
+// #define CHIP_PORT 5640 - not needed due to CHIP_DEVICE_CONFIG_ENABLE_PORT_RETRY
+
+// Enable automatic port retry to handle port conflicts
+#define CHIP_DEVICE_CONFIG_ENABLE_PORT_RETRY 1
+#define CHIP_DEVICE_CONFIG_PORT_RETRY_COUNT 9
+
+// Enable address resolve fallback for casting clients with flaky DNS-SD
+#define CHIP_CONFIG_ENABLE_ADDRESS_RESOLVE_FALLBACK 1
 
 #define CHIP_CONFIG_ENABLE_ACL_EXTENSIONS 1
 
-// Include the CHIPProjectConfig from platform implementation config
+// CHIP_DEVICE_LAYER_TARGET_DARWIN is always defined (0 or 1), so test its value.
+// Darwin builds take these settings from src/platform/Darwin/CHIPPlatformConfig.h.
+#if !CHIP_DEVICE_LAYER_TARGET_DARWIN
+// Include the CHIPProjectConfig from config/standalone. It selects heap-allocated
+// PacketBuffers (CHIP_SYSTEM_CONFIG_PACKETBUFFER_POOL_SIZE 0).
 #include <CHIPProjectConfig.h>
+#endif // !CHIP_DEVICE_LAYER_TARGET_DARWIN

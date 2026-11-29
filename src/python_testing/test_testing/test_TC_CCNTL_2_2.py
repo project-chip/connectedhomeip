@@ -33,12 +33,12 @@ from matter.testing.runner import AsyncMock, MockTestRunner
 
 try:
     from matter.testing.matter_test_config import MatterTestConfig
-    from matter.testing.matter_testing import get_default_paa_trust_store, run_tests_no_exit
+    from matter.testing.runner import get_default_paa_trust_store, run_tests_no_exit
 except ImportError:
     sys.path.append(os.path.abspath(
         os.path.join(os.path.dirname(__file__), '..')))
     from matter.testing.matter_test_config import MatterTestConfig
-    from matter.testing.matter_testing import get_default_paa_trust_store, run_tests_no_exit
+    from matter.testing.runner import get_default_paa_trust_store, run_tests_no_exit
 
 invoke_call_count = 0
 event_call_count = 0
@@ -181,7 +181,7 @@ def main(th_server_app: str):
     paa_path = get_default_paa_trust_store(root)
     print(f'paa = {paa_path}')
 
-    pics = {"PICS_SDK_CI_ONLY": True}
+    pics = {0: {"PICS_SDK_CI_ONLY": True}}
     test_runner = MyMock(Path(__file__).parent / '../TC_CCTRL_2_2.py',
                          'TC_CCTRL_2_2', 'test_TC_CCTRL_2_2', paa_trust_store_path=paa_path, pics=pics)
     config = MatterTestConfig()

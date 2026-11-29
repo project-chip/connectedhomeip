@@ -16,15 +16,27 @@
  */
 
 #include "MediaPlaybackManager.h"
+#include "MediaContentCatalog.h"
+
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/reporting/reporting.h>
 #include <app/util/config.h>
+#include <clusters/MediaPlayback/Metadata.h>
+#include <lib/support/CodeUtils.h>
+#include <lib/support/Span.h>
 
 #include <string>
 
 using namespace chip::app::DataModel;
 using namespace chip::app::Clusters::MediaPlayback;
+using namespace chip::literals;
 using namespace chip::Uint8;
-using chip::CharSpan;
+
+namespace {
+
+size_t gCurrentContentIndex = 0;
+
+} // namespace
 
 PlaybackStateEnum MediaPlaybackManager::HandleGetCurrentState()
 {
@@ -95,6 +107,39 @@ CHIP_ERROR MediaPlaybackManager::HandleGetAvailableTextTracks(AttributeValueEnco
     });
 }
 
+CHIP_ERROR MediaPlaybackManager::HandleGetAvailableCommands(AttributeValueEncoder & aEncoder)
+{
+    return aEncoder.EncodeList([](const auto & encoder) -> CHIP_ERROR {
+        for (chip::CommandId commandId : MediaContentCatalog::kEntries[gCurrentContentIndex].availableCommands)
+        {
+            ReturnErrorOnFailure(encoder.Encode(commandId));
+        }
+        return CHIP_NO_ERROR;
+    });
+}
+
+CHIP_ERROR MediaPlaybackManager::HandleGetContentInfo(AttributeValueEncoder & aEncoder)
+{
+    Structs::ContentInfoStruct::Type contentInfo;
+    contentInfo.contentType = MediaType::kGeneric;
+    contentInfo.title       = chip::MakeOptional(MakeNullable(MediaContentCatalog::kEntries[gCurrentContentIndex].name));
+    return aEncoder.Encode(contentInfo);
+}
+
+void MediaPlaybackManager::SetCurrentContent(chip::EndpointId endpoint, size_t contentIndex)
+{
+    VerifyOrReturn(contentIndex < MATTER_ARRAY_SIZE(MediaContentCatalog::kEntries));
+
+    gCurrentContentIndex = contentIndex;
+    MatterReportingAttributeChangeCallback(endpoint, Id, Attributes::ContentInfo::Id);
+    MatterReportingAttributeChangeCallback(endpoint, Id, Attributes::AvailableCommands::Id);
+}
+
+size_t MediaPlaybackManager::GetCurrentContentIndex()
+{
+    return gCurrentContentIndex;
+}
+
 void MediaPlaybackManager::HandlePlay(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)
 {
     // TODO: Insert code here
@@ -102,7 +147,7 @@ void MediaPlaybackManager::HandlePlay(CommandResponseHelper<Commands::PlaybackRe
     mPlaybackSpeed = 1;
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -114,7 +159,7 @@ void MediaPlaybackManager::HandlePause(CommandResponseHelper<Commands::PlaybackR
     mPlaybackSpeed = 0;
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -127,7 +172,7 @@ void MediaPlaybackManager::HandleStop(CommandResponseHelper<Commands::PlaybackRe
     mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -140,7 +185,7 @@ void MediaPlaybackManager::HandleFastForward(CommandResponseHelper<Commands::Pla
     {
         // if already at max speed, return error
         Commands::PlaybackResponse::Type response;
-        response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+        response.data   = chip::MakeOptional("data response"_span);
         response.status = StatusEnum::kSpeedOutOfRange;
         TEMPORARY_RETURN_IGNORED helper.Success(response);
         return;
@@ -155,7 +200,7 @@ void MediaPlaybackManager::HandleFastForward(CommandResponseHelper<Commands::Pla
     }
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -168,7 +213,7 @@ void MediaPlaybackManager::HandlePrevious(CommandResponseHelper<Commands::Playba
     mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -181,7 +226,7 @@ void MediaPlaybackManager::HandleRewind(CommandResponseHelper<Commands::Playback
     {
         // if already at max speed in reverse, return error
         Commands::PlaybackResponse::Type response;
-        response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+        response.data   = chip::MakeOptional("data response"_span);
         response.status = StatusEnum::kSpeedOutOfRange;
         TEMPORARY_RETURN_IGNORED helper.Success(response);
         return;
@@ -196,7 +241,7 @@ void MediaPlaybackManager::HandleRewind(CommandResponseHelper<Commands::Playback
     }
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -211,7 +256,7 @@ void MediaPlaybackManager::HandleSkipBackward(CommandResponseHelper<Commands::Pl
     mPlaybackPosition    = { 0, chip::app::DataModel::Nullable<uint64_t>(newPosition) };
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -225,7 +270,7 @@ void MediaPlaybackManager::HandleSkipForward(CommandResponseHelper<Commands::Pla
     mPlaybackPosition    = { 0, chip::app::DataModel::Nullable<uint64_t>(newPosition) };
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -237,7 +282,7 @@ void MediaPlaybackManager::HandleSeek(CommandResponseHelper<Commands::PlaybackRe
     if (positionMilliseconds > mDuration)
     {
         Commands::PlaybackResponse::Type response;
-        response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+        response.data   = chip::MakeOptional("data response"_span);
         response.status = StatusEnum::kSeekOutOfRange;
         TEMPORARY_RETURN_IGNORED helper.Success(response);
     }
@@ -246,7 +291,7 @@ void MediaPlaybackManager::HandleSeek(CommandResponseHelper<Commands::PlaybackRe
         mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(positionMilliseconds) };
 
         Commands::PlaybackResponse::Type response;
-        response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+        response.data   = chip::MakeOptional("data response"_span);
         response.status = StatusEnum::kSuccess;
         TEMPORARY_RETURN_IGNORED helper.Success(response);
     }
@@ -260,7 +305,7 @@ void MediaPlaybackManager::HandleNext(CommandResponseHelper<Commands::PlaybackRe
     mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -271,7 +316,7 @@ void MediaPlaybackManager::HandleStartOver(CommandResponseHelper<Commands::Playb
     mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
 
     Commands::PlaybackResponse::Type response;
-    response.data   = chip::MakeOptional(CharSpan::fromCharString("data response"));
+    response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
 }
@@ -318,7 +363,7 @@ bool MediaPlaybackManager::HandleDeactivateTextTrack()
 
 uint32_t MediaPlaybackManager::GetFeatureMap(chip::EndpointId endpoint)
 {
-    if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
+    if (endpoint >= MATTER_DM_MEDIA_PLAYBACK_CLUSTER_SERVER_ENDPOINT_COUNT)
     {
         return kEndpointFeatureMap;
     }
@@ -330,9 +375,9 @@ uint32_t MediaPlaybackManager::GetFeatureMap(chip::EndpointId endpoint)
 
 uint16_t MediaPlaybackManager::GetClusterRevision(chip::EndpointId endpoint)
 {
-    if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
+    if (endpoint >= MATTER_DM_MEDIA_PLAYBACK_CLUSTER_SERVER_ENDPOINT_COUNT)
     {
-        return kClusterRevision;
+        return chip::app::Clusters::MediaPlayback::kRevision;
     }
 
     uint16_t clusterRevision = 0;

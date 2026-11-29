@@ -441,7 +441,7 @@ TEST_F(TestWrite, TestWriteClusterSpecificStatuses)
 
         SingleWriteCallback * writeCb = this->GetWriteCallback();
 
-        WriteClient writeClient(&GetExchangeManager(), this->GetWriteCallback(), Optional<uint16_t>::Missing());
+        WriteClient writeClient(&GetExchangeManager(), this->GetWriteCallback(), std::nullopt, Optional<uint16_t>::Missing());
         AttributePathParams attributePath{ kTestEndpointId, Clusters::UnitTesting::Id,
                                            Clusters::UnitTesting::Attributes::Int8u::Id };
         constexpr uint8_t attributeValue = 1u;
@@ -456,8 +456,7 @@ TEST_F(TestWrite, TestWriteClusterSpecificStatuses)
 
         StatusIB pathStatus = writeCb->GetPathStatus();
         EXPECT_EQ(pathStatus.mStatus, Protocols::InteractionModel::Status::Success);
-        ASSERT_TRUE(pathStatus.mClusterStatus.has_value());
-        EXPECT_EQ(*pathStatus.mClusterStatus, kExampleClusterSpecificSuccess); // NOLINT(bugprone-unchecked-optional-access)
+        EXPECT_EQ(pathStatus.mClusterStatus, ClusterStatus(kExampleClusterSpecificSuccess));
 
         EXPECT_EQ(chip::app::InteractionModelEngine::GetInstance()->GetNumActiveWriteHandlers(), 0u);
         EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
@@ -473,7 +472,7 @@ TEST_F(TestWrite, TestWriteClusterSpecificStatuses)
 
         SingleWriteCallback * writeCb = this->GetWriteCallback();
 
-        WriteClient writeClient(&GetExchangeManager(), this->GetWriteCallback(), Optional<uint16_t>::Missing());
+        WriteClient writeClient(&GetExchangeManager(), this->GetWriteCallback(), std::nullopt, Optional<uint16_t>::Missing());
         AttributePathParams attributePath{ kTestEndpointId, Clusters::UnitTesting::Id,
                                            Clusters::UnitTesting::Attributes::Int8u::Id };
 
@@ -489,8 +488,7 @@ TEST_F(TestWrite, TestWriteClusterSpecificStatuses)
 
         StatusIB pathStatus = writeCb->GetPathStatus();
         EXPECT_EQ(pathStatus.mStatus, Protocols::InteractionModel::Status::Failure);
-        ASSERT_TRUE(pathStatus.mClusterStatus.has_value());
-        EXPECT_EQ(*pathStatus.mClusterStatus, kExampleClusterSpecificFailure); // NOLINT(bugprone-unchecked-optional-access)
+        EXPECT_EQ(pathStatus.mClusterStatus, ClusterStatus(kExampleClusterSpecificFailure));
 
         EXPECT_EQ(chip::app::InteractionModelEngine::GetInstance()->GetNumActiveWriteHandlers(), 0u);
         EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);

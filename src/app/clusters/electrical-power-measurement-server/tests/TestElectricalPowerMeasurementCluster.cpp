@@ -21,10 +21,6 @@
 #include <app/clusters/electrical-power-measurement-server/tests/MockElectricalPowerMeasurementDelegate.h>
 #include <pw_unit_test/framework.h>
 
-#include <app/data-model-provider/tests/ReadTesting.h>
-#include <app/data-model-provider/tests/WriteTesting.h>
-#include <app/server-cluster/AttributeListBuilder.h>
-#include <app/server-cluster/DefaultServerCluster.h>
 #include <app/server-cluster/testing/ClusterTester.h>
 #include <app/server-cluster/testing/TestEventGenerator.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
@@ -275,6 +271,36 @@ TEST_F(TestElectricalPowerMeasurementCluster, ReadBasicAttributes)
     delegate.SetVoltage(DataModel::NullNullable);
     EXPECT_EQ(tester.ReadAttribute(Voltage::Id, voltage), CHIP_NO_ERROR);
     EXPECT_TRUE(voltage.IsNull());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestElectricalPowerMeasurementCluster, MarkAttributeDirtyReportsChange)
+{
+    MockElectricalPowerMeasurementDelegate delegate;
+
+    ElectricalPowerMeasurementCluster::OptionalAttributesSet optionalAttrs;
+    optionalAttrs.Set<Attributes::ActiveCurrent::Id>();
+
+    ElectricalPowerMeasurementCluster cluster(ElectricalPowerMeasurementCluster::Config{
+        .endpointId         = kTestEndpointId,
+        .delegate           = delegate,
+        .features           = BitMask<Feature>(),
+        .optionalAttributes = optionalAttrs,
+    });
+
+    chip::Testing::ClusterTester tester(cluster);
+    EXPECT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    tester.GetDirtyList().clear();
+
+    delegate.SetActivePower(DataModel::MakeNullable<int64_t>(60000));
+    delegate.SetActiveCurrent(DataModel::MakeNullable<int64_t>(260));
+    cluster.MarkAttributeDirty(ActivePower::Id);
+    cluster.MarkAttributeDirty(ActiveCurrent::Id);
+
+    EXPECT_EQ(tester.GetDirtyList().size(), 2u);
+    EXPECT_TRUE(tester.IsAttributeDirty(ActivePower::Id));
+    EXPECT_TRUE(tester.IsAttributeDirty(ActiveCurrent::Id));
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }

@@ -73,7 +73,7 @@ struct ManagerInitParams
  * or watched cluster is changed).
  *
  */
-class Manager
+class Manager : public chip::FabricTable::Delegate
 {
 public:
     Manager() {}
@@ -119,8 +119,36 @@ public:
      * For unicast bindings without an active session, the notification will be queued and a new session will
      * be initiated. The BoundDeviceChangedHandler will be called once the session is established.
      *
+     * Ownership of @p context:
+     *  - If an error is returned, the BindingManager did not take @p context. The BoundDeviceContextReleaseHandler
+     *    will not be called for it, and the caller remains responsible for releasing it.
+     *  - If CHIP_NO_ERROR is returned, the BindingManager owns @p context and calls the BoundDeviceContextReleaseHandler
+     *    exactly once when the context is no longer needed. The release can happen before this function returns
+     *    (e.g. when no binding matches or only multicast bindings match), so the caller must not access @p context
+     *    after a successful call.
+     *
+     * Failures for a single unicast binding (e.g. a session cannot be started) are logged, do not change the
+     * return value, and do not stop the notification of the remaining bindings. A queued unicast notification
+     * is still delivered if a session to the peer is established later.
+     *
+     * @retval CHIP_ERROR_INCORRECT_STATE if the BindingManager is not initialized.
+     * @retval CHIP_ERROR_HANDLER_NOT_SET if no BoundDeviceChangedHandler is registered.
+     * @retval CHIP_ERROR_NO_MEMORY if the internal notification context cannot be allocated.
      */
     CHIP_ERROR NotifyBoundClusterChanged(EndpointId endpoint, ClusterId cluster, void * context);
+
+    /**
+     * @brief appends a binding to the list of bindings
+     *        This function is to be used when a device wants to add a binding to its own table
+     *        If entry is a unicast binding, BindingManager will be notified and will establish a case session with the peer device
+     *        Entry will be added to the binding table and persisted into storage
+     *        BindingManager will be notified and the binding added callback will be called if it has been set
+     *
+     * @param entry binding to add
+     */
+    CHIP_ERROR AddBindingEntry(const Binding::TableEntry & entry);
+
+    Table & GetBindingTable() { return mBindingTable; }
 
     static Manager & GetInstance() { return sBindingManager; }
 
@@ -166,11 +194,30 @@ private:
         Callback::Callback<OnDeviceConnectionFailure> mOnConnectionFailureCallback;
     };
 
+    void OnFabricRemoved(const chip::FabricTable & fabricTable, chip::FabricIndex fabricIndex) override
+    {
+        auto & bindingTable = GetBindingTable();
+        auto iter           = bindingTable.begin();
+        while (iter != bindingTable.end())
+        {
+            if (iter->fabricIndex == fabricIndex)
+            {
+                TEMPORARY_RETURN_IGNORED bindingTable.RemoveAt(iter);
+            }
+            else
+            {
+                ++iter;
+            }
+        }
+        FabricRemoved(fabricIndex);
+    }
+
     static Manager sBindingManager;
 
     CHIP_ERROR EstablishConnection(const ScopedNodeId & nodeId);
 
-    PendingNotificationMap mPendingNotificationMap;
+    Table mBindingTable;
+    PendingNotificationMap mPendingNotificationMap{ mBindingTable };
     BoundDeviceChangedHandler mBoundDeviceChangedHandler;
     ManagerInitParams mInitParams;
 

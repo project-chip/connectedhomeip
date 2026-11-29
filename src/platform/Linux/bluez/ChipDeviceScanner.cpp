@@ -45,7 +45,7 @@ bool BluezGetChipDeviceInfo(BluezDevice1 & aDevice, chip::Ble::ChipBLEDeviceIden
     GAutoPtr<GVariant> dataValue(g_variant_lookup_value(serviceData, Ble::CHIP_BLE_SERVICE_LONG_UUID_STR, nullptr));
     VerifyOrReturnError(dataValue != nullptr, false);
 
-    size_t dataLen         = 0;
+    gsize dataLen          = 0;
     const void * dataBytes = g_variant_get_fixed_array(dataValue.get(), &dataLen, sizeof(uint8_t));
     VerifyOrReturnError(dataBytes != nullptr && dataLen >= sizeof(aDeviceInfo), false);
 
@@ -140,7 +140,8 @@ CHIP_ERROR ChipDeviceScanner::StopScanImpl()
     g_cancellable_cancel(mCancellable.get());
     mCancellable.reset();
 
-    TEMPORARY_RETURN_IGNORED mObjectManager.UnsubscribeDeviceNotifications(mAdapter.get(), this);
+    ReturnErrorOnFailure(mObjectManager.UnsubscribeDeviceNotifications(mAdapter.get(), this));
+    mScannerState = ChipDeviceScannerState::INITIALIZED;
 
     GAutoPtr<GError> error;
     if (!bluez_adapter1_call_stop_discovery_sync(mAdapter.get(), nullptr /* not cancellable */, &error.GetReceiver()))

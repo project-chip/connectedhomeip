@@ -15,6 +15,7 @@
 import("//build_overrides/chip.gni")
 
 import("${chip_root}/config/standalone/args.gni")
+import("${chip_root}/examples/platform/linux/openthread.gni")
 
 chip_device_project_config_include = "<CHIPProjectAppConfig.h>"
 chip_project_config_include = "<CHIPProjectAppConfig.h>"
@@ -23,6 +24,13 @@ chip_system_project_config_include = "<SystemProjectConfig.h>"
 chip_project_config_include_dirs =
     [ "${chip_root}/examples/tv-casting-app/tv-casting-common/include" ]
 chip_project_config_include_dirs += [ "${chip_root}/config/standalone" ]
+
+import(
+    "${chip_root}/examples/tv-casting-app/tv-casting-common/tv-casting-common.gni")
+
+# NOTE: The slim cluster-objects override is NOT set here unconditionally.
+# It is set conditionally in BUILD.gn based on chip_casting_simplified,
+# because the legacy path (main.cpp) needs the full cluster-objects.cpp.
 
 chip_build_libshell = true
 

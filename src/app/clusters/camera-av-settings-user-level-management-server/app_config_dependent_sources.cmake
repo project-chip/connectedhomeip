@@ -16,6 +16,5 @@
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
-    "${CLUSTER_DIR}/CameraAvSettingsUserLevelManagementCluster.cpp"
-    "${CLUSTER_DIR}/CameraAvSettingsUserLevelManagementCluster.h"
+    "${CLUSTER_DIR}/CodegenIntegration.cpp"
 )

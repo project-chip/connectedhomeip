@@ -29,13 +29,15 @@ namespace Clusters {
 class GroupKeyManagementCluster : public DefaultServerCluster
 {
 public:
-    GroupKeyManagementCluster() :
-        DefaultServerCluster({ kRootEndpointId, GroupKeyManagement::Id }), mFabricTable(&Server::GetInstance().GetFabricTable())
-    {}
+    struct Context
+    {
+        chip::FabricTable & fabricTable;
+        chip::Credentials::GroupDataProvider & groupDataProvider;
+    };
 
-    GroupKeyManagementCluster(FabricTable & fabricTable) :
-        DefaultServerCluster({ kRootEndpointId, GroupKeyManagement::Id }), mFabricTable(&fabricTable)
-    {}
+    GroupKeyManagementCluster(Context && context);
+
+    GroupKeyManagementCluster(Context && context, BitFlags<GroupKeyManagement::Feature> features);
 
     std::optional<DataModel::ActionReturnStatus> InvokeCommand(const DataModel::InvokeRequest & request,
                                                                chip::TLV::TLVReader & input_arguments,
@@ -57,8 +59,10 @@ public:
     // TODO: Once there is MCSP support, this may need to change.
     static constexpr bool IsMCSPSupported() { return false; }
 
+    static bool IsGroupcastAdopted();
+
 private:
-    FabricTable * mFabricTable = nullptr;
+    Context mContext;
 };
 } // namespace Clusters
 } // namespace app

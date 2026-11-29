@@ -12,25 +12,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: restyled-io/actions/setup@v4
+      - uses: restyled-io/actions/setup@4f4c3dc169f17c48a68a9c7311c369fdef55e829 # v4
 
       - id: restyler
-        uses: restyled-io/actions/run@v4
-        with:
-          fail-on-differences: true
+        uses: restyled-io/actions/run@4f4c3dc169f17c48a68a9c7311c369fdef55e829 # v4
 
-      - if: |
-          !cancelled() &&
-          steps.restyler.outputs.success == 'true' &&
-          github.event.pull_request.head.repo.full_name == github.repository
-        uses: peter-evans/create-pull-request@v7
+      - name: Save restyle patch
+        if: ${{ steps.restyler.outputs.git-patch }}
+        env:
+          PATCH_CONTENT: ${{ steps.restyler.outputs.git-patch }}
+        run: |
+          printf '%s\n' "$PATCH_CONTENT" > /tmp/pr-${{ github.event.pull_request.number }}-restyled.patch
+          echo "Patch saved ($(wc -l < /tmp/pr-${{ github.event.pull_request.number }}-restyled.patch) lines)"
+
+      - id: upload
+        if: ${{ steps.restyler.outputs.git-patch }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          base: ${{ steps.restyler.outputs.restyled-base }}
-          branch: ${{ steps.restyler.outputs.restyled-head }}
-          title: ${{ steps.restyler.outputs.restyled-title }}
-          body: ${{ steps.restyler.outputs.restyled-body }}
-          labels: "restyled"
-          reviewers: ${{ github.event.pull_request.user.login }}
-          delete-branch: true
+          name: pr-${{ github.event.pull_request.number }}-restyled
+          path: /tmp/pr-${{ github.event.pull_request.number }}-restyled.patch
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
+
+      - name: Fail if restyle differences found
+        if: ${{ steps.restyler.outputs.differences == 'true' }}
+        run: |
+          echo "::error::Restyle differences found. Download patch: ${{ steps.upload.outputs.artifact-url }}"
+          echo ""
+          echo "To apply: unzip pr-${{ github.event.pull_request.number }}-restyled.zip && git am < pr-${{ github.event.pull_request.number }}-restyled.patch"
+          exit 1

@@ -10,6 +10,7 @@
 #include <app/util/util.h>
 #include <app/CommandHandler.h>
 #include <app/InteractionModelEngine.h>
+#include <app/MessageDef/StatusIB.h>
 #include <lib/core/CHIPSafeCasts.h>
 #include <lib/support/TypeTraits.h>
 
@@ -22,6 +23,7 @@ namespace Clusters {
 
 {{#all_user_clusters_with_incoming_commands}}
 {{#unless (isInConfigList clusterName "CommandHandlerInterfaceOnlyClusters")}}
+{{#unless (isInConfigList clusterName "CodeDrivenClusters")}}
 {{#if (isServer clusterSide)}}
 namespace {{asUpperCamelCase clusterName}} {
 
@@ -60,6 +62,10 @@ Protocols::InteractionModel::Status DispatchServerCommand(CommandHandler * apCom
     if (CHIP_NO_ERROR != TLVError || !wasHandled)
     {
       ChipLogProgress(Zcl, "Failed to dispatch command, TLVError=%" CHIP_ERROR_FORMAT, TLVError.Format());
+      if (TLVError.IsIMStatus())
+      {
+        return app::StatusIB(TLVError).mStatus;
+      }
       return Protocols::InteractionModel::Status::InvalidCommand;
     }
 
@@ -75,6 +81,7 @@ Protocols::InteractionModel::Status DispatchServerCommand(CommandHandler * apCom
 
 {{/if}}
 {{/unless}}
+{{/unless}}
 {{/all_user_clusters_with_incoming_commands}}
 
 } // namespace Clusters
@@ -87,11 +94,13 @@ void DispatchSingleClusterCommand(const ConcreteCommandPath & aCommandPath, TLV:
     {
     {{#all_user_clusters_with_incoming_commands}}
     {{#unless (isInConfigList clusterName "CommandHandlerInterfaceOnlyClusters")}}
+    {{#unless (isInConfigList clusterName "CodeDrivenClusters")}}
     {{#if (isServer clusterSide)}}
     case Clusters::{{asUpperCamelCase clusterName}}::Id:
         errorStatus = Clusters::{{asUpperCamelCase clusterName}}::DispatchServerCommand(apCommandObj, aCommandPath, aReader);
         break;
     {{/if}}
+    {{/unless}}
     {{/unless}}
     {{/all_user_clusters_with_incoming_commands}}
     default:

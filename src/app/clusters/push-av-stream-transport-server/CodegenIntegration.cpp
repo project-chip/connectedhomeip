@@ -15,7 +15,11 @@
  *    limitations under the License.
  */
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/SafeAttributePersistenceProvider.h>
+#include <app/clusters/push-av-stream-transport-server/CodegenIntegration.h>
+#include <app/clusters/push-av-stream-transport-server/MigratePushAvStreamTransportServerStorage.h>
 #include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportCluster.h>
+#include <app/server/Server.h>
 #include <app/static-cluster-config/PushAvStreamTransport.h>
 #include <app/util/attribute-storage.h>
 #include <data-model-providers/codegen/ClusterIntegration.h>
@@ -35,7 +39,8 @@ static constexpr size_t kPushAvStreamTransportFixedClusterCount =
 static constexpr size_t kPushAvStreamTransportMaxClusterCount =
     kPushAvStreamTransportFixedClusterCount + CHIP_DEVICE_CONFIG_DYNAMIC_ENDPOINT_COUNT;
 
-LazyRegisteredServerCluster<PushAvStreamTransportServer> gServers[kPushAvStreamTransportMaxClusterCount];
+LazyRegisteredServerCluster<PushAvStreamTransport::CodegenPushAvStreamTransportServer>
+    gServers[kPushAvStreamTransportMaxClusterCount];
 
 class IntegrationDelegate : public CodegenClusterIntegration::Delegate
 {
@@ -44,7 +49,8 @@ public:
                                                    uint32_t optionalAttributeBits, uint32_t featureMap) override
     {
         ChipLogProgress(AppServer, "Registering Push AV Stream Transport on endpoint %u, %d", endpointId, clusterInstanceIndex);
-        gServers[clusterInstanceIndex].Create(endpointId, BitFlags<PushAvStreamTransport::Feature>(featureMap));
+        gServers[clusterInstanceIndex].Create(endpointId, BitFlags<PushAvStreamTransport::Feature>(featureMap),
+                                              Server::GetInstance().GetFabricTable());
         return gServers[clusterInstanceIndex].Registration();
     }
 
@@ -110,6 +116,17 @@ namespace app {
 namespace Clusters {
 namespace PushAvStreamTransport {
 
+CHIP_ERROR CodegenPushAvStreamTransportServer::Startup(ServerClusterContext & context)
+{
+    SafeAttributePersistenceProvider * srcProvider = GetSafeAttributePersistenceProvider();
+    if (srcProvider != nullptr)
+    {
+        LogErrorOnFailure(MigratePushAvStreamTransportServerStorage(mPath.mEndpointId, *srcProvider, context.attributeStorage));
+    }
+
+    return PushAvStreamTransportServer::Startup(context);
+}
+
 void SetDelegate(EndpointId endpointId, PushAvStreamTransportDelegate * delegate)
 {
     ChipLogProgress(AppServer, "Setting Push AV Stream Transport delegate on endpoint %u", endpointId);
@@ -121,7 +138,7 @@ void SetDelegate(EndpointId endpointId, PushAvStreamTransportDelegate * delegate
     }
 }
 
-void SetTLSClientManagementDelegate(EndpointId endpointId, TlsClientManagementDelegate * delegate)
+void SetTLSClientManagementDelegate(EndpointId endpointId, TLSClientManagementDelegate * delegate)
 {
     ChipLogProgress(AppServer, "Setting TLS Client Management delegate on endpoint %u", endpointId);
     if (PushAvStreamTransportServer * cluster = FindClusterOnEndpoint(endpointId); cluster != nullptr)
@@ -130,7 +147,7 @@ void SetTLSClientManagementDelegate(EndpointId endpointId, TlsClientManagementDe
     }
 }
 
-void SetTlsCertificateManagementDelegate(EndpointId endpointId, TlsCertificateManagementDelegate * delegate)
+void SetTLSCertificateManagementDelegate(EndpointId endpointId, TLSCertificateManagementDelegate * delegate)
 {
     ChipLogProgress(AppServer, "Setting TLS Certificate Management delegate on endpoint %u", endpointId);
     uint16_t arrayIndex =
@@ -145,7 +162,7 @@ void SetTlsCertificateManagementDelegate(EndpointId endpointId, TlsCertificateMa
         ChipLogError(AppServer, "Push AV Stream transport is NOT yet constructed. Cannot set TLS Certificate Management delegate");
         return;
     }
-    gServers[arrayIndex].Cluster().SetTlsCertificateManagementDelegate(delegate);
+    gServers[arrayIndex].Cluster().SetTLSCertificateManagementDelegate(delegate);
 }
 } // namespace PushAvStreamTransport
 } // namespace Clusters

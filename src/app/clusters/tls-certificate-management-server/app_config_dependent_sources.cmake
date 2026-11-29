@@ -16,8 +16,6 @@
 TARGET_SOURCES(
         ${APP_TARGET}
         PRIVATE
-        "${CLUSTER_DIR}/CertificateTableImpl.cpp"
-        "${CLUSTER_DIR}/CertificateTableImpl.h"
-        "${CLUSTER_DIR}/TlsCertificateManagementCluster.cpp"
-        "${CLUSTER_DIR}/TlsCertificateManagementCluster.h"
+        "${CLUSTER_DIR}/CodegenIntegration.cpp"
+        "${CLUSTER_DIR}/CodegenIntegration.h"
 )

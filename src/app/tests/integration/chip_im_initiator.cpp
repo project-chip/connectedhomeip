@@ -102,8 +102,6 @@ enum class TestCommandResult : uint8_t
     kFailure
 };
 
-TestCommandResult gLastCommandResult = TestCommandResult::kUndefined;
-
 void HandleReadComplete()
 {
     auto respTime                                   = chip::System::SystemClock().GetMonotonicTimestamp();
@@ -175,7 +173,6 @@ public:
         printf("Command Response Success with EndpointId %d, ClusterId %d, CommandId %d", aPath.mEndpointId, aPath.mClusterId,
                aPath.mCommandId);
 
-        gLastCommandResult                              = TestCommandResult::kSuccess;
         auto respTime                                   = chip::System::SystemClock().GetMonotonicTimestamp();
         chip::System::Clock::Milliseconds64 transitTime = respTime - gLastMessageTime;
 
@@ -188,7 +185,6 @@ public:
     void OnError(const chip::app::CommandSender * apCommandSender, CHIP_ERROR aError) override
     {
         gCommandRespCount += (aError.IsIMStatus());
-        gLastCommandResult = TestCommandResult::kFailure;
         printf("CommandResponseError happens with %" CHIP_ERROR_FORMAT, aError.Format());
     }
     void OnDone(chip::app::CommandSender * apCommandSender) override { delete apCommandSender; }
@@ -468,7 +464,7 @@ void CommandRequestTimerHandler(chip::System::Layer * systemLayer, void * appSta
 
     if (gCommandRespCount < kMaxCommandMessageCount)
     {
-        auto commandSender = std::make_unique<chip::app::CommandSender>(&gMockDelegate, &gExchangeManager);
+        auto commandSender = std::make_unique<chip::app::CommandSender>(&gMockDelegate, &gExchangeManager, gSession.Get().Value());
         VerifyOrExit(commandSender != nullptr, err = CHIP_ERROR_NO_MEMORY);
 
         err = SendCommandRequest(std::move(commandSender));
@@ -494,7 +490,7 @@ void BadCommandRequestTimerHandler(chip::System::Layer * systemLayer, void * app
 {
     // Test with invalid endpoint / cluster / command combination.
     CHIP_ERROR err     = CHIP_NO_ERROR;
-    auto commandSender = std::make_unique<chip::app::CommandSender>(&gMockDelegate, &gExchangeManager);
+    auto commandSender = std::make_unique<chip::app::CommandSender>(&gMockDelegate, &gExchangeManager, gSession.Get().Value());
     VerifyOrExit(commandSender != nullptr, err = CHIP_ERROR_NO_MEMORY);
 
     err = SendBadCommandRequest(std::move(commandSender));
@@ -558,7 +554,7 @@ void WriteRequestTimerHandler(chip::System::Layer * systemLayer, void * appState
     if (gWriteRespCount < kMaxWriteMessageCount)
     {
         chip::app::WriteClient writeClient(chip::app::InteractionModelEngine::GetInstance()->GetExchangeManager(), &gMockDelegate,
-                                           chip::Optional<uint16_t>::Missing());
+                                           gSession.Get().Value(), chip::Optional<uint16_t>::Missing());
         SuccessOrExit(err);
 
         err = SendWriteRequest(writeClient);

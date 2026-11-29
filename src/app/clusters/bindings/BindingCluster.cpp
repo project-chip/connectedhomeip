@@ -25,21 +25,19 @@
 #include <app/clusters/bindings/BindingCluster.h>
 #include <app/clusters/bindings/binding-table.h>
 #include <app/server-cluster/AttributeListBuilder.h>
-#include <clusters/Binding/Attributes.h>
 #include <clusters/Binding/Metadata.h>
-#include <clusters/Binding/Structs.h>
 #include <protocols/interaction_model/StatusCode.h>
 
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
-using TargetStructType         = Binding::Structs::TargetStruct::Type;
-using DecodableBindingListType = Binding::Attributes::Binding::TypeInfo::DecodableType;
+using chip::Protocols::InteractionModel::Status;
 
-// TODO: add binding table to the persistent storage
-namespace {
+namespace chip {
+namespace app {
+namespace Clusters {
 
-bool IsValidBinding(const EndpointId localEndpoint, const TargetStructType & entry)
+bool BindingCluster::IsValidBinding(const EndpointId localEndpoint, const TargetStructType & entry)
 {
     // Entry has endpoint, node id and no group id
     if (!entry.group.HasValue() && entry.endpoint.HasValue() && entry.node.HasValue())
@@ -48,20 +46,18 @@ bool IsValidBinding(const EndpointId localEndpoint, const TargetStructType & ent
         // Valid node/endpoint/cluster binding
         ReadOnlyBufferBuilder<ClusterId> clientClusters;
         // TODO: is this a correct validation?
-        VerifyOrReturnValue(InteractionModelEngine::GetInstance()->GetDataModelProvider()->ClientClusters(
-                                localEndpoint, clientClusters) == CHIP_NO_ERROR,
-                            false);
+        VerifyOrReturnValue(mContext->provider.ClientClusters(localEndpoint, clientClusters) == CHIP_NO_ERROR, false);
         for (auto & client : clientClusters.TakeBuffer())
         {
             VerifyOrReturnValue(client != entry.cluster.Value(), true);
         }
     }
     // Entry has group id and no endpoint and node id
-    return (!entry.endpoint.HasValue() && !entry.node.HasValue() && entry.group.HasValue());
+    return (!entry.endpoint.HasValue() && !entry.node.HasValue() && entry.group.HasValue() && IsValidGroupId(entry.group.Value()));
 }
 
-CHIP_ERROR CheckValidBindingList(const EndpointId localEndpoint, const DecodableBindingListType & bindingList,
-                                 FabricIndex accessingFabricIndex)
+CHIP_ERROR BindingCluster::CheckValidBindingList(const EndpointId localEndpoint, const DecodableBindingListType & bindingList,
+                                                 FabricIndex accessingFabricIndex)
 {
     size_t listSize = 0;
     auto iter       = bindingList.begin();
@@ -74,40 +70,17 @@ CHIP_ERROR CheckValidBindingList(const EndpointId localEndpoint, const Decodable
 
     // Check binding table size
     uint8_t oldListSize = 0;
-    for (const auto & entry : Binding::Table::GetInstance())
+    for (const auto & entry : mClusterContext.bindingTable)
     {
         if (entry.local == localEndpoint && entry.fabricIndex == accessingFabricIndex)
         {
             oldListSize++;
         }
     }
-    VerifyOrReturnError(Binding::Table::GetInstance().Size() - oldListSize + listSize <= Binding::Table::kMaxBindingEntries,
+    VerifyOrReturnError(mClusterContext.bindingTable.Size() - oldListSize + listSize <= Binding::Table::kMaxBindingEntries,
                         CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
     return CHIP_NO_ERROR;
 }
-
-CHIP_ERROR CreateBindingEntry(const TargetStructType & entry, EndpointId localEndpoint)
-{
-    Binding::TableEntry bindingEntry;
-
-    if (entry.group.HasValue())
-    {
-        bindingEntry = Binding::TableEntry(entry.fabricIndex, entry.group.Value(), localEndpoint, entry.cluster.std_optional());
-    }
-    else
-    {
-        bindingEntry = Binding::TableEntry(entry.fabricIndex, entry.node.Value(), localEndpoint, entry.endpoint.Value(),
-                                           entry.cluster.std_optional());
-    }
-
-    return AddBindingEntry(bindingEntry);
-}
-
-} // namespace
-
-namespace chip {
-namespace app {
-namespace Clusters {
 
 DataModel::ActionReturnStatus BindingCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                             AttributeValueEncoder & encoder)
@@ -116,7 +89,7 @@ DataModel::ActionReturnStatus BindingCluster::ReadAttribute(const DataModel::Rea
     {
     case Binding::Attributes::Binding::Id: {
         return encoder.EncodeList([&](const auto & subEncoder) {
-            for (auto & entry : Binding::Table::GetInstance())
+            for (auto & entry : mClusterContext.bindingTable)
             {
                 if (entry.local != request.path.mEndpointId)
                 {
@@ -155,15 +128,50 @@ DataModel::ActionReturnStatus BindingCluster::ReadAttribute(const DataModel::Rea
     default:
         break;
     }
-    return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    return Status::UnsupportedAttribute;
 }
 
 DataModel::ActionReturnStatus BindingCluster::WriteAttribute(const DataModel::WriteAttributeRequest & request,
                                                              AttributeValueDecoder & decoder)
 {
+    class ScopedAttributeChangeNotifier
+    {
+    public:
+        ScopedAttributeChangeNotifier(BindingCluster & cluster, AttributeId attributeId) :
+            mCluster(cluster), mAttributeId(attributeId)
+        {}
+
+        ScopedAttributeChangeNotifier(const ScopedAttributeChangeNotifier &)             = delete;
+        ScopedAttributeChangeNotifier & operator=(const ScopedAttributeChangeNotifier &) = delete;
+
+        ~ScopedAttributeChangeNotifier()
+        {
+            if (mChanged)
+            {
+                mCluster.NotifyAttributeChanged(mAttributeId);
+            }
+        }
+
+        CHIP_ERROR MarkChangedOnSuccess(CHIP_ERROR err)
+        {
+            if (err == CHIP_NO_ERROR)
+            {
+                mChanged = true;
+            }
+            return err;
+        }
+
+    private:
+        BindingCluster & mCluster;
+        const AttributeId mAttributeId;
+        bool mChanged = false;
+    };
+
     switch (request.path.mAttributeId)
     {
     case Binding::Attributes::Binding::Id: {
+        ScopedAttributeChangeNotifier notifier(*this, Binding::Attributes::Binding::Id);
+
         if (!request.path.IsListOperation() || request.path.mListOp == ConcreteDataAttributePath::ListOperation::ReplaceAll)
         {
             DecodableBindingListType newBindingList;
@@ -173,17 +181,17 @@ DataModel::ActionReturnStatus BindingCluster::WriteAttribute(const DataModel::Wr
                 CheckValidBindingList(request.path.mEndpointId, newBindingList, request.GetAccessingFabricIndex()));
 
             // Clear all entries for the current accessing fabric and endpoint
-            auto bindingTableIter = Binding::Table::GetInstance().begin();
-            while (bindingTableIter != Binding::Table::GetInstance().end())
+            auto bindingTableIter = mClusterContext.bindingTable.begin();
+            while (bindingTableIter != mClusterContext.bindingTable.end())
             {
                 if (bindingTableIter->local == request.path.mEndpointId &&
                     bindingTableIter->fabricIndex == request.GetAccessingFabricIndex())
                 {
                     if (bindingTableIter->type == Binding::MATTER_UNICAST_BINDING)
                     {
-                        TEMPORARY_RETURN_IGNORED Binding::Manager::GetInstance().UnicastBindingRemoved(bindingTableIter.GetIndex());
+                        TEMPORARY_RETURN_IGNORED mClusterContext.bindingManager.UnicastBindingRemoved(bindingTableIter.GetIndex());
                     }
-                    ReturnErrorOnFailure(Binding::Table::GetInstance().RemoveAt(bindingTableIter));
+                    ReturnErrorOnFailure(notifier.MarkChangedOnSuccess(mClusterContext.bindingTable.RemoveAt(bindingTableIter)));
                 }
                 else
                 {
@@ -196,7 +204,7 @@ DataModel::ActionReturnStatus BindingCluster::WriteAttribute(const DataModel::Wr
             CHIP_ERROR err = CHIP_NO_ERROR;
             while (iter.Next() && err == CHIP_NO_ERROR)
             {
-                err = CreateBindingEntry(iter.GetValue(), request.path.mEndpointId);
+                err = notifier.MarkChangedOnSuccess(CreateBindingEntry(iter.GetValue(), request.path.mEndpointId));
             }
 
             // If this was not caused by a list operation, OnListWriteEnd is not going to be triggered
@@ -214,17 +222,15 @@ DataModel::ActionReturnStatus BindingCluster::WriteAttribute(const DataModel::Wr
             ReturnErrorOnFailure(decoder.Decode(target));
             if (!IsValidBinding(request.path.mEndpointId, target))
             {
-                return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+                return Status::ConstraintError;
             }
-            return CreateBindingEntry(target, request.path.mEndpointId);
+            return notifier.MarkChangedOnSuccess(CreateBindingEntry(target, request.path.mEndpointId));
         }
-        return CHIP_IM_GLOBAL_STATUS(UnsupportedWrite);
+        return Status::UnsupportedWrite;
     }
-    break;
     default:
-        break;
+        return Status::UnsupportedWrite;
     }
-    return Protocols::InteractionModel::Status::UnsupportedWrite;
 }
 
 void BindingCluster::ListAttributeWriteNotification(const ConcreteAttributePath & path, DataModel::ListWriteOperation opType,
@@ -246,7 +252,24 @@ CHIP_ERROR BindingCluster::NotifyBindingsChanged(FabricIndex accessingFabricInde
 {
     DeviceLayer::ChipDeviceEvent event{ .Type            = DeviceLayer::DeviceEventType::kBindingsChangedViaCluster,
                                         .BindingsChanged = { .fabricIndex = accessingFabricIndex } };
-    return chip::DeviceLayer::PlatformMgr().PostEvent(&event);
+    return mClusterContext.platformManager.PostEvent(&event);
+}
+
+CHIP_ERROR BindingCluster::CreateBindingEntry(const TargetStructType & entry, EndpointId localEndpoint)
+{
+    Binding::TableEntry bindingEntry;
+
+    if (entry.group.HasValue())
+    {
+        bindingEntry = Binding::TableEntry(entry.fabricIndex, entry.group.Value(), localEndpoint, entry.cluster.std_optional());
+    }
+    else
+    {
+        bindingEntry = Binding::TableEntry(entry.fabricIndex, entry.node.Value(), localEndpoint, entry.endpoint.Value(),
+                                           entry.cluster.std_optional());
+    }
+
+    return mClusterContext.bindingManager.AddBindingEntry(bindingEntry);
 }
 
 } // namespace Clusters

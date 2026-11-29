@@ -48,14 +48,16 @@ from mobly import asserts
 from TC_SETRF_TestBase import CommodityTariffTestBaseHelper
 
 import matter.clusters as Clusters
-from matter.testing.matter_testing import TestStep, async_test_body, default_matter_test_main
+from matter.testing.decorators import async_test_body
+from matter.testing.matter_testing import MatterTestCommissionedDevice
+from matter.testing.runner import TestStep, default_matter_test_main
 
 log = logging.getLogger(__name__)
 
 cluster = Clusters.CommodityTariff
 
 
-class TC_SETRF_2_1(CommodityTariffTestBaseHelper):
+class TC_SETRF_2_1(MatterTestCommissionedDevice, CommodityTariffTestBaseHelper):
     """Implementation of test case TC_SETRF_2_1."""
 
     def desc_TC_SETRF_2_1(self) -> str:
@@ -72,7 +74,7 @@ class TC_SETRF_2_1(CommodityTariffTestBaseHelper):
 
         return [
             TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test).",
-                     "DUT is commissioned.", is_commissioning=True),
+                     "DUT is commissioned."),
             TestStep("2", "TH reads from the DUT the TariffInfo attribute.", """
                      - Verify that the DUT response contains a null or a value of TariffInformationStruct type;
                         - Verify that TariffLabel field has type string with max length 128 or null;
@@ -195,6 +197,7 @@ class TC_SETRF_2_1(CommodityTariffTestBaseHelper):
                             - Verify that Threshold is null if BlockModeValue is 0 (NoBlock);
                             - Verify that Threshold has type int64 or null if BlockModeValue is 1 (Combined) or 2 (Individual);
                         - Verify that if Label field is presented it is null or has type string with max length 128;
+                        - Verify that if ExternalID field is presented it has type string with max length 36;
                         - Predicted field:
                             - Verify that if Predicted field is presented it has type bool;
                         - Verify that it has at least one of the fields: Price, FriendlyCredit, AuxiliaryLoad, PeakPeriod, PowerThreshold;
@@ -240,6 +243,7 @@ class TC_SETRF_2_1(CommodityTariffTestBaseHelper):
                             - Verify that Threshold is null if BlockModeValue is 0 (NoBlock);
                             - Verify that Threshold has type int64 or null if BlockModeValue is 1 (Combined) or 2 (Individual);
                         - Verify that if Label field is presented it is null or has type string with max length 128;
+                        - Verify that if ExternalID field is presented it has type string with max length 36;
                         - Predicted field:
                             - Verify that if Predicted field is presented it has type bool;
                             - Verify that it has at least one of the fields: Price, FriendlyCredit, AuxiliaryLoad, PeakPeriod, PowerThreshold;
@@ -277,6 +281,7 @@ class TC_SETRF_2_1(CommodityTariffTestBaseHelper):
                             - Verify that Threshold is null if BlockModeValue is 0 (NoBlock);
                             - Verify that Threshold has type int64 or null if BlockModeValue is 1 (Combined) or 2 (Individual);
                         - Verify that if Label field is presented it is null or has type string with max length 128;
+                        - Verify that if ExternalID field is presented it has type string with max length 36;
                         - Predicted field:
                             - Verify that if Predicted field is presented it has type bool;
                         - Verify that it has at least one of the fields: Price, FriendlyCredit, AuxiliaryLoad, PeakPeriod, PowerThreshold;

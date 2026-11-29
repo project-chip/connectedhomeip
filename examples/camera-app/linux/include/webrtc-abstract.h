@@ -49,6 +49,13 @@ struct ICECandidateInfo
     int mlineIndex;
 };
 
+struct ICEServerInfo
+{
+    std::vector<std::string> urls;
+    std::string username;
+    std::string credential;
+};
+
 using OnLocalDescriptionCallback = std::function<void(const std::string & sdp, SDPType type)>;
 using OnICECandidateCallback     = std::function<void(const ICECandidateInfo & candidateInfo)>;
 using OnConnectionStateCallback  = std::function<void(bool connected)>;
@@ -73,14 +80,17 @@ public:
     virtual ~WebRTCPeerConnection() = default;
 
     virtual void SetCallbacks(OnLocalDescriptionCallback onLocalDescription, OnICECandidateCallback onICECandidate,
-                              OnConnectionStateCallback onConnectionState, OnTrackCallback onTrack)              = 0;
-    virtual void Close()                                                                                         = 0;
-    virtual void CreateOffer()                                                                                   = 0;
-    virtual void CreateAnswer()                                                                                  = 0;
-    virtual void SetRemoteDescription(const std::string & sdp, SDPType type)                                     = 0;
+                              OnConnectionStateCallback onConnectionState, OnTrackCallback onTrack) = 0;
+    virtual void Close()                                                                            = 0;
+    virtual void CreateOffer()                                                                      = 0;
+    virtual void CreateAnswer()                                                                     = 0;
+    // Sets the remote description, then applies the candidates AddRemoteCandidate() held, in arrival order.
+    virtual void SetRemoteDescription(const std::string & sdp, SDPType type) = 0;
+    virtual bool HasRemoteDescription()                                      = 0;
+    // Holds a candidate that arrives before a remote description is set, until SetRemoteDescription().
     virtual void AddRemoteCandidate(const std::string & candidate, const std::string & mid)                      = 0;
     virtual std::shared_ptr<WebRTCTrack> AddTrack(MediaType mediaType, const std::string & mid, int payloadType) = 0;
     virtual int GetPayloadType(const std::string & sdp, SDPType type, const std::string & codec) { return -1; };
 };
 
-std::shared_ptr<WebRTCPeerConnection> CreateWebRTCPeerConnection();
+std::shared_ptr<WebRTCPeerConnection> CreateWebRTCPeerConnection(const std::vector<ICEServerInfo> & iceServers = {});

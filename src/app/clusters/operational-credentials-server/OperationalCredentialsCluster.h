@@ -16,12 +16,17 @@
  */
 #pragma once
 
+#include <access/AccessControl.h>
+#include <app/EventManagement.h>
 #include <app/FailSafeContext.h>
 #include <app/server-cluster/DefaultServerCluster.h>
 #include <app/server/CommissioningWindowManager.h>
 #include <app/server/Dnssd.h>
 #include <clusters/OperationalCredentials/ClusterId.h>
+#include <clusters/OperationalCredentials/Enums.h>
 #include <credentials/DeviceAttestationCredsProvider.h>
+#include <credentials/GroupDataProvider.h>
+#include <lib/support/BitFlags.h>
 
 namespace chip {
 namespace app {
@@ -30,6 +35,17 @@ namespace Clusters {
 class OperationalCredentialsCluster : public DefaultServerCluster, chip::FabricTable::Delegate
 {
 public:
+    /// Number of vendor_reserved fields supported in CSRResponse NOCSRElements (context tags 3, 4, 5).
+    static constexpr size_t kMaxCSRVendorReservedFields = 3;
+
+    /// Identifies which vendor_reserved field to set in the CSRResponse NOCSRElements.
+    enum class CSRVendorReservedField : uint8_t
+    {
+        kVendorReserved1 = 0, // context tag 3
+        kVendorReserved2 = 1, // context tag 4
+        kVendorReserved3 = 2, // context tag 5
+    };
+
     struct Context
     {
         FabricTable & fabricTable;
@@ -37,13 +53,34 @@ public:
         SessionManager & sessionManager;
         DnssdServer & dnssdServer;
         CommissioningWindowManager & commissioningWindowManager;
+        Credentials::DeviceAttestationCredentialsProvider & dacProvider;
+        Credentials::GroupDataProvider & groupDataProvider;
+        Access::AccessControl & accessControl;
+        DeviceLayer::PlatformManager & platformManager;
+        app::EventManagement & eventManagement;
+        BitFlags<OperationalCredentials::Feature> featureMap;
     };
 
-    OperationalCredentialsCluster(EndpointId endpoint, const Context context) :
-        DefaultServerCluster({ endpoint, OperationalCredentials::Id }), mOpCredsContext(context){};
+    OperationalCredentialsCluster(EndpointId endpoint, const Context context);
 
     CHIP_ERROR Startup(ServerClusterContext & context) override;
     void Shutdown(ClusterShutdownType type) override;
+
+    /**
+     * @brief Set vendor-specific data to be included in CSRResponse NOCSRElements.
+     *
+     * The caller retains ownership of the underlying memory, which must remain valid for the
+     * lifetime of this cluster instance. Pass an empty ByteSpan to clear a field.
+     *
+     * Note: the resulting nocsr_elements_message (CSR + nonce + all vendor_reserved fields)
+     * SHALL be no more than RESP_MAX (900) bytes per the Matter spec. Oversized data causes
+     * CSRRequest to fail with CHIP_ERROR_MESSAGE_TOO_LONG at construction time.
+     *
+     * @param field  Which vendor_reserved field to set.
+     * @param data   Vendor-specific data; empty span clears the field.
+     * @return CHIP_NO_ERROR on success, CHIP_ERROR_INVALID_ARGUMENT if field is out of range.
+     */
+    CHIP_ERROR SetCSRVendorReserved(CSRVendorReservedField field, ByteSpan data);
 
     // Server cluster implementation
     DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
@@ -67,12 +104,8 @@ public:
 private:
     const OperationalCredentialsCluster::Context mOpCredsContext;
 
-    FabricTable & GetFabricTable();
-    FailSafeContext & GetFailSafeContext();
-    Credentials::DeviceAttestationCredentialsProvider * GetDACProvider();
-    SessionManager & GetSessionManager();
-    DnssdServer & GetDNSSDServer();
-    CommissioningWindowManager & GetCommissioningWindowManager();
+    bool HasFeature(OperationalCredentials::Feature feature) const { return mOpCredsContext.featureMap.Has(feature); }
+    ByteSpan mCsrVendorReserved[kMaxCSRVendorReservedFields] = {};
 };
 
 } // namespace Clusters

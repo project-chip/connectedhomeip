@@ -31,6 +31,7 @@
 #include <lib/core/CHIPError.h>
 #include <lib/support/Base64.h>
 #include <lib/support/BytesToHex.h>
+#include <lib/support/CHIPArgParser.hpp>
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/SafeInt.h>
@@ -73,6 +74,7 @@ enum
     kDeviceOption_BleDevice = 0x1000,
     kDeviceOption_WiFi,
     kDeviceOption_Thread,
+    kDeviceOption_ThreadArg,
     kDeviceOption_Version,
     kDeviceOption_VendorID,
     kDeviceOption_ProductID,
@@ -93,6 +95,7 @@ enum
     kDeviceOption_KVS,
     kDeviceOption_InterfaceId,
     kDeviceOption_AppPipe,
+    kDeviceOption_AppPipeOut,
     kDeviceOption_Spake2pVerifierBase64,
     kDeviceOption_Spake2pSaltBase64,
     kDeviceOption_Spake2pIterations,
@@ -152,6 +155,8 @@ enum
     kDeviceOption_Camera_TestAudiosrc,
     kDeviceOption_Camera_AudioPlayback,
     kDeviceOption_Camera_VideoDevice,
+    kDeviceOption_Camera_Framerate,
+    kDeviceOption_Camera_RemoteAnalysis,
 #endif
     kDeviceOption_VendorName,
     kDeviceOption_ProductName,
@@ -166,14 +171,28 @@ OptionDef sDeviceOptionDefs[] = {
     { "ble-controller", kArgumentRequired, kDeviceOption_BleDevice },
 #endif // CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFI
+#if CHIP_DEVICE_LAYER_TARGET_LINUX
+    // On Linux the interface managed by wpa_supplicant can be selected via --wifi=<interface>.
+    { "wifi", kArgumentOptional, kDeviceOption_WiFi },
+#else
     { "wifi", kNoArgument, kDeviceOption_WiFi },
+#endif // CHIP_DEVICE_LAYER_TARGET_LINUX
     { "wifi-supports-5g", kNoArgument, kDeviceOption_WiFiSupports5g },
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     { "wifipaf", kArgumentRequired, kDeviceOption_WiFi_PAF },
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFI
 #if CHIP_ENABLE_OPENTHREAD
+#if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+    // "thread-arg" may be repeated; each value is appended, in order, to the argv passed to otSysInit().
+    // The option name is used outside this file and must be kept in sync with:
+    // - OpenThread Network Simulator (third_party/ot-ns/repo/simulation/node.go), which launches Matter nodes
+    //   with --thread-arg=<node id> --thread-arg=<socket> [--thread-arg=<random seed>].
+    // - scripts/tests/chiptest/test_definition.py, which runs Thread simulation tests.
+    { "thread-arg", kArgumentRequired, kDeviceOption_ThreadArg },
+#else
     { "thread", kNoArgument, kDeviceOption_Thread },
+#endif
 #endif // CHIP_ENABLE_OPENTHREAD
     { "version", kArgumentRequired, kDeviceOption_Version },
     { "vendor-id", kArgumentRequired, kDeviceOption_VendorID },
@@ -202,6 +221,7 @@ OptionDef sDeviceOptionDefs[] = {
     { "KVS", kArgumentRequired, kDeviceOption_KVS },
     { "interface-id", kArgumentRequired, kDeviceOption_InterfaceId },
     { "app-pipe", kArgumentRequired, kDeviceOption_AppPipe },
+    { "app-pipe-out", kArgumentRequired, kDeviceOption_AppPipeOut },
 #if CHIP_CONFIG_TRANSPORT_TRACE_ENABLED
     { "trace_file", kArgumentRequired, kDeviceOption_TraceFile },
     { "trace_log", kArgumentRequired, kDeviceOption_TraceLog },
@@ -256,6 +276,8 @@ OptionDef sDeviceOptionDefs[] = {
     { "camera-test-audiosrc", kNoArgument, kDeviceOption_Camera_TestAudiosrc },
     { "camera-audio-playback", kNoArgument, kDeviceOption_Camera_AudioPlayback },
     { "camera-video-device", kArgumentRequired, kDeviceOption_Camera_VideoDevice },
+    { "camera-framerate", kArgumentRequired, kDeviceOption_Camera_Framerate },
+    { "camera-remote-analysis", kNoArgument, kDeviceOption_Camera_RemoteAnalysis },
 #endif
     {}
 };
@@ -265,12 +287,15 @@ const char * sDeviceOptionHelp =
     "  --ble-controller <selector>\n"
     "       BLE controller selector, see example or platform docs for details\n"
 #endif // CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-#if CHIP_DEVICE_CONFIG_ENABLE_WPA
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFI
     "\n"
+#if CHIP_DEVICE_LAYER_TARGET_LINUX
+    "  --wifi[=interface]\n"
+    "       Enable Wi-Fi management via wpa_supplicant, optionally specifying the interface name.\n"
+#else
     "  --wifi\n"
     "       Enable Wi-Fi management via wpa_supplicant.\n"
-#endif // CHIP_DEVICE_CONFIG_ENABLE_WPA
-#if CHIP_DEVICE_CONFIG_ENABLE_WIFI
+#endif // CHIP_DEVICE_LAYER_TARGET_LINUX
     "\n"
     "  --wifi-supports-5g\n"
     "       Indicate that local Wi-Fi hardware should report 5GHz support.\n"
@@ -282,9 +307,14 @@ const char * sDeviceOptionHelp =
     "       Give an empty string if not setting freq_list: \"\"\n"
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAFs
 #if CHIP_ENABLE_OPENTHREAD
+#if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
     "\n"
+    "  --thread-arg <arg>\n"
+    "       Enable Thread and pass <arg> to the OpenThread platform. May be repeated.\n"
+#else
     "  --thread\n"
     "       Enable Thread management via ot-agent.\n"
+#endif
 #endif // CHIP_ENABLE_OPENTHREAD
     "\n"
     "  --version <version>\n"
@@ -365,7 +395,10 @@ const char * sDeviceOptionHelp =
     "       A interface id to advertise on.\n"
     "\n"
     "  --app-pipe <filepath>\n"
-    "       Custom path for the current application to send out of band commands.\n"
+    "       Custom path for the current application to receive out of band commands from the test.\n"
+    "\n"
+    "  --app-pipe-out <filepath>\n"
+    "       Custom path for the current application to send out of band commands to the test.\n"
 #if CHIP_CONFIG_TRANSPORT_TRACE_ENABLED
     "\n"
     "  --trace_file <file>\n"
@@ -445,6 +478,7 @@ const char * sDeviceOptionHelp =
 #endif
     "  --dac_provider <filepath>\n"
     "       A json file with data used by the example dac provider to validate device attestation procedure.\n"
+    "       PQC Device Attestation is enabled automatically when the provider reports compatible credentials.\n"
 #if CHIP_ATTESTATION_TRUSTY_OS
     "  --dac_provider_trusty\n"
     "       Invoke Trusty OS to get device attestation from secure storage.\n"
@@ -474,6 +508,12 @@ const char * sDeviceOptionHelp =
     "\n"
     "  --camera-audio-playback\n"
     "       Enables audio playback gstreamer pipeline to play the audio received from remote peer.\n"
+    "\n"
+    "  --camera-framerate <fps>\n"
+    "       Framerate for video streaming (default: 30).\n"
+    "\n"
+    "  --camera-remote-analysis\n"
+    "       Runs camera-app as a Remote Analysis Node (REMCONDETECT) with analysis streams enabled.\n"
     "\n"
 #endif
     "\n";
@@ -542,17 +582,33 @@ bool HandleOption(const char * aProgram, OptionSet * aOptions, int aIdentifier, 
         }
         break;
 
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFI
     case kDeviceOption_WiFi:
         LinuxDeviceOptions::GetInstance().mWiFi = true;
+#if CHIP_DEVICE_LAYER_TARGET_LINUX
+        if (aValue != nullptr && *aValue != 0)
+        {
+            LinuxDeviceOptions::GetInstance().mWiFiInterface.Emplace(aValue);
+        }
+#endif // CHIP_DEVICE_LAYER_TARGET_LINUX
         break;
 
     case kDeviceOption_WiFiSupports5g:
         LinuxDeviceOptions::GetInstance().wifiSupports5g = true;
         break;
+#endif // CHIP_DEVICE_CONFIG_ENABLE_WIFI
 
+#if CHIP_ENABLE_OPENTHREAD
+#if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+    case kDeviceOption_ThreadArg:
+        LinuxDeviceOptions::GetInstance().mThreadArgs.push_back(aValue);
+        break;
+#else
     case kDeviceOption_Thread:
         LinuxDeviceOptions::GetInstance().mThread = true;
         break;
+#endif
+#endif
 
     case kDeviceOption_Version:
         LinuxDeviceOptions::GetInstance().payload.version = static_cast<uint8_t>(strtoul(aValue, nullptr, 0));
@@ -717,6 +773,10 @@ bool HandleOption(const char * aProgram, OptionSet * aOptions, int aIdentifier, 
         LinuxDeviceOptions::GetInstance().app_pipe = aValue;
         break;
 
+    case kDeviceOption_AppPipeOut:
+        LinuxDeviceOptions::GetInstance().app_pipe_out = aValue;
+        break;
+
     case kDeviceOption_InterfaceId:
         LinuxDeviceOptions::GetInstance().interfaceId =
             Inet::InterfaceId(static_cast<chip::Inet::InterfaceId::PlatformType>(strtoul(aValue, nullptr, 0)));
@@ -870,10 +930,6 @@ bool HandleOption(const char * aProgram, OptionSet * aOptions, int aIdentifier, 
 #endif
     case kDeviceOption_DacProvider: {
         LinuxDeviceOptions::GetInstance().dacProviderFile.SetValue(aValue);
-        static chip::Credentials::Examples::TestHarnessDACProvider testDacProvider;
-        testDacProvider.Init(gDeviceOptions.dacProviderFile.Value().c_str());
-
-        LinuxDeviceOptions::GetInstance().dacProvider = &testDacProvider;
         break;
     }
 #if CHIP_ATTESTATION_TRUSTY_OS
@@ -967,6 +1023,21 @@ bool HandleOption(const char * aProgram, OptionSet * aOptions, int aIdentifier, 
         LinuxDeviceOptions::GetInstance().cameraVideoDevice.SetValue(aValue);
         break;
     }
+    case kDeviceOption_Camera_Framerate: {
+        unsigned long value = strtoul(aValue, nullptr, 0);
+        if (value > UINT16_MAX)
+        {
+            PrintArgError("%s: Invalid camera framerate: %s\n", aProgram, aValue);
+            retval = false;
+            break;
+        }
+        LinuxDeviceOptions::GetInstance().cameraFramerate.SetValue(static_cast<uint16_t>(value));
+        break;
+    }
+    case kDeviceOption_Camera_RemoteAnalysis: {
+        LinuxDeviceOptions::GetInstance().cameraRemoteAnalysis = true;
+        break;
+    }
 #endif
     default:
         PrintArgError("%s: INTERNAL ERROR: Unhandled option: %s\n", aProgram, aName);
@@ -1002,15 +1073,34 @@ CHIP_ERROR ParseArguments(int argc, char * const argv[], OptionSet * customOptio
     {
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
+
+    // Resolve an explicitly requested provider for applications with their own initialization path.
+    if (gDeviceOptions.dacProviderFile.HasValue())
+    {
+        ResolveDeviceAttestationCredentialsProvider();
+    }
     return CHIP_NO_ERROR;
 }
 
 LinuxDeviceOptions & LinuxDeviceOptions::GetInstance()
 {
-    if (gDeviceOptions.dacProvider == nullptr)
+    return gDeviceOptions;
+}
+
+void ResolveDeviceAttestationCredentialsProvider()
+{
+    if (gDeviceOptions.dacProvider != nullptr)
     {
-        gDeviceOptions.dacProvider = chip::Credentials::Examples::GetExampleDACProvider();
+        return;
     }
 
-    return gDeviceOptions;
+    if (gDeviceOptions.dacProviderFile.HasValue())
+    {
+        static chip::Credentials::Examples::TestHarnessDACProvider testDacProvider;
+        testDacProvider.Init(gDeviceOptions.dacProviderFile.Value().c_str());
+        gDeviceOptions.dacProvider = &testDacProvider;
+        return;
+    }
+
+    gDeviceOptions.dacProvider = chip::Credentials::Examples::GetExampleDACProvider();
 }

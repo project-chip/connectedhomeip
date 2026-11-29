@@ -15,6 +15,7 @@
 import("//build_overrides/chip.gni")
 
 import("${chip_root}/config/standalone/args.gni")
+import("${chip_root}/examples/platform/linux/openthread.gni")
 
 chip_device_project_config_include = "<CHIPProjectAppConfig.h>"
 chip_project_config_include = "<CHIPProjectAppConfig.h>"
@@ -31,3 +32,5 @@ chip_enable_smoke_co_trigger = true
 chip_enable_boolean_state_configuration_trigger = true
 chip_enable_software_diagnostics_trigger = true
 chip_enable_wifi_diagnostics_trigger = true
+chip_minmdns_high_verbosity = true
+chip_config_enable_groupcast = true

@@ -17,16 +17,18 @@
  */
 #include <vector>
 
-#include "app-common/zap-generated/ids/Attributes.h"
-#include "lib/core/TLVTags.h"
-#include "protocols/interaction_model/Constants.h"
-#include "system/SystemPacketBuffer.h"
-#include "system/TLVPacketBufferBackingStore.h"
 #include <app-common/zap-generated/cluster-objects.h>
+#include <app-common/zap-generated/ids/Attributes.h>
 #include <app/BufferedReadCallback.h>
+#include <app/ConcreteAttributePath.h>
+#include <app/MessageDef/StatusIB.h>
 #include <app/data-model/DecodableList.h>
 #include <app/data-model/Decode.h>
 #include <app/tests/AppTestContext.h>
+#include <lib/core/TLVTags.h>
+#include <protocols/interaction_model/Constants.h>
+#include <system/SystemPacketBuffer.h>
+#include <system/TLVPacketBufferBackingStore.h>
 
 #include <lib/core/StringBuilderAdapters.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
@@ -66,6 +68,17 @@ struct ValidationInstruction
 using InstructionListType = std::vector<ValidationInstruction>;
 
 using TestBufferedReadCallback = chip::Testing::AppContext;
+
+class NoopCallback : public BufferedReadCallback::Callback
+{
+public:
+    NoopCallback() = default;
+
+    void OnReportBegin() override {}
+    void OnReportEnd() override {}
+    void OnAttributeData(const ConcreteDataAttributePath & aPath, TLV::TLVReader * apData, const StatusIB & aStatus) override {}
+    void OnDone(ReadClient *) override {}
+};
 
 class DataSeriesValidator : public BufferedReadCallback::Callback
 {
@@ -308,6 +321,7 @@ void DataSeriesGenerator::Generate()
     for (auto & instruction : mInstructionList)
     {
         handle = System::PacketBufferHandle::New(1000);
+        ASSERT_FALSE(handle.IsNull());
         writer.Init(std::move(handle), true);
         status  = StatusIB();
         hasData = true;
@@ -440,6 +454,7 @@ void DataSeriesGenerator::Generate()
                 Clusters::UnitTesting::Structs::TestListStructOctet::Type listItem;
 
                 handle = System::PacketBufferHandle::New(1000);
+                ASSERT_FALSE(handle.IsNull());
                 writer.Init(std::move(handle), true);
                 status = StatusIB();
 
@@ -481,6 +496,7 @@ void DataSeriesGenerator::Generate()
             for (int i = 0; i < 512; i++)
             {
                 handle = System::PacketBufferHandle::New(1000);
+                ASSERT_FALSE(handle.IsNull());
                 writer.Init(std::move(handle), true);
                 status = StatusIB();
 
@@ -524,6 +540,26 @@ void RunAndValidateSequence(std::vector<ValidationInstruction> instructionList)
     generator.Generate();
 
     EXPECT_EQ(validator.mCurrentInstruction, instructionList.size());
+}
+
+TEST_F(TestBufferedReadCallback, TestInvalidInput)
+{
+    NoopCallback noop;
+    BufferedReadCallback reader(noop);
+    ReadClient::Callback & callback = reader; // access as a public interface
+                                              //
+    // Send a list operation, but with null data, ensure no deferencing
+    callback.OnAttributeData(ConcreteDataAttributePath{ 1, 2, 3, ConcreteDataAttributePath::ListOperation::AppendItem, 0 }, nullptr,
+                             StatusIB{ Protocols::InteractionModel::Status::Success });
+
+    callback.OnAttributeData(ConcreteDataAttributePath{ 1, 2, 3, ConcreteDataAttributePath::ListOperation::ReplaceAll, 0 }, nullptr,
+                             StatusIB{ Protocols::InteractionModel::Status::Success });
+
+    callback.OnAttributeData(ConcreteDataAttributePath{ 1, 2, 3, ConcreteDataAttributePath::ListOperation::DeleteItem, 123 },
+                             nullptr, StatusIB{ Protocols::InteractionModel::Status::Success });
+
+    callback.OnAttributeData(ConcreteDataAttributePath{ 1, 2, 3, ConcreteDataAttributePath::ListOperation::ReplaceItem, 1 },
+                             nullptr, StatusIB{ Protocols::InteractionModel::Status::Success });
 }
 
 TEST_F(TestBufferedReadCallback, TestBufferedSequences)
@@ -581,6 +617,16 @@ TEST_F(TestBufferedReadCallback, TestBufferedSequences)
     ChipLogProgress(DataManagement, "C|e C[2] --> C|e C[2]");
     RunAndValidateSequence(
         { { ValidationInstruction::kListAttributeC_Error }, { ValidationInstruction::kListAttributeC_NotEmpty } });
+}
+
+TEST_F(TestBufferedReadCallback, TestBufferedChunkedSequences)
+{
+    // The 512-item lists in this test need one PacketBuffer per item in BufferedReadCallback, more than a typical PacketBuffer pool
+    // holds.
+    if (CHIP_SYSTEM_CONFIG_PACKETBUFFER_POOL_SIZE > 0)
+    {
+        GTEST_SKIP();
+    }
 
     ChipLogProgress(DataManagement, "C[] C0 C1 --> C[2]");
     RunAndValidateSequence({ { ValidationInstruction::kListAttributeC_NotEmpty_Chunked } });

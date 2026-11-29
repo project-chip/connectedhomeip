@@ -32,7 +32,7 @@
 #include <app/data-model/DecodableList.h>
 #include <app/data-model/Decode.h>
 #include <app/tests/AppTestContext.h>
-#include <lib/support/ScopedBuffer.h>
+#include <lib/support/ScopedMemoryBuffer.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 
 #include <lib/core/StringBuilderAdapters.h>
@@ -773,6 +773,13 @@ void RunAndValidateSequence(AttributeInstructionListType list)
  */
 TEST_F(TestClusterStateCache, TestCache)
 {
+    // The 200-item list in this test needs one PacketBuffer per item in the cache's BufferedReadCallback, more than a
+    // typical PacketBuffer pool holds.
+    if (CHIP_SYSTEM_CONFIG_PACKETBUFFER_POOL_SIZE > 0)
+    {
+        GTEST_SKIP();
+    }
+
     ChipLogProgress(DataManagement, "Validating various sequences of attribute data IBs...");
 
     //

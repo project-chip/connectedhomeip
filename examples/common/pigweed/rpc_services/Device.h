@@ -293,7 +293,8 @@ public:
 
     virtual pw::Status GetPairingState(const pw_protobuf_Empty & request, chip_rpc_PairingState & response)
     {
-        response.pairing_enabled = DeviceLayer::ConnectivityMgr().IsBLEAdvertisingEnabled();
+        DeviceLayer::StackLock lock;
+        response.pairing_enabled = chip::Server::GetInstance().GetCommissioningWindowManager().IsCommissioningWindowOpen();
         return pw::OkStatus();
     }
 
@@ -505,7 +506,7 @@ public:
         TEMPORARY_RETURN_IGNORED chip::DeviceLayer::PlatformMgr().ScheduleWork(
             [](intptr_t) {
                 ChipLogDetail(AppServer, "Being triggered to send ICD check-in message to subscriber");
-                chip::app::ICDNotifier::GetInstance().NotifyNetworkActivityNotification();
+                chip::app::ICDNotifier::GetInstance().NotifySendCheckIn(Optional<chip::Access::SubjectDescriptor>());
             },
             reinterpret_cast<intptr_t>(nullptr));
         return pw::OkStatus();
