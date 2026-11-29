@@ -23,8 +23,10 @@ NS_ASSUME_NONNULL_BEGIN
  * Marks an MTRDevice command invoke as a user command, bounds how long it may wait in the device's work queue,
  * and lets its caller cancel it while it is still queued.
  *
- * A user command is queued ahead of reads that have not sent anything yet.  The caller creates the token, passes
- * it with the invoke, and keeps it to cancel the invoke later.  One token is for one invoke.
+ * A user command is queued ahead of reads that have not sent anything yet, but only those after the last other
+ * command ahead of it: an earlier command that is not a read keeps its place, and so do the reads before it.  The
+ * caller creates the token, passes it with the invoke, and keeps it to cancel the invoke later.  One token is for
+ * one invoke.
  */
 MTR_PROVISIONALLY_AVAILABLE
 @interface MTRUserInvokeToken : NSObject

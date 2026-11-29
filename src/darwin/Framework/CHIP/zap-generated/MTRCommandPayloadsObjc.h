@@ -60,7 +60,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -107,7 +109,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -154,7 +158,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -245,7 +251,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -338,7 +346,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -419,7 +429,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -508,7 +520,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -555,7 +569,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -603,7 +619,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -646,7 +664,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -689,7 +709,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -736,7 +758,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -784,7 +808,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -833,7 +859,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -884,7 +912,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -935,7 +965,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -988,7 +1020,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1035,7 +1069,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1086,7 +1122,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1137,7 +1175,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1190,7 +1230,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1237,7 +1279,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1282,7 +1326,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1327,7 +1373,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1393,7 +1441,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1442,7 +1492,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1489,7 +1541,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1538,7 +1592,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1585,7 +1641,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1632,7 +1690,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1681,7 +1741,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1728,7 +1790,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1775,7 +1839,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1824,7 +1890,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1871,7 +1939,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1920,7 +1990,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -1963,7 +2035,9 @@ MTR_DEPRECATED("This command has been removed", ios(16.1, 16.4), macos(13.0, 13.
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2022,7 +2096,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2077,7 +2153,9 @@ MTR_DEPRECATED("Please use MTROTASoftwareUpdateProviderClusterQueryImageParams",
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2214,7 +2292,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2261,7 +2341,9 @@ MTR_DEPRECATED("Please use MTROTASoftwareUpdateProviderClusterApplyUpdateRequest
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2367,7 +2449,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2414,7 +2498,9 @@ MTR_DEPRECATED("Please use MTROTASoftwareUpdateProviderClusterNotifyUpdateApplie
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2467,7 +2553,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2516,7 +2604,9 @@ MTR_DEPRECATED("Please use MTROTASoftwareUpdateRequestorClusterAnnounceOTAProvid
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2570,7 +2660,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2655,7 +2747,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2734,7 +2828,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2817,7 +2913,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2883,7 +2981,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -2978,7 +3078,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3025,7 +3127,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3072,7 +3176,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3161,7 +3267,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3248,7 +3356,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3295,7 +3405,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3365,7 +3477,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3459,7 +3573,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3502,7 +3618,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3572,7 +3690,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3634,7 +3754,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3677,7 +3799,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3720,7 +3844,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3763,7 +3889,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3812,7 +3940,9 @@ MTR_AVAILABLE(ios(17.2), macos(14.2), watchos(10.2), tvos(17.2))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3861,7 +3991,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3906,7 +4038,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -3951,7 +4085,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4015,7 +4151,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4060,7 +4198,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4107,7 +4247,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4160,7 +4302,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4210,7 +4354,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4253,7 +4399,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4298,7 +4446,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4390,7 +4540,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4475,7 +4627,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4564,7 +4718,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4611,7 +4767,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4694,7 +4852,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4739,7 +4899,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4784,7 +4946,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4838,7 +5002,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4885,7 +5051,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4953,7 +5121,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -4998,7 +5168,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5077,7 +5249,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5120,7 +5294,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5207,7 +5383,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5273,7 +5451,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5318,7 +5498,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5380,7 +5562,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5423,7 +5607,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5487,7 +5673,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5553,7 +5741,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5598,7 +5788,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5664,7 +5856,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5730,7 +5924,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5796,7 +5992,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5864,7 +6062,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5909,7 +6109,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -5973,7 +6175,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6018,7 +6222,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6063,7 +6269,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6116,7 +6324,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6161,7 +6371,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6204,7 +6416,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6247,7 +6461,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6290,7 +6506,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6333,7 +6551,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6395,7 +6615,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6438,7 +6660,9 @@ MTR_AVAILABLE(ios(17.4), macos(14.4), watchos(10.4), tvos(17.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6500,7 +6724,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6553,7 +6779,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6623,7 +6851,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6699,7 +6929,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6767,7 +6999,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6835,7 +7069,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6907,7 +7143,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -6952,7 +7190,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7030,7 +7270,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7098,7 +7340,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7164,7 +7408,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7221,7 +7467,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7268,7 +7516,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7338,7 +7588,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7385,7 +7637,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7432,7 +7686,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7475,7 +7731,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7518,7 +7776,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7561,7 +7821,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7606,7 +7868,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7651,7 +7915,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7698,7 +7964,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7741,7 +8009,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7786,7 +8056,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7829,7 +8101,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7874,7 +8148,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -7938,7 +8214,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8018,7 +8296,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8063,7 +8343,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8112,7 +8394,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8155,7 +8439,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8202,7 +8488,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8249,7 +8537,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8292,7 +8582,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8341,7 +8633,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8388,7 +8682,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8431,7 +8727,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8482,7 +8780,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8525,7 +8825,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8587,7 +8889,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8636,7 +8940,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8683,7 +8989,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8726,7 +9034,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8771,7 +9081,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8814,7 +9126,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8857,7 +9171,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8902,7 +9218,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -8968,7 +9286,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9034,7 +9354,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9100,7 +9422,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9145,7 +9469,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9208,7 +9534,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9253,7 +9581,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9298,7 +9628,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9343,7 +9675,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9390,7 +9724,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9447,7 +9783,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9494,7 +9832,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9589,7 +9929,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9640,7 +9982,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9687,7 +10031,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9776,7 +10122,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9827,7 +10175,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9872,7 +10222,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -9959,7 +10311,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10016,7 +10370,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10066,7 +10422,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10168,7 +10526,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10223,7 +10583,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10306,7 +10668,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10395,7 +10759,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10440,7 +10806,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10491,7 +10859,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10534,7 +10904,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10577,7 +10949,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10620,7 +10994,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10663,7 +11039,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10708,7 +11086,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10753,7 +11133,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10798,7 +11180,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10843,7 +11227,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10886,7 +11272,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10935,7 +11323,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -10978,7 +11368,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11027,7 +11419,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11076,7 +11470,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11125,7 +11521,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11174,7 +11572,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11223,7 +11623,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11268,7 +11670,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11334,7 +11738,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11402,7 +11808,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11493,7 +11901,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11540,7 +11950,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11602,7 +12014,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11647,7 +12061,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11692,7 +12108,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11741,7 +12159,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11786,7 +12206,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11858,7 +12280,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11907,7 +12331,9 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -11962,7 +12388,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12015,7 +12443,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12066,7 +12496,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12119,7 +12551,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12170,7 +12604,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12221,7 +12657,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12274,7 +12712,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12327,7 +12767,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12380,7 +12822,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12431,7 +12875,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12484,7 +12930,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12535,7 +12983,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12593,7 +13043,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12644,7 +13096,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12697,7 +13151,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12750,7 +13206,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12807,7 +13265,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12854,7 +13314,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12909,7 +13371,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -12966,7 +13430,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13017,7 +13483,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13060,7 +13528,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13119,7 +13589,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13183,7 +13655,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13228,7 +13702,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13294,7 +13770,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13345,7 +13823,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13409,7 +13889,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13452,7 +13934,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13514,7 +13998,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13576,7 +14062,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13619,7 +14107,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13685,7 +14175,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13730,7 +14222,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13775,7 +14269,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13820,7 +14316,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13865,7 +14363,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -13941,7 +14441,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14005,7 +14507,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14052,7 +14556,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14122,7 +14628,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14169,7 +14677,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14218,7 +14728,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14284,7 +14796,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14367,7 +14881,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14412,7 +14928,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14469,7 +14987,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14541,7 +15061,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14592,7 +15114,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14639,7 +15163,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14718,7 +15244,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14761,7 +15289,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14804,7 +15334,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14847,7 +15379,9 @@ MTR_DEPRECATED("Please use MTRMediaPlaybackClusterStopParams", ios(16.1, 16.4), 
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14890,7 +15424,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14933,7 +15469,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -14976,7 +15514,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15021,7 +15561,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15066,7 +15608,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15111,7 +15655,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15156,7 +15702,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15237,7 +15785,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15284,7 +15834,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15329,7 +15881,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15372,7 +15926,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15417,7 +15973,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15460,7 +16018,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15503,7 +16063,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15550,7 +16112,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15593,7 +16157,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15638,7 +16204,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15729,7 +16297,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15790,7 +16360,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15892,7 +16464,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -15958,7 +16532,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16003,7 +16579,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16050,7 +16628,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16097,7 +16677,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16142,7 +16724,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16187,7 +16771,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16268,7 +16854,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16351,7 +16939,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16396,7 +16986,9 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16439,7 +17031,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16513,7 +17107,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16556,7 +17152,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16618,7 +17216,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16661,7 +17261,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16708,7 +17310,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16753,7 +17357,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16796,7 +17402,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16839,7 +17447,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16884,7 +17494,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16929,7 +17541,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -16974,7 +17588,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17019,7 +17635,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17064,7 +17682,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17109,7 +17729,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17154,7 +17776,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17199,7 +17823,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17246,7 +17872,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17320,7 +17948,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17386,7 +18016,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17435,7 +18067,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17480,7 +18114,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17554,7 +18190,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17597,7 +18235,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17640,7 +18280,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17683,7 +18325,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17730,7 +18374,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17779,7 +18425,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17826,7 +18474,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17875,7 +18525,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17945,7 +18597,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -17990,7 +18644,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18035,7 +18691,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18080,7 +18738,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18135,7 +18795,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18199,7 +18861,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18264,7 +18928,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18332,7 +18998,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18377,7 +19045,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18434,7 +19104,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18502,7 +19174,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18547,7 +19221,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18592,7 +19268,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18639,7 +19317,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18711,7 +19391,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18760,7 +19442,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18805,7 +19489,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18852,7 +19538,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18897,7 +19585,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18944,7 +19634,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -18995,7 +19687,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19058,7 +19752,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19150,7 +19846,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19220,7 +19918,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19267,7 +19967,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19314,7 +20016,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19365,7 +20069,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19412,7 +20118,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19459,7 +20167,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19506,7 +20216,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19551,7 +20263,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19615,7 +20329,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19662,7 +20378,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19709,7 +20427,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19760,7 +20480,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19805,7 +20527,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19873,7 +20597,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19918,7 +20644,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -19963,7 +20691,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20008,7 +20738,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20053,7 +20785,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20121,7 +20855,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20166,7 +20902,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20211,7 +20949,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20256,7 +20996,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20324,7 +21066,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20394,7 +21138,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20441,7 +21187,9 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20513,7 +21261,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20558,7 +21308,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20603,7 +21355,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20658,7 +21412,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20713,7 +21469,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20758,7 +21516,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20809,7 +21569,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20858,7 +21620,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20903,7 +21667,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20950,7 +21716,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -20995,7 +21763,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21042,7 +21812,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21087,7 +21859,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21136,7 +21910,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21185,7 +21961,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21234,7 +22012,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21283,7 +22063,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21332,7 +22114,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21379,7 +22163,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21426,7 +22212,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21469,7 +22257,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21535,7 +22325,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21607,7 +22399,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21650,7 +22444,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21712,7 +22508,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21757,7 +22555,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21804,7 +22604,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21868,7 +22670,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21932,7 +22736,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -21996,7 +22802,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22043,7 +22851,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22115,7 +22925,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22160,7 +22972,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22224,7 +23038,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22288,7 +23104,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22341,7 +23159,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22405,7 +23225,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22469,7 +23291,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22512,7 +23336,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22555,7 +23381,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestParams", ios(16.1, 16.4), ma
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22653,7 +23481,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22696,7 +23526,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestNotHandledParams", ios(16.1,
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22794,7 +23626,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22837,7 +23671,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestSpecificParams", ios(16.1, 1
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22935,7 +23771,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -22978,7 +23816,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestUnknownCommandParams", ios(1
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23100,7 +23940,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23147,7 +23989,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestAddArgumentsParams", ios(16.
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23247,7 +24091,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23292,7 +24138,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestSimpleArgumentRequestParams"
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23406,7 +24254,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23461,7 +24311,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestStructArrayArgumentRequestPa
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23573,7 +24425,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23618,7 +24472,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestStructArgumentRequestParams"
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23826,7 +24682,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23871,7 +24729,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestNestedStructArgumentRequestP
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -23971,7 +24831,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24016,7 +24878,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestListStructArgumentRequestPar
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24116,7 +24980,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24161,7 +25027,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestListInt8UArgumentRequestPara
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24261,7 +25129,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24306,7 +25176,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestNestedStructListArgumentRequ
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24406,7 +25278,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24451,7 +25325,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestListNestedStructListArgument
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24515,7 +25391,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24560,7 +25438,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestListInt8UReverseRequestParam
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24626,7 +25506,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24673,7 +25555,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestEnumsRequestParams", ios(16.
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24739,7 +25623,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24784,7 +25670,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestNullableOptionalRequestParam
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24851,7 +25739,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24918,7 +25808,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestComplexNullableOptionalReque
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -24963,7 +25855,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25008,7 +25902,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterSimpleStructEchoRequestParams", 
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25051,7 +25947,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25094,7 +25992,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTimedInvokeRequestParams", ios(1
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25139,7 +26039,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25184,7 +26086,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestSimpleOptionalArgumentReques
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25233,7 +26137,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25282,7 +26188,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestEmitTestEventRequestParams",
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25327,7 +26235,9 @@ MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4))
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25372,7 +26282,9 @@ MTR_DEPRECATED("Please use MTRUnitTestingClusterTestEmitTestFabricScopedEventReq
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25421,7 +26333,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25470,7 +26384,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25515,7 +26431,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25562,7 +26480,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25605,7 +26525,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25650,7 +26572,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25714,7 +26638,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
@@ -25780,7 +26706,9 @@ MTR_PROVISIONALLY_AVAILABLE
  * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
  * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
  * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Copies of this object share the token rather than copying it, since cancelling is shared state.
+ * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
+ * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
+ * it, since cancelling is shared state.
  *
  * @see MTRUserInvokeToken
  */
