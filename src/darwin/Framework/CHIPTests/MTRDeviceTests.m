@@ -9132,6 +9132,27 @@ static const unsigned kExpectedValueTestCachedValue = 3;
     XCTAssertEqual(errors.firstObject.code, MTRErrorCodeCancelled, @"the caller got %@ although its cancel succeeded", errors.firstObject);
 }
 
+- (void)test068c_CancelledTokenWithUnusableTimeoutReportsCancelled
+{
+    // A token cancelled before use reports the cancellation, as over XPC, even when its timeout would be refused.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    [MTRBaseDevice unitTestResetSingleInvokeSendCount];
+    MTRUserInvokeToken * token = [[MTRUserInvokeToken alloc] initWithTimeout:@(NAN)];
+    XCTAssertTrue([token cancel]);
+
+    __block NSError * failure;
+    XCTestExpectation * invokeDone = [[XCTestExpectation alloc] initWithDescription:@"Invoke done"];
+    [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:token completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        failure = error;
+        [invokeDone fulfill];
+    }];
+    [self waitForExpectations:@[ invokeDone ] timeout:kTimeoutInSeconds];
+    XCTAssertEqualObjects(failure.domain, MTRErrorDomain);
+    XCTAssertEqual(failure.code, MTRErrorCodeCancelled, @"the caller got %@ for a cancelled token", failure);
+    XCTAssertEqual([MTRBaseDevice unitTestSingleInvokeSendCount], 0);
+}
+
 - (void)test069_QueuedInvokeFailsAtCallerTimeout
 {
     // A user command still queued when its caller's timeout elapses fails then with a timeout error, and is never

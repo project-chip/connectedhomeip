@@ -4194,6 +4194,13 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                           completion:(MTRDeviceResponseHandler)completion
 {
     if (userInvokeToken) {
+        // A token cancelled before use reports the cancellation whatever its timeout, as over XPC.
+        if (userInvokeToken.cancelledBeforeUse) {
+            dispatch_async(queue, ^{
+                completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_CANCELLED]);
+            });
+            return;
+        }
         // A user command whose caller allows it less than one session attempt would only be queued to fail, so
         // refuse it now.  The bound is the one used for a single CASE attempt; no separate constant.
         NSNumber * userTimeoutMs = userInvokeToken.timeoutMs;
@@ -4209,12 +4216,6 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             MTR_LOG_ERROR("%@ user command timeout %@ ms is shorter than one session attempt (%u ms); not queued", self, userTimeoutMs, MTRUserInvokeMinimumTimeoutMs());
             dispatch_async(queue, ^{
                 completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
-            });
-            return;
-        }
-        if (userInvokeToken.cancelledBeforeUse) {
-            dispatch_async(queue, ^{
-                completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_CANCELLED]);
             });
             return;
         }
