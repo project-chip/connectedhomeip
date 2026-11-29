@@ -4302,6 +4302,14 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             // handler reports that cancel to the caller and removes the expected values: that outcome won, so report
             // nothing here.  Any other cancel (the device going away) reports nothing to the caller, so this result
             // still does.
+            // A failure that reaches here past the queue deadline, for a command that has sent nothing, gets the
+            // send point's treatment: cancel it as timed out, so its cancel handler reports the timeout.
+            if (error && (userInvokeToken || boundedWithoutToken) && queueDeadline != DISPATCH_TIME_FOREVER
+                && dispatch_time(DISPATCH_TIME_NOW, 0) >= queueDeadline
+                && [self.asyncWorkQueue cancelWorkItemIfUnsent:workItem reason:queueTimeoutCancelReason]) {
+                MTR_LOG("Invoke work item [%llu] failed after its queue deadline before it was sent: %@", workItemID, error);
+                return;
+            }
             BOOL accepted = workCompletion(MTRAsyncWorkComplete);
             if (!accepted && (userInvokeToken || workItem.cancelReason == queueTimeoutCancelReason)) {
                 MTR_LOG("Invoke work item [%llu] was cancelled before its result arrived: %@", workItemID, error);

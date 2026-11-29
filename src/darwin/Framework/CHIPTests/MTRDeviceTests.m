@@ -9153,6 +9153,54 @@ static const unsigned kExpectedValueTestCachedValue = 3;
     XCTAssertEqual([MTRBaseDevice unitTestSingleInvokeSendCount], 0);
 }
 
+- (void)test068d_SessionFailureAfterDeadlineReportsTimeout
+{
+    // A user command whose session fails, with that failure reaching the device queue only after the command's
+    // deadline, has still sent nothing: like at the send point, the caller hears that it timed out.
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    [MTRDevice unitTestSetUserInvokeMinimumTimeoutOverrideMs:500];
+    [self addTeardownBlock:^{
+        [MTRDevice unitTestSetUserInvokeMinimumTimeoutOverrideMs:0];
+    }];
+    NSMutableArray<NSError *> * errors = [NSMutableArray array];
+    const NSTimeInterval timeoutSeconds = 1;
+    MTRUserInvokeToken * token = [[MTRUserInvokeToken alloc] initWithTimeout:@(timeoutSeconds * 1000)];
+
+    // A suspended controller fails every session request at once, without sending anything.
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    [sController suspend];
+
+    XCTestExpectation * completed = [[XCTestExpectation alloc] initWithDescription:@"Caller completed"];
+    [device unitTestSyncRunOnDeviceQueue:^{
+        // The ready handler runs after this block, and the session failure's result is queued behind it.  The block
+        // below runs between the two and keeps the device queue busy past the deadline, so the failure arrives late
+        // and ahead of the timer, which is queued only at the deadline.
+        [self _userInvokeUnitTestingTestOnDevice:device expectedValue:nil token:token completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+            @synchronized(errors) {
+                [errors addObject:error ?: (NSError *) NSNull.null];
+            }
+            [completed fulfill];
+        }];
+        dispatch_async(device.queue, ^{
+            [NSThread sleepForTimeInterval:(timeoutSeconds + 0.5)];
+        });
+    }];
+    [self waitForExpectations:@[ completed ] timeout:kTimeoutInSeconds];
+    XCTestExpectation * settle = [[XCTestExpectation alloc] initWithDescription:@"Nothing more arrives"];
+    settle.inverted = YES;
+    [self waitForExpectations:@[ settle ] timeout:1];
+
+    @synchronized(errors) {
+        XCTAssertEqual(errors.count, 1u);
+        NSError * error = errors.firstObject;
+        XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+        XCTAssertEqual(error.code, MTRErrorCodeTimeout, @"the caller got %@ for a command still unsent at its deadline", error);
+    }
+}
+
 - (void)test069_QueuedInvokeFailsAtCallerTimeout
 {
     // A user command still queued when its caller's timeout elapses fails then with a timeout error, and is never
