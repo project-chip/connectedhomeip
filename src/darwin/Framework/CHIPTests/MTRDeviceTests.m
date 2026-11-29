@@ -24,6 +24,8 @@
 #import <Matter/MTRClusterStateCacheContainer.h>
 #import <Matter/Matter.h>
 
+#import <stdatomic.h>
+
 #import "MTRCommandPayloadExtensions_Internal.h"
 #import "MTRDeviceClusterData.h"
 #import "MTRDeviceControllerLocalTestStorage.h"
@@ -8896,19 +8898,18 @@ static const unsigned kExpectedValueTestCachedValue = 3;
 - (dispatch_block_t)_holdMatterQueue
 {
     dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
-    __block BOOL released = NO;
-    [self addTeardownBlock:^{
-        if (!released) {
+    // The release can run on another queue while teardown runs, so it must signal exactly once from either.
+    __block atomic_bool released = false;
+    dispatch_block_t release = ^{
+        if (!atomic_exchange(&released, true)) {
             dispatch_semaphore_signal(matterQueueBlocker);
         }
-    }];
+    };
+    [self addTeardownBlock:release];
     [sController asyncDispatchToMatterQueue:^{
         dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
     } errorHandler:nil];
-    return ^{
-        released = YES;
-        dispatch_semaphore_signal(matterQueueBlocker);
-    };
+    return release;
 }
 
 
@@ -8929,7 +8930,8 @@ static const unsigned kExpectedValueTestCachedValue = 3;
     delegate.forceAttributeReportsIfMatchingCache = YES;
     delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
         for (NSDictionary<NSString *, id> * value in data) {
-            if ([value[MTRAttributePathKey] isEqual:path]) {
+            // An error report for the path carries no value, so it is not a read.
+            if ([value[MTRAttributePathKey] isEqual:path] && value[MTRDataKey] != nil && value[MTRErrorKey] == nil) {
                 @synchronized(events) {
                     [events addObject:@"read"];
                 }
@@ -9643,20 +9645,19 @@ static const unsigned kExpectedValueTestCachedValue = 3;
 - (dispatch_block_t)_holdMatterQueueSignalling:(dispatch_semaphore_t)reached
 {
     dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
-    __block BOOL released = NO;
-    [self addTeardownBlock:^{
-        if (!released) {
+    // The release can run on another queue while teardown runs, so it must signal exactly once from either.
+    __block atomic_bool released = false;
+    dispatch_block_t release = ^{
+        if (!atomic_exchange(&released, true)) {
             dispatch_semaphore_signal(matterQueueBlocker);
         }
-    }];
+    };
+    [self addTeardownBlock:release];
     [sController asyncDispatchToMatterQueue:^{
         dispatch_semaphore_signal(reached);
         dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
     } errorHandler:nil];
-    return ^{
-        released = YES;
-        dispatch_semaphore_signal(matterQueueBlocker);
-    };
+    return release;
 }
 
 - (void)test076_UserCommandWaitsForReadThroughThatHasSent
@@ -9774,21 +9775,21 @@ static const unsigned kExpectedValueTestCachedValue = 3;
     [self _queueReadThroughOfUserInvokeReadPathOnDevice:device];
     [self _waitForDeviceQueue:device];
     __block NSError * failure;
-    __block BOOL completed = NO;
+    __block NSDate * completedAt;
     NSDate * invokedAt = [NSDate now];
+    XCTestExpectation * invokeDone = [[XCTestExpectation alloc] initWithDescription:@"Invoke completed"];
     [self _userInvokeUnitTestingTestOnDevice:device expectedValue:@(9) token:nil completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
         failure = error;
-        completed = YES;
+        completedAt = [NSDate now];
+        [invokeDone fulfill];
     }];
     XCTAssertEqualObjects([device _attributeValueDictionaryForAttributePath:[self _expectedValueTestPath]][MTRValueKey], @(9));
 
-    // The bound plus slack, with the read still waiting for its session.
-    XCTestExpectation * sessionPending = [[XCTestExpectation alloc] initWithDescription:@"Session still not ready"];
-    sessionPending.inverted = YES;
-    [self waitForExpectations:@[ sessionPending ] timeout:(bound + 2)];
+    // The completion is posted to the main queue, so wait for it there, with the read still waiting for its session.
+    [self waitForExpectations:@[ invokeDone ] timeout:(bound + 2)];
     [self _waitForDeviceQueue:device];
 
-    XCTAssertTrue(completed, @"still waiting %.1f s after it was invoked", [[NSDate now] timeIntervalSinceDate:invokedAt]);
+    XCTAssertGreaterThanOrEqual([completedAt timeIntervalSinceDate:invokedAt], bound - 0.5, @"failed before its bound");
     XCTAssertEqual(failure.code, MTRErrorCodeTimeout);
     XCTAssertEqualObjects([device _attributeValueDictionaryForAttributePath:[self _expectedValueTestPath]][MTRValueKey], @(kExpectedValueTestCachedValue));
 
