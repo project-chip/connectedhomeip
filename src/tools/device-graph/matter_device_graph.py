@@ -255,9 +255,12 @@ def create_graph(wildcardResponse, xml_device_types, xml_namespaces=None, outfil
                 AddNodeLabel(subgraph[endpoint], endpoint, wildcardResponse, xml_device_types, True, xml_namespaces)
                 subgraph[endpoint].attr(rank="same", label='')
 
+                currentAggregatorTemp = currentAggregator
                 currentAggregator = subgraph[endpoint]
                 for c in tree[endpoint].children:
                     create_subgraph(c)
+
+                currentAggregator = currentAggregatorTemp
 
                 # required for ordering these correctly - for some reason graphiz puts these backwards if we don't have
                 # explicit edge ordering

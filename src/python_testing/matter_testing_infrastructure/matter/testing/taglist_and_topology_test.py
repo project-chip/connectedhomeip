@@ -311,8 +311,11 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
             pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep}
             endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = sorted(pl_set)
         else:
-            # if parts list is not reachable, remove the endpoint
-            endpoint_dict.pop(ep, None)
+            # if parts list is not reachable, make it empty
+            endpoint_dict[ep] = {}
+            endpoint_dict[ep][Clusters.Descriptor] = {}
+            endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = []
+            # for our purposes this is enough
 
     problems.extend(validate_root_parts_list(endpoint_dict))
 

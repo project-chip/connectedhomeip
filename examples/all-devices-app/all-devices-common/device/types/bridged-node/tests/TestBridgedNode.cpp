@@ -50,7 +50,7 @@ protected:
     TimerDelegateMock mTimerDelegate;
 };
 
-TEST_F(TestBridgedNode, StepsFromTheCurrentValue)
+TEST_F(TestBridgedNode, TestFullFamilyComposition)
 {
     DynamicEndpointIdAllocator allocator;
     BridgedNode bridgedNode(mTimerDelegate, "uniqueId", "nodeLabel");

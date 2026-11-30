@@ -1045,8 +1045,13 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             1, "Identify all endpoints that are roots of a tree-composition. Omit any endpoints that include the Content App device type.")
         _, tree = separate_endpoint_types(self.endpoints)
         # remove any endpoint with content app device type
-        tree = [ep for ep in tree if CONTENT_APP_DEVICE_TYPE in self.endpoints[ep]
-                [Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]]
+        tree = [
+            ep for ep in tree
+            if all(
+                d.deviceType != CONTENT_APP_DEVICE_TYPE
+                for d in self.endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]
+            )
+        ]
         roots = find_tree_roots(tree, self.endpoints)
 
         self.print_step(
