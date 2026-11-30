@@ -75,6 +75,10 @@ jobs:
                     stm32 STM32WBA65I-DK1 light \
                     out/stm32-stm32wba65i-dk1-light/STM32WBA65I-DK1-lighting.elf \
                     /tmp/bloat_reports/
+                  .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
+                    stm32 STM32WBA65I-DK1 lit \
+                    out/stm32-stm32wba65i-dk1-lit/STM32WBA65I-DK1-lit-icd-app.elf \
+                    /tmp/bloat_reports/
 
             - name: Uploading Size Reports
               uses: ./.github/actions/upload-size-reports
