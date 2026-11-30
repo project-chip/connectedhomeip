@@ -15,11 +15,9 @@
 #    limitations under the License.
 #
 
-from selectors import _PollLikeSelector
-from sys import platlibdir
-from copy import deepcopy
 import functools
 from collections import defaultdict
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, TypeAlias
 
@@ -90,6 +88,8 @@ def separate_endpoint_types(endpoint_dict: dict[int, Any]) -> tuple[list[int], l
 def validate_root_parts_list(endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
     problems: list[ProblemNotice] = []
     problems.extend(validate_parts_list(0, endpoint_dict))
+    if problems:
+        return problems
 
     all_ids = set(endpoint_dict.keys()) - {0,}
     root_parts_list = parts_list(0, endpoint_dict)

@@ -238,13 +238,13 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         # 13 - 12
         #    - 14 - 15
         #         - 16
-        # (17 is bridged-node)
+        # (17 is a bridged-node)
         # 17 - 18
         #    - 19 - 22
         # 20
         # 21
         endpoints[0] = create_endpoint([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], [0x16])
-        endpoints[1] = create_endpoint([], [1])  # Just using a random device id, as long as it's not the aggregator it's fine
+        endpoints[1] = create_endpoint([], [1])  # Just using a random device id, as long as it's not aggregator or bridged node it's fine
         endpoints[2] = create_endpoint([1, 3], [1])
         endpoints[3] = create_endpoint([4, 5], [1])
         endpoints[4] = create_endpoint([], [1])
@@ -260,7 +260,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         endpoints[14] = create_endpoint([15, 16], [1])
         endpoints[15] = create_endpoint([], [1])
         endpoints[16] = create_endpoint([], [1])
-        endpoints[17] = create_endpoint([18, 19, 22], [0x13])
+        endpoints[17] = create_endpoint([18, 19, 22], [0x13]) # bridged-node device type
         endpoints[18] = create_endpoint([], [1])
         endpoints[19] = create_endpoint([22], [1])
         endpoints[20] = create_endpoint([], [1])
@@ -348,7 +348,6 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
 
     def test_flat_list(self):
         endpoints = TestMatterTestingSupport.create_example_topology()
-        # check the aggregator endpoint to ensure it's ok - aggregator is on 11
         asserts.assert_equal(len(validate_flat_endpoints(endpoints)), 0, "Incorrect failure on flat list")
         # Remove one of the sub-children endpoints from the parts list - it should fail
         endpoints[11][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(14)
@@ -367,7 +366,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         asserts.assert_equal(find_tree_roots(tree, endpoints), {2, 6, 13, 19}, "Incorrect tree root list")
 
     def test_tag_list_problems(self):
-        # Right now, the whole endpoint list uses the same device id except for ep11, which is an aggregator
+        # Right now, the whole endpoint list uses the same device id except for ep11 and ep17, which are an aggregator and a bridged-node respectively
         # The relevant trees are
         # 2 - 1
         #   - 3 - 4
@@ -395,7 +394,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         asserts.assert_equal(device_types[2][1], {2, 1, 3, 4, 5, 9}, "device type list for ep 2 is incorrect")
         asserts.assert_equal(device_types[6][1], {6, 7, 8}, "device type list for ep 6 is incorrect")
         asserts.assert_equal(device_types[13][1], {13, 12, 14, 15, 16}, "device type list for ep 13 is incorrect")
-        asserts.assert_equal(device_types[19][1], {19, 22}, "device type list for ep 17 is incorrect")
+        asserts.assert_equal(device_types[19][1], {19, 22}, "device type list for ep 19 is incorrect")
 
         # every single one of these should have the same problem - they have no tags
         problems = find_tag_list_problems(roots, device_types, endpoints)
@@ -753,7 +752,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
 
     def test_build_tree(self):
         # Root node is 0
-        # We have two trees in the root node and two trees in the aggregator
+        # We have two trees in the root node and one tree in the aggregator and one in the bridged-node inside the aggregator
         # 2 - 1
         #   - 3 - 4
         #       - 5 - 9
@@ -764,7 +763,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         # 13 - 12
         #    - 14 - 15
         #         - 16
-        # (17 is bridged-node)
+        # (17 is a bridged-node)
         # 17 - 18
         #    - 19 - 22
         # 20
@@ -780,10 +779,10 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         for i in all_endpoints:
             asserts.assert_equal(tree[i].is_tree_root, i in tree_roots, f"Root node marking for endpoint {i} is incorrect")
 
-        aggregator_endpoints = [0, 11, 17]
+        flat_endpoints = [0, 11, 17]
         for i in all_endpoints:
-            asserts.assert_equal(tree[i].is_flat, i in aggregator_endpoints,
-                                 f"Aggregator marking for endpoint {i} is incorrect")
+            asserts.assert_equal(tree[i].is_flat, i in flat_endpoints,
+                                 f"Flat marking for endpoint {i} is incorrect")
 
         for i in all_endpoints:
             asserts.assert_equal(tree[i].endpoint, i, f"Incorrect endpoint number for endpoint {i}")
