@@ -323,6 +323,20 @@ void WiFiPAFLayer::SetWiFiPAFState(State state)
     mAppState = state;
 }
 
+void WiFiPAFLayer::SetPublisherSessionClosedHandler(OnPublisherSessionClosedFunct handler, void * appState)
+{
+    mOnPublisherSessionClosed       = handler;
+    mPublisherSessionClosedAppState = appState;
+}
+
+void WiFiPAFLayer::OnPublisherSessionClosed(uint32_t publishId)
+{
+    if (mOnPublisherSessionClosed != nullptr)
+    {
+        mOnPublisherSessionClosed(mPublisherSessionClosedAppState, publishId);
+    }
+}
+
 CHIP_ERROR WiFiPAFLayer::SendMessage(WiFiPAF::WiFiPAFSession & TxInfo, chip::System::PacketBufferHandle && msg)
 {
     WiFiPAFEndPoint * endPoint = sWiFiPAFEndPointPool.Find(reinterpret_cast<WIFIPAF_CONNECTION_OBJECT>(&TxInfo));

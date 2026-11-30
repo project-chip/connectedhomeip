@@ -645,6 +645,40 @@ TEST_F(TestCommissioningWindowManager, TestEnhancedWindowDoesNotAdvertiseOverWiF
 
     ResetDirtyFlags();
 }
+
+// Closing a PAF session cancels the window's publish instance. Only the window's own publish, while it
+// waits for PASE, is replaced; a PASE attempt in progress republishes through its own failure path.
+// The test has no Wi-Fi PAF publish frequencies, so the replacement publish fails and leaves no publish id.
+TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnlyWhileWaitingForPASE)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    chip::Testing::CommissioningWindowManagerTestAccess access(&commissionMgr);
+    constexpr uint32_t kWindowPublishId = 5;
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_TRUE(access.IsWiFiPAF());
+
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId + 1);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    commissionMgr.OnSessionEstablishmentStarted();
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+    commissionMgr.CloseCommissioningWindow();
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+
+    commissionMgr.CloseCommissioningWindow();
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    ResetDirtyFlags();
+}
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 
 TEST_F(TestCommissioningWindowManager, RevokeCommissioningClearsPASESession)

@@ -123,6 +123,9 @@ void CommissioningWindowManager::Shutdown()
     VerifyOrReturn(mContext.has_value());
 
     TEMPORARY_RETURN_IGNORED StopAdvertisement(/* aShuttingDown = */ true);
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+    WiFiPAF::WiFiPAFLayer::GetWiFiPAFLayer().SetPublisherSessionClosedHandler(nullptr, nullptr);
+#endif
 
     ResetState();
 }
@@ -200,6 +203,24 @@ void CommissioningWindowManager::HandleFailedAttempt(CHIP_ERROR err)
         }
     }
 }
+
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+void CommissioningWindowManager::OnWiFiPAFPublisherSessionClosed(void * appState, uint32_t publishId)
+{
+    auto * self = static_cast<CommissioningWindowManager *>(appState);
+    VerifyOrReturn(self->mIsWiFiPAF && self->mListeningForPASE && publishId == self->mPublishId);
+    // A PASE attempt in progress republishes through HandleFailedAttempt() if it fails.
+    VerifyOrReturn(!DeviceLayer::SystemLayer().IsTimerActive(HandleSessionEstablishmentTimeout, self));
+
+    ChipLogProgress(WiFiPAF, "Wi-Fi PAF session closed, publishing again");
+    self->mPublishId = WiFiPAF::kUndefinedWiFiPafSessionId;
+    CHIP_ERROR err   = DeviceLayer::ConnectivityMgr().SetWiFiPAFAdvertisingEnabled(true, self->mPublishId);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(WiFiPAF, "Failed to start Wi-Fi PAF publish: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+}
+#endif
 
 void CommissioningWindowManager::OnSessionEstablishmentStarted()
 {
@@ -541,6 +562,7 @@ CHIP_ERROR CommissioningWindowManager::StartAdvertisement()
     if (mIsWiFiPAF)
     {
         ChipLogProgress(WiFiPAF, "Starting Wi-Fi PAF publish");
+        WiFiPAF::WiFiPAFLayer::GetWiFiPAFLayer().SetPublisherSessionClosedHandler(OnWiFiPAFPublisherSessionClosed, this);
         auto err = DeviceLayer::ConnectivityMgr().SetWiFiPAFAdvertisingEnabled(true, mPublishId);
         if (err != CHIP_NO_ERROR)
         {

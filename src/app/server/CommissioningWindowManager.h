@@ -179,6 +179,7 @@ private:
     void SetBLE(bool ble) { mIsBLE = ble; }
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     void SetWiFiPAF(bool paf) { mIsWiFiPAF = paf; }
+    static void OnWiFiPAFPublisherSessionClosed(void * appState, uint32_t publishId);
 #endif
 
     CHIP_ERROR SetTemporaryDiscriminator(uint16_t discriminator);
