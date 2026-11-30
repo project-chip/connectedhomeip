@@ -213,7 +213,6 @@ private:
                 TransferSession::TransferAcceptData acceptData;
                 acceptData.ControlMode  = bdx::TransferControlFlags::kReceiverDrive;
                 acceptData.MaxBlockSize = mTransfer.GetTransferBlockSize();
-                acceptData.StartOffset  = mTransfer.GetStartOffset();
                 acceptData.Length       = mTransfer.GetTransferLength();
                 EXPECT_SUCCESS(mTransfer.AcceptTransfer(acceptData));
                 break;
