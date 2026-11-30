@@ -272,6 +272,7 @@ def load_run_environment(spec: str) -> contextlib.AbstractContextManager:
         if location.endswith(".py"):
             module_spec = importlib.util.spec_from_file_location(f"_run_environment_{pathlib.Path(location).stem}", location)
             module = importlib.util.module_from_spec(module_spec)
+            sys.modules[module_spec.name] = module
             module_spec.loader.exec_module(module)
         else:
             module = importlib.import_module(location)

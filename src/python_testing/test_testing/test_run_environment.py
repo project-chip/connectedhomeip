@@ -93,6 +93,25 @@ class TestRunEnvironment(unittest.TestCase):
         with run_python_test.load_run_environment(f"{self.env_path}:Recording one 'two words'") as prefixes:
             self.assertEqual(prefixes, (("one", "two words"), ("test-prefix",)))
 
+    def test_load_from_path_with_dataclass(self):
+        # dataclasses looks up the defining module in sys.modules to resolve string annotations.
+        path = os.path.join(self.dir.name, "dataclass_environment.py")
+        Path(path).write_text(textwrap.dedent('''
+            from __future__ import annotations
+
+            import contextlib
+            import dataclasses
+
+
+            @dataclasses.dataclass
+            class Environment(contextlib.AbstractContextManager):
+                arg: str
+
+                def __exit__(self, *exc_info):
+                    pass
+        '''))
+        self.assertEqual(run_python_test.load_run_environment(f"{path}:Environment a").arg, "a")
+
     def test_load_from_module(self):
         module = types.ModuleType("run_environment_test_module")
         exec(ENVIRONMENT_MODULE, module.__dict__)
