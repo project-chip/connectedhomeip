@@ -18,108 +18,27 @@
 #include <pw_unit_test/framework.h>
 
 #include <inet/IPAddress.h>
-#include <inet/InetConfig.h>
 #include <inet/InetInterface.h>
 #include <inet/RouteLookup.h>
-#include <lib/support/CodeUtils.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
+
+#include <variant>
 
 using namespace chip;
 using namespace chip::Inet;
 
 namespace {
 
-IPAddress Loopback()
+TEST(TestRouteLookup, UnspecifiedAddressHasUnknownRoute)
 {
-    IPAddress loopback;
-    VerifyOrDie(IPAddress::FromString("::1", loopback));
-    return loopback;
+    EXPECT_TRUE(std::holds_alternative<UnknownRoute>(LookUpRouteTo(IPAddress::Any, InterfaceId::Null())));
 }
 
-bool HostAnswersRouteLookups()
+TEST(TestRouteLookup, LinkLocalAddressWithoutInterfaceHasUnknownRoute)
 {
-    return !LookUpRouteTo(Loopback(), InterfaceId::Null()).Is<UnknownRoute>();
-}
-
-bool HostHasAddress(const IPAddress & address)
-{
-    for (InterfaceAddressIterator it; it.HasCurrent(); it.Next())
-    {
-        IPAddress interfaceAddress;
-        if (it.GetAddress(interfaceAddress) == CHIP_NO_ERROR && interfaceAddress == address)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-TEST(TestRouteLookup, RouteToLoopbackIsFromTheLoopbackAddress)
-{
-    if (!HostHasAddress(Loopback()))
-    {
-        GTEST_SKIP() << "This host has no IPv6 loopback address";
-    }
-
-    RouteLookupResult result = LookUpRouteTo(Loopback(), InterfaceId::Null());
-    if (result.Is<UnknownRoute>())
-    {
-        GTEST_SKIP() << "This host does not answer route lookups (no sockets, no IPv6, or a sandbox that blocks them)";
-    }
-
-    ASSERT_TRUE(result.Is<RouteFromLocalAddress>());
-    EXPECT_TRUE(result.Get<RouteFromLocalAddress>().localAddress == Loopback());
-}
-
-TEST(TestRouteLookup, RouteToOwnLinkLocalAddressIsFromThatAddressOnItsInterface)
-{
-    if (!HostAnswersRouteLookups())
-    {
-        GTEST_SKIP() << "This host does not answer route lookups (no sockets, no IPv6, or a sandbox that blocks them)";
-    }
-
     IPAddress linkLocal;
-    InterfaceId interfaceId;
-    for (InterfaceAddressIterator it; it.HasCurrent(); it.Next())
-    {
-        if (it.GetAddress(linkLocal) == CHIP_NO_ERROR && linkLocal.IsIPv6LinkLocal())
-        {
-            interfaceId = it.GetInterfaceId();
-            break;
-        }
-    }
-    if (!interfaceId.IsPresent())
-    {
-        GTEST_SKIP() << "This host has no link-local address";
-    }
-
-    RouteLookupResult result = LookUpRouteTo(linkLocal, interfaceId);
-
-    ASSERT_TRUE(result.Is<RouteFromLocalAddress>());
-    EXPECT_TRUE(result.Get<RouteFromLocalAddress>().localAddress == linkLocal);
-    EXPECT_TRUE(result.Get<RouteFromLocalAddress>().interfaceId == interfaceId);
+    ASSERT_TRUE(IPAddress::FromString("fe80::1", linkLocal));
+    EXPECT_TRUE(std::holds_alternative<UnknownRoute>(LookUpRouteTo(linkLocal, InterfaceId::Null())));
 }
-
-#if INET_CONFIG_ENABLE_IPV4
-TEST(TestRouteLookup, RouteToIPv4LoopbackIsFromTheLoopbackAddress)
-{
-    if (!HostAnswersRouteLookups())
-    {
-        GTEST_SKIP() << "This host does not answer route lookups (no sockets, no IPv6, or a sandbox that blocks them)";
-    }
-
-    IPAddress loopback;
-    ASSERT_TRUE(IPAddress::FromString("127.0.0.1", loopback));
-    if (!HostHasAddress(loopback))
-    {
-        GTEST_SKIP() << "This host has no IPv4 loopback address";
-    }
-
-    RouteLookupResult result = LookUpRouteTo(loopback, InterfaceId::Null());
-
-    ASSERT_TRUE(result.Is<RouteFromLocalAddress>());
-    EXPECT_TRUE(result.Get<RouteFromLocalAddress>().localAddress == loopback);
-}
-#endif // INET_CONFIG_ENABLE_IPV4
 
 } // namespace

@@ -18,7 +18,8 @@
 
 #include <inet/IPAddress.h>
 #include <inet/InetInterface.h>
-#include <lib/support/Variant.h>
+
+#include <variant>
 
 namespace chip {
 namespace Inet {
@@ -40,7 +41,7 @@ struct RouteFromLocalAddress
     InterfaceId interfaceId;
 };
 
-using RouteLookupResult = Variant<UnknownRoute, NoRoute, RouteFromLocalAddress>;
+using RouteLookupResult = std::variant<UnknownRoute, NoRoute, RouteFromLocalAddress>;
 
 /**
  * Looks up the host's route to `destination`. `interfaceId` is the interface that a destination needing one, such as a

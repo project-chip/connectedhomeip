@@ -121,7 +121,7 @@ class IgnoreRoutesScorer : public Dnssd::IPAddressSorter::IPAddressScorer
 public:
     Inet::RouteLookupResult LookUpRouteTo(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
     {
-        return Inet::RouteLookupResult::Create<Inet::UnknownRoute>();
+        return Inet::UnknownRoute{};
     }
 };
 

@@ -18,6 +18,7 @@
 #include <lib/dnssd/IPAddressSorter.h>
 
 #include <utility>
+#include <variant>
 
 #include <lib/support/SortUtils.h>
 #include <lib/support/TypeTraits.h>
@@ -69,7 +70,7 @@ IPAddressScorer * sScorer = nullptr;
 
 uint8_t IPAddressScorer::ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId)
 {
-    if (LookUpRouteTo(address, interfaceId).Is<Inet::NoRoute>())
+    if (std::holds_alternative<Inet::NoRoute>(LookUpRouteTo(address, interfaceId)))
     {
         return to_underlying(IpScore::kInvalid);
     }
@@ -104,7 +105,7 @@ uint8_t ScoreIPAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId
     {
         return sScorer->ScoreIPAddress(ip, interfaceId);
     }
-    if (Inet::LookUpRouteTo(ip, interfaceId).Is<Inet::NoRoute>())
+    if (std::holds_alternative<Inet::NoRoute>(Inet::LookUpRouteTo(ip, interfaceId)))
     {
         return to_underlying(IpScore::kInvalid);
     }

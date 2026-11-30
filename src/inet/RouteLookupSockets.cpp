@@ -16,38 +16,38 @@
  */
 
 #include <inet/RouteLookup.h>
+#include <inet/RouteLookupSockets.h>
 
 #include <inet/InetConfig.h>
-
-#if (CHIP_SYSTEM_CONFIG_USE_SOCKETS || CHIP_SYSTEM_CONFIG_USE_NETWORK_FRAMEWORK) && CHIP_SYSTEM_CONFIG_USE_BSD_IFADDRS
-#include <errno.h>
 #include <lib/support/FileDescriptor.h>
+
+#include <errno.h>
 #include <sys/socket.h>
+
+// SOCK_CLOEXEC not defined on all platforms, e.g. iOS/macOS:
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0
 #endif
 
 namespace chip {
 namespace Inet {
 
-#if (CHIP_SYSTEM_CONFIG_USE_SOCKETS || CHIP_SYSTEM_CONFIG_USE_NETWORK_FRAMEWORK) && CHIP_SYSTEM_CONFIG_USE_BSD_IFADDRS
 namespace {
 
 constexpr uint16_t kAnyPort = 9; // connect() needs a port, but nothing is sent to it.
 
 RouteLookupResult LookUpRouteToSockAddr(const SockAddr & remote, socklen_t remoteLength)
 {
-    FileDescriptor socketFd(socket(remote.any.sa_family, SOCK_DGRAM, 0));
+    FileDescriptor socketFd(socket(remote.any.sa_family, SOCK_DGRAM | SOCK_CLOEXEC, 0));
     if (socketFd.Get() < 0)
     {
-        // A host that doesn't support the address family has no route to any address in it.
-        return (errno == EAFNOSUPPORT) ? RouteLookupResult::Create<NoRoute>() : RouteLookupResult::Create<UnknownRoute>();
+        return RouteLookupResultForError(errno);
     }
 
-    // connect() on a datagram socket sends nothing. It picks the local address the host would send from, and fails with
-    // ENETUNREACH or EHOSTUNREACH when there is no route; any other failure says nothing about routing.
+    // connect() on a datagram socket sends nothing. It picks the local address the host would send from.
     if (connect(socketFd.Get(), &remote.any, remoteLength) != 0)
     {
-        return (errno == ENETUNREACH || errno == EHOSTUNREACH) ? RouteLookupResult::Create<NoRoute>()
-                                                               : RouteLookupResult::Create<UnknownRoute>();
+        return RouteLookupResultForError(errno);
     }
 
     SockAddr local        = {};
@@ -56,22 +56,32 @@ RouteLookupResult LookUpRouteToSockAddr(const SockAddr & remote, socklen_t remot
     if (getsockname(socketFd.Get(), &local.any, &localLength) != 0 ||
         IPAddress::GetIPAddressFromSockAddr(local.any, localAddress) != CHIP_NO_ERROR)
     {
-        return RouteLookupResult::Create<UnknownRoute>();
+        return UnknownRoute{};
     }
 
     // A link-local IPv6 address is only unique on its link, so only the socket knows its interface.
     const InterfaceId localInterfaceId = (local.any.sa_family == AF_INET6 && local.in6.sin6_scope_id != 0)
         ? InterfaceId(local.in6.sin6_scope_id)
         : InterfaceId::FromIPAddress(localAddress);
-    return RouteLookupResult::Create<RouteFromLocalAddress>(RouteFromLocalAddress{ localAddress, localInterfaceId });
+    return RouteFromLocalAddress{ localAddress, localInterfaceId };
 }
 
 } // namespace
-#endif
+
+RouteLookupResult RouteLookupResultForError(int error)
+{
+    // A host that doesn't support the address family has no route to any address in it, and connect() on a datagram
+    // socket fails with ENETUNREACH (Linux) or EHOSTUNREACH (Darwin) when there is no route. Other errors say nothing
+    // about routing.
+    if (error == EAFNOSUPPORT || error == ENETUNREACH || error == EHOSTUNREACH)
+    {
+        return NoRoute{};
+    }
+    return UnknownRoute{};
+}
 
 RouteLookupResult LookUpRouteTo(const IPAddress & destination, InterfaceId interfaceId)
 {
-#if (CHIP_SYSTEM_CONFIG_USE_SOCKETS || CHIP_SYSTEM_CONFIG_USE_NETWORK_FRAMEWORK) && CHIP_SYSTEM_CONFIG_USE_BSD_IFADDRS
     SockAddr remote = {};
     socklen_t remoteLength;
     if (destination.IsIPv6())
@@ -81,7 +91,7 @@ RouteLookupResult LookUpRouteTo(const IPAddress & destination, InterfaceId inter
         {
             if (!interfaceId.IsPresent())
             {
-                return RouteLookupResult::Create<UnknownRoute>();
+                return UnknownRoute{};
             }
             remote.in6.sin6_scope_id = interfaceId.GetPlatformInterface();
         }
@@ -101,13 +111,10 @@ RouteLookupResult LookUpRouteTo(const IPAddress & destination, InterfaceId inter
 #endif // INET_CONFIG_ENABLE_IPV4
     else
     {
-        return RouteLookupResult::Create<UnknownRoute>();
+        return UnknownRoute{};
     }
 
     return LookUpRouteToSockAddr(remote, remoteLength);
-#else
-    return RouteLookupResult::Create<UnknownRoute>();
-#endif
 }
 
 } // namespace Inet

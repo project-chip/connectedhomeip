@@ -84,9 +84,9 @@ public:
     {
         if (address == mUnroutable)
         {
-            return Inet::RouteLookupResult::Create<Inet::NoRoute>();
+            return Inet::NoRoute{};
         }
-        return Inet::RouteLookupResult::Create<Inet::UnknownRoute>();
+        return Inet::UnknownRoute{};
     }
 
 private:
