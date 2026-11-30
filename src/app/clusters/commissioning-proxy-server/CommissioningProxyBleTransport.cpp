@@ -415,9 +415,10 @@ CHIP_ERROR CommissioningProxyBleTransport::ProxyBleDelegate::SetEndPoint(BLEEndP
 
 CHIP_ERROR CommissioningProxyBleTransport::BgScanHardware::StartHardwareScan()
 {
-    // A pending connect needs the single BLE scanner. On BUSY the registry keeps the
-    // request and starts the scan when the transport resumes background scanning.
-    VerifyOrReturnError(!mOwner.mPendingConnect.has_value(), CHIP_ERROR_BUSY);
+    // A pending connect or a foreground scan holds the single BLE scanner. On BUSY the
+    // registry keeps the request and starts the scan when the transport resumes background
+    // scanning.
+    VerifyOrReturnError(!mOwner.mPendingConnect.has_value() && !mOwner.mScanInProgress, CHIP_ERROR_BUSY);
     return mOwner.mAdapter.StartScan(HandleBackgroundScanResult, &mOwner);
 }
 
@@ -638,11 +639,6 @@ CHIP_ERROR CommissioningProxyBleTransport::TryStartCentralConnect()
     // Install our BleLayerDelegate wrapper; a second call does nothing.
     mProxyDelegate.Install();
 
-    // The connect's NewBleConnectionByDiscriminator uses the single BLE scanner. Pause
-    // any running background scan so it does not contend for the scanner; it resumes
-    // once the session closes (OnAllSessionsClosed) or the connect fails.
-    PauseBgScan();
-
     SetupDiscriminator setupDisc;
     setupDisc.SetLongValue(discriminator);
 
@@ -744,12 +740,13 @@ Status CommissioningProxyBleTransport::Connect(app::CommandHandler * commandObj,
     }
 
     // BLE cannot scan while it connects, so a ProxyConnectRequest ends a running
-    // ProxyScanRequest, which reports the results collected so far. The background scan
-    // stays paused until the connect fails or the session it opens closes.
+    // ProxyScanRequest, which reports the results collected so far, and pauses the
+    // background scan.
     if (mScanInProgress)
     {
         FinishForegroundScan();
     }
+    PauseBgScan();
 
     if (TryStartCentralConnect() != CHIP_NO_ERROR)
     {
@@ -903,8 +900,9 @@ Status CommissioningProxyBleTransport::BgScanStart(System::Clock::Seconds16 time
                                                    FabricIndex fabricIndex, NodeId nodeId)
 {
     // BLE has no Wi-Fi bands: register with the kBle transport and empty bands. The
-    // registry starts the hardware scan, or defers it while a BLE connect is pending or
-    // the scanner is held (StartScan reports BUSY).
+    // registry starts the hardware scan, or defers it while a BLE connect or a foreground
+    // scan holds the scanner, or something outside the transport does (StartScan reports
+    // BUSY).
     return mBgScan.Start(fabricIndex, nodeId, BitMask<CapabilitiesBitmap>(CapabilitiesBitmap::kBle), BitMask<WiFiBandBitmap>{},
                          timeout);
 }

@@ -420,6 +420,24 @@ TEST_F(TestCommissioningProxyBleTransport, ForegroundScanTakesTheScannerFromTheB
     EXPECT_TRUE(adapter.IsScanning());
 }
 
+TEST_F(TestCommissioningProxyBleTransport, BackgroundScanStartWaitsForAForegroundScan)
+{
+    ASSERT_EQ(transport.Scan(System::Clock::Seconds16(10)), Status::Success);
+    ASSERT_EQ(adapter.startScanCalls, 1u);
+
+    // The foreground scan holds the scanner, so neither the request nor a refresh of it
+    // asks the adapter to scan.
+    EXPECT_EQ(transport.BgScanStart(System::Clock::Seconds16(30), BitMask<WiFiBandBitmap>{}, /*fabricIndex=*/1, /*nodeId=*/0x11),
+              Status::Success);
+    EXPECT_EQ(transport.BgScanStart(System::Clock::Seconds16(30), BitMask<WiFiBandBitmap>{}, /*fabricIndex=*/1, /*nodeId=*/0x11),
+              Status::Success);
+    EXPECT_EQ(adapter.startScanCalls, 1u);
+
+    mockTimer.AdvanceClock(System::Clock::Seconds16(10));
+    EXPECT_EQ(adapter.startScanCalls, 2u);
+    EXPECT_TRUE(adapter.IsScanning());
+}
+
 // ---------------------------------------------------------------------------
 // Late discovery results: a result the platform queued before a scan stopped
 // must not be attributed to whatever runs after it.
@@ -603,9 +621,14 @@ TEST_F(TestCommissioningProxyBleTransport, ConnectFailsWhenTheCentralRoleSwitchF
 {
     HostedTransport host{ mockTimer, transport };
     ClusterTester tester(host.cluster);
-    adapter.enableCentralRoleResult = CHIP_ERROR_BUSY;
+    // Timeout 0: the background scan arms no timer of its own.
+    ASSERT_EQ(transport.BgScanStart(System::Clock::Seconds16(0), BitMask<WiFiBandBitmap>{}, /*fabricIndex=*/1, /*nodeId=*/0x11),
+              Status::Success);
+    const unsigned startsBeforeConnect = adapter.startScanCalls;
+    adapter.enableCentralRoleResult    = CHIP_ERROR_BUSY;
 
-    [[maybe_unused]] auto pending   = tester.Invoke(MakeBleConnectRequest(/*timeoutSeconds=*/30));
+    [[maybe_unused]] auto pending = tester.Invoke(MakeBleConnectRequest(/*timeoutSeconds=*/30));
+    EXPECT_FALSE(adapter.IsScanning());
     adapter.enableCentralRoleResult = CHIP_ERROR_INTERNAL;
     mockTimer.AdvanceClock(System::Clock::Seconds16(1));
 
@@ -613,6 +636,8 @@ TEST_F(TestCommissioningProxyBleTransport, ConnectFailsWhenTheCentralRoleSwitchF
     EXPECT_EQ(tester.GetCommandHandler().GetLastStatus().status, ClusterStatusCode(Status::Failure));
     EXPECT_FALSE(transport.IsConnectPending());
     EXPECT_EQ(mockTimer.ActiveCount(), 0u);
+    EXPECT_EQ(adapter.startScanCalls, startsBeforeConnect + 1);
+    EXPECT_TRUE(adapter.IsScanning());
 }
 
 // A Timeout of 0 means no timeout, so only a cancel ends the wait.
@@ -730,13 +755,21 @@ TEST_F(TestCommissioningProxyBleTransport, ConnectPausesTheBackgroundScanUntilIt
     const unsigned startsBeforeConnect = adapter.startScanCalls;
     const unsigned stopsBeforeConnect  = adapter.stopScanCalls;
 
-    [[maybe_unused]] auto pending = tester.Invoke(MakeBleConnectRequest(/*timeoutSeconds=*/20));
+    // The pause starts with the wait for the central role, before the connect itself.
+    adapter.enableCentralRoleResult = CHIP_ERROR_BUSY;
+    [[maybe_unused]] auto pending   = tester.Invoke(MakeBleConnectRequest(/*timeoutSeconds=*/20));
+    EXPECT_EQ(blePlatform.newConnectionCalls, 0u);
+    EXPECT_EQ(adapter.stopScanCalls, stopsBeforeConnect + 1);
+    EXPECT_FALSE(adapter.IsScanning());
+
+    adapter.enableCentralRoleResult = CHIP_NO_ERROR;
+    mockTimer.AdvanceClock(System::Clock::Seconds16(1));
     ASSERT_EQ(blePlatform.newConnectionCalls, 1u);
     EXPECT_TRUE(transport.IsConnectPending());
     EXPECT_EQ(adapter.stopScanCalls, stopsBeforeConnect + 1);
     EXPECT_FALSE(adapter.IsScanning());
 
-    mockTimer.AdvanceClock(System::Clock::Seconds16(20));
+    mockTimer.AdvanceClock(System::Clock::Seconds16(19));
     ASSERT_TRUE(tester.GetCommandHandler().HasStatus());
     EXPECT_EQ(tester.GetCommandHandler().GetLastStatus().status, ClusterStatusCode(Status::Timeout));
     EXPECT_EQ(adapter.startScanCalls, startsBeforeConnect + 1);
