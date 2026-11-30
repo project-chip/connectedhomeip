@@ -24,7 +24,6 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <fcntl.h> // For file descriptor operations
 #include <filesystem>
 #include <fstream>
 #include <gst/app/gstappsink.h>
@@ -32,11 +31,10 @@
 #include <gst/video/video.h>
 #include <iostream>
 #include <lib/support/logging/CHIPLogging.h>
-#include <limits.h>          // For PATH_MAX
-#include <linux/videodev2.h> // For V4L2 definitions
+#include <limits.h> // For PATH_MAX
 #include <memory>
 #include <platform/CHIPDeviceLayer.h>
-#include <sys/ioctl.h>
+#include <unistd.h> // For readlink
 
 // Timeout for video pipeline to go to playing state.
 #define VIDEO_PIPELINE_PLAY_TIMEOUT 5
@@ -627,11 +625,6 @@ CameraDevice::CameraDevice()
 CameraDevice::~CameraDevice()
 {
     StopCameraCapturePipeline();
-
-    if (videoDeviceFd != -1)
-    {
-        close(videoDeviceFd);
-    }
 }
 
 void CameraDevice::Init()
@@ -679,21 +672,6 @@ CameraError CameraDevice::InitializeCameraDevice()
     {
         gst_init(nullptr, nullptr);
         gstreamerInitialized = true;
-    }
-
-    if (LinuxDeviceOptions::GetInstance().cameraTestVideosrc)
-    {
-        ChipLogProgress(Camera, "Using test video source, skipping physical camera initialization");
-        return CameraError::SUCCESS;
-    }
-
-    ChipLogDetail(Camera, "InitializeCameraDevice: %s", mVideoDevicePath.c_str());
-
-    videoDeviceFd = open(mVideoDevicePath.c_str(), O_RDWR);
-    if (videoDeviceFd == -1)
-    {
-        ChipLogError(Camera, "Error opening video device: %s at %s", strerror(errno), mVideoDevicePath.c_str());
-        return CameraError::ERROR_INIT_FAILED;
     }
 
     return CameraError::SUCCESS;
@@ -748,8 +726,9 @@ GstElement * CameraDevice::CreateCameraCapturePipeline(const std::string & devic
                 g_object_set(source, "device", device.c_str(), "do-timestamp", TRUE, nullptr);
             }
             break;
-        case GstreamerPipepline::CameraType::kFailure:
-            if (videoDeviceFd != -1)
+        case GstreamerPipepline::CameraType::kFailure: {
+            std::error_code ec;
+            if (std::filesystem::exists(device, ec))
             {
                 ChipLogProgress(Camera, "Camera capture pipeline: using V4L2 source at %s", device.c_str());
                 source = gst_element_factory_make("v4l2src", "source");
@@ -766,6 +745,7 @@ GstElement * CameraDevice::CreateCameraCapturePipeline(const std::string & devic
                 return nullptr;
             }
             break;
+        }
         }
     }
 
@@ -1465,28 +1445,6 @@ GstElement * CameraDevice::CreateAudioPlaybackPipeline(CameraError & error)
     }
 
     return pipeline;
-}
-
-// Helper function to set V4L2 control
-CameraError CameraDevice::SetV4l2Control(uint32_t controlId, int value)
-{
-    if (videoDeviceFd == -1)
-    {
-        return CameraError::ERROR_INIT_FAILED;
-    }
-
-    v4l2_control control;
-    control.id    = controlId;
-    control.value = value;
-
-    if (ioctl(videoDeviceFd, VIDIOC_S_CTRL, &control) == -1)
-    {
-        ChipLogError(Camera, "Error setting V4L2 control: %s", strerror(errno));
-
-        return CameraError::ERROR_CONFIG_FAILED;
-    }
-
-    return CameraError::SUCCESS;
 }
 
 // Find the closest allocated snapshot stream with resolution >= requested, or closest possible

@@ -396,7 +396,6 @@ public:
     void HandleBranchRuntimeError(GstElement * faultedPipeline, GstElement * faultedBranch);
 
 private:
-    int videoDeviceFd            = -1;
     std::string mVideoDevicePath = kDefaultVideoDevicePath;
     std::vector<VideoStream> mVideoStreams;       // Vector to hold available video streams
     std::vector<AudioStream> mAudioStreams;       // Vector to hold available audio streams
@@ -421,8 +420,6 @@ private:
 
     GstElement * CreateAudioPipeline(const std::string & device, int channels, int sampleRate, int bitRate, CameraError & error);
     GstElement * CreateAudioPlaybackPipeline(CameraError & error);
-
-    CameraError SetV4l2Control(uint32_t controlId, int value);
 
     bool MatchClosestSnapshotParams(const VideoResolutionStruct & requested, VideoResolutionStruct & outResolution,
                                     chip::app::Clusters::CameraAvStreamManagement::ImageCodecEnum & outCodec);
