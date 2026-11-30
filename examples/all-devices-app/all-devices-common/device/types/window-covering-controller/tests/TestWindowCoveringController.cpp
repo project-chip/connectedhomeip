@@ -409,6 +409,7 @@ TEST_F(TestWindowCoveringController, UnicastBindingQueuesCommandUntilSessionIsEs
     constexpr FabricIndex kUnknownFabricIndex = 200;
     ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(Binding::TableEntry::ForNode(
         kUnknownFabricIndex, 0x1234 /* node */, kControllerEndpoint, 1 /* remote */, WindowCovering::Id)));
+    const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
 
     WindowCoveringController controller(MakeConfig(mBindingHandler));
     ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
@@ -416,6 +417,9 @@ TEST_F(TestWindowCoveringController, UnicastBindingQueuesCommandUntilSessionIsEs
     const uint32_t sentBefore = GetLoopback().mSentMessageCount;
     EXPECT_SUCCESS(controller.Dispatch(MakeCommand<WindowCovering::Commands::UpOrOpen::Type>()));
     EXPECT_EQ(GetLoopback().mSentMessageCount, sentBefore);
+
+    // The queued command is freed only when its pending notification is removed.
+    EXPECT_SUCCESS(mBindingManager.UnicastBindingRemoved(bindingIndex));
 
     controller.Unregister(mProvider);
 }

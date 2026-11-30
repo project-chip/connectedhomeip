@@ -49,7 +49,7 @@ To update or validate this list manually, follow these steps:
         - **Blocked**: One or more mandatory clusters are missing (listed in the
           `Missing Clusters` column without an `[O]` suffix).
 
-## Implemented Device Types (62 total)
+## Implemented Device Types (63 total)
 
 | #   | Device Type Name               | ID            | Missing Clusters                                                                                                                                                                                            | Notes                       |
 | --- | ------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
@@ -115,7 +115,7 @@ To update or validate this list manually, follow these steps:
 | 60  | Water Leak Detector            | 67 (0x0043)   |                                                                                                                                                                                                             |                             |
 | 61  | Water Valve                    | 66 (0x0042)   |                                                                                                                                                                                                             |                             |
 | 62  | Window Covering                | 514 (0x0202)  |                                                                                                                                                                                                             |                             |
-| 62  | Window Covering Controller     | 515 (0x0203)  |                                                                                                                                                                                                             |                             |
+| 63  | Window Covering Controller     | 515 (0x0203)  |                                                                                                                                                                                                             |                             |
 
 ## Unimplemented Device Types (42 total)
 
