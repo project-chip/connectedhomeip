@@ -43,10 +43,10 @@ usage() {
     exit 2
 }
 case "${1-}" in
---unpack) [ $# = 3 ] || usage ;;
---remove) [ $# = 2 ] || usage ;;
--* | "") usage ;;
-*) [ $# -ge 2 ] || usage ;;
+    --unpack) [ $# = 3 ] || usage ;;
+    --remove) [ $# = 2 ] || usage ;;
+    -* | "") usage ;;
+    *) [ $# -ge 2 ] || usage ;;
 esac
 
 if [ "$(id -u)" = 0 ]; then
@@ -63,15 +63,15 @@ else
 fi
 
 case "$1" in
---unpack)
-    tarball=$(realpath "$2") rootfs=$3
-    $as_root rm -rf "$rootfs"
-    mkdir "$rootfs"
-    exec $as_root tar -xf "$tarball" -C "$rootfs"
-    ;;
---remove)
-    exec $as_root rm -rf "$2"
-    ;;
+    --unpack)
+        tarball=$(realpath "$2") rootfs=$3
+        $as_root rm -rf "$rootfs"
+        mkdir "$rootfs"
+        exec $as_root tar -xf "$tarball" -C "$rootfs"
+        ;;
+    --remove)
+        exec $as_root rm -rf "$2"
+        ;;
 esac
 
 rootfs=$(realpath "$1")
