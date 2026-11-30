@@ -34,6 +34,21 @@ constexpr size_t kMaxLabelLength      = 32;
 // CurrentEffectID and CurrentSpeed are nullable uint16_t, which reserves 0xFFFF for null.
 constexpr uint16_t kMaxEncodableValue = 0xFFFE;
 
+bool StructureContainsContextTag(const TLV::TLVReader & structureReader, uint8_t tagNumber)
+{
+    TLV::TLVReader reader(structureReader);
+    TLV::TLVType containerType;
+    VerifyOrReturnValue(reader.EnterContainer(containerType) == CHIP_NO_ERROR, false);
+    while (reader.Next() == CHIP_NO_ERROR)
+    {
+        if (reader.GetTag() == TLV::ContextTag(tagNumber))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 CHIP_ERROR ValidateAvailableEffects(Span<const Structs::EffectStruct::Type> effects)
 {
     VerifyOrReturnError(effects.size() <= kMaxAvailableEffects, CHIP_ERROR_INVALID_ARGUMENT);
@@ -97,6 +112,7 @@ const Structs::EffectStruct::Type * DynamicLightingCluster::FindEffect(uint16_t 
 DataModel::ActionReturnStatus DynamicLightingCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                     AttributeValueEncoder & encoder)
 {
+    VerifyOrReturnError(IsStarted(), CHIP_ERROR_INCORRECT_STATE);
     switch (request.path.mAttributeId)
     {
     case ClusterRevision::Id:
@@ -123,6 +139,7 @@ DataModel::ActionReturnStatus DynamicLightingCluster::ReadAttribute(const DataMo
 DataModel::ActionReturnStatus DynamicLightingCluster::WriteAttribute(const DataModel::WriteAttributeRequest & request,
                                                                      AttributeValueDecoder & decoder)
 {
+    VerifyOrReturnError(IsStarted(), CHIP_ERROR_INCORRECT_STATE);
     switch (request.path.mAttributeId)
     {
     case CurrentSpeed::Id: {
@@ -154,6 +171,9 @@ CHIP_ERROR DynamicLightingCluster::Attributes(const ConcreteClusterPath & path,
 
 DataModel::ActionReturnStatus DynamicLightingCluster::StartEffect(TLV::TLVReader & input_arguments)
 {
+    VerifyOrReturnError(StructureContainsContextTag(input_arguments, to_underlying(Commands::StartEffect::Fields::kEffectID)),
+                        Status::InvalidCommand);
+
     Commands::StartEffect::DecodableType commandData;
     ReturnErrorOnFailure(DataModel::Decode(input_arguments, commandData));
 
@@ -191,6 +211,7 @@ std::optional<DataModel::ActionReturnStatus> DynamicLightingCluster::InvokeComma
                                                                                    chip::TLV::TLVReader & input_arguments,
                                                                                    CommandHandler * handler)
 {
+    VerifyOrReturnError(IsStarted(), CHIP_ERROR_INCORRECT_STATE);
     switch (request.path.mCommandId)
     {
     case Commands::StartEffect::Id:

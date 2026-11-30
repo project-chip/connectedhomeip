@@ -216,15 +216,15 @@ TEST_F(TestDynamicLightingCluster, StartupRejectsInvalidEffects)
     };
     const Case cases[] = {
         { "duplicate id", [](auto & e) { e[1].effectID           = e[0].effectID; } },
-        { "duplicate label", [](auto & e) { e[1].label = e[0].label; } },
-        { "empty label", [](auto & e) { e[0].label = CharSpan(); } },
-        { "label too long", [](auto & e) { e[0].label = "123456789012345678901234567890123"_span; } },
-        { "reserved effect id", [](auto & e) { e[0].effectID = 0xFFFF; } },
-        { "unknown source", [](auto & e) { e[0].source = static_cast<EffectSourceEnum>(3); } },
-        { "zero max speed", [](auto & e) { e[0].maxSpeed = 0; } },
-        { "reserved max speed", [](auto & e) { e[0].maxSpeed = 0xFFFF; } },
+        { "duplicate label", [](auto & e) { e[1].label           = e[0].label; } },
+        { "empty label", [](auto & e) { e[0].label               = CharSpan(); } },
+        { "label too long", [](auto & e) { e[0].label            = "123456789012345678901234567890123"_span; } },
+        { "reserved effect id", [](auto & e) { e[0].effectID     = 0xFFFF; } },
+        { "unknown source", [](auto & e) { e[0].source           = static_cast<EffectSourceEnum>(3); } },
+        { "zero max speed", [](auto & e) { e[0].maxSpeed         = 0; } },
+        { "reserved max speed", [](auto & e) { e[0].maxSpeed     = 0xFFFF; } },
         { "zero default speed", [](auto & e) { e[0].defaultSpeed = 0; } },
-        { "default above max", [](auto & e) { e[0].defaultSpeed = e[0].maxSpeed + 1; } },
+        { "default above max", [](auto & e) { e[0].defaultSpeed  = e[0].maxSpeed + 1; } },
     };
 
     for (const auto & testCase : cases)
@@ -564,4 +564,58 @@ TEST_F(TestDynamicLightingCluster, StopEffectRejectsMalformedCommandFieldsWithou
         EXPECT_EQ(delegate.stopCalls, 0);
         EXPECT_EQ(ReadEffectID(tester), DataModel::MakeNullable<uint16_t>(kFireplaceId));
     }
+}
+
+TEST_F(TestDynamicLightingCluster, FailedStartupRejectsReadsWritesAndCommands)
+{
+    TestDelegate badDelegate;
+    badDelegate.effects[1].effectID = badDelegate.effects[0].effectID;
+    DynamicLightingCluster badCluster(kRootEndpointId, badDelegate);
+    ASSERT_EQ(badCluster.Startup(testContext.Get()), CHIP_ERROR_INVALID_ARGUMENT);
+
+    ClusterTester tester(badCluster);
+
+    Attributes::AvailableEffects::TypeInfo::DecodableType availableEffects;
+    EXPECT_FALSE(tester.ReadAttribute(Attributes::AvailableEffects::Id, availableEffects).IsSuccess());
+    EXPECT_FALSE(tester.WriteAttribute(Attributes::CurrentSpeed::Id, static_cast<uint16_t>(1)).IsSuccess());
+
+    auto result = tester.Invoke(MakeStart(kFireplaceId, 1));
+    ASSERT_TRUE(result.status.has_value());
+    EXPECT_FALSE(result.status->IsSuccess());
+    EXPECT_EQ(badDelegate.startCalls, 0);
+}
+
+TEST_F(TestDynamicLightingCluster, StartEffectRejectsMissingEffectID)
+{
+    TestDelegate zeroIdDelegate;
+    zeroIdDelegate.effects[0].effectID = 0;
+    DynamicLightingCluster zeroIdCluster(kRootEndpointId, zeroIdDelegate);
+    ASSERT_SUCCESS(zeroIdCluster.Startup(testContext.Get()));
+
+    uint8_t buffer[16];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+    TLV::TLVType containerType;
+    ASSERT_SUCCESS(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, containerType));
+    ASSERT_SUCCESS(writer.Put(TLV::ContextTag(Commands::StartEffect::Fields::kSpeed), static_cast<uint16_t>(1)));
+    ASSERT_SUCCESS(writer.EndContainer(containerType));
+    ASSERT_SUCCESS(writer.Finalize());
+
+    TLV::TLVReader reader;
+    reader.Init(buffer, writer.GetLengthWritten());
+    ASSERT_SUCCESS(reader.Next());
+
+    MockCommandHandler handler;
+    const DataModel::InvokeRequest request({ kRootEndpointId, DynamicLighting::Id, Commands::StartEffect::Id },
+                                           handler.GetSubjectDescriptor());
+    auto status = zeroIdCluster.InvokeCommand(request, reader, &handler);
+
+    ASSERT_TRUE(status.has_value());
+    EXPECT_EQ(status->GetStatusCode().GetStatus(), Status::InvalidCommand);
+    EXPECT_EQ(zeroIdDelegate.startCalls, 0);
+
+    ClusterTester tester(zeroIdCluster);
+    EXPECT_EQ(Start(tester, MakeStart(0, 1)), Status::Success);
+    EXPECT_EQ(zeroIdDelegate.lastStartedId, 0);
+    zeroIdCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
