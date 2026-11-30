@@ -251,13 +251,7 @@ public class ContentAppAgentService extends Service {
         // Release the waiting caller instead of letting it block until the timeout.
         responseRegistry.receivedMessageResponse(
             messageId,
-            "{\""
-                + FAILURE_KEY
-                + "\":{\""
-                + FAILURE_STATUS_KEY
-                + "\":"
-                + FAILED_UNKNOWN
-                + "}}");
+            "{\"" + FAILURE_KEY + "\":{\"" + FAILURE_STATUS_KEY + "\":" + FAILED_UNKNOWN + "}}");
         return START_NOT_STICKY;
       }
       String response = new String(rawBytes, StandardCharsets.UTF_8);

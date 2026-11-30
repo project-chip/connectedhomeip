@@ -294,7 +294,7 @@ class _ThreadTopology:
 
 def _joiner_helper_launch_cmd(b64_joiner: str) -> str:
     """Returns the sh command that decodes the joiner helper synchronously, then backgrounds only python3."""
-    decode_step = 'echo %s | tr "_-" "/+" | base64 -d > /tmp/joiner_helper.py || exit 1' % b64_joiner
+    decode_step = f'echo {b64_joiner} | tr "_-" "/+" | base64 -d > /tmp/joiner_helper.py || exit 1'
     return (
         'sh -c "kill -9 $(cat /tmp/joiner_helper.pid 2>/dev/null) 2>/dev/null || true; '
         + decode_step
@@ -621,7 +621,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
     def _stage_chiptool_apk_if_needed(self, req_device_id: str) -> None:
         # Cirque device ids are Docker container ids, which docker cp accepts directly.
         try:
-            cp_target = '%s:/tmp/CHIPTool.apk' % req_device_id
+            cp_target = f'{req_device_id}:/tmp/CHIPTool.apk'
             cp_res = subprocess.run(
                 ['docker', 'cp', str(CHIP_TOOL_APK_PATH), cp_target],
                 capture_output=True,
@@ -780,7 +780,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         rlocs.update(int(v, 16) for v in re.findall(r'\|\s*0x([0-9a-fA-F]{1,4})\s*\|', neighbor_out))
         self.assertTrue(
             snapshot.rloc_int() in rlocs,
-            'TBR RLOC16 %s not found in EndDevice parent or neighbor table' % snapshot.rloc16,
+            f'TBR RLOC16 {snapshot.rloc16} not found in EndDevice parent or neighbor table',
         )
 
     def _assert_end_device_matches_mesh(self, server_id: str, snapshot: ThreadMeshSnapshot) -> None:

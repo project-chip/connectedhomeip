@@ -372,7 +372,7 @@ class _NsdPublishedService:
     def matches_failure(self, fail_key: str) -> bool:
         if not self.active or self.confirmed:
             return False
-        map_key = '%s:%s' % (self.service_type, self.requested_name)
+        map_key = f'{self.service_type}:{self.requested_name}'
         return fail_key in (self.requested_name, map_key)
 
 
@@ -602,8 +602,8 @@ def _extract_udp_segment(eth_frame) -> UdpSegment | None:
     """Extracts a UdpSegment from an Ethernet IPv4/IPv6 UDP frame, or returns None."""
     if len(eth_frame) < 14:
         return None
-    dst_mac = ':'.join('%02x' % b for b in eth_frame[0:6])
-    src_mac = ':'.join('%02x' % b for b in eth_frame[6:12])
+    dst_mac = ':'.join(f'{b:02x}' for b in eth_frame[0:6])
+    src_mac = ':'.join(f'{b:02x}' for b in eth_frame[6:12])
     ethertype = struct.unpack('!H', eth_frame[12:14])[0]
     l3_off = 14
     while ethertype in (0x8100, 0x88A8) and len(eth_frame) >= l3_off + 4:
@@ -1194,7 +1194,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         pcap_dir = os.environ.get('CIRQUE_PCAP_DIR') or os.environ.get('DEVICE_LOG_DIR')
         self.assertTrue(bool(pcap_dir and os.path.isdir(pcap_dir)), f'pcap_dir not found: {pcap_dir}')
         pcap_path = os.path.join(pcap_dir, 'wifi_medium.pcap')
-        self.assertTrue(os.path.isfile(pcap_path), 'wifi_medium.pcap not found in %s' % pcap_dir)
+        self.assertTrue(os.path.isfile(pcap_path), f'wifi_medium.pcap not found in {pcap_dir}')
 
         active_ips = self._active_ips if hasattr(self, '_active_ips') else {}
         tv_spec = self._resolve_guest_endpoint(

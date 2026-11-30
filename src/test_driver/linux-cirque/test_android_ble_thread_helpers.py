@@ -297,7 +297,7 @@ class AndroidBleThreadHelpersTest(unittest.TestCase):
                     self.assertLogs(harness.logger, level='INFO') as logs:
                 harness._stage_chiptool_apk_if_needed(container_id)
             argv = run_mock.call_args.args[0]
-            self.assertEqual(argv, ['docker', 'cp', str(MODULE.CHIP_TOOL_APK_PATH), '%s:/tmp/CHIPTool.apk' % container_id])
+            self.assertEqual(argv, ['docker', 'cp', str(MODULE.CHIP_TOOL_APK_PATH), f'{container_id}:/tmp/CHIPTool.apk'])
             self.assertTrue(any(expected_log in line for line in logs.output), logs.output)
 
     def test_android_ipv6_routes_include_omr_and_mesh_local_prefixes(self):

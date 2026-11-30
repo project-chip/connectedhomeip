@@ -627,7 +627,7 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
 
         removed_after = (
             callback_first_log
-            + ('I NsdManagerServiceResolver: Remove %s (_matterd._udp:7FE4A1F542AC5110)\n' % listener)
+            + f'I NsdManagerServiceResolver: Remove {listener} (_matterd._udp:7FE4A1F542AC5110)\n'
         )
         self.assertFalse(CASTING_MOD.tv_mdns_has_registered_matterd(removed_after))
 
@@ -700,7 +700,7 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         republished = (
             publish
             + f'I NsdManagerServiceResolver: service 7FE4A1F542AC5110({old}) onServiceRegistered\n'
-            + ('I NsdManagerServiceResolver: Remove %s (_matterd._udp:7FE4A1F542AC5110)\n' % old)
+            + f'I NsdManagerServiceResolver: Remove {old} (_matterd._udp:7FE4A1F542AC5110)\n'
             + publish
         )
         self.assertFalse(CASTING_MOD.tv_mdns_has_registered_matterd(republished))
@@ -708,7 +708,7 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         self.assertTrue(CASTING_MOD.tv_mdns_has_registered_matterd(confirmed))
         late_unregister = confirmed + f'I NsdManagerServiceResolver: service 7FE4A1F542AC5110({old}) onServiceUnregistered\n'
         self.assertTrue(CASTING_MOD.tv_mdns_has_registered_matterd(late_unregister))
-        removed_new = late_unregister + ('I NsdManagerServiceResolver: Remove %s (_matterd._udp:7FE4A1F542AC5110)\n' % new)
+        removed_new = late_unregister + f'I NsdManagerServiceResolver: Remove {new} (_matterd._udp:7FE4A1F542AC5110)\n'
         self.assertFalse(CASTING_MOD.tv_mdns_has_registered_matterd(removed_new))
 
     def test_tv_mdns_unbound_replacement_needs_its_own_confirmation(self):

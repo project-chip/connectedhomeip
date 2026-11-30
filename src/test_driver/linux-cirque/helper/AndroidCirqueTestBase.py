@@ -592,9 +592,9 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         hci_port = bt_info.get('hci_port', 23458) if isinstance(bt_info, dict) else 23458
         gw_ip = self._resolve_virtual_bt_gateway(req_device_id, hci_port)
         pin_cmd = (
-            'ip route replace %s/32 via 10.0.2.2 dev eth0 2>/dev/null || true; '
-            'ip rule add to %s/32 lookup main pref 100 2>/dev/null || true'
-        ) % (gw_ip, gw_ip)
+            f'ip route replace {gw_ip}/32 via 10.0.2.2 dev eth0 2>/dev/null || true; '
+            f'ip rule add to {gw_ip}/32 lookup main pref 100 2>/dev/null || true'
+        )
         self.execute_device_cmd(req_device_id, f'adb shell "{pin_cmd}"')
         self.execute_device_cmd(req_device_id, 'adb shell killall pty_bridge 2>/dev/null || true')
         self.execute_device_cmd(
