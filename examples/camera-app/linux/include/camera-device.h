@@ -31,6 +31,8 @@
 #include <protocols/interaction_model/StatusCode.h>
 
 #include <gst/gst.h>
+#include <map>
+#include <mutex>
 
 #define STREAM_GST_DEST_IP "127.0.0.1"
 #define VIDEO_STREAM_GST_DEST_PORT 5000
@@ -344,6 +346,20 @@ public:
 
     CameraError RemoveZoneTrigger(uint16_t zoneId) override;
 
+    CameraError SetPrivacyZone(uint16_t zoneId,
+                               const chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage & zone) override;
+
+    CameraError RemovePrivacyZone(uint16_t zoneId) override;
+
+    CameraError ClearPrivacyZones() override;
+
+    bool ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration = nullptr);
+
+    uint64_t GetPrivacyZoneGeneration() const;
+
+    void DistributeVideoIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t videoStreamID, int64_t timestamp,
+                                            uint64_t bufferGen);
+
     bool GetCameraSupportsPerZoneDetect() override { return true; }
     bool IsValidAnalysisZone(uint16_t zoneId) override;
 
@@ -379,7 +395,6 @@ public:
     std::map<uint16_t, int64_t> mAudioStreamPtsOffsetMs;
 
 private:
-    int videoDeviceFd            = -1;
     std::string mVideoDevicePath = kDefaultVideoDevicePath;
     std::vector<VideoStream> mVideoStreams;       // Vector to hold available video streams
     std::vector<AudioStream> mAudioStreams;       // Vector to hold available audio streams
@@ -399,7 +414,6 @@ private:
 
     GstElement * CreateSnapshotPipeline(const std::string & device, int width, int height, int quality, int frameRate,
                                         CameraError & error);
-    CameraError SetV4l2Control(uint32_t controlId, int value);
 
     bool MatchClosestSnapshotParams(const VideoResolutionStruct & requested, VideoResolutionStruct & outResolution,
                                     chip::app::Clusters::CameraAvStreamManagement::ImageCodecEnum & outCodec);
@@ -449,6 +463,10 @@ private:
 
     // Audio playback pipeline specific members
     GstElement * mAudioPlaybackPipeline = nullptr;
+
+    mutable std::mutex mPrivacyZonesMutex;
+    std::map<uint16_t, chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage> mPrivacyZones;
+    uint64_t mPrivacyZoneGeneration = 0;
 };
 
 } // namespace Camera
