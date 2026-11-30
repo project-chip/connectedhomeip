@@ -536,3 +536,32 @@ TEST_F(TestDynamicLightingCluster, ShutdownWithNoRunningEffectDoesNotStopDelegat
 
     ASSERT_SUCCESS(cluster.Startup(testContext.Get()));
 }
+
+TEST_F(TestDynamicLightingCluster, StopEffectRejectsMalformedCommandFieldsWithoutStoppingEffect)
+{
+    ClusterTester tester(cluster);
+    ASSERT_EQ(Start(tester, MakeStart(kFireplaceId, 3)), Status::Success);
+
+    for (bool useNull : { false, true })
+    {
+        uint8_t buffer[16];
+        TLV::TLVWriter writer;
+        writer.Init(buffer);
+        ASSERT_SUCCESS(useNull ? writer.PutNull(TLV::AnonymousTag()) : writer.Put(TLV::AnonymousTag(), static_cast<uint8_t>(1)));
+        ASSERT_SUCCESS(writer.Finalize());
+
+        TLV::TLVReader reader;
+        reader.Init(buffer, writer.GetLengthWritten());
+        ASSERT_SUCCESS(reader.Next());
+
+        MockCommandHandler handler;
+        const DataModel::InvokeRequest request({ kRootEndpointId, DynamicLighting::Id, Commands::StopEffect::Id },
+                                               handler.GetSubjectDescriptor());
+        auto status = cluster.InvokeCommand(request, reader, &handler);
+
+        ASSERT_TRUE(status.has_value());
+        EXPECT_FALSE(status->IsSuccess()) << useNull;
+        EXPECT_EQ(delegate.stopCalls, 0);
+        EXPECT_EQ(ReadEffectID(tester), DataModel::MakeNullable<uint16_t>(kFireplaceId));
+    }
+}

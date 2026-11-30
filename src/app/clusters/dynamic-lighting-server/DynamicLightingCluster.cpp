@@ -195,8 +195,11 @@ std::optional<DataModel::ActionReturnStatus> DynamicLightingCluster::InvokeComma
     {
     case Commands::StartEffect::Id:
         return StartEffect(input_arguments);
-    case Commands::StopEffect::Id:
+    case Commands::StopEffect::Id: {
+        Commands::StopEffect::DecodableType commandData;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, commandData));
         return StopEffect();
+    }
     default:
         return Status::UnsupportedCommand;
     }

@@ -20,6 +20,7 @@
 
 #include "AppConfig.h"
 
+#include <app/clusters/dynamic-lighting-server/DynamicLightingCluster.h>
 #include <app/clusters/level-control/LevelControlDelegate.h>
 #include <app/clusters/on-off-server/OnOffDelegate.h>
 #include <app/clusters/on-off-server/OnOffEffectDelegate.h>
@@ -47,6 +48,7 @@ namespace app {
 class SilabsColorLight : public Clusters::OnOffDelegate,
                          public Clusters::OnOffEffectDelegate,
                          public Clusters::LevelControlDelegate,
+                         public Clusters::DynamicLightingDelegate,
                          public ColorConverter,
                          public ExtendedColorLight
 {
@@ -75,6 +77,15 @@ public:
     void OnOptionsChanged(BitMask<Clusters::LevelControl::OptionsBitmap> options) override;
     void OnOnLevelChanged(DataModel::Nullable<uint8_t> onLevel) override;
     void OnDefaultMoveRateChanged(DataModel::Nullable<uint8_t> defaultMoveRate) override;
+
+    // DynamicLightingDelegate: the board has no effect engine, so no effects are advertised.
+    Span<const Clusters::DynamicLighting::Structs::EffectStruct::Type> GetAvailableEffects() override { return {}; }
+    CHIP_ERROR StartEffect(const Clusters::DynamicLighting::Structs::EffectStruct::Type &, uint16_t) override
+    {
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
+    void StopEffect() override {}
+    CHIP_ERROR SetEffectSpeed(uint16_t) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
     // ColorControlDelegate (conversions come from ColorConverter)
     void OnColorXYChanged(uint16_t x, uint16_t y, bool transitionActive) override;
