@@ -147,8 +147,10 @@ CHIP_ERROR AppTask::Init()
 
     ChipLogProgress(NotSpecified, "Current Software Version: %s", CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION_STRING);
 
+#if (CFG_JOYSTICK_SUPPORTED == 1)
     /* Setup button handler */
     APPE_PushButtonSetReceiveCb(ButtonEventHandler);
+#endif /* (CFG_JOYSTICK_SUPPORTED == 1) */
 
     err = ThreadStackMgr().InitThreadStack();
     if (err != CHIP_NO_ERROR)
