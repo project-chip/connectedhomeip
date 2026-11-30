@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import logging
@@ -32,6 +33,7 @@ import textwrap
 import threading
 import time
 import typing
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime, timedelta
@@ -91,11 +93,27 @@ _SUMMARY_MAX_HEX_CHARS = 128
 # (wifi_ssid, wifi_passphrase) and the --string-arg PIXITs (wifi_ssid, wifi_password,
 # PIXIT.CNET.WIFI_2ND_ACCESSPOINT_SSID, PIXIT.CNET.WIFI_2ND_ACCESSPOINT_CREDENTIALS).
 _SUMMARY_REDACTED_KEYS = frozenset({"wifi_ssid", "wifi_passphrase", "wifi_password",
+                                    "dut_r_wifi_ssid", "dut_r_wifi_passphrase",
+                                    "thread_operational_dataset", "dut_r_thread_operational_dataset",
                                     "PIXIT.CNET.WIFI_2ND_ACCESSPOINT_SSID", "PIXIT.CNET.WIFI_2ND_ACCESSPOINT_CREDENTIALS"})
 
 
 class TestError(Exception):
     pass
+
+
+def write_restart_flag_file(path: str, text: str) -> None:
+    """Atomically writes a restart request, so run_python_test.py never reads a partial flag file."""
+    tmp_path = f"{path}.{uuid.uuid4().hex}"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
+        raise
 
 
 def clear_queue(report_queue: queue.Queue):
@@ -560,17 +578,6 @@ class MatterBaseTest(base_test.BaseTestClass):
     requires_dut: bool = True
     enable_server_interactions: bool = True
 
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        if 'teardown_test' in cls.__dict__:
-            original = cls.__dict__['teardown_test']
-
-            def _wrapped_teardown(self, _original=original):
-                _original(self)
-                MatterBaseTest.teardown_test(self)
-
-            cls.teardown_test = _wrapped_teardown
-
     def __init__(self, *args):
         super().__init__(*args)
 
@@ -589,9 +596,6 @@ class MatterBaseTest(base_test.BaseTestClass):
         # check that gates the ACL baseline capture.
         self._dut_confirmed_available = False
         self._framework_cleanup_done = False
-        # Prevents double-execution when the override calls super().teardown_test()
-        # and __init_subclass__ also calls it afterward.
-        self._teardown_ran = False
 
     #
     # Mobly Test Controller Methods (Framework Interface)
@@ -641,7 +645,7 @@ class MatterBaseTest(base_test.BaseTestClass):
 
         # Populated by _start_wildcard_subscription (called from setup_test) with the
         # BackgroundWildcardSubscriptionCache that drives subscription-cache verification.
-        # Shut down in teardown_test.
+        # Shut down in _framework_teardown_test.
         self.wildcard_subscription_handler = None
 
         # Secondary controller for the background wildcard subscription.  A separate node_id
@@ -651,7 +655,7 @@ class MatterBaseTest(base_test.BaseTestClass):
         self.subscription_controller = None
 
         # ACL snapshot taken immediately before the subscription controller's Administer
-        # entry is appended.  Restored in teardown_test so every test sees a clean,
+        # entry is appended.  Restored in _framework_teardown_test so every test sees a clean,
         # unmodified ACL regardless of what the test did to it.
         self._pre_subscription_acl = None
 
@@ -772,15 +776,15 @@ class MatterBaseTest(base_test.BaseTestClass):
 
         Before the subscription starts the current ACL is snapshotted into
         _pre_subscription_acl and a single Administer entry for the secondary controller is
-        appended.  teardown_test restores the ACL from the snapshot so every test sees an
-        unmodified ACL regardless of what the test did to it.
+        appended.  _framework_teardown_test restores the ACL from the snapshot so every test
+        sees an unmodified ACL regardless of what the test did to it.
 
         autoResubscribe=False is intentional: if a test removes the subscription
         controller's ACL entry (e.g. via a full ACL overwrite), the subscription stops
         receiving reports rather than repeatedly retrying with failing re-subscriptions.
 
         The subscription handler is stored as self.wildcard_subscription_handler and is
-        shut down automatically in teardown_test.
+        shut down automatically in _framework_teardown_test.
 
         This is a synchronous wrapper around an async operation; it uses self.event_loop
         (set by the test runner before setup_class is called).
@@ -821,7 +825,8 @@ class MatterBaseTest(base_test.BaseTestClass):
                     self._extra_cas.remove(sub_ca)
 
             # Snapshot the current ACL, then append an Administer entry for the subscription
-            # controller.  teardown_test will restore from this snapshot after every test.
+            # controller.  _framework_teardown_test will restore from this snapshot after
+            # every test.
             acl_result = await self.default_controller.ReadAttribute(
                 nodeId=self.dut_node_id,
                 attributes=[(0, Clusters.AccessControl.Attributes.Acl)],
@@ -1581,7 +1586,6 @@ class MatterBaseTest(base_test.BaseTestClass):
         self.step_start_time = datetime.now(UTC)
         self.step_skipped = False
         self.failed = False
-        self._teardown_ran = False
         self._framework_cleanup_done = False
         self.cleanup_config = TestCleanupConfig()
         self._validate_test_parameters()
@@ -1614,23 +1618,39 @@ class MatterBaseTest(base_test.BaseTestClass):
             if steps is None:
                 self.step(1)
 
+    def _teardown_test(self, test_name):
+        """Mobly's proxy around teardown_test, where a base class guarantees its own teardown.
+
+        The framework teardown runs from here rather than from teardown_test so that it runs
+        after every override in the class hierarchy, and runs even when one of them raises.
+        Note that an override that does not call super() still skips the teardown of any
+        other class in the hierarchy; only the framework's own is guaranteed.
+
+        Mobly documents _teardown_test as the proxy that guarantees the base implementation
+        of teardown_test is called, so this is the intended hook; mobly still records an
+        error raised by an override against the test. Note that the underscore makes it a
+        private API, so check the pairing whenever the mobly pin moves.
+        """
+        try:
+            super()._teardown_test(test_name)
+        finally:
+            self._framework_teardown_test()
+
     def teardown_test(self):
         """Per-test teardown called by the Mobly framework after every test_ method.
 
+        Does nothing of its own, and is here to be overridden: this is where a test class does
+        its own per-test cleanup. An override should call super().teardown_test(), so that the teardown of
+        every other class in the hierarchy runs as well.
 
-        Shuts down the background wildcard subscription.
-
-        Framework cleanup (DUT state restoration, extra controller shutdown) runs
-        once at class end in teardown_class, not here. Override this method to add
-        custom per-test teardown.
-
-        Subclasses do not need to call super().teardown_test() — __init_subclass__
-        wraps every override so this base method always runs after the override
-        completes, regardless of whether super() was called.
-
-        Idempotency: _teardown_ran prevents double-execution if super() was called
-        explicitly from the override.
+        The framework's own per-test teardown is not here but in _teardown_test, so that an
+        override cannot leave it out. Framework cleanup (DUT state restoration, extra
+        controller shutdown) runs once at class end in teardown_class.
         """
+        super().teardown_test()
+
+    def _framework_teardown_test(self):
+        """Shuts the background wildcard subscription down, and restores the ACL it changed."""
         _config = getattr(self, 'matter_test_config', None)
         if _config is None or not self._wildcard_subscription_disabled():
             # Restore the ACL snapshot taken when starting the subscription controller so each test
@@ -1653,10 +1673,6 @@ class MatterBaseTest(base_test.BaseTestClass):
                     LOGGER.warning("[MatterBaseTest] Error shutting down wildcard subscription: %s", e)
                 self.wildcard_subscription_handler = None
             LOGGER.info("Wildcard subscription shut down")
-
-        if not self._teardown_ran:
-            self._teardown_ran = True
-            super().teardown_test()
 
     def on_fail(self, record):
         """Handle test failure callback from Mobly framework.
@@ -1830,6 +1846,16 @@ class MatterBaseTest(base_test.BaseTestClass):
         """Accesses the global Matter test configuration object."""
         return global_stash.unstash_globally(self.user_params.get("matter_test_config"))
 
+    async def cluster_present(self, endpoint: int, cluster: ClusterObjects.ClusterObjectDescriptor) -> bool:
+        """Returns whether the given cluster is present on the given endpoint.
+
+              endpoint = self.get_endpoint()
+              if await self.cluster_present(endpoint, Clusters.OnOff):
+                  # handle logic when the OnOff cluster is present
+           """
+        await self._populate_wildcard()
+        return _has_cluster(wildcard=self.stored_global_wildcard, endpoint=endpoint, cluster=cluster)
+
     @property
     def default_controller(self) -> ChipDeviceCtrl.ChipDeviceController:
         """Accesses the default device controller instance for the test."""
@@ -1847,7 +1873,7 @@ class MatterBaseTest(base_test.BaseTestClass):
 
     @property
     def dut_node_id(self) -> int:
-        """Returns the primary DUT (Device Under Test) node ID."""
+        """Returns the primary DUT(Device Under Test) node ID."""
         return self.matter_test_config.dut_node_ids[0]
 
     @property
@@ -1871,12 +1897,12 @@ class MatterBaseTest(base_test.BaseTestClass):
         """Get a declared PIXIT value by name.
 
         Retrieves the value from user_params. If not found, optional PIXITs may
-        fall back to the default specified in the @pixit decorator; required
-        PIXITs do not use decorator defaults (setup validation must supply them).
+        fall back to the default specified in the @ pixit decorator; required
+        PIXITs do not use decorator defaults(setup validation must supply them).
         Otherwise falls back to the ``default`` argument of this method.
 
         Args:
-            name: The PIXIT parameter name (as declared in @pixit).
+            name: The PIXIT parameter name(as declared in @pixit).
             default: Fallback default if no value is found and no decorator default exists.
 
         Returns:
@@ -2026,7 +2052,7 @@ class MatterBaseTest(base_test.BaseTestClass):
     def get_defined_test_steps(self, test: str) -> list[TestStep] | None:
         """Retrieves test steps from a 'steps_*' function or AST extraction, using a cache.
 
-        Checks for an explicit steps_* method first. If none exists, falls back to
+        Checks for an explicit steps_ * method first. If none exists, falls back to
         extracting steps from self.step() calls in the test method's source code.
 
         Returns None if no steps are defined by either mechanism.
@@ -2251,16 +2277,33 @@ class MatterBaseTest(base_test.BaseTestClass):
     # Matter Test API - Guard/Condition Helpers (PICS, Attribute, etc.)
     #
 
-    def check_pics(self, pics_key: str) -> bool:
+    def check_pics(self, pics_key: str, endpoint: int | None = None) -> bool:
         """Check if a PICS (Protocol Implementation Conformance Statement) key is enabled.
+
+        PICS are stored as an endpoint-keyed tree {endpoint: {code: bool}}.
+        The key is looked up in the endpoint's slice, falling back to endpoint 0
+        for codes that slice does not define: device-wide codes such as MCORE.*
+        live on endpoint 0, and a PICS input with no endpoint structure is
+        placed there when no --endpoint is given. Other endpoints are never
+        consulted.
 
         Args:
             pics_key: The PICS key to check.
+            endpoint: The endpoint whose PICS to consult. Defaults to the
+                endpoint under test (get_endpoint()), matching the flat lookup
+                from before the tree, where the PICS supplied were those of the
+                endpoint being tested.
 
         Returns:
             True if the PICS key is enabled, False otherwise.
         """
-        return self.matter_test_config.pics.get(pics_key.strip(), False)
+        key = pics_key.strip()
+        if endpoint is None:
+            endpoint = self.get_endpoint()
+        codes = self.matter_test_config.pics.get(endpoint, {})
+        if key in codes:
+            return codes[key]
+        return self.matter_test_config.pics.get(0, {}).get(key, False)
 
     def pics_guard(self, pics_condition: bool):
         """Checks a condition and if False marks the test step as skipped and
@@ -2650,6 +2693,26 @@ class MatterBaseTest(base_test.BaseTestClass):
             )
 
         return attr_ret
+
+    async def read_single_attribute_assert_expected(
+            self,
+            endpoint: int,
+            attribute: ClusterObjects.ClusterAttributeDescriptor,
+            assert_func: Callable[..., Any],
+            *assert_args: Any) -> None:
+        """Reads a single attribute and asserts it meets the expectations.
+
+        Args:
+            endpoint: Endpoint on which to read the attribute.
+            attribute: Instantiated attribute descriptor object holding the expected value.
+            assert_func: Assert callable. Called with the read attribute value as the first arg,
+                `attribute.value` as the second arg, and any remaining args unpacked from `*assert_args`.
+            assert_args: Remaining args passed to the assert callable.
+        """
+        val = await self.read_single_attribute_check_success(
+            endpoint=endpoint, cluster=get_cluster_from_attribute(attribute), attribute=type(attribute)
+        )
+        assert_func(val, attribute.value, *assert_args)  # type: ignore[attr-defined]
 
     async def verify_attribute_subscription_value(
             self,
@@ -3452,8 +3515,7 @@ class MatterBaseTest(base_test.BaseTestClass):
                 # Create the restart flag file to signal the test runner
                 # Allow for multiple reboots like SW update tests do using the "restart" mode
                 restart_text = "restart"
-                with open(restart_flag_file, "w") as f:
-                    f.write(restart_text)
+                write_restart_flag_file(restart_flag_file, restart_text)
                 LOGGER.info("Created restart flag file to signal app reboot")
 
                 # Expire sessions before the monitor picks up the flag
@@ -3502,9 +3564,8 @@ class MatterBaseTest(base_test.BaseTestClass):
             restart_flag_text = "factory reset" if reset_ctrl else "factory reset app only"
             try:
                 # Create the restart flag file to signal the test runner
-                with open(restart_flag_file, "w") as f:
-                    f.write(restart_flag_text)
-                    LOGGER.info("Created restart flag file to signal %s request", restart_flag_text)
+                write_restart_flag_file(restart_flag_file, restart_flag_text)
+                LOGGER.info("Created restart flag file to signal %s request", restart_flag_text)
 
                 # Expire sessions and re-establish connections
                 self._expire_sessions_on_all_controllers()
@@ -3522,8 +3583,16 @@ class MatterBaseTest(base_test.BaseTestClass):
         # The monitor deletes the flag file AFTER the restart completes, so this ensures
         # the app has fully rebooted and is ready before we continue
         start_time = time.time()
-        while os.path.exists(restart_flag_file):
+        claim_file = f"{restart_flag_file}.claim"
+        # The request is done only once neither the flag nor the monitor's claim of it exists: a request put back at the
+        # flag path after a claim stays in flight, and a claim the monitor could not put back is a stranded request.
+        while os.path.exists(restart_flag_file) or os.path.exists(claim_file):
+            with contextlib.suppress(FileNotFoundError), open(restart_flag_file, encoding="utf-8", errors="replace") as f:
+                if (content := f.read()).startswith("rejected: "):
+                    asserts.fail(f"App {restart_flag_text} request was rejected by the test runner ({content})")
             if time.time() - start_time > timeout_sec:
+                if not os.path.exists(restart_flag_file) and os.path.exists(claim_file):
+                    asserts.fail(f"App {restart_flag_text} request stranded at {claim_file}")
                 asserts.fail(f"App {restart_flag_text} did not complete within timeout (flag file still exists)")
             await asyncio.sleep(0.1)
 
