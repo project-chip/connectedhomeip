@@ -60,6 +60,7 @@ class RecordingMessagingDelegate : public BDXDownloader::MessagingDelegate
 public:
     CHIP_ERROR SendMessage(const TransferSession::OutputEvent & msgEvent) override
     {
+        ReturnErrorOnFailure(sendResult);
         RecordedMessage msg;
         msg.typeData = msgEvent.msgTypeData;
         if (!msgEvent.MsgData.IsNull())
@@ -83,6 +84,7 @@ public:
         return false;
     }
 
+    CHIP_ERROR sendResult = CHIP_NO_ERROR;
     std::vector<RecordedMessage> messages;
 };
 
@@ -138,7 +140,7 @@ public:
         {
             mParams.downloadedBytes += block.size();
         }
-        return processBlockResult;
+        return CHIP_NO_ERROR;
     }
 
     bool IsFirstImageRun() override { return false; }
@@ -154,7 +156,6 @@ public:
     bool asyncFinalize                = false;
     bool updateProgressInProcessBlock = true;
     CHIP_ERROR finalizeResult         = CHIP_NO_ERROR;
-    CHIP_ERROR processBlockResult     = CHIP_NO_ERROR;
     int prepareCount                  = 0;
     int processBlockCount             = 0;
     int finalizeCount                 = 0;
@@ -359,6 +360,22 @@ TEST_F(TestBDXDownloader, AsyncFinalizeErrorSendsStatusReportAndAborts)
 
     EXPECT_FALSE(mMsgDelegate.HasMessageType(kBdxProtocolId, kBlockAckEofMsgType));
     EXPECT_TRUE(mMsgDelegate.HasMessageType(kSecureChannelProtocolId, kStatusReportMsgType));
+    EXPECT_EQ(mImageProcessor.abortCount, 1);
+    EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kIdle);
+    ASSERT_FALSE(mStateDelegate.transitions.empty());
+    EXPECT_EQ(mStateDelegate.transitions.back().state, OTADownloader::State::kIdle);
+    EXPECT_EQ(mStateDelegate.transitions.back().reason, OTAChangeReasonEnum::kFailure);
+}
+
+TEST_F(TestBDXDownloader, AsyncFinalizeErrorCleansUpWhenStatusReportSendFails)
+{
+    mImageProcessor.asyncFinalize = true;
+    DriveTransferToBlockEof();
+
+    mMsgDelegate.sendResult = CHIP_ERROR_SENDING_BLOCKED;
+    ASSERT_SUCCESS(mDownloader.OnFinalized(CHIP_ERROR_WRITE_FAILED));
+
+    EXPECT_FALSE(mMsgDelegate.HasMessageType(kSecureChannelProtocolId, kStatusReportMsgType));
     EXPECT_EQ(mImageProcessor.abortCount, 1);
     EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kIdle);
     ASSERT_FALSE(mStateDelegate.transitions.empty());

@@ -352,26 +352,22 @@ CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::Outpu
         // TODO: this will cause problems if Finalize() is not guaranteed to do its work after ProcessBlock().
         if (outEvent.blockdata.IsEof)
         {
-            if (mImageProcessor->IsFinalizeAsync())
+            const bool isFinalizeAsync = mImageProcessor->IsFinalizeAsync();
+            if (isFinalizeAsync)
             {
                 mWaitingForFinalize = true;
-                CHIP_ERROR err      = mImageProcessor->Finalize();
-                if (err != CHIP_NO_ERROR)
-                {
-                    ChipLogError(BDX, "Failed to start OTA finalize: %" CHIP_ERROR_FORMAT, err.Format());
-                    AbortTransferOnFailure(err);
-                    return CHIP_NO_ERROR;
-                }
             }
-            else
+
+            CHIP_ERROR err = mImageProcessor->Finalize();
+            if (err != CHIP_NO_ERROR)
             {
-                CHIP_ERROR err = mImageProcessor->Finalize();
-                if (err != CHIP_NO_ERROR)
-                {
-                    ChipLogError(BDX, "Failed to finalize OTA image: %" CHIP_ERROR_FORMAT, err.Format());
-                    AbortTransferOnFailure(err);
-                    return CHIP_NO_ERROR;
-                }
+                ChipLogError(BDX, "Failed to finalize OTA image: %" CHIP_ERROR_FORMAT, err.Format());
+                AbortTransferOnFailure(err);
+                return CHIP_NO_ERROR;
+            }
+
+            if (!isFinalizeAsync)
+            {
                 ReturnErrorOnFailure(PrepareBlockAckEof());
             }
         }
