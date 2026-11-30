@@ -86,9 +86,10 @@ def _load_android_ble_thread_module():
 MODULE = _load_android_ble_thread_module()
 
 
-def _fake_tbr_cmd(_dev_id, cmd):
+def _fake_tbr_cmd(dev_id, cmd):
     if cmd == 'ot-ctl state':
-        return {'output': 'leader\nDone\n'}
+        state = 'disabled' if dev_id.startswith('end') else 'leader'
+        return {'output': f'{state}\nDone\n', 'return_code': '0'}
     if cmd == 'ot-ctl dataset active':
         return {
             'output': (
@@ -101,6 +102,12 @@ def _fake_tbr_cmd(_dev_id, cmd):
     if cmd == 'ot-ctl dataset active -x':
         return {'output': '0e080000000000010000\nDone\n'}
     return {'output': 'Done\n', 'return_code': '0'}
+
+
+def _fake_end_device_disabled_cmd(_dev_id, cmd):
+    if cmd == 'ot-ctl state':
+        return {'output': 'disabled\nDone\n', 'return_code': '0'}
+    return {'output': '', 'return_code': '0'}
 
 
 class _FakeAndroidBleThreadTest(MODULE.TestAndroidBleThreadMobileDevice):
@@ -244,7 +251,10 @@ class AndroidBleThreadHelpersTest(unittest.TestCase):
 
     def test_joiner_helper_launch_decodes_synchronously_and_records_python_pid(self):
         helper_src = MODULE.THREAD_END_DEVICE_JOINER_HELPER
-        harness = _FakeAndroidBleThreadTest({'end1': {'id': 'end1', 'type': 'CHIPEndDevice'}})
+        harness = _FakeAndroidBleThreadTest(
+            {'end1': {'id': 'end1', 'type': 'CHIPEndDevice'}},
+            cmd_handler=_fake_end_device_disabled_cmd,
+        )
         with mock.patch.object(harness, '_ensure_host_runtime_libs'):
             harness._start_ble_thread_end_devices([{'id': 'end1', 'type': 'CHIPEndDevice'}])
         launch_cmd = next(cmd for _, cmd in harness.commands if 'joiner_helper.py' in cmd)
@@ -369,10 +379,82 @@ class AndroidBleThreadHelpersTest(unittest.TestCase):
         self.assertTrue(any('input text ABCD' in c for c in cmds))
 
     def test_start_ble_thread_end_devices_populates_host_runtime_libs(self):
-        harness = _FakeAndroidBleThreadTest({'end1': {'id': 'end1', 'type': 'CHIPEndDevice'}})
+        harness = _FakeAndroidBleThreadTest(
+            {'end1': {'id': 'end1', 'type': 'CHIPEndDevice'}},
+            cmd_handler=_fake_end_device_disabled_cmd,
+        )
         with mock.patch.object(harness, '_ensure_host_runtime_libs') as libs_mock:
             harness._start_ble_thread_end_devices([{'id': 'end1', 'type': 'CHIPEndDevice'}])
         libs_mock.assert_called_once()
+
+    def test_end_device_avahi_otbr_waits_for_otctl_state_readiness(self):
+        harness = _FakeAndroidBleThreadTest({'end1': {'type': 'CHIPEndDevice'}})
+        harness._configure_end_device_avahi_and_otbr('end1')
+        otbr_cmd = next(cmd for _, cmd in harness.commands if 'otbr-agent' in cmd)
+        self.assertIn('ot-ctl state >/dev/null 2>&1 && break', otbr_cmd)
+
+    def test_start_ble_thread_end_devices_waits_for_disabled_and_fails_fast_on_timeout(self):
+        states = [
+            {'output': '', 'return_code': '1'},
+            {'output': 'detached\nDone\n', 'return_code': '0'},
+            {'output': 'disabled\nDone\n', 'return_code': '0'},
+        ]
+
+        def _poll_handler(_dev_id, cmd):
+            if cmd == 'ot-ctl factoryreset':
+                return {'output': '', 'return_code': '1'}
+            if cmd == 'ot-ctl state':
+                return states.pop(0)
+            return {'output': '', 'return_code': '0'}
+
+        harness = _FakeAndroidBleThreadTest(
+            {'end1': {'id': 'end1', 'type': 'CHIPEndDevice'}},
+            cmd_handler=_poll_handler,
+        )
+        with mock.patch.object(harness, '_ensure_host_runtime_libs'), mock.patch.object(MODULE.time, 'sleep'):
+            harness._start_ble_thread_end_devices([{'id': 'end1', 'type': 'CHIPEndDevice'}])
+        cmds = [cmd for _, cmd in harness.commands]
+        reset_idx = cmds.index('ot-ctl factoryreset')
+        last_state_idx = max(i for i, c in enumerate(cmds) if c == 'ot-ctl state')
+        joiner_idx = next(i for i, c in enumerate(cmds) if 'joiner_helper.py' in c)
+        app_idx = next(i for i, c in enumerate(cmds) if 'chip-all-clusters-app' in c or 'CHIPCirqueDaemon.py' in c)
+        self.assertLess(reset_idx, last_state_idx)
+        self.assertLess(last_state_idx, joiner_idx)
+        self.assertLess(joiner_idx, app_idx)
+        self.assertEqual(states, [])
+
+        stuck_harness = _FakeAndroidBleThreadTest(
+            {'end1': {'id': 'end1', 'type': 'CHIPEndDevice'}},
+            cmd_handler=lambda _d, c: {'output': 'leader\nDone\n', 'return_code': '0'}
+            if c == 'ot-ctl state'
+            else {'output': '', 'return_code': '0'},
+        )
+        ticks = [0.0, 0.5, 11.0, 11.0]
+        with (
+            mock.patch.object(stuck_harness, '_ensure_host_runtime_libs'),
+            mock.patch.object(MODULE.time, 'monotonic', side_effect=lambda: ticks.pop(0) if ticks else 11.0),
+            mock.patch.object(MODULE.time, 'sleep'),
+            self.assertRaises(AssertionError),
+        ):
+            stuck_harness._start_ble_thread_end_devices([{'id': 'end1', 'type': 'CHIPEndDevice'}])
+        self.assertFalse(any('joiner_helper.py' in c for _, c in stuck_harness.commands))
+        self.assertFalse(any('CHIPCirqueDaemon.py' in c for _, c in stuck_harness.commands))
+
+    def test_ui_fallback_clears_logcat_after_force_stop(self):
+        harness = _FakeAndroidBleThreadTest({'emu1': {'type': 'android_emulator'}})
+        with (
+            mock.patch.object(MODULE.time, 'sleep'),
+            mock.patch.object(harness, '_start_ui_video'),
+            mock.patch.object(harness, '_stop_ui_video'),
+            mock.patch.object(harness, '_poll_commissioning_logcat', return_value=True),
+        ):
+            self.assertTrue(harness._provision_thread_network_via_adb_and_otctl('emu1'))
+        cmds = [cmd for _, cmd in harness.commands]
+        stop_idx = cmds.index('adb shell am force-stop com.google.chip.chiptool')
+        clear_idx = cmds.index('adb logcat -c')
+        start_idx = next(i for i, c in enumerate(cmds) if 'am start' in c)
+        self.assertLess(stop_idx, clear_idx)
+        self.assertLess(clear_idx, start_idx)
 
 
 if __name__ == '__main__':

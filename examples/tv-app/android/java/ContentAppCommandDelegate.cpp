@@ -34,6 +34,8 @@
 #include <platform/PlatformManager.h>
 #include <zap-generated/endpoint_config.h>
 
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace chip {
@@ -198,7 +200,8 @@ Status ContentAppCommandDelegate::InvokeCommand(EndpointId epId, ClusterId clust
         if (!value[FAILURE_KEY].empty())
         {
             value = value[FAILURE_KEY];
-            if (!value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt())
+            if (value.isObject() && !value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt() &&
+                value[FAILURE_STATUS_KEY].asUInt() <= std::numeric_limits<uint8_t>::max())
             {
                 return static_cast<Protocols::InteractionModel::Status>(value[FAILURE_STATUS_KEY].asUInt());
             }
@@ -230,7 +233,8 @@ void ContentAppCommandDelegate::FormatResponseData(CommandHandlerInterface::Hand
     if (!value[FAILURE_KEY].empty())
     {
         value = value[FAILURE_KEY];
-        if (!value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt())
+        if (value.isObject() && !value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt() &&
+            value[FAILURE_STATUS_KEY].asUInt() <= std::numeric_limits<uint8_t>::max())
         {
             handlerContext.mCommandHandler.AddStatus(
                 handlerContext.mRequestPath, static_cast<Protocols::InteractionModel::Status>(value[FAILURE_STATUS_KEY].asUInt()));
@@ -321,10 +325,11 @@ void ContentAppCommandDelegate::FormatResponseData(CommandHandlerInterface::Hand
 namespace {
 
 // jsoncpp asserts when operator[] is applied to non-object values or asInt() to non-numeric values,
-// so validate the content app's JSON shape before reading response fields.
+// so validate the content app's JSON shape and uint8_t enum range before reading response fields.
 bool HasIntField(const Json::Value & value, const std::string & fieldId)
 {
-    return value.isObject() && value[fieldId].isInt();
+    return value.isObject() && value[fieldId].isInt() && value[fieldId].asInt() >= 0 &&
+        value[fieldId].asInt() <= std::numeric_limits<uint8_t>::max();
 }
 
 bool HasNonEmptyStringField(const Json::Value & value, const std::string & fieldId)
@@ -426,9 +431,10 @@ GetSetupPINResponseType ContentAppCommandDelegate::FormatGetSetupPINResponse(con
 Status ContentAppCommandDelegate::FormatStatusResponse(const Json::Value & value)
 {
     // check if JSON has "Status" key
-    if (!value[RESPONSE_STATUS_KEY].empty() && !value[RESPONSE_STATUS_KEY].isUInt())
+    if (value.isObject() && value[RESPONSE_STATUS_KEY].isUInt() &&
+        value[RESPONSE_STATUS_KEY].asUInt() <= std::numeric_limits<uint8_t>::max())
     {
-        return static_cast<Protocols::InteractionModel::Status>(value.asUInt());
+        return static_cast<Protocols::InteractionModel::Status>(value[RESPONSE_STATUS_KEY].asUInt());
     }
     else
     {

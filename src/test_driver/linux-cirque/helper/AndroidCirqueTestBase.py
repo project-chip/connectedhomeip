@@ -38,7 +38,8 @@ ANDROID_COMMISSION_TIMEOUT_SEC = DEFAULT_COMMISSION_TIMEOUT_SEC
 
 CHIPTOOL_LOGCAT_FILTER_CMD = (
     'adb shell "logcat -d | grep -E \'CTL|ChipTool|CHIP|DeviceProvisioningFragment|OnOffClientFragment|'
-    'onCommissioningComplete|onPairingComplete|Commissioning complete|Toggle|attribute|value\' || true"'
+    'onCommissioningComplete|onCommissioningStatusUpdate|onPairingComplete|'
+    'Commissioning completed|Commissioning failed|Commissioning complete|Toggle|attribute|value\' || true"'
 )
 CHIPTOOL_FULL_LOGCAT_DUMP_CMD = 'adb shell "logcat -d"'
 COMMISSION_LOGCAT_POLL_CMD = (
@@ -704,15 +705,24 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             self.execute_device_cmd(req_device_id, 'adb shell input tap 537 730')
             time.sleep(2.0)
         self.execute_device_cmd(req_device_id, 'adb shell input tap 166 884')
-        time.sleep(2.0)
-        logcat_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
-        delta_out = _extract_logcat_delta(before_out, logcat_out)
-        parsed = parse_toggle_read_logcat(delta_out, require_toggle=not skip_toggle)
-        return ToggleReadResult(
-            toggle_ok=True if skip_toggle else parsed.toggle_ok,
-            read_ok=parsed.read_ok,
+        result = ToggleReadResult(
+            toggle_ok=skip_toggle,
+            read_ok=False,
             require_toggle_marker=not skip_toggle,
         )
+        for _ in range(5):
+            time.sleep(2.0)
+            logcat_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
+            delta_out = _extract_logcat_delta(before_out, logcat_out)
+            parsed = parse_toggle_read_logcat(delta_out, require_toggle=not skip_toggle)
+            result = ToggleReadResult(
+                toggle_ok=True if skip_toggle else parsed.toggle_ok,
+                read_ok=parsed.read_ok,
+                require_toggle_marker=not skip_toggle,
+            )
+            if result.toggle_ok and result.read_ok:
+                return result
+        return result
 
     def _trigger_ui_toggle_and_read(
         self,

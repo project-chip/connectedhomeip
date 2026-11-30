@@ -471,7 +471,9 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             ' kill -9 $(pidof ot-rcp otbr-agent 2>/dev/null) 2>/dev/null || true;'
             ' sleep 0.5;'
             " otbr-agent -I wpan0 -B eth0 spinel+hdlc+uart:/''/''/dev/ttyUSB0"
-            ' >/tmp/otbr-agent.log 2>&1 &"',
+            ' >/tmp/otbr-agent.log 2>&1 &'
+            ' for i in 1 2 3 4 5 6 7 8 9 10; do'
+            ' ot-ctl state >/dev/null 2>&1 && break; sleep 0.5; done"',
         )
 
     def _isolate_eth0_and_start_avahi(self, device_ids):
@@ -580,6 +582,34 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             self._save_thread_network_key(active_dataset)
         return active_dataset
 
+    def _reset_end_device_ot_state(self, server_id: str, timeout_sec: float = 10.0) -> None:
+        self.execute_device_cmd(
+            server_id,
+            'sh -c "ot-ctl thread stop 2>/dev/null || true;'
+            ' ot-ctl ifconfig down 2>/dev/null || true;'
+            ' ot-ctl dataset clear 2>/dev/null || true"',
+        )
+        reset_res = self.execute_device_cmd(server_id, 'ot-ctl factoryreset')
+        reset_rc = str(reset_res.get('return_code', '0'))
+        reset_out = self._cmd_output_str(reset_res)
+        self.assertTrue('Error' not in reset_out, f'ot-ctl factoryreset failed on {server_id}: {reset_out}')
+        if reset_rc != '0':
+            self.logger.warning('ot-ctl factoryreset returned rc=%s on %s: %s', reset_rc, server_id, reset_out)
+
+        deadline = time.monotonic() + timeout_sec
+        last_out = ''
+        while time.monotonic() < deadline:
+            state_res = self.execute_device_cmd(server_id, 'ot-ctl state')
+            last_out = self._cmd_output_str(state_res).strip()
+            tokens = last_out.split()
+            if str(state_res.get('return_code', '0')) == '0' and tokens and tokens[0] == 'disabled':
+                return
+            time.sleep(0.5)
+        self.assertTrue(
+            False,
+            f'CHIPEndDevice {server_id} did not reach ot-ctl disabled state after factoryreset (last={last_out!r})',
+        )
+
     def _start_ble_thread_end_devices(self, server_devices, host_libs_dir=None):
         self._ensure_host_runtime_libs()
         if host_libs_dir is None:
@@ -593,13 +623,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         for device in server_devices:
             server_id = device['id'] if isinstance(device, dict) else device
             ble_adapt_id = self._extract_hci_index(device, default_index=1)
-            self.execute_device_cmd(
-                server_id,
-                'sh -c "ot-ctl thread stop 2>/dev/null || true;'
-                ' ot-ctl ifconfig down 2>/dev/null || true;'
-                ' ot-ctl dataset clear 2>/dev/null || true;'
-                ' ot-ctl factoryreset 2>/dev/null || true"',
-            )
+            self._reset_end_device_ot_state(server_id)
             self.run_checked_device_cmd(server_id, _joiner_helper_launch_cmd(b64_joiner), 'Start Thread joiner helper')
             self.logger.info(
                 'Starting chip-all-clusters-app on CHIPEndDevice %s with --thread --ble-controller %d --discriminator %d',
@@ -664,13 +688,15 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
 
     def _commission_thread_via_rest(
         self, req_device_id: str, trigger: str, tbr_dataset: dict | None
-    ) -> bool:
+    ) -> tuple[bool, bool]:
         commissioned = False
+        endpoint_available = False
         params = self._build_thread_commission_params(trigger, tbr_dataset)
         self._start_ui_video(req_device_id, '2_ble_thread_commissioning.mp4')
         try:
             self.logger.info('CHIPTool Thread trigger: %s', trigger)
             comm_res = self.query_api('commission_chiptool', [self.home_id, req_device_id], params=params)
+            endpoint_available = isinstance(comm_res, dict)
             if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
                 self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
                 commissioned = True
@@ -680,7 +706,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             self.logger.warning('REST commission_chiptool endpoint failed: %s', exc)
         finally:
             self._stop_ui_video(req_device_id)
-        return commissioned
+        return commissioned, endpoint_available
 
     def _commission_and_interact_chiptool(
         self, req_device_id, tbr_dataset=None
@@ -692,9 +718,14 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
                 f'CIRQUE_CHIPTOOL_THREAD_TRIGGER must be auto, intent or ui, got {CHIPTOOL_THREAD_TRIGGER!r}'
             )
 
-        comm_ok = self._commission_thread_via_rest(req_device_id, trigger, tbr_dataset)
-        if not comm_ok and trigger != 'intent':
-            self.logger.warning('REST commissioning was not successful; falling back to ADB / UI provisioning')
+        comm_ok, rest_endpoint_available = self._commission_thread_via_rest(req_device_id, trigger, tbr_dataset)
+        if rest_endpoint_available:
+            self.assertTrue(
+                comm_ok,
+                'CHIPTool Thread commissioning via REST API failed to complete within timeout',
+            )
+        if not comm_ok and not rest_endpoint_available and trigger != 'intent':
+            self.logger.warning('REST commissioning endpoint unavailable; falling back to ADB / UI provisioning')
             comm_ok = self._provision_thread_network_via_adb_and_otctl(req_device_id, tbr_dataset=tbr_dataset)
 
         self.assertTrue(comm_ok, 'CHIPTool Thread commissioning failed to complete within timeout')
@@ -731,9 +762,9 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
     def _provision_thread_network_via_adb_and_otctl(self, req_device_id, tbr_dataset=None) -> bool:
         self._start_ui_video(req_device_id, '2_ble_thread_commissioning_fallback.mp4')
         try:
-            self.execute_device_cmd(req_device_id, 'adb logcat -c')
             self.execute_device_cmd(req_device_id, 'adb shell am force-stop com.google.chip.chiptool')
             time.sleep(0.5)
+            self.execute_device_cmd(req_device_id, 'adb logcat -c')
             self.execute_device_cmd(
                 req_device_id,
                 'adb shell am start -n com.google.chip.chiptool/.CHIPToolActivity --ez show_post_commissioning_dialog false',

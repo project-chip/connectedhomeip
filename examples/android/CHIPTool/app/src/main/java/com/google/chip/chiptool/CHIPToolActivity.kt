@@ -57,9 +57,21 @@ class CHIPToolActivity :
   CHIPDeviceDetailsFragment.Callback,
   CHIPLedgerDetailsFragment.Callback {
 
+  private sealed interface PendingCommissioningNavigation {
+    data class PostCommissioningDialog(val code: Long, val nodeId: Long) :
+      PendingCommissioningNavigation
+
+    data object DeviceCenter : PendingCommissioningNavigation
+
+    data object SelectAction : PendingCommissioningNavigation
+  }
+
   private var networkType: ProvisionNetworkType? = null
   private var deviceInfo: CHIPDeviceInfo? = null
   private var isAutomatedCommissioningIntent: Boolean = false
+  private var pendingNewIntent: Intent? = null
+  private var pendingCommissioningNavigation: PendingCommissioningNavigation? = null
+  private var activeCommissioningSessionId: Long = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -85,6 +97,10 @@ class CHIPToolActivity :
       deviceInfo = savedInstanceState.getParcelable(ARG_DEVICE_INFO)
       isAutomatedCommissioningIntent =
         savedInstanceState.getBoolean(ARG_IS_AUTOMATED_COMMISSIONING_INTENT, false)
+      @Suppress("DEPRECATION")
+      pendingNewIntent = savedInstanceState.getParcelable(ARG_PENDING_NEW_INTENT)
+      activeCommissioningSessionId =
+        savedInstanceState.getLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, 0L)
     }
 
     if (intent?.action == NfcAdapter.ACTION_NDEF_DISCOVERED) onNfcIntent(intent)
@@ -96,17 +112,63 @@ class CHIPToolActivity :
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (!canCommitFragments()) {
+      if (!isFinishing && !isDestroyed) {
+        pendingNewIntent = intent
+        if (!isAutomatedCommissioningAction(intent.action)) {
+          pendingCommissioningNavigation = null
+        }
+      }
+      return
+    }
+    processNewIntent(intent)
+  }
+
+  override fun onResumeFragments() {
+    super.onResumeFragments()
+    drainPendingTransitions()
+  }
+
+  private fun drainPendingTransitions() {
+    if (!canCommitFragments()) return
+    pendingNewIntent?.let { queuedIntent ->
+      pendingNewIntent = null
+      processNewIntent(queuedIntent)
+    }
+    val pendingNavigation = pendingCommissioningNavigation ?: return
+    if (!canCommitFragments()) return
+    pendingCommissioningNavigation = null
+    when (pendingNavigation) {
+      is PendingCommissioningNavigation.PostCommissioningDialog ->
+        presentPostCommissioningDialog(
+          pendingNavigation.code,
+          pendingNavigation.nodeId,
+          CenterConnectionManager.registry(this),
+        )
+      PendingCommissioningNavigation.DeviceCenter -> openDeviceCenterIfActive()
+      PendingCommissioningNavigation.SelectAction -> {
+        clearBackStackIfSafe()
+        showFragment(SelectActionFragment.newInstance(), false)
+      }
+    }
+  }
+
+  private fun processNewIntent(intent: Intent) {
     if (isAutomatedCommissioningAction(intent.action)) {
       // Validate before touching activity state so a rejected intent cannot disturb an
       // in-progress interactive session.
       if (handleAutomatedCommissioningIntent(intent)) {
+        pendingCommissioningNavigation = null
         setIntent(intent)
       }
       return
     }
+    pendingCommissioningNavigation = null
     setIntent(intent)
     isAutomatedCommissioningIntent = false
+    networkType = null
     if (intent.getBooleanExtra("open_scan", false)) {
+      teardownActiveProvisioningSession()
       clearBackStackIfSafe()
       showFragment(BarcodeFragment.newInstance(), false)
     } else if (intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
@@ -114,6 +176,7 @@ class CHIPToolActivity :
     } else if (intent.action == Intent.ACTION_VIEW) {
       onReturnIntent(intent)
     } else {
+      teardownActiveProvisioningSession()
       clearBackStackIfSafe()
       showFragment(SelectActionFragment.newInstance(), false)
     }
@@ -125,11 +188,26 @@ class CHIPToolActivity :
   private fun isDebuggableBuild(): Boolean =
     (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
+  private fun teardownActiveProvisioningSession() {
+    if (!canCommitFragments()) return
+    if (supportFragmentManager.backStackEntryCount > 0) {
+      supportFragmentManager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+    } else {
+      supportFragmentManager.executePendingTransactions()
+    }
+    val currentFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+    if (currentFragment is DeviceProvisioningFragment) {
+      currentFragment.teardownCommissioningSession()
+      supportFragmentManager.beginTransaction().remove(currentFragment).commitNow()
+    }
+  }
+
   /**
    * Starts commissioning for a validated automated commissioning intent.
    *
    * Returns false without changing activity state when [candidate] is not an automated
-   * commissioning intent, the build is not debuggable, or validation fails.
+   * commissioning intent, the build is not debuggable, validation fails, or fragment commits are
+   * currently unsafe.
    */
   private fun handleAutomatedCommissioningIntent(candidate: Intent?): Boolean {
     if (candidate == null || !isAutomatedCommissioningAction(candidate.action)) return false
@@ -150,11 +228,38 @@ class CHIPToolActivity :
         buildBleThreadCommissioningRequest(candidate)
       }
     if (request == null) return false
+    if (!canCommitFragments()) {
+      if (!isFinishing && !isDestroyed) {
+        pendingNewIntent = candidate
+      }
+      return false
+    }
+    teardownActiveProvisioningSession()
+    networkType = null
     isAutomatedCommissioningIntent = true
     deviceInfo = request.first
+    pendingCommissioningNavigation = null
     clearBackStackIfSafe()
-    showFragment(DeviceProvisioningFragment.newInstance(request.first, request.second), false)
+    startProvisioningFragment(request.first, request.second, showOnBack = false)
     return true
+  }
+
+  private fun startProvisioningFragment(
+    targetDeviceInfo: CHIPDeviceInfo,
+    networkCredentials: NetworkCredentialsParcelable?,
+    showOnBack: Boolean = true,
+  ) {
+    if (!canCommitFragments()) return
+    pendingCommissioningNavigation = null
+    activeCommissioningSessionId += 1L
+    showFragment(
+      DeviceProvisioningFragment.newInstance(
+        targetDeviceInfo,
+        networkCredentials,
+        activeCommissioningSessionId,
+      ),
+      showOnBack,
+    )
   }
 
   private fun canCommitFragments(): Boolean =
@@ -282,8 +387,8 @@ class CHIPToolActivity :
       return null
     }
     // LIT ICD registration (ICD Management RegisterClient during commissioning).
-    // Defaults to true like CHIPDeviceInfo; tests pass false as a negative control.
-    val isLIT = intent.getBooleanExtra(EXTRA_IS_LIT, true)
+    // Defaults to false like CHIPDeviceInfo; tests pass true explicitly when testing LIT ICDs.
+    val isLIT = intent.getBooleanExtra(EXTRA_IS_LIT, false)
 
     val datasetBytes = resolveThreadDatasetBytes(intent)
     if (datasetBytes == null) {
@@ -307,6 +412,8 @@ class CHIPToolActivity :
     outState.putString(ARG_PROVISION_NETWORK_TYPE, networkType?.name)
     outState.putParcelable(ARG_DEVICE_INFO, deviceInfo)
     outState.putBoolean(ARG_IS_AUTOMATED_COMMISSIONING_INTENT, isAutomatedCommissioningIntent)
+    outState.putParcelable(ARG_PENDING_NEW_INTENT, pendingNewIntent)
+    outState.putLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, activeCommissioningSessionId)
 
     super.onSaveInstanceState(outState)
   }
@@ -318,7 +425,7 @@ class CHIPToolActivity :
     if (targetNetworkType == null) {
       showFragment(CHIPDeviceDetailsFragment.newInstance(deviceInfo))
     } else if (deviceInfo.ipAddress != null) {
-      showFragment(DeviceProvisioningFragment.newInstance(deviceInfo, null))
+      startProvisioningFragment(deviceInfo, null)
     } else {
       showFragment(EnterNetworkFragment.newInstance(targetNetworkType))
     }
@@ -332,7 +439,12 @@ class CHIPToolActivity :
   }
 
   private fun openDeviceCenterIfActive() {
-    if (!canCommitFragments()) return
+    if (!canCommitFragments()) {
+      if (!isFinishing && !isDestroyed) {
+        pendingCommissioningNavigation = PendingCommissioningNavigation.DeviceCenter
+      }
+      return
+    }
     supportFragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
     showFragment(DeviceCenterFragment.newInstance())
   }
@@ -342,8 +454,14 @@ class CHIPToolActivity :
     nodeId: Long,
     registry: CommissionedNodeRegistry,
   ) {
+    if (!canCommitFragments()) {
+      if (!isFinishing && !isDestroyed) {
+        pendingCommissioningNavigation =
+          PendingCommissioningNavigation.PostCommissioningDialog(code, nodeId)
+      }
+      return
+    }
     showCompletionToastIfActive(code)
-    if (!canCommitFragments()) return
     PostCommissioningDialogHelper.showPostCommissioningDialog(
       activity = this,
       nodeId = nodeId,
@@ -353,8 +471,15 @@ class CHIPToolActivity :
     )
   }
 
-  override fun onCommissioningComplete(code: Long, nodeId: Long) {
+  override fun onCommissioningComplete(code: Long, nodeId: Long, sessionId: Long) {
     runOnUiThread {
+      if (sessionId != activeCommissioningSessionId) {
+        Log.d(
+          TAG,
+          "Ignoring stale onCommissioningComplete for sessionId=$sessionId (active=$activeCommissioningSessionId)",
+        )
+        return@runOnUiThread
+      }
       ChipClient.getDeviceController(this).close()
       val wasAutomatedIntent = isAutomatedCommissioningIntent
       isAutomatedCommissioningIntent = false
@@ -377,6 +502,8 @@ class CHIPToolActivity :
       if (canCommitFragments()) {
         clearBackStackIfSafe()
         showFragment(SelectActionFragment.newInstance(), false)
+      } else if (!isFinishing && !isDestroyed) {
+        pendingCommissioningNavigation = PendingCommissioningNavigation.SelectAction
       }
     }
   }
@@ -396,7 +523,7 @@ class CHIPToolActivity :
       showFragment(BarcodeFragment.newInstance())
       return
     }
-    showFragment(DeviceProvisioningFragment.newInstance(targetDeviceInfo, networkCredentials))
+    startProvisioningFragment(targetDeviceInfo, networkCredentials)
   }
 
   override fun handleReadFromLedgerClicked(deviceInfo: CHIPDeviceInfo) {
@@ -541,6 +668,8 @@ class CHIPToolActivity :
     private const val ARG_PROVISION_NETWORK_TYPE = "provision_network_type"
     private const val ARG_DEVICE_INFO = "device_info"
     private const val ARG_IS_AUTOMATED_COMMISSIONING_INTENT = "is_automated_commissioning_intent"
+    private const val ARG_PENDING_NEW_INTENT = "pending_new_intent"
+    private const val ARG_ACTIVE_COMMISSIONING_SESSION_ID = "active_commissioning_session_id"
     private const val EXTRA_SHOW_POST_COMMISSIONING_DIALOG = "show_post_commissioning_dialog"
 
     private const val DEFAULT_DISCRIMINATOR = 3840

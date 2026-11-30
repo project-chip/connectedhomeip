@@ -134,20 +134,17 @@ object ChipClient {
     icdCheckInCallbacks.remove(callback)
   }
 
-  @Synchronized
   fun startDnssd(context: Context) {
-    if (!this::chipDeviceController.isInitialized) {
-      getDeviceController(context)
-    } else {
-      chipDeviceController.startDnssd()
-      dnssdStarted = true
+    if (dnssdStarted) {
+      return
     }
+    synchronized(this) { ensureDnssdStarted(getDeviceController(context)) }
   }
 
   @Synchronized
   fun stopDnssd(context: Context) {
     if (!this::chipDeviceController.isInitialized) {
-      getDeviceController(context)
+      return
     }
     chipDeviceController.stopDnssd()
     dnssdStarted = false

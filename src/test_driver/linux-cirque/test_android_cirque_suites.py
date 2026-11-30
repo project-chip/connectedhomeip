@@ -18,6 +18,7 @@ import importlib.util
 import itertools
 import logging
 import os
+import re
 import socket
 import struct
 import sys
@@ -308,6 +309,34 @@ class AndroidBleThreadFixesTest(unittest.TestCase):
         self.assertEqual(topo.tbr_ids, ('tbr1',))
         self.assertEqual(topo.server_ids, ['end1'])
         self.assertEqual(topo.req_device_id, 'emu1')
+
+    def test_thread_rest_failure_fails_fast_even_under_ui_trigger(self):
+        harness = THREAD_MOD.TestAndroidBleThreadMobileDevice({})
+        harness.logger = logging.getLogger('test_thread_rest_fail_fast')
+        harness.query_api = mock.MagicMock(
+            return_value={'status': 'failed', 'error': 'timeout'}
+        )
+        with (
+            mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', 'ui'),
+            mock.patch.object(harness, '_provision_thread_network_via_adb_and_otctl') as ui_mock,
+        ):
+            with self.assertRaises(AssertionError):
+                harness._commission_and_interact_chiptool('dev3')
+            ui_mock.assert_not_called()
+
+    def test_thread_rest_unavailable_falls_back_to_ui_under_ui_trigger(self):
+        harness = THREAD_MOD.TestAndroidBleThreadMobileDevice({})
+        harness.logger = logging.getLogger('test_thread_rest_fallback')
+        harness.query_api = mock.MagicMock(side_effect=RuntimeError('404'))
+        ok_tr = BASE_MOD.ToggleReadResult(toggle_ok=True, read_ok=True)
+        with (
+            mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', 'ui'),
+            mock.patch.object(harness, '_provision_thread_network_via_adb_and_otctl', return_value=True) as ui_mock,
+            mock.patch.object(harness, '_interact_onoff_with_ui_fallback', return_value=ok_tr),
+        ):
+            res = harness._commission_and_interact_chiptool('dev3', tbr_dataset={'channel': 15})
+        ui_mock.assert_called_once_with('dev3', tbr_dataset={'channel': 15})
+        self.assertTrue(res.succeeded)
 
 
 class AndroidBleWiFiFixesTest(unittest.TestCase):
@@ -864,6 +893,119 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         wait_mock.assert_called_once_with('cast-1', CASTING_MOD.ANDROID_COMMISSION_TIMEOUT_SEC)
         click_mock.assert_not_called()
 
+    def test_tv_mdns_renamed_service_matches_remove_mapkey_and_registration_failed(self):
+        listener = 'chip.platform.NsdManagerServiceResolver$ActiveRegistration$1@9ab12cd'
+        renamed_unbound = (
+            'I NsdManagerServiceResolver: publish: renamed 7FE4A1F542AC5110 to 7FE4A1F542AC5111'
+            ' for _matterd._udp:7FE4A1F542AC5110\n'
+            'I NsdManagerServiceResolver: publish serviceName=7FE4A1F542AC5111'
+            ' type=_matterd._udp subTypes=[_T35] port=5550\n'
+            f'I NsdManagerServiceResolver: service 7FE4A1F542AC5111({listener}) onServiceRegistered\n'
+        )
+        self.assertTrue(CASTING_MOD.tv_mdns_has_registered_matterd(renamed_unbound))
+
+        removed_by_orig_mapkey = (
+            renamed_unbound
+            + f'I NsdManagerServiceResolver: Remove {listener} (_matterd._udp:7FE4A1F542AC5110)\n'
+        )
+        self.assertFalse(CASTING_MOD.tv_mdns_has_registered_matterd(removed_by_orig_mapkey))
+
+        # Pending renamed service fails via original mapKey or original name.
+        pending_renamed = (
+            'I NsdManagerServiceResolver: publish: renamed 7FE4A1F542AC5110 to 7FE4A1F542AC5111'
+            ' for _matterd._udp:7FE4A1F542AC5110\n'
+            'I NsdManagerServiceResolver: publish serviceName=7FE4A1F542AC5111'
+            ' type=_matterd._udp subTypes=[_T35] port=5550\n'
+        )
+        for fail_line in (
+            'W NsdManagerServiceResolver: service _matterd._udp:7FE4A1F542AC5110 onRegistrationFailed:3\n',
+            'W NsdManagerServiceResolver: service 7FE4A1F542AC5110 onRegistrationFailed:3\n',
+        ):
+            failed_then_other = (
+                pending_renamed
+                + fail_line
+                + f'I NsdManagerServiceResolver: service 7FE4A1F542AC5111({listener}) onServiceRegistered\n'
+            )
+            self.assertFalse(CASTING_MOD.tv_mdns_has_registered_matterd(failed_then_other))
+
+    def test_casting_app_is_force_stopped_right_before_launch(self):
+        harness = CASTING_MOD.AndroidTvCastingTest({})
+        harness.logger = logging.getLogger('test_casting_force_stop')
+        cmds = []
+        harness.execute_device_cmd = lambda cid, cmd: cmds.append((cid, cmd)) or {'return_code': '0', 'output': ''}
+        harness._wait_for_tv_mdns_ready = lambda *_args, **_kwargs: True
+        harness._ensure_emulator_wifi_ready = lambda *_args, **_kwargs: True
+        harness._wait_for_casting_discovery = lambda *_args, **_kwargs: True
+        harness._click_ui_element = lambda *_args, **_kwargs: True
+        harness._wait_for_logcat = lambda *_args, **_kwargs: (True, '')
+        harness._accept_tv_commissioning_dialog_if_shown = lambda *_args, **_kwargs: True
+        harness._wait_for_casting_connection = lambda *_args, **_kwargs: True
+        harness._exercise_launch_url_and_read_vendor_id = lambda *_args, **_kwargs: None
+        with mock.patch.object(CASTING_MOD.time, 'sleep'):
+            harness._run_tv_and_casting_ui_flow({'id': 'tv-1'}, {'id': 'cast-1'})
+        cast_cmds = [cmd for cid, cmd in cmds if cid == 'cast-1']
+        stop_idx = cast_cmds.index('adb shell am force-stop com.chip.casting')
+        start_idx = cast_cmds.index(CASTING_MOD.CASTING_APP_START_CMD)
+        self.assertEqual(stop_idx + 1, start_idx)
+
+    def test_wifi_readiness_uses_single_combined_poll_and_skips_nudge_once_connected(self):
+        harness = CASTING_MOD.AndroidTvCastingTest({})
+        harness.logger = logging.getLogger('test_wifi_combined_poll')
+        cmds = []
+        poll_outputs = [
+            'Wifi is disabled\n__CIRQUE_CONN__\n\n__CIRQUE_IP__\n',
+            'Wifi is connected to "AndroidWifi"\n__CIRQUE_CONN__\n\n__CIRQUE_IP__\n',
+            (
+                'Wifi is connected to "AndroidWifi"\n__CIRQUE_CONN__\n'
+                'NetworkAgentInfo{WIFI state: CONNECTED}\n__CIRQUE_IP__\n'
+                '    inet 10.0.1.12/24 scope global wlan0\n'
+            ),
+        ]
+
+        def fake_exec(_cid, cmd):
+            cmds.append(cmd)
+            if '__CIRQUE_CONN__' in cmd:
+                return {'return_code': '0', 'output': poll_outputs.pop(0)}
+            return {'return_code': '0', 'output': ''}
+
+        harness.execute_device_cmd = fake_exec
+        harness._apply_emulator_wifi_routes = mock.MagicMock()
+        ticks = itertools.chain([0.0, 0.5, 2.5, 4.5], itertools.repeat(4.5))
+        fake_time = types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda _s: None)
+        with mock.patch.object(CASTING_MOD, 'time', fake_time):
+            self.assertTrue(harness._ensure_emulator_wifi_ready('c1', timeout_sec=30.0))
+        self.assertEqual(sum('__CIRQUE_CONN__' in c for c in cmds), 3)
+        self.assertEqual(sum('connect-network AndroidWifi' in c for c in cmds), 1)
+        self.assertEqual(sum('pidof dhcpclient' in c for c in cmds), 1)
+        harness._apply_emulator_wifi_routes.assert_called_once_with('c1', '10.0.1.12')
+
+    def test_wait_for_casting_discovery_throttles_uiautomator_dumps(self):
+        harness = CASTING_MOD.AndroidTvCastingTest({})
+        harness.logger = logging.getLogger('test_casting_discovery_throttle')
+        cmds = []
+        discovered_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node resource-id="com.chip.casting:id/commissionable_player_description" text="Matter TV"/>'
+            '</hierarchy>'
+        )
+        dump_calls = [0]
+
+        def fake_exec(_cid, cmd):
+            cmds.append(cmd)
+            if 'uiautomator dump' in cmd:
+                dump_calls[0] += 1
+                out = discovered_xml if dump_calls[0] == 2 else '<?xml version="1.0"?><hierarchy/>'
+                return {'return_code': '0', 'output': out}
+            return {'return_code': '0', 'output': ''}
+
+        harness.execute_device_cmd = fake_exec
+        ticks = itertools.chain([0.0, 0.5, 2.5, 4.5, 6.5, 8.5, 10.5], itertools.repeat(10.5))
+        fake_time = types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda _s: None)
+        with mock.patch.object(CASTING_MOD, 'time', fake_time):
+            self.assertTrue(harness._wait_for_casting_discovery('cast-1', timeout_sec=30.0))
+        self.assertEqual(sum('logcat -d' in c for c in cmds), 6)
+        self.assertEqual(sum('uiautomator dump' in c for c in cmds), 2)
+
 
 class AndroidCirqueSharedBaseTest(unittest.TestCase):
     """Covers helper/AndroidCirqueTestBase.py dataclasses, pure helpers, and mock contracts."""
@@ -1160,6 +1302,58 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
         }
         with self.assertRaises(AssertionError):
             harness._assert_chiptool_logcat_oracles('emu1', passed)
+
+    def test_ui_toggle_and_read_polls_logcat_until_delayed_read_arrives(self):
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_ui_poll_read')
+        harness.ONOFF_LOGCAT_CMD = BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD
+        log_outputs = [
+            'I ChipTool: ready\n',
+            'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n',
+            'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n',
+            (
+                'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n'
+                'D OnOffClientFragment: On/Off attribute value: true\n'
+            ),
+        ]
+
+        def fake_exec(_dev, cmd):
+            if 'uiautomator dump' in cmd:
+                return {'output': 'onOffClusterBtn'}
+            if 'logcat -d' in cmd:
+                return {'output': log_outputs.pop(0)}
+            return {'return_code': '0', 'output': ''}
+
+        harness.execute_device_cmd = fake_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep') as sleep_mock:
+            res = harness._run_ui_toggle_and_read_steps(
+                'emu1', skip_toggle=False, check_state_before_toggle=False
+            )
+        self.assertTrue(res.toggle_ok)
+        self.assertTrue(res.read_ok)
+        self.assertEqual(log_outputs, [])
+        # Open cluster (2 sleeps) + post-toggle sleep + 3 read poll sleeps (< full 5 polls).
+        self.assertEqual(sleep_mock.call_count, 6)
+
+    def test_chiptool_logcat_filter_retains_non_matching_tag_commissioning_failures(self):
+        match = re.search(r"grep -E '([^']+)'", BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD)
+        self.assertIsNotNone(match)
+        filter_re = re.compile(match.group(1))
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_filter_failures')
+        passed = BASE_MOD.CommissioningInteractionResult(
+            commissioned=True, toggled=True, read_verified=True
+        )
+        for line in (
+            'E CustomStatusTag: onCommissioningStatusUpdate stage=kSendNOC errorCode=3',
+            'I Toast: Commissioning completed with result: 50',
+            'E CustomFailTag: Commissioning failed with error code: 11',
+        ):
+            filtered = '\n'.join(ln for ln in line.splitlines() if filter_re.search(ln))
+            self.assertEqual(filtered, line)
+            harness.execute_device_cmd = lambda _dev, _cmd, out=filtered: {'output': out}
+            with self.assertRaises(AssertionError):
+                harness._assert_chiptool_logcat_oracles('emu1', passed)
 
 
 class RealChipTestBaseIntegrationTest(unittest.TestCase):

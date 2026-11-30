@@ -119,6 +119,9 @@ CASTING_APP_START_CMD = (
 NSD_PUBLISH_SERVICE_RE = re.compile(
     r'\bpublish\s+serviceName=(\S+)\s+type=([^\s,]+)'
 )
+NSD_RENAMED_RE = re.compile(
+    r'\bpublish:\s+renamed\s+(\S+)\s+to\s+(\S+)\s+for\s+([^:\s]+):(\S+)'
+)
 NSD_PUBLISH_LISTENER_RE = re.compile(r'\bpublish\s+(\S+@\w+)\s+count\s*=')
 NSD_REPLACING_REG_RE = re.compile(
     r'\bpublish:\s+replacing\s+changed\s+registration\s+for\s+([^:\s]+):(\S+)'
@@ -359,21 +362,25 @@ class _NsdPublishedService:
 
     service_type: str
     requested_name: str
+    original_name: str | None = None
     seq: int = 0
     listener: str | None = None
     active: bool = True
     confirmed: bool = False
 
+    def _matches_name(self, name: str) -> bool:
+        return name == self.requested_name or (self.original_name is not None and name == self.original_name)
+
     def matches_replacement(self, rep_type: str, rep_name: str) -> bool:
         if not self.active or self.service_type != rep_type:
             return False
-        return self.requested_name == rep_name or rep_type == '_matterd._udp'
+        return self._matches_name(rep_name) or rep_type == '_matterd._udp'
 
     def matches_failure(self, fail_key: str) -> bool:
         if not self.active or self.confirmed:
             return False
-        map_key = f'{self.service_type}:{self.requested_name}'
-        return fail_key in (self.requested_name, map_key)
+        names = (self.requested_name, self.original_name) if self.original_name else (self.requested_name,)
+        return any(fail_key in (name, f'{self.service_type}:{name}') for name in names)
 
 
 def _deactivate_matching_listener(
@@ -390,12 +397,14 @@ def _deactivate_matching_listener(
             matched = True
     if not matched and map_key:
         # Without Log.d listener bindings, bind the earliest active registration for this
-        # type:name to the listener so its later onServiceUnregistered stays idempotent.
+        # type:name (including original pre-rename mapKey) to the listener so its later
+        # onServiceUnregistered stays idempotent.
         svc_type, _, name = map_key.partition(':')
         for entry in entries:
-            if entry.active and entry.listener is None and (entry.service_type, entry.requested_name) == (svc_type, name):
+            if entry.active and entry.listener is None and entry.service_type == svc_type and entry._matches_name(name):
                 entry.listener = listener
                 entry.active = False
+                entry.confirmed = False
                 break
     confirmations.pop(listener, None)
 
@@ -405,11 +414,26 @@ def _apply_nsd_publish_line(
     entries: list[_NsdPublishedService],
     confirmations: dict[str, tuple[str, int]],
     seq: int,
+    pending_renames: dict[tuple[str, str], str] | None = None,
 ) -> bool:
+    ren = NSD_RENAMED_RE.search(line)
+    if ren:
+        orig_name, new_name, svc_type, key_name = ren.groups()
+        if pending_renames is not None:
+            pending_renames[(svc_type, new_name)] = key_name or orig_name
+        return True
     pub = NSD_PUBLISH_SERVICE_RE.search(line)
     if pub:
         name, svc_type = pub.group(1), pub.group(2)
-        entries.append(_NsdPublishedService(service_type=svc_type, requested_name=name, seq=seq))
+        original_name = pending_renames.pop((svc_type, name), None) if pending_renames is not None else None
+        entries.append(
+            _NsdPublishedService(
+                service_type=svc_type,
+                requested_name=name,
+                original_name=original_name,
+                seq=seq,
+            )
+        )
         return True
     lst = NSD_PUBLISH_LISTENER_RE.search(line)
     if lst:
@@ -489,8 +513,9 @@ def tv_mdns_has_registered_matterd(log_output: str) -> bool:
     """Returns True iff an active _matterd._udp service is registered."""
     entries: list[_NsdPublishedService] = []
     confirmations: dict[str, tuple[str, int]] = {}
+    pending_renames: dict[tuple[str, str], str] = {}
     for seq, line in enumerate(log_output.splitlines()):
-        if not _apply_nsd_publish_line(line, entries, confirmations, seq):
+        if not _apply_nsd_publish_line(line, entries, confirmations, seq, pending_renames):
             _apply_nsd_callback_line(line, entries, confirmations, seq)
 
     active_matterd = [e for e in entries if e.active and e.service_type == '_matterd._udp']
@@ -877,11 +902,18 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
             'adb shell "settings put global captive_portal_mode 0 2>/dev/null || true; '
             'settings put global captive_portal_detection_enabled 0 2>/dev/null || true"',
         )
+        status_cmd = (
+            'adb shell "cmd wifi status; printf \'\\n__CIRQUE_CONN__\\n\'; '
+            'dumpsys connectivity; printf \'\\n__CIRQUE_IP__\\n\'; ip -4 addr show dev wlan0"'
+        )
         start_time = time.time()
         while time.time() - start_time < timeout_sec:
-            wifi_out = self._cmd_output_str(self.execute_device_cmd(container_id, 'adb shell cmd wifi status'))
-            conn_out = self._cmd_output_str(self.execute_device_cmd(container_id, 'adb shell dumpsys connectivity'))
-            addr_out = self._cmd_output_str(self.execute_device_cmd(container_id, 'adb shell "ip -4 addr show dev wlan0"'))
+            status_out = self._cmd_output_str(self.execute_device_cmd(container_id, status_cmd))
+            if '__CIRQUE_CONN__' in status_out and '__CIRQUE_IP__' in status_out:
+                wifi_out, rest = status_out.split('__CIRQUE_CONN__', 1)
+                conn_out, addr_out = rest.split('__CIRQUE_IP__', 1)
+            else:
+                wifi_out = conn_out = addr_out = status_out
 
             wifi_connected = 'Wifi is connected' in wifi_out
             cs_connected = connectivity_has_wifi_connected(conn_out)
@@ -890,8 +922,9 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
                 self._record_active_wifi_ip(container_id, ip_match.group(1))
                 return True
 
-            self._nudge_emulator_wifi(container_id)
-            if wifi_connected and not ip_match:
+            if not wifi_connected:
+                self._nudge_emulator_wifi(container_id)
+            elif not ip_match:
                 self._ensure_guest_dhcpclient_running(container_id)
             time.sleep(2)
 
@@ -959,6 +992,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         dump_cmd = 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
         start_time = time.time()
         last_discovery_time = start_time
+        poll = 0
         while True:
             now = time.time()
             if now - start_time >= timeout_sec:
@@ -968,10 +1002,14 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
                 self.logger.info('CastingPlayer discovery matched via logcat')
                 return True
 
-            dump_res = self.execute_device_cmd(container_id, dump_cmd)
-            if str(dump_res.get('return_code')) == '0' and casting_ui_shows_discovered(str(dump_res.get('output', ''))):
-                self.logger.info('CastingPlayer discovery matched via UI')
-                return True
+            poll += 1
+            if poll % 3 == 0:
+                dump_res = self.execute_device_cmd(container_id, dump_cmd)
+                if str(dump_res.get('return_code')) == '0' and casting_ui_shows_discovered(
+                    str(dump_res.get('output', ''))
+                ):
+                    self.logger.info('CastingPlayer discovery matched via UI')
+                    return True
 
             if now - last_discovery_time >= rediscover_interval_sec:
                 self._retrigger_casting_discovery(container_id)
@@ -1145,6 +1183,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self.logger.info('Starting Casting App')
         self.execute_device_cmd(casting_id, 'adb shell logcat -G 16M')
         self.execute_device_cmd(casting_id, disable_bt_cmd)
+        self.execute_device_cmd(casting_id, 'adb shell am force-stop com.chip.casting')
         self.execute_device_cmd(casting_id, CASTING_APP_START_CMD)
 
         discovered = self._wait_for_casting_discovery(casting_id, ANDROID_COMMISSION_TIMEOUT_SEC)

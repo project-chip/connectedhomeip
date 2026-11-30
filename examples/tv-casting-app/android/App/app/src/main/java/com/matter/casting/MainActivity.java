@@ -1,5 +1,6 @@
 package com.matter.casting;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import androidx.appcompat.app.AppCompatActivity;
@@ -16,7 +17,9 @@ import com.chip.casting.app.ContentLauncherFragment;
 import com.chip.casting.app.MediaPlaybackFragment;
 import com.chip.casting.app.SelectClusterFragment;
 import com.chip.casting.util.GlobalCastingConstants;
+import com.matter.casting.core.CastingApp;
 import com.matter.casting.core.CastingPlayer;
+import com.matter.casting.support.MatterError;
 import java.util.Random;
 
 public class MainActivity extends AppCompatActivity
@@ -31,6 +34,7 @@ public class MainActivity extends AppCompatActivity
   // Optional launch extras that let tests on slow emulators lengthen DNS-SD timeouts.
   private static final String EXTRA_BROWSE_SERVICE_TIMEOUT_MS = "browseServiceTimeoutMs";
   private static final String EXTRA_RESOLVE_SERVICE_TIMEOUT_MS = "resolveServiceTimeoutMs";
+  private static boolean sLegacyJniInitialized = false;
 
   private TvCastingApp tvCastingApp;
 
@@ -58,27 +62,53 @@ public class MainActivity extends AppCompatActivity
       resolveServiceTimeoutMs =
           com.matter.casting.support.AppParameters.DEFAULT_RESOLVE_SERVICE_TIMEOUT_MS;
     }
-    boolean ret =
-        GlobalCastingConstants.ChipCastingSimplified
-            ? InitializationExample.initAndStart(
-                    this.getApplicationContext(), browseServiceTimeoutMs, resolveServiceTimeoutMs)
-                .hasNoError()
-            : initJni();
+    boolean ret;
+    if (GlobalCastingConstants.ChipCastingSimplified) {
+      MatterError initErr =
+          InitializationExample.initAndStart(
+              this.getApplicationContext(), browseServiceTimeoutMs, resolveServiceTimeoutMs);
+      if (MatterError.CHIP_ERROR_INCORRECT_STATE.equals(initErr)) {
+        MatterError startErr = CastingApp.getInstance().start();
+        if (startErr.hasNoError() || MatterError.CHIP_ERROR_INCORRECT_STATE.equals(startErr)) {
+          Log.i(TAG, "Matter TV casting library already initialized: " + initErr);
+          ret = true;
+        } else {
+          Log.e(TAG, "Failed to start Matter TV casting library: " + startErr);
+          ret = false;
+        }
+      } else {
+        if (initErr.hasError()) {
+          Log.e(TAG, "Failed to initialize Matter TV casting library: " + initErr);
+        }
+        ret = initErr.hasNoError();
+      }
+    } else {
+      ret = initJni();
+      if (!ret) {
+        Log.e(TAG, "Failed to initialize Matter TV casting library");
+      }
+    }
     if (!ret) {
-      Log.e(TAG, "Failed to initialize Matter TV casting library");
       return;
     }
 
-    Fragment fragment = null;
-    if (GlobalCastingConstants.ChipCastingSimplified) {
-      fragment = DiscoveryExampleFragment.newInstance();
-    } else {
-      fragment = CommissionerDiscoveryFragment.newInstance(tvCastingApp);
+    if (savedInstanceState == null
+        || getSupportFragmentManager().findFragmentById(R.id.main_fragment_container) == null) {
+      Fragment fragment =
+          GlobalCastingConstants.ChipCastingSimplified
+              ? DiscoveryExampleFragment.newInstance()
+              : CommissionerDiscoveryFragment.newInstance(tvCastingApp);
+      getSupportFragmentManager()
+          .beginTransaction()
+          .replace(R.id.main_fragment_container, fragment, fragment.getClass().getSimpleName())
+          .commit();
     }
-    getSupportFragmentManager()
-        .beginTransaction()
-        .add(R.id.main_fragment_container, fragment, fragment.getClass().getSimpleName())
-        .commit();
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
   }
 
   @Override
@@ -161,6 +191,9 @@ public class MainActivity extends AppCompatActivity
    */
   private boolean initJni() {
     tvCastingApp = TvCastingApp.getInstance();
+    if (sLegacyJniInitialized) {
+      return true;
+    }
 
     tvCastingApp.setDACProvider(new com.chip.casting.util.DACProviderStub());
 
@@ -174,7 +207,8 @@ public class MainActivity extends AppCompatActivity
     appParameters.setRotatingDeviceIdUniqueId(rotatingDeviceIdUniqueId);
     appParameters.setSetupPasscode(GlobalCastingConstants.SetupPasscode);
     appParameters.setDiscriminator(GlobalCastingConstants.Discriminator);
-    return tvCastingApp.initApp(this.getApplicationContext(), appParameters);
+    sLegacyJniInitialized = tvCastingApp.initApp(this.getApplicationContext(), appParameters);
+    return sLegacyJniInitialized;
   }
 
   private void showFragment(Fragment fragment, boolean showOnBack) {
