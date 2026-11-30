@@ -137,6 +137,7 @@ class Metadata:
     timeout: float | None = None
     quiet: bool = False
     pre_existing_fabric: bool = False
+    environment: str | None = None
     tags: list[str] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
 
@@ -337,6 +338,7 @@ class MetadataReader:
                 timeout=float(attr["timeout"]) if "timeout" in attr else None,
                 quiet=str(attr.get("quiet", True)).lower() == 'true',
                 pre_existing_fabric=str(attr.get("pre-existing-fabric", False)).lower() == 'true',
+                environment=attr.get("environment"),
                 tags=attr["tags"],
                 issues=attr["issues"],
             ))

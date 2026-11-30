@@ -36,6 +36,7 @@ class TestMetadataReader(unittest.TestCase):
     #    --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
     #   factory-reset: true
     #   quiet: true
+    #   environment: ${TRACE_APP}/environment.py:Environment --flag
     # === END CI TEST ARGUMENTS ===
     '''
 
@@ -57,7 +58,8 @@ class TestMetadataReader(unittest.TestCase):
         run="run1",
         app="out/linux-x64-all-clusters-ipv6only-no-ble-no-wifi-tsan-clang-test/chip-all-clusters-app",
         factory_reset=True,
-        quiet=True
+        quiet=True,
+        environment="out/trace_data/app-{SCRIPT_BASE_NAME}/environment.py:Environment --flag",
     )
 
     def generate_temp_file(self, directory: str, file_content: str) -> str:
