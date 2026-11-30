@@ -33,6 +33,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -173,57 +174,74 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       if (existing != null) {
         if (existing.matches(port, txtAttributes, subTypeSet)) {
           existing.pendingRemoval = false;
+          if (!existing.confirmed) {
+            existing.refreshRequestedWhileUnconfirmed = true;
+          }
           Log.d(TAG, "publish: reusing active registration for " + mapKey);
           return;
         }
         Log.i(TAG, "publish: replacing changed registration for " + mapKey);
         preservedServiceName = existing.nsdServiceName;
+        mActiveRegistrations.remove(mapKey);
         unregisterServiceSafely(existing.listener, mapKey);
+      }
+
+      registerNewServiceLocked(
+          mapKey, serviceName, preservedServiceName, type, port, txtAttributes, subTypeSet);
+    }
+  }
+
+  private void registerNewServiceLocked(
+      String mapKey,
+      String serviceName,
+      @Nullable String preservedServiceName,
+      String type,
+      int port,
+      Map<String, String> txtAttributes,
+      Set<String> subTypeSet) {
+    String nsdServiceName =
+        preservedServiceName != null && !isServiceNameInUseLocked(preservedServiceName)
+            ? preservedServiceName
+            : uniqueServiceNameLocked(serviceName, mapKey);
+    ActiveRegistration reg = null;
+    try {
+      NsdServiceInfo serviceInfo = new NsdServiceInfo();
+      serviceInfo.setServiceName(nsdServiceName);
+      applyServiceTypeAndSubtypesLocked(serviceInfo, type, subTypeSet);
+      serviceInfo.setPort(port);
+
+      Log.i(
+          TAG,
+          "publish serviceName="
+              + nsdServiceName
+              + " type="
+              + serviceInfo.getServiceType()
+              + " subTypes="
+              + subTypeSet
+              + " port="
+              + port);
+      for (Map.Entry<String, String> entry : txtAttributes.entrySet()) {
+        serviceInfo.setAttribute(entry.getKey(), entry.getValue());
+        Log.i(TAG, "     " + entry.getKey() + "=" + entry.getValue());
+      }
+
+      reg =
+          new ActiveRegistration(
+              mapKey, serviceName, nsdServiceName, type, port, txtAttributes, subTypeSet);
+      if (!publishMulticastLock.isHeld()) {
+        publishMulticastLock.acquire();
+      }
+      mActiveRegistrations.put(mapKey, reg);
+
+      nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, reg.listener);
+    } catch (RuntimeException e) {
+      if (reg != null && mActiveRegistrations.get(mapKey) == reg) {
         mActiveRegistrations.remove(mapKey);
       }
-
-      String nsdServiceName =
-          preservedServiceName != null && !isServiceNameInUseLocked(preservedServiceName)
-              ? preservedServiceName
-              : uniqueServiceNameLocked(serviceName, mapKey);
-      ActiveRegistration reg = null;
-      try {
-        NsdServiceInfo serviceInfo = new NsdServiceInfo();
-        serviceInfo.setServiceName(nsdServiceName);
-        applyServiceTypeAndSubtypesLocked(serviceInfo, type, subTypeSet);
-        serviceInfo.setPort(port);
-
-        Log.i(
-            TAG,
-            "publish serviceName="
-                + nsdServiceName
-                + " type="
-                + serviceInfo.getServiceType()
-                + " subTypes="
-                + subTypeSet
-                + " port="
-                + port);
-        for (Map.Entry<String, String> entry : txtAttributes.entrySet()) {
-          serviceInfo.setAttribute(entry.getKey(), entry.getValue());
-          Log.i(TAG, "     " + entry.getKey() + "=" + entry.getValue());
-        }
-
-        reg = new ActiveRegistration(mapKey, nsdServiceName, port, txtAttributes, subTypeSet);
-        if (!publishMulticastLock.isHeld()) {
-          publishMulticastLock.acquire();
-        }
-        mActiveRegistrations.put(mapKey, reg);
-
-        nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, reg.listener);
-      } catch (RuntimeException e) {
-        if (reg != null && mActiveRegistrations.get(mapKey) == reg) {
-          mActiveRegistrations.remove(mapKey);
-        }
-        releasePublishLockIfEmptyLocked();
-        throw e;
-      }
-      Log.d(TAG, "publish " + reg.listener + " count = " + mActiveRegistrations.size());
+      releasePublishLockIfEmptyLocked();
+      throw e;
     }
+    Log.d(TAG, "publish " + reg.listener + " count = " + mActiveRegistrations.size());
   }
 
   private static Map<String, String> toTextEntriesMap(
@@ -288,9 +306,10 @@ public class NsdManagerServiceResolver implements ServiceResolver {
         Map.Entry<String, ActiveRegistration> entry = it.next();
         ActiveRegistration reg = entry.getValue();
         if (reg.pendingRemoval) {
-          Log.i(TAG, "Remove " + reg.listener + " (" + entry.getKey() + ")");
-          unregisterServiceSafely(reg.listener, entry.getKey());
+          String mapKey = entry.getKey();
+          Log.i(TAG, "Remove " + reg.listener + " (" + mapKey + ")");
           it.remove();
+          unregisterServiceSafely(reg.listener, mapKey);
         }
       }
       releasePublishLockIfEmptyLocked();
@@ -364,8 +383,12 @@ public class NsdManagerServiceResolver implements ServiceResolver {
   }
 
   private boolean isServiceNameInUseLocked(String name) {
+    if (name == null) {
+      return false;
+    }
     for (ActiveRegistration reg : mActiveRegistrations.values()) {
-      if (name.equalsIgnoreCase(reg.nsdServiceName)) {
+      if (name.equalsIgnoreCase(reg.nsdServiceName)
+          || name.equalsIgnoreCase(reg.registeredServiceName)) {
         return true;
       }
     }
@@ -388,6 +411,56 @@ public class NsdManagerServiceResolver implements ServiceResolver {
 
   private void handleRegistrationFailed(String mapKey, ActiveRegistration reg) {
     synchronized (mRegistrationLock) {
+      if (mActiveRegistrations.get(mapKey) != reg) {
+        return;
+      }
+      mActiveRegistrations.remove(mapKey);
+      if (reg.refreshRequestedWhileUnconfirmed && !reg.pendingRemoval) {
+        Log.i(TAG, "Retrying coalesced registration after failure for " + mapKey);
+        try {
+          registerNewServiceLocked(
+              mapKey,
+              reg.serviceName,
+              reg.nsdServiceName,
+              reg.type,
+              reg.port,
+              reg.txtAttributes,
+              reg.subTypes);
+          return;
+        } catch (RuntimeException e) {
+          Log.w(TAG, "Retry registration failed for " + mapKey, e);
+        }
+      }
+      releasePublishLockIfEmptyLocked();
+    }
+  }
+
+  private void handleServiceRegistered(
+      ActiveRegistration reg, @Nullable NsdServiceInfo serviceInfo) {
+    synchronized (mRegistrationLock) {
+      if (mActiveRegistrations.get(reg.mapKey) != reg) {
+        return;
+      }
+      reg.confirmed = true;
+      reg.refreshRequestedWhileUnconfirmed = false;
+      if (serviceInfo == null || serviceInfo.getServiceName() == null) {
+        return;
+      }
+      reg.registeredServiceName = serviceInfo.getServiceName();
+      if (!Objects.equals(reg.nsdServiceName, reg.registeredServiceName)) {
+        Log.w(
+            TAG,
+            "service '"
+                + reg.nsdServiceName
+                + "' was renamed to '"
+                + reg.registeredServiceName
+                + "' by NsdManager");
+      }
+    }
+  }
+
+  private void handleServiceUnregistered(String mapKey, ActiveRegistration reg) {
+    synchronized (mRegistrationLock) {
       if (mActiveRegistrations.get(mapKey) == reg) {
         mActiveRegistrations.remove(mapKey);
         releasePublishLockIfEmptyLocked();
@@ -397,21 +470,31 @@ public class NsdManagerServiceResolver implements ServiceResolver {
 
   private class ActiveRegistration {
     final String mapKey;
+    final String serviceName;
     final String nsdServiceName;
+    final String type;
     final int port;
     final Map<String, String> txtAttributes;
     final Set<String> subTypes;
     final NsdManager.RegistrationListener listener;
+    String registeredServiceName;
+    boolean confirmed = false;
+    boolean refreshRequestedWhileUnconfirmed = false;
     boolean pendingRemoval = false;
 
     ActiveRegistration(
         String mapKey,
+        String serviceName,
         String nsdServiceName,
+        String type,
         int port,
         Map<String, String> txtAttributes,
         Set<String> subTypes) {
       this.mapKey = mapKey;
+      this.serviceName = serviceName;
       this.nsdServiceName = nsdServiceName;
+      this.registeredServiceName = nsdServiceName;
+      this.type = type;
       this.port = port;
       this.txtAttributes = txtAttributes;
       this.subTypes = subTypes;
@@ -440,6 +523,7 @@ public class NsdManagerServiceResolver implements ServiceResolver {
 
             @Override
             public void onServiceRegistered(NsdServiceInfo serviceInfo) {
+              handleServiceRegistered(ActiveRegistration.this, serviceInfo);
               Log.i(
                   TAG,
                   "service "
@@ -451,6 +535,7 @@ public class NsdManagerServiceResolver implements ServiceResolver {
 
             @Override
             public void onServiceUnregistered(NsdServiceInfo serviceInfo) {
+              handleServiceUnregistered(mapKey, ActiveRegistration.this);
               Log.i(
                   TAG,
                   "service "
@@ -463,11 +548,14 @@ public class NsdManagerServiceResolver implements ServiceResolver {
     }
 
     private String getLogServiceName(NsdServiceInfo serviceInfo) {
-      return serviceInfo != null ? serviceInfo.getServiceName() : mapKey;
+      return serviceInfo != null && serviceInfo.getServiceName() != null
+          ? serviceInfo.getServiceName()
+          : mapKey;
     }
 
     boolean matches(int port, Map<String, String> txtAttributes, Set<String> subTypes) {
-      return this.port == port
+      return Objects.equals(this.nsdServiceName, this.registeredServiceName)
+          && this.port == port
           && this.txtAttributes.equals(txtAttributes)
           && this.subTypes.equals(subTypes);
     }
