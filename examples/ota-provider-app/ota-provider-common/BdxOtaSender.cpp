@@ -31,6 +31,43 @@ using chip::bdx::StatusCode;
 using chip::bdx::TransferControlFlags;
 using chip::bdx::TransferSession;
 
+namespace {
+
+static uint16_t CalculateNegotiatedBlockSize(uint16_t requestorSize, uint16_t providerMaxSize, bool allowsLargePayload)
+{
+    // OTA Spec constants
+    constexpr uint16_t kMaxBlockSizeLargePayload = 8192;
+    constexpr uint16_t kMaxBlockSizeStandard     = 1024;
+    constexpr uint16_t kPowerOfTwoThreshold      = 128;
+
+    // 1. Set the maximum allowed size based on the OTA Spec for the transport type.
+    // Transports allowing large payloads (e.g., TCP) support up to 8192 bytes.
+    // Non-TCP transports support up to 1024 bytes.
+    const uint16_t specMaxSize = allowsLargePayload ? kMaxBlockSizeLargePayload : kMaxBlockSizeStandard;
+
+    // 2. Cap the Requestor's proposed size to the Spec's maximum allowed size.
+    const uint16_t validRequestorSize = std::min(requestorSize, specMaxSize);
+
+    // 3. Choose the smaller value between the valid Requestor size and the Provider's max supported size.
+    uint16_t negotiatedSize = std::min(validRequestorSize, providerMaxSize);
+
+    // 4. Spec: If the negotiated size is larger than 128 bytes, it SHALL be a power of two.
+    if (negotiatedSize > kPowerOfTwoThreshold)
+    {
+        uint16_t powerOf2 = 1;
+        while ((powerOf2 << 1) <= negotiatedSize)
+        {
+            powerOf2 <<= 1;
+        }
+        negotiatedSize = powerOf2;
+    }
+    // Spec: For values between 16 and 128, the exact requested value SHALL be used (bypasses the loop above).
+
+    return negotiatedSize;
+}
+
+} // namespace
+
 BdxOtaSender::BdxOtaSender()
 {
     memset(mFileDesignator, 0, chip::bdx::kMaxFileDesignatorLen);
@@ -123,12 +160,26 @@ void BdxOtaSender::HandleTransferSessionOutput(TransferSession::OutputEvent & ev
         break;
     }
     case TransferSession::OutputEventType::kInitReceived: {
+        // Check if the current session allows large payloads (e.g., TCP transport)
+        bool allowsLargePayload = false;
+        if (mExchangeCtx != nullptr && mExchangeCtx->HasSessionHandle())
+        {
+            allowsLargePayload = mExchangeCtx->GetSessionHandle()->AllowsLargePayload();
+        }
+
+        uint16_t requestorProposedBlockSize = mTransfer.GetTransferBlockSize();
+        uint16_t providerMaxBlockSize       = GetMaxBlockSize();
+
+        // Calculate the final negotiated block size using the helper function
+        uint16_t negotiatedBlockSize =
+            CalculateNegotiatedBlockSize(requestorProposedBlockSize, providerMaxBlockSize, allowsLargePayload);
+
         // TransferSession will automatically reject a transfer if there are no
         // common supported control modes. It will also default to the smaller
         // block size.
         TransferSession::TransferAcceptData acceptData;
         acceptData.ControlMode  = TransferControlFlags::kReceiverDrive; // OTA must use receiver drive
-        acceptData.MaxBlockSize = GetMaxBlockSize();
+        acceptData.MaxBlockSize = negotiatedBlockSize;                  // Apply the negotiated block size
         acceptData.StartOffset  = mTransfer.GetStartOffset();
         acceptData.Length       = mTransfer.GetTransferLength();
         VerifyOrReturn(mTransfer.AcceptTransfer(acceptData) == CHIP_NO_ERROR,

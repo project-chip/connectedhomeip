@@ -31,6 +31,33 @@
 #include "BDXDownloader.h"
 #include "DefaultOTARequestor.h"
 
+namespace {
+
+static uint16_t CalculateProposedBlockSize(uint16_t systemMaxBlockSize, bool allowsLargePayload)
+{
+    // OTA Spec constants
+    constexpr uint16_t kMaxBlockSizeLargePayload = 8192;
+    constexpr uint16_t kMaxBlockSizeStandard     = 1024;
+    constexpr uint16_t kPowerOfTwoThreshold      = 128;
+
+    const uint16_t specMaxSize = allowsLargePayload ? kMaxBlockSizeLargePayload : kMaxBlockSizeStandard;
+
+    uint16_t proposedSize = std::min(systemMaxBlockSize, specMaxSize);
+    if (proposedSize > kPowerOfTwoThreshold)
+    {
+        uint16_t powerOf2 = 1;
+        while ((powerOf2 << 1) <= proposedSize)
+        {
+            powerOf2 <<= 1;
+        }
+        proposedSize = powerOf2;
+    }
+
+    return proposedSize;
+}
+
+} // namespace
+
 namespace chip {
 
 using namespace app;
@@ -319,6 +346,8 @@ void DefaultOTARequestor::Reset()
     RecordNewUpdateState(OTAUpdateStateEnum::kIdle, OTAChangeReasonEnum::kSuccess);
     mTargetVersion = 0;
 
+    mHasFallenBackToMRP = false;
+
     // Persist in case of a reboot or crash
     StoreCurrentUpdateInfo();
 }
@@ -366,14 +395,13 @@ void DefaultOTARequestor::ConnectToProvider(OnConnectedAction onConnectedAction)
     // Set the action to take once connection is successfully established
     mOnConnectedAction = onConnectedAction;
 
-    mHasFallenBackToMRP = false;
-
     ChipLogDetail(SoftwareUpdate, "Establishing session to provider node ID 0x" ChipLogFormatX64 " on fabric index %d",
                   ChipLogValueX64(mProviderLocation.Value().providerNodeID), mProviderLocation.Value().fabricIndex);
 
     mCASESessionManager->FindOrEstablishSession(GetProviderScopedId(), &mOnConnectedCallback, &mOnConnectionFailureCallback,
-                                                mSupportLargePayload ? TransportPayloadCapability::kLargePayload
-                                                                     : TransportPayloadCapability::kMRPPayload);
+                                                (mSupportLargePayload && !mHasFallenBackToMRP)
+                                                    ? TransportPayloadCapability::kLargePayload
+                                                    : TransportPayloadCapability::kMRPPayload);
 }
 
 void DefaultOTARequestor::DisconnectFromProvider()
@@ -848,22 +876,21 @@ CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & excha
     TransferSession::TransferInitData initOptions;
     initOptions.TransferCtlFlags = bdx::TransferControlFlags::kReceiverDrive;
 
-    if (sessionHandle->AllowsLargePayload())
-    {
-        size_t maxContiguousCapacity = System::PacketBuffer::kLargeBufMaxSizeWithoutReserve;
-        initOptions.MaxBlockSize =
-            static_cast<uint16_t>(std::min({ static_cast<size_t>(mOtaRequestorDriver->GetMaxDownloadBlockSize()),
-                                             static_cast<size_t>(kMaxLargeAppMessageLen - bdx::kDataBlockHeaderSize),
-                                             maxContiguousCapacity - bdx::kDataBlockHeaderSize }));
-    }
-    else
-    {
-        size_t maxContiguousCapacity = System::PacketBuffer::kMaxSizeWithoutReserve;
-        initOptions.MaxBlockSize =
-            static_cast<uint16_t>(std::min({ static_cast<size_t>(mOtaRequestorDriver->GetMaxDownloadBlockSize()),
-                                             static_cast<size_t>(kMaxAppMessageLen - bdx::kDataBlockHeaderSize),
-                                             maxContiguousCapacity - bdx::kDataBlockHeaderSize }));
-    }
+#if CHIP_SYSTEM_CONFIG_PACKETBUFFER_LWIP_PBUF_RAM || CHIP_SYSTEM_PACKETBUFFER_FROM_CHIP_HEAP
+    constexpr size_t kMaxAllocatableBdxMsgLen = kMaxLargeAppMessageLen;
+#else
+    constexpr size_t kMaxAllocatableBdxMsgLen = System::PacketBuffer::kMaxSize - System::PacketBuffer::kMaxFooterSize;
+#endif
+
+    const size_t maxSessionMsgLen = std::min(sessionHandle->GetMaxAppMessageLen(), kMaxAllocatableBdxMsgLen);
+    const size_t maxTransportBlockSize =
+        maxSessionMsgLen > bdx::kDataBlockHeaderSize ? maxSessionMsgLen - bdx::kDataBlockHeaderSize : 0;
+
+    uint16_t systemMaxBlockSize =
+        static_cast<uint16_t>(std::min(static_cast<size_t>(mOtaRequestorDriver->GetMaxDownloadBlockSize()), maxTransportBlockSize));
+
+    initOptions.MaxBlockSize = CalculateProposedBlockSize(systemMaxBlockSize, sessionHandle->AllowsLargePayload());
+
     initOptions.FileDesLength  = static_cast<uint16_t>(mFileDesignator.size());
     initOptions.FileDesignator = reinterpret_cast<const uint8_t *>(mFileDesignator.data());
 
