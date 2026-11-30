@@ -19,6 +19,13 @@ on:
         branches:
             - master
             - 'v*-branch'
+    pull_request:
+        paths:
+            - '.github/workflows/cirque.yaml'
+            - 'scripts/tests/cirque_tests.sh'
+            - 'scripts/tests/setup_simulated_wifi.sh'
+            - 'src/python_testing/TC_CNET_4_11_provisional.py'
+            - 'src/test_driver/linux-cirque/**'
     workflow_dispatch:
 
 concurrency:
