@@ -26,6 +26,7 @@
 #include <clusters/ThreadNetworkDirectory/Attributes.h>
 #include <clusters/ThreadNetworkDirectory/Commands.h>
 #include <clusters/ThreadNetworkDirectory/Metadata.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 #include "FakeThreadNetworkDirectoryStorage.h"
 
@@ -212,6 +213,55 @@ TEST_F(TestThreadNetworkDirectoryCluster, TestPreferredExtendedPanId)
         Attributes::PreferredExtendedPanID::TypeInfo::DecodableType value;
         EXPECT_EQ(tester.ReadAttribute(Attributes::PreferredExtendedPanID::Id, value), CHIP_NO_ERROR);
         EXPECT_TRUE(value.IsNull());
+    }
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestThreadNetworkDirectoryCluster, TestPreferredExtendedPanIdWriteNotifiesChange)
+{
+    app::Testing::FakeThreadNetworkDirectoryStorage storage;
+    ThreadNetworkDirectoryCluster cluster(kTestEndpointId, storage);
+    chip::Testing::TestServerClusterContext context;
+    ASSERT_SUCCESS(cluster.Startup(context.Get()));
+    ClusterTester tester(cluster);
+
+    const ConcreteClusterPath clusterPath(kTestEndpointId, Id);
+    const ConcreteAttributePath attributePath(kTestEndpointId, Id, Attributes::PreferredExtendedPanID::Id);
+    auto & dirtyList = context.ChangeListener().DirtyList();
+
+    // A rejected write changes nothing.
+    {
+        DataVersion versionBefore = cluster.GetDataVersion(clusterPath);
+        DataModel::Nullable<ByteSpan> toWrite;
+        toWrite.SetNonNull(ByteSpan(kExPanId1Bytes));
+        EXPECT_EQ(tester.WriteAttribute(Attributes::PreferredExtendedPanID::Id, toWrite), IMStatus::ConstraintError);
+        EXPECT_TRUE(dirtyList.empty());
+        EXPECT_EQ(cluster.GetDataVersion(clusterPath), versionBefore);
+    }
+
+    EXPECT_SUCCESS(storage.AddOrUpdateNetwork(MakeExPanId1(), ByteSpan(kDataset1)));
+
+    {
+        DataVersion versionBefore = cluster.GetDataVersion(clusterPath);
+        DataModel::Nullable<ByteSpan> toWrite;
+        toWrite.SetNonNull(ByteSpan(kExPanId1Bytes));
+        EXPECT_EQ(tester.WriteAttribute(Attributes::PreferredExtendedPanID::Id, toWrite), IMStatus::Success);
+        ASSERT_EQ(dirtyList.size(), 1u);
+        EXPECT_EQ(dirtyList[0], attributePath);
+        EXPECT_NE(cluster.GetDataVersion(clusterPath), versionBefore);
+    }
+
+    dirtyList.clear();
+
+    {
+        DataVersion versionBefore = cluster.GetDataVersion(clusterPath);
+        DataModel::Nullable<ByteSpan> nullValue;
+        nullValue.SetNull();
+        EXPECT_EQ(tester.WriteAttribute(Attributes::PreferredExtendedPanID::Id, nullValue), IMStatus::Success);
+        ASSERT_EQ(dirtyList.size(), 1u);
+        EXPECT_EQ(dirtyList[0], attributePath);
+        EXPECT_NE(cluster.GetDataVersion(clusterPath), versionBefore);
     }
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
