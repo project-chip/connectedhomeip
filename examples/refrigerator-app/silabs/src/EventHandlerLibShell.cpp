@@ -23,8 +23,8 @@
 
 #include "app/server/Server.h"
 #include "platform/CHIPDeviceLayer.h"
-#include <lib/support/CHIPArgParser.hpp>
 #include <clusters/RefrigeratorAlarm/Events.h>
+#include <lib/support/CHIPArgParser.hpp>
 #include <lib/support/CodeUtils.h>
 
 constexpr chip::EndpointId kRefEndpointId = REFRIGERATOR_ENDPOINT;
