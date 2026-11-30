@@ -664,8 +664,8 @@ void WiFiManager::DisconnectHandler(Platform::UniquePtr<uint8_t> data, size_t le
 #endif
         Instance().SetLastDisconnectReason(reason);
 
-        const bool wasConnected                   = (Instance().mWiFiState == WIFI_STATE_COMPLETED);
-        const bool applicationDisconnectRequested = Instance().mApplicationDisconnectRequested;
+        const bool wasConnected                    = (Instance().mWiFiState == WIFI_STATE_COMPLETED);
+        const bool applicationDisconnectRequested  = Instance().mApplicationDisconnectRequested;
         Instance().mApplicationDisconnectRequested = false;
 
         ChipLogProgress(DeviceLayer, "WiFi station disconnected");
@@ -804,8 +804,7 @@ void WiFiManager::ScheduleConnectionRecovery()
     }
 
     auto currentTimeout = CalculateNextRecoveryTime();
-    ChipLogProgress(DeviceLayer, "Starting connection recover: re-scanning... (next attempt in %d ms)",
-                    currentTimeout.count());
+    ChipLogProgress(DeviceLayer, "Starting connection recover: re-scanning... (next attempt in %d ms)", currentTimeout.count());
     TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(currentTimeout, Recover, nullptr);
 }
 
