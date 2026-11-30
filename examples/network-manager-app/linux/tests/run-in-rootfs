@@ -1,0 +1,45 @@
+#!/bin/sh
+
+#
+# Copyright (c) 2026 Project CHIP Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# Usage: run-in-rootfs ROOTFS CMD [ARGS...]
+#
+# Runs CMD in a chroot of the OpenWrt ROOTFS. The chroot shares the host's network
+# namespace and /tmp (OpenWrt's /var is a symlink to /tmp, so the ubus socket ends up
+# at /tmp/run/ubus/ubus.sock on the host). The rootfs keeps its own /dev, so /dev/log
+# inside the chroot is separate from the host's. The fixtures directory next to this
+# script is available as /fixtures. If RUN_IN_ROOTFS_USERSPEC is set (UID:GID), CMD runs
+# as that user.
+set -eu
+rootfs=$(realpath "$1")
+shift
+fixtures=$(realpath "$(dirname "$0")/fixtures")
+userns=
+[ "$(id -u)" = 0 ] || userns=--map-root-user
+exec unshare $userns --mount sh -euc '
+    rootfs="$1" fixtures="$2"
+    shift 2
+    for d in null zero full random urandom tty; do
+        [ -e "$rootfs/dev/$d" ] || touch "$rootfs/dev/$d"
+        mount --bind "/dev/$d" "$rootfs/dev/$d"
+    done
+    mount --rbind /proc "$rootfs/proc"
+    mount --bind /tmp "$rootfs/tmp"
+    mkdir -p "$rootfs/fixtures"
+    mount --bind "$fixtures" "$rootfs/fixtures"
+    exec chroot ${RUN_IN_ROOTFS_USERSPEC:+--userspec="$RUN_IN_ROOTFS_USERSPEC"} "$rootfs" "$@"
+' - "$rootfs" "$fixtures" "$@"
