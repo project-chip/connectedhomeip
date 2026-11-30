@@ -17,11 +17,11 @@
 #include <device/types/bridged-node/BridgedNode.h>
 #include <pw_unit_test/framework.h>
 
-#include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <app/server-cluster/testing/ClusterTester.h>
+#include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
-#include <device/types/oven/impl/LoggingOven.h>
 #include <device/api/allocator/DynamicEndpointIdAllocator.h>
+#include <device/types/oven/impl/LoggingOven.h>
 #include <lib/support/TimerDelegateMock.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <platform/CHIPDeviceLayer.h>
@@ -40,15 +40,9 @@ public:
     static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
     static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 
-    void SetUp() override
-    {
-        ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext()));
-    }
+    void SetUp() override { ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext())); }
 
-    void TearDown() override
-    {
-        EXPECT_SUCCESS(mProvider.Shutdown());
-    }
+    void TearDown() override { EXPECT_SUCCESS(mProvider.Shutdown()); }
 
 protected:
     Testing::TestServerClusterContext mContext;
@@ -88,7 +82,8 @@ TEST_F(TestBridgedNode, StepsFromTheCurrentValue)
     ASSERT_TRUE(it.Next());
     ovenRelatedEndpointIds.insert(it.GetValue());
     ASSERT_FALSE(it.Next());
-    EXPECT_EQ(ovenRelatedEndpointIds, std::set<EndpointId>({oven.GetEndpointId(), oven.GetCavity(0).GetEndpointId(), oven.Surface().GetEndpointId()}));
+    EXPECT_EQ(ovenRelatedEndpointIds,
+              std::set<EndpointId>({ oven.GetEndpointId(), oven.GetCavity(0).GetEndpointId(), oven.Surface().GetEndpointId() }));
 
     oven.Unregister(mProvider);
     bridgedNode.Unregister(mProvider);
