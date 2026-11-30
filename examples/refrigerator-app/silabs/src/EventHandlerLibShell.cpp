@@ -131,7 +131,7 @@ CHIP_ERROR RefrigeratorDoorEventHandler(int argc, char ** argv)
     }
 
     int32_t value = 0;
-    if (argv[0] == nullptr || argv[0][0] == '\0' || !ArgParser::ParseInt(argv[0], value))
+    if (argv[0] == nullptr || argv[0][0] == '\0' || !ArgParser::ParseInt(argv[0], value) || value < 0)
     {
         ChipLogError(Shell, "Invalid argument: Input must be a valid integer.");
         return CHIP_ERROR_INVALID_ARGUMENT;
