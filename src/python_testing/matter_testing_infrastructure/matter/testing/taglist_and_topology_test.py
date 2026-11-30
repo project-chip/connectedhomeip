@@ -34,9 +34,11 @@ class TagProblem:
     duplicates: set[int]
     same_tag: set[int] = field(default_factory=set)
 
+
 def create_topology_problem(endpoint: int, message: str):
     location = ClusterPathLocation(endpoint_id=endpoint, cluster_id=Clusters.Descriptor.id)
     return ProblemNotice(test_name="Tree graph", location=location, severity=ProblemSeverity.ERROR, problem=f"Bad topology on endpoint {endpoint}: {message}")
+
 
 def validate_parts_list(endpoint: int,  endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
     e = endpoint_dict.get(endpoint)
@@ -55,28 +57,33 @@ def validate_parts_list(endpoint: int,  endpoint_dict: dict[int, Any]) -> list[P
     if endpoint in p:
         problems.append(create_topology_problem(endpoint, "PartsList attribute contains its own endpoint"))
     if not set(p) < set(endpoint_dict.keys()):
-        problems.append(create_topology_problem(endpoint, f"Unknown endpoints {set(p) - set(endpoint_dict.keys())} in partsList attribute"))
+        problems.append(create_topology_problem(
+            endpoint, f"Unknown endpoints {set(p) - set(endpoint_dict.keys())} in partsList attribute"))
 
     return problems
+
 
 def parts_list(endpoint: int, endpoint_dict: dict[int, Any]) -> set[int]:
     """Assumes that validate_parts_list returns no problems on this endpoint"""
     return set(endpoint_dict[endpoint][Clusters.Descriptor].get(Clusters.Descriptor.Attributes.PartsList))
+
 
 def is_endpoint_flat(endpoint: int, endpoint_dict: dict[int, Any]) -> bool:
     ROOT_DEVICE_TYPE = 0x0016
     AGGREGATOR_DEVICE_TYPE = 0x000e
     BRIDGED_NODE_DEVICE_TYPE = 0x0013
 
-    device_types = [d.deviceType for d in endpoint_dict[endpoint][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]]
+    device_types = [d.deviceType for d in endpoint_dict[endpoint]
+                    [Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]]
     return ROOT_DEVICE_TYPE in device_types or AGGREGATOR_DEVICE_TYPE in device_types or BRIDGED_NODE_DEVICE_TYPE in device_types
+
 
 def separate_endpoint_types(endpoint_dict: dict[int, Any]) -> tuple[list[int], list[int]]:
     """Returns a tuple containing the list of flat endpoints and a list of tree endpoints"""
     flat = []
     tree = []
 
-    for endpoint in endpoint_dict.keys():
+    for endpoint in endpoint_dict:
         if endpoint == 0:
             continue
         if is_endpoint_flat(endpoint, endpoint_dict):
@@ -85,21 +92,24 @@ def separate_endpoint_types(endpoint_dict: dict[int, Any]) -> tuple[list[int], l
             tree.append(endpoint)
     return (flat, tree)
 
+
 def validate_root_parts_list(endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
     problems: list[ProblemNotice] = []
     problems.extend(validate_parts_list(0, endpoint_dict))
     if problems:
         return problems
 
-    all_ids = set(endpoint_dict.keys()) - {0,}
+    all_ids = set(endpoint_dict.keys()) - {0}
     root_parts_list = parts_list(0, endpoint_dict)
 
     non_referenced_endpoints = all_ids - root_parts_list
 
     if non_referenced_endpoints:
-        problems.append(create_topology_problem(0, f"Existing endpoints {non_referenced_endpoints} are not referenced in root partsList attribute"))
+        problems.append(create_topology_problem(
+            0, f"Existing endpoints {non_referenced_endpoints} are not referenced in root partsList attribute"))
 
     return problems
+
 
 def get_all_descendants(endpoint_id: int, endpoint_dict: dict[int, Any]) -> set[int]:
     """Returns all the descendants of the given endpoint"""
@@ -140,6 +150,7 @@ def find_tree_roots(tree_endpoints: list[int], endpoint_dict: dict[int, Any]) ->
         if root != endpoint_id:
             tree_roots.add(root)
     return tree_roots
+
 
 def create_device_type_lists(roots: list[int], endpoint_dict: dict[int, Any]) -> dict[int, dict[int, set[int]]]:
     """Returns a list of endpoints per device type for each root in the list"""
@@ -230,6 +241,7 @@ def find_tag_list_problems(roots: list[int], device_types: dict[int, dict[int, s
 
     return tag_problems
 
+
 def validate_flat_endpoints(endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
     flat_endpoints, _ = separate_endpoint_types(endpoint_dict)
     flat_endpoints.append(0)
@@ -252,8 +264,10 @@ def validate_flat_endpoints(endpoint_dict: dict[int, Any]) -> list[ProblemNotice
                 problems.append(create_topology_problem(e1, f"PartsList of this full-family endpoint probably should contain {e2}"))
         elif p1 & p2:
             # partsLists intersect without one containing other, or are the same which is bad too
-            problems.append(create_topology_problem(e1, f"PartsList attributes of full-family endpoints {e1} and {e2} overlap but do not fully contain each other or are fully the same."))
-            problems.append(create_topology_problem(e2, f"PartsList attributes of full-family endpoints {e2} and {e1} overlap but do not fully contain each other or are fully the same."))
+            problems.append(create_topology_problem(
+                e1, f"PartsList attributes of full-family endpoints {e1} and {e2} overlap but do not fully contain each other or are fully the same."))
+            problems.append(create_topology_problem(
+                e2, f"PartsList attributes of full-family endpoints {e2} and {e1} overlap but do not fully contain each other or are fully the same."))
 
     # check that flat endpoints contain all their descendants
     for endpoint in flat_endpoints:
@@ -264,9 +278,11 @@ def validate_flat_endpoints(endpoint_dict: dict[int, Any]) -> list[ProblemNotice
         for child in pl:
             sub_children.update(get_all_descendants(child, endpoint_dict))
         if not sub_children < pl:
-            problems.append(create_topology_problem(endpoint, f"Flat endpoint partsList attribute doesn't contain all its descendants. Missing endpoints: {sub_children - pl}"))
+            problems.append(create_topology_problem(
+                endpoint, f"Flat endpoint partsList attribute doesn't contain all its descendants. Missing endpoints: {sub_children - pl}"))
 
     return problems
+
 
 @dataclass
 class EndpointTree:
@@ -277,6 +293,7 @@ class EndpointTree:
 
 
 TreeDict: TypeAlias = dict[int, EndpointTree]
+
 
 def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[ProblemNotice]]:
     # deep copy the tree because we will modify it to remove some easy problems for more correct problem detection further.
@@ -291,7 +308,7 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
         ep = problem.location.endpoint_id
         if endpoint_dict.get(ep) is not None and endpoint_dict[ep].get(Clusters.Descriptor) is not None and endpoint_dict[ep][Clusters.Descriptor].get(Clusters.Descriptor.Attributes.PartsList) is not None:
             # deduplicate and remove endpoints that do not exist and remove itself if present
-            pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep,}
+            pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep}
             endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = sorted(list(pl_set))
         else:
             # if parts list is not reachable, remove the endpoint
@@ -339,7 +356,8 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
 
                 # if both paths only have -1 in common, this means they are on disconnected trees, so some kind of other problem is here and this shadows it, so we ignore it.
                 if latest_common_endpoint != -1:
-                    problems.append(create_topology_problem(latest_common_endpoint, f"Multiple paths from endpoint {latest_common_endpoint} to endpoint {child}"))
+                    problems.append(create_topology_problem(latest_common_endpoint,
+                                    f"Multiple paths from endpoint {latest_common_endpoint} to endpoint {child}"))
 
         return problems
 
@@ -356,14 +374,15 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
             if endpoint in flat_endpoints and child in tree_endpoints and parts_list(child, endpoint_dict):
                 all_endpoints[child].is_tree_root = True
 
-        all_endpoints[endpoint] = EndpointTree(endpoint=endpoint, children=sorted(list(direct_children)), is_flat=(endpoint in flat_endpoints), is_tree_root=False)
+        all_endpoints[endpoint] = EndpointTree(endpoint=endpoint, children=sorted(
+            list(direct_children)), is_flat=(endpoint in flat_endpoints), is_tree_root=False)
 
     endpoint_parent[0] = -1
     build_endpoint(0)
 
     # if there are unvisited endpoints at this point, this means there is a cycle immediately under a flat endpoint which made the algorithm think that they are not part of the tree. Run build_endpoint on at least one of them to detect the cycle and add it in the problems list
     for ep in endpoint_dict.keys():
-        if ep not in endpoint_parent.keys():
+        if ep not in endpoint_parent:
             endpoint_parent[ep] = -1
             build_endpoint(ep)
 
@@ -371,6 +390,7 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
         return {}, problems
 
     return all_endpoints, []
+
 
 def parts_list_problems(endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
     """Returns problems like cycles, non existent endpoints, multiple paths from one endpoint to another, invalid flat parts lists"""

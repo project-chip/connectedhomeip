@@ -270,8 +270,10 @@ from matter.testing.global_attribute_ids import (AttributeIdType, ClusterIdType,
 from matter.testing.problem_notices import AttributePathLocation, ClusterPathLocation, CommandPathLocation, UnknownProblemLocation
 from matter.testing.runner import TestStep, default_matter_test_main
 from matter.testing.taglist_and_topology_test import (create_device_type_list_for_root, create_device_type_lists,
-                                                      find_tag_list_problems, find_tree_roots, validate_flat_endpoints,
-                                                      get_direct_children, validate_parts_list, validate_root_parts_list, separate_endpoint_types, create_topology_problem, parts_list_problems, get_all_descendants)
+                                                      create_topology_problem, find_tag_list_problems, find_tree_roots,
+                                                      get_all_descendants, get_direct_children, parts_list_problems,
+                                                      separate_endpoint_types, validate_flat_endpoints, validate_parts_list,
+                                                      validate_root_parts_list)
 from matter.tlv import uint
 
 log = logging.getLogger(__name__)
@@ -903,7 +905,8 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             problems.extend(validate_parts_list(ep, self.endpoints))
         if problems:
             self.problems.extend(problems)
-            self.fail_current_test("Problems with one or more endpoints not having partsList attributes or containing themselves in their own partsList")
+            self.fail_current_test(
+                "Problems with one or more endpoints not having partsList attributes or containing themselves in their own partsList")
 
         self.print_step(4, "Separate endpoints into flat and tree style")
         flat, tree = separate_endpoint_types(self.endpoints)
@@ -926,7 +929,6 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         if problems:
             self.problems.extend(problems)
             self.fail_current_test("Problems with endpoint tree")
-
 
     def test_TC_PS_3_1(self):
         BRIDGED_NODE_DEVICE_TYPE_ID = 0x13
@@ -1043,7 +1045,8 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             1, "Identify all endpoints that are roots of a tree-composition. Omit any endpoints that include the Content App device type.")
         _, tree = separate_endpoint_types(self.endpoints)
         # remove any endpoint with content app device type
-        tree = [ep for ep in tree if CONTENT_APP_DEVICE_TYPE in self.endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]]
+        tree = [ep for ep in tree if CONTENT_APP_DEVICE_TYPE in self.endpoints[ep]
+                [Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]]
         roots = find_tree_roots(tree, self.endpoints)
 
         self.print_step(

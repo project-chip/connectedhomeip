@@ -30,8 +30,8 @@ from matter.testing.pics import parse_pics, parse_pics_xml
 from matter.testing.runner import convert_args_to_matter_config, default_matter_test_main, matter_test_args_parser
 from matter.testing.taglist_and_topology_test import (TagProblem, build_endpoint_tree, create_device_type_list_for_root,
                                                       create_device_type_lists, find_tag_list_problems, find_tree_roots,
-                                                      validate_flat_endpoints, get_all_descendants, get_direct_children,
-                                                      parts_list_problems, separate_endpoint_types)
+                                                      get_all_descendants, get_direct_children, parts_list_problems,
+                                                      separate_endpoint_types, validate_flat_endpoints)
 from matter.testing.timeoperations import compare_time, get_wait_seconds_from_set_time, utc_time_in_matter_epoch
 from matter.tlv import uint
 
@@ -244,7 +244,8 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         # 20
         # 21
         endpoints[0] = create_endpoint([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], [0x16])
-        endpoints[1] = create_endpoint([], [1])  # Just using a random device id, as long as it's not aggregator or bridged node it's fine
+        # Just using a random device id, as long as it's not aggregator or bridged node it's fine
+        endpoints[1] = create_endpoint([], [1])
         endpoints[2] = create_endpoint([1, 3], [1])
         endpoints[3] = create_endpoint([4, 5], [1])
         endpoints[4] = create_endpoint([], [1])
@@ -260,7 +261,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         endpoints[14] = create_endpoint([15, 16], [1])
         endpoints[15] = create_endpoint([], [1])
         endpoints[16] = create_endpoint([], [1])
-        endpoints[17] = create_endpoint([18, 19, 22], [0x13]) # bridged-node device type
+        endpoints[17] = create_endpoint([18, 19, 22], [0x13])  # bridged-node device type
         endpoints[18] = create_endpoint([], [1])
         endpoints[19] = create_endpoint([22], [1])
         endpoints[20] = create_endpoint([], [1])
