@@ -18,11 +18,8 @@ import http.server
 import json
 import logging
 import os
-import shlex
 import signal
 import socket
-import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -453,55 +450,80 @@ class TestCHIPTestBase(unittest.TestCase):
         self.assertIn("return_code=1", msg)
         self.assertIn("bad", msg)
 
-    @staticmethod
-    def _env_with_pidof_shim(directory: str, target_proc: str, pid: int) -> dict[str, str]:
-        pidof_path = os.path.join(directory, "pidof")
-        with open(pidof_path, "w", encoding="utf-8") as f:
-            f.write(f"#!/bin/sh\nif [ \"$1\" = \"{target_proc}\" ]; then echo {pid}; exit 0; fi\nexit 1\n")
-        os.chmod(pidof_path, os.stat(pidof_path).st_mode | stat.S_IEXEC)
-        return dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
-
-    @unittest.skipUnless(sys.platform == "linux", "Requires /proc/<pid>/status")
-    def test_stop_processes_cmd_ignores_unreaped_zombie(self):
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-        try:
-            with tempfile.TemporaryDirectory() as td:
-                env = self._env_with_pidof_shim(td, "hostapd", child.pid)
-                cmd = self.mod.CHIPVirtualHome._stop_processes_cmd("hostapd", "dnsmasq", timeout_s=5)
-                result = subprocess.run(shlex.split(cmd), env=env, capture_output=True, text=True)
-
-            self.assertEqual(result.returncode, 0, result.stderr)
-            with open(f"/proc/{child.pid}/status", encoding="utf-8") as status_file:
-                self.assertIn("State:\tZ", status_file.read())
-        finally:
-            child.kill()
-            child.wait()
-
-    @unittest.skipUnless(sys.platform == "linux", "Requires /proc/<pid>/status")
-    def test_stop_processes_cmd_times_out_when_process_ignores_sigterm(self):
-        child = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                "print('READY', flush=True); time.sleep(30)",
-            ],
-            stdout=subprocess.PIPE,
-            text=True,
+    def test_live_pids_filters_zombies_dead_and_missing_proc_entries(self):
+        home = self._make_home()
+        grep_out = (
+            "grep: /proc/22/status: No such file or directory\n"
+            "/proc/12/status:State:\tS (sleeping)\n"
+            "/proc/15/status:State:\tZ (zombie)\n"
+            "/proc/18/status:State:\tR (running)\n"
+            "/proc/19/status:State:\tX (dead)\n"
         )
-        try:
-            self.assertEqual(child.stdout.readline().strip(), "READY")
-            with tempfile.TemporaryDirectory() as td:
-                env = self._env_with_pidof_shim(td, "hostapd", child.pid)
-                cmd = self.mod.CHIPVirtualHome._stop_processes_cmd("hostapd", timeout_s=1)
-                result = subprocess.run(shlex.split(cmd), env=env, capture_output=True, text=True)
+        responses = [{"return_code": "0", "output": "12 15 18 22\n"}, {"return_code": "2", "output": grep_out}]
+        with mock.patch.object(home, "execute_device_cmd", side_effect=responses) as m:
+            self.assertEqual(home._live_pids("dev-00000000-xxxx", "hostapd", "dnsmasq"), ["12", "18"])
+            self.assertEqual([c.args[1] for c in m.call_args_list], [
+                "pidof hostapd dnsmasq",
+                "grep '^State:' /dev/null /proc/12/status /proc/15/status /proc/18/status /proc/22/status",
+            ])
 
-            self.assertNotEqual(result.returncode, 0)
-        finally:
-            if child.stdout is not None:
-                child.stdout.close()
-            child.kill()
-            child.wait()
+        with mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "1", "output": ""}) as m:
+            self.assertEqual(home._live_pids("dev-00000000-xxxx", "hostapd"), [])
+            m.assert_called_once_with("dev-00000000-xxxx", "pidof hostapd")
+
+    def test_stop_processes_ignores_zombies_and_waits_for_live_exit(self):
+        home = self._make_home()
+        zombie_only = [
+            {"return_code": "0", "output": "15\n"},
+            {"return_code": "0", "output": "/proc/15/status:State:\tZ (zombie)\n"},
+        ]
+        with mock.patch.object(home, "execute_device_cmd", side_effect=zombie_only) as m:
+            home._stop_processes("dev-00000000-xxxx", "hostapd", "dnsmasq")
+            self.assertEqual(m.call_count, 2)
+
+        live_then_zombie = [
+            {"return_code": "0", "output": "12 15\n"},
+            {"return_code": "0", "output": "/proc/12/status:State:\tS (sleeping)\n/proc/15/status:State:\tS (sleeping)\n"},
+            {"return_code": "0", "output": ""},
+            {"return_code": "0", "output": "12 15\n"},
+            {"return_code": "0", "output": "/proc/12/status:State:\tZ (zombie)\n/proc/15/status:State:\tZ (zombie)\n"},
+        ]
+        with mock.patch.object(home, "execute_device_cmd", side_effect=live_then_zombie) as m:
+            home._stop_processes("dev-00000000-xxxx", "hostapd", "dnsmasq")
+            self.assertIn("kill 12 15", [c.args[1] for c in m.call_args_list])
+
+    def test_stop_processes_fails_on_timeout_when_process_stays_live(self):
+        home = self._make_home()
+        with (
+            mock.patch.object(home, "_live_pids", return_value=["42"]),
+            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "0", "output": ""}),
+            mock.patch.object(self.mod.time, "sleep"),
+            self.assertLogs(home.logger, level="ERROR") as logs,
+            self.assertRaises(AssertionError),
+        ):
+            home._stop_processes("dev-00000000-xxxx", "hostapd", timeout_s=0.01)
+        self.assertIn("CHIPEndDevice(dev-0000...)", "\n".join(logs.output))
+
+    def test_kill_existing_wpa_supplicant_falls_back_on_stale_socket(self):
+        home = self._make_home()
+        with (
+            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "0", "output": ""}) as exec_mock,
+            mock.patch.object(home, "_stop_processes") as stop_mock,
+        ):
+            home.kill_existing_wpa_supplicant("dev-00000000-xxxx")
+            exec_mock.assert_called_once()
+            stop_mock.assert_not_called()
+
+        with (
+            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "1", "output": ""}) as exec_mock,
+            mock.patch.object(home, "_stop_processes") as stop_mock,
+        ):
+            home.kill_existing_wpa_supplicant("dev-00000000-xxxx")
+            stop_mock.assert_called_once_with("dev-00000000-xxxx", "wpa_supplicant")
+            self.assertEqual(
+                exec_mock.call_args_list[1],
+                mock.call("dev-00000000-xxxx", "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True),
+            )
 
 
 if __name__ == "__main__":
