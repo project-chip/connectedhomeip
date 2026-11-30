@@ -216,15 +216,15 @@ TEST_F(TestDynamicLightingCluster, StartupRejectsInvalidEffects)
     };
     const Case cases[] = {
         { "duplicate id", [](auto & e) { e[1].effectID           = e[0].effectID; } },
-        { "duplicate label", [](auto & e) { e[1].label           = e[0].label; } },
-        { "empty label", [](auto & e) { e[0].label               = CharSpan(); } },
-        { "label too long", [](auto & e) { e[0].label            = "123456789012345678901234567890123"_span; } },
-        { "reserved effect id", [](auto & e) { e[0].effectID     = 0xFFFF; } },
-        { "unknown source", [](auto & e) { e[0].source           = static_cast<EffectSourceEnum>(3); } },
-        { "zero max speed", [](auto & e) { e[0].maxSpeed         = 0; } },
-        { "reserved max speed", [](auto & e) { e[0].maxSpeed     = 0xFFFF; } },
+        { "duplicate label", [](auto & e) { e[1].label = e[0].label; } },
+        { "empty label", [](auto & e) { e[0].label = CharSpan(); } },
+        { "label too long", [](auto & e) { e[0].label = "123456789012345678901234567890123"_span; } },
+        { "reserved effect id", [](auto & e) { e[0].effectID = 0xFFFF; } },
+        { "unknown source", [](auto & e) { e[0].source = static_cast<EffectSourceEnum>(3); } },
+        { "zero max speed", [](auto & e) { e[0].maxSpeed = 0; } },
+        { "reserved max speed", [](auto & e) { e[0].maxSpeed = 0xFFFF; } },
         { "zero default speed", [](auto & e) { e[0].defaultSpeed = 0; } },
-        { "default above max", [](auto & e) { e[0].defaultSpeed  = e[0].maxSpeed + 1; } },
+        { "default above max", [](auto & e) { e[0].defaultSpeed = e[0].maxSpeed + 1; } },
     };
 
     for (const auto & testCase : cases)
