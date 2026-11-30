@@ -901,7 +901,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         self.print_step(
             3, "For each endpoint on the DUT (including EP 0), verify the PartsList in the Descriptor cluster on that endpoint does not include itself")
         problems = []
-        for ep in self.endpoints.keys():
+        for ep in self.endpoints:
             problems.extend(validate_parts_list(ep, self.endpoints))
         if problems:
             self.problems.extend(problems)

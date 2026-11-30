@@ -300,7 +300,7 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
     endpoint_dict = deepcopy(endpoint_dict)
     problems: list[ProblemNotice] = []
 
-    for ep in endpoint_dict.keys():
+    for ep in endpoint_dict:
         problems.extend(validate_parts_list(ep, endpoint_dict))
 
     # fix self references, duplicates, non existent endpoints and unreachable parts lists, so we can detect other problems that are not connected to this.
@@ -309,7 +309,7 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
         if endpoint_dict.get(ep) is not None and endpoint_dict[ep].get(Clusters.Descriptor) is not None and endpoint_dict[ep][Clusters.Descriptor].get(Clusters.Descriptor.Attributes.PartsList) is not None:
             # deduplicate and remove endpoints that do not exist and remove itself if present
             pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep}
-            endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = sorted(list(pl_set))
+            endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = sorted(pl_set)
         else:
             # if parts list is not reachable, remove the endpoint
             endpoint_dict.pop(ep, None)
@@ -374,14 +374,13 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
             if endpoint in flat_endpoints and child in tree_endpoints and parts_list(child, endpoint_dict):
                 all_endpoints[child].is_tree_root = True
 
-        all_endpoints[endpoint] = EndpointTree(endpoint=endpoint, children=sorted(
-            list(direct_children)), is_flat=(endpoint in flat_endpoints), is_tree_root=False)
+        all_endpoints[endpoint] = EndpointTree(endpoint=endpoint, children=sorted(direct_children), is_flat=(endpoint in flat_endpoints), is_tree_root=False)
 
     endpoint_parent[0] = -1
     build_endpoint(0)
 
     # if there are unvisited endpoints at this point, this means there is a cycle immediately under a flat endpoint which made the algorithm think that they are not part of the tree. Run build_endpoint on at least one of them to detect the cycle and add it in the problems list
-    for ep in endpoint_dict.keys():
+    for ep in endpoint_dict:
         if ep not in endpoint_parent:
             endpoint_parent[ep] = -1
             build_endpoint(ep)

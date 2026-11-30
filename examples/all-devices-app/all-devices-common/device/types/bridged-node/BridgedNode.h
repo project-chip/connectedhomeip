@@ -33,6 +33,7 @@ public:
     BridgedNode(TimerDelegate & timerDelegate, std::string uniqueId, std::string nodeLabel);
     ~BridgedNode() override = default;
 
+    // This will override `composition.pattern` to `EndpointCompositionPattern::kFullFamily`
     CHIP_ERROR Register(chip::EndpointId endpoint, CodeDrivenDataModelProvider & provider,
                         EndpointComposition composition = {}) override;
     void Unregister(CodeDrivenDataModelProvider & provider) override;
