@@ -582,25 +582,52 @@ class CHIPVirtualHome:
 
         return self.execute_device_cmd(device_id, f"sh -c {shlex.quote(write_psk_command)}", check=True)
 
+    @staticmethod
+    def _stop_processes_script(*proc_names: str) -> str:
+        """Build a POSIX sh snippet that stops live processes and ignores unreaped zombies.
+
+        BusyBox pidof in Alpine AP containers still reports zombie (Z) processes when
+        PID 1 does not reap orphaned daemons, so inspect /proc/<pid>/status directly.
+        """
+        procs = " ".join(shlex.quote(name) for name in proc_names)
+        return (
+            f"live_pids() {{ for proc in {procs}; do "
+            'for p in $(pidof "$proc" 2>/dev/null || true); do '
+            'if [ -r "/proc/$p/status" ]; then '
+            "while read -r k v _; do "
+            'if [ "$k" = "State:" ]; then '
+            'case "$v" in ""|Z|X) ;; *) echo "$p" ;; esac; '
+            "break; "
+            "fi; "
+            'done < "/proc/$p/status" 2>/dev/null || true; '
+            "fi; "
+            "done; done; }; "
+            "pids=$(live_pids); "
+            'if [ -n "$pids" ]; then '
+            "kill $pids 2>/dev/null || true; "
+            'while [ -n "$(live_pids)" ]; do sleep 0.1; done; '
+            "fi"
+        )
+
+    @classmethod
+    def _stop_processes_cmd(cls, *proc_names: str, timeout_s: int = 5) -> str:
+        return f"timeout {timeout_s} sh -c {shlex.quote(cls._stop_processes_script(*proc_names))}"
+
     def kill_existing_wpa_supplicant(self, device_id: str) -> dict:
         """Stop the existing supplicant and wait for its control socket to disappear."""
         self.logger.info("device: %s: kill existing wpa_supplicant", self.get_device_pretty_id(device_id))
 
-        kill_wpa_supplicant_command = (
-            "timeout 5 sh -c '"
+        script = (
             "if test -S /run/wpa_supplicant/wlan0; then "
             "if wpa_cli -i wlan0 terminate >/dev/null 2>&1; then "
             "while test -S /run/wpa_supplicant/wlan0; do sleep 0.1; done; "
             "exit 0; "
             "fi; "
             "fi; "
-            "pids=$(pidof wpa_supplicant 2>/dev/null || true); "
-            "if [ -n \"$pids\" ]; then "
-            "kill $pids 2>/dev/null || true; "
-            "while pidof wpa_supplicant >/dev/null 2>&1; do sleep 0.1; done; "
-            "fi; "
-            "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0'"
+            f"{self._stop_processes_script('wpa_supplicant')}; "
+            "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0"
         )
+        kill_wpa_supplicant_command = f"timeout 5 sh -c {shlex.quote(script)}"
 
         return self.execute_device_cmd(device_id, kill_wpa_supplicant_command, check=True)
 
@@ -617,9 +644,7 @@ class CHIPVirtualHome:
             self.get_device_pretty_id(ap_device_id), ssid, ap_ip)
 
         commands = [
-            "timeout 5 sh -c 'for proc in hostapd dnsmasq; do pids=$(pidof \"$proc\" 2>/dev/null || true); "
-            "if [ -n \"$pids\" ]; then kill $pids 2>/dev/null || true; fi; done; "
-            "while pidof hostapd >/dev/null 2>&1 || pidof dnsmasq >/dev/null 2>&1; do sleep 0.1; done'",
+            self._stop_processes_cmd("hostapd", "dnsmasq"),
             "ip addr flush dev wlan0",
             f"ip addr add {ap_ip}/24 dev wlan0",
             "ip link set dev wlan0 up",
