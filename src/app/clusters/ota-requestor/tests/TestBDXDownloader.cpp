@@ -211,8 +211,8 @@ protected:
         mDownloader.OnMessageReceived(header, std::move(buf));
     }
 
-    // Drives ReceiveInit -> ReceiveAccept -> BlockQuery -> BlockEOF.
-    void DriveTransferToBlockEof()
+    // Drives ReceiveInit -> ReceiveAccept -> first BlockQuery (sender receives kQueryReceived).
+    void DriveTransferToFirstBlockQuery()
     {
         ASSERT_SUCCESS(
             mSender.WaitForTransfer(TransferRole::kSender, TransferControlFlags::kReceiverDrive, kMaxBlockSize, kTransferTimeout));
@@ -247,7 +247,7 @@ protected:
         ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kMsgToSend);
         DeliverToDownloader(senderEvent);
 
-        // Deliver BlockQuery to sender and reply with BlockEOF.
+        // Deliver first BlockQuery to sender.
         ASSERT_EQ(mMsgDelegate.messages.size(), 2u);
         ASSERT_EQ(mMsgDelegate.messages.back().typeData.ProtocolId, kBdxProtocolId);
         ASSERT_EQ(mMsgDelegate.messages.back().typeData.MessageType, kBlockQueryMsgType);
@@ -255,6 +255,12 @@ protected:
 
         mSender.PollOutput(senderEvent, kNoAdvanceTime);
         ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kQueryReceived);
+    }
+
+    // Drives ReceiveInit -> ReceiveAccept -> BlockQuery -> BlockEOF.
+    void DriveTransferToBlockEof()
+    {
+        DriveTransferToFirstBlockQuery();
 
         TransferSession::BlockData blockData;
         blockData.Data   = kSampleBlockData;
@@ -262,6 +268,7 @@ protected:
         blockData.IsEof  = true;
         ASSERT_SUCCESS(mSender.PrepareBlock(blockData));
 
+        TransferSession::OutputEvent senderEvent;
         mSender.PollOutput(senderEvent, kNoAdvanceTime);
         ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kMsgToSend);
         DeliverToDownloader(senderEvent);
@@ -298,6 +305,7 @@ TEST_F(TestBDXDownloader, SyncFinalizeErrorAbortsWithoutSendingBlockAckEof)
     EXPECT_EQ(mImageProcessor.finalizeCount, 1);
     EXPECT_EQ(mImageProcessor.abortCount, 1);
     EXPECT_FALSE(mMsgDelegate.HasMessageType(kBdxProtocolId, kBlockAckEofMsgType));
+    EXPECT_TRUE(mMsgDelegate.HasMessageType(kSecureChannelProtocolId, kStatusReportMsgType));
     EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kIdle);
     ASSERT_FALSE(mStateDelegate.transitions.empty());
     EXPECT_EQ(mStateDelegate.transitions.back().state, OTADownloader::State::kIdle);
@@ -386,6 +394,7 @@ TEST_F(TestBDXDownloader, AsyncFinalizeStartupErrorAbortsCleanly)
     EXPECT_EQ(mImageProcessor.finalizeCount, 1);
     EXPECT_EQ(mImageProcessor.abortCount, 1);
     EXPECT_FALSE(mMsgDelegate.HasMessageType(kBdxProtocolId, kBlockAckEofMsgType));
+    EXPECT_TRUE(mMsgDelegate.HasMessageType(kSecureChannelProtocolId, kStatusReportMsgType));
     EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kIdle);
     ASSERT_FALSE(mStateDelegate.transitions.empty());
     EXPECT_EQ(mStateDelegate.transitions.back().state, OTADownloader::State::kIdle);
@@ -396,43 +405,15 @@ TEST_F(TestBDXDownloader, AsyncFinalizeStartupErrorAbortsCleanly)
 TEST_F(TestBDXDownloader, AsyncFinalizeHandlesEmptyBlockEofAfterDataBlock)
 {
     mImageProcessor.asyncFinalize = true;
-
-    ASSERT_SUCCESS(
-        mSender.WaitForTransfer(TransferRole::kSender, TransferControlFlags::kReceiverDrive, kMaxBlockSize, kTransferTimeout));
-
-    TransferSession::TransferInitData initData;
-    initData.TransferCtlFlags = TransferControlFlags::kReceiverDrive;
-    initData.MaxBlockSize     = kMaxBlockSize;
-    initData.FileDesLength    = static_cast<uint16_t>(sizeof(kFileDesignator) - 1);
-    initData.FileDesignator   = reinterpret_cast<const uint8_t *>(kFileDesignator);
-
-    ASSERT_SUCCESS(mDownloader.SetBDXParams(initData, kTransferTimeout));
-    ASSERT_SUCCESS(mDownloader.BeginPrepareDownload());
-    ASSERT_SUCCESS(mDownloader.OnPreparedForDownload(CHIP_NO_ERROR));
-
-    // ReceiveInit -> ReceiveAccept
-    DeliverToSender(mMsgDelegate.messages.back());
-    TransferSession::OutputEvent senderEvent;
-    mSender.PollOutput(senderEvent, kNoAdvanceTime);
-    ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kInitReceived);
-
-    TransferSession::TransferAcceptData acceptData;
-    acceptData.ControlMode  = TransferControlFlags::kReceiverDrive;
-    acceptData.MaxBlockSize = kMaxBlockSize;
-    ASSERT_SUCCESS(mSender.AcceptTransfer(acceptData));
-    mSender.PollOutput(senderEvent, kNoAdvanceTime);
-    DeliverToDownloader(senderEvent);
-
-    // BlockQuery #0 -> non-EOF data block
-    DeliverToSender(mMsgDelegate.messages.back());
-    mSender.PollOutput(senderEvent, kNoAdvanceTime);
-    ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kQueryReceived);
+    DriveTransferToFirstBlockQuery();
 
     TransferSession::BlockData firstBlock;
     firstBlock.Data   = kSampleBlockData;
     firstBlock.Length = sizeof(kSampleBlockData);
     firstBlock.IsEof  = false;
     ASSERT_SUCCESS(mSender.PrepareBlock(firstBlock));
+
+    TransferSession::OutputEvent senderEvent;
     mSender.PollOutput(senderEvent, kNoAdvanceTime);
     DeliverToDownloader(senderEvent);
 

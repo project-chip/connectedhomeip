@@ -177,19 +177,7 @@ CHIP_ERROR BDXDownloader::OnFinalized(CHIP_ERROR status)
     if (status != CHIP_NO_ERROR)
     {
         ChipLogError(BDX, "OTA finalize failed: %" CHIP_ERROR_FORMAT, status.Format());
-        if (CHIP_ERROR abortErr = mBdxTransfer.AbortTransfer(ErrorToBdxStatusCode(status)); abortErr == CHIP_NO_ERROR)
-        {
-            PollTransferSession();
-        }
-        else
-        {
-            ChipLogError(BDX, "Failed to abort BDX transfer: %" CHIP_ERROR_FORMAT, abortErr.Format());
-        }
-        // Avoid calling CleanupOnError twice if PollTransferSession already transitioned to kIdle.
-        if (mState != State::kIdle)
-        {
-            CleanupOnError(OTAChangeReasonEnum::kFailure);
-        }
+        AbortTransferOnFailure(status);
         return CHIP_NO_ERROR;
     }
 
@@ -198,14 +186,7 @@ CHIP_ERROR BDXDownloader::OnFinalized(CHIP_ERROR status)
         mStateDelegate->OnUpdateProgressChanged(mImageProcessor->GetPercentComplete());
     }
 
-    CHIP_ERROR err = mBdxTransfer.PrepareBlockAck();
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(BDX, "Failed to prepare BlockAckEOF: %" CHIP_ERROR_FORMAT, err.Format());
-        CleanupOnError(OTAChangeReasonEnum::kFailure);
-        return err;
-    }
-
+    ReturnErrorOnFailure(PrepareBlockAckEof());
     PollTransferSession();
     return CHIP_NO_ERROR;
 }
@@ -307,6 +288,35 @@ void BDXDownloader::CleanupOnError(OTAChangeReasonEnum reason)
     }
 }
 
+void BDXDownloader::AbortTransferOnFailure(CHIP_ERROR status)
+{
+    if (CHIP_ERROR abortErr = mBdxTransfer.AbortTransfer(ErrorToBdxStatusCode(status)); abortErr == CHIP_NO_ERROR)
+    {
+        PollTransferSession();
+    }
+    else
+    {
+        ChipLogError(BDX, "Failed to abort BDX transfer: %" CHIP_ERROR_FORMAT, abortErr.Format());
+    }
+    // Avoid calling CleanupOnError twice if PollTransferSession already transitioned to kIdle.
+    if (mState != State::kIdle)
+    {
+        CleanupOnError(OTAChangeReasonEnum::kFailure);
+    }
+}
+
+CHIP_ERROR BDXDownloader::PrepareBlockAckEof()
+{
+    CHIP_ERROR err = mBdxTransfer.PrepareBlockAck();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(BDX, "Failed to prepare BlockAckEOF: %" CHIP_ERROR_FORMAT, err.Format());
+        CleanupOnError(OTAChangeReasonEnum::kFailure);
+        return err;
+    }
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::OutputEvent & outEvent)
 {
     VerifyOrReturnError(mImageProcessor != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -349,8 +359,8 @@ CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::Outpu
                 if (err != CHIP_NO_ERROR)
                 {
                     ChipLogError(BDX, "Failed to start OTA finalize: %" CHIP_ERROR_FORMAT, err.Format());
-                    CleanupOnError(OTAChangeReasonEnum::kFailure);
-                    return err;
+                    AbortTransferOnFailure(err);
+                    return CHIP_NO_ERROR;
                 }
             }
             else
@@ -359,10 +369,10 @@ CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::Outpu
                 if (err != CHIP_NO_ERROR)
                 {
                     ChipLogError(BDX, "Failed to finalize OTA image: %" CHIP_ERROR_FORMAT, err.Format());
-                    CleanupOnError(OTAChangeReasonEnum::kFailure);
-                    return err;
+                    AbortTransferOnFailure(err);
+                    return CHIP_NO_ERROR;
                 }
-                ReturnErrorOnFailure(mBdxTransfer.PrepareBlockAck());
+                ReturnErrorOnFailure(PrepareBlockAckEof());
             }
         }
 
