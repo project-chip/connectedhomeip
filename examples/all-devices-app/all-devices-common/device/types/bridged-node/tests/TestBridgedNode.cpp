@@ -68,7 +68,7 @@ TEST_F(TestBridgedNode, TestFullFamilyComposition)
 
     std::vector<chip::Testing::DecodedAttributeData> attributeData;
     ASSERT_SUCCESS(readOperation.GetEncodedIBs().Decode(attributeData));
-    EXPECT_EQ(attributeData.size(), 1u);
+    ASSERT_EQ(attributeData.size(), 1u);
 
     Descriptor::Attributes::PartsList::TypeInfo::DecodableType bridgedNodePartsList;
     ASSERT_SUCCESS(app::DataModel::Decode(attributeData[0].dataReader, bridgedNodePartsList));
