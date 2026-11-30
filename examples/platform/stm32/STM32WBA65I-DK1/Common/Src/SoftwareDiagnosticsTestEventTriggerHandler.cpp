@@ -49,15 +49,15 @@ void SetTestEventTrigger_SoftwareFaultOccurred()
     char timeChar[50];
     const std::time_t result = std::time(nullptr);
     std::tm timeInfo;
-    
-    if (result != static_cast<std::time_t>(-1) && localtime_r(&result, &timeInfo)!= nullptr)
+
+    if (result != static_cast<std::time_t>(-1) && localtime_r(&result, &timeInfo) != nullptr)
     {
-            // Using size 50 as it is double the expected 25 characters "Www Mmm dd hh:mm:ss yyyy\n".
-            const size_t timeLength = std::strftime(timeChar, sizeof(timeChar), "%c", &timeInfo);
-            if (timeLength > 0)
-            {
-                softwareFault.faultRecording.SetValue(ByteSpan(Uint8::from_const_char(timeChar), timeLength));
-            }
+        // Using size 50 as it is double the expected 25 characters "Www Mmm dd hh:mm:ss yyyy\n".
+        const size_t timeLength = std::strftime(timeChar, sizeof(timeChar), "%c", &timeInfo);
+        if (timeLength > 0)
+        {
+            softwareFault.faultRecording.SetValue(ByteSpan(Uint8::from_const_char(timeChar), timeLength));
+        }
     }
     Clusters::SoftwareDiagnostics::SoftwareFaultListener::GlobalNotifySoftwareFaultDetect(softwareFault);
 }

@@ -26,7 +26,6 @@
 class GenericSwitchManager
 {
 public:
-
     void GenericSwitchOnInitialPress();
     void GenericSwitchOnShortRelease();
     void GenericSwitchOnLongRelease();

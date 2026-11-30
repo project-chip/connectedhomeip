@@ -67,7 +67,7 @@ void GenericSwitchManager::ScheduleSwitchEvent(EventId event)
 
 void GenericSwitchManager::GenericSwitchWorkerFunction(intptr_t context)
 {
-    const EventId event = static_cast<EventId>(context);
+    const EventId event       = static_cast<EventId>(context);
     const EndpointId endpoint = sSwitch.mGenericSwitchEndpoint;
 
     switch (event)
@@ -123,5 +123,4 @@ void GenericSwitchManager::GenericSwitchWorkerFunction(intptr_t context)
     default:
         break;
     }
-
 }
