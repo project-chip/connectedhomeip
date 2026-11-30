@@ -374,7 +374,8 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
             if endpoint in flat_endpoints and child in tree_endpoints and parts_list(child, endpoint_dict):
                 all_endpoints[child].is_tree_root = True
 
-        all_endpoints[endpoint] = EndpointTree(endpoint=endpoint, children=sorted(direct_children), is_flat=(endpoint in flat_endpoints), is_tree_root=False)
+        all_endpoints[endpoint] = EndpointTree(endpoint=endpoint, children=sorted(
+            direct_children), is_flat=(endpoint in flat_endpoints), is_tree_root=False)
 
     endpoint_parent[0] = -1
     build_endpoint(0)
