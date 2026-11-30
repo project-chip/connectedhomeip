@@ -27,15 +27,11 @@ chip_test_suite("tests") {
     "TestOTARequestorCluster.cpp",
   ]
 
-  sources = [
-    "../BDXDownloader.cpp",
-    "../BDXDownloader.h",
-  ]
-
   cflags = [ "-Wconversion" ]
 
   public_deps = [
     "${chip_root}/src/app/clusters/ota-requestor",
+    "${chip_root}/src/app/clusters/ota-requestor:bdx-downloader",
     "${chip_root}/src/app/common:cluster-objects",
     "${chip_root}/src/app/data-model-provider/tests:encode-decode",
     "${chip_root}/src/app/server-cluster/testing",
