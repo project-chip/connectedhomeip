@@ -90,7 +90,11 @@ class OtbrFixture:
 
     async def start(self) -> None:
         self.process.start()
-        await self.wait_event("ready")
+        try:
+            await self.wait_event("ready")
+        except BaseException:
+            self.stop()
+            raise
 
     async def command(self, **cmd) -> None:
         """Send one command and wait until the fixture has handled it."""
