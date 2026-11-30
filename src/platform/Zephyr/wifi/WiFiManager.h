@@ -240,8 +240,9 @@ private:
     static void UpdateIpv6InternetConnectivityState();
 
     // Connection Recovery feature
-    // This feature allows re-scanning and re-connecting the connection to the known network after
-    // a reboot or when a connection is lost. The following attempts will occur with increasing interval.
+    // Re-scan and re-connect to mWantedNetwork after SSID-not-found, connect/join failure (not wrong
+    // password), unexpected disconnect while associated, or a provisioned reboot connect. Attempts
+    // use an increasing interval.
     // The connection recovery interval starts from kConnectionRecoveryMinIntervalMs and is doubled
     // with each occurrence until reaching kConnectionRecoveryMaxIntervalMs.
     // When the connection recovery interval reaches the maximum value the randomized kConnectionRecoveryJitterMs
@@ -249,6 +250,7 @@ private:
     // To avoid frequent recovery attempts when the signal to an access point is poor quality
     // The connection recovery interval will be cleared after the defined delay in kConnectionRecoveryDelayToReset.
     static void Recover(System::Layer * layer, void * param);
+    void ScheduleConnectionRecovery();
     void ResetRecoveryTime();
     System::Clock::Milliseconds32 CalculateNextRecoveryTime();
 

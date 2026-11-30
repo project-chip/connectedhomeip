@@ -269,6 +269,8 @@ CHIP_ERROR WiFiManager::Connect(const ByteSpan & ssid, const ByteSpan & credenti
 {
     ChipLogDetail(DeviceLayer, "Connecting to WiFi network: %s", NullTerminated(ssid).c_str());
 
+    AbortConnectionRecovery();
+
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     // Notify the Wi-Fi PAF layer that a station join is starting, before the internal scan
     // moves the radio off the NAN channel, so PAF frames are held instead of silently dropped.
@@ -304,6 +306,7 @@ CHIP_ERROR WiFiManager::Connect(const ByteSpan & ssid, const ByteSpan & credenti
 
 CHIP_ERROR WiFiManager::Disconnect()
 {
+    AbortConnectionRecovery();
     mApplicationDisconnectRequested = true;
     int status                      = net_mgmt(NET_REQUEST_WIFI_DISCONNECT, mNetIf, NULL, 0);
 
@@ -466,10 +469,7 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
                     Instance().mOnConnectFailedCallback();
                 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
-                auto currentTimeout = Instance().CalculateNextRecoveryTime();
-                ChipLogProgress(DeviceLayer, "Starting connection recover: re-scanning... (next attempt in %d ms)",
-                                currentTimeout.count());
-                TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(currentTimeout, Recover, nullptr);
+                Instance().ScheduleConnectionRecovery();
                 return;
             }
 
@@ -494,6 +494,7 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
                     Instance().mHandling.mOnConnectionDone(WIFI_STATUS_CONN_FAIL);
                 }
                 Instance().mWiFiState = WIFI_STATE_DISCONNECTED;
+                Instance().ScheduleConnectionRecovery();
                 return;
             }
             ChipLogProgress(DeviceLayer, "Connection to %*s requested [RSSI=%d]", Instance().mWiFiParams.mParams.ssid_length,
@@ -573,9 +574,21 @@ void WiFiManager::ConnectHandler(Platform::UniquePtr<uint8_t> data, size_t lengt
 
                 delegate->OnAssociationFailureDetected(associationFailureCause, reason);
             }
+
+            // Retry join failures against a known network. Wrong password is treated as permanent.
+            if (connStatus == WIFI_STATUS_CONN_WRONG_PASSWORD)
+            {
+                Instance().AbortConnectionRecovery();
+            }
+            else if (Instance().mWantedNetwork.IsConfigured())
+            {
+                Instance().ScheduleConnectionRecovery();
+            }
         }
         else // The connection has been established successfully.
         {
+            Instance().AbortConnectionRecovery();
+
             // Workaround needed until sending Router Solicitation after connect will be done by the driver.
             TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(
                 System::Clock::Milliseconds32(chip::Crypto::GetRandU16() % kMaxInitialRouterSolicitationDelayMs),
@@ -651,6 +664,10 @@ void WiFiManager::DisconnectHandler(Platform::UniquePtr<uint8_t> data, size_t le
 #endif
         Instance().SetLastDisconnectReason(reason);
 
+        const bool wasConnected                   = (Instance().mWiFiState == WIFI_STATE_COMPLETED);
+        const bool applicationDisconnectRequested = Instance().mApplicationDisconnectRequested;
+        Instance().mApplicationDisconnectRequested = false;
+
         ChipLogProgress(DeviceLayer, "WiFi station disconnected");
         Instance().mWiFiState = WIFI_STATE_DISCONNECTED;
         Instance().PostConnectivityStatusChange(kConnectivity_Lost);
@@ -661,6 +678,13 @@ void WiFiManager::DisconnectHandler(Platform::UniquePtr<uint8_t> data, size_t le
             delegate->OnConnectionStatusChanged(
                 to_underlying(app::Clusters::WiFiNetworkDiagnostics::ConnectionStatusEnum::kNotConnected));
             delegate->OnDisconnectionDetected(reason);
+        }
+
+        // Reconnect after an unexpected drop from an associated state when credentials are still known.
+        // Join failures are retried from ConnectHandler; avoid double-scheduling here.
+        if (wasConnected && !applicationDisconnectRequested && Instance().mWantedNetwork.IsConfigured())
+        {
+            Instance().ScheduleConnectionRecovery();
         }
     });
 
@@ -770,6 +794,19 @@ void WiFiManager::Recover(System::Layer *, void *)
         }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     }
+}
+
+void WiFiManager::ScheduleConnectionRecovery()
+{
+    if (!mWantedNetwork.IsConfigured())
+    {
+        return;
+    }
+
+    auto currentTimeout = CalculateNextRecoveryTime();
+    ChipLogProgress(DeviceLayer, "Starting connection recover: re-scanning... (next attempt in %d ms)",
+                    currentTimeout.count());
+    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(currentTimeout, Recover, nullptr);
 }
 
 void WiFiManager::ResetRecoveryTime()
