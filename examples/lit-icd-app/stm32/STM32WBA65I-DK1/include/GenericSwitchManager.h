@@ -26,11 +26,6 @@
 class GenericSwitchManager
 {
 public:
-    struct GenericSwitchEventData
-    {
-        chip::EndpointId endpoint;
-        chip::EventId event;
-    };
 
     void GenericSwitchOnInitialPress();
     void GenericSwitchOnShortRelease();
@@ -41,7 +36,7 @@ public:
 
 private:
     static GenericSwitchManager sSwitch;
-
+    void ScheduleSwitchEvent(chip::EventId event);
     static void GenericSwitchWorkerFunction(intptr_t context);
 
     chip::EndpointId mGenericSwitchEndpoint = 1;

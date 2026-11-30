@@ -20,13 +20,6 @@
 #include "GenericSwitchManager.h"
 #include "log_module.h"
 
-#if defined(ENABLE_CHIP_SHELL)
-#include "ShellCommands.h"
-#endif // defined(ENABLE_CHIP_SHELL)
-
-#include "AppEvent.h"
-
-#include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/clusters/switch-server/switch-server.h>
 #include <app/icd/server/ICDNotifier.h>
@@ -43,30 +36,12 @@ GenericSwitchManager GenericSwitchManager::sSwitch;
  */
 void GenericSwitchManager::GenericSwitchOnInitialPress()
 {
-    GenericSwitchEventData * data = Platform::New<GenericSwitchEventData>();
-    VerifyOrReturn(data != nullptr);
-
-    data->endpoint = mGenericSwitchEndpoint;
-    data->event    = Switch::Events::InitialPress::Id;
-
-    if (DeviceLayer::PlatformMgr().ScheduleWork(GenericSwitchWorkerFunction, reinterpret_cast<intptr_t>(data)) != CHIP_NO_ERROR)
-    {
-        Platform::Delete(data);
-    }
+    ScheduleSwitchEvent(Switch::Events::InitialPress::Id);
 }
 
 void GenericSwitchManager::GenericSwitchOnLongPress()
 {
-    GenericSwitchEventData * data = Platform::New<GenericSwitchEventData>();
-    VerifyOrReturn(data != nullptr);
-
-    data->endpoint = mGenericSwitchEndpoint;
-    data->event    = Switch::Events::LongPress::Id;
-
-    if (DeviceLayer::PlatformMgr().ScheduleWork(GenericSwitchWorkerFunction, reinterpret_cast<intptr_t>(data)) != CHIP_NO_ERROR)
-    {
-        Platform::Delete(data);
-    }
+    ScheduleSwitchEvent(Switch::Events::LongPress::Id);
 }
 
 /**
@@ -74,16 +49,7 @@ void GenericSwitchManager::GenericSwitchOnLongPress()
  */
 void GenericSwitchManager::GenericSwitchOnShortRelease()
 {
-    GenericSwitchEventData * data = Platform::New<GenericSwitchEventData>();
-    VerifyOrReturn(data != nullptr);
-
-    data->endpoint = mGenericSwitchEndpoint;
-    data->event    = Switch::Events::ShortRelease::Id;
-
-    if (DeviceLayer::PlatformMgr().ScheduleWork(GenericSwitchWorkerFunction, reinterpret_cast<intptr_t>(data)) != CHIP_NO_ERROR)
-    {
-        Platform::Delete(data);
-    }
+    ScheduleSwitchEvent(Switch::Events::ShortRelease::Id);
 }
 
 /**
@@ -91,30 +57,25 @@ void GenericSwitchManager::GenericSwitchOnShortRelease()
  */
 void GenericSwitchManager::GenericSwitchOnLongRelease()
 {
-    GenericSwitchEventData * data = Platform::New<GenericSwitchEventData>();
-    VerifyOrReturn(data != nullptr);
+    ScheduleSwitchEvent(Switch::Events::LongRelease::Id);
+}
 
-    data->endpoint = mGenericSwitchEndpoint;
-    data->event    = Switch::Events::LongRelease::Id;
-
-    if (DeviceLayer::PlatformMgr().ScheduleWork(GenericSwitchWorkerFunction, reinterpret_cast<intptr_t>(data)) != CHIP_NO_ERROR)
-    {
-        Platform::Delete(data);
-    }
+void GenericSwitchManager::ScheduleSwitchEvent(EventId event)
+{
+    DeviceLayer::PlatformMgr().ScheduleWork(GenericSwitchWorkerFunction, static_cast<intptr_t>(event));
 }
 
 void GenericSwitchManager::GenericSwitchWorkerFunction(intptr_t context)
 {
+    const EventId event = static_cast<EventId>(context);
+    const EndpointId endpoint = sSwitch.mGenericSwitchEndpoint;
 
-    CHIP_ERROR err                = CHIP_NO_ERROR;
-    GenericSwitchEventData * data = reinterpret_cast<GenericSwitchEventData *>(context);
-
-    switch (data->event)
+    switch (event)
     {
     case Switch::Events::InitialPress::Id: {
         uint8_t currentPosition = 1;
 
-        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(data->endpoint))
+        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(endpoint))
         {
             if (switchCluster->SetCurrentPosition(currentPosition) == CHIP_NO_ERROR)
             {
@@ -127,7 +88,7 @@ void GenericSwitchManager::GenericSwitchWorkerFunction(intptr_t context)
     case Switch::Events::LongPress::Id: {
         uint8_t currentPosition = 1;
 
-        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(data->endpoint))
+        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(endpoint))
         {
             switchCluster->OnLongPress(currentPosition);
         }
@@ -137,7 +98,7 @@ void GenericSwitchManager::GenericSwitchWorkerFunction(intptr_t context)
         uint8_t previousPosition = 1;
         uint8_t currentPosition  = 0;
 
-        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(data->endpoint))
+        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(endpoint))
         {
             if (switchCluster->SetCurrentPosition(currentPosition) == CHIP_NO_ERROR)
             {
@@ -150,7 +111,7 @@ void GenericSwitchManager::GenericSwitchWorkerFunction(intptr_t context)
         uint8_t previousPosition = 1;
         uint8_t currentPosition  = 0;
 
-        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(data->endpoint))
+        if (auto * switchCluster = Clusters::Switch::FindClusterOnEndpoint(endpoint))
         {
             if (switchCluster->SetCurrentPosition(currentPosition) == CHIP_NO_ERROR)
             {
@@ -163,5 +124,4 @@ void GenericSwitchManager::GenericSwitchWorkerFunction(intptr_t context)
         break;
     }
 
-    Platform::Delete(data);
 }

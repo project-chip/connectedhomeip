@@ -211,15 +211,13 @@ CHIP_ERROR AppTask::Init()
     nativeParams.openThreadInstancePtr = chip::DeviceLayer::ThreadStackMgrImpl().OTInstance();
     initParams.endpointNativeParams    = static_cast<void *>(&nativeParams);
 
+#if CHIP_CONFIG_SYNCHRONOUS_REPORTS_ENABLED
     // Report scheduler and timer delegate instance
     static DefaultTimerDelegate sTimerDelegate;
-#if CHIP_CONFIG_SYNCHRONOUS_REPORTS_ENABLED
     static reporting::SynchronizedReportSchedulerImpl sReportScheduler(&sTimerDelegate);
-#else
-    static reporting::ReportSchedulerImpl sReportScheduler(&sTimerDelegate);
+    initParams.reportScheduler = &sReportScheduler;
 #endif
 
-    initParams.reportScheduler = &sReportScheduler;
 
     // Manage TestEventTrigger
     static SimpleTestEventTriggerDelegate sTestEventTriggerDelegate{};
@@ -374,7 +372,7 @@ void AppTask::ButtonEventHandler(ButtonDesc_t * Button)
         AppEvent event;
         event.Type         = AppEvent::kEventType_Timer;
         event.Handler      = UpdateNvmEventHandler;
-        sAppTask.mFunction = kFunction_SaveNvm;
+        event.FunctionEvent.Action = kFunction_SaveNvm;
         sAppTask.PostEvent(&event);
     }
 
@@ -383,7 +381,7 @@ void AppTask::ButtonEventHandler(ButtonDesc_t * Button)
         AppEvent event;
         event.Type         = AppEvent::kEventType_Timer;
         event.Handler      = UpdateNvmEventHandler;
-        sAppTask.mFunction = kFunction_FactoryReset;
+        event.FunctionEvent.Action = kFunction_FactoryReset;
         sAppTask.PostEvent(&event);
     }
 
@@ -397,12 +395,12 @@ void AppTask::ButtonEventHandler(ButtonDesc_t * Button)
         {
             if (Button->longPressed)
             {
-                sAppTask.mFunction            = kFunction_LongPress;
+                event.FunctionEvent.Action           = kFunction_LongPress;
                 sGenericSwitchLongPressActive = true;
             }
             else
             {
-                sAppTask.mFunction            = kFunction_InitialPress;
+                event.FunctionEvent.Action           = kFunction_InitialPress;
                 sGenericSwitchLongPressActive = false;
             }
         }
@@ -410,12 +408,12 @@ void AppTask::ButtonEventHandler(ButtonDesc_t * Button)
         {
             if (sGenericSwitchLongPressActive)
             {
-                sAppTask.mFunction            = kFunction_LongRelease;
+                event.FunctionEvent.Action            = kFunction_LongRelease;
                 sGenericSwitchLongPressActive = false;
             }
             else
             {
-                sAppTask.mFunction = kFunction_ShortRelease;
+                event.FunctionEvent.Action = kFunction_ShortRelease;
             }
         }
         sAppTask.PostEvent(&event);
@@ -453,8 +451,8 @@ void AppTask::DispatchEvent(AppEvent * aEvent)
 void AppTask::UpdateNvmEventHandler(AppEvent * aEvent)
 {
     uint8_t err = 0;
-
-    if (sAppTask.mFunction == kFunction_SaveNvm)
+    const uint8_t action = aEvent->FunctionEvent.Action;
+    if (action == kFunction_SaveNvm)
     {
         err = NVM_Dump();
         if (err == 0)
@@ -466,7 +464,7 @@ void AppTask::UpdateNvmEventHandler(AppEvent * aEvent)
             LOG_ERROR_APP("Failed to SAVE NVM\n");
         }
     }
-    else if (sAppTask.mFunction == kFunction_FactoryReset)
+    else if (action == kFunction_FactoryReset)
     {
         LOG_INFO_APP("FACTORY RESET\n");
         NVM_ResetFactory();
@@ -475,22 +473,23 @@ void AppTask::UpdateNvmEventHandler(AppEvent * aEvent)
 
 void AppTask::UpdateGenericSwitchEventHandler(AppEvent * aEvent)
 {
-    if (sAppTask.mFunction == kFunction_ShortRelease)
+    const uint8_t action = aEvent->FunctionEvent.Action;
+    if (action == kFunction_ShortRelease)
     {
         LOG_INFO_APP("BUTTON GenericSwitchOnShortRelease");
         GenericSwitchManager::GetInstance().GenericSwitchOnShortRelease();
     }
-    else if (sAppTask.mFunction == kFunction_LongRelease)
+    else if (action == kFunction_LongRelease)
     {
         LOG_INFO_APP("BUTTON GenericSwitchOnLongRelease");
         GenericSwitchManager::GetInstance().GenericSwitchOnLongRelease();
     }
-    else if (sAppTask.mFunction == kFunction_LongPress)
+    else if (action == kFunction_LongPress)
     {
         LOG_INFO_APP("BUTTON GenericSwitchOnLongPress");
         GenericSwitchManager::GetInstance().GenericSwitchOnLongPress();
     }
-    else if (sAppTask.mFunction == kFunction_InitialPress)
+    else if (action == kFunction_InitialPress)
     {
         LOG_INFO_APP("BUTTON GenericSwitchOnInitialPress");
         GenericSwitchManager::GetInstance().GenericSwitchOnInitialPress();
@@ -529,7 +528,7 @@ void AppTask::MatterEventHandler(const ChipDeviceEvent * event, intptr_t)
             AppEvent event;
             event.Type         = AppEvent::kEventType_Timer;
             event.Handler      = UpdateNvmEventHandler;
-            sAppTask.mFunction = kFunction_SaveNvm;
+            event.FunctionEvent.Action  = kFunction_SaveNvm;
             sAppTask.PostEvent(&event);
             sFabricNeedSaved = false;
         }
@@ -547,7 +546,7 @@ void AppTask::MatterEventHandler(const ChipDeviceEvent * event, intptr_t)
             AppEvent event;
             event.Type         = AppEvent::kEventType_Timer;
             event.Handler      = UpdateNvmEventHandler;
-            sAppTask.mFunction = kFunction_SaveNvm;
+            event.FunctionEvent.Action  = kFunction_SaveNvm;
             sAppTask.PostEvent(&event);
         }
         UpdateLCD();

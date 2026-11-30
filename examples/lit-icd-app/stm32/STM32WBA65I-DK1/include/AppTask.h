@@ -63,9 +63,8 @@ private:
         kFunction_InitialPress = 7,
 
         kFunction_Invalid
-    } Function;
+    };
 
-    Function_t mFunction;
     static AppTask sAppTask;
 };
 

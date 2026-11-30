@@ -49,6 +49,10 @@ struct AppEvent
         {
             void * Context;
         } TimerEvent;
+        struct
+        {
+            uint8_t Action;
+        } FunctionEvent;
     };
 
     EventHandler Handler;
