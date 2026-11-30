@@ -59,9 +59,13 @@ def matter_ids(rootfs: pathlib.Path) -> tuple[int, int]:
 
 def prepare_state(rootfs: pathlib.Path, uid: int, gid: int) -> None:
     (STATE_DIR / "data").mkdir(parents=True, exist_ok=True)
-    if os.getuid() == 0:
-        for path in (STATE_DIR, STATE_DIR / "data"):
+    for path in (STATE_DIR, STATE_DIR / "data"):
+        if os.getuid() == 0:
             os.chown(path, uid, gid)
+        else:
+            # matter's uid is a subordinate one (see run-in-rootfs), and the runner's factory
+            # reset must still be able to remove the app's files.
+            path.chmod(0o777)
     conf = rootfs / "etc/matter"
     if conf.is_symlink():
         conf.unlink()
@@ -109,9 +113,7 @@ def main() -> int:
     wait_for_ubus()
     sock = open_syslog(rootfs)
 
-    env = dict(os.environ)
-    if os.getuid() == 0:
-        env["RUN_IN_ROOTFS_USERSPEC"] = f"{uid}:{gid}"
+    env = dict(os.environ, RUN_IN_ROOTFS_USERSPEC=f"{uid}:{gid}")
     app = subprocess.Popen([str(RUN_IN_ROOTFS), str(rootfs), APP, *app_args], env=env)
 
     def forward(signum, frame):

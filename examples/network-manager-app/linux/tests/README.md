@@ -30,18 +30,25 @@ build a rootfs.
 
 ## Running the tests
 
-The tests need root (or unprivileged user namespaces, in which case the app runs
-as the mapped root user rather than `matter`). With the rootfs unpacked as root
-in `$ROOTFS` and the Python environment built by `scripts/build_python.sh`:
+The tests run as root, or as a user with subordinate uids and gids (in
+`/etc/subuid` and `/etc/subgid`, e.g. from `usermod --add-subuids`) and the
+`newuidmap` and `newgidmap` tools (Debian: `uidmap`). As that user,
+`run-in-rootfs` runs everything in a user namespace in which root is the user
+and the rootfs's other users (e.g. `matter`) are subordinate ones. The rootfs
+must then be unpacked and removed with `run-in-rootfs` as the same user.
+
+With the Python environment built by `scripts/build_python.sh`:
 
 ```
+examples/network-manager-app/linux/tests/run-in-rootfs --unpack netman-ci-rootfs.tar.gz $ROOTFS
 echo "OPENWRT_ROOTFS: $ROOTFS" > /tmp/test_env.yaml
 scripts/run_in_python_env.sh out/venv \
     './scripts/tests/run_python_test.py --load-from-env /tmp/test_env.yaml --script examples/network-manager-app/linux/tests/TestThreadBROpenThreadUbus.py'
+examples/network-manager-app/linux/tests/run-in-rootfs --remove $ROOTFS
 ```
 
-Note: The rootfs must be unpacked as root on a file system that supports
-ownership and Unix sockets: `ubusd` ignores ACL files that aren't owned by root,
-and `netman-openwrt-app` creates a `/dev/log` socket in the rootfs. A folder
-shared from the host into a VM generally isn't suitable, and neither is a bind
-mount into a container on macOS, which goes through such a VM.
+Note: The rootfs must be on a file system that supports ownership and Unix
+sockets: `ubusd` ignores ACL files that aren't owned by root, and
+`netman-openwrt-app` creates a `/dev/log` socket in the rootfs. A folder shared
+from the host into a VM generally isn't suitable, and neither is a bind mount
+into a container on macOS, which goes through such a VM.

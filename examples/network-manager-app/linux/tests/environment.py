@@ -40,6 +40,9 @@ class UbusEnvironment:
         self.ubusd: subprocess.Popen | None = None
 
     def __enter__(self):
+        # Fails early, with run-in-rootfs's error, if the chroot can't be set up at all.
+        if subprocess.run([str(RUN_IN_ROOTFS), str(self.rootfs), "/bin/true"]).returncode != 0:
+            raise RuntimeError(f"can't run commands in the OpenWrt rootfs {self.rootfs}")
         UBUS_SOCKET.parent.mkdir(parents=True, exist_ok=True)
         UBUS_SOCKET.unlink(missing_ok=True)
         self.ubusd = subprocess.Popen([str(RUN_IN_ROOTFS), str(self.rootfs), "/sbin/ubusd"])
