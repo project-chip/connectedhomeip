@@ -100,8 +100,8 @@ jobs:
                   path: out/netman-ci-rootfs
             - name: Unpack the rootfs
               run: |
-                  mkdir out/netman-ci-rootfs/rootfs
-                  tar -xzf out/netman-ci-rootfs/netman-ci-rootfs.tar.gz -C out/netman-ci-rootfs/rootfs
+                  examples/network-manager-app/linux/tests/run-in-rootfs --unpack \
+                      out/netman-ci-rootfs/netman-ci-rootfs.tar.gz out/netman-ci-rootfs/rootfs
                   echo "OPENWRT_ROOTFS: $PWD/out/netman-ci-rootfs/rootfs" >/tmp/test_env.yaml
             - name: Run tests
               run: |
