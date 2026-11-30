@@ -18,8 +18,11 @@ import http.server
 import json
 import logging
 import os
+import shlex
 import signal
 import socket
+import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -449,6 +452,56 @@ class TestCHIPTestBase(unittest.TestCase):
         self.assertIn("App launch failed on CHIPEndDevice(dev-0000...)", msg)
         self.assertIn("return_code=1", msg)
         self.assertIn("bad", msg)
+
+    @staticmethod
+    def _env_with_pidof_shim(directory: str, target_proc: str, pid: int) -> dict[str, str]:
+        pidof_path = os.path.join(directory, "pidof")
+        with open(pidof_path, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\nif [ \"$1\" = \"{target_proc}\" ]; then echo {pid}; exit 0; fi\nexit 1\n")
+        os.chmod(pidof_path, os.stat(pidof_path).st_mode | stat.S_IEXEC)
+        return dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
+
+    @unittest.skipUnless(sys.platform == "linux", "Requires /proc/<pid>/status")
+    def test_stop_processes_cmd_ignores_unreaped_zombie(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                env = self._env_with_pidof_shim(td, "hostapd", child.pid)
+                cmd = self.mod.CHIPVirtualHome._stop_processes_cmd("hostapd", "dnsmasq", timeout_s=5)
+                result = subprocess.run(shlex.split(cmd), env=env, capture_output=True, text=True)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(f"/proc/{child.pid}/status", encoding="utf-8") as status_file:
+                self.assertIn("State:\tZ", status_file.read())
+        finally:
+            child.kill()
+            child.wait()
+
+    @unittest.skipUnless(sys.platform == "linux", "Requires /proc/<pid>/status")
+    def test_stop_processes_cmd_times_out_when_process_ignores_sigterm(self):
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "print('READY', flush=True); time.sleep(30)",
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(child.stdout.readline().strip(), "READY")
+            with tempfile.TemporaryDirectory() as td:
+                env = self._env_with_pidof_shim(td, "hostapd", child.pid)
+                cmd = self.mod.CHIPVirtualHome._stop_processes_cmd("hostapd", timeout_s=1)
+                result = subprocess.run(shlex.split(cmd), env=env, capture_output=True, text=True)
+
+            self.assertNotEqual(result.returncode, 0)
+        finally:
+            if child.stdout is not None:
+                child.stdout.close()
+            child.kill()
+            child.wait()
 
 
 if __name__ == "__main__":
