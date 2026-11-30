@@ -19,7 +19,7 @@ import functools
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, cast
 
 import matter.clusters as Clusters
 from matter.clusters.Types import Nullable
@@ -305,7 +305,7 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
 
     # fix self references, duplicates, non existent endpoints and unreachable parts lists, so we can detect other problems that are not connected to this.
     for problem in problems:
-        ep = problem.location.endpoint_id
+        ep = cast(ClusterPathLocation, problem.location).endpoint_id
         if endpoint_dict.get(ep) is not None and endpoint_dict[ep].get(Clusters.Descriptor) is not None and endpoint_dict[ep][Clusters.Descriptor].get(Clusters.Descriptor.Attributes.PartsList) is not None:
             # deduplicate and remove endpoints that do not exist and remove itself if present
             pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep}
