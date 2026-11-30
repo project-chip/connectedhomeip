@@ -53,6 +53,10 @@ public:
     // Upon this call, the OTADownloader may begin downloading data.
     CHIP_ERROR virtual OnPreparedForDownload(CHIP_ERROR status) = 0;
 
+    // Platform calls this method when an asynchronous Finalize() completes.
+    // Only used when OTAImageProcessorInterface::IsFinalizeAsync() returns true.
+    virtual CHIP_ERROR OnFinalized(CHIP_ERROR status) { return CHIP_ERROR_NOT_IMPLEMENTED; }
+
     // Should be called when it has been determined that the download has timed out.
     void virtual OnDownloadTimeout() = 0;
 

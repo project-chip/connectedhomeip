@@ -68,6 +68,7 @@ public:
     // OTADownloader Overrides
     CHIP_ERROR BeginPrepareDownload() override;
     CHIP_ERROR OnPreparedForDownload(CHIP_ERROR status) override;
+    CHIP_ERROR OnFinalized(CHIP_ERROR status) override;
     void OnDownloadTimeout() override;
     // BDX does not provide a mechanism for the driver of a transfer to gracefully end the exchange, so it will abort the transfer
     // instead.
@@ -94,6 +95,8 @@ private:
     System::Clock::Timeout mTimeout = System::Clock::kZero;
     // Tracks the last block counter used during the transfer session as of the previous check.
     uint32_t mPrevBlockCounter = 0;
+    // True after BlockEOF while waiting for an async OTAImageProcessorInterface::Finalize() to call OnFinalized().
+    bool mWaitingForFinalize = false;
 };
 
 } // namespace chip

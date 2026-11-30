@@ -36,6 +36,23 @@ using chip::bdx::TransferSession;
 
 namespace chip {
 
+namespace {
+
+bdx::StatusCode ErrorToBdxStatusCode(CHIP_ERROR reason)
+{
+    if (reason == CHIP_ERROR_INVALID_FILE_IDENTIFIER)
+    {
+        return bdx::StatusCode::kBadMessageContents;
+    }
+    if (reason == CHIP_ERROR_WRITE_FAILED)
+    {
+        return bdx::StatusCode::kTransferFailedUnknownError;
+    }
+    return bdx::StatusCode::kUnknown;
+}
+
+} // namespace
+
 void TransferTimeoutCheckHandler(System::Layer * systemLayer, void * appState)
 {
     VerifyOrReturn(appState != nullptr);
@@ -60,7 +77,8 @@ System::Clock::Timeout BDXDownloader::GetTimeout()
 
 void BDXDownloader::Reset()
 {
-    mPrevBlockCounter = 0;
+    mPrevBlockCounter   = 0;
+    mWaitingForFinalize = false;
     DeviceLayer::SystemLayer().CancelTimer(TransferTimeoutCheckHandler, this);
 }
 
@@ -96,8 +114,9 @@ void BDXDownloader::OnMessageReceived(const chip::PayloadHeader & payloadHeader,
 CHIP_ERROR BDXDownloader::SetBDXParams(const chip::bdx::TransferSession::TransferInitData & bdxInitData,
                                        System::Clock::Timeout timeout)
 {
-    mTimeout = timeout;
-    mState   = State::kIdle;
+    mTimeout            = timeout;
+    mState              = State::kIdle;
+    mWaitingForFinalize = false;
     mBdxTransfer.Reset();
 
     VerifyOrReturnError(mState == State::kIdle, CHIP_ERROR_INCORRECT_STATE);
@@ -150,9 +169,54 @@ CHIP_ERROR BDXDownloader::OnPreparedForDownload(CHIP_ERROR status)
     return CHIP_NO_ERROR;
 }
 
+CHIP_ERROR BDXDownloader::OnFinalized(CHIP_ERROR status)
+{
+    VerifyOrReturnError(mState == State::kInProgress && mWaitingForFinalize, CHIP_ERROR_INCORRECT_STATE);
+    mWaitingForFinalize = false;
+
+    if (status != CHIP_NO_ERROR)
+    {
+        ChipLogError(BDX, "OTA finalize failed: %" CHIP_ERROR_FORMAT, status.Format());
+        if (CHIP_ERROR abortErr = mBdxTransfer.AbortTransfer(ErrorToBdxStatusCode(status)); abortErr == CHIP_NO_ERROR)
+        {
+            PollTransferSession();
+        }
+        else
+        {
+            ChipLogError(BDX, "Failed to abort BDX transfer: %" CHIP_ERROR_FORMAT, abortErr.Format());
+        }
+        // Avoid calling CleanupOnError twice if PollTransferSession already transitioned to kIdle.
+        if (mState != State::kIdle)
+        {
+            CleanupOnError(OTAChangeReasonEnum::kFailure);
+        }
+        return CHIP_NO_ERROR;
+    }
+
+    if (mStateDelegate != nullptr && mImageProcessor != nullptr)
+    {
+        mStateDelegate->OnUpdateProgressChanged(mImageProcessor->GetPercentComplete());
+    }
+
+    CHIP_ERROR err = mBdxTransfer.PrepareBlockAck();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(BDX, "Failed to prepare BlockAckEOF: %" CHIP_ERROR_FORMAT, err.Format());
+        CleanupOnError(OTAChangeReasonEnum::kFailure);
+        return err;
+    }
+
+    PollTransferSession();
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR BDXDownloader::FetchNextData()
 {
     VerifyOrReturnError(mState == State::kInProgress, CHIP_ERROR_INCORRECT_STATE);
+    if (mWaitingForFinalize)
+    {
+        return CHIP_NO_ERROR;
+    }
     ReturnErrorOnFailure(mBdxTransfer.PrepareBlockQuery());
     PollTransferSession();
 
@@ -162,6 +226,10 @@ CHIP_ERROR BDXDownloader::FetchNextData()
 CHIP_ERROR BDXDownloader::SkipData(uint32_t numBytes)
 {
     VerifyOrReturnError(mState == State::kInProgress, CHIP_ERROR_INCORRECT_STATE);
+    if (mWaitingForFinalize)
+    {
+        return CHIP_NO_ERROR;
+    }
     ReturnErrorOnFailure(mBdxTransfer.PrepareBlockQueryWithSkip(numBytes));
     PollTransferSession();
 
@@ -194,15 +262,7 @@ void BDXDownloader::EndDownload(CHIP_ERROR reason)
 
     if (mState == State::kInProgress)
     {
-        bdx::StatusCode status = bdx::StatusCode::kUnknown;
-        if (reason == CHIP_ERROR_INVALID_FILE_IDENTIFIER)
-        {
-            status = bdx::StatusCode::kBadMessageContents;
-        }
-        else if (reason == CHIP_ERROR_WRITE_FAILED)
-        {
-            status = bdx::StatusCode::kTransferFailedUnknownError;
-        }
+        bdx::StatusCode status = ErrorToBdxStatusCode(reason);
 
         // There is no method for a BDX receiving driver to cleanly end a transfer
         TEMPORARY_RETURN_IGNORED mBdxTransfer.AbortTransfer(status);
@@ -274,13 +334,36 @@ CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::Outpu
     case TransferSession::OutputEventType::kBlockReceived: {
         chip::ByteSpan blockData(outEvent.blockdata.Data, outEvent.blockdata.Length);
         ReturnErrorOnFailure(mImageProcessor->ProcessBlock(blockData));
-        mStateDelegate->OnUpdateProgressChanged(mImageProcessor->GetPercentComplete());
+        if (mStateDelegate != nullptr)
+        {
+            mStateDelegate->OnUpdateProgressChanged(mImageProcessor->GetPercentComplete());
+        }
 
         // TODO: this will cause problems if Finalize() is not guaranteed to do its work after ProcessBlock().
         if (outEvent.blockdata.IsEof)
         {
-            TEMPORARY_RETURN_IGNORED mBdxTransfer.PrepareBlockAck();
-            ReturnErrorOnFailure(mImageProcessor->Finalize());
+            if (mImageProcessor->IsFinalizeAsync())
+            {
+                mWaitingForFinalize = true;
+                CHIP_ERROR err      = mImageProcessor->Finalize();
+                if (err != CHIP_NO_ERROR)
+                {
+                    ChipLogError(BDX, "Failed to start OTA finalize: %" CHIP_ERROR_FORMAT, err.Format());
+                    CleanupOnError(OTAChangeReasonEnum::kFailure);
+                    return err;
+                }
+            }
+            else
+            {
+                CHIP_ERROR err = mImageProcessor->Finalize();
+                if (err != CHIP_NO_ERROR)
+                {
+                    ChipLogError(BDX, "Failed to finalize OTA image: %" CHIP_ERROR_FORMAT, err.Format());
+                    CleanupOnError(OTAChangeReasonEnum::kFailure);
+                    return err;
+                }
+                ReturnErrorOnFailure(mBdxTransfer.PrepareBlockAck());
+            }
         }
 
         break;

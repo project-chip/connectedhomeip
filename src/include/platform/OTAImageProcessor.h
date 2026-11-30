@@ -55,8 +55,16 @@ public:
     /**
      * Called when the OTA image download process has completed. This may include but not limited to closing the file and persistent
      * storage. This must not be a blocking call.
+     *
+     * If IsFinalizeAsync() returns true, the implementation must call OTADownloader::OnFinalized() when finalization finishes.
      */
     virtual CHIP_ERROR Finalize() = 0;
+
+    /**
+     * Returns true when Finalize() completes asynchronously and signals completion via OTADownloader::OnFinalized().
+     * Defaults to false for implementations that complete synchronously or do not call OnFinalized().
+     */
+    virtual bool IsFinalizeAsync() const { return false; }
 
     /**
      * Called when the OTA image should be applied.
