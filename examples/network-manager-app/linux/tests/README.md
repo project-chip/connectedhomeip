@@ -34,8 +34,8 @@ The tests run as root, or as a user with subordinate uids and gids (in
 `/etc/subuid` and `/etc/subgid`, e.g. from `usermod --add-subuids`) and the
 `newuidmap` and `newgidmap` tools (Debian: `uidmap`). As that user,
 `run-in-rootfs` runs everything in a user namespace in which root is the user
-and the rootfs's other users (e.g. `matter`) are subordinate ones. The rootfs
-must then be unpacked and removed with `run-in-rootfs` as the same user.
+and the other users in the rootfs (e.g. `matter`) are subordinate ones. The
+rootfs must then be unpacked and removed with `run-in-rootfs` as the same user.
 
 With the Python environment built by `scripts/build_python.sh`:
 

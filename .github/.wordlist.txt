@@ -676,6 +676,7 @@ getters
 GH
 ghcr
 ghp
+gids
 githubusercontent
 gitignore
 glibc
@@ -1652,6 +1653,7 @@ UDPEndPoint
 udpPort
 ug
 ui
+uids
 uint
 ULA
 Ultrafast
