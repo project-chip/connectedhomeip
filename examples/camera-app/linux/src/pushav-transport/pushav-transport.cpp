@@ -909,11 +909,11 @@ void PushAVTransport::CheckAndUpdateSession()
             mConnectionID, mSessionNumber.load(), kMaxSessionDurationMinutes, mClipInfo.mTrackName.c_str());
         mStreaming = false;
         UpdateSendFlags();
-        {
-            std::lock_guard<std::mutex> lock(mRecorderMutex);
-            mRecorder.reset();
-            InitializeRecorder();
-        }
+
+        // Held until the new recorder runs, so a trigger cannot see it stopped and start a second session.
+        std::lock_guard<std::mutex> lock(mRecorderMutex);
+        mRecorder.reset();
+        InitializeRecorder();
         uint64_t sessionNumber = StartNewSession();
 
         auto elapsedSeconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
