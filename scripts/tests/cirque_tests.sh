@@ -350,7 +350,6 @@ function cirquetest_bootstrap() {
     fi
 
     DOCKER_BUILD_VERSION="$build_version" "$cirque_base_dir/build.sh" "${build_args[@]}"
-    docker build -t mac80211_ap_image -f cirque/resources/Dockerfile.wifiap cirque/resources
 
     __cirquetest_build_ot_lazy
     pip3 install --break-system-packages -r requirements_nogrpc.txt
