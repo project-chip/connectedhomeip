@@ -570,7 +570,8 @@ bool ClosureControlCluster::TargetPositionMatchesCurrent(TargetPositionEnum targ
     }
 }
 
-bool ClosureControlCluster::MoveToFieldsMatchCurrentState(const Optional<TargetPositionEnum> & position, const Optional<bool> & latch,
+bool ClosureControlCluster::MoveToFieldsMatchCurrentState(const Optional<TargetPositionEnum> & position,
+                                                          const Optional<bool> & latch,
                                                           const Optional<Globals::ThreeLevelAutoEnum> & speed,
                                                           const GenericOverallCurrentState & currentState)
 {
@@ -615,8 +616,8 @@ Protocols::InteractionModel::Status ClosureControlCluster::HandleMoveTo(Optional
 
     // Optional fields that will be applied after feature / constraint checks. Only these are compared for the
     // already-at-target rule, so omitted or feature-unsupported fields do not force a motion.
-    Optional<TargetPositionEnum> appliedPosition = NullOptional;
-    Optional<bool> appliedLatch                   = NullOptional;
+    Optional<TargetPositionEnum> appliedPosition       = NullOptional;
+    Optional<bool> appliedLatch                        = NullOptional;
     Optional<Globals::ThreeLevelAutoEnum> appliedSpeed = NullOptional;
 
     if (position.HasValue() && mFeatureMap.Has(Feature::kPositioning))
