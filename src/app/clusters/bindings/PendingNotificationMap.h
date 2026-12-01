@@ -18,6 +18,7 @@
 #include <app/clusters/bindings/binding-table.h>
 #include <credentials/FabricTable.h>
 #include <lib/core/DataModelTypes.h>
+#include <lib/support/Scoped.h>
 
 #include <cstdint>
 #include <memory>
@@ -173,15 +174,6 @@ public:
 private:
     struct RemovalCursor
     {
-        explicit RemovalCursor(PendingNotificationMap & map) : mMap(map), mPrevious(map.mActiveRemoval), mEnd(map.mNumEntries)
-        {
-            mMap.mActiveRemoval = this;
-        }
-        ~RemovalCursor() { mMap.mActiveRemoval = mPrevious; }
-        RemovalCursor(const RemovalCursor &)             = delete;
-        RemovalCursor & operator=(const RemovalCursor &) = delete;
-
-        PendingNotificationMap & mMap;
         RemovalCursor * mPrevious;
         uint8_t mEnd;
     };
@@ -192,7 +184,8 @@ private:
     template <typename Predicate>
     void RemoveMatchingEntries(Predicate matches, CHIP_ERROR error = CHIP_ERROR_CANCELLED)
     {
-        RemovalCursor removal(*this);
+        RemovalCursor removal{ mActiveRemoval, mNumEntries };
+        ScopedChange activeRemoval(mActiveRemoval, &removal);
         for (uint8_t i = 0; i < removal.mEnd;)
         {
             if (matches(mBindingTable.GetAt(mPendingBindingEntries[i]), mPendingContexts[i]))
