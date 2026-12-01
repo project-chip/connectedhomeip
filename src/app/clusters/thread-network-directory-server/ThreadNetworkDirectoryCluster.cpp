@@ -99,7 +99,7 @@ DataModel::ActionReturnStatus ThreadNetworkDirectoryCluster::WriteAttribute(cons
 {
     if (request.path.mAttributeId == PreferredExtendedPanID::Id)
     {
-        return WritePreferredExtendedPanId(request.path, decoder);
+        return NotifyAttributeChangedIfSuccess(PreferredExtendedPanID::Id, WritePreferredExtendedPanId(request.path, decoder));
     }
 
     return IMStatus::UnsupportedAttribute;

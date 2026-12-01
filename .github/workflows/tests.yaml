@@ -72,14 +72,14 @@ jobs:
                 echo "TSAN_OPTIONS=halt_on_error=1 suppressions=${GITHUB_WORKSPACE}/scripts/tests/chiptest/tsan-linux-suppressions.txt" >> $GITHUB_ENV
                 echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> $GITHUB_ENV
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             # To use act like:
             #   act -j test_suites_linux
             #
             # Note you likely still need to have non submodules setup for the
             # local machine, like:
             #   git submodule deinit --all
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@v7.0.1
               if: ${{ env.ACT }}
               name: Checkout (ACT for local build)
             - name: Checkout submodules & Bootstrap
@@ -524,14 +524,14 @@ jobs:
                         "scripts/tests/run_test_suite.py summarize --summary-file $f --compact-failures-file test-summaries/compact-failures.txt" || true
                   done
             - name: Upload test run summaries
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: always()
               with:
                   name: test-summaries-linux-${{ matrix.build_variant }}${{ matrix.chip_tool }}
                   path: test-summaries/
                   retention-days: 30
             - name: Uploading core files
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-core-linux-${{ matrix.build_variant }}${{ matrix.chip_tool }}
@@ -539,7 +539,7 @@ jobs:
                   # Cores are big; don't hold on to them too long.
                   retention-days: 5
             - name: Uploading objdir for debugging
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-objdir-linux-${{ matrix.build_variant }}${{ matrix.chip_tool }}
@@ -598,7 +598,7 @@ jobs:
               run: |
                 echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> $GITHUB_ENV
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             - name: Setup Environment
               # coreutils for stdbuf; gnubin is needed because newer coreutils only exposes 'stdbuf' under libexec/gnubin
               run: |
@@ -730,14 +730,14 @@ jobs:
                         "scripts/tests/run_test_suite.py summarize --summary-file $f --compact-failures-file test-summaries/compact-failures.txt" || true
                   done
             - name: Upload test run summaries
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: always()
               with:
                   name: test-summaries-darwin-${{ matrix.build_variant }}${{ matrix.chip_tool }}
                   path: test-summaries/
                   retention-days: 30
             - name: Uploading core files
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-core-darwin-${{ matrix.build_variant }}${{ matrix.chip_tool }}
@@ -745,13 +745,13 @@ jobs:
                   # Cores are big; don't hold on to them too long.
                   retention-days: 5
             - name: Uploading diagnostic logs
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-log-darwin-${{ matrix.build_variant }}${{ matrix.chip_tool }}
                   path: ~/Library/Logs/DiagnosticReports/
             - name: Uploading objdir for debugging
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-objdir-darwin-${{ matrix.build_variant }}${{ matrix.chip_tool }}
@@ -808,7 +808,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             - name: Checkout submodules & Bootstrap
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
@@ -867,7 +867,7 @@ jobs:
                   --junit-suite-name 'OpenSSL 3.5 Tests'"
             - name: Upload test results
               if: always()
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               with:
                   name: openssl-3.5-test-results
                   path: |
@@ -926,7 +926,7 @@ jobs:
                 echo "TSAN_OPTIONS=halt_on_error=1 suppressions=${GITHUB_WORKSPACE}/scripts/tests/chiptest/tsan-linux-suppressions.txt" >> $GITHUB_ENV
                 echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> $GITHUB_ENV
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             - name: Checkout submodules & Bootstrap
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
@@ -1247,7 +1247,7 @@ jobs:
               run: |
                 echo "TSAN_OPTIONS=halt_on_error=1 suppressions=${GITHUB_WORKSPACE}/scripts/tests/chiptest/tsan-linux-suppressions.txt" >> $GITHUB_ENV
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
 
             - name: Checkout submodules & Bootstrap
               uses: ./.github/actions/checkout-submodules-and-bootstrap
@@ -1325,6 +1325,7 @@ jobs:
                   scripts/run_in_python_env.sh out/venv 'python3 src/python_testing/test_testing/test_IDM_10_4.py'
                   scripts/run_in_python_env.sh out/venv 'python3 src/python_testing/test_testing/test_idm_support.py'
                   scripts/run_in_python_env.sh out/venv 'python3 src/python_testing/test_testing/test_network_identity.py'
+                  scripts/run_in_python_env.sh out/venv 'python3 src/python_testing/test_testing/test_restart_flag_file.py'
                   scripts/run_in_python_env.sh out/venv 'python3 src/python_testing/test_testing/test_TC_ICDM_2_1_full_pics.py'
                   scripts/run_in_python_env.sh out/venv 'python3 src/python_testing/test_testing/test_TC_ICDM_2_1_min_pics.py'
                   scripts/run_in_python_env.sh out/venv 'python3 src/python_testing/test_testing/test_TC_OPCREDS_3_9.py'
@@ -1393,7 +1394,7 @@ jobs:
                     scripts/run_in_python_env.sh out/venv \
                       'src/python_testing/execute_python_tests.py summarize --summary-file test-summaries/python-tests.json --compact-failures-file test-summaries/compact-failures.txt' || true
             - name: Upload python test summary
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ matrix.filter != '' && always() }}
               with:
                   name: test-summaries-python-${{ matrix.filter }}
@@ -1402,7 +1403,7 @@ jobs:
 
             - name: Upload JUnit XML Results
               if: always() && matrix.filter != ''
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               with:
                   name: junit-results-repl-${{ matrix.filter }}
                   path: ${{matrix.junitxml}}
@@ -1422,7 +1423,7 @@ jobs:
                   "
 
             - name: Uploading core files
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-core-linux-repl-${{ matrix.filter }}
@@ -1430,7 +1431,7 @@ jobs:
                   # Cores are big; don't hold on to them too long.
                   retention-days: 5
             - name: Uploading packet captures for debugging
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: pcaps-linux-repl-${{ matrix.filter }}
@@ -1473,7 +1474,7 @@ jobs:
 
       steps:
           - name: Checkout
-            uses: actions/checkout@v7
+            uses: actions/checkout@v7.0.1
 
           - name: Download all JUnit XML results
             uses: actions/download-artifact@v8
@@ -1502,7 +1503,7 @@ jobs:
 
           - name: Checkout gh-pages for Allure history
             if: ${{ env.PUBLISH_ALLURE_HISTORY == 'true' }}
-            uses: actions/checkout@v7
+            uses: actions/checkout@v7.0.1
             with:
                 ref: gh-pages
                 path: gh-pages
@@ -1522,7 +1523,7 @@ jobs:
 
           - name: Upload Allure Report
             if: ${{ env.PUBLISH_ALLURE_HISTORY == 'true' }}
-            uses: actions/upload-artifact@v7
+            uses: actions/upload-artifact@v7.0.2
             with:
                 name: allure-report-ci-repl
                 path: allure-report
@@ -1569,7 +1570,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             - name: Setup Environment
               # coreutils for stdbuf; gnubin is needed because newer coreutils only exposes 'stdbuf' under libexec/gnubin
               run: |
@@ -1601,7 +1602,7 @@ jobs:
               run: |
                   scripts/run_in_python_env.sh out/venv './scripts/tests/run_python_test.py --app out/darwin-${{matrix.arch}}-all-clusters-no-ble-no-wifi-tsan-clang-test/chip-all-clusters-app --factory-reset --quiet --app-args "--discriminator 3840 --interface-id -1" --script-args "-t 3600 --disable-test ClusterObjectTests.TestTimedRequestTimeout"'
             - name: Uploading core files
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-core-darwin-python-repl
@@ -1609,20 +1610,20 @@ jobs:
                   # Cores are big; don't hold on to them too long.
                   retention-days: 5
             - name: Uploading traces on failure
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: trace-data-python-repl
                   path: out/trace_data/
                   retention-days: 5
             - name: Uploading diagnostic logs
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-log-darwin-python-repl
                   path: ~/Library/Logs/DiagnosticReports/
             - name: Uploading objdir for debugging
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-objdir-darwin-python-repl
