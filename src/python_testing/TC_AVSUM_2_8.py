@@ -163,10 +163,10 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
                     match_found = True
                     break
         else:
-            asserts.assert_fail("DPTZStreams is empty, even though a stream has been allocated")
+            asserts.fail("DPTZStreams is empty, even though a stream has been allocated")
 
         if not match_found:
-            asserts.assert_fail("Allocated stream not found in DPTZStreams")
+            asserts.fail("Allocated stream not found in DPTZStreams")
 
         self.step(8)
         # Send a dptzrelativemove based on the current viewport, limited so that the DUT does not clamp it at the sensor edge
@@ -223,7 +223,7 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
                 break
 
         if not match_found:
-            asserts.assert_fail("No matching stream found in DPTZStreams")
+            asserts.fail("No matching stream found in DPTZStreams")
 
         self.step(16)
         # A viewport smaller than the sensor, moved past the bottom right, must be shifted back with its size preserved
@@ -260,7 +260,7 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
                 break
 
         if not match_found:
-            asserts.assert_fail("No matching stream found in DPTZStreams")
+            asserts.fail("No matching stream found in DPTZStreams")
 
 
 if __name__ == "__main__":
