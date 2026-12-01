@@ -40,6 +40,11 @@ constexpr int16_t kMinConstTempValue = -27315;
 
 using PumpStatusBitMask = PumpConfigurationAndControlCluster::PumpStatusBitMask;
 
+/// Features defined by the Pump Configuration and Control cluster (bits 0 to 6).
+constexpr BitFlags<Feature> kDefinedFeatures(Feature::kConstantPressure, Feature::kCompensatedPressure, Feature::kConstantFlow,
+                                             Feature::kConstantSpeed, Feature::kConstantTemperature, Feature::kAutomatic,
+                                             Feature::kLocalOperation);
+
 /// Bits defined by PumpStatusBitmap.
 constexpr PumpStatusBitMask kPumpStatusDefinedBits(PumpStatusBitmap::kDeviceFault, PumpStatusBitmap::kSupplyFault,
                                                    PumpStatusBitmap::kSpeedLow, PumpStatusBitmap::kSpeedHigh,
@@ -53,6 +58,17 @@ constexpr PumpStatusBitMask kRemoteSensorStatusBits(PumpStatusBitmap::kRemotePre
 
 /// Minimum time between two reportable changes of a quieter reporting attribute.
 constexpr System::Clock::Milliseconds64 kQuietReportingInterval(1000);
+
+BitFlags<Feature> SanitizeFeatures(BitFlags<Feature> features, EndpointId endpointId)
+{
+    if ((features.Raw() & ~kDefinedFeatures.Raw()) != 0)
+    {
+        ChipLogError(Zcl, "PCC: FeatureMap 0x%" PRIx32 " on endpoint %u has undefined bits, masking them", features.Raw(),
+                     endpointId);
+        features.SetRaw(features.Raw() & kDefinedFeatures.Raw());
+    }
+    return features;
+}
 
 bool IsValidNullableInt24u(const DataModel::Nullable<uint32_t> & value)
 {
@@ -80,28 +96,30 @@ void NullIfInvalid(DataModel::Nullable<T> & value, AttributeId attributeId)
     NullIfInvalid(value, IsValidNullable(value), attributeId);
 }
 
+template <typename T>
+void SanitizeFixedMinMaxPair(DataModel::Nullable<T> & minValue, AttributeId minAttributeId, DataModel::Nullable<T> & maxValue,
+                             AttributeId maxAttributeId,
+                             T minAllowed = NumericAttributeTraits<T>::MinValue(/* isNullable = */ true))
+{
+    NullIfInvalid(minValue, minValue.IsNull() || (IsValidNullable(minValue) && minValue.Value() >= minAllowed), minAttributeId);
+    NullIfInvalid(maxValue,
+                  maxValue.IsNull() ||
+                      (IsValidNullable(maxValue) && maxValue.Value() >= minAllowed &&
+                       (minValue.IsNull() || maxValue.Value() >= minValue.Value())),
+                  maxAttributeId);
+}
+
 PumpConfigurationAndControlCluster::FixedAttributes
 SanitizeFixedAttributes(PumpConfigurationAndControlCluster::FixedAttributes fixed)
 {
     NullIfInvalid(fixed.maxPressure, MaxPressure::Id);
     NullIfInvalid(fixed.maxSpeed, MaxSpeed::Id);
     NullIfInvalid(fixed.maxFlow, MaxFlow::Id);
-    NullIfInvalid(fixed.minConstPressure, MinConstPressure::Id);
-    NullIfInvalid(fixed.maxConstPressure, MaxConstPressure::Id);
-    NullIfInvalid(fixed.minCompPressure, MinCompPressure::Id);
-    NullIfInvalid(fixed.maxCompPressure, MaxCompPressure::Id);
-    NullIfInvalid(fixed.minConstSpeed, MinConstSpeed::Id);
-    NullIfInvalid(fixed.maxConstSpeed, MaxConstSpeed::Id);
-    NullIfInvalid(fixed.minConstFlow, MinConstFlow::Id);
-    NullIfInvalid(fixed.maxConstFlow, MaxConstFlow::Id);
-    NullIfInvalid(fixed.minConstTemp, fixed.minConstTemp.IsNull() || fixed.minConstTemp.Value() >= kMinConstTempValue,
-                  MinConstTemp::Id);
-    // The spec also requires MaxConstTemp >= MinConstTemp.
-    NullIfInvalid(fixed.maxConstTemp,
-                  fixed.maxConstTemp.IsNull() ||
-                      (fixed.maxConstTemp.Value() >= kMinConstTempValue &&
-                       (fixed.minConstTemp.IsNull() || fixed.maxConstTemp.Value() >= fixed.minConstTemp.Value())),
-                  MaxConstTemp::Id);
+    SanitizeFixedMinMaxPair(fixed.minConstPressure, MinConstPressure::Id, fixed.maxConstPressure, MaxConstPressure::Id);
+    SanitizeFixedMinMaxPair(fixed.minCompPressure, MinCompPressure::Id, fixed.maxCompPressure, MaxCompPressure::Id);
+    SanitizeFixedMinMaxPair(fixed.minConstSpeed, MinConstSpeed::Id, fixed.maxConstSpeed, MaxConstSpeed::Id);
+    SanitizeFixedMinMaxPair(fixed.minConstFlow, MinConstFlow::Id, fixed.maxConstFlow, MaxConstFlow::Id);
+    SanitizeFixedMinMaxPair(fixed.minConstTemp, MinConstTemp::Id, fixed.maxConstTemp, MaxConstTemp::Id, kMinConstTempValue);
     return fixed;
 }
 
@@ -218,6 +236,20 @@ void PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId,
     }
 }
 
+void PumpConfigurationAndControlCluster::StoreEffectiveControlModeOverride(ControlModeEnum controlMode)
+{
+    VerifyOrReturn(mContext != nullptr);
+    StoreAttribute(EffectiveControlMode::Id, controlMode);
+    mHasStoredEffectiveControlModeOverride = true;
+}
+
+void PumpConfigurationAndControlCluster::ClearStoredEffectiveControlModeOverride()
+{
+    VerifyOrReturn(mHasStoredEffectiveControlModeOverride && mContext != nullptr);
+    StoreAttribute(EffectiveControlMode::Id, ControlModeEnum::kUnknownEnumValue);
+    mHasStoredEffectiveControlModeOverride = false;
+}
+
 template <typename T>
 void PumpConfigurationAndControlCluster::UpdatePersistedAttribute(T & dest, const T & value, AttributeId attributeId)
 {
@@ -261,8 +293,8 @@ PumpConfigurationAndControlCluster::BuildEnabledAttributes(BitFlags<Feature> fea
 }
 
 PumpConfigurationAndControlCluster::PumpConfigurationAndControlCluster(EndpointId endpointId, const Config & config) :
-    DefaultServerCluster({ endpointId, PumpConfigurationAndControl::Id }), mFeatures(config.features),
-    mEnabledOptionalAttributes(BuildEnabledAttributes(config.features, config.optionalAttributes)),
+    DefaultServerCluster({ endpointId, PumpConfigurationAndControl::Id }), mFeatures(SanitizeFeatures(config.features, endpointId)),
+    mEnabledOptionalAttributes(BuildEnabledAttributes(mFeatures, config.optionalAttributes)),
     mControlModeEnabled(config.optionalAttributes.Has(OptionalAttributes::kControlMode)),
     mFixedAttributes(SanitizeFixedAttributes(config.fixedAttributes)), mDelegate(config.delegate),
     mOperationMode(IsOperationModeSupported(config.operationMode) ? config.operationMode : OperationModeEnum::kNormal),
@@ -304,12 +336,32 @@ CHIP_ERROR PumpConfigurationAndControlCluster::Startup(ServerClusterContext & co
         }
     }
 
-    // The effective modes are derived from the restored modes and the remote sensor, so they are
-    // not persisted. The delegate is not notified: it may not be ready yet, and Level Control may
-    // not be initialized.
+    // EffectiveOperationMode is derived from the restored OperationMode and live hardware local
+    // state. EffectiveControlMode restores a persisted application override when the application
+    // owns it and EffectiveOperationMode matches OperationMode. The delegate is not notified: it
+    // may not be ready yet, and Level Control may not be initialized.
     mEffectiveOperationMode = ComputeEffectiveOperationMode(mPumpStatus);
     mActiveRemoteSensor     = GetActiveRemoteSensor(mEffectiveOperationMode);
-    mEffectiveControlMode   = ComputeEffectiveControlMode(mEffectiveOperationMode, mControlMode, mActiveRemoteSensor);
+
+    ControlModeEnum storedEffectiveControlMode = ControlModeEnum::kUnknownEnumValue;
+    persistence.LoadNativeEndianValue({ endpointId, clusterId, EffectiveControlMode::Id }, storedEffectiveControlMode,
+                                      ControlModeEnum::kUnknownEnumValue);
+    mHasStoredEffectiveControlModeOverride = IsControlModeSupported(storedEffectiveControlMode);
+    if (mEffectiveOperationMode == mOperationMode && CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor) &&
+        mHasStoredEffectiveControlModeOverride)
+    {
+        mEffectiveControlMode = storedEffectiveControlMode;
+        if (!mControlModeEnabled && mEffectiveOperationMode == OperationModeEnum::kNormal)
+        {
+            mControlMode          = storedEffectiveControlMode;
+            mHasVendorControlMode = true;
+        }
+    }
+    else
+    {
+        mEffectiveControlMode = ComputeEffectiveControlMode(mEffectiveOperationMode, mControlMode, mActiveRemoteSensor);
+    }
+
     if (mEnabledOptionalAttributes.IsSet(PumpStatus::Id))
     {
         mPumpStatus = WithRemoteSensorBits(mPumpStatus, mActiveRemoteSensor);
@@ -459,14 +511,15 @@ CHIP_ERROR PumpConfigurationAndControlCluster::Attributes(const ConcreteClusterP
 CHIP_ERROR PumpConfigurationAndControlCluster::SetOperationMode(OperationModeEnum operationMode)
 {
     VerifyOrReturnError(IsOperationModeSupported(operationMode), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(operationMode != mOperationMode, CHIP_NO_ERROR);
-    // The spec requires a FAILURE status for OperationMode changes while LocalOverride is set.
+    // The spec requires a FAILURE status for OperationMode writes while LocalOverride is set.
     VerifyOrReturnError(!IsLocalOverrideActive(), CHIP_IM_GLOBAL_STATUS(Failure));
+    VerifyOrReturnError(operationMode != mOperationMode, CHIP_NO_ERROR);
     SetAttributeValue(mOperationMode, operationMode, OperationMode::Id);
     StoreAttribute(OperationMode::Id, mOperationMode);
     // While the pump runs with its local settings, the new OperationMode applies when it leaves Local.
     if (mLocalSettingsActive)
     {
+        ClearStoredEffectiveControlModeOverride();
         mDelegate.OnAttributeChanged(mPath.mEndpointId, OperationMode::Id);
         return CHIP_NO_ERROR;
     }
@@ -482,6 +535,10 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetControlMode(ControlModeEnum co
     StoreAttribute(ControlMode::Id, mControlMode);
     if (mEffectiveOperationMode == OperationModeEnum::kLocal)
     {
+        if (mOperationMode != OperationModeEnum::kLocal)
+        {
+            ClearStoredEffectiveControlModeOverride();
+        }
         mDelegate.OnAttributeChanged(mPath.mEndpointId, ControlMode::Id);
         return CHIP_NO_ERROR;
     }
@@ -493,7 +550,21 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetEffectiveControlMode(ControlMo
 {
     VerifyOrReturnError(IsControlModeSupported(controlMode), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     VerifyOrReturnError(CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor), CHIP_IM_GLOBAL_STATUS(InvalidInState));
-    UpdateAttribute(mEffectiveControlMode, controlMode, EffectiveControlMode::Id);
+    if (!mControlModeEnabled && mEffectiveOperationMode == OperationModeEnum::kNormal &&
+        mActiveRemoteSensor == RemoteSensorType::kNoSensor)
+    {
+        mControlMode          = controlMode;
+        mHasVendorControlMode = true;
+    }
+    const bool changed = SetAttributeValue(mEffectiveControlMode, controlMode, EffectiveControlMode::Id);
+    if (mEffectiveOperationMode == mOperationMode && (changed || !mHasStoredEffectiveControlModeOverride))
+    {
+        StoreEffectiveControlModeOverride(mEffectiveControlMode);
+    }
+    if (changed)
+    {
+        mDelegate.OnAttributeChanged(mPath.mEndpointId, EffectiveControlMode::Id);
+    }
     return CHIP_NO_ERROR;
 }
 
@@ -525,11 +596,8 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetPumpStatus(PumpStatusBitMask p
     VerifyOrReturnError((pumpStatus.Raw() & ~kPumpStatusDefinedBits.Raw()) == 0, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     // EffectiveOperationMode becomes Local while LocalOverride is set, and the Local operation mode
     // requires the LocalOperation feature.
-    if (pumpStatus.Has(PumpStatusBitmap::kLocalOverride) && !mFeatures.Has(Feature::kLocalOperation))
-    {
-        ChipLogError(Zcl, "PCC: LocalOverride requires the LocalOperation feature on endpoint %u, ignoring it", mPath.mEndpointId);
-        pumpStatus.Clear(PumpStatusBitmap::kLocalOverride);
-    }
+    VerifyOrReturnError(!pumpStatus.Has(PumpStatusBitmap::kLocalOverride) || mFeatures.Has(Feature::kLocalOperation),
+                        CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
     if (ComputeEffectiveOperationMode(pumpStatus) == mEffectiveOperationMode)
     {
@@ -569,7 +637,7 @@ void PumpConfigurationAndControlCluster::UpdateQuietAttribute(QuieterReportingAt
 
 CHIP_ERROR PumpConfigurationAndControlCluster::SetCapacity(DataModel::Nullable<int16_t> capacity)
 {
-    VerifyOrReturnError(IsValidNullable(capacity), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(capacity.IsNull() || capacity.Value() >= 0, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     UpdateQuietAttribute(mCapacity, capacity, Capacity::Id);
     return CHIP_NO_ERROR;
 }
@@ -660,11 +728,28 @@ RemoteSensorType PumpConfigurationAndControlCluster::GetActiveRemoteSensor(Opera
     switch (sensorType)
     {
     case RemoteSensorType::kPressureSensor:
-        return mFeatures.Has(Feature::kConstantPressure) ? sensorType : RemoteSensorType::kNoSensor;
+        if (mFeatures.Has(Feature::kConstantPressure))
+        {
+            return sensorType;
+        }
+        ChipLogError(Zcl, "PCC: remote pressure sensor requires ConstantPressure feature on endpoint %u, ignoring it",
+                     mPath.mEndpointId);
+        return RemoteSensorType::kNoSensor;
     case RemoteSensorType::kFlowSensor:
-        return mFeatures.Has(Feature::kConstantFlow) ? sensorType : RemoteSensorType::kNoSensor;
+        if (mFeatures.Has(Feature::kConstantFlow))
+        {
+            return sensorType;
+        }
+        ChipLogError(Zcl, "PCC: remote flow sensor requires ConstantFlow feature on endpoint %u, ignoring it", mPath.mEndpointId);
+        return RemoteSensorType::kNoSensor;
     case RemoteSensorType::kTemperatureSensor:
-        return mFeatures.Has(Feature::kConstantTemperature) ? sensorType : RemoteSensorType::kNoSensor;
+        if (mFeatures.Has(Feature::kConstantTemperature))
+        {
+            return sensorType;
+        }
+        ChipLogError(Zcl, "PCC: remote temperature sensor requires ConstantTemperature feature on endpoint %u, ignoring it",
+                     mPath.mEndpointId);
+        return RemoteSensorType::kNoSensor;
     default:
         return RemoteSensorType::kNoSensor;
     }
@@ -738,6 +823,19 @@ void PumpConfigurationAndControlCluster::UpdateEffectiveModes(AttributeId trigge
                           EffectiveControlMode::Id);
     const bool pumpStatusChanged = mEnabledOptionalAttributes.IsSet(PumpStatus::Id) &&
         SetAttributeValue(mPumpStatus, WithRemoteSensorBits(pumpStatus, sensorType), PumpStatus::Id);
+
+    if (effectiveOperationMode == mOperationMode)
+    {
+        if (!mControlModeEnabled && effectiveOperationMode == OperationModeEnum::kNormal &&
+            sensorType == RemoteSensorType::kNoSensor && mHasVendorControlMode)
+        {
+            StoreEffectiveControlModeOverride(mEffectiveControlMode);
+        }
+        else
+        {
+            ClearStoredEffectiveControlModeOverride();
+        }
+    }
 
     // All values are written: delegate calls below may call back into the cluster.
     if (effectiveOperationModeChanged && IsMinimumOrMaximum(effectiveOperationMode))

@@ -17,12 +17,12 @@ store.
 
 | Attribute group                                  | Source of the value                                                                                                                                               |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MaxPressure, MaxSpeed, MaxFlow, Min/Max\* limits | `Config::fixedAttributes`. Fixed, there are no setters. Out-of-range values are replaced with null.                                                               |
+| MaxPressure, MaxSpeed, MaxFlow, Min/Max\* limits | `Config::fixedAttributes`. Fixed, there are no setters. Out-of-range values and `Max* < Min*` in any limit pair are replaced with null.                           |
 | OperationMode, ControlMode                       | Writable. Validated against the FeatureMap. Persisted.                                                                                                            |
-| EffectiveOperationMode                           | Follows OperationMode, Local while LocalOverride is set or the local settings are active (see [Effective modes](#effective-modes)). Not persisted: it is rebuilt from the persisted OperationMode. |
-| EffectiveControlMode                             | Computed by the cluster, or set by the application when owned by the application (see [Effective modes](#effective-modes)). Not persisted.                        |
-| LifetimeRunningHours, LifetimeEnergyConsumed     | Writable by clients and the application. Persisted.                                                                                                               |
-| PumpStatus, Capacity, Speed, Power               | Set by the application. Capacity, Speed and Power use quieter reporting (`Q` quality): changes are reported at most once per second and on null transitions.      |
+| EffectiveOperationMode                           | Follows OperationMode, Local while LocalOverride is set or the local settings are active (see [Effective modes](#effective-modes)). Not persisted: it is rebuilt from the persisted OperationMode and live hardware local state. |
+| EffectiveControlMode                             | Computed by the cluster, or set by the application when owned by the application (see [Effective modes](#effective-modes)). Application overrides set while EffectiveOperationMode matches OperationMode are persisted. |
+| LifetimeRunningHours, LifetimeEnergyConsumed     | Writable by clients and the application. Persisted. Rollover to 0 past the maximum value during runtime accumulation is handled by the application.               |
+| PumpStatus, Capacity, Speed, Power               | Set by the application. Capacity rejects negative values. Capacity, Speed and Power use quieter reporting (`Q` quality): changes are reported at most once per second and on null transitions. |
 
 `LifetimeRunningHours` values stored in the 3-byte `int24u` format by earlier
 implementations are loaded at startup and stored again in the current format.
@@ -43,8 +43,10 @@ feature that is not enabled, the first supported mode in `ControlModeEnum` order
 is used.
 
 The spec requires at least one of the ConstantPressure, CompensatedPressure,
-ConstantFlow, ConstantSpeed and ConstantTemperature features. `Startup` logs an
-error when none of them is enabled.
+ConstantFlow, ConstantSpeed and ConstantTemperature features. Undefined bits in
+`Config::features` (outside bits 0 to 6) are masked out with an error log, and
+`Startup` logs an error when none of the required control mode features is
+enabled.
 
 ## Delegate
 
@@ -116,8 +118,9 @@ STOP button or a local HMI, overrides the device control. As required by the
 spec, while the application has this bit set with `SetPumpStatus`:
 
 -   EffectiveOperationMode is Local.
--   OperationMode changes return `FAILURE`, for client writes and for
-    `SetOperationMode`. Writing the current value succeeds.
+-   All supported OperationMode writes return `FAILURE`, for client writes and
+    for `SetOperationMode` (including writing the current value). Unsupported
+    values return `CONSTRAINT_ERROR`.
 -   `SetEffectiveOperationMode` returns `InvalidInState` for modes other than
     Local.
 -   Remote sensor control is suspended (the Remote\* bits of PumpStatus are
@@ -130,8 +133,8 @@ and `OnOperationModeMinMax` is called if OperationMode is Minimum or Maximum. If
 the local settings are still active, EffectiveOperationMode stays Local: the
 pump is still physically set to run with its local settings.
 
-The Local operation mode requires the LocalOperation feature. Without it, the
-LocalOverride bit is ignored in `SetPumpStatus` and an error is logged.
+The Local operation mode requires the LocalOperation feature. Without it,
+`SetPumpStatus` returns `ConstraintError` when the LocalOverride bit is set.
 
 Call `OnRemoteSensorChanged()` when the value returned by `GetRemoteSensorType`
 changes. It only has an effect while the cluster is started,
@@ -140,19 +143,29 @@ one used for the last computation. It never changes EffectiveOperationMode,
 never overwrites the EffectiveControlMode set by the application in Local mode
 and never calls `OnOperationModeMinMax`.
 
-The effective modes are not persisted. At startup, they are computed from the
-restored OperationMode and ControlMode:
+At startup, effective modes are rebuilt from the restored OperationMode and
+ControlMode:
 
--   EffectiveOperationMode is set to Local if LocalOverride is already set or
-    the local settings are active, otherwise to OperationMode.
+-   EffectiveOperationMode is not persisted: it is set to Local if LocalOverride
+    is already set or the local settings are active, otherwise to OperationMode.
+    Set physical local state (`SetLocalSettingsActive`,
+    `SetEffectiveOperationMode`) again after a restart.
 -   In Normal effective operation mode, the delegate is asked for the remote
     sensor.
--   EffectiveControlMode is computed as described in the table above.
-
-Application overrides (`SetLocalSettingsActive`, `SetEffectiveOperationMode`,
-`SetEffectiveControlMode`) describe the runtime behavior of the pump. Set them
-again after a restart. A value stored by the Ember implementation for these
-attributes is ignored.
+-   EffectiveControlMode restores a persisted application override set via
+    `SetEffectiveControlMode` when EffectiveOperationMode matches OperationMode
+    and the application owns EffectiveControlMode (OperationMode is Local, or
+    Normal with no remote sensor and either ControlMode is Automatic or
+    ControlMode is disabled). Otherwise, EffectiveControlMode is computed as
+    described in the table above.
+-   Cluster-computed updates clear any stored EffectiveControlMode override so
+    stale overrides are not restored after a restart. Overrides set while in
+    temporary hardware Local operation (LocalOverride or local settings active
+    while OperationMode is not Local) are not persisted.
+-   When ControlMode is disabled, a vendor-specific mode set via
+    `SetEffectiveControlMode` in Normal mode (with no remote sensor) is retained
+    and restored after temporary transitions through Minimum, Maximum, Local, or
+    a remote sensor.
 
 Startup does not call `OnOperationModeMinMax` or `OnAttributeChanged`, because
 the application and the Level Control cluster may not be ready yet.
@@ -223,7 +236,7 @@ PumpConfigurationAndControl::Attributes::PumpStatus::Set(endpointId, pumpStatus)
 | `MatterReportingAttributeChangeCallback` after a setter                 | Not needed. The setters report changes                                                                                                                                                                                |
 | `MatterPostAttributeChangeCallback` for this cluster                    | Not called. Use `ApplicationDelegate::OnAttributeChanged`                                                                                                                                                             |
 | `Attributes::EffectiveOperationMode::Set` for a physical local override | Same call (validated against the FeatureMap). Local activates the local settings and the current OperationMode deactivates them; other values return `InvalidInState`. OperationMode writes while Local apply when the pump leaves Local. Not restored after a reboot. Prefer `SetLocalSettingsActive` (see [Local settings](#local-settings)) |
-| `Attributes::EffectiveControlMode::Set`                                 | Same call (validated against the FeatureMap). Returns `InvalidInState` when the cluster computes EffectiveControlMode (see [Effective modes](#effective-modes)). Not restored after a reboot                          |
+| `Attributes::EffectiveControlMode::Set`                                 | Same call (validated against the FeatureMap). Returns `InvalidInState` when the cluster computes EffectiveControlMode (see [Effective modes](#effective-modes)). Persisted across reboots when EffectiveOperationMode matches OperationMode |
 | `Attributes::ClusterRevision::Get`                                      | Not available. Use `PumpConfigurationAndControl::kRevision`                                                                                                                                                           |
 | `LogEvent(PumpConfigurationAndControl::Events::X::Type{}, ...)`         | `GenerateAlarmEvent(PumpConfigurationAndControl::Events::X::Type{})`                                                                                                                                                  |
 | Remote sensor detection (not supported before)                          | `ApplicationDelegate::GetRemoteSensorType` and `OnRemoteSensorChanged`                                                                                                                                                |

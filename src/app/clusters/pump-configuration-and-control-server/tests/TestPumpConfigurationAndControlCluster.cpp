@@ -264,15 +264,48 @@ TEST_F(TestPumpConfigurationAndControlCluster, SanitizesInvalidFixedAttributes)
     }
 
     {
-        // MaxConstTemp < MinConstTemp invalidates MaxConstTemp while keeping a valid MinConstTemp.
-        PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantTemperature));
+        // Max < Min in any Min/Max limit pair invalidates Max while keeping a valid Min.
+        PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(allLimitFeatures);
+        config.fixedAttributes.minConstPressure.SetNonNull(static_cast<int16_t>(100));
+        config.fixedAttributes.maxConstPressure.SetNonNull(static_cast<int16_t>(99));
+        config.fixedAttributes.minCompPressure.SetNonNull(static_cast<int16_t>(50));
+        config.fixedAttributes.maxCompPressure.SetNonNull(static_cast<int16_t>(-50));
+        config.fixedAttributes.minConstSpeed.SetNonNull(static_cast<uint16_t>(500));
+        config.fixedAttributes.maxConstSpeed.SetNonNull(static_cast<uint16_t>(499));
+        config.fixedAttributes.minConstFlow.SetNonNull(static_cast<uint16_t>(300));
+        config.fixedAttributes.maxConstFlow.SetNonNull(static_cast<uint16_t>(299));
         config.fixedAttributes.minConstTemp.SetNonNull(static_cast<int16_t>(2000));
         config.fixedAttributes.maxConstTemp.SetNonNull(static_cast<int16_t>(1999));
 
         PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        EXPECT_EQ(cluster.GetFixedAttributes().minConstPressure, DataModel::MakeNullable(static_cast<int16_t>(100)));
+        EXPECT_TRUE(cluster.GetFixedAttributes().maxConstPressure.IsNull());
+        EXPECT_EQ(cluster.GetFixedAttributes().minCompPressure, DataModel::MakeNullable(static_cast<int16_t>(50)));
+        EXPECT_TRUE(cluster.GetFixedAttributes().maxCompPressure.IsNull());
+        EXPECT_EQ(cluster.GetFixedAttributes().minConstSpeed, DataModel::MakeNullable(static_cast<uint16_t>(500)));
+        EXPECT_TRUE(cluster.GetFixedAttributes().maxConstSpeed.IsNull());
+        EXPECT_EQ(cluster.GetFixedAttributes().minConstFlow, DataModel::MakeNullable(static_cast<uint16_t>(300)));
+        EXPECT_TRUE(cluster.GetFixedAttributes().maxConstFlow.IsNull());
         EXPECT_EQ(cluster.GetFixedAttributes().minConstTemp, DataModel::MakeNullable(static_cast<int16_t>(2000)));
         EXPECT_TRUE(cluster.GetFixedAttributes().maxConstTemp.IsNull());
     }
+}
+
+TEST_F(TestPumpConfigurationAndControlCluster, FeatureMapMasksUndefinedBits)
+{
+    PumpConfigurationAndControlCluster::Config config =
+        ConfigWithFeatures(BitFlags<Feature>(static_cast<uint32_t>(to_underlying(Feature::kConstantSpeed) | 0xFF80u)));
+    PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+    ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
+
+    EXPECT_EQ(cluster.GetFeatures(), BitFlags<Feature>(Feature::kConstantSpeed));
+
+    uint32_t featureMap{};
+    ASSERT_SUCCESS(tester.ReadAttribute(FeatureMap::Id, featureMap));
+    EXPECT_EQ(featureMap, to_underlying(Feature::kConstantSpeed));
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(TestPumpConfigurationAndControlCluster, SpecFallbackValues)
@@ -641,8 +674,8 @@ TEST_F(TestPumpConfigurationAndControlCluster, AttributesPersistAcrossRestart)
     EXPECT_EQ(secondCluster.GetOperationMode(), OperationModeEnum::kLocal);
     EXPECT_EQ(secondCluster.GetControlMode(), ControlModeEnum::kConstantFlow);
     EXPECT_EQ(secondCluster.GetEffectiveOperationMode(), OperationModeEnum::kLocal);
-    // The EffectiveControlMode override is not restored: Local mode starts from ControlMode.
-    EXPECT_EQ(secondCluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+    // The application-owned EffectiveControlMode override in Local mode is restored across restarts.
+    EXPECT_EQ(secondCluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
     EXPECT_EQ(secondCluster.GetLifetimeRunningHours(), DataModel::MakeNullable(static_cast<uint32_t>(100)));
     EXPECT_TRUE(secondCluster.GetLifetimeEnergyConsumed().IsNull());
     secondCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
@@ -664,9 +697,14 @@ TEST_F(TestPumpConfigurationAndControlCluster, SettersValidateAndReportChanges)
     EXPECT_SUCCESS(cluster.SetCapacity(DataModel::MakeNullable(static_cast<int16_t>(50))));
     EXPECT_TRUE(tester.GetDirtyList().empty());
 
-    // 0x8000 is the null value of a nullable int16s and 0xFFFF the null value of a nullable int16u.
+    // Capacity valid range is 0 to 32767 (0 % to 163.835 %); negative values and null sentinels are rejected.
+    EXPECT_EQ(cluster.SetCapacity(DataModel::MakeNullable(static_cast<int16_t>(-1))), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(cluster.SetCapacity(DataModel::MakeNullable(static_cast<int16_t>(-32767))), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     EXPECT_EQ(cluster.SetCapacity(DataModel::MakeNullable(static_cast<int16_t>(INT16_MIN))),
               CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_SUCCESS(cluster.SetCapacity(DataModel::MakeNullable(static_cast<int16_t>(0))));
+    EXPECT_SUCCESS(cluster.SetCapacity(DataModel::MakeNullable(static_cast<int16_t>(INT16_MAX))));
+    EXPECT_SUCCESS(cluster.SetCapacity(DataModel::NullNullable));
     EXPECT_EQ(cluster.SetSpeed(DataModel::MakeNullable(static_cast<uint16_t>(0xFFFF))), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     EXPECT_SUCCESS(cluster.SetSpeed(DataModel::MakeNullable(static_cast<uint16_t>(0xFFFE))));
     EXPECT_EQ(cluster.SetPower(DataModel::MakeNullable(static_cast<uint32_t>(0xFFFFFF))), CHIP_IM_GLOBAL_STATUS(ConstraintError));
@@ -903,18 +941,18 @@ TEST_F(TestPumpConfigurationAndControlCluster, SettersRejectDisabledAttributes)
 
 TEST_F(TestPumpConfigurationAndControlCluster, PumpStatusRejectsUndefinedBits)
 {
-    PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed));
+    PumpConfigurationAndControlCluster::Config config =
+        ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed, Feature::kLocalOperation));
     config.optionalAttributes.Set(OptionalAttributes::kPumpStatus);
     PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
     ClusterTester tester(cluster);
     ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
-    // PumpStatusBitmap defines bits 0 to 8; bits 6 to 8 are remote sensor bits owned by the cluster,
-    // and bit 4 (LocalOverride) is ignored without the LocalOperation feature.
+    // PumpStatusBitmap defines bits 0 to 8; bits 6 to 8 are remote sensor bits owned by the cluster.
     EXPECT_EQ(cluster.SetPumpStatus(PumpConfigurationAndControlCluster::PumpStatusBitMask(static_cast<uint16_t>(0x0200))),
               CHIP_IM_GLOBAL_STATUS(ConstraintError));
     EXPECT_SUCCESS(cluster.SetPumpStatus(PumpConfigurationAndControlCluster::PumpStatusBitMask(static_cast<uint16_t>(0x01FF))));
-    EXPECT_EQ(cluster.GetPumpStatus().Raw(), 0x002Fu);
+    EXPECT_EQ(cluster.GetPumpStatus().Raw(), 0x003Fu);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
@@ -958,7 +996,7 @@ TEST_F(TestPumpConfigurationAndControlCluster, PumpStatusPreservesClusterOwnedRe
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
-TEST_F(TestPumpConfigurationAndControlCluster, LocalOverrideIgnoredWithoutLocalOperationFeature)
+TEST_F(TestPumpConfigurationAndControlCluster, LocalOverrideRejectedWithoutLocalOperationFeature)
 {
     // While LocalOverride is set, EffectiveOperationMode is Local, which requires the LocalOperation feature.
     PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed));
@@ -967,9 +1005,10 @@ TEST_F(TestPumpConfigurationAndControlCluster, LocalOverrideIgnoredWithoutLocalO
     ClusterTester tester(cluster);
     ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
-    EXPECT_SUCCESS(cluster.SetPumpStatus(
-        PumpConfigurationAndControlCluster::PumpStatusBitMask(PumpStatusBitmap::kLocalOverride, PumpStatusBitmap::kRunning)));
-    EXPECT_EQ(cluster.GetPumpStatus(), PumpConfigurationAndControlCluster::PumpStatusBitMask(PumpStatusBitmap::kRunning));
+    EXPECT_EQ(cluster.SetPumpStatus(PumpConfigurationAndControlCluster::PumpStatusBitMask(PumpStatusBitmap::kLocalOverride,
+                                                                                          PumpStatusBitmap::kRunning)),
+              CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(cluster.GetPumpStatus().Raw(), 0u);
     EXPECT_EQ(cluster.GetEffectiveOperationMode(), OperationModeEnum::kNormal);
     EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kMaximum), CHIP_NO_ERROR);
 
@@ -1001,10 +1040,13 @@ TEST_F(TestPumpConfigurationAndControlCluster, LocalOverrideSetsEffectiveOperati
     EXPECT_TRUE(mDelegate.WasChanged(EffectiveOperationMode::Id));
     EXPECT_TRUE(mDelegate.mMinMaxCalls.empty());
 
-    // OperationMode changes fail; writing the current value is not a change.
+    // All supported OperationMode writes fail with FAILURE (including writing the current value);
+    // invalid values still return ConstraintError.
     EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kMinimum), Status::Failure);
     EXPECT_EQ(cluster.SetOperationMode(OperationModeEnum::kNormal), CHIP_IM_GLOBAL_STATUS(Failure));
-    EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kMaximum), CHIP_NO_ERROR);
+    EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kMaximum), Status::Failure);
+    EXPECT_EQ(cluster.SetOperationMode(OperationModeEnum::kMaximum), CHIP_IM_GLOBAL_STATUS(Failure));
+    EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, static_cast<uint8_t>(4)), Status::ConstraintError);
     EXPECT_EQ(cluster.GetOperationMode(), OperationModeEnum::kMaximum);
 
     // EffectiveOperationMode stays Local while the bit is set.
@@ -1220,12 +1262,22 @@ TEST_F(TestPumpConfigurationAndControlCluster, StartupRebuildsEffectiveModesFrom
         EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
         // Startup does not repeat the Minimum/Maximum action.
         EXPECT_TRUE(mDelegate.mMinMaxCalls.empty());
+
+        // Switching to Local clears the stale stored EffectiveControlMode so a later restart does
+        // not resurrect ConstantFlow.
+        EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kLocal), CHIP_NO_ERROR);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
         cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+        PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+        ASSERT_SUCCESS(restarted.Startup(tester.GetServerClusterContext()));
+        EXPECT_EQ(restarted.GetEffectiveOperationMode(), OperationModeEnum::kLocal);
+        EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+        restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
     }
 
     {
-        // A stored EffectiveControlMode (e.g. written by the Ember implementation with NVM storage)
-        // is ignored: Local mode starts from ControlMode.
+        // A stored EffectiveControlMode in Local mode is restored because the application owns it.
         PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
         ClusterTester tester(cluster);
         ASSERT_SUCCESS(store(tester, OperationMode::Id, to_underlying(OperationModeEnum::kLocal)));
@@ -1233,7 +1285,7 @@ TEST_F(TestPumpConfigurationAndControlCluster, StartupRebuildsEffectiveModesFrom
 
         ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
         EXPECT_EQ(cluster.GetEffectiveOperationMode(), OperationModeEnum::kLocal);
-        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
         cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
     }
 }
@@ -1411,7 +1463,7 @@ TEST_F(TestPumpConfigurationAndControlCluster, StartupLoadsInt24uLifetimeRunning
     }
 }
 
-TEST_F(TestPumpConfigurationAndControlCluster, EffectiveModesAreNotPersisted)
+TEST_F(TestPumpConfigurationAndControlCluster, EffectiveOperationModeNotPersistedAndComputedModeClearsOverride)
 {
     PumpConfigurationAndControlCluster::Config config =
         ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantFlow, Feature::kLocalOperation));
@@ -1422,13 +1474,13 @@ TEST_F(TestPumpConfigurationAndControlCluster, EffectiveModesAreNotPersisted)
     ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
     ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
 
-    // Changing OperationMode to Maximum updates both EffectiveOperationMode and EffectiveControlMode,
+    // Changing OperationMode to Maximum updates both EffectiveOperationMode and EffectiveControlMode
     // without writing either derived value to persistent storage.
     EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kMaximum), CHIP_NO_ERROR);
     EXPECT_EQ(cluster.GetEffectiveOperationMode(), OperationModeEnum::kMaximum);
     EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
 
-    // Application overrides are not persisted either.
+    // Temporary hardware Local settings and overrides made during them are not persisted.
     EXPECT_SUCCESS(cluster.SetEffectiveOperationMode(OperationModeEnum::kLocal));
     EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantSpeed));
 
@@ -1442,35 +1494,53 @@ TEST_F(TestPumpConfigurationAndControlCluster, EffectiveModesAreNotPersisted)
     EXPECT_NE(provider.ReadValue({ kTestEndpointId, PumpConfigurationAndControl::Id, EffectiveControlMode::Id }, value),
               CHIP_NO_ERROR);
 
+    // Setting an override while OperationMode == Local persists EffectiveControlMode, and leaving
+    // Local clears the stored override so returning to Local after a restart does not restore it.
+    EXPECT_SUCCESS(cluster.SetLocalSettingsActive(false));
+    EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kLocal), CHIP_NO_ERROR);
+    EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantSpeed));
+    EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kNormal), CHIP_NO_ERROR);
+    EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kLocal), CHIP_NO_ERROR);
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+    ASSERT_SUCCESS(restarted.Startup(tester.GetServerClusterContext()));
+    EXPECT_EQ(restarted.GetEffectiveOperationMode(), OperationModeEnum::kLocal);
+    EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+    restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
-TEST_F(TestPumpConfigurationAndControlCluster, EffectiveControlModeOverrideIsNotRestored)
+TEST_F(TestPumpConfigurationAndControlCluster, EffectiveControlModeOverridePersistsAcrossRestart)
 {
-    // The application override reflects the runtime behavior of the pump. After a restart,
-    // EffectiveControlMode is computed again until the application sets the override again.
+    // Application-owned EffectiveControlMode overrides persist across restarts when
+    // EffectiveOperationMode matches OperationMode.
     struct
     {
         BitFlags<Feature> features;
         bool controlModeEnabled;
+        OperationModeEnum operationMode;
+        ControlModeEnum initialControlMode;
         ControlModeEnum overrideMode;
-        ControlModeEnum expectedAfterRestart;
     } const kCases[] = {
         // Normal mode with ControlMode Automatic.
         { BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kAutomatic), true,
-          ControlModeEnum::kConstantPressure, ControlModeEnum::kAutomatic },
-        // ControlMode disabled: the configured (here: first supported) control mode is used.
-        { BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantFlow), false, ControlModeEnum::kConstantFlow,
-          ControlModeEnum::kConstantSpeed },
+          OperationModeEnum::kNormal, ControlModeEnum::kAutomatic, ControlModeEnum::kConstantPressure },
+        // ControlMode disabled: vendor-specific control mode.
+        { BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantFlow), false, OperationModeEnum::kNormal,
+          ControlModeEnum::kConstantSpeed, ControlModeEnum::kConstantFlow },
+        // OperationMode Local.
+        { BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantFlow, Feature::kLocalOperation), true,
+          OperationModeEnum::kLocal, ControlModeEnum::kConstantFlow, ControlModeEnum::kConstantSpeed },
     };
 
     for (const auto & testCase : kCases)
     {
         PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(testCase.features);
+        config.operationMode                              = testCase.operationMode;
         if (testCase.controlModeEnabled)
         {
             config.optionalAttributes.Set(OptionalAttributes::kControlMode);
-            config.controlMode = ControlModeEnum::kAutomatic;
+            config.controlMode = testCase.initialControlMode;
         }
 
         TestServerClusterContext sharedContext;
@@ -1484,9 +1554,112 @@ TEST_F(TestPumpConfigurationAndControlCluster, EffectiveControlModeOverrideIsNot
         {
             PumpConfigurationAndControlCluster secondCluster(kTestEndpointId, config);
             ASSERT_SUCCESS(secondCluster.Startup(sharedContext.Get()));
-            EXPECT_EQ(secondCluster.GetEffectiveControlMode(), testCase.expectedAfterRestart);
+            EXPECT_EQ(secondCluster.GetEffectiveControlMode(), testCase.overrideMode);
             secondCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
         }
+    }
+
+    // Explicitly setting EffectiveControlMode in Local mode to match ControlMode still persists it
+    // so a subsequent ControlMode write while in Local does not replace it after a restart.
+    {
+        PumpConfigurationAndControlCluster::Config config =
+            ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantFlow, Feature::kLocalOperation));
+        config.optionalAttributes.Set(OptionalAttributes::kControlMode);
+        config.operationMode = OperationModeEnum::kLocal;
+        config.controlMode   = ControlModeEnum::kConstantFlow;
+
+        TestServerClusterContext sharedContext;
+        {
+            PumpConfigurationAndControlCluster firstCluster(kTestEndpointId, config);
+            ASSERT_SUCCESS(firstCluster.Startup(sharedContext.Get()));
+            ASSERT_EQ(firstCluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+            EXPECT_SUCCESS(firstCluster.SetEffectiveControlMode(ControlModeEnum::kConstantFlow));
+            EXPECT_SUCCESS(firstCluster.SetControlMode(ControlModeEnum::kConstantSpeed));
+            firstCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+        {
+            PumpConfigurationAndControlCluster secondCluster(kTestEndpointId, config);
+            ASSERT_SUCCESS(secondCluster.Startup(sharedContext.Get()));
+            EXPECT_EQ(secondCluster.GetControlMode(), ControlModeEnum::kConstantSpeed);
+            EXPECT_EQ(secondCluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+            secondCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+    }
+
+    // An override set during temporary hardware LocalOverride (when OperationMode != Local) does
+    // not overwrite the persisted override for OperationMode.
+    {
+        PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(
+            BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kAutomatic, Feature::kLocalOperation));
+        config.optionalAttributes.Set(OptionalAttributes::kControlMode).Set(OptionalAttributes::kPumpStatus);
+        config.controlMode = ControlModeEnum::kAutomatic;
+
+        TestServerClusterContext sharedContext;
+        {
+            PumpConfigurationAndControlCluster firstCluster(kTestEndpointId, config);
+            ASSERT_SUCCESS(firstCluster.Startup(sharedContext.Get()));
+            EXPECT_SUCCESS(firstCluster.SetEffectiveControlMode(ControlModeEnum::kConstantPressure));
+            EXPECT_SUCCESS(firstCluster.SetPumpStatus(
+                PumpConfigurationAndControlCluster::PumpStatusBitMask(PumpStatusBitmap::kLocalOverride)));
+            EXPECT_SUCCESS(firstCluster.SetEffectiveControlMode(ControlModeEnum::kConstantSpeed));
+            firstCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+        {
+            PumpConfigurationAndControlCluster secondCluster(kTestEndpointId, config);
+            ASSERT_SUCCESS(secondCluster.Startup(sharedContext.Get()));
+            EXPECT_EQ(secondCluster.GetEffectiveOperationMode(), OperationModeEnum::kNormal);
+            EXPECT_EQ(secondCluster.GetEffectiveControlMode(), ControlModeEnum::kConstantPressure);
+            secondCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+    }
+}
+
+TEST_F(TestPumpConfigurationAndControlCluster, VendorControlModePreservedAcrossModeAndSensorChanges)
+{
+    // When ControlMode is disabled, a vendor-specific mode set in Normal mode is preserved across
+    // temporary Maximum, Local, and remote sensor transitions, and across restarts.
+    PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(
+        BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kConstantFlow, Feature::kLocalOperation));
+    config.optionalAttributes.Set(OptionalAttributes::kPumpStatus);
+
+    TestServerClusterContext sharedContext;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ClusterTester tester(cluster);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantFlow));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        // Maximum -> Normal returns to the vendor-specific mode.
+        EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kMaximum), CHIP_NO_ERROR);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+        EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kNormal), CHIP_NO_ERROR);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        // Remote sensor attach -> detach returns to the vendor-specific mode.
+        mDelegate.mRemoteSensorType = RemoteSensorType::kPressureSensor;
+        cluster.OnRemoteSensorChanged();
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantPressure);
+        mDelegate.mRemoteSensorType = RemoteSensorType::kNoSensor;
+        cluster.OnRemoteSensorChanged();
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        // Local mode override does not overwrite the Normal vendor-specific mode.
+        EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kLocal), CHIP_NO_ERROR);
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantSpeed));
+        EXPECT_EQ(tester.WriteAttribute(OperationMode::Id, OperationModeEnum::kNormal), CHIP_NO_ERROR);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    {
+        PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+        ASSERT_SUCCESS(restarted.Startup(sharedContext.Get()));
+        EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+        restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
     }
 }
 

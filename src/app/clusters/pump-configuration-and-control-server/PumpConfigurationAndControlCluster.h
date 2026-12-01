@@ -67,7 +67,7 @@ public:
 
     /// Values of the attributes with the Fixed quality. They describe the pump hardware and
     /// do not change at runtime. Out-of-range values (such as reserved null sentinels,
-    /// temperatures below -27315, or MaxConstTemp < MinConstTemp) are replaced with null.
+    /// temperatures below -27315, or Max < Min in any Min/Max limit pair) are replaced with null.
     struct FixedAttributes
     {
         DataModel::Nullable<int16_t> maxPressure;
@@ -129,7 +129,7 @@ public:
     /// leaves Local.
     ///
     /// Returns ConstraintError if the mode requires a feature that is not enabled.
-    /// Returns Failure if the mode changes while the LocalOverride bit of PumpStatus is set.
+    /// Returns Failure for any supported OperationMode while the LocalOverride bit of PumpStatus is set.
     CHIP_ERROR SetOperationMode(PumpConfigurationAndControl::OperationModeEnum operationMode);
     PumpConfigurationAndControl::OperationModeEnum GetOperationMode() const { return mOperationMode; }
 
@@ -156,9 +156,14 @@ public:
     /// Local effective operation mode, or a remote sensor change reported with OnRemoteSensorChanged)
     /// overwrites it.
     ///
-    /// The value is not persisted: Startup computes EffectiveControlMode from EffectiveOperationMode,
-    /// ControlMode and the remote sensor, so the application sets the override again after a
-    /// restart.
+    /// When ControlMode is disabled and the pump is in Normal effective operation mode with no
+    /// active remote sensor, the value becomes the vendor-specific control mode restored when
+    /// returning to Normal from Minimum, Maximum, Local, or a remote sensor.
+    ///
+    /// Overrides set while EffectiveOperationMode matches OperationMode are persisted across
+    /// restarts and cleared when cluster computation replaces EffectiveControlMode. Overrides set
+    /// during temporary hardware Local operation (LocalOverride or SetLocalSettingsActive while
+    /// OperationMode is not Local) are not persisted.
     ///
     /// Returns ConstraintError if the mode requires a feature that is not enabled.
     /// Returns InvalidInState if the application does not own EffectiveControlMode.
@@ -194,17 +199,19 @@ public:
     /// `pumpStatus`.
     ///
     /// While the LocalOverride bit is set, EffectiveOperationMode is Local and OperationMode
-    /// changes return Failure. Clearing the bit sets EffectiveOperationMode back to OperationMode
+    /// writes return Failure. Clearing the bit sets EffectiveOperationMode back to OperationMode
     /// (and calls Delegate::OnOperationModeMinMax if that is Minimum or Maximum), unless the local
     /// settings are active (see SetLocalSettingsActive). When
     /// EffectiveOperationMode changes, EffectiveControlMode and the remote sensor bits of PumpStatus
-    /// are recomputed. LocalOverride requires the LocalOperation feature: without it, the bit is
-    /// ignored and an error is logged.
+    /// are recomputed.
     ///
-    /// Returns ConstraintError if a bit outside of PumpStatusBitmap is set.
+    /// Returns ConstraintError if a bit outside of PumpStatusBitmap is set, or if LocalOverride
+    /// is set without the LocalOperation feature.
     CHIP_ERROR SetPumpStatus(PumpStatusBitMask pumpStatus);
     PumpStatusBitMask GetPumpStatus() const { return mPumpStatus; }
 
+    /// Valid non-null range is 0 to 32767 (0 % to 163.835 % in 0.005 % steps).
+    /// Returns ConstraintError for negative values.
     CHIP_ERROR SetCapacity(DataModel::Nullable<int16_t> capacity);
     DataModel::Nullable<int16_t> GetCapacity() const { return mCapacity.value(); }
 
@@ -216,9 +223,14 @@ public:
     DataModel::Nullable<uint32_t> GetPower() const { return mPower.value(); }
 
     /// LifetimeRunningHours is an int24u: non-null values above 0xFFFFFE are rejected.
+    /// During runtime accumulation, the application is responsible for rolling the counter over
+    /// to 0 when it rises above 0xFFFFFE (16,777,214 hrs).
     CHIP_ERROR SetLifetimeRunningHours(DataModel::Nullable<uint32_t> hours);
     DataModel::Nullable<uint32_t> GetLifetimeRunningHours() const { return mLifetimeRunningHours; }
 
+    /// LifetimeEnergyConsumed is a nullable uint32: 0xFFFFFFFF is rejected.
+    /// During runtime accumulation, the application is responsible for rolling the counter over
+    /// to 0 when it rises above 0xFFFFFFFE (4,294,967,294 kWh).
     CHIP_ERROR SetLifetimeEnergyConsumed(DataModel::Nullable<uint32_t> energy);
     DataModel::Nullable<uint32_t> GetLifetimeEnergyConsumed() const { return mLifetimeEnergyConsumed; }
 
@@ -283,6 +295,9 @@ private:
     template <typename T>
     void StoreAttribute(AttributeId attributeId, const T & value);
 
+    void StoreEffectiveControlModeOverride(PumpConfigurationAndControl::ControlModeEnum controlMode);
+    void ClearStoredEffectiveControlModeOverride();
+
     bool IsOperationModeSupported(PumpConfigurationAndControl::OperationModeEnum operationMode) const;
     bool IsControlModeSupported(PumpConfigurationAndControl::ControlModeEnum controlMode) const;
     bool CanApplicationOwnEffectiveControlMode(PumpConfigurationAndControl::RemoteSensorType sensorType) const;
@@ -323,6 +338,10 @@ private:
     PumpConfigurationAndControl::RemoteSensorType mActiveRemoteSensor = PumpConfigurationAndControl::RemoteSensorType::kNoSensor;
     /// Set by SetLocalSettingsActive: the pump is physically set to run with its local settings.
     bool mLocalSettingsActive = false;
+    /// True when an application-owned EffectiveControlMode override is stored in persistence.
+    bool mHasStoredEffectiveControlModeOverride = false;
+    /// True when ControlMode is disabled and the application set a vendor-specific control mode in Normal mode.
+    bool mHasVendorControlMode = false;
     PumpStatusBitMask mPumpStatus{ 0 };
     QuieterReportingAttribute<int16_t> mCapacity{ DataModel::NullNullable };
     QuieterReportingAttribute<uint16_t> mSpeed{ DataModel::NullNullable };
