@@ -64,7 +64,8 @@ void NotifyTransportStartedOnChipThread(intptr_t arg)
 PushAVTransport::PushAVTransport(const TransportOptionsStruct & transportOptions, chip::EndpointId endpointId,
                                  const uint16_t connectionID, AudioStreamStruct & audioStreamParams,
                                  VideoStreamStruct & videoStreamParams) :
-    mAudioStreamParams(audioStreamParams), mVideoStreamParams(videoStreamParams)
+    mAudioStreamParams(audioStreamParams),
+    mVideoStreamParams(videoStreamParams)
 {
     mEndpointId                        = endpointId;
     mConnectionID                      = connectionID;
@@ -420,7 +421,7 @@ bool PushAVTransport::HandleTriggerDetected(
         }
 
         int64_t elapsedClipDurationS = std::chrono::duration_cast<std::chrono::seconds>(now - mClipInfo.mActivationTime).count();
-        shouldResetSinkState = (mRecorder != nullptr &&
+        shouldResetSinkState         = (mRecorder != nullptr &&
                                 (!mRecorder->GetRecorderStatus() || elapsedClipDurationS >= mClipInfo.mMotionDetectedDurationS));
     }
 
