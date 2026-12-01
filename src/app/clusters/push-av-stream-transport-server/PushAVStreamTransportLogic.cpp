@@ -308,6 +308,11 @@ CHIP_ERROR PushAvStreamTransportServerLogic::LoadTLSEndpointCertificates(FabricI
         });
 }
 
+// TLS endpoints are fabric-scoped and CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS is a per-fabric limit, so one
+// MutateEndpointReferenceCount() delta of at most INT8_MAX covers every connection that uses an endpoint.
+static_assert(CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS <= INT8_MAX,
+              "RaiseTLSEndpointReferenceCounts() raises a TLS endpoint's ReferenceCount in one step of at most INT8_MAX");
+
 void PushAvStreamTransportServerLogic::RaiseTLSEndpointReferenceCounts()
 {
     VerifyOrReturn(mTLSClientManagementDelegate != nullptr);
