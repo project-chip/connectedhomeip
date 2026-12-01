@@ -30,8 +30,23 @@
 
 namespace chip {
 
-// A class that abstracts the image download functionality from the particular
-// protocol used for that (BDX or possibly HTTPS)
+// Abstracts image download from the underlying transport protocol (e.g. BDX or HTTPS).
+//
+// Single-transfer lifecycle between OTADownloader and OTAImageProcessorInterface
+// (all processor -> downloader callbacks must run on the Matter thread or with the stack lock held):
+//
+//   OTADownloader                          OTAImageProcessorInterface
+//     |-- PrepareDownload() ----------------->|
+//     |<-- OnPreparedForDownload(status) -----|
+//     |-- ProcessBlock(data) ---------------->|  (repeats until EOF)
+//     |<-- FetchNextData() / SkipData() ------|
+//     |-- Finalize() ------------------------>|  (on EOF)
+//     |<-- OnFinalized(status) ---------------|  (if IsFinalizeAsync() && Finalize() == CHIP_NO_ERROR)
+//
+//   On error, timeout, or EndDownload(): downloader calls Abort() and returns to kIdle.
+//
+// One transfer at a time: before calling OnPreparedForDownload(CHIP_NO_ERROR) for a new transfer,
+// any pending callbacks from a prior transfer must complete or be cancelled.
 class OTADownloader
 {
 public:
@@ -53,18 +68,10 @@ public:
     // Upon this call, the OTADownloader may begin downloading data.
     CHIP_ERROR virtual OnPreparedForDownload(CHIP_ERROR status) = 0;
 
-    // Platform calls this method when Finalize() completes on an image processor whose
-    // IsFinalizeAsync() returns true.
-    //
-    // Contract:
-    // - Must be called on the Matter thread (or with the Matter stack lock held).
-    // - If Finalize() returns CHIP_NO_ERROR, must be called once (synchronously before
-    //   Finalize() returns, or asynchronously later), unless cancelled by Abort().
-    // - Must not be called if Finalize() returns an error.
-    // - Any pending callback from a prior transfer must complete or be cancelled before
-    //   the processor calls OnPreparedForDownload(CHIP_NO_ERROR) for a new transfer.
-    // - If called after the transfer ended (e.g. timeout, EndDownload(), or StatusReport)
-    //   and before the next transfer begins, returns CHIP_ERROR_INCORRECT_STATE and has no effect.
+    // Reports completion of Finalize() when IsFinalizeAsync() is true.
+    // Call once after Finalize() returns CHIP_NO_ERROR (sync or async), unless cancelled by Abort();
+    // do not call if Finalize() returns an error. Returns CHIP_ERROR_INCORRECT_STATE if the transfer
+    // already ended.
     virtual CHIP_ERROR OnFinalized(CHIP_ERROR status) { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
     // Should be called when it has been determined that the download has timed out.
