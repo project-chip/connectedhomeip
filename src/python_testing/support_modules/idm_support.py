@@ -2878,16 +2878,16 @@ class IDMBaseTest(BasicCompositionTests):
             handler.cancel()
 
     def take_event_reports(self, handler: EventSubscriptionHandler, timeout_sec: float, minimum: int) -> tuple[list[EventReadResult], float]:
-        """Block until `minimum` queued event reports arrive. Returns them and the time of the first.
+        """Block until `minimum` queued event reports arrive. Returns them and the time.monotonic() time of the first.
 
         After the minimum is met, keep pulling until the queue stays empty so a
         burst split across two ReportData messages is collected together.
         """
         reports: list[EventReadResult] = []
         first_at = 0.0
-        deadline = time.time() + timeout_sec
+        deadline = time.monotonic() + timeout_sec
         while True:
-            remaining = deadline - time.time()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             wait = remaining if len(reports) < minimum else min(0.5, remaining)
@@ -2898,7 +2898,7 @@ class IDMBaseTest(BasicCompositionTests):
                     break
                 continue
             if len(reports) == 1:
-                first_at = time.time()
+                first_at = time.monotonic()
         asserts.assert_greater_equal(len(reports), minimum,
                                      f"Expected at least {minimum} event report(s), got {len(reports)}")
         return reports, first_at
@@ -2906,23 +2906,23 @@ class IDMBaseTest(BasicCompositionTests):
     def assert_reports_held_for_min_interval(
         self,
         handler: EventSubscriptionHandler,
-        sub_time: float,
+        before_subscribe: float,
         min_interval_sec: int,
         timeout_sec: float,
         minimum_events: int,
-        slack_sec: float = 1.0,
     ) -> tuple[list[EventReadResult], float]:
         """Fail if a report arrives before MinInterval, then collect the reports that follow.
 
-        The publisher starts MinInterval when it sends the priming report, which
-        is before ReadEvent returns. slack_sec covers that gap.
+        before_subscribe is a time.monotonic() value taken before the SubscribeRequest is sent.
+        The publisher cannot start MinInterval before it receives that request, so no
+        compliant report arrives before before_subscribe + min_interval_sec.
         """
-        hold_until = sub_time + min_interval_sec - slack_sec
+        hold_until = before_subscribe + min_interval_sec
         asserts.assert_less(
-            time.time(), hold_until,
+            time.monotonic(), hold_until,
             "Event was triggered too late to verify the report is held until MinInterval")
-        handler.wait_for_event_expect_no_report(timeout_sec=max(0.0, hold_until - time.time()))
-        remaining = timeout_sec - (time.time() - sub_time)
+        handler.wait_for_event_expect_no_report(timeout_sec=max(0.0, hold_until - time.monotonic()))
+        remaining = timeout_sec - (time.monotonic() - before_subscribe)
         return self.take_event_reports(handler, timeout_sec=max(0.1, remaining), minimum=minimum_events)
 
     def collect_event_reports(
@@ -2941,29 +2941,38 @@ class IDMBaseTest(BasicCompositionTests):
         self,
         handler: EventSubscriptionHandler,
         sub: SubscriptionTransaction,
-        started_at: float,
+        before_subscribe: float,
         mrp_timeout_sec: float,
         *,
         min_interval_sec: int,
         minimum_events: int = 1,
-        arrival_limit_sec: float | None = None,
+        before_max_interval: bool = False,
     ) -> list[EventReadResult]:
         """The trigger must finish before MinInterval, and the first report must wait out that floor.
 
-        arrival_limit_sec defaults to the DUT's MaxInterval plus one MRP timeout.
-        Pass a lower limit when the report has to beat MaxInterval, as with IsUrgent.
+        The first report must arrive within the DUT's MaxInterval plus one MRP timeout.
+        With before_max_interval, as for IsUrgent, it must arrive before the negotiated
+        MaxInterval, which a report held until MaxInterval cannot do. That bound is skipped
+        when MaxInterval is less than one MRP timeout after MinInterval, because a compliant
+        report delayed by retransmissions could then arrive after MaxInterval.
         """
         max_interval = self.negotiated_max_interval_sec(sub)
-        if arrival_limit_sec is None:
-            arrival_limit_sec = max_interval + mrp_timeout_sec
+        arrival_limit_sec = max_interval + mrp_timeout_sec
+        if before_max_interval:
+            if max_interval - min_interval_sec >= mrp_timeout_sec:
+                arrival_limit_sec = max_interval
+            else:
+                log.info("Negotiated MaxInterval %ds is less than one MRP timeout (%.2fs) after MinInterval %ds; "
+                         "not checking that the first report arrived before MaxInterval",
+                         max_interval, mrp_timeout_sec, min_interval_sec)
         reports, first_at = self.assert_reports_held_for_min_interval(
             handler,
-            started_at,
+            before_subscribe,
             min_interval_sec,
             max_interval + mrp_timeout_sec + 1,
             minimum_events,
         )
-        elapsed = first_at - started_at
+        elapsed = first_at - before_subscribe
         asserts.assert_less(
             elapsed, arrival_limit_sec,
             f"First event report took {elapsed:.2f}s, past the {arrival_limit_sec:.2f}s limit")

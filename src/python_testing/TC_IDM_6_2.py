@@ -37,6 +37,7 @@
 # === END CI TEST ARGUMENTS ===
 
 import logging
+import math
 import time
 
 from mobly import asserts
@@ -159,6 +160,7 @@ class TC_IDM_6_2(IDMBaseTest):
 
         self.step(7, "Activate Event subscription from TH to DUT and trigger the subscribed event on the DUT before minimum interval.",
                   expectation="Verify TH receives Report Data Message for event only after the minimum interval has expired.")
+        before_subscribe = time.monotonic()
         async with self.event_subscription(
             th,
             [(endpoint, EVENT, False)],
@@ -166,34 +168,34 @@ class TC_IDM_6_2(IDMBaseTest):
             min_interval_sec=self.min_interval_floor_sec,
             max_interval_sec=self.max_interval_ceiling_sec,
         ) as (handler, sub):
-            started_at = time.time()
             await self.emit_access_control_entry_changed(ctrl=th)
             await self.await_reports_held_until_min_interval(
-                handler, sub, started_at, mrp_timeout_sec,
+                handler, sub, before_subscribe, mrp_timeout_sec,
                 min_interval_sec=self.min_interval_floor_sec,
             )
 
         self.step(8, "Activate Event subscription from TH to DUT and and trigger the subscribed event on the DUT before minimum interval. "
                   "'IsUrgent' flag is set to True for a particular event path in the EventPathIB in the SubscribeRequestMessage.",
                   expectation="Verify TH receives Report Data Message for all subscribed events, including any queued events leading up to (and including) the urgent event, after the minimum interval time.")
+        # The ceiling leaves one MRP timeout between MinInterval and MaxInterval for the urgent report.
+        urgent_max_interval_ceiling_sec = self.min_interval_floor_sec + math.ceil(mrp_timeout_sec)
+        before_subscribe = time.monotonic()
         async with self.event_subscription(
             th,
             [(endpoint, EVENT, True)],
             event=EVENT,
             min_interval_sec=self.min_interval_floor_sec,
-            max_interval_sec=self.max_interval_ceiling_sec,
+            max_interval_sec=urgent_max_interval_ceiling_sec,
         ) as (handler, sub):
-            started_at = time.time()
             # Two ACL updates land in the MinInterval window so the urgent
-            # report includes the queued event and the later one. A non-urgent
-            # report waits until MaxInterval, so this one must beat that ceiling.
+            # report includes the queued event and the later one.
             await self.emit_access_control_entry_changed(ctrl=th)
             await self.emit_access_control_entry_changed(ctrl=th)
             await self.await_reports_held_until_min_interval(
-                handler, sub, started_at, mrp_timeout_sec,
+                handler, sub, before_subscribe, mrp_timeout_sec,
                 min_interval_sec=self.min_interval_floor_sec,
                 minimum_events=2,
-                arrival_limit_sec=self.max_interval_ceiling_sec - 1,
+                before_max_interval=True,
             )
 
         self.step(9, "Activate Event subscription from TH to DUT with no change in event triggering attribute values before maximum interval.",
@@ -228,10 +230,10 @@ class TC_IDM_6_2(IDMBaseTest):
                     first_sub.subscriptionId, second_sub.subscriptionId,
                     "KeepSubscriptions=False did not allocate a new SubscriptionId")
                 await self.emit_access_control_entry_changed(ctrl=th)
-                first_deadline = time.time() + self.negotiated_max_interval_sec(first_sub)
+                first_deadline = time.monotonic() + self.negotiated_max_interval_sec(first_sub)
                 self.collect_event_reports(second_handler, second_sub, mrp_timeout_sec, minimum=1)
                 first_handler.wait_for_event_expect_no_report(
-                    timeout_sec=max(0.0, first_deadline - time.time()))
+                    timeout_sec=max(0.0, first_deadline - time.monotonic()))
             finally:
                 second_handler.cancel()
 
