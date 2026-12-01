@@ -22,12 +22,18 @@
 #include <inet/InetConfig.h>
 #include <lib/core/CHIPError.h>
 
+#if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
+#include <lib/support/CodeUtils.h>
+#include <zephyr/net/net_if.h>
+#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
+
 namespace mdns {
 namespace Minimal {
 
 // RFC 6762 sections 5.5 and 11 recommend that mDNS only accept packets from the
 // local link of the interface they were received on. A packet is from the local
-// link if IsLinkScoped() or IsFromAttachedSubnet() returns true for it.
+// link if IsLinkScoped() or IsFromAttachedSubnet() returns true for it. On Zephyr,
+// IsFromZephyrOnLinkSubnet() replaces IsFromAttachedSubnet().
 // IsLinkScoped() needs no interface state, so callers check it first.
 
 /// Returns true if the addresses of the packet described by `info` show that it
@@ -84,6 +90,43 @@ bool IsFromAttachedSubnet(const chip::Inet::IPPacketInfo & info, AddressIterator
     }
     return false;
 }
+
+#if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
+/// Zephyr version of IsFromAttachedSubnet(). The Zephyr InterfaceAddressIterator reports no
+/// IPv4 addresses and /128 for IPv6 addresses without an on-link prefix, so it cannot be used.
+inline bool IsFromZephyrOnLinkSubnet(const chip::Inet::IPPacketInfo & info)
+{
+    net_if * iface = nullptr;
+    if (info.Interface.IsPresent())
+    {
+        iface = net_if_get_by_index(info.Interface.GetPlatformInterface());
+        VerifyOrReturnValue(iface != nullptr, false);
+    }
+
+#if INET_CONFIG_ENABLE_IPV4
+    if (info.SrcAddress.IsIPv4())
+    {
+        in_addr source = info.SrcAddress.ToIPv4();
+        if (iface != nullptr)
+        {
+            return net_if_ipv4_addr_mask_cmp(iface, &source);
+        }
+        for (int index = 1; (iface = net_if_get_by_index(index)) != nullptr; ++index)
+        {
+            if (net_if_ipv4_addr_mask_cmp(iface, &source))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+#endif // INET_CONFIG_ENABLE_IPV4
+
+    // A null `iface` makes Zephyr check the on-link prefixes of every interface.
+    in6_addr source = info.SrcAddress.ToIPv6();
+    return net_if_ipv6_addr_onlink(&iface, &source);
+}
+#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
 
 } // namespace Minimal
 } // namespace mdns

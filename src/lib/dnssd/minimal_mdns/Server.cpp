@@ -503,16 +503,17 @@ bool ServerBase::IsFromLocalLink(const chip::Inet::IPPacketInfo & info) const
     }
 
 #if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
-    // The Zephyr interface address iterator reports no IPv4 subnets and /128 for IPv6
-    // addresses without an on-link prefix, so it cannot be used to check the source.
-    // TODO: check the source with the Zephyr net_if_ipv4/net_if_ipv6 on-link APIs.
-    return true;
+    if (IsFromZephyrOnLinkSubnet(info))
+    {
+        return true;
+    }
 #else
     chip::Inet::InterfaceAddressIterator interfaceAddresses;
     if (IsFromAttachedSubnet(info, interfaceAddresses))
     {
         return true;
     }
+#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
 
 #if CHIP_MINMDNS_HIGH_VERBOSITY
     char srcAddressString[chip::Inet::IPAddress::kMaxStringLength];
@@ -520,7 +521,6 @@ bool ServerBase::IsFromLocalLink(const chip::Inet::IPPacketInfo & info) const
     ChipLogDetail(Discovery, "Ignoring mDNS packet from %s: not on an attached subnet", srcAddressString);
 #endif
     return false;
-#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
 }
 
 } // namespace Minimal
