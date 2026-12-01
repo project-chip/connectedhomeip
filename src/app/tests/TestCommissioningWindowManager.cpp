@@ -649,7 +649,7 @@ TEST_F(TestCommissioningWindowManager, TestEnhancedWindowDoesNotAdvertiseOverWiF
 // Closing a PAF session cancels the window's publish instance. Only the window's own publish, while it
 // waits for PASE, is replaced; a PASE attempt in progress, from its PBKDFParamRequest on, republishes
 // through its own failure path.
-// The test has no Wi-Fi PAF publish frequencies, so the replacement publish fails and leaves no publish id.
+// The test environment cannot publish, so a republish leaves the publish id undefined.
 TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnlyWhileWaitingForPASE)
 {
     System::Clock::Internal::RAIIMockClock clock;

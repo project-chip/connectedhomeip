@@ -137,8 +137,8 @@ TEST_F(TestWiFiPAFLayer, FinalizeCloseIsIdempotentAcrossDoubleClose)
     SUCCEED();
 }
 
-// Closing a session cancels a publisher's publish instance, so the layer reports it once, with its
-// publish id, for a device that is still commissionable to publish again.
+// A closed publisher session whose publish was cancelled is reported once, with its publish id, so that a
+// device that is still commissionable can publish again.
 TEST_F(TestWiFiPAFLayer, ClosedPublisherSessionIsReportedOnce)
 {
     struct Reports
