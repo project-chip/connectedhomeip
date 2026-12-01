@@ -630,6 +630,7 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedDeallocatesConnect
 
     ASSERT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 2);
     uint16_t fabric1ConnectionID = server.GetLogic().mCurrentConnections[0].connectionID;
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 2);
 
     // Removing fabric1 fires OnFabricRemoved: fabric1's connection is deallocated, fabric2's remains.
     EXPECT_EQ(fabricHelper.GetFabricTable().Delete(fabric1), CHIP_NO_ERROR);
@@ -639,6 +640,10 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedDeallocatesConnect
 
     ASSERT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 1);
     EXPECT_EQ(server.GetLogic().mCurrentConnections[0].GetFabricIndex(), fabric2);
+
+    // TLS Client Management deletes fabric1's TLS endpoints with the fabric, so the removed connection does not release
+    // its reference. The mock counts per endpoint ID, which both fabrics use.
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 2);
 
     server.Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_EQ(fabricHelper.TearDownTestFabric(fabric2), CHIP_NO_ERROR);

@@ -203,7 +203,18 @@ private:
     UpsertResultEnum
     UpsertStreamTransportConnection(const PushAvStreamTransport::TransportConfigurationStorage & transportConfiguration);
 
-    CHIP_ERROR RemoveStreamTransportConnection(const uint16_t connectionID, bool revertOnStoreFailure = true);
+    /// Why a connection is removed from CurrentConnections.
+    enum class ConnectionRemovalReason : uint8_t
+    {
+        /// Deallocated or expired. A failed store restores the connection, and its TLS endpoint reference is released.
+        kTransportRemoved,
+        /// Its fabric no longer exists. The connection stays removed even if the store fails, and its TLS endpoint
+        /// reference is not released: TLS Client Management deletes the fabric's endpoints with the fabric.
+        kFabricRemoved,
+    };
+
+    CHIP_ERROR RemoveStreamTransportConnection(const uint16_t connectionID,
+                                               ConnectionRemovalReason reason = ConnectionRemovalReason::kTransportRemoved);
 
     /**
      * @brief Adds delta to the ReferenceCount of a TLS endpoint provisioned on the root endpoint.

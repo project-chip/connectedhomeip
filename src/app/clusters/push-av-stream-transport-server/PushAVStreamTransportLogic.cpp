@@ -172,7 +172,7 @@ PushAvStreamTransportServerLogic::UpsertStreamTransportConnection(const Transpor
 }
 
 CHIP_ERROR PushAvStreamTransportServerLogic::RemoveStreamTransportConnection(const uint16_t transportConnectionId,
-                                                                             bool revertOnStoreFailure)
+                                                                             ConnectionRemovalReason reason)
 {
     auto it = std::find_if(
         mCurrentConnections.begin(), mCurrentConnections.end(),
@@ -183,7 +183,7 @@ CHIP_ERROR PushAvStreamTransportServerLogic::RemoveStreamTransportConnection(con
     mCurrentConnections.erase(it);
 
     CHIP_ERROR err = StoreCurrentConnections();
-    if (err != CHIP_NO_ERROR && revertOnStoreFailure)
+    if (err != CHIP_NO_ERROR && reason == ConnectionRemovalReason::kTransportRemoved)
     {
         ChipLogError(Zcl, "Failed to store after removal, reverting: %" CHIP_ERROR_FORMAT, err.Format());
         mCurrentConnections.push_back(removedValue);
@@ -192,6 +192,7 @@ CHIP_ERROR PushAvStreamTransportServerLogic::RemoveStreamTransportConnection(con
 
     // Notify the stack that the CurrentConnections attribute has changed.
     mCluster->ReportAttributeChange(PushAvStreamTransport::Attributes::CurrentConnections::Id);
+    VerifyOrReturnError(reason == ConnectionRemovalReason::kTransportRemoved, err);
 
     auto removedOptions = removedValue.GetTransportOptionsPtr();
     if (removedOptions != nullptr)
@@ -239,7 +240,7 @@ void PushAvStreamTransportServerLogic::OnFabricRemoved(FabricIndex fabricIndex)
 
     for (uint16_t connectionID : connectionIDs)
     {
-        LogErrorOnFailure(RemoveStreamTransportConnection(connectionID, /*revertOnStoreFailure=*/false));
+        LogErrorOnFailure(RemoveStreamTransportConnection(connectionID, ConnectionRemovalReason::kFabricRemoved));
         RemoveTimerAppState(connectionID);
     }
 }
@@ -258,7 +259,7 @@ void PushAvStreamTransportServerLogic::RemoveConnectionsForMissingFabrics(const 
     for (uint16_t connectionID : connectionIDs)
     {
         ChipLogDetail(Zcl, "Push AV Stream Transport: dropping ConnectionID %u whose fabric no longer exists", connectionID);
-        LogErrorOnFailure(RemoveStreamTransportConnection(connectionID, /*revertOnStoreFailure=*/false));
+        LogErrorOnFailure(RemoveStreamTransportConnection(connectionID, ConnectionRemovalReason::kFabricRemoved));
         RemoveTimerAppState(connectionID);
     }
 }
