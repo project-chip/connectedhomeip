@@ -826,7 +826,7 @@ GstElement * CameraDevice::CreateSnapshotPipeline(const std::string & device, in
 // the camera, converts them to I420 format, encodes to H.264, and sends the encoded
 // stream to the media controller via app sink.
 GstElement * CameraDevice::CreateVideoPipeline(const std::string & device, int width, int height, int framerate,
-                                               uint32_t maxBitRate, uint16_t keyFrameIntervalMs, CameraError & error)
+                                               uint32_t maxBitRateBps, uint16_t keyFrameIntervalMs, CameraError & error)
 {
     GstElement * pipeline     = gst_pipeline_new("video-pipeline");
     GstElement * capsfilter1  = gst_element_factory_make("capsfilter", "filter1");
