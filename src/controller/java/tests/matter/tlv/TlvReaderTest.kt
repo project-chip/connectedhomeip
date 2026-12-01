@@ -277,6 +277,11 @@ class TlvReaderTest {
       TlvReader(byteArrayOf(0x0E, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte()))
     assertThrows(TlvParsingException::class.java) { negativeLengthReader.nextElement() }
 
+    // Anonymous tag with UTF-8 string 4-byte length (0x0E) and length 0x80000000 (Int.MIN_VALUE),
+    // the bit-31 boundary where 4-byte lengths flip negative as Int.
+    val minimumIntLengthReader = TlvReader(byteArrayOf(0x0E, 0x00, 0x00, 0x00, 0x80.toByte()))
+    assertThrows(TlvParsingException::class.java) { minimumIntLengthReader.nextElement() }
+
     // Anonymous tag with UTF-8 string 4-byte length (0x0E) and length Int.MAX_VALUE (0x7FFFFFFF),
     // which overflows index + size when index > 0.
     val overflowingLengthReader =
