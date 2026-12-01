@@ -227,7 +227,7 @@ Protocols::InteractionModel::Status
 PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, const TransportOptionsStorage transportOptions)
 {
 #ifndef TLS_CLUSTER_NOT_ENABLED
-    // The buffers are filled by SetTLSCerts() right before this call and are not kept after it.
+    // Certificates passed by SetTLSCerts() for this call are not kept after it.
     auto clearCertBuffers = MakeDefer([this] { ClearTLSCertBuffers(); });
 #endif
 
@@ -236,14 +236,6 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
         ChipLogError(Camera, "PushAvStreamTransportManager, failed to find Connection :[%u]", connectionID);
         return Status::NotFound;
     }
-
-#ifndef TLS_CLUSTER_NOT_ENABLED
-    if (mBufferClientCert.empty() || mBufferClientCertKey.empty())
-    {
-        ChipLogError(Camera, "PushAvStreamTransportManager: No TLS client certificate or key for Connection: [%u]", connectionID);
-        return Status::Failure;
-    }
-#endif
 
     CHIP_ERROR err = mTransportMap[connectionID].get()->ModifyPushTransport(transportOptions);
     if (err != CHIP_NO_ERROR)
@@ -254,9 +246,13 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
     }
 
 #ifndef TLS_CLUSTER_NOT_ENABLED
-    // The server passes the certificates of the transport's TLS endpoint through SetTLSCerts() before this call.
-    mTransportMap[connectionID].get()->SetTLSCert(mBufferRootCert, mBufferClientCert, mBufferClientCertKey,
-                                                  mBufferIntermediateCerts);
+    // ModifyPushTransport passes the TLS endpoint's certificates through SetTLSCerts() first. UpdateMotionZoneOptions
+    // reaches this function without them, and the transport keeps its current certificates.
+    if (!mBufferClientCert.empty() && !mBufferClientCertKey.empty())
+    {
+        mTransportMap[connectionID].get()->SetTLSCert(mBufferRootCert, mBufferClientCert, mBufferClientCertKey,
+                                                      mBufferIntermediateCerts);
+    }
 #endif
 
     uint32_t newTransportBandwidthbps = 0;
