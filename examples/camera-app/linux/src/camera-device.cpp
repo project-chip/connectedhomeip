@@ -883,7 +883,7 @@ GstElement * CameraDevice::CreateVideoPipeline(const std::string & device, int w
     gst_caps_unref(caps2);
 
     // Configure encoder for low-latency (0x4 = zerolatency) using allocated bitrate (kbps) and keyframe interval (frames)
-    const guint bitrateKbps = std::clamp<guint>(static_cast<guint>(maxBitRate / 1000), 1u, 2048000u);
+    const guint bitrateKbps = std::clamp<guint>(static_cast<guint>(maxBitRateBps / 1000), 1u, 2048000u);
     const guint keyIntMax =
         std::max<guint>(1u, static_cast<guint>((static_cast<uint64_t>(std::max(1, framerate)) * keyFrameIntervalMs) / 1000));
     g_object_set(x264enc, "tune", 0x00000004, "speed-preset", 1, "bitrate", bitrateKbps, "key-int-max", keyIntMax, "insert-vui",
