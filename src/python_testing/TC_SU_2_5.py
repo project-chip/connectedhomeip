@@ -46,6 +46,8 @@
 #     factory-reset: true
 #     app-ready-pattern: Server initialization complete
 #     quiet: true
+#     # Takes about 20 minutes.
+#     tags: [nightly, slow]
 # === END CI TEST ARGUMENTS ===
 
 import asyncio
