@@ -72,7 +72,7 @@ public:
 
     CHIP_ERROR WiFiPAFMessageReceived(WiFiPAFSession & RxInfo, System::PacketBufferHandle && msg) override { return mRxError; }
     CHIP_ERROR WiFiPAFMessageSend(WiFiPAFSession & TxInfo, System::PacketBufferHandle && msg) override { return CHIP_NO_ERROR; }
-    CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo) override { return CHIP_NO_ERROR; }
+    CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo) override { return mCloseSessionError; }
     bool WiFiPAFResourceAvailable() override { return mResourceAvailable; }
     static constexpr size_t kTestPacketLength     = 100;
     static constexpr size_t kTestPacketLengthLong = 500;
@@ -83,8 +83,9 @@ public:
     CHIP_ERROR EpDoSendStandAloneAck() { return mEndPoint->DoSendStandAloneAck(); }
     void EpSetRxNextSeqNum(SequenceNumber_t seq) { mEndPoint->mPafTP.mRxNextSeqNum = seq; }
     WiFiPAFTP::State_t EpGetTxState() { return mEndPoint->mPafTP.mTxState; }
-    bool mResourceAvailable = true;
-    CHIP_ERROR mRxError     = CHIP_NO_ERROR;
+    bool mResourceAvailable       = true;
+    CHIP_ERROR mRxError           = CHIP_NO_ERROR;
+    CHIP_ERROR mCloseSessionError = CHIP_NO_ERROR;
     uint8_t EpGetItemsInReorderQueue() { return mEndPoint->ItemsInReorderQueue; }
     void EpSetItemsInReorderQueue(uint8_t count) { mEndPoint->ItemsInReorderQueue = count; }
     bool isSendQueueNull() { return mEndPoint->mSendQueue.IsNull(); }
@@ -177,6 +178,13 @@ TEST_F(TestWiFiPAFLayer, ClosedPublisherSessionIsReportedOnce)
     openAndCloseTwice(kWiFiPafRole_Publisher, 7);
     EXPECT_EQ(reports.count, 1);
     EXPECT_EQ(reports.publishId, 7u);
+
+    // A publisher session whose publish could not be cancelled is not reported.
+    mCloseSessionError = CHIP_ERROR_INTERNAL;
+    openAndCloseTwice(kWiFiPafRole_Publisher, 8);
+    EXPECT_EQ(reports.count, 1);
+    EXPECT_EQ(reports.publishId, 7u);
+    mCloseSessionError = CHIP_NO_ERROR;
 
     SetPublisherSessionClosedHandler(nullptr, nullptr);
 }

@@ -186,8 +186,10 @@ public:
     void OnEndPointConnectComplete(WiFiPAFEndPoint * endPoint, CHIP_ERROR err);
 
     /**
-     * Called when a PAFTP session in which this device is the publisher closes. Closing the session
-     * cancels its publish instance, so a device that is still commissionable has to publish again.
+     * Called when a PAFTP session in which this device is the publisher closes and the platform reports no
+     * error cancelling its publish instance. A device that is still commissionable has to publish again.
+     * Not called when the cancel fails: the publish instance may still be active, and the owner keeps its
+     * publish id.
      *
      * @param[in] appState   The appState given to SetPublisherSessionClosedHandler().
      * @param[in] publishId  The publish id of the closed session.

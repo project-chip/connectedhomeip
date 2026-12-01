@@ -246,10 +246,10 @@ void WiFiPAFEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR 
     // Clear the session information
     ChipLogProgress(WiFiPAF, "Shutdown PAF session (%u, %u)", mSessionInfo.id, mSessionInfo.role);
     // Reported after the end point is freed, which clears these.
-    const WiFiPafRole closedRole = mSessionInfo.role;
-    const uint32_t closedId      = mSessionInfo.id;
-    WiFiPAFLayer * pafLayer      = mWiFiPafLayer;
-    TEMPORARY_RETURN_IGNORED mWiFiPafLayer->mWiFiPAFTransport->WiFiPAFCloseSession(mSessionInfo);
+    const WiFiPafRole closedRole     = mSessionInfo.role;
+    const uint32_t closedId          = mSessionInfo.id;
+    WiFiPAFLayer * pafLayer          = mWiFiPafLayer;
+    const CHIP_ERROR closeSessionErr = mWiFiPafLayer->mWiFiPAFTransport->WiFiPAFCloseSession(mSessionInfo);
     memset(&mSessionInfo, 0, sizeof(mSessionInfo));
     // Fire application's close callback if we haven't already, and it's not suppressed.
     if (oldState != kState_Closing && (flags & kWiFiPAFCloseFlag_SuppressCallback) == 0)
@@ -279,7 +279,7 @@ void WiFiPAFEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR 
     }
     ClearAll();
 
-    if (closedRole == kWiFiPafRole_Publisher)
+    if (closedRole == kWiFiPafRole_Publisher && closeSessionErr == CHIP_NO_ERROR)
     {
         pafLayer->OnPublisherSessionClosed(closedId);
     }
