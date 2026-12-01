@@ -680,6 +680,14 @@ Protocols::InteractionModel::Status ClosureControlCluster::HandleMoveTo(Optional
     if ((appliedPosition.HasValue() || appliedLatch.HasValue() || appliedSpeed.HasValue()) &&
         MoveToFieldsMatchCurrentState(appliedPosition, appliedLatch, appliedSpeed, overallCurrentState.Value()))
     {
+        // MainState Stopped means no motion is in progress, so an ongoing movement must be stopped through the delegate.
+        if (state == MainStateEnum::kMoving || state == MainStateEnum::kWaitingForMotion)
+        {
+            Status stopStatus = mDelegate.HandleStopCommand();
+            VerifyOrReturnValue(stopStatus == Status::Success, stopStatus);
+        }
+
+        VerifyOrReturnError(SetOverallTargetState(overallTargetState) == CHIP_NO_ERROR, Status::Failure);
         VerifyOrReturnError(SetMainState(MainStateEnum::kStopped) == CHIP_NO_ERROR, Status::Failure,
                             ChipLogError(AppServer, "MoveTo Command: Failed to set MainState to Stopped for already-at-target"));
         return Status::Success;
