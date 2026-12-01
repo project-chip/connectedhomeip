@@ -214,7 +214,7 @@ std::string readAndPrintFile(const std::string & filePath)
 
 #ifndef TLS_CLUSTER_NOT_ENABLED
 #if LIBCURL_VERSION_NUM < 0x074D00
-#error "The push AV uploader needs libcurl 7.77.0 or later for CURLOPT_CAINFO_BLOB"
+#error "The push AV uploader needs libcurl 7.77.0 or later for CURLOPT_CAINFO_BLOB, see examples/camera-app/linux/README.md"
 #endif
 
 // Passes the certificates and key to curl in memory. OpenSSL-backed libcurl accepts only PEM or P12 for
