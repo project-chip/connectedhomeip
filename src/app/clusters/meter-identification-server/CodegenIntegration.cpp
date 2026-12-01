@@ -21,6 +21,7 @@
 #include <app/clusters/meter-identification-server/MeterIdentificationCluster.h>
 #include <app/static-cluster-config/MeterIdentification.h>
 #include <app/util/attribute-storage.h>
+#include <app/util/endpoint-config-api.h>
 #include <data-model-providers/codegen/ClusterIntegration.h>
 #include <data-model-providers/codegen/CodegenDataModelProvider.h>
 
@@ -123,6 +124,108 @@ MeterIdentificationCluster * FindClusterOnEndpoint(EndpointId endpointId)
         integrationDelegate);
 
     return static_cast<MeterIdentificationCluster *>(cluster);
+}
+
+CHIP_ERROR Instance::Init()
+{
+    const uint16_t index =
+        emberAfGetClusterServerEndpointIndex(mEndpointId, MeterIdentification::Id, kMeterIdentificationFixedClusterCount);
+    VerifyOrReturnError(index < kMeterIdentificationMaxClusterCount && gServers[index].IsConstructed(), CHIP_ERROR_INCORRECT_STATE);
+
+    uint32_t optionalAttributeBits = 0;
+    if (emberAfContainsAttribute(mEndpointId, MeterIdentification::Id, Attributes::ProtocolVersion::Id))
+    {
+        optionalAttributeBits = 1u << Attributes::ProtocolVersion::Id;
+    }
+
+    // Features are fixed at construction, so replace the codegen-created cluster to apply mFeatures.
+    auto & registry = CodegenDataModelProvider::Instance().Registry();
+    ReturnErrorOnFailure(registry.Unregister(&gServers[index].Cluster()));
+    gServers[index].Destroy();
+
+    IntegrationDelegate integrationDelegate;
+    CHIP_ERROR err =
+        registry.Register(integrationDelegate.CreateRegistration(mEndpointId, index, optionalAttributeBits, mFeatures.Raw()));
+    if (err != CHIP_NO_ERROR)
+    {
+        gServers[index].Destroy();
+    }
+    return err;
+}
+
+const DataModel::Nullable<MeterTypeEnum> & Instance::GetMeterType() const
+{
+    static const DataModel::Nullable<MeterTypeEnum> kNoValue;
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnValue(cluster != nullptr, kNoValue);
+    return cluster->GetMeterType();
+}
+
+const DataModel::Nullable<CharSpan> & Instance::GetPointOfDelivery() const
+{
+    static const DataModel::Nullable<CharSpan> kNoValue;
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnValue(cluster != nullptr, kNoValue);
+    return cluster->GetPointOfDelivery();
+}
+
+const DataModel::Nullable<CharSpan> & Instance::GetMeterSerialNumber() const
+{
+    static const DataModel::Nullable<CharSpan> kNoValue;
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnValue(cluster != nullptr, kNoValue);
+    return cluster->GetMeterSerialNumber();
+}
+
+const DataModel::Nullable<CharSpan> & Instance::GetProtocolVersion() const
+{
+    static const DataModel::Nullable<CharSpan> kNoValue;
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnValue(cluster != nullptr, kNoValue);
+    return cluster->GetProtocolVersion();
+}
+
+const DataModel::Nullable<Globals::Structs::PowerThresholdStruct::Type> & Instance::GetPowerThreshold() const
+{
+    static const DataModel::Nullable<Globals::Structs::PowerThresholdStruct::Type> kNoValue;
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnValue(cluster != nullptr, kNoValue);
+    return cluster->GetPowerThreshold();
+}
+
+CHIP_ERROR Instance::SetMeterType(const DataModel::Nullable<MeterTypeEnum> & value)
+{
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    return cluster->SetMeterType(value);
+}
+
+CHIP_ERROR Instance::SetPointOfDelivery(const DataModel::Nullable<CharSpan> & value)
+{
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    return cluster->SetPointOfDelivery(value);
+}
+
+CHIP_ERROR Instance::SetMeterSerialNumber(const DataModel::Nullable<CharSpan> & value)
+{
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    return cluster->SetMeterSerialNumber(value);
+}
+
+CHIP_ERROR Instance::SetProtocolVersion(const DataModel::Nullable<CharSpan> & value)
+{
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    return cluster->SetProtocolVersion(value);
+}
+
+CHIP_ERROR Instance::SetPowerThreshold(const DataModel::Nullable<Globals::Structs::PowerThresholdStruct::Type> & value)
+{
+    MeterIdentificationCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    return cluster->SetPowerThreshold(value);
 }
 
 } // namespace chip::app::Clusters::MeterIdentification
