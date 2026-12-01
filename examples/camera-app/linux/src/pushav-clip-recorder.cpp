@@ -501,6 +501,8 @@ void PushAVClipRecorder::Start()
 void PushAVClipRecorder::Stop()
 {
     mDeinitializeRecorder = true;
+    // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
+    const uint64_t sessionNumber = mClipInfo.mSessionNumber;
     if (GetRecorderStatus())
     {
         SetRecorderStatus(false);
@@ -510,7 +512,7 @@ void PushAVClipRecorder::Stop()
         if (mPushAvStreamTransportServer != nullptr)
         {
             auto * event = chip::Platform::New<TransportStoppedEvent>(
-                TransportStoppedEvent{ mPushAvStreamTransportServer, mConnectionID, mTriggerType, mClipInfo.mSessionNumber });
+                TransportStoppedEvent{ mPushAvStreamTransportServer, mConnectionID, mTriggerType, sessionNumber });
 
             CHIP_ERROR err = CHIP_ERROR_NO_MEMORY;
             if (event != nullptr)
@@ -553,7 +555,7 @@ void PushAVClipRecorder::Stop()
     }
     mCondition.notify_all();
 
-    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", mClipInfo.mSessionNumber,
+    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", sessionNumber,
                     mClipInfo.mTrackName.c_str());
 }
 
