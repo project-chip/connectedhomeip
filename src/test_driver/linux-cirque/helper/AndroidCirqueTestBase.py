@@ -95,6 +95,12 @@ COMMISSION_SUCCESS_RE = re.compile(
 POST_COMMISSIONING_DIALOG_TITLE = 'Device Commissioned Successfully'
 POST_COMMISSIONING_SKIP_TEXT = 'Skip (Save as Unassigned)'
 POST_COMMISSIONING_SKIP_RESOURCE_ID = 'android:id/button3'
+CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING = 'chiptool_skip_post_commissioning_dialog'
+ONOFF_CLUSTER_RESOURCE_ID = 'onOffClusterBtn'
+ONOFF_CLUSTER_TEXT_MARKER = 'light on/off'
+ONOFF_CLUSTER_FALLBACK_COORDS = (330, 947)
+ONOFF_CLUSTER_READY_TIMEOUT_SEC = 15.0
+ONOFF_CLUSTER_POLL_INTERVAL_SEC = 0.5
 UI_BOUNDS_RE = re.compile(r'^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
 CHIPTOOL_PERMISSIONS = (
     'android.permission.ACCESS_FINE_LOCATION',
@@ -290,6 +296,36 @@ def find_post_commissioning_skip_center(ui_xml: str) -> tuple[int, int] | None:
         if fallback_center is None and node.attrib.get('resource-id') == POST_COMMISSIONING_SKIP_RESOURCE_ID:
             fallback_center = center
     return fallback_center
+
+
+def _find_onoff_cluster_center_in_root(root: ET.Element) -> tuple[int, int] | None:
+    id_suffix = ':id/' + ONOFF_CLUSTER_RESOURCE_ID
+    fallback_center: tuple[int, int] | None = None
+    for node in root.iter('node'):
+        bounds = UI_BOUNDS_RE.match(node.attrib.get('bounds', ''))
+        if not bounds:
+            continue
+        x1, y1, x2, y2 = (int(v) for v in bounds.groups())
+        if x2 <= x1 or y2 <= y1:
+            continue
+        center = ((x1 + x2) // 2, (y1 + y2) // 2)
+        res_id = node.attrib.get('resource-id', '')
+        if res_id == ONOFF_CLUSTER_RESOURCE_ID or res_id.endswith(id_suffix):
+            return center
+        if fallback_center is None and ONOFF_CLUSTER_TEXT_MARKER in node.attrib.get('text', '').strip().casefold():
+            fallback_center = center
+    return fallback_center
+
+
+def _resolve_onoff_cluster_tap_target(ui_xml: str) -> tuple[bool, tuple[int, int] | None]:
+    """Resolves whether CHIPTool's On/Off cluster button is ready and its tap center."""
+    try:
+        root = ET.fromstring(ui_xml)
+    except ET.ParseError:
+        visible = ONOFF_CLUSTER_RESOURCE_ID in ui_xml or ONOFF_CLUSTER_TEXT_MARKER in ui_xml.casefold()
+        return visible, None
+    center = _find_onoff_cluster_center_in_root(root)
+    return (center is not None), center
 
 
 def latest_onoff_value(logcat_slice: str) -> bool | None:
@@ -508,6 +544,18 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             if self.logger is not None:
                 self.logger.debug('Best-effort GMS BLE scan suppression failed on %s: %s', req_device_id, exc)
 
+    def _configure_chiptool_test_settings(self, req_device_id: str) -> None:
+        """Best-effort opt-out of CHIPTool post-commissioning dialog in debuggable test builds."""
+        cmd = (
+            f'adb shell "settings put global {CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING} 1'
+            ' 2>/dev/null || true"'
+        )
+        try:
+            self.execute_device_cmd(req_device_id, cmd)
+        except Exception as exc:
+            if self.logger is not None:
+                self.logger.debug('Best-effort CHIPTool test settings setup failed on %s: %s', req_device_id, exc)
+
     def _try_rest_emulator_init(self, req_device_id: str, boot_timeout_sec: float) -> bool:
         self.logger.info('Initializing Android emulator environment on %s', req_device_id)
         try:
@@ -664,10 +712,12 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         if self._try_rest_emulator_init(req_device_id, boot_timeout_sec):
             self._configure_emulator_logcat_buffer(req_device_id)
             self._suppress_gms_background_ble_scanning(req_device_id)
+            self._configure_chiptool_test_settings(req_device_id)
             return
         self._boot_emulator_container_fallback(req_device_id, boot_timeout_sec)
         self._configure_emulator_logcat_buffer(req_device_id)
         self._suppress_gms_background_ble_scanning(req_device_id)
+        self._configure_chiptool_test_settings(req_device_id)
         self._install_chiptool_apk(req_device_id)
         self._setup_virtual_bt_pty_bridge(req_device_id)
         self._setup_guest_wifi_dhcp(req_device_id)
@@ -699,17 +749,43 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.execute_device_cmd(req_device_id, f'adb shell input tap {center[0]} {center[1]}')
         time.sleep(1.0)
 
-    def _open_chiptool_onoff_cluster(self, req_device_id: str) -> None:
+    def _wait_for_onoff_cluster_tap_target(
+        self, req_device_id: str, timeout_sec: float, poll_interval_sec: float
+    ) -> tuple[int, int] | None:
+        interval = max(poll_interval_sec, 0.05)
+        deadline = time.monotonic() + max(timeout_sec, 0.0)
+        while True:
+            visible, center = _resolve_onoff_cluster_tap_target(self._dump_ui_xml(req_device_id))
+            if visible:
+                return center
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if self.logger is not None:
+                    self.logger.warning(
+                        'Timed out waiting %.1fs for CHIPTool On/Off cluster button on %s; using fallback tap',
+                        timeout_sec,
+                        req_device_id,
+                    )
+                return None
+            time.sleep(min(interval, remaining))
+
+    def _open_chiptool_onoff_cluster(
+        self,
+        req_device_id: str,
+        timeout_sec: float = ONOFF_CLUSTER_READY_TIMEOUT_SEC,
+        poll_interval_sec: float = ONOFF_CLUSTER_POLL_INTERVAL_SEC,
+    ) -> None:
         time.sleep(2.0)
-        dump_out = self._dump_ui_xml(req_device_id)
-        if 'onOffClusterBtn' not in dump_out and 'LIGHT ON/OFF' not in dump_out:
+        visible, center = _resolve_onoff_cluster_tap_target(self._dump_ui_xml(req_device_id))
+        if not visible:
             start_cmd = (
                 'adb shell am start --activity-clear-top --activity-single-top'
                 ' -n com.google.chip.chiptool/.CHIPToolActivity'
             )
             self.execute_device_cmd(req_device_id, start_cmd)
-            time.sleep(2.0)
-        self.execute_device_cmd(req_device_id, 'adb shell input tap 330 947')
+            center = self._wait_for_onoff_cluster_tap_target(req_device_id, timeout_sec, poll_interval_sec)
+        tap_x, tap_y = center if center is not None else ONOFF_CLUSTER_FALLBACK_COORDS
+        self.execute_device_cmd(req_device_id, f'adb shell input tap {tap_x} {tap_y}')
         time.sleep(2.0)
 
     def _probe_onoff_true_after_ambiguous_toggle(self, req_device_id: str, logcat_cmd: str) -> bool | None:

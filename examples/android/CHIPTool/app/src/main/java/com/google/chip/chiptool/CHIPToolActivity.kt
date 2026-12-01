@@ -23,6 +23,7 @@ import android.net.Uri
 import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.widget.Toast
@@ -187,6 +188,16 @@ class CHIPToolActivity :
 
   private fun isDebuggableBuild(): Boolean =
     (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+  private fun getSkipPostCommissioningDialogSetting(): Int {
+    if (!isDebuggableBuild()) return 0
+    return try {
+      Settings.Global.getInt(contentResolver, SETTING_SKIP_POST_COMMISSIONING_DIALOG, 0)
+    } catch (e: SecurityException) {
+      Log.w(TAG, "Unable to read global setting $SETTING_SKIP_POST_COMMISSIONING_DIALOG", e)
+      0
+    }
+  }
 
   private fun teardownActiveProvisioningSession() {
     if (!canCommitFragments()) return
@@ -488,10 +499,19 @@ class CHIPToolActivity :
         DeviceIdUtil.setCommissionedNodeId(this, nodeId)
         val registry = CenterConnectionManager.registry(this)
         PostCommissioningDialogHelper.autoRegisterNode(registry, nodeId, deviceInfo, this)
-        // UI automation that drives interactive commissioning can opt out of the dialog.
+        // UI automation that drives interactive commissioning can opt out of the dialog via intent
+        // extra or, in debuggable builds only, the global setting.
+        val intentShowDialogExtra =
+          intent
+            ?.takeIf { it.hasExtra(EXTRA_SHOW_POST_COMMISSIONING_DIALOG) }
+            ?.getBooleanExtra(EXTRA_SHOW_POST_COMMISSIONING_DIALOG, true)
         val shouldShowDialog =
-          !wasAutomatedIntent &&
-            intent?.getBooleanExtra(EXTRA_SHOW_POST_COMMISSIONING_DIALOG, true) != false
+          shouldShowPostCommissioningDialog(
+            wasAutomatedIntent = wasAutomatedIntent,
+            intentShowDialogExtra = intentShowDialogExtra,
+            isDebuggable = isDebuggableBuild(),
+            skipDialogSettingValue = getSkipPostCommissioningDialogSetting(),
+          )
         if (shouldShowDialog) {
           presentPostCommissioningDialog(code, nodeId, registry)
           return@runOnUiThread
@@ -671,6 +691,19 @@ class CHIPToolActivity :
     private const val ARG_PENDING_NEW_INTENT = "pending_new_intent"
     private const val ARG_ACTIVE_COMMISSIONING_SESSION_ID = "active_commissioning_session_id"
     private const val EXTRA_SHOW_POST_COMMISSIONING_DIALOG = "show_post_commissioning_dialog"
+    internal const val SETTING_SKIP_POST_COMMISSIONING_DIALOG =
+      "chiptool_skip_post_commissioning_dialog"
+
+    internal fun shouldShowPostCommissioningDialog(
+      wasAutomatedIntent: Boolean,
+      intentShowDialogExtra: Boolean?,
+      isDebuggable: Boolean,
+      skipDialogSettingValue: Int,
+    ): Boolean {
+      if (wasAutomatedIntent) return false
+      if (intentShowDialogExtra != null) return intentShowDialogExtra
+      return !(isDebuggable && skipDialogSettingValue != 0)
+    }
 
     private const val DEFAULT_DISCRIMINATOR = 3840
     private const val MAX_DISCRIMINATOR = 0xFFF

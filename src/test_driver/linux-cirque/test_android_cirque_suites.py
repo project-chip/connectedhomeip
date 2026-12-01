@@ -1475,22 +1475,27 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
             'pm disable com.google.android.gms/.nearby.sharing.ReceiveSurfaceService 2>/dev/null || true',
         )
 
-        # REST init path: configures logcat buffer, then suppresses GMS background BLE scans.
+        # REST init path: configures logcat buffer, suppresses GMS BLE scans, and configures CHIPTool settings.
         harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
         harness.logger = logging.getLogger('test_gms_ble_suppression_rest')
         cmds = []
         harness.execute_device_cmd = lambda _dev, cmd: (cmds.append(cmd), {'return_code': '0', 'output': ''})[1]
         with mock.patch.object(harness, '_try_rest_emulator_init', return_value=True):
             harness._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
-        self.assertEqual(len(cmds), 2)
+        self.assertEqual(len(cmds), 3)
         self.assertIn('logcat -G 16M', cmds[0])
         self.assertTrue(cmds[1].startswith('adb shell "') and cmds[1].endswith('"'))
         for fragment in expected_fragments:
             self.assertIn(fragment, cmds[1])
         for svc in BASE_MOD.GMS_BLE_SCAN_SERVICES:
             self.assertIn(f'pm disable {svc} 2>/dev/null || true', cmds[1])
+        self.assertEqual(
+            cmds[2],
+            f'adb shell "settings put global {BASE_MOD.CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING} 1'
+            ' 2>/dev/null || true"',
+        )
 
-        # Container fallback path: runs suppression after guest boot and before virtual BT bring-up.
+        # Container fallback path: runs suppression and CHIPTool settings after guest boot and before APK install.
         events = []
 
         def fake_exec(_dev, cmd):
@@ -1498,6 +1503,8 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
                 events.append('logcat')
             elif 'ble_scan_always_enabled' in cmd:
                 events.append('suppress_gms_ble')
+            elif BASE_MOD.CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING in cmd:
+                events.append('chiptool_settings')
             return {'return_code': '0', 'output': ''}
 
         harness_fb = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
@@ -1518,9 +1525,12 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
             ),
         ):
             harness_fb._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
-        self.assertEqual(events, ['boot', 'logcat', 'suppress_gms_ble', 'install', 'pty_bridge', 'wifi', 'routes'])
+        self.assertEqual(
+            events,
+            ['boot', 'logcat', 'suppress_gms_ble', 'chiptool_settings', 'install', 'pty_bridge', 'wifi', 'routes'],
+        )
 
-        # Non-fatal when GMS is absent or execute_device_cmd raises (with or without logger).
+        # Non-fatal when GMS is absent or execute_device_cmd raises on GMS or CHIPTool settings (with/without logger).
         raised_calls = 0
 
         def fake_exec_fail(_dev, cmd):
@@ -1528,6 +1538,9 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
             if 'ble_scan_always_enabled' in cmd:
                 raised_calls += 1
                 raise RuntimeError('Unknown package: com.google.android.gms')
+            if BASE_MOD.CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING in cmd:
+                raised_calls += 1
+                raise RuntimeError('settings provider unavailable')
             return {'return_code': '0', 'output': ''}
 
         for logger in (logging.getLogger('test_gms_ble_nonfatal'), None):
@@ -1536,7 +1549,163 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
             harness_err.execute_device_cmd = fake_exec_fail
             with mock.patch.object(harness_err, '_try_rest_emulator_init', return_value=True):
                 harness_err._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
-        self.assertEqual(raised_calls, 2)
+        self.assertEqual(raised_calls, 4)
+
+    def test_resolve_onoff_cluster_tap_target(self):
+        resolve_target = BASE_MOD._resolve_onoff_cluster_tap_target
+
+        # Exact resource-id and package-qualified :id/onOffClusterBtn take priority over text fallback.
+        res_id_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node text="LIGHT ON/OFF &amp; LEVEL CLUSTER" bounds="[10,20][110,120]"/>'
+            '<node resource-id="com.google.chip.chiptool:id/onOffClusterBtn" '
+            'text="Other" bounds="[200,800][460,1000]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(resolve_target(res_id_xml), (True, (330, 900)))
+
+        bare_id_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node resource-id="onOffClusterBtn" bounds="[100,400][300,600]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(resolve_target(bare_id_xml), (True, (200, 500)))
+
+        # Case-insensitive text fallback works when resource-id is absent.
+        text_only_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node text="Light On/Off &amp; Level Cluster" bounds="[140,840][520,1040]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(resolve_target(text_only_xml), (True, (330, 940)))
+
+        # Degenerate or invalid bounds in valid XML return visible=False so polling continues.
+        for bad_bounds in ('[0,0][0,0]', '[400,400][200,200]', 'invalid'):
+            with self.subTest(bad_bounds=bad_bounds):
+                bad_xml = (
+                    '<?xml version="1.0"?><hierarchy>'
+                    '<node resource-id="com.google.chip.chiptool:id/onOffClusterBtn" '
+                    f'bounds="{bad_bounds}"/>'
+                    '</hierarchy>'
+                )
+                self.assertEqual(resolve_target(bad_xml), (False, None))
+
+        # Non-XML mock strings remain compatible for existing unit tests.
+        self.assertEqual(resolve_target('onOffClusterBtn'), (True, None))
+        self.assertEqual(resolve_target('LIGHT ON/OFF'), (True, None))
+        self.assertEqual(resolve_target('unrelated output'), (False, None))
+
+    def test_open_chiptool_onoff_cluster_polling_and_fallbacks(self):
+        ready_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node resource-id="com.google.chip.chiptool:id/onOffClusterBtn" '
+            'text="LIGHT ON/OFF &amp; LEVEL CLUSTER" bounds="[130,850][530,1050]"/>'
+            '</hierarchy>'
+        )
+        empty_xml = '<?xml version="1.0"?><hierarchy><node text="Launcher" bounds="[0,0][1080,1920]"/></hierarchy>'
+        degenerate_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node resource-id="com.google.chip.chiptool:id/onOffClusterBtn" bounds="[0,0][0,0]"/>'
+            '</hierarchy>'
+        )
+
+        # 1. Immediate XML hit: no am start, taps parsed center.
+        harness_imm = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness_imm.logger = logging.getLogger('test_open_onoff_immediate')
+        imm_cmds = []
+
+        def fake_imm(_dev, cmd):
+            imm_cmds.append(cmd)
+            return {'return_code': '0', 'output': ready_xml if 'uiautomator dump' in cmd else ''}
+
+        harness_imm.execute_device_cmd = fake_imm
+        with mock.patch.object(BASE_MOD.time, 'sleep'):
+            harness_imm._open_chiptool_onoff_cluster('emu1')
+        self.assertFalse(any('am start' in c for c in imm_cmds))
+        self.assertIn('adb shell input tap 330 950', imm_cmds)
+
+        # 2. Cold start: initial miss -> am start -> degenerate [0,0][0,0] keeps polling -> valid XML hit.
+        harness_poll = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness_poll.logger = logging.getLogger('test_open_onoff_poll')
+        poll_dumps = iter([empty_xml, empty_xml, degenerate_xml, ready_xml])
+        poll_cmds = []
+
+        def fake_poll(_dev, cmd):
+            poll_cmds.append(cmd)
+            if 'uiautomator dump' in cmd:
+                return {'return_code': '0', 'output': next(poll_dumps)}
+            return {'return_code': '0', 'output': ''}
+
+        harness_poll.execute_device_cmd = fake_poll
+        clock = [100.0]
+
+        def fake_sleep(sec):
+            clock[0] += sec
+
+        with (
+            mock.patch.object(BASE_MOD.time, 'monotonic', side_effect=lambda: clock[0]),
+            mock.patch.object(BASE_MOD.time, 'sleep', side_effect=fake_sleep),
+        ):
+            harness_poll._open_chiptool_onoff_cluster('emu1', timeout_sec=5.0, poll_interval_sec=0.5)
+        self.assertEqual(sum(1 for c in poll_cmds if 'am start' in c), 1)
+        self.assertEqual(sum(1 for c in poll_cmds if 'uiautomator dump' in c), 4)
+        self.assertIn('adb shell input tap 330 950', poll_cmds)
+
+        # 3. Timeout: falls back to ONOFF_CLUSTER_FALLBACK_COORDS (330, 947) with or without logger.
+        for logger in (logging.getLogger('test_open_onoff_timeout'), None):
+            harness_to = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+            harness_to.logger = logger
+            to_cmds = []
+            harness_to.execute_device_cmd = lambda _d, c, out=to_cmds: (
+                out.append(c),
+                {'return_code': '0', 'output': empty_xml if 'uiautomator dump' in c else ''},
+            )[1]
+            to_clock = [0.0]
+            with (
+                mock.patch.object(BASE_MOD.time, 'monotonic', side_effect=lambda: to_clock[0]),
+                mock.patch.object(BASE_MOD.time, 'sleep', side_effect=lambda s: to_clock.__setitem__(0, to_clock[0] + s)),
+            ):
+                harness_to._open_chiptool_onoff_cluster('emu1', timeout_sec=1.0, poll_interval_sec=0.4)
+            self.assertEqual(sum(1 for c in to_cmds if 'am start' in c), 1)
+            self.assertIn('adb shell input tap 330 947', to_cmds)
+
+        # 4. Non-positive poll_interval_sec clamps cleanly and terminates via timeout without ValueError.
+        for bad_interval in (0.0, -1.0):
+            with self.subTest(poll_interval_sec=bad_interval):
+                harness_clamp = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+                harness_clamp.logger = logging.getLogger('test_open_onoff_clamp')
+                clamp_cmds = []
+                sleep_calls = []
+                harness_clamp.execute_device_cmd = lambda _d, c, out=clamp_cmds: (
+                    out.append(c),
+                    {'return_code': '0', 'output': empty_xml if 'uiautomator dump' in c else ''},
+                )[1]
+                clamp_clock = [0.0]
+
+                def fake_clamp_sleep(sec, clk=clamp_clock, calls=sleep_calls):
+                    calls.append(sec)
+                    clk[0] += sec
+
+                with (
+                    mock.patch.object(BASE_MOD.time, 'monotonic', side_effect=lambda clk=clamp_clock: clk[0]),
+                    mock.patch.object(BASE_MOD.time, 'sleep', side_effect=fake_clamp_sleep),
+                ):
+                    harness_clamp._open_chiptool_onoff_cluster('emu1', timeout_sec=0.12, poll_interval_sec=bad_interval)
+                self.assertTrue(all(s > 0 for s in sleep_calls))
+                self.assertIn('adb shell input tap 330 947', clamp_cmds)
+
+        # 5. Plain non-XML mock string: no am start, taps fallback coordinates.
+        harness_plain = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness_plain.logger = logging.getLogger('test_open_onoff_plain')
+        plain_cmds = []
+        harness_plain.execute_device_cmd = lambda _d, c: (
+            plain_cmds.append(c),
+            {'return_code': '0', 'output': 'onOffClusterBtn' if 'uiautomator dump' in c else ''},
+        )[1]
+        with mock.patch.object(BASE_MOD.time, 'sleep'):
+            harness_plain._open_chiptool_onoff_cluster('emu1')
+        self.assertFalse(any('am start' in c for c in plain_cmds))
+        self.assertIn('adb shell input tap 330 947', plain_cmds)
 
 
 class RealChipTestBaseIntegrationTest(unittest.TestCase):

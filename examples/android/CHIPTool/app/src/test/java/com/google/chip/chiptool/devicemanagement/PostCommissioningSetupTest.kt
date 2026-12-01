@@ -17,11 +17,13 @@
  */
 package com.google.chip.chiptool.devicemanagement
 
+import com.google.chip.chiptool.CHIPToolActivity
 import com.google.chip.chiptool.setuppayloadscanner.CHIPDeviceInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -172,5 +174,77 @@ class PostCommissioningSetupTest {
     assertNotNull(nodeLabelAttr)
     assertEquals("NodeLabel", nodeLabelAttr?.name)
     assertTrue(nodeLabelAttr?.isWritable == true)
+  }
+
+  @Test
+  fun testShouldShowPostCommissioningDialogPolicy() {
+    assertEquals(
+      "chiptool_skip_post_commissioning_dialog",
+      CHIPToolActivity.SETTING_SKIP_POST_COMMISSIONING_DIALOG,
+    )
+
+    // Automated commissioning intents never show the post-commissioning dialog.
+    assertFalse(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = true,
+        intentShowDialogExtra = null,
+        isDebuggable = false,
+        skipDialogSettingValue = 0,
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = true,
+        intentShowDialogExtra = true,
+        isDebuggable = true,
+        skipDialogSettingValue = 0,
+      )
+    )
+
+    // Explicit intent extra overrides the global setting in either direction.
+    assertFalse(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = false,
+        intentShowDialogExtra = false,
+        isDebuggable = false,
+        skipDialogSettingValue = 0,
+      )
+    )
+    assertTrue(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = false,
+        intentShowDialogExtra = true,
+        isDebuggable = true,
+        skipDialogSettingValue = 1,
+      )
+    )
+
+    // Non-debuggable (release) builds always ignore the global opt-out setting.
+    assertTrue(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = false,
+        intentShowDialogExtra = null,
+        isDebuggable = false,
+        skipDialogSettingValue = 1,
+      )
+    )
+
+    // Debuggable builds preserve human interactive launches (setting=0) and opt out when non-zero.
+    assertTrue(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = false,
+        intentShowDialogExtra = null,
+        isDebuggable = true,
+        skipDialogSettingValue = 0,
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = false,
+        intentShowDialogExtra = null,
+        isDebuggable = true,
+        skipDialogSettingValue = 1,
+      )
+    )
   }
 }
