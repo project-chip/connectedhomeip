@@ -236,18 +236,27 @@ void PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId,
     }
 }
 
-void PumpConfigurationAndControlCluster::StoreEffectiveControlModeOverride(ControlModeEnum controlMode)
+void PumpConfigurationAndControlCluster::SyncStoredEffectiveControlMode()
 {
-    VerifyOrReturn(mContext != nullptr);
-    StoreAttribute(EffectiveControlMode::Id, controlMode);
-    mHasStoredEffectiveControlModeOverride = true;
+    VerifyOrReturn(mContext != nullptr && mEffectiveOperationMode == mOperationMode);
+    const ControlModeEnum computed = ComputeEffectiveControlMode(mOperationMode, mControlMode, mActiveRemoteSensor);
+    if (CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor) && mEffectiveControlMode != computed)
+    {
+        VerifyOrReturn(mStoredEffectiveControlMode != mEffectiveControlMode);
+        StoreAttribute(EffectiveControlMode::Id, mEffectiveControlMode);
+        mStoredEffectiveControlMode = mEffectiveControlMode;
+    }
+    else
+    {
+        ClearStoredEffectiveControlModeOverride();
+    }
 }
 
 void PumpConfigurationAndControlCluster::ClearStoredEffectiveControlModeOverride()
 {
-    VerifyOrReturn(mHasStoredEffectiveControlModeOverride && mContext != nullptr);
+    VerifyOrReturn(mStoredEffectiveControlMode != ControlModeEnum::kUnknownEnumValue && mContext != nullptr);
     StoreAttribute(EffectiveControlMode::Id, ControlModeEnum::kUnknownEnumValue);
-    mHasStoredEffectiveControlModeOverride = false;
+    mStoredEffectiveControlMode = ControlModeEnum::kUnknownEnumValue;
 }
 
 template <typename T>
@@ -326,35 +335,36 @@ CHIP_ERROR PumpConfigurationAndControlCluster::Startup(ServerClusterContext & co
         mOperationMode = defaultOperationMode;
     }
 
-    if (mControlModeEnabled)
+    // Always load ControlMode::Id: when ControlMode is disabled, it stores the vendor-specific
+    // Normal control mode independently of any Local EffectiveControlMode override.
+    const ControlModeEnum defaultControlMode = mControlMode;
+    persistence.LoadNativeEndianValue({ endpointId, clusterId, ControlMode::Id }, mControlMode, defaultControlMode);
+    if (!IsControlModeSupported(mControlMode))
     {
-        const ControlModeEnum defaultControlMode = mControlMode;
-        persistence.LoadNativeEndianValue({ endpointId, clusterId, ControlMode::Id }, mControlMode, defaultControlMode);
-        if (!IsControlModeSupported(mControlMode))
-        {
-            mControlMode = defaultControlMode;
-        }
+        mControlMode = defaultControlMode;
     }
 
     // EffectiveOperationMode is derived from the restored OperationMode and live hardware local
-    // state. EffectiveControlMode restores a persisted application override when the application
-    // owns it and EffectiveOperationMode matches OperationMode. The delegate is not notified: it
-    // may not be ready yet, and Level Control may not be initialized.
+    // state. EffectiveControlMode restores a persisted override when the application owns it and
+    // EffectiveOperationMode matches OperationMode. The delegate is not notified: it may not be
+    // ready yet, and Level Control may not be initialized.
     mEffectiveOperationMode = ComputeEffectiveOperationMode(mPumpStatus);
     mActiveRemoteSensor     = GetActiveRemoteSensor(mEffectiveOperationMode);
 
     ControlModeEnum storedEffectiveControlMode = ControlModeEnum::kUnknownEnumValue;
     persistence.LoadNativeEndianValue({ endpointId, clusterId, EffectiveControlMode::Id }, storedEffectiveControlMode,
                                       ControlModeEnum::kUnknownEnumValue);
-    mHasStoredEffectiveControlModeOverride = IsControlModeSupported(storedEffectiveControlMode);
+    mStoredEffectiveControlMode =
+        IsControlModeSupported(storedEffectiveControlMode) ? storedEffectiveControlMode : ControlModeEnum::kUnknownEnumValue;
     if (mEffectiveOperationMode == mOperationMode && CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor) &&
-        mHasStoredEffectiveControlModeOverride)
+        mStoredEffectiveControlMode != ControlModeEnum::kUnknownEnumValue)
     {
-        mEffectiveControlMode = storedEffectiveControlMode;
+        mEffectiveControlMode = mStoredEffectiveControlMode;
         if (!mControlModeEnabled && mEffectiveOperationMode == OperationModeEnum::kNormal)
         {
-            mControlMode          = storedEffectiveControlMode;
-            mHasVendorControlMode = true;
+            mControlMode = mStoredEffectiveControlMode;
+            StoreAttribute(ControlMode::Id, mControlMode);
+            ClearStoredEffectiveControlModeOverride();
         }
     }
     else
@@ -519,7 +529,14 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetOperationMode(OperationModeEnu
     // While the pump runs with its local settings, the new OperationMode applies when it leaves Local.
     if (mLocalSettingsActive)
     {
-        ClearStoredEffectiveControlModeOverride();
+        if (mOperationMode == OperationModeEnum::kLocal)
+        {
+            SyncStoredEffectiveControlMode();
+        }
+        else
+        {
+            ClearStoredEffectiveControlModeOverride();
+        }
         mDelegate.OnAttributeChanged(mPath.mEndpointId, OperationMode::Id);
         return CHIP_NO_ERROR;
     }
@@ -535,7 +552,11 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetControlMode(ControlModeEnum co
     StoreAttribute(ControlMode::Id, mControlMode);
     if (mEffectiveOperationMode == OperationModeEnum::kLocal)
     {
-        if (mOperationMode != OperationModeEnum::kLocal)
+        if (mOperationMode == OperationModeEnum::kLocal)
+        {
+            SyncStoredEffectiveControlMode();
+        }
+        else
         {
             ClearStoredEffectiveControlModeOverride();
         }
@@ -551,16 +572,13 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetEffectiveControlMode(ControlMo
     VerifyOrReturnError(IsControlModeSupported(controlMode), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     VerifyOrReturnError(CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor), CHIP_IM_GLOBAL_STATUS(InvalidInState));
     if (!mControlModeEnabled && mEffectiveOperationMode == OperationModeEnum::kNormal &&
-        mActiveRemoteSensor == RemoteSensorType::kNoSensor)
+        mActiveRemoteSensor == RemoteSensorType::kNoSensor && mControlMode != controlMode)
     {
-        mControlMode          = controlMode;
-        mHasVendorControlMode = true;
+        mControlMode = controlMode;
+        StoreAttribute(ControlMode::Id, mControlMode);
     }
     const bool changed = SetAttributeValue(mEffectiveControlMode, controlMode, EffectiveControlMode::Id);
-    if (mEffectiveOperationMode == mOperationMode && (changed || !mHasStoredEffectiveControlModeOverride))
-    {
-        StoreEffectiveControlModeOverride(mEffectiveControlMode);
-    }
+    SyncStoredEffectiveControlMode();
     if (changed)
     {
         mDelegate.OnAttributeChanged(mPath.mEndpointId, EffectiveControlMode::Id);
@@ -824,18 +842,7 @@ void PumpConfigurationAndControlCluster::UpdateEffectiveModes(AttributeId trigge
     const bool pumpStatusChanged = mEnabledOptionalAttributes.IsSet(PumpStatus::Id) &&
         SetAttributeValue(mPumpStatus, WithRemoteSensorBits(pumpStatus, sensorType), PumpStatus::Id);
 
-    if (effectiveOperationMode == mOperationMode)
-    {
-        if (!mControlModeEnabled && effectiveOperationMode == OperationModeEnum::kNormal &&
-            sensorType == RemoteSensorType::kNoSensor && mHasVendorControlMode)
-        {
-            StoreEffectiveControlModeOverride(mEffectiveControlMode);
-        }
-        else
-        {
-            ClearStoredEffectiveControlModeOverride();
-        }
-    }
+    SyncStoredEffectiveControlMode();
 
     // All values are written: delegate calls below may call back into the cluster.
     if (effectiveOperationModeChanged && IsMinimumOrMaximum(effectiveOperationMode))

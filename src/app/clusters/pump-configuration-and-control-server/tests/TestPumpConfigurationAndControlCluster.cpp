@@ -1663,6 +1663,148 @@ TEST_F(TestPumpConfigurationAndControlCluster, VendorControlModePreservedAcrossM
     }
 }
 
+TEST_F(TestPumpConfigurationAndControlCluster, ControlModeWriteInLocalPersistsEffectiveControlModeAcrossRestart)
+{
+    PumpConfigurationAndControlCluster::Config config =
+        ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantFlow, Feature::kLocalOperation));
+    config.optionalAttributes.Set(OptionalAttributes::kControlMode);
+    config.controlMode = ControlModeEnum::kConstantSpeed;
+
+    TestServerClusterContext sharedContext;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+
+        // Enter Local without an explicit SetEffectiveControlMode call, then change ControlMode.
+        EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kLocal));
+        ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+        EXPECT_SUCCESS(cluster.SetControlMode(ControlModeEnum::kConstantFlow));
+        ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    {
+        PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+        ASSERT_SUCCESS(restarted.Startup(sharedContext.Get()));
+        EXPECT_EQ(restarted.GetOperationMode(), OperationModeEnum::kLocal);
+        EXPECT_EQ(restarted.GetControlMode(), ControlModeEnum::kConstantFlow);
+        EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+        restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
+TEST_F(TestPumpConfigurationAndControlCluster, VendorControlModePersistsAcrossRestartInNonNormalModes)
+{
+    PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(
+        BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kConstantFlow, Feature::kLocalOperation));
+    config.controlMode = ControlModeEnum::kConstantSpeed;
+
+    TestServerClusterContext sharedContext;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantFlow));
+        EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kLocal));
+        ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    // Restarting in Local preserves the vendor control mode, and a Local-specific override does not
+    // overwrite the Normal vendor control mode across a restart.
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        EXPECT_EQ(cluster.GetEffectiveOperationMode(), OperationModeEnum::kLocal);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantPressure));
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        EXPECT_EQ(cluster.GetEffectiveOperationMode(), OperationModeEnum::kLocal);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantPressure);
+
+        EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kNormal));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        // Restarting in Maximum still restores the vendor control mode when returning to Normal.
+        EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kMaximum));
+        ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        EXPECT_EQ(cluster.GetEffectiveOperationMode(), OperationModeEnum::kMaximum);
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantSpeed);
+
+        EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kNormal));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
+TEST_F(TestPumpConfigurationAndControlCluster, LocalSettingsOverridePersistsWhenOperationModeBecomesLocal)
+{
+    PumpConfigurationAndControlCluster::Config config =
+        ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kConstantFlow,
+                                             Feature::kAutomatic, Feature::kLocalOperation));
+    config.optionalAttributes.Set(OptionalAttributes::kControlMode);
+    config.controlMode = ControlModeEnum::kConstantSpeed;
+
+    {
+        TestServerClusterContext sharedContext;
+        {
+            PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+            ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+            EXPECT_SUCCESS(cluster.SetLocalSettingsActive(true));
+            EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantFlow));
+            EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kLocal));
+            EXPECT_SUCCESS(cluster.SetLocalSettingsActive(false));
+            ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+            cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+
+        {
+            PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+            ASSERT_SUCCESS(restarted.Startup(sharedContext.Get()));
+            EXPECT_EQ(restarted.GetOperationMode(), OperationModeEnum::kLocal);
+            EXPECT_EQ(restarted.GetEffectiveOperationMode(), OperationModeEnum::kLocal);
+            EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+            restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+    }
+
+    // Writing OperationMode = Local while local settings are active without a Local override clears
+    // a stale Normal+Automatic override instead of resurrecting it after a restart.
+    {
+        PumpConfigurationAndControlCluster::Config autoConfig = config;
+        autoConfig.controlMode                                = ControlModeEnum::kAutomatic;
+        TestServerClusterContext sharedContext;
+        {
+            PumpConfigurationAndControlCluster cluster(kTestEndpointId, autoConfig);
+            ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+            EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantPressure));
+            EXPECT_SUCCESS(cluster.SetLocalSettingsActive(true));
+            ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kAutomatic);
+            EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kLocal));
+            cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+
+        {
+            PumpConfigurationAndControlCluster restarted(kTestEndpointId, autoConfig);
+            ASSERT_SUCCESS(restarted.Startup(sharedContext.Get()));
+            EXPECT_EQ(restarted.GetOperationMode(), OperationModeEnum::kLocal);
+            EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kAutomatic);
+            restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+    }
+}
+
 TEST_F(TestPumpConfigurationAndControlCluster, SetEffectiveOperationMode)
 {
     {

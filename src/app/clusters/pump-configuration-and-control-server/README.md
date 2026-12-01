@@ -163,9 +163,9 @@ ControlMode:
     temporary hardware Local operation (LocalOverride or local settings active
     while OperationMode is not Local) are not persisted.
 -   When ControlMode is disabled, a vendor-specific mode set via
-    `SetEffectiveControlMode` in Normal mode (with no remote sensor) is retained
-    and restored after temporary transitions through Minimum, Maximum, Local, or
-    a remote sensor.
+    `SetEffectiveControlMode` in Normal mode (with no remote sensor) is
+    persisted and restored after temporary transitions through Minimum, Maximum,
+    Local, or a remote sensor, including across restarts.
 
 Startup does not call `OnOperationModeMinMax` or `OnAttributeChanged`, because
 the application and the Level Control cluster may not be ready yet.

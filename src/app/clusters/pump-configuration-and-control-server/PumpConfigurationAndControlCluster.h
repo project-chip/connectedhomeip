@@ -295,7 +295,7 @@ private:
     template <typename T>
     void StoreAttribute(AttributeId attributeId, const T & value);
 
-    void StoreEffectiveControlModeOverride(PumpConfigurationAndControl::ControlModeEnum controlMode);
+    void SyncStoredEffectiveControlMode();
     void ClearStoredEffectiveControlModeOverride();
 
     bool IsOperationModeSupported(PumpConfigurationAndControl::OperationModeEnum operationMode) const;
@@ -338,10 +338,9 @@ private:
     PumpConfigurationAndControl::RemoteSensorType mActiveRemoteSensor = PumpConfigurationAndControl::RemoteSensorType::kNoSensor;
     /// Set by SetLocalSettingsActive: the pump is physically set to run with its local settings.
     bool mLocalSettingsActive = false;
-    /// True when an application-owned EffectiveControlMode override is stored in persistence.
-    bool mHasStoredEffectiveControlModeOverride = false;
-    /// True when ControlMode is disabled and the application set a vendor-specific control mode in Normal mode.
-    bool mHasVendorControlMode = false;
+    /// EffectiveControlMode override currently stored in persistence, or kUnknownEnumValue when none is stored.
+    PumpConfigurationAndControl::ControlModeEnum mStoredEffectiveControlMode =
+        PumpConfigurationAndControl::ControlModeEnum::kUnknownEnumValue;
     PumpStatusBitMask mPumpStatus{ 0 };
     QuieterReportingAttribute<int16_t> mCapacity{ DataModel::NullNullable };
     QuieterReportingAttribute<uint16_t> mSpeed{ DataModel::NullNullable };
