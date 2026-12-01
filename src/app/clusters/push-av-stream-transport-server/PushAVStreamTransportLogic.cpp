@@ -280,6 +280,8 @@ CHIP_ERROR PushAvStreamTransportServerLogic::LoadTLSEndpointCertificates(FabricI
     VerifyOrReturnError(
         mTLSClientManagementDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE,
         ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: TLS Client Management Delegate is not set", mEndpointId));
+    VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE,
+                        ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Delegate is not set", mEndpointId));
 
     // Note: TLS clusters are always on EP0, per spec
     return mTLSClientManagementDelegate->FindProvisionedEndpointByID(

@@ -1161,6 +1161,76 @@ TEST_F(TestPushAVStreamTransportServerLogic, ModifyPushTransportChecksTLSEndpoin
     }
 }
 
+// Provisions any endpoint ID with a client certificate ID derived from it and records the lookups.
+class TestTLSClientManagementDelegateRecordingLookups : public TestTLSClientManagementDelegate
+{
+public:
+    struct Lookup
+    {
+        FabricIndex fabric;
+        uint16_t endpointID;
+    };
+
+    CHIP_ERROR FindProvisionedEndpointByID(EndpointId matterEndpoint, FabricIndex fabric, uint16_t endpointID,
+                                           LoadedEndpointCallback callback) override
+    {
+        mLookups.push_back({ fabric, endpointID });
+        TlsClientManagement::Structs::TLSEndpointStruct::DecodableType endpoint;
+        endpoint.endpointID = endpointID;
+        endpoint.caid       = 0;
+        endpoint.ccdid.SetNonNull(static_cast<uint16_t>(endpointID + 10));
+        return callback(endpoint);
+    }
+
+    std::vector<Lookup> mLookups;
+};
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesRequiresTLSClientManagementDelegate)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INCORRECT_STATE);
+
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(mockDelegate.setTLSCertsCalls, 0);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesRequiresDelegate)
+{
+    TestTLSClientManagementDelegateRecordingLookups tlsClientManagementDelegate;
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_TRUE(tlsClientManagementDelegate.mLookups.empty());
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesLooksUpGivenFabricAndEndpoint)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateRecordingLookups tlsClientManagementDelegate;
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    ASSERT_SUCCESS(mServer.GetLogic().LoadTLSEndpointCertificates(2, 7));
+
+    EXPECT_EQ(mockDelegate.setTLSCertsCalls, 1);
+    ASSERT_EQ(tlsClientManagementDelegate.mLookups.size(), (size_t) 1);
+    EXPECT_EQ(tlsClientManagementDelegate.mLookups[0].fabric, 2);
+    EXPECT_EQ(tlsClientManagementDelegate.mLookups[0].endpointID, 7);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesRejectsEndpointWithNullClientCertificateId)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateNullClientCertId tlsClientManagementDelegate;
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(mockDelegate.setTLSCertsCalls, 0);
+}
+
 TEST_F(TestPushAVStreamTransportServerLogic, TestTransportOptionsConstraints)
 {
     CMAFContainerOptionsStruct cmafContainerOptions;
