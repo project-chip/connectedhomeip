@@ -160,49 +160,23 @@ TEST(TestPacketSourceFilter, ChecksAllInterfacesWhenReceivingInterfaceIsUnknown)
     EXPECT_TRUE(IsAccepted(info, addresses));
 }
 
-TEST(TestPacketSourceFilter, IgnoresZeroAndFullLengthPrefixes)
+TEST(TestPacketSourceFilter, IgnoresZeroLengthPrefix)
 {
-    const FakeInterfaceAddress addressList[] = {
+    const FakeInterfaceAddress zeroPrefix[] = {
         { kInterfaceA, "2001:db8:1::10", 0 },
-        { kInterfaceA, "2001:db8:1::11", 128 },
-        { kInterfaceA, "2001:db8:2::10", 64 },
     };
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(addressList) };
-    IPPacketInfo info = MakePacketInfo("2001:db8:1::20", "2001:db8:1::10", kInterfaceA);
+    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(zeroPrefix) };
+    IPPacketInfo info = MakePacketInfo("2001:db8:ffff::1", "2001:db8:1::10", kInterfaceA);
 
     EXPECT_FALSE(IsAccepted(info, addresses));
 }
 
-// Without a subnet to compare against, the source cannot be checked, so the
-// packet is accepted rather than breaking discovery.
-TEST(TestPacketSourceFilter, AcceptsWhenInterfaceHasNoAddresses)
+TEST(TestPacketSourceFilter, RejectsWhenInterfaceHasNoAddresses)
 {
     FakeAddressIterator addresses(Span<const FakeInterfaceAddress>{});
     IPPacketInfo info = MakePacketInfo("2001:db8:1::20", "2001:db8:1::10", kInterfaceA);
 
-    EXPECT_TRUE(IsAccepted(info, addresses));
-}
-
-TEST(TestPacketSourceFilter, AcceptsWhenOnlyFullLengthPrefixesAreReported)
-{
-    const FakeInterfaceAddress hostRoutes[] = {
-        { kInterfaceA, "2001:db8:1::10", 128 },
-    };
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(hostRoutes) };
-    IPPacketInfo info = MakePacketInfo("2001:db8:1::20", "2001:db8:1::10", kInterfaceA);
-
-    EXPECT_TRUE(IsAccepted(info, addresses));
-}
-
-TEST(TestPacketSourceFilter, AcceptsWhenOnlyAnotherInterfaceHasASubnet)
-{
-    const FakeInterfaceAddress otherInterface[] = {
-        { kInterfaceB, "2001:db8:2::10", 64 },
-    };
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(otherInterface) };
-    IPPacketInfo info = MakePacketInfo("2001:db8:ffff::1", "2001:db8:1::10", kInterfaceA);
-
-    EXPECT_TRUE(IsAccepted(info, addresses));
+    EXPECT_FALSE(IsAccepted(info, addresses));
 }
 
 TEST(TestPacketSourceFilter, ChecksSourceWhenDestinationIsUnknown)
@@ -261,37 +235,27 @@ TEST(TestPacketSourceFilter, RejectsIPv4SourceOutsideInterfaceSubnet)
     EXPECT_FALSE(IsAccepted(remote, addressesAgain));
 }
 
-TEST(TestPacketSourceFilter, IPv6PrefixDoesNotMatchIPv4Source)
+TEST(TestPacketSourceFilter, IgnoresZeroLengthIPv4Prefix)
 {
-    // ::/0 is skipped as zero-length, so use ::/64, which covers the
-    // IPv4-mapped form (::ffff:a.b.c.d) of every IPv4 address.
-    const FakeInterfaceAddress addressList[] = {
-        { kInterfaceA, "::1:2:3:4", 64 },
-        { kInterfaceA, "192.168.1.10", 24 },
+    const FakeInterfaceAddress zeroPrefix[] = {
+        { kInterfaceA, "192.168.1.10", 0 },
     };
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(addressList) };
+    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(zeroPrefix) };
     IPPacketInfo info = MakePacketInfo("198.51.100.7", "192.168.1.10", kInterfaceA);
 
     EXPECT_FALSE(IsAccepted(info, addresses));
 }
 
-TEST(TestPacketSourceFilter, AcceptsIPv4SourceWhenNoIPv4SubnetIsReported)
+TEST(TestPacketSourceFilter, IPv6PrefixDoesNotMatchIPv4Source)
 {
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
-    IPPacketInfo info = MakePacketInfo("192.168.1.200", "192.168.1.10", kInterfaceA);
-
-    EXPECT_TRUE(IsAccepted(info, addresses));
-}
-
-TEST(TestPacketSourceFilter, AcceptsIPv4SourceWhenOnlyFullLengthPrefixIsReported)
-{
-    const FakeInterfaceAddress hostRoute[] = {
-        { kInterfaceA, "192.168.1.10", 32 },
+    // ::/64 covers the IPv4-mapped form (::ffff:a.b.c.d) of every IPv4 address.
+    const FakeInterfaceAddress ipv6Only[] = {
+        { kInterfaceA, "::1:2:3:4", 64 },
     };
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(hostRoute) };
-    IPPacketInfo info = MakePacketInfo("192.168.1.200", "192.168.1.10", kInterfaceA);
+    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(ipv6Only) };
+    IPPacketInfo info = MakePacketInfo("198.51.100.7", "192.168.1.10", kInterfaceA);
 
-    EXPECT_TRUE(IsAccepted(info, addresses));
+    EXPECT_FALSE(IsAccepted(info, addresses));
 }
 
 #endif // INET_CONFIG_ENABLE_IPV4

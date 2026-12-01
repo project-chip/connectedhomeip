@@ -46,16 +46,11 @@ inline bool IsLinkScoped(const chip::Inet::IPPacketInfo & info, const chip::Inet
 /// subnet that `addresses` reports for `info.Interface` (for any interface if
 /// `info.Interface` is not set).
 ///
-/// Also returns true if `addresses` reports no subnet for the source's address
-/// family on that interface, because the source cannot be checked. A prefix
-/// length of zero or of the full address width does not describe a subnet.
-///
 /// `AddressIterator` must provide the methods of chip::Inet::InterfaceAddressIterator
 /// that are used below.
 template <typename AddressIterator>
 bool IsFromAttachedSubnet(const chip::Inet::IPPacketInfo & info, AddressIterator & addresses)
 {
-    bool hasSubnetToCheck = false;
     for (; addresses.HasCurrent(); addresses.Next())
     {
         chip::Inet::IPPrefix prefix;
@@ -64,48 +59,30 @@ bool IsFromAttachedSubnet(const chip::Inet::IPPacketInfo & info, AddressIterator
             continue;
         }
 
-        const uint8_t prefixLength = addresses.GetPrefixLength();
-        uint8_t addressBits        = 128;
+        prefix.Length = addresses.GetPrefixLength();
+        if (prefix.Length == 0)
+        {
+            // An unknown prefix length is reported as 0, which would match every address.
+            continue;
+        }
 #if INET_CONFIG_ENABLE_IPV4
         if (prefix.IPAddr.IsIPv4())
         {
-            addressBits = 32;
+            // IPAddress stores IPv4 as IPv4-mapped IPv6 (::ffff:a.b.c.d).
+            prefix.Length = static_cast<uint8_t>(prefix.Length + 96u);
         }
 #endif // INET_CONFIG_ENABLE_IPV4
 
-        if ((prefixLength == 0) || (prefixLength >= addressBits))
-        {
-            continue;
-        }
-
-        // Checked last because the interface lookup is the slowest step on some platforms.
         if (info.Interface.IsPresent() && (addresses.GetInterfaceId() != info.Interface))
         {
             continue;
         }
-        hasSubnetToCheck = true;
-
-        // IPAddress stores IPv4 as IPv4-mapped IPv6 (::ffff:a.b.c.d), so an IPv4
-        // prefix starts after the first 96 bits.
-        prefix.Length = static_cast<uint8_t>(prefixLength + (128u - addressBits));
-
         if (prefix.MatchAddress(info.SrcAddress))
         {
-            // The source is inside a subnet of the interface.
             return true;
         }
     }
-
-    if (hasSubnetToCheck)
-    {
-        // The source is outside every subnet of the interface.
-        return false;
-    }
-
-    // No subnet was reported for the source's address family on the interface,
-    // so the source cannot be checked. Zephyr reports no IPv4 addresses, and /128
-    // for IPv6 addresses without a SLAAC prefix; rejecting would drop its mDNS traffic.
-    return true;
+    return false;
 }
 
 } // namespace Minimal
