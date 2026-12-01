@@ -58,11 +58,13 @@ public:
     //
     // Contract:
     // - Must be called on the Matter thread (or with the Matter stack lock held).
-    // - Must be called exactly once if Finalize() returns CHIP_NO_ERROR (either synchronously
-    //   before Finalize() returns, or asynchronously later), and must not be called if
-    //   Finalize() returns an error.
-    // - If the download has already ended (e.g. timeout, EndDownload(), or StatusReport),
-    //   returns CHIP_ERROR_INCORRECT_STATE and has no effect.
+    // - If Finalize() returns CHIP_NO_ERROR, must be called once (synchronously before
+    //   Finalize() returns, or asynchronously later), unless cancelled by Abort().
+    // - Must not be called if Finalize() returns an error.
+    // - Any pending callback from a prior transfer must complete or be cancelled before
+    //   the processor calls OnPreparedForDownload(CHIP_NO_ERROR) for a new transfer.
+    // - If called after the transfer ended (e.g. timeout, EndDownload(), or StatusReport)
+    //   and before the next transfer begins, returns CHIP_ERROR_INCORRECT_STATE and has no effect.
     virtual CHIP_ERROR OnFinalized(CHIP_ERROR status) { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
     // Should be called when it has been determined that the download has timed out.

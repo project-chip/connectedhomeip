@@ -57,15 +57,16 @@ public:
      * storage. This must not be a blocking call.
      *
      * If IsFinalizeAsync() returns true:
-     * - If Finalize() returns CHIP_NO_ERROR, the implementation must call OTADownloader::OnFinalized() exactly once
-     *   (synchronously before returning or asynchronously later; see OTADownloader::OnFinalized() for threading requirements).
+     * - If Finalize() returns CHIP_NO_ERROR, the implementation must call OTADownloader::OnFinalized() once (synchronously before
+     *   returning or asynchronously later), unless cancelled by Abort().
      * - If Finalize() returns an error, the implementation must not call OTADownloader::OnFinalized().
+     * - See OTADownloader::OnFinalized() for threading and single-transfer lifetime requirements.
      */
     virtual CHIP_ERROR Finalize() = 0;
 
     /**
      * Returns true when Finalize() reports completion via OTADownloader::OnFinalized() (see OTADownloader::OnFinalized() for
-     * calling context and exact-once requirements).
+     * calling context and contract requirements).
      * Defaults to false for implementations that complete synchronously or do not call OnFinalized().
      */
     virtual bool IsFinalizeAsync() const { return false; }
