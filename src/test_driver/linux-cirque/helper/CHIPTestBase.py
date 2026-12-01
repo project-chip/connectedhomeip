@@ -582,27 +582,60 @@ class CHIPVirtualHome:
 
         return self.execute_device_cmd(device_id, f"sh -c {shlex.quote(write_psk_command)}", check=True)
 
-    def kill_existing_wpa_supplicant(self, device_id: str) -> dict:
+    def _live_pids(self, device_id: str, *proc_names: str) -> list[str]:
+        """Return PIDs for proc_names that are not zombie (Z) or dead (X).
+
+        BusyBox pidof in Alpine AP containers still reports unreaped zombie PIDs,
+        so inspect /proc/<pid>/status directly.
+        """
+        if not proc_names:
+            return []
+        ret = self.execute_device_cmd(device_id, f"pidof {shlex.join(proc_names)}")
+        pids = [tok for tok in ret["output"].split() if tok.isdigit()]
+        if not pids:
+            return []
+        status_paths = " ".join(f"/proc/{pid}/status" for pid in pids)
+        status = self.execute_device_cmd(device_id, f"grep '^State:' /dev/null {status_paths}")
+        live = []
+        for line in status["output"].splitlines():
+            match = re.match(r"^/proc/(\d+)/status:State:\s*(\S)", line)
+            if match and match.group(2) not in ("Z", "X"):
+                live.append(match.group(1))
+        return live
+
+    def _stop_processes(self, device_id: str, *proc_names: str, timeout_s: float = 5.0) -> None:
+        """Send SIGTERM to live matching processes and wait until none remain live."""
+        pids = self._live_pids(device_id, *proc_names)
+        if not pids:
+            return
+        self.execute_device_cmd(device_id, f"kill {' '.join(pids)}")
+        deadline = time.monotonic() + timeout_s
+        while True:
+            if not self._live_pids(device_id, *proc_names):
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        self.assertTrue(False, f"Processes {proc_names} did not stop on {self.get_device_pretty_id(device_id)}")
+
+    def kill_existing_wpa_supplicant(self, device_id: str) -> None:
         """Stop the existing supplicant and wait for its control socket to disappear."""
         self.logger.info("device: %s: kill existing wpa_supplicant", self.get_device_pretty_id(device_id))
 
-        kill_wpa_supplicant_command = (
+        terminate_cmd = (
             "timeout 5 sh -c '"
-            "if test -S /run/wpa_supplicant/wlan0; then "
-            "if wpa_cli -i wlan0 terminate >/dev/null 2>&1; then "
+            "if test -S /run/wpa_supplicant/wlan0 && wpa_cli -i wlan0 terminate >/dev/null 2>&1; then "
             "while test -S /run/wpa_supplicant/wlan0; do sleep 0.1; done; "
             "exit 0; "
-            "fi; "
-            "fi; "
-            "pids=$(pidof wpa_supplicant 2>/dev/null || true); "
-            "if [ -n \"$pids\" ]; then "
-            "kill $pids 2>/dev/null || true; "
-            "while pidof wpa_supplicant >/dev/null 2>&1; do sleep 0.1; done; "
-            "fi; "
-            "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0'"
+            "fi; exit 1'"
         )
+        ret = self.execute_device_cmd(device_id, terminate_cmd)
+        if int(ret.get("return_code", -1)) == 0:
+            return
 
-        return self.execute_device_cmd(device_id, kill_wpa_supplicant_command, check=True)
+        self._stop_processes(device_id, "wpa_supplicant")
+        self.execute_device_cmd(
+            device_id, "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True)
 
     def configure_wifi_ap(self, ap_device_id: str, ssid: str, psk: str, subnet_prefix: str = "10.0.1") -> None:
         """
@@ -616,10 +649,9 @@ class CHIPVirtualHome:
             "ap: %s: configuring ssid=%s ap_ip=%s",
             self.get_device_pretty_id(ap_device_id), ssid, ap_ip)
 
+        self._stop_processes(ap_device_id, "hostapd", "dnsmasq")
+
         commands = [
-            "timeout 5 sh -c 'for proc in hostapd dnsmasq; do pids=$(pidof \"$proc\" 2>/dev/null || true); "
-            "if [ -n \"$pids\" ]; then kill $pids 2>/dev/null || true; fi; done; "
-            "while pidof hostapd >/dev/null 2>&1 || pidof dnsmasq >/dev/null 2>&1; do sleep 0.1; done'",
             "ip addr flush dev wlan0",
             f"ip addr add {ap_ip}/24 dev wlan0",
             "ip link set dev wlan0 up",
