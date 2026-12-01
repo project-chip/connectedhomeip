@@ -25,6 +25,7 @@
 #include <lib/dnssd/minimal_mdns/PacketSourceFilter.h>
 #include <lib/dnssd/minimal_mdns/Server.h>
 #include <lib/support/Span.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 namespace {
 
@@ -83,7 +84,9 @@ IPPacketInfo MakePacketInfo(const char * source, const char * destination, Inter
 
 bool IsAccepted(const IPPacketInfo & info, FakeAddressIterator & addresses)
 {
-    return IsLinkScoped(info, BroadcastIpAddresses::Get(info.DestAddress.Type())) || IsFromAttachedSubnet(info, addresses);
+    // IPv6 on-link checks will be added in a subsequent PR, matching the server's policy.
+    return info.SrcAddress.IsIPv6() || IsLinkScoped(info, BroadcastIpAddresses::Get(info.DestAddress.Type())) ||
+        IsFromAttachedSubnet(info, addresses);
 }
 
 const FakeInterfaceAddress kIPv6Addresses[] = {
@@ -98,24 +101,18 @@ TEST(TestPacketSourceFilter, AcceptsMdnsGroupDestinationWithoutCheckingSubnets)
     IPPacketInfo info = MakePacketInfo("2001:db8:ffff::1", "ff02::fb", kInterfaceA);
 
     EXPECT_TRUE(IsAccepted(info, addresses));
+    EXPECT_TRUE(IsLinkScoped(info, BroadcastIpAddresses::Get(info.DestAddress.Type())));
     EXPECT_EQ(addresses.VisitedCount(), 0u);
 }
 
 // Groups other than ff02::fb can be routed (ff05::/16 is site-scoped), so the
 // destination alone does not show that the sender is on the local link.
-TEST(TestPacketSourceFilter, RejectsOffSubnetSourceSentToOtherMulticastGroup)
+TEST(TestPacketSourceFilter, OtherIPv6MulticastGroupIsNotLinkScoped)
 {
     FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
     IPPacketInfo info = MakePacketInfo("2001:db8:ffff::1", "ff05::fb", kInterfaceA);
 
-    EXPECT_FALSE(IsAccepted(info, addresses));
-}
-
-TEST(TestPacketSourceFilter, AcceptsOnSubnetSourceSentToOtherMulticastGroup)
-{
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
-    IPPacketInfo info = MakePacketInfo("2001:db8:1::20", "ff05::fb", kInterfaceA);
-
+    EXPECT_FALSE(IsLinkScoped(info, BroadcastIpAddresses::Get(info.DestAddress.Type())));
     EXPECT_TRUE(IsAccepted(info, addresses));
 }
 
@@ -125,42 +122,36 @@ TEST(TestPacketSourceFilter, AcceptsIPv6LinkLocalSourceWithoutCheckingSubnets)
     IPPacketInfo info = MakePacketInfo("fe80::abcd", "2001:db8:1::10", kInterfaceA);
 
     EXPECT_TRUE(IsAccepted(info, addresses));
+    EXPECT_TRUE(IsLinkScoped(info, BroadcastIpAddresses::Get(info.DestAddress.Type())));
     EXPECT_EQ(addresses.VisitedCount(), 0u);
 }
 
-TEST(TestPacketSourceFilter, AcceptsIPv6SourceInReceivingInterfaceSubnet)
+TEST(TestPacketSourceFilter, AcceptsIPv6WithoutCheckingAddressPrefixes)
 {
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
+    for (const char * source : { "2001:db8:1::20", "2001:db8:2::20", "2001:db8:ffff::1" })
+    {
+        FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
+        IPPacketInfo info = MakePacketInfo(source, "2001:db8:1::10", kInterfaceA);
+
+        EXPECT_TRUE(IsAccepted(info, addresses));
+        EXPECT_EQ(addresses.VisitedCount(), 0u);
+    }
+}
+
+TEST(TestPacketSourceFilter, AcceptsIPv6WhenOnLinkPrefixHasNoAddressEntry)
+{
+    const FakeInterfaceAddress hostAddress[] = {
+        { kInterfaceA, "fe80::1", 64 },
+        { kInterfaceA, "2001:db8:1::10", 128 },
+    };
+    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(hostAddress) };
     IPPacketInfo info = MakePacketInfo("2001:db8:1::20", "2001:db8:1::10", kInterfaceA);
 
     EXPECT_TRUE(IsAccepted(info, addresses));
+    EXPECT_EQ(addresses.VisitedCount(), 0u);
 }
 
-TEST(TestPacketSourceFilter, RejectsIPv6SourceOutsideInterfaceSubnets)
-{
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
-    IPPacketInfo info = MakePacketInfo("2001:db8:ffff::1", "2001:db8:1::10", kInterfaceA);
-
-    EXPECT_FALSE(IsAccepted(info, addresses));
-}
-
-TEST(TestPacketSourceFilter, RejectsSourceInSubnetOfAnotherInterface)
-{
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
-    IPPacketInfo info = MakePacketInfo("2001:db8:2::20", "2001:db8:1::10", kInterfaceA);
-
-    EXPECT_FALSE(IsAccepted(info, addresses));
-}
-
-TEST(TestPacketSourceFilter, ChecksAllInterfacesWhenReceivingInterfaceIsUnknown)
-{
-    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
-    IPPacketInfo info = MakePacketInfo("2001:db8:2::20", "2001:db8:1::10", InterfaceId::Null());
-
-    EXPECT_TRUE(IsAccepted(info, addresses));
-}
-
-TEST(TestPacketSourceFilter, IgnoresZeroLengthPrefix)
+TEST(TestPacketSourceFilter, AcceptsIPv6WithUnknownPrefixLength)
 {
     const FakeInterfaceAddress zeroPrefix[] = {
         { kInterfaceA, "2001:db8:1::10", 0 },
@@ -168,27 +159,23 @@ TEST(TestPacketSourceFilter, IgnoresZeroLengthPrefix)
     FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(zeroPrefix) };
     IPPacketInfo info = MakePacketInfo("2001:db8:ffff::1", "2001:db8:1::10", kInterfaceA);
 
-    EXPECT_FALSE(IsAccepted(info, addresses));
+    EXPECT_TRUE(IsAccepted(info, addresses));
 }
 
-TEST(TestPacketSourceFilter, RejectsWhenInterfaceHasNoAddresses)
+TEST(TestPacketSourceFilter, AcceptsIPv6WhenInterfaceHasNoAddresses)
 {
     FakeAddressIterator addresses(Span<const FakeInterfaceAddress>{});
     IPPacketInfo info = MakePacketInfo("2001:db8:1::20", "2001:db8:1::10", kInterfaceA);
 
-    EXPECT_FALSE(IsAccepted(info, addresses));
+    EXPECT_TRUE(IsAccepted(info, addresses));
 }
 
-TEST(TestPacketSourceFilter, ChecksSourceWhenDestinationIsUnknown)
+TEST(TestPacketSourceFilter, AcceptsIPv6WhenDestinationAndInterfaceAreUnknown)
 {
-    IPPacketInfo onSubnet  = MakePacketInfo("2001:db8:1::20", "::", kInterfaceA);
-    IPPacketInfo offSubnet = MakePacketInfo("2001:db8:ffff::1", "::", kInterfaceA);
-
+    IPPacketInfo info = MakePacketInfo("2001:db8:ffff::1", "::", InterfaceId::Null());
     FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
-    EXPECT_TRUE(IsAccepted(onSubnet, addresses));
 
-    FakeAddressIterator addressesAgain{ Span<const FakeInterfaceAddress>(kIPv6Addresses) };
-    EXPECT_FALSE(IsAccepted(offSubnet, addressesAgain));
+    EXPECT_TRUE(IsAccepted(info, addresses));
 }
 
 #if INET_CONFIG_ENABLE_IPV4
@@ -196,6 +183,7 @@ TEST(TestPacketSourceFilter, ChecksSourceWhenDestinationIsUnknown)
 const FakeInterfaceAddress kIPv4Addresses[] = {
     { kInterfaceA, "192.168.1.10", 24 },
     { kInterfaceA, "2001:db8:1::10", 64 },
+    { kInterfaceB, "192.168.2.10", 24 },
 };
 
 TEST(TestPacketSourceFilter, AcceptsIPv4MdnsGroupDestination)
@@ -204,6 +192,7 @@ TEST(TestPacketSourceFilter, AcceptsIPv4MdnsGroupDestination)
     IPPacketInfo info = MakePacketInfo("198.51.100.7", "224.0.0.251", kInterfaceA);
 
     EXPECT_TRUE(IsAccepted(info, addresses));
+    EXPECT_EQ(addresses.VisitedCount(), 0u);
 }
 
 // 239.0.0.0/8 is administratively scoped and can be routed.
@@ -244,6 +233,34 @@ TEST(TestPacketSourceFilter, IgnoresZeroLengthIPv4Prefix)
     IPPacketInfo info = MakePacketInfo("198.51.100.7", "192.168.1.10", kInterfaceA);
 
     EXPECT_FALSE(IsAccepted(info, addresses));
+}
+
+TEST(TestPacketSourceFilter, ChecksAllInterfacesWhenReceivingInterfaceIsUnknown)
+{
+    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv4Addresses) };
+    IPPacketInfo info = MakePacketInfo("192.168.2.20", "192.168.1.10", InterfaceId::Null());
+
+    EXPECT_TRUE(IsAccepted(info, addresses));
+}
+
+TEST(TestPacketSourceFilter, RejectsIPv4WhenInterfaceHasNoAddresses)
+{
+    FakeAddressIterator addresses(Span<const FakeInterfaceAddress>{});
+    IPPacketInfo info = MakePacketInfo("192.168.1.20", "192.168.1.10", kInterfaceA);
+
+    EXPECT_FALSE(IsAccepted(info, addresses));
+}
+
+TEST(TestPacketSourceFilter, ChecksIPv4SourceWhenDestinationIsUnknown)
+{
+    IPPacketInfo onSubnet  = MakePacketInfo("192.168.1.20", "::", kInterfaceA);
+    IPPacketInfo offSubnet = MakePacketInfo("192.168.2.20", "::", kInterfaceA);
+
+    FakeAddressIterator addresses{ Span<const FakeInterfaceAddress>(kIPv4Addresses) };
+    EXPECT_TRUE(IsAccepted(onSubnet, addresses));
+
+    FakeAddressIterator addressesAgain{ Span<const FakeInterfaceAddress>(kIPv4Addresses) };
+    EXPECT_FALSE(IsAccepted(offSubnet, addressesAgain));
 }
 
 TEST(TestPacketSourceFilter, IPv6PrefixDoesNotMatchIPv4Source)

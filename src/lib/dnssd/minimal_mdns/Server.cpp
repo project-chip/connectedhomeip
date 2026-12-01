@@ -525,17 +525,19 @@ void ServerBase::OnUdpPacketReceived(chip::Inet::UDPEndPoint * endPoint, chip::S
         return;
     }
 
+    // IPv6 source checks using the on-link prefixes required by RFC 6762 will
+    // be added in a subsequent PR. Preserve IPv6 acceptance for queries and responses.
     if (HeaderRef(const_cast<uint8_t *>(data.Start())).GetFlags().IsQuery())
     {
         // Only consider queries that are received on the same interface we are listening on.
         // Without this, queries show up on all addresses on all interfaces, resulting
         // in more replies than one would expect.
-        if ((endPoint->GetBoundInterface() == info->Interface) && srv->IsFromLocalLink(*info))
+        if ((endPoint->GetBoundInterface() == info->Interface) && (info->SrcAddress.IsIPv6() || srv->IsFromLocalLink(*info)))
         {
             srv->mDelegate->OnQuery(data, info);
         }
     }
-    else if (srv->IsFromLocalLink(*info))
+    else if (info->SrcAddress.IsIPv6() || srv->IsFromLocalLink(*info))
     {
         srv->mDelegate->OnResponse(data, info);
     }
@@ -549,9 +551,9 @@ bool ServerBase::IsFromLocalLink(const chip::Inet::IPPacketInfo & info) const
     }
 
 #if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
-    // The Zephyr interface address iterator reports no IPv4 subnets and /128 for IPv6
-    // addresses without an on-link prefix, so it cannot be used to check the source.
-    // TODO: check the source with the Zephyr net_if_ipv4/net_if_ipv6 on-link APIs.
+    // The Zephyr address iterator does not provide IPv4 subnets or a complete
+    // set of IPv6 on-link prefixes for the RFC 6762 source checks.
+    // TODO: check sources with the Zephyr net_if_ipv4/net_if_ipv6 on-link APIs.
     return true;
 #else
     chip::Inet::InterfaceAddressIterator interfaceAddresses;

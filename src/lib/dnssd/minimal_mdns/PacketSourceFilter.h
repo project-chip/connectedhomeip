@@ -25,10 +25,8 @@
 namespace mdns {
 namespace Minimal {
 
-// RFC 6762 sections 5.5 and 11 recommend that mDNS only accept packets from the
-// local link of the interface they were received on. A packet is from the local
-// link if IsLinkScoped() or IsFromAttachedSubnet() returns true for it.
-// IsLinkScoped() needs no interface state, so callers check it first.
+// RFC 6762 sections 5.5 and 11 describe mDNS source address checks.
+// IsLinkScoped() needs no interface state, so callers check it before IsFromAttachedSubnet().
 
 /// Returns true if the addresses of the packet described by `info` show that it
 /// came from the local link: it was sent to `mdnsGroup`, which routers do not
@@ -45,6 +43,9 @@ inline bool IsLinkScoped(const chip::Inet::IPPacketInfo & info, const chip::Inet
 /// Returns true if the source of the packet described by `info` is inside a
 /// subnet that `addresses` reports for `info.Interface` (for any interface if
 /// `info.Interface` is not set).
+///
+/// IPv6 address prefixes do not establish on-link status under RFC 6762 section 11.
+/// IPv6 on-link checks will be added in a subsequent PR.
 ///
 /// `AddressIterator` must provide the methods of chip::Inet::InterfaceAddressIterator
 /// that are used below.
