@@ -227,11 +227,16 @@ Status CameraAVSettingsUserLevelManager::DPTZRelativeMove(uint16_t aVideoStreamI
                 if (viewportAR > 0)
                 {
                     // Positive ZoomDelta makes the viewport smaller, negative larger; the percentage applies to the area.
-                    int64_t newSize = originalWidth * originalHeight * (100 - zoomDelta) / 100;
-                    newSize         = std::max(newSize, static_cast<int64_t>(minResolution.width) * minResolution.height);
+                    int64_t newSize   = originalWidth * originalHeight * (100 - zoomDelta) / 100;
+                    int32_t newWidth  = minResolution.width;
+                    int32_t newHeight = minResolution.height;
 
-                    int32_t newWidth  = static_cast<int32_t>(round(sqrt(newSize * viewportAR)));
-                    int32_t newHeight = static_cast<int32_t>(newWidth / viewportAR);
+                    // A zoom to the minimum area or below gives exactly MinViewport, even when its aspect ratio differs.
+                    if (newSize > static_cast<int64_t>(minResolution.width) * minResolution.height)
+                    {
+                        newWidth  = static_cast<int32_t>(round(sqrt(newSize * viewportAR)));
+                        newHeight = static_cast<int32_t>(newWidth / viewportAR);
+                    }
 
                     x1 = (x1 + x2 - newWidth) / 2;
                     x2 = x1 + newWidth;
