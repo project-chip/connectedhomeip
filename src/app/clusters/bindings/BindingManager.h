@@ -23,6 +23,7 @@
 #include <app/server/Server.h>
 #include <credentials/FabricTable.h>
 #include <lib/core/CHIPPersistentStorageDelegate.h>
+#include <lib/support/IntrusiveList.h>
 
 namespace chip {
 namespace app {
@@ -68,6 +69,10 @@ struct ManagerInitParams
  *  - The binding cluster adds a unicast entry to the binding table.
  *  - A watched cluster changes with a unicast binding but we cannot find an active connection to the peer.
  *
+ * Call Shutdown on the Matter event loop or with the stack lock held before destroying callback state or
+ * shutting down the fabric table, CASE session manager, storage, or platform memory. Destruction calls
+ * Shutdown as a fallback and requires those dependencies if Shutdown has not already been called.
+ *
  * The class uses an LRU mechanism to choose the connection to eliminate when there is no space for a new connection.
  * The BindingManager class will not actively re-establish connection and will connect on-demand (when binding cluster
  * or watched cluster is changed).
@@ -77,6 +82,7 @@ class Manager : public chip::FabricTable::Delegate
 {
 public:
     Manager() {}
+    ~Manager() override;
 
     void RegisterBoundDeviceChangedHandler(BoundDeviceChangedHandler handler) { mBoundDeviceChangedHandler = handler; }
 
@@ -91,6 +97,13 @@ public:
     }
 
     CHIP_ERROR Init(const ManagerInitParams & params);
+
+    /**
+     * Cancels this manager's CASE callbacks, releases queued notification contexts, and unregisters the fabric delegate.
+     * Shared CASE setups may continue for other owners. Requires the Matter event loop or the stack lock and live dependencies.
+     * Shutdown is final and safe to call repeatedly, including before Init. Release callbacks cannot submit new work.
+     */
+    void Shutdown();
 
     /*
      * Notifies the BindingManager that a new unicast binding is created.
@@ -163,13 +176,21 @@ private:
      * that was called when it establishes the connections asynchronously.
      *
      */
-    class ConnectionCallback
+    class ConnectionCallback : public IntrusiveListNodeBase<>
     {
     public:
         ConnectionCallback(Manager & bindingManager) :
             mBindingManager(bindingManager), mOnConnectedCallback(HandleDeviceConnected, this),
             mOnConnectionFailureCallback(HandleDeviceConnectionFailure, this)
-        {}
+        {
+            mBindingManager.mConnectionCallbacks.PushBack(this);
+        }
+
+        ~ConnectionCallback()
+        {
+            mOnConnectedCallback.Cancel();
+            mOnConnectionFailureCallback.Cancel();
+        }
 
         Callback::Callback<OnDeviceConnected> * GetOnDeviceConnected() { return &mOnConnectedCallback; }
         Callback::Callback<OnDeviceConnectionFailure> * GetOnDeviceConnectionFailure() { return &mOnConnectionFailureCallback; }
@@ -178,15 +199,17 @@ private:
         static void HandleDeviceConnected(void * context, Messaging::ExchangeManager & exchangeMgr,
                                           const SessionHandle & sessionHandle)
         {
-            ConnectionCallback * _this = static_cast<ConnectionCallback *>(context);
-            _this->mBindingManager.HandleDeviceConnected(exchangeMgr, sessionHandle);
-            Platform::Delete(_this);
+            Platform::UniquePtr<ConnectionCallback> self(static_cast<ConnectionCallback *>(context));
+            auto & manager = self->mBindingManager;
+            manager.mConnectionCallbacks.Remove(self.get());
+            manager.HandleDeviceConnected(exchangeMgr, sessionHandle);
         }
         static void HandleDeviceConnectionFailure(void * context, const ScopedNodeId & peerId, CHIP_ERROR error)
         {
-            ConnectionCallback * _this = static_cast<ConnectionCallback *>(context);
-            _this->mBindingManager.HandleDeviceConnectionFailure(peerId, error);
-            Platform::Delete(_this);
+            Platform::UniquePtr<ConnectionCallback> self(static_cast<ConnectionCallback *>(context));
+            auto & manager = self->mBindingManager;
+            manager.mConnectionCallbacks.Remove(self.get());
+            manager.HandleDeviceConnectionFailure(peerId, error);
         }
 
         Manager & mBindingManager;
@@ -196,6 +219,9 @@ private:
 
     void OnFabricRemoved(const chip::FabricTable & fabricTable, chip::FabricIndex fabricIndex) override
     {
+        VerifyOrReturn(!mIsShuttingDown);
+        FabricRemoved(fabricIndex);
+        VerifyOrReturn(!mIsShuttingDown);
         auto & bindingTable = GetBindingTable();
         auto iter           = bindingTable.begin();
         while (iter != bindingTable.end())
@@ -209,17 +235,19 @@ private:
                 ++iter;
             }
         }
-        FabricRemoved(fabricIndex);
     }
 
     static Manager sBindingManager;
 
     CHIP_ERROR EstablishConnection(const ScopedNodeId & nodeId);
 
+    IntrusiveList<ConnectionCallback> mConnectionCallbacks;
     Table mBindingTable;
     PendingNotificationMap mPendingNotificationMap{ mBindingTable };
-    BoundDeviceChangedHandler mBoundDeviceChangedHandler;
+    BoundDeviceChangedHandler mBoundDeviceChangedHandler = nullptr;
     ManagerInitParams mInitParams;
+    bool mIsShuttingDown   = false;
+    bool mRemovingBindings = false;
 
     void HandleDeviceConnected(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle);
     void HandleDeviceConnectionFailure(const ScopedNodeId & peerId, CHIP_ERROR error);

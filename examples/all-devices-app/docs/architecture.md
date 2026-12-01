@@ -300,7 +300,16 @@ following guidelines:
 
 ---
 
-## 5. Subsystem Design Documents
+## 5. Binding Manager Lifecycle
+
+Call `Binding::Manager::Shutdown()` on the Matter event loop or with the stack
+lock held before destroying notification callback state, devices, or server
+dependencies. Shutdown cancels the manager's CASE callbacks and releases queued
+notification contexts. Shared CASE setups can continue for other owners.
+Shutdown is final and repeated calls are safe. The destructor calls Shutdown as
+a fallback, so dependencies must still be alive unless shutdown was explicit.
+
+## 6. Subsystem Design Documents
 
 Detailed architecture specifications for application subsystems:
 
