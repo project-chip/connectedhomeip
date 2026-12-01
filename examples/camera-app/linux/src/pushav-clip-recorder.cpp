@@ -487,15 +487,20 @@ void PushAVClipRecorder::Start()
         mDeinitializeRecorder = true;
     }
 
-    if (mWorkerThread.joinable())
-    {
-        mWorkerThread.join();
-    }
+    WaitForWorkerExit();
 
     SetRecorderStatus(true);
     mWorkerThread = std::thread(&PushAVClipRecorder::StartClipRecording, this);
     ChipLogProgress(Camera, "Recording started for sessionID: %" PRIu64 " Track name: %s", mClipInfo.mSessionNumber,
                     mClipInfo.mTrackName.c_str());
+}
+
+void PushAVClipRecorder::WaitForWorkerExit()
+{
+    if (mWorkerThread.joinable())
+    {
+        mWorkerThread.join();
+    }
 }
 
 void PushAVClipRecorder::Stop()

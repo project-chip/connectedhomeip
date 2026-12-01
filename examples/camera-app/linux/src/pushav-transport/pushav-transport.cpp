@@ -466,6 +466,7 @@ void PushAVTransport::StartRecordingAndStreaming()
         mManager->ResetTransportSinkStateForTransport(this);
     }
 
+    mRecorder->WaitForWorkerExit();
     uint64_t sessionNumber = StartNewSession();
     mRecorder->Start();
     mStreaming = true;
