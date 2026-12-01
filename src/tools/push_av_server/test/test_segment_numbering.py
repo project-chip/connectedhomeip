@@ -123,29 +123,70 @@ class TestCmafIngestWithoutManifest:
 
         assert any("uploaded before init segment" in e for e in errors)
 
-    def test_first_session_must_be_1(self):
-        """The first upload of a stream is rejected when it is not in session_1."""
+    def test_first_session_above_1_reported_once(self):
+        """A first upload above session_1 is reported once, and later uploads in that session are accepted."""
         validator = MatterCMAFUploadValidator()
         stream = Stream(id=1, interface=SupportedIngestInterface.cmaf)
 
         errors = _api_upload(validator, stream, "session_7/video/video", "init")
 
-        assert any("expected session 1, received session 7" in e for e in errors)
-        assert stream.sessions == []
+        assert errors == ["Session number must be sequential and start from 1: expected session 1, received session 7"]
+        assert [s.id for s in stream.sessions] == [7]
+        assert _api_upload(validator, stream, "session_7/video/segment_1001", "m4s") == []
+        assert _api_upload(validator, stream, "session_8/video/video", "init") == []
 
-    def test_skipped_and_stale_session_rejected(self):
-        """Session numbers must follow the current session by 1, and older ones are rejected."""
+    def test_skipped_session_reported_once(self):
+        """A session number above the next one starts that session and reports the gap on its first upload only."""
+        validator = MatterCMAFUploadValidator()
+        stream = Stream(id=1, interface=SupportedIngestInterface.cmaf)
+        assert _api_upload(validator, stream, "session_1/video/video", "init") == []
+        assert _api_upload(validator, stream, "session_1/video/segment_1001", "m4s") == []
+
+        errors = _api_upload(validator, stream, "session_3/video/video", "init")
+        assert errors == ["Session number must be sequential and start from 1: expected session 2, received session 3"]
+
+        assert _api_upload(validator, stream, "session_3/video/segment_1001", "m4s") == []
+        assert _api_upload(validator, stream, "session_3/video/segment_1002", "m4s") == []
+        assert _api_upload(validator, stream, "session_4/video/video", "init") == []
+        assert _api_upload(validator, stream, "session_4/video/segment_1001", "m4s") == []
+        assert [s.id for s in stream.sessions] == [1, 3, 4]
+        assert stream.sessions[1].tracks["video"].state == TrackState.SEGMENTS_UPLOADING
+
+    def test_skipped_session_on_media_segment_reported_once(self):
+        """A skipped session revealed by a media segment is reported with the missing init, then follows session N."""
         validator = MatterCMAFUploadValidator()
         stream = Stream(id=1, interface=SupportedIngestInterface.cmaf)
         assert _api_upload(validator, stream, "session_1/video/video", "init") == []
 
-        errors = _api_upload(validator, stream, "session_3/video/video", "init")
-        assert any("expected session 1, received session 3" in e for e in errors)
+        errors = _api_upload(validator, stream, "session_3/video/segment_1001", "m4s")
 
+        assert errors[0] == "Session number must be sequential and start from 1: expected session 2, received session 3"
+        assert any("uploaded before init segment" in e for e in errors)
+        assert [s.id for s in stream.sessions] == [1, 3]
+        assert _api_upload(validator, stream, "session_4/video/video", "init") == []
+
+    @pytest.mark.parametrize("path,ext", [("session_1/video/segment_1001", "m4s"), ("session_1/video/video", "init")])
+    def test_older_session_rejected(self, path, ext):
+        """An upload for a session before the current one is rejected, and the error names both accepted sessions."""
+        validator = MatterCMAFUploadValidator()
+        stream = Stream(id=1, interface=SupportedIngestInterface.cmaf)
+        assert _api_upload(validator, stream, "session_1/video/video", "init") == []
         assert _api_upload(validator, stream, "session_2/video/video", "init") == []
-        errors = _api_upload(validator, stream, "session_1/video/segment_1001", "m4s")
-        assert any("expected session 2, received session 1" in e for e in errors)
-        assert len(stream.sessions) == 2
+
+        errors = _api_upload(validator, stream, path, ext)
+
+        assert errors == ["Session number must be sequential and start from 1: expected session 2 or 3, received session 1"]
+        assert [s.id for s in stream.sessions] == [1, 2]
+
+    def test_session_0_rejected_on_new_stream(self):
+        """Session 0 is below the first session number and creates no session."""
+        validator = MatterCMAFUploadValidator()
+        stream = Stream(id=1, interface=SupportedIngestInterface.cmaf)
+
+        errors = _api_upload(validator, stream, "session_0/video/video", "init")
+
+        assert errors == ["Session number must be sequential and start from 1: expected session 1, received session 0"]
+        assert stream.sessions == []
 
     def test_gap_rejected(self):
         """A skipped segment number is rejected without a manifest-created session."""
@@ -203,9 +244,9 @@ class TestCmafIngestWithoutManifest:
         uploads_before = len(session_2.uploaded_segments)
 
         errors = _api_upload(validator, stream, "session_1/video/segment_1002", "m4s")
-        assert any("expected session 2, received session 1" in e for e in errors)
+        assert any("expected session 2 or 3, received session 1" in e for e in errors)
         errors = _api_upload(validator, stream, "session_1/audio/audio", "init")
-        assert any("expected session 2, received session 1" in e for e in errors)
+        assert any("expected session 2 or 3, received session 1" in e for e in errors)
 
         assert session_2.tracks["video"].segment_count == 0
         assert session_2.tracks["video"].state == TrackState.INIT_UPLOADED

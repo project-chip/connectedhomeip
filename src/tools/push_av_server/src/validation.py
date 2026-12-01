@@ -247,31 +247,44 @@ class MatterCMAFUploadValidator:
         session: Session | None,
         file_path: str,
         ext: str
-    ) -> tuple[Session | None, str | None]:
-        """Return the session a cmaf-ingest upload belongs to, and an error if the upload must be rejected.
+    ) -> tuple[Session | None, str | None, str | None]:
+        """Return the session a cmaf-ingest upload belongs to, a rejection error, and a skipped-session error.
 
-        A cmaf-ingest stream has no manifest and no completion signal, so the first upload of session_N
-        starts session N. Uploads for the current session reuse it. An invalid path or any other session
-        number is an error, and the caller must not update any state for that upload.
+        A cmaf-ingest stream has no manifest and no completion signal, so the session comes from the upload path:
+
+        | session_N in the path     | result                                    |
+        |---------------------------|-------------------------------------------|
+        | current session           | reuse the current session                 |
+        | current + 1               | start session N                           |
+        | above current + 1         | start session N, report the skipped ones  |
+        | below current             | reject                                    |
+
+        The caller must not update any state for a rejected upload. A skipped-session error does not
+        reject the upload: the caller validates it in session N and reports the error with the result.
         """
         path_regex = self.segment_path_regex if ext == "m4s" else self.init_path_regex
         match = path_regex.match(file_path)
         if not match:
-            return session, "Path does not adhere to Matter's segment path format"
+            return session, "Path does not adhere to Matter's segment path format", None
 
         session_number = int(match.group("sessionNumber"))
-        next_session_id = len(stream.sessions) + 1
+        if session is not None and session_number == session.id:
+            return session, None, None
 
+        next_session_id = 1 if session is None else session.id + 1
         if session_number == next_session_id:
-            return stream.new_session(), None
-
-        if session is None or session_number != session.id:
-            expected_session_id = next_session_id if session is None else session.id
-            return session, (
+            return stream.new_session(session_number), None, None
+        if session_number > next_session_id:
+            return stream.new_session(session_number), None, (
                 f"Session number must be sequential and start from 1: "
-                f"expected session {expected_session_id}, received session {session_number}"
+                f"expected session {next_session_id}, received session {session_number}"
             )
-        return session, None
+
+        expected = f"session {next_session_id}" if session is None else f"session {session.id} or {next_session_id}"
+        return session, (
+            f"Session number must be sequential and start from 1: "
+            f"expected {expected}, received session {session_number}"
+        ), None
 
     def _validate_segment_upload(
         self,
@@ -283,11 +296,12 @@ class MatterCMAFUploadValidator:
     ) -> tuple[list[str], Session | None]:
         """Validate segment upload (m4s or init)."""
         errors = []
+        skipped_session_error = None
 
         if stream.interface == SupportedIngestInterface.cmaf:
-            session, session_error = self._select_cmaf_session(stream, session, file_path, ext)
-            if session_error:
-                return [session_error], session
+            session, rejection_error, skipped_session_error = self._select_cmaf_session(stream, session, file_path, ext)
+            if rejection_error:
+                return [rejection_error], session
 
         if session is not None:
             session.uploaded_segments.append((f"{file_path}.{ext}", f"{file_path}.{ext}.crt"))
@@ -417,5 +431,8 @@ class MatterCMAFUploadValidator:
                     except ValueError:
                         errors.append(
                             f"X-EXTINF-duration header must be a valid decimal floating-point value, received: {extinf_duration}")
+
+        if skipped_session_error:
+            errors.insert(0, skipped_session_error)
 
         return errors, session
