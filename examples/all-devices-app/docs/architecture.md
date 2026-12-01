@@ -300,7 +300,20 @@ following guidelines:
 
 ---
 
-## 5. Subsystem Design Documents
+## 5. Binding Shutdown
+
+The application owns the binding manager lifecycle. During shutdown, stop binding
+submissions and call `Binding::Manager::Shutdown()` before destroying devices or
+shutting down the server and platform memory. The call requires the Matter event
+loop or stack lock. Pending commands receive `CHIP_ERROR_CANCELLED`, and pending
+contexts are released while their owners are alive. Repeated shutdown calls are
+safe; the manager cannot be initialized again after shutdown.
+
+`BindingHandler::Shutdown()` only detaches the handler. Commands already sent
+through Invoke retain their response callbacks and require those callback
+contexts to remain alive until the exchanges complete or are shut down.
+
+## 6. Subsystem Design Documents
 
 Detailed architecture specifications for application subsystems:
 

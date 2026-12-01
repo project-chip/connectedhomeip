@@ -57,8 +57,7 @@ void BindingHandler::Shutdown()
     mIsShutDown      = true;
 }
 
-CHIP_ERROR BindingHandler::Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command,
-                                    System::Clock::Timeout caseTimeout)
+CHIP_ERROR BindingHandler::Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command)
 {
     VerifyOrReturnError(command != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INCORRECT_STATE,
@@ -72,8 +71,7 @@ CHIP_ERROR BindingHandler::Dispatch(EndpointId localEndpointId, Platform::Unique
 
     // On success the Binding::Manager owns the context and calls ReleaseContext once it no longer needs it.
     // On failure the context was not taken and must be released here.
-    CHIP_ERROR err = mBindingManager->DispatchCommand(localEndpointId, clusterId, context, HandleCommandFailure,
-                                                      *mExchangeManager->GetSessionManager()->SystemLayer(), caseTimeout);
+    CHIP_ERROR err = mBindingManager->DispatchCommand(localEndpointId, clusterId, context, HandleCommandFailure);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(AppServer, "Binding command admission failed: %" CHIP_ERROR_FORMAT, err.Format());
@@ -106,17 +104,14 @@ void BindingHandler::HandleBoundDeviceChanged(const Clusters::Binding::TableEntr
         bindingContext.command->Dispatch(UnicastBindingTarget{
             .exchangeManager = *peer_device->GetExchangeManager(),
             .session         = session.Value(),
-            .endpoint        = binding.remote,
-            .binding         = &binding,
+            .binding         = binding,
         });
         break;
     }
     case Clusters::Binding::MATTER_MULTICAST_BINDING:
         bindingContext.command->Dispatch(GroupBindingTarget{
             .exchangeManager = bindingContext.groupExchangeManager,
-            .fabricIndex     = binding.fabricIndex,
-            .groupId         = binding.groupId,
-            .binding         = &binding,
+            .binding         = binding,
         });
         break;
     default:

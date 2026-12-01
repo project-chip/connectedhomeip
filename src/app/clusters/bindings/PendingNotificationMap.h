@@ -18,9 +18,9 @@
 #include <app/clusters/bindings/binding-table.h>
 #include <credentials/FabricTable.h>
 #include <lib/core/DataModelTypes.h>
-#include <system/SystemLayer.h>
 
 #include <cstdint>
+#include <memory>
 
 namespace chip {
 namespace app {
@@ -35,42 +35,38 @@ using PendingNotificationContextReleaseHandler = void (*)(void * context);
 
 using PendingCommandFailureHandler = void (*)(const TableEntry & binding, void * context, CHIP_ERROR error);
 
-class PendingNotificationMap;
-
 class PendingNotificationContext
 {
 public:
-    PendingNotificationContext(void * context, PendingNotificationContextReleaseHandler contextReleaseHandler,
-                               PendingCommandFailureHandler failureHandler = nullptr) :
-        mFailureHandler(failureHandler),
-        mContext(context), mPendingNotificationContextReleaseHandler(contextReleaseHandler)
+    PendingNotificationContext(void * context, PendingNotificationContextReleaseHandler contextReleaseHandler) :
+        mContext(context), mConsumersNumber(0), mIsCommand(0), mPendingNotificationContextReleaseHandler(contextReleaseHandler)
     {}
-    ~PendingNotificationContext()
+    PendingNotificationContext(const PendingNotificationContext &)             = delete;
+    PendingNotificationContext & operator=(const PendingNotificationContext &) = delete;
+
+    /// Releases an unqueued context without calling its release handler. Use instead of Platform::Delete.
+    void Destroy();
+    struct Deleter
     {
-        if (mSystemLayer != nullptr)
+        void operator()(PendingNotificationContext * context) const
         {
-            mSystemLayer->CancelTimer(HandleTimeout, this);
+            if (context != nullptr)
+            {
+                context->Destroy();
+            }
         }
-    }
-    bool HasExpired() const { return IsCommand() && System::SystemClock().GetMonotonicTimestamp() >= mDeadline; }
-    bool IsCommand() const { return mFailureHandler != nullptr; }
-    void Failed(const TableEntry & binding, CHIP_ERROR error)
-    {
-        if (mFailureHandler != nullptr && error != CHIP_NO_ERROR)
-        {
-            mFailureHandler(binding, mContext, error);
-        }
-    }
-    CHIP_ERROR StartTimer(PendingNotificationMap & map, System::Layer & layer, System::Clock::Timeout timeout)
-    {
-        mDeadline    = System::SystemClock().GetMonotonicTimestamp() + timeout;
-        mMap         = &map;
-        mSystemLayer = &layer;
-        return layer.StartTimer(timeout, HandleTimeout, this);
-    }
+    };
+    using UniquePtr = std::unique_ptr<PendingNotificationContext, Deleter>;
+
+    bool IsCommand() const { return mIsCommand != 0; }
+    void Failed(const TableEntry & binding, CHIP_ERROR error);
     void * GetContext() { return mContext; };
     uint32_t GetConsumersNumber() { return mConsumersNumber; }
-    void IncrementConsumersNumber() { mConsumersNumber++; }
+    void IncrementConsumersNumber()
+    {
+        VerifyOrDie(mConsumersNumber < kMaxConsumers);
+        ++mConsumersNumber;
+    }
     void DecrementConsumersNumber()
     {
         VerifyOrDie(mConsumersNumber > 0);
@@ -81,18 +77,17 @@ public:
             {
                 mPendingNotificationContextReleaseHandler(mContext);
             }
-            Platform::Delete(this);
+            Destroy();
         }
     }
 
 private:
-    System::Clock::Timestamp mDeadline = System::Clock::kZero;
-    PendingNotificationMap * mMap      = nullptr;
-    System::Layer * mSystemLayer       = nullptr;
-    static void HandleTimeout(System::Layer *, void * state);
-    PendingCommandFailureHandler mFailureHandler = nullptr;
+    friend class PendingNotificationMap;
+    static constexpr uint32_t kMaxConsumers = UINT32_MAX >> 1;
+
     void * mContext;
-    uint32_t mConsumersNumber = 0;
+    uint32_t mConsumersNumber : 31;
+    uint32_t mIsCommand : 1;
     PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler;
 };
 
@@ -103,7 +98,7 @@ public:
     PendingNotificationContext * mContext;
 };
 
-// The pool for all the pending commands.
+// Pending state notifications and commands, ordered by acceptance.
 class PendingNotificationMap
 {
 public:
@@ -152,12 +147,15 @@ public:
     /// Coalesces notifications, but returns BUSY without changing either context if either entry is a command.
     CHIP_ERROR AddPendingNotification(uint8_t bindingEntryId, PendingNotificationContext * context);
 
-    bool HasPendingNotification(uint8_t bindingEntryId, bool commandsOnly = false) const;
+    bool HasPendingNotification(uint8_t bindingEntryId) const;
+    bool HasPendingCommand(uint8_t bindingEntryId) const;
     void RemoveEntry(uint8_t bindingEntryId, CHIP_ERROR error = CHIP_ERROR_CANCELLED);
     /// Bulk removals exclude entries accepted during their callbacks.
     void RemoveContext(PendingNotificationContext * context, CHIP_ERROR error);
 
     void RemoveAllEntriesForNode(const ScopedNodeId & nodeId);
+    /// Retains state notifications and commands accepted during failure callbacks.
+    void FailCommandsForNode(const ScopedNodeId & nodeId, CHIP_ERROR error);
 
     void RemoveAllEntriesForFabric(FabricIndex fabric);
 
@@ -166,23 +164,36 @@ public:
         mPendingNotificationContextReleaseHandler = handler;
     }
 
+    /// Commands allocate their failure callback separately from the legacy context fields, in the same allocation.
+    /// Until queued, the caller owns the result and must use Destroy or UniquePtr to release it.
     PendingNotificationContext * NewPendingNotificationContext(void * context,
-                                                               PendingCommandFailureHandler failureHandler = nullptr)
-    {
-        return Platform::New<PendingNotificationContext>(context, mPendingNotificationContextReleaseHandler, failureHandler);
-    };
+                                                               PendingCommandFailureHandler failureHandler = nullptr);
 
 private:
+    struct RemovalCursor
+    {
+        explicit RemovalCursor(PendingNotificationMap & map) : mMap(map), mPrevious(map.mActiveRemoval), mEnd(map.mNumEntries)
+        {
+            mMap.mActiveRemoval = this;
+        }
+        ~RemovalCursor() { mMap.mActiveRemoval = mPrevious; }
+        RemovalCursor(const RemovalCursor &)             = delete;
+        RemovalCursor & operator=(const RemovalCursor &) = delete;
+
+        PendingNotificationMap & mMap;
+        RemovalCursor * mPrevious;
+        uint8_t mEnd;
+    };
+
     uint8_t mPendingBindingEntries[kMaxPendingNotifications];
     PendingNotificationContext * mPendingContexts[kMaxPendingNotifications];
-    uint64_t mPendingSequences[kMaxPendingNotifications];
     PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler = nullptr;
 
     Table & mBindingTable;
 
-    uint64_t mLastSequence = 0;
-    uint8_t mNumEntries    = 0;
-    bool mIsShuttingDown   = false;
+    RemovalCursor * mActiveRemoval = nullptr;
+    uint8_t mNumEntries            = 0;
+    bool mIsShuttingDown           = false;
 };
 
 } // namespace Binding

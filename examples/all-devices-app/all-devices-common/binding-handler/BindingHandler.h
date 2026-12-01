@@ -72,6 +72,7 @@ public:
      * Shutdown is final: subsequent Dispatch and Init calls fail with CHIP_ERROR_INCORRECT_STATE. Unicast
      * commands already queued in the manager are still sent if the session to the peer is established
      * later, and are released as usual. Safe to call when not initialized.
+     * The manager's owner must call Manager::Shutdown before destroying callback state or server dependencies.
      */
     void Shutdown();
 
@@ -86,7 +87,7 @@ public:
      *
      * A conflicting pending unicast target rejects the entire submission with CHIP_ERROR_BUSY before
      * any send. Errors transfer no ownership to the manager and invoke no completion callbacks.
-     * Success transfers ownership; each target is dispatched or fails within caseTimeout (default 30s).
+     * Success transfers ownership; each target is dispatched or reports a session establishment failure.
      * No matching bindings is a successful no-op with no target callbacks.
      * Removal of a pending binding reports CHIP_ERROR_CANCELLED. Shutdown does not cancel accepted work.
      * DispatchSimple reports each target's response or local group send via options.onComplete, possibly
@@ -94,8 +95,7 @@ public:
      * Custom commands own their response callbacks; their Failed method receives pre-send failures.
      * Ownership of command always transfers; command may be destroyed before returning or before responses.
      */
-    CHIP_ERROR Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command,
-                        System::Clock::Timeout caseTimeout = System::Clock::Seconds16(30));
+    CHIP_ERROR Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command);
 
     /**
      * Wraps a standard cluster command struct in a SimpleBindingCommand and calls Dispatch.
@@ -104,10 +104,10 @@ public:
     template <typename CommandType>
     CHIP_ERROR DispatchSimple(EndpointId localEndpointId, const CommandType & commandPayload, BindingCommandOptions options = {})
     {
-        VerifyOrReturnError(options.caseTimeout.count() > 0 && options.responseTimeout.count() > 0, CHIP_ERROR_INVALID_ARGUMENT);
+        VerifyOrReturnError(options.responseTimeout.count() > 0, CHIP_ERROR_INVALID_ARGUMENT);
         Platform::UniquePtr<BindingCommand> command(Platform::New<SimpleBindingCommand<CommandType>>(commandPayload, options));
         VerifyOrReturnError(command != nullptr, CHIP_ERROR_NO_MEMORY);
-        return Dispatch(localEndpointId, std::move(command), options.caseTimeout);
+        return Dispatch(localEndpointId, std::move(command));
     }
 
 private:

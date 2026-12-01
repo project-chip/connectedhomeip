@@ -71,6 +71,101 @@ struct PendingRecord
     }
 };
 
+TEST_F(TestPendingNotificationMap, NotificationContextRetainsLegacySize)
+{
+    struct LegacyContextLayout
+    {
+        void * context;
+        uint32_t consumers;
+        PendingNotificationContextReleaseHandler releaseHandler;
+    };
+    EXPECT_EQ(sizeof(PendingNotificationContext), sizeof(LegacyContextLayout));
+}
+
+TEST_F(TestPendingNotificationMap, PendingQueriesDistinguishNotificationsAndCommands)
+{
+    TestPersistentStorageDelegate storage;
+    Table table;
+    table.SetPersistentStorage(&storage);
+    ASSERT_SUCCESS(table.Add(TableEntry::ForNode(1, 123, 1, 2, 6)));
+    PendingRecord record;
+    PendingNotificationMap map(table);
+    map.RegisterPendingNotificationContextReleaseHandler(PendingRecord::Release);
+    EXPECT_FALSE(map.HasPendingNotification(0));
+    EXPECT_FALSE(map.HasPendingCommand(0));
+    ASSERT_SUCCESS(map.AddPendingNotification(0, nullptr));
+    EXPECT_TRUE(map.HasPendingNotification(0));
+    EXPECT_FALSE(map.HasPendingCommand(0));
+    map.RemoveEntry(0);
+    auto * command = map.NewPendingNotificationContext(&record, PendingRecord::Failed);
+    ASSERT_NE(command, nullptr);
+    EXPECT_TRUE(command->IsCommand());
+    ASSERT_SUCCESS(map.AddPendingNotification(0, command));
+    EXPECT_TRUE(map.HasPendingNotification(0));
+    EXPECT_TRUE(map.HasPendingCommand(0));
+    map.RemoveEntry(0);
+    EXPECT_FALSE(map.HasPendingNotification(0));
+    EXPECT_FALSE(map.HasPendingCommand(0));
+    EXPECT_EQ(record.failures, 1);
+    EXPECT_EQ(record.releases, 1);
+}
+
+TEST_F(TestPendingNotificationMap, NestedRemovalsPreserveEntriesAcceptedAfterTheirBoundaries)
+{
+    TestPersistentStorageDelegate storage;
+    Table table;
+    table.SetPersistentStorage(&storage);
+    ASSERT_SUCCESS(table.Add(TableEntry::ForNode(1, 123, 1, 1, 6)));
+    ASSERT_SUCCESS(table.Add(TableEntry::ForNode(1, 123, 1, 2, 6)));
+    struct Record
+    {
+        PendingNotificationMap * map = nullptr;
+        int firstFailures            = 0;
+        int secondFailures           = 0;
+        int releases                 = 0;
+        static void Released(void * context) { ++static_cast<Record *>(context)->releases; }
+        static void Failed(const TableEntry & binding, void * context, CHIP_ERROR error)
+        {
+            EXPECT_EQ(error, CHIP_ERROR_CANCELLED);
+            auto & record  = *static_cast<Record *>(context);
+            int & failures = binding.remote == 1 ? record.firstFailures : record.secondFailures;
+            ++failures;
+            if (failures == 1)
+            {
+                PendingNotificationContext::UniquePtr replacement(record.map->NewPendingNotificationContext(context, Failed));
+                ASSERT_NE(replacement, nullptr);
+                const auto admission =
+                    record.map->AddPendingNotification(static_cast<uint8_t>(binding.remote - 1), replacement.get());
+                ASSERT_SUCCESS(admission);
+                replacement.release();
+                if (binding.remote == 1)
+                {
+                    record.map->RemoveAllEntriesForFabric(1);
+                }
+            }
+        }
+    } record;
+    PendingNotificationMap map(table);
+    record.map = &map;
+    map.RegisterPendingNotificationContextReleaseHandler(Record::Released);
+    for (uint8_t binding = 0; binding < 2; ++binding)
+    {
+        auto * context = map.NewPendingNotificationContext(&record, Record::Failed);
+        ASSERT_NE(context, nullptr);
+        ASSERT_SUCCESS(map.AddPendingNotification(binding, context));
+    }
+    map.RemoveAllEntriesForNode(ScopedNodeId(123, 1));
+    EXPECT_EQ(record.firstFailures, 2);
+    EXPECT_EQ(record.secondFailures, 1);
+    EXPECT_EQ(record.releases, 3);
+    EXPECT_FALSE(map.HasPendingNotification(0));
+    EXPECT_TRUE(map.HasPendingCommand(1));
+    map.Shutdown();
+    EXPECT_EQ(record.firstFailures, 2);
+    EXPECT_EQ(record.secondFailures, 2);
+    EXPECT_EQ(record.releases, 4);
+}
+
 TEST_F(TestPendingNotificationMap, CommandsCannotReplaceOrBeReplaced)
 {
     TestPersistentStorageDelegate storage;
@@ -91,7 +186,7 @@ TEST_F(TestPendingNotificationMap, CommandsCannotReplaceOrBeReplaced)
         EXPECT_EQ(map.AddPendingNotification(0, nullptr), CHIP_ERROR_BUSY);
         EXPECT_EQ(first.releases, 0);
         EXPECT_EQ(first.failures, 0);
-        Platform::Delete(other);
+        other->Destroy();
         ScopedNodeId peer;
         EXPECT_EQ(map.FindLRUConnectPeer(peer), CHIP_ERROR_NOT_FOUND);
     }
@@ -117,7 +212,7 @@ TEST_F(TestPendingNotificationMap, NotificationsStillCoalesceAndCommandsCannotRe
     auto * command = map.NewPendingNotificationContext(&record, PendingRecord::Failed);
     ASSERT_NE(command, nullptr);
     EXPECT_EQ(map.AddPendingNotification(0, command), CHIP_ERROR_BUSY);
-    Platform::Delete(command);
+    command->Destroy();
     EXPECT_EQ(record.releases, 0);
     ASSERT_SUCCESS(map.AddPendingNotification(0, nullptr));
     EXPECT_EQ(record.releases, 1);
@@ -127,7 +222,7 @@ TEST_F(TestPendingNotificationMap, NotificationsStillCoalesceAndCommandsCannotRe
 struct ReentrantRelease
 {
     PendingNotificationMap * map = nullptr;
-    Platform::UniquePtr<PendingNotificationContext> command;
+    PendingNotificationContext::UniquePtr command;
     int releases         = 0;
     CHIP_ERROR admission = CHIP_ERROR_INCORRECT_STATE;
 
@@ -165,7 +260,7 @@ TEST_F(TestPendingNotificationMap, ReentrantCommandRejectsOuterNotificationAndRe
     removed.command.reset(map.NewPendingNotificationContext(&accepted, PendingRecord::Failed));
     ASSERT_NE(removed.command, nullptr);
     const auto * command = removed.command.get();
-    Platform::UniquePtr<PendingNotificationContext> replacement(map.NewPendingNotificationContext(&rejected));
+    PendingNotificationContext::UniquePtr replacement(map.NewPendingNotificationContext(&rejected));
     ASSERT_NE(replacement, nullptr);
     map.RegisterPendingNotificationContextReleaseHandler(ReentrantRelease::QueueCommand);
     auto * original = map.NewPendingNotificationContext(&removed);
@@ -214,7 +309,7 @@ TEST_F(TestPendingNotificationMap, ReentrantShutdownRejectsOuterNotificationWith
     ASSERT_NE(original, nullptr);
     ASSERT_SUCCESS(map.AddPendingNotification(0, original));
     map.RegisterPendingNotificationContextReleaseHandler(PendingRecord::Release);
-    Platform::UniquePtr<PendingNotificationContext> replacement(map.NewPendingNotificationContext(&rejected));
+    PendingNotificationContext::UniquePtr replacement(map.NewPendingNotificationContext(&rejected));
     ASSERT_NE(replacement, nullptr);
 
     const auto error = map.AddPendingNotification(0, replacement.get());
@@ -238,6 +333,7 @@ TEST_F(TestPendingNotificationMap, ReentrantShutdownRejectsOuterNotificationWith
 enum class RemovalScope
 {
     kContext,
+    kCommandsForNode,
     kNode,
     kFabric,
 };
@@ -274,7 +370,7 @@ struct RemovalRecord
             EXPECT_SUCCESS(admission);
             if (admission != CHIP_NO_ERROR && record.reusedContext == nullptr)
             {
-                Platform::Delete(next);
+                next->Destroy();
             }
         }
     }
@@ -282,7 +378,7 @@ struct RemovalRecord
 
 TEST_F(TestPendingNotificationMap, BulkRemovalDoesNotSkipEntriesWhenCallbackEvictsEarlierPeer)
 {
-    for (const auto scope : { RemovalScope::kContext, RemovalScope::kNode, RemovalScope::kFabric })
+    for (const auto scope : { RemovalScope::kContext, RemovalScope::kCommandsForNode, RemovalScope::kNode, RemovalScope::kFabric })
     {
         TestPersistentStorageDelegate storage;
         Table table;
@@ -306,6 +402,9 @@ TEST_F(TestPendingNotificationMap, BulkRemovalDoesNotSkipEntriesWhenCallbackEvic
         case RemovalScope::kContext:
             map.RemoveContext(context, CHIP_ERROR_TIMEOUT);
             break;
+        case RemovalScope::kCommandsForNode:
+            map.FailCommandsForNode(ScopedNodeId(222, 1), CHIP_ERROR_CANCELLED);
+            break;
         case RemovalScope::kNode:
             map.RemoveAllEntriesForNode(ScopedNodeId(222, 1));
             break;
@@ -323,7 +422,7 @@ TEST_F(TestPendingNotificationMap, BulkRemovalDoesNotSkipEntriesWhenCallbackEvic
 
 TEST_F(TestPendingNotificationMap, BulkRemovalPreservesCommandsAcceptedDuringCallbacks)
 {
-    for (const auto scope : { RemovalScope::kContext, RemovalScope::kNode, RemovalScope::kFabric })
+    for (const auto scope : { RemovalScope::kContext, RemovalScope::kCommandsForNode, RemovalScope::kNode, RemovalScope::kFabric })
     {
         TestPersistentStorageDelegate storage;
         Table table;
@@ -347,6 +446,9 @@ TEST_F(TestPendingNotificationMap, BulkRemovalPreservesCommandsAcceptedDuringCal
         case RemovalScope::kContext:
             map.RemoveContext(context, CHIP_ERROR_TIMEOUT);
             break;
+        case RemovalScope::kCommandsForNode:
+            map.FailCommandsForNode(ScopedNodeId(222, 1), CHIP_ERROR_CANCELLED);
+            break;
         case RemovalScope::kNode:
             map.RemoveAllEntriesForNode(ScopedNodeId(222, 1));
             break;
@@ -358,7 +460,7 @@ TEST_F(TestPendingNotificationMap, BulkRemovalPreservesCommandsAcceptedDuringCal
         EXPECT_EQ(record.failures, 1);
         const int releasesBeforeShutdown = record.reusedContext == nullptr ? 1 : 0;
         EXPECT_EQ(record.releases, releasesBeforeShutdown);
-        EXPECT_TRUE(map.HasPendingNotification(0, true));
+        EXPECT_TRUE(map.HasPendingCommand(0));
         auto it = map.begin();
         ASSERT_NE(it, map.end());
         EXPECT_EQ(++it, map.end());
@@ -387,7 +489,7 @@ TEST_F(TestPendingNotificationMap, LruExcludesAllBindingsForPeerWithPendingComma
     EXPECT_SUCCESS(map.FindLRUConnectPeer(peer));
     EXPECT_EQ(peer, ScopedNodeId(456, 1));
     map.RemoveAllEntriesForNode(peer);
-    EXPECT_TRUE(map.HasPendingNotification(0, true));
+    EXPECT_TRUE(map.HasPendingCommand(0));
     EXPECT_EQ(map.FindLRUConnectPeer(peer), CHIP_ERROR_NOT_FOUND);
 }
 

@@ -33,8 +33,7 @@ namespace app {
 
 /** Per-target completion; copy the binding if retaining it beyond the callback.
  * Unicast success means an Invoke response succeeded. Group success means the local send succeeded.
- * BindingHandler supplies the original binding; direct SimpleBindingCommand dispatch without a binding
- * uses kInvalidEndpointId for the local endpoint. Callbacks run in the Matter context.
+ * The target is the original binding supplied during dispatch. Callbacks run in the Matter context.
  * The context must outlive all target callbacks, including callbacks after the command object is released.
  */
 struct BindingCommandCallback
@@ -52,14 +51,13 @@ struct BindingCommandCallback
     }
 };
 
-/** Both timeouts must be positive. CASE timeout only limits the wait before Invoke starts.
- * Response timeout limits the subsequent Invoke wait and cannot establish whether the peer executed it.
+/** Response timeout must be positive. Session establishment uses the CASE session manager timeouts.
+ * Response timeout limits the Invoke wait and cannot establish whether the peer executed it.
  * Callers must not automatically retry non-idempotent commands such as Toggle after a response timeout.
  */
 struct BindingCommandOptions
 {
     BindingCommandCallback onComplete;
-    System::Clock::Timeout caseTimeout     = System::Clock::Seconds16(30);
     System::Clock::Timeout responseTimeout = System::Clock::Seconds16(30);
 };
 
@@ -72,9 +70,7 @@ struct UnicastBindingTarget
     Messaging::ExchangeManager & exchangeManager;
     /** Secure session to the bound peer node. */
     const SessionHandle & session;
-    /** Endpoint on the bound peer node. */
-    EndpointId endpoint;
-    const Clusters::Binding::TableEntry * binding = nullptr;
+    const Clusters::Binding::TableEntry & binding;
 };
 
 /**
@@ -84,9 +80,7 @@ struct GroupBindingTarget
 {
     /** Exchange manager used to send group messages. */
     Messaging::ExchangeManager & exchangeManager;
-    FabricIndex fabricIndex;
-    GroupId groupId;
-    const Clusters::Binding::TableEntry * binding = nullptr;
+    const Clusters::Binding::TableEntry & binding;
 };
 
 /**
@@ -120,7 +114,7 @@ public:
      */
     virtual void Dispatch(const BindingTarget & target) = 0;
 
-    /// Called instead of Dispatch when a pending target expires or its binding is removed.
+    /// Called instead of Dispatch when session establishment fails or a pending binding is removed.
     virtual void Failed(const Clusters::Binding::TableEntry & target, CHIP_ERROR error)
     {
         ChipLogError(AppServer, "Pending binding command failed: %" CHIP_ERROR_FORMAT, error.Format());

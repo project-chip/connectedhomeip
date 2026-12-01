@@ -25,10 +25,54 @@ namespace app {
 namespace Clusters {
 namespace Binding {
 
-void PendingNotificationContext::HandleTimeout(System::Layer *, void * state)
+namespace {
+
+class PendingCommandContext : public PendingNotificationContext
 {
-    auto * context = static_cast<PendingNotificationContext *>(state);
-    context->mMap->RemoveContext(context, CHIP_ERROR_TIMEOUT);
+public:
+    PendingCommandContext(void * context, PendingNotificationContextReleaseHandler releaseHandler,
+                          PendingCommandFailureHandler failureHandler) :
+        PendingNotificationContext(context, releaseHandler), mFailureHandler(failureHandler)
+    {}
+
+    PendingCommandFailureHandler mFailureHandler;
+};
+
+} // namespace
+
+void PendingNotificationContext::Destroy()
+{
+    if (IsCommand())
+    {
+        Platform::Delete(static_cast<PendingCommandContext *>(this));
+    }
+    else
+    {
+        Platform::Delete(this);
+    }
+}
+
+void PendingNotificationContext::Failed(const TableEntry & binding, CHIP_ERROR error)
+{
+    if (IsCommand() && error != CHIP_NO_ERROR)
+    {
+        static_cast<PendingCommandContext *>(this)->mFailureHandler(binding, mContext, error);
+    }
+}
+
+PendingNotificationContext * PendingNotificationMap::NewPendingNotificationContext(void * context,
+                                                                                   PendingCommandFailureHandler failureHandler)
+{
+    if (failureHandler == nullptr)
+    {
+        return Platform::New<PendingNotificationContext>(context, mPendingNotificationContextReleaseHandler);
+    }
+    auto * command = Platform::New<PendingCommandContext>(context, mPendingNotificationContextReleaseHandler, failureHandler);
+    if (command != nullptr)
+    {
+        command->mIsCommand = 1;
+    }
+    return command;
 }
 
 void PendingNotificationMap::Shutdown()
@@ -71,27 +115,32 @@ CHIP_ERROR PendingNotificationMap::FindLRUConnectPeer(ScopedNodeId & nodeId)
     {
         value = UINT16_MAX;
     }
-    bool peerHasCommand[Table::kMaxBindingEntries] = {};
-    uint16_t appearIndex                           = 0;
+    constexpr uint16_t kCommandPending = UINT16_MAX - 1;
+    uint16_t appearIndex               = 0;
     for (PendingNotificationEntry pendingNotification : *this)
     {
         const uint8_t peer = bindingWithSamePeer[pendingNotification.mBindingEntryId];
-        lastAppear[peer]   = appearIndex;
-        peerHasCommand[peer] =
-            peerHasCommand[peer] || (pendingNotification.mContext != nullptr && pendingNotification.mContext->IsCommand());
+        if (pendingNotification.mContext != nullptr && pendingNotification.mContext->IsCommand())
+        {
+            lastAppear[peer] = kCommandPending;
+        }
+        else if (lastAppear[peer] != kCommandPending)
+        {
+            lastAppear[peer] = appearIndex;
+        }
         appearIndex++;
     }
     uint8_t lruBindingEntryIndex;
-    uint16_t minLastAppearValue = UINT16_MAX;
+    uint16_t minLastAppearValue = kCommandPending;
     for (uint8_t i = 0; i < Table::kMaxBindingEntries; i++)
     {
-        if (!peerHasCommand[i] && lastAppear[i] < minLastAppearValue)
+        if (lastAppear[i] < minLastAppearValue)
         {
             lruBindingEntryIndex = i;
             minLastAppearValue   = lastAppear[i];
         }
     }
-    if (minLastAppearValue < UINT16_MAX)
+    if (minLastAppearValue < kCommandPending)
     {
         TableEntry entry = mBindingTable.GetAt(static_cast<uint8_t>(lruBindingEntryIndex));
         nodeId           = ScopedNodeId(entry.nodeId, entry.fabricIndex);
@@ -103,21 +152,19 @@ CHIP_ERROR PendingNotificationMap::FindLRUConnectPeer(ScopedNodeId & nodeId)
 CHIP_ERROR PendingNotificationMap::AddPendingNotification(uint8_t bindingEntryId, PendingNotificationContext * context)
 {
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(!HasPendingNotification(bindingEntryId, true) &&
+    VerifyOrReturnError(!HasPendingCommand(bindingEntryId) &&
                             !(context != nullptr && context->IsCommand() && HasPendingNotification(bindingEntryId)),
                         CHIP_ERROR_BUSY);
     RemoveEntry(bindingEntryId);
     // Release callbacks may change admission state.
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(!HasPendingNotification(bindingEntryId, true) &&
+    VerifyOrReturnError(!HasPendingCommand(bindingEntryId) &&
                             !(context != nullptr && context->IsCommand() && HasPendingNotification(bindingEntryId)),
                         CHIP_ERROR_BUSY);
     if (mNumEntries == Table::kMaxBindingEntries)
     {
         return CHIP_ERROR_NO_MEMORY;
     }
-    VerifyOrReturnError(mLastSequence != UINT64_MAX, CHIP_ERROR_NO_MEMORY);
-    mPendingSequences[mNumEntries]      = ++mLastSequence;
     mPendingBindingEntries[mNumEntries] = bindingEntryId;
     mPendingContexts[mNumEntries]       = context;
     if (context)
@@ -128,12 +175,23 @@ CHIP_ERROR PendingNotificationMap::AddPendingNotification(uint8_t bindingEntryId
     return CHIP_NO_ERROR;
 }
 
-bool PendingNotificationMap::HasPendingNotification(uint8_t bindingEntryId, bool commandsOnly) const
+bool PendingNotificationMap::HasPendingNotification(uint8_t bindingEntryId) const
 {
     for (uint8_t i = 0; i < mNumEntries; ++i)
     {
-        if (mPendingBindingEntries[i] == bindingEntryId &&
-            (!commandsOnly || (mPendingContexts[i] != nullptr && mPendingContexts[i]->IsCommand())))
+        if (mPendingBindingEntries[i] == bindingEntryId)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PendingNotificationMap::HasPendingCommand(uint8_t bindingEntryId) const
+{
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingBindingEntries[i] == bindingEntryId && mPendingContexts[i] != nullptr && mPendingContexts[i]->IsCommand())
         {
             return true;
         }
@@ -151,12 +209,19 @@ void PendingNotificationMap::RemoveEntry(uint8_t bindingEntryId, CHIP_ERROR erro
         }
         auto * context           = mPendingContexts[i];
         const TableEntry binding = mBindingTable.GetAt(bindingEntryId);
+        // Entries accepted by callbacks are appended beyond every active removal's boundary.
+        for (auto * removal = mActiveRemoval; removal != nullptr; removal = removal->mPrevious)
+        {
+            if (i < removal->mEnd)
+            {
+                --removal->mEnd;
+            }
+        }
         --mNumEntries;
         for (uint8_t j = i; j < mNumEntries; ++j)
         {
             mPendingBindingEntries[j] = mPendingBindingEntries[j + 1];
             mPendingContexts[j]       = mPendingContexts[j + 1];
-            mPendingSequences[j]      = mPendingSequences[j + 1];
         }
         if (context != nullptr)
         {
@@ -170,10 +235,10 @@ void PendingNotificationMap::RemoveEntry(uint8_t bindingEntryId, CHIP_ERROR erro
 void PendingNotificationMap::RemoveContext(PendingNotificationContext * context, CHIP_ERROR error)
 {
     context->IncrementConsumersNumber();
-    const uint64_t lastSequence = mLastSequence;
-    for (uint8_t i = 0; i < mNumEntries;)
+    RemovalCursor removal(*this);
+    for (uint8_t i = 0; i < removal.mEnd;)
     {
-        if (mPendingSequences[i] <= lastSequence && mPendingContexts[i] == context)
+        if (mPendingContexts[i] == context)
         {
             RemoveEntry(mPendingBindingEntries[i], error);
             i = 0;
@@ -188,12 +253,11 @@ void PendingNotificationMap::RemoveContext(PendingNotificationContext * context,
 
 void PendingNotificationMap::RemoveAllEntriesForNode(const ScopedNodeId & nodeId)
 {
-    const uint64_t lastSequence = mLastSequence;
-    for (uint8_t i = 0; i < mNumEntries;)
+    RemovalCursor removal(*this);
+    for (uint8_t i = 0; i < removal.mEnd;)
     {
         const TableEntry entry = mBindingTable.GetAt(mPendingBindingEntries[i]);
-        if (mPendingSequences[i] <= lastSequence && entry.fabricIndex == nodeId.GetFabricIndex() &&
-            entry.nodeId == nodeId.GetNodeId())
+        if (entry.fabricIndex == nodeId.GetFabricIndex() && entry.nodeId == nodeId.GetNodeId())
         {
             RemoveEntry(mPendingBindingEntries[i]);
             i = 0;
@@ -205,12 +269,31 @@ void PendingNotificationMap::RemoveAllEntriesForNode(const ScopedNodeId & nodeId
     }
 }
 
+void PendingNotificationMap::FailCommandsForNode(const ScopedNodeId & nodeId, CHIP_ERROR error)
+{
+    RemovalCursor removal(*this);
+    for (uint8_t i = 0; i < removal.mEnd;)
+    {
+        const TableEntry entry = mBindingTable.GetAt(mPendingBindingEntries[i]);
+        if (mPendingContexts[i] != nullptr && mPendingContexts[i]->IsCommand() && entry.fabricIndex == nodeId.GetFabricIndex() &&
+            entry.nodeId == nodeId.GetNodeId())
+        {
+            RemoveEntry(mPendingBindingEntries[i], error);
+            i = 0;
+        }
+        else
+        {
+            ++i;
+        }
+    }
+}
+
 void PendingNotificationMap::RemoveAllEntriesForFabric(FabricIndex fabric)
 {
-    const uint64_t lastSequence = mLastSequence;
-    for (uint8_t i = 0; i < mNumEntries;)
+    RemovalCursor removal(*this);
+    for (uint8_t i = 0; i < removal.mEnd;)
     {
-        if (mPendingSequences[i] <= lastSequence && mBindingTable.GetAt(mPendingBindingEntries[i]).fabricIndex == fabric)
+        if (mBindingTable.GetAt(mPendingBindingEntries[i]).fabricIndex == fabric)
         {
             RemoveEntry(mPendingBindingEntries[i]);
             i = 0;

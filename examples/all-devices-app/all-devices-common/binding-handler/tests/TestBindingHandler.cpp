@@ -28,12 +28,14 @@
 #include <clusters/Chime/Commands.h>
 #include <clusters/Chime/Ids.h>
 #include <clusters/ClosureControl/Commands.h>
+#include <clusters/Groups/Commands.h>
 #include <clusters/Identify/Commands.h>
 #include <clusters/Identify/Ids.h>
 #include <clusters/OnOff/Commands.h>
 #include <clusters/OnOff/Ids.h>
 #include <credentials/GroupDataProviderImpl.h>
 #include <crypto/DefaultSessionKeystore.h>
+#include <lib/dnssd/Resolver.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/Defer.h>
 #include <lib/support/TestGroupData.h>
@@ -87,8 +89,8 @@ public:
         if (const auto * group = std::get_if<GroupBindingTarget>(&target))
         {
             mRecord->lastWasGroup    = true;
-            mRecord->fabricIndex     = group->fabricIndex;
-            mRecord->groupId         = group->groupId;
+            mRecord->fabricIndex     = group->binding.fabricIndex;
+            mRecord->groupId         = group->binding.groupId;
             mRecord->exchangeManager = &group->exchangeManager;
         }
         else if (const auto * unicast = std::get_if<UnicastBindingTarget>(&target))
@@ -133,6 +135,33 @@ TEST_F(TestBindingHandler, ShutdownWithoutInitIsSafe)
     EXPECT_FALSE(handler.IsInitialized());
 }
 
+class PendingResolver : public Dnssd::Resolver
+{
+public:
+    PendingResolver() : mPrevious(Dnssd::Resolver::Instance()) { Dnssd::Resolver::SetInstance(*this); }
+    ~PendingResolver() override { Dnssd::Resolver::SetInstance(mPrevious); }
+    CHIP_ERROR Init(Inet::EndPointManager<Inet::UDPEndPoint> *) override { return CHIP_NO_ERROR; }
+    bool IsInitialized() override { return true; }
+    void Shutdown() override {}
+    void SetOperationalDelegate(Dnssd::OperationalResolveDelegate *) override {}
+    CHIP_ERROR ResolveNodeId(const PeerId &) override
+    {
+        ++lookups;
+        return CHIP_NO_ERROR;
+    }
+    void NodeIdResolutionNoLongerNeeded(const PeerId &) override {}
+    CHIP_ERROR StartDiscovery(Dnssd::DiscoveryType, Dnssd::DiscoveryFilter, Dnssd::DiscoveryContext &) override
+    {
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
+    CHIP_ERROR StopDiscovery(Dnssd::DiscoveryContext &) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+    CHIP_ERROR ReconfirmRecord(const char *, Inet::IPAddress, Inet::InterfaceId) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+    int lookups = 0;
+
+private:
+    Dnssd::Resolver & mPrevious;
+};
+
 class GatedSessionSetupPool : public OperationalSessionSetupPool<2>
 {
 public:
@@ -175,7 +204,7 @@ public:
     void TearDown() override
     {
         mHandler.Shutdown();
-        GetFabricTable().RemoveFabricDelegate(&mBindingManager);
+        mBindingManager.Shutdown();
         mCASESessionManager.Shutdown();
         LoopbackMessagingContext::TearDown();
     }
@@ -193,6 +222,7 @@ protected:
     CASESessionManager mCASESessionManager;
     Clusters::Binding::Manager mBindingManager;
     BindingHandler mHandler;
+    PendingResolver mResolver;
 };
 
 struct CompletionRecord
@@ -218,7 +248,8 @@ TEST_F(TestBindingHandlerWithManager, ConflictingCommandRejectsAllTargetsAndPres
     auto & table = mBindingManager.GetBindingTable();
     // The group precedes the busy unicast entry, so preflight must happen before iterating sends.
     ASSERT_SUCCESS(table.Add(Clusters::Binding::TableEntry::ForGroup(200, 1, kLocalEndpoint, kTestClusterId)));
-    ASSERT_SUCCESS(table.Add(Clusters::Binding::TableEntry::ForNode(200, 0x1234, kLocalEndpoint, 2, kTestClusterId)));
+    ASSERT_SUCCESS(
+        table.Add(Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), 0x1234, kLocalEndpoint, 2, kTestClusterId)));
     const uint8_t unicastIndex = (++table.begin()).GetIndex();
     int destroyed              = 0;
     DispatchRecord first;
@@ -233,42 +264,33 @@ TEST_F(TestBindingHandlerWithManager, ConflictingCommandRejectsAllTargetsAndPres
     EXPECT_EQ(first.count, 1);
 }
 
-TEST_F(TestBindingHandlerWithManager, ExpiredCommandReportsTimeoutOnceAndFreesBinding)
+TEST_F(TestBindingHandlerWithManager, SessionSetupFailureReportsErrorOnceAndFreesBinding)
 {
-    System::Clock::Internal::RAIIMockClock clock;
     auto & table = mBindingManager.GetBindingTable();
     ASSERT_SUCCESS(table.Add(Clusters::Binding::TableEntry::ForNode(200, 0x1234, kLocalEndpoint, 2, Clusters::OnOff::Id)));
-    const uint8_t index = table.begin().GetIndex();
     CompletionRecord first;
     CompletionRecord second;
-    auto cleanup = MakeDefer([&] { EXPECT_SUCCESS(mBindingManager.UnicastBindingRemoved(index)); });
-    BindingCommandOptions options{ first.Callback(), System::Clock::Milliseconds32(1) };
-    ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, options));
-    options.onComplete = second.Callback();
-    EXPECT_EQ(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, options), CHIP_ERROR_BUSY);
-    EXPECT_EQ(second.count, 0);
-    clock.AdvanceMonotonic(System::Clock::Milliseconds32(2));
-    DrainAndServiceIO();
+    ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, { first.Callback() }));
     EXPECT_EQ(first.count, 1);
-    EXPECT_EQ(first.error, CHIP_ERROR_TIMEOUT);
+    EXPECT_EQ(first.error, CHIP_ERROR_INVALID_FABRIC_INDEX);
     ASSERT_TRUE(first.target.has_value());
     EXPECT_EQ(first.target->nodeId, 0x1234u);
     EXPECT_EQ(first.target->remote, 2);
-    ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, options));
-    EXPECT_SUCCESS(mBindingManager.UnicastBindingRemoved(index));
+    ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, { second.Callback() }));
     EXPECT_EQ(first.count, 1);
     EXPECT_EQ(second.count, 1);
-    EXPECT_EQ(second.error, CHIP_ERROR_CANCELLED);
-    clock.AdvanceMonotonic(System::Clock::Milliseconds32(2));
-    DrainAndServiceIO();
+    EXPECT_EQ(second.error, CHIP_ERROR_INVALID_FABRIC_INDEX);
+    EXPECT_SUCCESS(mBindingManager.UnicastBindingRemoved(table.begin().GetIndex()));
     EXPECT_EQ(second.count, 1);
 }
 
 TEST_F(TestBindingHandlerWithManager, CompletionReportsEachRemovedTarget)
 {
     auto & table = mBindingManager.GetBindingTable();
-    ASSERT_SUCCESS(table.Add(Clusters::Binding::TableEntry::ForNode(200, 0x1234, kLocalEndpoint, 2, Clusters::OnOff::Id)));
-    ASSERT_SUCCESS(table.Add(Clusters::Binding::TableEntry::ForNode(200, 0x5678, kLocalEndpoint, 3, Clusters::OnOff::Id)));
+    ASSERT_SUCCESS(
+        table.Add(Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), 0x1234, kLocalEndpoint, 2, Clusters::OnOff::Id)));
+    ASSERT_SUCCESS(
+        table.Add(Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), 0x5678, kLocalEndpoint, 3, Clusters::OnOff::Id)));
     const uint8_t first  = table.begin().GetIndex();
     const uint8_t second = (++table.begin()).GetIndex();
     CompletionRecord record;
@@ -291,7 +313,8 @@ TEST_F(TestBindingHandlerWithManager, CompletionReportsEachRemovedTarget)
 TEST_F(TestBindingHandlerWithManager, BindingAndFabricRemovalRejectReentrantSubmission)
 {
     auto & table = mBindingManager.GetBindingTable();
-    ASSERT_SUCCESS(table.Add(Clusters::Binding::TableEntry::ForNode(200, 0x1234, kLocalEndpoint, 2, Clusters::OnOff::Id)));
+    ASSERT_SUCCESS(
+        table.Add(Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), 0x1234, kLocalEndpoint, 2, Clusters::OnOff::Id)));
     struct Record
     {
         BindingHandler & handler;
@@ -317,7 +340,7 @@ TEST_F(TestBindingHandlerWithManager, BindingAndFabricRemovalRejectReentrantSubm
         ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, options));
         if (removeFabric)
         {
-            mBindingManager.FabricRemoved(200);
+            mBindingManager.FabricRemoved(GetBobFabricIndex());
         }
         else
         {
@@ -329,28 +352,26 @@ TEST_F(TestBindingHandlerWithManager, BindingAndFabricRemovalRejectReentrantSubm
     }
 }
 
-TEST_F(TestBindingHandlerWithManager, ManagerDestructionCancelsPendingCommandAndItsTimer)
+TEST_F(TestBindingHandlerWithManager, ManagerShutdownCancelsPendingCommandBeforeDestruction)
 {
-    System::Clock::Internal::RAIIMockClock clock;
     CompletionRecord record;
     TestPersistentStorageDelegate storage;
     {
         Clusters::Binding::Manager manager;
         BindingHandler handler;
-        auto removeDelegate = MakeDefer([&] { GetFabricTable().RemoveFabricDelegate(&manager); });
+        auto removeDelegate = MakeDefer([&] { manager.Shutdown(); });
         ASSERT_SUCCESS(handler.Init(manager, { &GetFabricTable(), &mCASESessionManager, &storage }, GetExchangeManager()));
         ASSERT_SUCCESS(manager.GetBindingTable().Add(
-            Clusters::Binding::TableEntry::ForNode(200, 0x1234, kLocalEndpoint, 2, Clusters::OnOff::Id)));
-        ASSERT_SUCCESS(handler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{},
-                                              { record.Callback(), System::Clock::Milliseconds32(1) }));
+            Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), 0x1234, kLocalEndpoint, 2, Clusters::OnOff::Id)));
+        ASSERT_SUCCESS(handler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, { record.Callback() }));
         EXPECT_EQ(record.count, 0);
         handler.Shutdown();
+        manager.Shutdown();
+        EXPECT_EQ(record.count, 1);
+        EXPECT_EQ(record.error, CHIP_ERROR_CANCELLED);
     }
     EXPECT_EQ(record.count, 1);
     EXPECT_EQ(record.error, CHIP_ERROR_CANCELLED);
-    clock.AdvanceMonotonic(System::Clock::Milliseconds32(2));
-    DrainAndServiceIO();
-    EXPECT_EQ(record.count, 1);
 }
 
 TEST_F(TestBindingHandlerWithManager, GroupCompletionReportsLocalSendFailure)
@@ -372,9 +393,6 @@ TEST_F(TestBindingHandlerWithManager, InvalidTimeoutRejectsWithoutCompletion)
     CompletionRecord record;
     EXPECT_EQ(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{},
                                       { record.Callback(), System::Clock::kZero }),
-              CHIP_ERROR_INVALID_ARGUMENT);
-    EXPECT_EQ(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{},
-                                      { record.Callback(), System::Clock::Seconds16(30), System::Clock::kZero }),
               CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(record.count, 0);
 }
@@ -402,7 +420,7 @@ TEST_F(TestBindingHandlerWithManager, HandlersOnSeparateManagersAreIndependent)
     TestPersistentStorageDelegate otherStorage;
     Clusters::Binding::Manager otherManager;
     BindingHandler otherHandler;
-    auto removeOtherManagerDelegate = MakeDefer([&] { GetFabricTable().RemoveFabricDelegate(&otherManager); });
+    auto removeOtherManagerDelegate = MakeDefer([&] { otherManager.Shutdown(); });
     ASSERT_EQ(otherHandler.Init(otherManager, { &GetFabricTable(), &mCASESessionManager, &otherStorage }, GetExchangeManager()),
               CHIP_NO_ERROR);
 
@@ -513,11 +531,7 @@ TEST_F(TestBindingHandlerWithManager, DispatchSimpleCommandToGroupBinding)
     EXPECT_EQ(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}), CHIP_NO_ERROR);
 }
 
-// NotifyBoundClusterChanged queues the context for the unicast binding *before* establishing the
-// session. When session establishment then fails synchronously (here: the binding refers to a fabric
-// the device does not know, so the address lookup cannot start), the manager keeps the queued command
-// and reports success, so Dispatch must not destroy the command.
-TEST_F(TestBindingHandlerWithManager, CommandStaysQueuedWhenSessionSetupFails)
+TEST_F(TestBindingHandlerWithManager, CommandIsReleasedWhenSessionSetupFails)
 {
     constexpr FabricIndex kUnknownFabricIndex = 200;
     constexpr NodeId kPeerNodeId              = 0x1234;
@@ -534,11 +548,10 @@ TEST_F(TestBindingHandlerWithManager, CommandStaysQueuedWhenSessionSetupFails)
 
     EXPECT_EQ(mHandler.Dispatch(kLocalEndpoint, std::move(command)), CHIP_NO_ERROR);
 
-    // The pending notification still owns the command: it must not have been destroyed.
     EXPECT_EQ(record.count, 0);
-    EXPECT_EQ(destructorCount, 0);
+    EXPECT_EQ(destructorCount, 1);
 
-    // Removing the binding drops the last reference; the release handler destroys the command exactly once.
+    // Removing the failed binding must not release the command a second time.
     EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
     EXPECT_EQ(record.count, 0);
     EXPECT_EQ(destructorCount, 1);
@@ -562,9 +575,8 @@ TEST_F(TestBindingHandlerWithManager, CommandIsDestroyedOnceWhenManagerRejectsIt
 
 TEST_F(TestBindingHandlerWithManager, PendingCommandIsReleasedAfterShutdown)
 {
-    constexpr FabricIndex kUnknownFabricIndex = 200;
     ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
-                  kUnknownFabricIndex, 0x1234 /* node */, kLocalEndpoint, 2 /* remote */, kTestClusterId)),
+                  GetBobFabricIndex(), 0x1234 /* node */, kLocalEndpoint, 2 /* remote */, kTestClusterId)),
               CHIP_NO_ERROR);
     const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
 
@@ -585,10 +597,10 @@ TEST_F(TestBindingHandlerWithManager, PendingCommandIsReleasedAfterShutdown)
 TEST_F(TestBindingHandlerWithManager, SimpleCommandSendsToGroupTarget)
 {
     // No group keys are provisioned, so each send fails and is logged; the calls must still return normally.
+    const auto binding = Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0101, kLocalEndpoint, std::nullopt);
     const GroupBindingTarget target{
         .exchangeManager = GetExchangeManager(),
-        .fabricIndex     = GetAliceFabricIndex(),
-        .groupId         = 0x0101,
+        .binding         = binding,
     };
 
     SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> onOffCmd(Clusters::OnOff::Commands::Toggle::Type{});
@@ -633,12 +645,18 @@ public:
     std::optional<uint8_t> firstMessageType;
 };
 
-class TogglePeer : public Messaging::UnsolicitedMessageHandler, public Messaging::ExchangeDelegate
+class BindingInvokePeer : public Messaging::UnsolicitedMessageHandler, public Messaging::ExchangeDelegate
 {
 public:
-    int received = 0;
-    bool on      = false;
-    bool respond = true;
+    int received                                       = 0;
+    bool on                                            = false;
+    bool respond                                       = true;
+    bool sendData                                      = false;
+    bool emptyResponses                                = false;
+    bool malformedData                                 = false;
+    ClusterId responseCluster                          = Clusters::Groups::Id;
+    CommandId responseCommand                          = Clusters::Groups::Commands::AddGroupResponse::Id;
+    Protocols::InteractionModel::Status responseStatus = Protocols::InteractionModel::Status::Success;
 
     CHIP_ERROR OnUnsolicitedMessageReceived(const PayloadHeader &, ExchangeDelegate *& delegate) override
     {
@@ -668,10 +686,14 @@ public:
         ReturnErrorOnFailure(path.GetEndpointId(&endpoint));
         ReturnErrorOnFailure(path.GetClusterId(&cluster));
         ReturnErrorOnFailure(path.GetCommandId(&id));
-        VerifyOrReturnError(cluster == Clusters::OnOff::Id && id == Clusters::OnOff::Commands::Toggle::Id,
+        const bool toggle = cluster == Clusters::OnOff::Id && id == Clusters::OnOff::Commands::Toggle::Id;
+        VerifyOrReturnError(toggle || (cluster == Clusters::Groups::Id && id == Clusters::Groups::Commands::AddGroup::Id),
                             CHIP_ERROR_INVALID_ARGUMENT);
         ++received;
-        on = !on;
+        if (toggle)
+        {
+            on = !on;
+        }
         VerifyOrReturnError(respond, CHIP_NO_ERROR);
         auto buffer = System::PacketBufferHandle::New(256);
         VerifyOrReturnError(!buffer.IsNull(), CHIP_ERROR_NO_MEMORY);
@@ -681,13 +703,43 @@ public:
         ReturnErrorOnFailure(response.Init(&writer));
         response.SuppressResponse(true);
         auto & responses = response.CreateInvokeResponses();
-        auto & item      = responses.CreateInvokeResponse();
-        auto & status    = item.CreateStatus();
-        ReturnErrorOnFailure(status.CreatePath().EndpointId(endpoint).ClusterId(cluster).CommandId(id).EndOfCommandPathIB());
-        ReturnErrorOnFailure(
-            status.CreateErrorStatus().EncodeStatusIB(StatusIB(Protocols::InteractionModel::Status::Success)).GetError());
-        ReturnErrorOnFailure(status.EndOfCommandStatusIB());
-        ReturnErrorOnFailure(item.EndOfInvokeResponseIB());
+        if (!emptyResponses)
+        {
+            auto & item = responses.CreateInvokeResponse();
+            if (sendData)
+            {
+                auto & data = item.CreateCommand();
+                ReturnErrorOnFailure(data.CreatePath()
+                                         .EndpointId(endpoint)
+                                         .ClusterId(responseCluster)
+                                         .CommandId(responseCommand)
+                                         .EndOfCommandPathIB());
+                TLV::TLVType container;
+                ReturnErrorOnFailure(
+                    writer.StartContainer(TLV::ContextTag(CommandDataIB::Tag::kFields), TLV::kTLVType_Structure, container));
+                if (malformedData)
+                {
+                    // AddGroupResponse.status is an integer; a string must fail typed decoding.
+                    ReturnErrorOnFailure(writer.PutString(TLV::ContextTag(0), "invalid"));
+                }
+                else
+                {
+                    ReturnErrorOnFailure(writer.Put(TLV::ContextTag(0), uint8_t{ 0 }));
+                }
+                ReturnErrorOnFailure(writer.Put(TLV::ContextTag(1), uint16_t{ 7 }));
+                ReturnErrorOnFailure(writer.EndContainer(container));
+                ReturnErrorOnFailure(data.EndOfCommandDataIB());
+            }
+            else
+            {
+                auto & status = item.CreateStatus();
+                ReturnErrorOnFailure(
+                    status.CreatePath().EndpointId(endpoint).ClusterId(cluster).CommandId(id).EndOfCommandPathIB());
+                ReturnErrorOnFailure(status.CreateErrorStatus().EncodeStatusIB(StatusIB(responseStatus)).GetError());
+                ReturnErrorOnFailure(status.EndOfCommandStatusIB());
+            }
+            ReturnErrorOnFailure(item.EndOfInvokeResponseIB());
+        }
         ReturnErrorOnFailure(responses.EndOfInvokeResponses());
         ReturnErrorOnFailure(response.EndOfInvokeResponseMessage());
         ReturnErrorOnFailure(writer.Finalize(&buffer));
@@ -696,9 +748,161 @@ public:
     void OnResponseTimeout(Messaging::ExchangeContext *) override {}
 };
 
+TEST_F(TestBindingHandlerWithManager, TypedResponsesValidatePayloadAndSurviveCommandAndTargetDestruction)
+{
+    enum class Reply
+    {
+        kValid,
+        kStatusOnly,
+        kWrongCluster,
+        kWrongCommand,
+        kMalformed,
+        kEmpty,
+    };
+    for (Reply reply :
+         { Reply::kValid, Reply::kStatusOnly, Reply::kWrongCluster, Reply::kWrongCommand, Reply::kMalformed, Reply::kEmpty })
+    {
+        BindingInvokePeer peer;
+        peer.sendData       = reply != Reply::kStatusOnly;
+        peer.emptyResponses = reply == Reply::kEmpty;
+        peer.malformedData  = reply == Reply::kMalformed;
+        if (reply == Reply::kWrongCluster)
+        {
+            peer.responseCluster = Clusters::OnOff::Id;
+        }
+        if (reply == Reply::kWrongCommand)
+        {
+            peer.responseCommand = Clusters::Groups::Commands::GetGroupMembershipResponse::Id;
+        }
+        ASSERT_SUCCESS(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &peer));
+        auto unregister = MakeDefer([&] {
+            EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id));
+        });
+        CompletionRecord record;
+        const auto original = Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(),
+                                                                     kLocalEndpoint, 2, std::nullopt);
+        {
+            auto binding                = original;
+            const SessionHandle session = GetSessionBobToAlice();
+            SimpleBindingCommand<Clusters::Groups::Commands::AddGroup::Type> command(Clusters::Groups::Commands::AddGroup::Type{},
+                                                                                     { record.Callback() });
+            command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, binding });
+            EXPECT_EQ(record.count, 0);
+        }
+        DrainAndServiceIO();
+        EXPECT_EQ(peer.received, 1);
+        EXPECT_EQ(record.count, 1);
+        EXPECT_EQ(record.target, original);
+        if (reply == Reply::kValid)
+        {
+            EXPECT_SUCCESS(record.error);
+        }
+        else if (reply == Reply::kEmpty)
+        {
+            // A unicast request requires a response entry; an empty InvokeResponses list cannot complete it.
+            EXPECT_EQ(record.error, CHIP_END_OF_TLV);
+        }
+        else if (reply == Reply::kMalformed)
+        {
+            EXPECT_EQ(record.error, CHIP_ERROR_WRONG_TLV_TYPE);
+        }
+        else
+        {
+            // The command requires AddGroupResponse data with the matching cluster and command IDs.
+            EXPECT_EQ(record.error, CHIP_ERROR_SCHEMA_MISMATCH);
+        }
+    }
+}
+
+TEST_F(TestBindingHandlerWithManager, StatusOnlyCommandsRejectResponseDataAndPreservePathErrors)
+{
+    for (bool sendData : { false, true })
+    {
+        BindingInvokePeer peer;
+        peer.sendData        = sendData;
+        peer.responseCluster = Clusters::OnOff::Id;
+        peer.responseCommand = Clusters::OnOff::Commands::Toggle::Id;
+        peer.responseStatus  = Protocols::InteractionModel::Status::UnsupportedCommand;
+        ASSERT_SUCCESS(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &peer));
+        auto unregister = MakeDefer([&] {
+            EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id));
+        });
+        CompletionRecord record;
+        const auto binding          = Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(),
+                                                                             kLocalEndpoint, 2, Clusters::OnOff::Id);
+        const SessionHandle session = GetSessionBobToAlice();
+        SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> command(Clusters::OnOff::Commands::Toggle::Type{},
+                                                                              { record.Callback() });
+        command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, binding });
+        DrainAndServiceIO();
+        EXPECT_EQ(record.count, 1);
+        EXPECT_EQ(record.target, binding);
+        if (sendData)
+        {
+            // Toggle requires a status response rather than a command data payload.
+            EXPECT_EQ(record.error, CHIP_ERROR_SCHEMA_MISMATCH);
+        }
+        else
+        {
+            EXPECT_EQ(record.error, StatusIB(peer.responseStatus).ToChipError());
+        }
+    }
+}
+
+struct UnencodableCommand
+{
+    using ResponseType = DataModel::NullObjectType;
+    static constexpr ClusterId GetClusterId() { return Clusters::OnOff::Id; }
+    static constexpr CommandId GetCommandId() { return Clusters::OnOff::Commands::Toggle::Id; }
+    static constexpr bool MustUseTimedInvoke() { return false; }
+    CHIP_ERROR Encode(TLV::TLVWriter &, TLV::Tag) const { return CHIP_ERROR_INVALID_ARGUMENT; }
+};
+
+TEST_F(TestBindingHandlerWithManager, EncodingFailureCompletesOnceWithoutSending)
+{
+    CompletionRecord record;
+    const auto binding = Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint,
+                                                                2, Clusters::OnOff::Id);
+    const SessionHandle session = GetSessionBobToAlice();
+    const auto sentBefore       = GetLoopback().mSentMessageCount;
+    {
+        SimpleBindingCommand<UnencodableCommand> command(UnencodableCommand{}, { record.Callback() });
+        command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, binding });
+        EXPECT_EQ(record.count, 1);
+        EXPECT_EQ(record.error, CHIP_ERROR_INVALID_ARGUMENT);
+        EXPECT_EQ(record.target, binding);
+    }
+    DrainAndServiceIO();
+    EXPECT_EQ(record.count, 1);
+    EXPECT_EQ(GetLoopback().mSentMessageCount, sentBefore);
+}
+
+TEST_F(TestBindingHandlerWithManager, ImmediateSendFailureCompletesOnce)
+{
+    auto & transport            = GetLoopback();
+    transport.mMessageSendError = CHIP_ERROR_NO_MEMORY;
+    auto restoreTransport       = MakeDefer([&] { transport.mMessageSendError = CHIP_NO_ERROR; });
+    CompletionRecord record;
+    const auto binding = Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint,
+                                                                2, Clusters::OnOff::Id);
+    const SessionHandle session = GetSessionBobToAlice();
+    const auto sentBefore       = transport.mSentMessageCount;
+    {
+        SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> command(Clusters::OnOff::Commands::Toggle::Type{},
+                                                                              { record.Callback() });
+        command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, binding });
+        EXPECT_EQ(record.count, 1);
+        EXPECT_EQ(record.error, CHIP_ERROR_NO_MEMORY);
+        EXPECT_EQ(record.target, binding);
+    }
+    DrainAndServiceIO();
+    EXPECT_EQ(record.count, 1);
+    EXPECT_EQ(transport.mSentMessageCount, sentBefore);
+}
+
 TEST_F(TestBindingHandlerWithManager, DeferredToggleSurvivesRejectionAndRetryReachesPeer)
 {
-    TogglePeer peer;
+    BindingInvokePeer peer;
     ASSERT_SUCCESS(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &peer));
     auto unregister = MakeDefer([&] {
         EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id));
@@ -708,9 +912,10 @@ TEST_F(TestBindingHandlerWithManager, DeferredToggleSurvivesRejectionAndRetryRea
                                                                     kLocalEndpoint, 2, Clusters::OnOff::Id)));
     CompletionRecord first;
     CompletionRecord second;
-    const uint8_t index       = table.begin().GetIndex();
-    auto cleanup              = MakeDefer([&] { EXPECT_SUCCESS(mBindingManager.UnicastBindingRemoved(index)); });
-    mSessionSetupPool.enabled = false;
+    const uint8_t index = table.begin().GetIndex();
+    auto cleanup        = MakeDefer([&] { EXPECT_SUCCESS(mBindingManager.UnicastBindingRemoved(index)); });
+    ExpireSessionBobToAlice();
+    ExpireSessionAliceToBob();
     ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, { first.Callback() }));
     EXPECT_EQ(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, { second.Callback() }),
               CHIP_ERROR_BUSY);
@@ -718,14 +923,13 @@ TEST_F(TestBindingHandlerWithManager, DeferredToggleSurvivesRejectionAndRetryRea
     EXPECT_EQ(peer.received, 0);
     EXPECT_EQ(first.count, 0);
     EXPECT_EQ(second.count, 0);
-    // Resource exhaustion and legacy notifications must not discard the accepted command.
+    // Legacy notifications must not replace the accepted command.
     int legacyContext = 0;
     EXPECT_EQ(mBindingManager.NotifyBoundClusterChanged(kLocalEndpoint, Clusters::OnOff::Id, &legacyContext), CHIP_ERROR_BUSY);
     ExpireSessionBobToAlice();
     ExpireSessionAliceToBob();
     ASSERT_SUCCESS(CreateCASESessionBobToAlice());
     ASSERT_SUCCESS(CreateCASESessionAliceToBob());
-    mSessionSetupPool.enabled = true;
     ASSERT_SUCCESS(mBindingManager.UnicastBindingCreated(GetBobFabricIndex(), GetAliceFabric()->GetNodeId()));
     DrainAndServiceIO();
     EXPECT_EQ(peer.received, 1);
@@ -743,35 +947,33 @@ TEST_F(TestBindingHandlerWithManager, DeferredToggleSurvivesRejectionAndRetryRea
     EXPECT_SUCCESS(second.error);
 }
 
-TEST_F(TestBindingHandlerWithManager, LateSessionCannotSendExpiredCommandBeforeTimerRuns)
+TEST_F(TestBindingHandlerWithManager, LaterSessionDoesNotReplayFailedCommand)
 {
-    System::Clock::Internal::RAIIMockClock clock;
+    BindingInvokePeer peer;
+    ASSERT_SUCCESS(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &peer));
+    auto unregister = MakeDefer([&] {
+        EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id));
+    });
     CompletionRecord record;
     auto & table = mBindingManager.GetBindingTable();
     ASSERT_SUCCESS(table.Add(Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(),
                                                                     kLocalEndpoint, 2, Clusters::OnOff::Id)));
-    const uint8_t index       = table.begin().GetIndex();
-    auto cleanup              = MakeDefer([&] { EXPECT_SUCCESS(mBindingManager.UnicastBindingRemoved(index)); });
     mSessionSetupPool.enabled = false;
-    ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{},
-                                           { record.Callback(), System::Clock::Milliseconds32(1) }));
-    ExpireSessionBobToAlice();
-    ExpireSessionAliceToBob();
-    ASSERT_SUCCESS(CreateCASESessionBobToAlice());
-    ASSERT_SUCCESS(CreateCASESessionAliceToBob());
-    clock.AdvanceMonotonic(System::Clock::Milliseconds32(2));
+    ASSERT_SUCCESS(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, { record.Callback() }));
+    EXPECT_EQ(record.count, 1);
+    EXPECT_EQ(record.error, CHIP_ERROR_NO_MEMORY);
     mSessionSetupPool.enabled = true;
     ASSERT_SUCCESS(mBindingManager.UnicastBindingCreated(GetBobFabricIndex(), GetAliceFabric()->GetNodeId()));
-    EXPECT_EQ(record.count, 1);
-    EXPECT_EQ(record.error, CHIP_ERROR_TIMEOUT);
     DrainAndServiceIO();
+    EXPECT_EQ(peer.received, 0);
     EXPECT_EQ(record.count, 1);
+    EXPECT_EQ(record.error, CHIP_ERROR_NO_MEMORY);
 }
 
 TEST_F(TestBindingHandlerWithManager, ResponseTimeoutReportsFailureWithoutReplayingToggle)
 {
     System::Clock::Internal::RAIIMockClock clock;
-    TogglePeer peer;
+    BindingInvokePeer peer;
     peer.respond = false;
     ASSERT_SUCCESS(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &peer));
     auto unregister = MakeDefer([&] {
@@ -781,9 +983,10 @@ TEST_F(TestBindingHandlerWithManager, ResponseTimeoutReportsFailureWithoutReplay
     const SessionHandle session = GetSessionBobToAlice();
     {
         SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> command(
-            Clusters::OnOff::Commands::Toggle::Type{},
-            { record.Callback(), System::Clock::Seconds16(30), System::Clock::Milliseconds32(5) });
-        command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, 2 });
+            Clusters::OnOff::Commands::Toggle::Type{}, { record.Callback(), System::Clock::Milliseconds32(5) });
+        const auto binding = Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(),
+                                                                    kLocalEndpoint, 2, Clusters::OnOff::Id);
+        command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, binding });
     }
     DrainAndServiceIO();
     EXPECT_EQ(peer.received, 1);
@@ -806,10 +1009,12 @@ TEST_F(TestBindingHandlerWithManager, TimedSimpleCommandSendsTimedRequestToUnica
     });
 
     const SessionHandle session = GetSessionBobToAlice();
+    const auto binding = Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint,
+                                                                1, Clusters::ClosureControl::Id);
     const UnicastBindingTarget target{
         .exchangeManager = GetExchangeManager(),
         .session         = session,
-        .endpoint        = 1,
+        .binding         = binding,
     };
 
     SimpleBindingCommand<Clusters::ClosureControl::Commands::Calibrate::Type> command(
@@ -832,7 +1037,9 @@ TEST_F(TestBindingHandlerWithManager, ResponseCompletionSurvivesCommandDestructi
     {
         SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> command(Clusters::OnOff::Commands::Toggle::Type{},
                                                                               { record.Callback() });
-        command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, 2 });
+        const auto binding = Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(),
+                                                                    kLocalEndpoint, 2, Clusters::OnOff::Id);
+        command.Dispatch(UnicastBindingTarget{ GetExchangeManager(), session, binding });
         EXPECT_EQ(record.count, 0);
     }
     // The peer deliberately rejects the Invoke with Failure; completion must preserve that failure.
@@ -864,10 +1071,11 @@ TEST_F(TestBindingHandlerWithManager, TimedSimpleCommandSkipsGroupTarget)
     ASSERT_EQ(GetBobFabric()->GetCompressedFabricIdBytes(compressedFabricId), CHIP_NO_ERROR);
     ASSERT_EQ(GroupTesting::InitData(&groupDataProvider, GetBobFabricIndex(), compressedFabricId), CHIP_NO_ERROR);
 
+    const auto binding =
+        Clusters::Binding::TableEntry::ForGroup(GetBobFabricIndex(), GetFriendsGroupId(), kLocalEndpoint, std::nullopt);
     const GroupBindingTarget target{
         .exchangeManager = GetExchangeManager(),
-        .fabricIndex     = GetBobFabricIndex(),
-        .groupId         = GetFriendsGroupId(),
+        .binding         = binding,
     };
     auto & loopback = GetLoopback();
 

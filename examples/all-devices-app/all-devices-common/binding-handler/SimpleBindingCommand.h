@@ -19,8 +19,10 @@
 #pragma once
 
 #include <binding-handler/BindingCommand.h>
+#include <binding-handler/BindingCommandResponse.h>
 #include <controller/InvokeInteraction.h>
 #include <lib/core/CHIPError.h>
+#include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 
@@ -72,47 +74,46 @@ public:
         const auto callback = mOptions.onComplete;
         if (const auto * unicast = std::get_if<UnicastBindingTarget>(&target))
         {
-            const auto peer    = unicast->session->GetPeer();
-            const auto binding = unicast->binding != nullptr
-                ? *unicast->binding
-                : Clusters::Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kInvalidEndpointId,
-                                                         unicast->endpoint, GetClusterId());
-            auto onSuccess     = [callback, binding](const ConcreteCommandPath &, const StatusIB &, const auto &) {
-                callback(binding, CHIP_NO_ERROR);
-            };
-            auto onFailure = [callback, binding](CHIP_ERROR error) {
-                ChipLogError(AppServer, "Binding command failed: %" CHIP_ERROR_FORMAT, error.Format());
-                callback(binding, error);
-            };
+            VerifyOrReturn(!unicast->session->IsGroupSession(), Failed(unicast->binding, CHIP_ERROR_INVALID_ARGUMENT));
+            auto response = Platform::MakeUnique<BindingCommandResponse>(
+                *unicast, callback, BindingCommandResponse::DecodeResponse<typename CommandType::ResponseType>,
+                CommandType::MustUseTimedInvoke());
+            VerifyOrReturn(response != nullptr, Failed(unicast->binding, CHIP_ERROR_NO_MEMORY));
             Optional<uint16_t> timedTimeout;
             if constexpr (CommandType::MustUseTimedInvoke())
             {
                 timedTimeout.SetValue(kTimedInvokeTimeoutMs);
             }
-            CHIP_ERROR error =
-                Controller::InvokeCommandRequest(&unicast->exchangeManager, unicast->session, unicast->endpoint, mCommand,
-                                                 onSuccess, onFailure, timedTimeout, MakeOptional(mOptions.responseTimeout));
+            CommandPathParams path{ unicast->binding.remote, 0, CommandType::GetClusterId(), CommandType::GetCommandId(),
+                                    CommandPathFlags::kEndpointIdValid };
+            auto & sender    = response->GetCommandSender();
+            CHIP_ERROR error = sender.AddRequestData(path, mCommand, timedTimeout);
+            if (error == CHIP_NO_ERROR)
+            {
+                error = sender.SendCommandRequest(unicast->session, MakeOptional(mOptions.responseTimeout));
+            }
             if (error != CHIP_NO_ERROR)
             {
-                onFailure(error);
+                response->Complete(error);
+            }
+            else
+            {
+                response.release();
             }
         }
         else if (const auto * group = std::get_if<GroupBindingTarget>(&target))
         {
-            const auto binding = group->binding != nullptr
-                ? *group->binding
-                : Clusters::Binding::TableEntry::ForGroup(group->fabricIndex, group->groupId, kInvalidEndpointId, GetClusterId());
-            CHIP_ERROR error   = CHIP_ERROR_INVALID_ARGUMENT;
+            CHIP_ERROR error = CHIP_ERROR_INVALID_ARGUMENT;
             if constexpr (!CommandType::MustUseTimedInvoke())
             {
-                error =
-                    Controller::InvokeGroupCommandRequest(&group->exchangeManager, group->fabricIndex, group->groupId, mCommand);
+                error = Controller::InvokeGroupCommandRequest(&group->exchangeManager, group->binding.fabricIndex,
+                                                              group->binding.groupId, mCommand);
             }
             if (error != CHIP_NO_ERROR)
             {
                 ChipLogError(AppServer, "Binding group command failed: %" CHIP_ERROR_FORMAT, error.Format());
             }
-            callback(binding, error);
+            callback(group->binding, error);
         }
     }
 

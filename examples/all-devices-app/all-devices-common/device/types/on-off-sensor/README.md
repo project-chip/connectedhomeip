@@ -23,7 +23,6 @@ options.onComplete = {
     },
     &application,
 };
-options.caseTimeout = System::Clock::Seconds16(10);
 options.responseTimeout = System::Clock::Seconds16(5);
 CHIP_ERROR admission = sensor.SendToggle(options);
 ```
@@ -36,9 +35,10 @@ commands, but must not modify the binding table during dispatch.
 
 Unicast success means a successful Invoke response. Group success means the
 local group send succeeded; receivers do not acknowledge group commands. Pending
-CASE work expires after 30 seconds by default and cannot be sent after expiry.
-Removing a pending binding or its fabric reports `CHIP_ERROR_CANCELLED`. The
-separate response timeout also defaults to 30 seconds. A response timeout can
+CASE work uses the CASE session manager timeouts and reports terminal setup
+errors immediately. Removing a pending binding or its fabric, or shutting down
+the binding manager, reports `CHIP_ERROR_CANCELLED`. The response timeout
+defaults to 30 seconds. A response timeout can
 occur after a peer executed the command, so callers must not automatically retry
 Toggle. No cancellation handle or FIFO command queue is provided.
 
