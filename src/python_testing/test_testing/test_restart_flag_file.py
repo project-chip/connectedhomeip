@@ -667,5 +667,32 @@ class TestRestartFlagWriter(unittest.TestCase):
             matter_testing.write_restart_flag_file(self.flag, "restart")
 
 
+class TestFactoryResetRemoval(unittest.TestCase):
+
+    def test_removes_files_and_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp, "chip-app-state")
+            (state_dir / "data").mkdir(parents=True)
+            (state_dir / "data" / "chip_kvs.ini").write_text("")
+            storage = Path(tmp, "admin.json")
+            storage.write_text("{}")
+            link_target = Path(tmp, "target")
+            link_target.mkdir()
+            link = Path(tmp, "chip-link")
+            link.symlink_to(link_target)
+            missing = Path(tmp, "chip-missing")
+
+            with mock.patch.object(run_python_test.glob, "glob",
+                                   side_effect=lambda pattern: [str(state_dir), str(link), str(missing)]
+                                   if pattern == "/tmp/chip*" else []):
+                run_python_test.factory_reset_config_removal(
+                    "", f"--storage-path {storage}", run_python_test.FactoryResetType.AppAndController)
+
+            self.assertFalse(state_dir.exists())
+            self.assertFalse(storage.exists())
+            self.assertFalse(link.is_symlink())
+            self.assertTrue(link_target.is_dir(), "removed the target of a symlink")
+
+
 if __name__ == "__main__":
     unittest.main()

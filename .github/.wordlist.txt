@@ -676,6 +676,7 @@ getters
 GH
 ghcr
 ghp
+gids
 githubusercontent
 gitignore
 glibc
@@ -1110,6 +1111,7 @@ OpenSSL
 OpenThread
 OpenThreadDemo
 openweave
+OpenWrt
 OperationalCredentials
 operationalDataset
 operationalstate
@@ -1479,6 +1481,7 @@ StartScan
 startsWith
 StatusCode
 stderr
+stdin
 stdlib
 stdout
 sterm
@@ -1526,6 +1529,7 @@ sysconfdir
 SysConfig
 sysctl
 sysdeps
+syslog
 SYSROOT
 sysroots
 systemctl
@@ -1640,6 +1644,7 @@ txt
 uargument
 UART
 UBSan
+ubus
 UDC
 udcport
 udhcpc
@@ -1648,6 +1653,7 @@ UDPEndPoint
 udpPort
 ug
 ui
+uids
 uint
 ULA
 Ultrafast

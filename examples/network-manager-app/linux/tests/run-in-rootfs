@@ -1,0 +1,92 @@
+#!/bin/sh
+
+#
+# Copyright (c) 2026 Project CHIP Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# Usage: run-in-rootfs ROOTFS CMD [ARGS...]
+#        run-in-rootfs --unpack TARBALL ROOTFS
+#        run-in-rootfs --remove ROOTFS
+#
+# Runs CMD in a chroot of the OpenWrt ROOTFS. The chroot shares the host's network
+# namespace and /tmp (OpenWrt's /var is a symlink to /tmp, so the ubus socket ends up
+# at /tmp/run/ubus/ubus.sock on the host). The rootfs keeps its own /dev, so /dev/log
+# inside the chroot is separate from the host's. The fixtures directory next to this
+# script is available as /fixtures. If RUN_IN_ROOTFS_USERSPEC is set (UID:GID), CMD runs
+# as that user.
+#
+# --unpack replaces ROOTFS with the contents of TARBALL, --remove removes it.
+#
+# When run as a non-root user, everything runs in a user namespace in which that user is
+# root and the other uids and gids are its subordinate ids, so that files and users (e.g.
+# matter) inside the rootfs keep their ownership. For this to work, the user must have
+# subordinate id ranges assigned in /etc/subuid and /etc/subgid. The rootfs must be
+# unpacked and removed by the same user, with --unpack and --remove.
+
+set -eu
+usage() {
+    echo "Usage: run-in-rootfs ROOTFS CMD [ARGS...]" >&2
+    echo "       run-in-rootfs --unpack TARBALL ROOTFS" >&2
+    echo "       run-in-rootfs --remove ROOTFS" >&2
+    exit 2
+}
+case "${1-}" in
+    --unpack) [ $# = 3 ] || usage ;;
+    --remove) [ $# = 2 ] || usage ;;
+    -* | "") usage ;;
+    *) [ $# -ge 2 ] || usage ;;
+esac
+
+if [ "$(id -u)" = 0 ]; then
+    as_root=
+else
+    as_root="unshare --user --map-root-user --map-auto"
+    if ! $as_root true; then
+        user=$(id -un)
+        echo "run-in-rootfs: running as $user needs newuidmap and newgidmap (Debian: uidmap)," \
+            "and subordinate uids and gids for $user in /etc/subuid and /etc/subgid" \
+            "(usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $user)" >&2
+        exit 1
+    fi
+fi
+
+case "$1" in
+    --unpack)
+        tarball=$(realpath "$2") rootfs=$3
+        $as_root rm -rf "$rootfs"
+        mkdir "$rootfs"
+        exec $as_root tar -xf "$tarball" -C "$rootfs"
+        ;;
+    --remove)
+        exec $as_root rm -rf "$2"
+        ;;
+esac
+
+rootfs=$(realpath "$1")
+shift
+fixtures=$(realpath "$(dirname "$0")/fixtures")
+exec $as_root unshare --mount sh -euc '
+    rootfs="$1" fixtures="$2"
+    shift 2
+    for d in null zero full random urandom tty; do
+        [ -e "$rootfs/dev/$d" ] || touch "$rootfs/dev/$d"
+        mount --bind "/dev/$d" "$rootfs/dev/$d"
+    done
+    mount --rbind /proc "$rootfs/proc"
+    mount --bind /tmp "$rootfs/tmp"
+    mkdir -p "$rootfs/fixtures"
+    mount --bind "$fixtures" "$rootfs/fixtures"
+    exec chroot ${RUN_IN_ROOTFS_USERSPEC:+--userspec="$RUN_IN_ROOTFS_USERSPEC"} "$rootfs" "$@"
+' - "$rootfs" "$fixtures" "$@"
