@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace chip {
 namespace app {
@@ -184,6 +185,27 @@ private:
         RemovalCursor * mPrevious;
         uint8_t mEnd;
     };
+
+    std::optional<uint8_t> FindPendingIndex(uint8_t bindingEntryId) const;
+    void RemoveEntryAt(uint8_t index, CHIP_ERROR error);
+
+    template <typename Predicate>
+    void RemoveMatchingEntries(Predicate matches, CHIP_ERROR error = CHIP_ERROR_CANCELLED)
+    {
+        RemovalCursor removal(*this);
+        for (uint8_t i = 0; i < removal.mEnd;)
+        {
+            if (matches(mBindingTable.GetAt(mPendingBindingEntries[i]), mPendingContexts[i]))
+            {
+                RemoveEntryAt(i, error);
+                i = 0;
+            }
+            else
+            {
+                ++i;
+            }
+        }
+    }
 
     uint8_t mPendingBindingEntries[kMaxPendingNotifications];
     PendingNotificationContext * mPendingContexts[kMaxPendingNotifications];
