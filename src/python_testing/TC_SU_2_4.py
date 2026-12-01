@@ -298,6 +298,7 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         expected_update_token = query_response_data['Payload']["UpdateToken"]
 
         last_progress_s1 = [None]
+
         def progress_liveness_s1(report):
             if report.attribute != Clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateStateProgress:
                 return False
