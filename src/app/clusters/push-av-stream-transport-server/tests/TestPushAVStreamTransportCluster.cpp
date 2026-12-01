@@ -1095,7 +1095,7 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_Raises
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
 
-    constexpr size_t kConnectionCount = INT8_MAX + 3;
+    constexpr size_t kConnectionCount             = INT8_MAX + 3;
     const TransportConfigurationStorage allocated = mServer.GetLogic().mCurrentConnections[0];
     for (size_t i = 1; i < kConnectionCount; ++i)
     {
