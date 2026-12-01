@@ -78,8 +78,8 @@ System::Clock::Timeout BDXDownloader::GetTimeout()
 
 void BDXDownloader::Reset()
 {
-    mPrevBlockCounter   = 0;
-    mWaitingForFinalize = false;
+    mPrevBlockCounter = 0;
+    mFinalizeState    = FinalizeState::kNone;
     DeviceLayer::SystemLayer().CancelTimer(TransferTimeoutCheckHandler, this);
 }
 
@@ -115,9 +115,9 @@ void BDXDownloader::OnMessageReceived(const chip::PayloadHeader & payloadHeader,
 CHIP_ERROR BDXDownloader::SetBDXParams(const chip::bdx::TransferSession::TransferInitData & bdxInitData,
                                        System::Clock::Timeout timeout)
 {
-    mTimeout            = timeout;
-    mState              = State::kIdle;
-    mWaitingForFinalize = false;
+    mTimeout       = timeout;
+    mState         = State::kIdle;
+    mFinalizeState = FinalizeState::kNone;
     mBdxTransfer.Reset();
 
     VerifyOrReturnError(mState == State::kIdle, CHIP_ERROR_INCORRECT_STATE);
@@ -172,13 +172,17 @@ CHIP_ERROR BDXDownloader::OnPreparedForDownload(CHIP_ERROR status)
 
 CHIP_ERROR BDXDownloader::OnFinalized(CHIP_ERROR status)
 {
-    VerifyOrReturnError(mState == State::kInProgress && mWaitingForFinalize, CHIP_ERROR_INCORRECT_STATE);
-    mWaitingForFinalize = false;
+    VerifyOrReturnError(mState == State::kInProgress && mFinalizeState != FinalizeState::kNone, CHIP_ERROR_INCORRECT_STATE);
+    const bool calledFromFinalize = (mFinalizeState == FinalizeState::kInFinalizeCall);
+    mFinalizeState                = FinalizeState::kNone;
 
     if (status != CHIP_NO_ERROR)
     {
         ChipLogError(BDX, "OTA finalize failed: %" CHIP_ERROR_FORMAT, status.Format());
-        AbortTransferOnFailure(status);
+        if (PrepareAbortTransfer(status) && !calledFromFinalize)
+        {
+            PollTransferSession();
+        }
         return CHIP_NO_ERROR;
     }
 
@@ -188,7 +192,7 @@ CHIP_ERROR BDXDownloader::OnFinalized(CHIP_ERROR status)
     }
 
     ReturnErrorOnFailure(PrepareBlockAckEof());
-    if (!mInFinalize)
+    if (!calledFromFinalize)
     {
         PollTransferSession();
     }
@@ -198,7 +202,7 @@ CHIP_ERROR BDXDownloader::OnFinalized(CHIP_ERROR status)
 CHIP_ERROR BDXDownloader::FetchNextData()
 {
     VerifyOrReturnError(mState == State::kInProgress, CHIP_ERROR_INCORRECT_STATE);
-    if (mWaitingForFinalize)
+    if (mFinalizeState != FinalizeState::kNone)
     {
         return CHIP_NO_ERROR;
     }
@@ -211,7 +215,7 @@ CHIP_ERROR BDXDownloader::FetchNextData()
 CHIP_ERROR BDXDownloader::SkipData(uint32_t numBytes)
 {
     VerifyOrReturnError(mState == State::kInProgress, CHIP_ERROR_INCORRECT_STATE);
-    if (mWaitingForFinalize)
+    if (mFinalizeState != FinalizeState::kNone)
     {
         return CHIP_NO_ERROR;
     }
@@ -292,27 +296,16 @@ void BDXDownloader::CleanupOnError(OTAChangeReasonEnum reason)
     }
 }
 
-void BDXDownloader::AbortTransferOnFailure(CHIP_ERROR status)
+bool BDXDownloader::PrepareAbortTransfer(CHIP_ERROR status)
 {
-    CHIP_ERROR abortErr = mBdxTransfer.AbortTransfer(ErrorToBdxStatusCode(status));
-    if (abortErr != CHIP_NO_ERROR)
+    CHIP_ERROR err = mBdxTransfer.AbortTransfer(ErrorToBdxStatusCode(status));
+    if (err != CHIP_NO_ERROR)
     {
-        ChipLogError(BDX, "Failed to abort BDX transfer: %" CHIP_ERROR_FORMAT, abortErr.Format());
+        ChipLogError(BDX, "Failed to abort BDX transfer: %" CHIP_ERROR_FORMAT, err.Format());
         CleanupOnError(OTAChangeReasonEnum::kFailure);
-        return;
+        return false;
     }
-
-    if (mInFinalize)
-    {
-        return;
-    }
-
-    PollTransferSession();
-    // Avoid calling CleanupOnError twice if PollTransferSession already transitioned to kIdle.
-    if (mState != State::kIdle)
-    {
-        CleanupOnError(OTAChangeReasonEnum::kFailure);
-    }
+    return true;
 }
 
 CHIP_ERROR BDXDownloader::PrepareBlockAckEof()
@@ -340,8 +333,7 @@ CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::Outpu
         // TODO: need to check ReceiveAccept parameters
         break;
     case TransferSession::OutputEventType::kMsgToSend: {
-        VerifyOrReturnError(mMsgDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
-        CHIP_ERROR err = mMsgDelegate->SendMessage(outEvent);
+        CHIP_ERROR err = (mMsgDelegate != nullptr) ? mMsgDelegate->SendMessage(outEvent) : CHIP_ERROR_INCORRECT_STATE;
         if (err != CHIP_NO_ERROR)
         {
             if (outEvent.msgTypeData.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
@@ -373,28 +365,29 @@ CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::Outpu
             const bool isFinalizeAsync = mImageProcessor->IsFinalizeAsync();
             if (isFinalizeAsync)
             {
-                mWaitingForFinalize = true;
+                mFinalizeState = FinalizeState::kInFinalizeCall;
             }
 
-            mInFinalize    = true;
             CHIP_ERROR err = mImageProcessor->Finalize();
-
             if (err != CHIP_NO_ERROR)
             {
                 ChipLogError(BDX, "Failed to finalize OTA image: %" CHIP_ERROR_FORMAT, err.Format());
-                // Skip if Finalize() already handled completion synchronously via OnFinalized().
-                if (!isFinalizeAsync || mWaitingForFinalize)
+                // Skip if Finalize() already handled completion synchronously via OnFinalized() or EndDownload().
+                if (!isFinalizeAsync || mFinalizeState == FinalizeState::kInFinalizeCall)
                 {
-                    AbortTransferOnFailure(err);
+                    mFinalizeState = FinalizeState::kNone;
+                    PrepareAbortTransfer(err);
                 }
-                mInFinalize = false;
                 return CHIP_NO_ERROR;
             }
 
-            mInFinalize = false;
             if (!isFinalizeAsync)
             {
                 ReturnErrorOnFailure(PrepareBlockAckEof());
+            }
+            else if (mFinalizeState == FinalizeState::kInFinalizeCall)
+            {
+                mFinalizeState = FinalizeState::kWaitingForCallback;
             }
         }
 

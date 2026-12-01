@@ -82,9 +82,20 @@ public:
     bool HasTransferTimedOut();
 
 private:
+    // Internal sub-state active only while OTADownloader::mState == State::kInProgress and finalizing an
+    // async OTAImageProcessorInterface. Kept separate from OTADownloader::State so public download state
+    // and StateDelegate transitions stay unchanged.
+    enum class FinalizeState : uint8_t
+    {
+        kNone,
+        kInFinalizeCall,     // Inside Finalize(); outer PollTransferSession() will send any prepared message.
+        kWaitingForCallback, // Finalize() returned CHIP_NO_ERROR; awaiting async OnFinalized().
+    };
+
     void PollTransferSession();
     void CleanupOnError(app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum reason);
-    void AbortTransferOnFailure(CHIP_ERROR status);
+    // Queues a BDX StatusReport and returns true on success; cleans up immediately and returns false on error.
+    bool PrepareAbortTransfer(CHIP_ERROR status);
     CHIP_ERROR PrepareBlockAckEof();
     CHIP_ERROR HandleBdxEvent(const chip::bdx::TransferSession::OutputEvent & outEvent);
     void SetState(State state, app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum reason);
@@ -96,12 +107,8 @@ private:
     // Timeout value in seconds to abort the download if there's no progress in the transfer session.
     System::Clock::Timeout mTimeout = System::Clock::kZero;
     // Tracks the last block counter used during the transfer session as of the previous check.
-    uint32_t mPrevBlockCounter = 0;
-    // True after BlockEOF while waiting for an async OTAImageProcessorInterface::Finalize() to call OnFinalized().
-    bool mWaitingForFinalize = false;
-    // True while HandleBdxEvent() is inside mImageProcessor->Finalize() so a synchronous OnFinalized()
-    // leaves polling to the outer PollTransferSession() loop.
-    bool mInFinalize = false;
+    uint32_t mPrevBlockCounter   = 0;
+    FinalizeState mFinalizeState = FinalizeState::kNone;
 };
 
 } // namespace chip
