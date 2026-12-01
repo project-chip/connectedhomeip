@@ -319,16 +319,20 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::SetTransportSt
     {
         if (mTransportMap.find(connectionID) == mTransportMap.end())
         {
-            ChipLogError(Camera, "PushAvStreamTransportManager, failed to find Connection :[%u]", connectionID);
+            ChipLogError(Camera, "PushAvStreamTransportManager, no runtime transport for Connection :[%u]", connectionID);
             continue;
         }
         mTransportMap[connectionID]->SetTransportStatus(transportStatus);
         anyTransportUpdated = true;
     }
 
-    // Connections without a runtime transport are skipped, which keeps a command for all connections working.
-    // Report an error if no transport was updated, so the cluster does not store a status nothing is running for.
-    return anyTransportUpdated ? Status::Success : Status::NotFound;
+    // A connection without a runtime transport is one whose restore failed. It has nothing to stop, so Inactive
+    // succeeds and the cluster stores it. Active fails if no transport was started.
+    if (transportStatus == TransportStatusEnum::kActive && !anyTransportUpdated)
+    {
+        return Status::Failure;
+    }
+    return Status::Success;
 }
 
 Protocols::InteractionModel::Status PushAvStreamTransportManager::ManuallyTriggerTransport(
