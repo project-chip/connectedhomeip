@@ -240,7 +240,7 @@ private:
     uint8_t mTail = kNextNullIndex;
     uint8_t mSize = 0;
 
-    PersistentStorageDelegate * mStorage = nullptr;
+    PersistentStorageDelegate * mStorage        = nullptr;
     EntryRemovalTracker * mEntryRemovalTrackers = nullptr;
 };
 
