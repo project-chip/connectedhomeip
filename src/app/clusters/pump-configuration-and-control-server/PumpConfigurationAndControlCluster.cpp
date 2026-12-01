@@ -110,11 +110,11 @@ bool IsMinimumOrMaximum(OperationModeEnum operationMode)
     return operationMode == OperationModeEnum::kMinimum || operationMode == OperationModeEnum::kMaximum;
 }
 
-/// `sensorType` is the active remote sensor, which is kNoSensor unless `operationMode` is Normal.
-ControlModeEnum ComputeEffectiveControlMode(OperationModeEnum operationMode, ControlModeEnum controlMode,
+/// `sensorType` is the active remote sensor, which is kNoSensor unless `effectiveOperationMode` is Normal.
+ControlModeEnum ComputeEffectiveControlMode(OperationModeEnum effectiveOperationMode, ControlModeEnum controlMode,
                                             RemoteSensorType sensorType)
 {
-    if (IsMinimumOrMaximum(operationMode))
+    if (IsMinimumOrMaximum(effectiveOperationMode))
     {
         return ControlModeEnum::kConstantSpeed;
     }
@@ -307,9 +307,9 @@ CHIP_ERROR PumpConfigurationAndControlCluster::Startup(ServerClusterContext & co
     // The effective modes are derived from the restored modes and the remote sensor, so they are
     // not persisted. The delegate is not notified: it may not be ready yet, and Level Control may
     // not be initialized.
-    mActiveRemoteSensor     = GetActiveRemoteSensor();
-    mEffectiveOperationMode = IsLocalOverrideActive() ? OperationModeEnum::kLocal : mOperationMode;
-    mEffectiveControlMode   = ComputeEffectiveControlMode(mOperationMode, mControlMode, mActiveRemoteSensor);
+    mEffectiveOperationMode = ComputeEffectiveOperationMode(mPumpStatus);
+    mActiveRemoteSensor     = GetActiveRemoteSensor(mEffectiveOperationMode);
+    mEffectiveControlMode   = ComputeEffectiveControlMode(mEffectiveOperationMode, mControlMode, mActiveRemoteSensor);
     if (mEnabledOptionalAttributes.IsSet(PumpStatus::Id))
     {
         mPumpStatus = WithRemoteSensorBits(mPumpStatus, mActiveRemoteSensor);
@@ -464,7 +464,13 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetOperationMode(OperationModeEnu
     VerifyOrReturnError(!IsLocalOverrideActive(), CHIP_IM_GLOBAL_STATUS(Failure));
     SetAttributeValue(mOperationMode, operationMode, OperationMode::Id);
     StoreAttribute(OperationMode::Id, mOperationMode);
-    UpdateEffectiveModes(OperationMode::Id, GetActiveRemoteSensor());
+    // While the pump runs with its local settings, the new OperationMode applies when it leaves Local.
+    if (mLocalSettingsActive)
+    {
+        mDelegate.OnAttributeChanged(mPath.mEndpointId, OperationMode::Id);
+        return CHIP_NO_ERROR;
+    }
+    UpdateEffectiveModes(OperationMode::Id, mPumpStatus);
     return CHIP_NO_ERROR;
 }
 
@@ -474,7 +480,12 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetControlMode(ControlModeEnum co
     VerifyOrReturnError(IsControlModeSupported(controlMode), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     VerifyOrReturnError(SetAttributeValue(mControlMode, controlMode, ControlMode::Id), CHIP_NO_ERROR);
     StoreAttribute(ControlMode::Id, mControlMode);
-    UpdateEffectiveModes(ControlMode::Id, GetActiveRemoteSensor());
+    if (mEffectiveOperationMode == OperationModeEnum::kLocal)
+    {
+        mDelegate.OnAttributeChanged(mPath.mEndpointId, ControlMode::Id);
+        return CHIP_NO_ERROR;
+    }
+    UpdateEffectiveModes(ControlMode::Id, mPumpStatus);
     return CHIP_NO_ERROR;
 }
 
@@ -489,9 +500,22 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetEffectiveControlMode(ControlMo
 CHIP_ERROR PumpConfigurationAndControlCluster::SetEffectiveOperationMode(OperationModeEnum operationMode)
 {
     VerifyOrReturnError(IsOperationModeSupported(operationMode), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(!IsLocalOverrideActive() || operationMode == OperationModeEnum::kLocal,
-                        CHIP_IM_GLOBAL_STATUS(InvalidInState));
-    UpdateAttribute(mEffectiveOperationMode, operationMode, EffectiveOperationMode::Id);
+    if (operationMode == OperationModeEnum::kLocal)
+    {
+        return SetLocalSettingsActive(true);
+    }
+    // The spec allows EffectiveOperationMode to differ from OperationMode only by being Local.
+    VerifyOrReturnError(operationMode == mOperationMode && !IsLocalOverrideActive(), CHIP_IM_GLOBAL_STATUS(InvalidInState));
+    return SetLocalSettingsActive(false);
+}
+
+CHIP_ERROR PumpConfigurationAndControlCluster::SetLocalSettingsActive(bool active)
+{
+    VerifyOrReturnError(!active || mFeatures.Has(Feature::kLocalOperation), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(active != mLocalSettingsActive, CHIP_NO_ERROR);
+    mLocalSettingsActive = active;
+    VerifyOrReturnError(ComputeEffectiveOperationMode(mPumpStatus) != mEffectiveOperationMode, CHIP_NO_ERROR);
+    UpdateEffectiveModes(kInvalidAttributeId, mPumpStatus);
     return CHIP_NO_ERROR;
 }
 
@@ -507,24 +531,12 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetPumpStatus(PumpStatusBitMask p
         pumpStatus.Clear(PumpStatusBitmap::kLocalOverride);
     }
 
-    const bool localOverrideChanged = pumpStatus.Has(PumpStatusBitmap::kLocalOverride) != IsLocalOverrideActive();
-    VerifyOrReturnError(SetAttributeValue(mPumpStatus, WithRemoteSensorBits(pumpStatus, mActiveRemoteSensor), PumpStatus::Id),
-                        CHIP_NO_ERROR);
-    const bool effectiveOperationModeChanged = localOverrideChanged &&
-        SetAttributeValue(mEffectiveOperationMode, IsLocalOverrideActive() ? OperationModeEnum::kLocal : mOperationMode,
-                          EffectiveOperationMode::Id);
-
-    // All values are written: delegate calls below may call back into the cluster.
-    const EndpointId endpointId = mPath.mEndpointId;
-    if (effectiveOperationModeChanged && IsMinimumOrMaximum(mEffectiveOperationMode))
+    if (ComputeEffectiveOperationMode(pumpStatus) == mEffectiveOperationMode)
     {
-        mDelegate.OnOperationModeMinMax(endpointId, mEffectiveOperationMode);
+        UpdateAttribute(mPumpStatus, WithRemoteSensorBits(pumpStatus, mActiveRemoteSensor), PumpStatus::Id);
+        return CHIP_NO_ERROR;
     }
-    mDelegate.OnAttributeChanged(endpointId, PumpStatus::Id);
-    if (effectiveOperationModeChanged)
-    {
-        mDelegate.OnAttributeChanged(endpointId, EffectiveOperationMode::Id);
-    }
+    UpdateEffectiveModes(kInvalidAttributeId, pumpStatus);
     return CHIP_NO_ERROR;
 }
 
@@ -633,17 +645,17 @@ bool PumpConfigurationAndControlCluster::IsControlModeSupported(ControlModeEnum 
 
 bool PumpConfigurationAndControlCluster::CanApplicationOwnEffectiveControlMode(RemoteSensorType sensorType) const
 {
-    if (mOperationMode == OperationModeEnum::kLocal)
+    if (mEffectiveOperationMode == OperationModeEnum::kLocal)
     {
         return true;
     }
-    return mOperationMode == OperationModeEnum::kNormal && sensorType == RemoteSensorType::kNoSensor &&
+    return mEffectiveOperationMode == OperationModeEnum::kNormal && sensorType == RemoteSensorType::kNoSensor &&
         (mControlMode == ControlModeEnum::kAutomatic || !mControlModeEnabled);
 }
 
-RemoteSensorType PumpConfigurationAndControlCluster::GetActiveRemoteSensor() const
+RemoteSensorType PumpConfigurationAndControlCluster::GetActiveRemoteSensor(OperationModeEnum effectiveOperationMode) const
 {
-    VerifyOrReturnValue(mOperationMode == OperationModeEnum::kNormal, RemoteSensorType::kNoSensor);
+    VerifyOrReturnValue(IsStarted() && effectiveOperationMode == OperationModeEnum::kNormal, RemoteSensorType::kNoSensor);
     const RemoteSensorType sensorType = mDelegate.GetRemoteSensorType(mPath.mEndpointId);
     switch (sensorType)
     {
@@ -700,28 +712,37 @@ bool PumpConfigurationAndControlCluster::IsAttributeEnabled(AttributeId attribut
 void PumpConfigurationAndControlCluster::OnRemoteSensorChanged()
 {
     VerifyOrReturn(IsStarted());
-    const RemoteSensorType sensorType = GetActiveRemoteSensor();
-    VerifyOrReturn(sensorType != mActiveRemoteSensor);
-    UpdateEffectiveModes(kInvalidAttributeId, sensorType);
+    VerifyOrReturn(GetActiveRemoteSensor(mEffectiveOperationMode) != mActiveRemoteSensor);
+    UpdateEffectiveModes(kInvalidAttributeId, mPumpStatus);
 }
 
-void PumpConfigurationAndControlCluster::UpdateEffectiveModes(AttributeId trigger, RemoteSensorType sensorType)
+OperationModeEnum PumpConfigurationAndControlCluster::ComputeEffectiveOperationMode(PumpStatusBitMask pumpStatus) const
 {
-    const EndpointId endpointId     = mPath.mEndpointId;
-    const bool operationModeChanged = (trigger == OperationMode::Id);
-    mActiveRemoteSensor             = sensorType;
+    if (pumpStatus.Has(PumpStatusBitmap::kLocalOverride) || mLocalSettingsActive)
+    {
+        return OperationModeEnum::kLocal;
+    }
+    return mOperationMode;
+}
 
+void PumpConfigurationAndControlCluster::UpdateEffectiveModes(AttributeId trigger, PumpStatusBitMask pumpStatus)
+{
+    const EndpointId endpointId                    = mPath.mEndpointId;
+    const OperationModeEnum effectiveOperationMode = ComputeEffectiveOperationMode(pumpStatus);
+    const RemoteSensorType sensorType              = GetActiveRemoteSensor(effectiveOperationMode);
+    mActiveRemoteSensor                            = sensorType;
     const bool effectiveOperationModeChanged =
-        operationModeChanged && SetAttributeValue(mEffectiveOperationMode, mOperationMode, EffectiveOperationMode::Id);
-    const bool effectiveControlModeChanged = SetAttributeValue(
-        mEffectiveControlMode, ComputeEffectiveControlMode(mOperationMode, mControlMode, sensorType), EffectiveControlMode::Id);
+        SetAttributeValue(mEffectiveOperationMode, effectiveOperationMode, EffectiveOperationMode::Id);
+    const bool effectiveControlModeChanged =
+        SetAttributeValue(mEffectiveControlMode, ComputeEffectiveControlMode(effectiveOperationMode, mControlMode, sensorType),
+                          EffectiveControlMode::Id);
     const bool pumpStatusChanged = mEnabledOptionalAttributes.IsSet(PumpStatus::Id) &&
-        SetAttributeValue(mPumpStatus, WithRemoteSensorBits(mPumpStatus, sensorType), PumpStatus::Id);
+        SetAttributeValue(mPumpStatus, WithRemoteSensorBits(pumpStatus, sensorType), PumpStatus::Id);
 
     // All values are written: delegate calls below may call back into the cluster.
-    if (operationModeChanged && IsMinimumOrMaximum(mOperationMode))
+    if (effectiveOperationModeChanged && IsMinimumOrMaximum(effectiveOperationMode))
     {
-        mDelegate.OnOperationModeMinMax(endpointId, mOperationMode);
+        mDelegate.OnOperationModeMinMax(endpointId, effectiveOperationMode);
     }
     if (trigger != kInvalidAttributeId)
     {

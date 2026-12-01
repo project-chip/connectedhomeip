@@ -19,7 +19,7 @@ store.
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | MaxPressure, MaxSpeed, MaxFlow, Min/Max\* limits | `Config::fixedAttributes`. Fixed, there are no setters. Out-of-range values are replaced with null.                                                               |
 | OperationMode, ControlMode                       | Writable. Validated against the FeatureMap. Persisted.                                                                                                            |
-| EffectiveOperationMode                           | Follows OperationMode, Local while LocalOverride is set (see [Effective modes](#effective-modes)). Not persisted: it is rebuilt from the persisted OperationMode. |
+| EffectiveOperationMode                           | Follows OperationMode, Local while LocalOverride is set or the local settings are active (see [Effective modes](#effective-modes)). Not persisted: it is rebuilt from the persisted OperationMode. |
 | EffectiveControlMode                             | Computed by the cluster, or set by the application when owned by the application (see [Effective modes](#effective-modes)). Not persisted.                        |
 | LifetimeRunningHours, LifetimeEnergyConsumed     | Writable by clients and the application. Persisted.                                                                                                               |
 | PumpStatus, Capacity, Speed, Power               | Set by the application. Capacity, Speed and Power use quieter reporting (`Q` quality): changes are reported at most once per second and on null transitions.      |
@@ -53,33 +53,61 @@ the cluster.
 
 | Method                  | Called when                                                                          |
 | ----------------------- | ------------------------------------------------------------------------------------ |
-| `GetRemoteSensorType`   | The effective modes are computed while OperationMode is Normal                       |
-| `OnOperationModeMinMax` | OperationMode changes to Minimum or Maximum                                          |
+| `GetRemoteSensorType`   | The effective modes are computed while EffectiveOperationMode is Normal              |
+| `OnOperationModeMinMax` | EffectiveOperationMode changes to Minimum or Maximum                                 |
 | `OnAttributeChanged`    | Any attribute value changed: client write, application setter or computed by cluster |
 
 ## Effective modes
 
-| OperationMode    | EffectiveControlMode                                                                                                                                                                                                      | Delegate call           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| Normal           | Remote sensor mode if `GetRemoteSensorType` reports a sensor, otherwise ControlMode. When no sensor is reported and ControlMode is Automatic or disabled, the application may override it with `SetEffectiveControlMode`. | `GetRemoteSensorType`   |
-| Minimum, Maximum | ConstantSpeed                                                                                                                                                                                                             | `OnOperationModeMinMax` |
-| Local            | ControlMode. The application may override it with `SetEffectiveControlMode`.                                                                                                                                              | none                    |
+| EffectiveOperationMode | EffectiveControlMode                                                                                                                                                                                                      | Delegate call           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| Normal                 | Remote sensor mode if `GetRemoteSensorType` reports a sensor, otherwise ControlMode. When no sensor is reported and ControlMode is Automatic or disabled, the application may override it with `SetEffectiveControlMode`. | `GetRemoteSensorType`   |
+| Minimum, Maximum       | ConstantSpeed                                                                                                                                                                                                             | `OnOperationModeMinMax` |
+| Local                  | ControlMode when entering Local. The application owns it and may override it with `SetEffectiveControlMode`; ControlMode writes do not overwrite it while EffectiveOperationMode is Local.                                | none                    |
 
-EffectiveOperationMode is set to OperationMode when OperationMode changes.
-EffectiveControlMode is computed when OperationMode or ControlMode changes, and
-when the active remote sensor changes. The RemotePressure, RemoteFlow and
-RemoteTemperature bits of PumpStatus are owned by the cluster (ignored in
-`SetPumpStatus`) and updated with the same computation. A remote sensor whose
-control mode feature is not enabled is ignored.
+EffectiveOperationMode is Local while the LocalOverride bit of PumpStatus is set
+or the local settings are active (see [Local settings](#local-settings)), and
+OperationMode otherwise. EffectiveControlMode is computed when
+EffectiveOperationMode changes, when ControlMode changes outside Local effective
+operation mode, and when the active remote sensor changes. The RemotePressure,
+RemoteFlow and RemoteTemperature bits of PumpStatus are owned by the cluster
+(ignored in `SetPumpStatus`) and updated with the same computation. A remote
+sensor whose control mode feature is not enabled is ignored.
 
 `SetEffectiveControlMode` returns `InvalidInState` when the cluster computes
-EffectiveControlMode: in Minimum and Maximum mode, while a remote sensor is
-active, and in Normal mode when ControlMode is enabled and not Automatic.
+EffectiveControlMode: in Minimum and Maximum effective operation mode, while a
+remote sensor is active, and in Normal effective operation mode when ControlMode
+is enabled and not Automatic.
 
-`OnOperationModeMinMax` is called only when OperationMode changes, or when the
-pump returns to OperationMode after LocalOverride (see below). A ControlMode
-change while OperationMode is Minimum or Maximum does not call it again, because
-ControlMode does not affect how the pump runs in these modes.
+`OnOperationModeMinMax` is called when EffectiveOperationMode changes to Minimum
+or Maximum: when OperationMode changes outside Local, and when the pump leaves
+Local. A ControlMode change while OperationMode is Minimum or Maximum does not
+call it again, because ControlMode does not affect how the pump runs in these
+modes.
+
+### Local settings
+
+The spec sets EffectiveOperationMode to Local while the pump is physically set
+to run with its local settings. The application reports this with
+`SetLocalSettingsActive(true)` (requires the LocalOperation feature). While it
+is active:
+
+-   EffectiveOperationMode is Local, remote sensor control is suspended and the
+    application owns EffectiveControlMode.
+-   OperationMode and ControlMode writes succeed and are persisted, but do not
+    change the effective modes and do not call `OnOperationModeMinMax`.
+
+`SetLocalSettingsActive(false)` applies the current OperationMode and
+ControlMode, and calls `OnOperationModeMinMax` if OperationMode is Minimum or
+Maximum. EffectiveOperationMode stays Local while LocalOverride is set or
+OperationMode is Local.
+
+`SetEffectiveOperationMode` is kept for applications that set the attribute
+directly: Local activates the local settings, the current OperationMode
+deactivates them, and other values return `InvalidInState`, because the spec
+allows EffectiveOperationMode to differ from OperationMode only by being Local.
+When OperationMode is Local, use `SetLocalSettingsActive` to deactivate the
+local settings.
 
 ### LocalOverride
 
@@ -92,34 +120,39 @@ spec, while the application has this bit set with `SetPumpStatus`:
     `SetOperationMode`. Writing the current value succeeds.
 -   `SetEffectiveOperationMode` returns `InvalidInState` for modes other than
     Local.
+-   Remote sensor control is suspended (the Remote\* bits of PumpStatus are
+    cleared), the application owns EffectiveControlMode, and ControlMode writes
+    do not overwrite EffectiveControlMode.
 
 When the bit is cleared, EffectiveOperationMode is set back to OperationMode,
-and `OnOperationModeMinMax` is called if that is Minimum or Maximum.
+EffectiveControlMode and the remote sensor bits of PumpStatus are recomputed,
+and `OnOperationModeMinMax` is called if OperationMode is Minimum or Maximum. If
+the local settings are still active, EffectiveOperationMode stays Local: the
+pump is still physically set to run with its local settings.
 
 The Local operation mode requires the LocalOperation feature. Without it, the
 LocalOverride bit is ignored in `SetPumpStatus` and an error is logged.
 
-EffectiveControlMode, the application ownership of EffectiveControlMode and the
-remote sensor handling depend on the OperationMode attribute, not on
-LocalOverride.
-
 Call `OnRemoteSensorChanged()` when the value returned by `GetRemoteSensorType`
-changes. It only has an effect while the cluster is started, OperationMode is
-Normal, and the active remote sensor differs from the one used for the last
-computation. It never changes EffectiveOperationMode, never overwrites the
-EffectiveControlMode set by the application in Local mode and never calls
-`OnOperationModeMinMax`.
+changes. It only has an effect while the cluster is started,
+EffectiveOperationMode is Normal, and the active remote sensor differs from the
+one used for the last computation. It never changes EffectiveOperationMode,
+never overwrites the EffectiveControlMode set by the application in Local mode
+and never calls `OnOperationModeMinMax`.
 
 The effective modes are not persisted. At startup, they are computed from the
 restored OperationMode and ControlMode:
 
--   EffectiveOperationMode is set to OperationMode.
--   In Normal mode, the delegate is asked for the remote sensor.
+-   EffectiveOperationMode is set to Local if LocalOverride is already set or
+    the local settings are active, otherwise to OperationMode.
+-   In Normal effective operation mode, the delegate is asked for the remote
+    sensor.
 -   EffectiveControlMode is computed as described in the table above.
 
-Application overrides (`SetEffectiveOperationMode`, `SetEffectiveControlMode`)
-describe the runtime behavior of the pump. Set them again after a restart. A
-value stored by the Ember implementation for these attributes is ignored.
+Application overrides (`SetLocalSettingsActive`, `SetEffectiveOperationMode`,
+`SetEffectiveControlMode`) describe the runtime behavior of the pump. Set them
+again after a restart. A value stored by the Ember implementation for these
+attributes is ignored.
 
 Startup does not call `OnOperationModeMinMax` or `OnAttributeChanged`, because
 the application and the Level Control cluster may not be ready yet.
@@ -189,7 +222,7 @@ PumpConfigurationAndControl::Attributes::PumpStatus::Set(endpointId, pumpStatus)
 | `Attributes::<Name>::Set(endpoint, value, MarkAttributeDirty)`          | Not available. The setters report changes                                                                                                                                                                             |
 | `MatterReportingAttributeChangeCallback` after a setter                 | Not needed. The setters report changes                                                                                                                                                                                |
 | `MatterPostAttributeChangeCallback` for this cluster                    | Not called. Use `ApplicationDelegate::OnAttributeChanged`                                                                                                                                                             |
-| `Attributes::EffectiveOperationMode::Set` for a physical local override | Same call (validated against the FeatureMap). The next OperationMode change sets it back to OperationMode, and it is not restored after a reboot. For a hardware override, prefer the LocalOverride bit of PumpStatus |
+| `Attributes::EffectiveOperationMode::Set` for a physical local override | Same call (validated against the FeatureMap). Local activates the local settings and the current OperationMode deactivates them; other values return `InvalidInState`. OperationMode writes while Local apply when the pump leaves Local. Not restored after a reboot. Prefer `SetLocalSettingsActive` (see [Local settings](#local-settings)) |
 | `Attributes::EffectiveControlMode::Set`                                 | Same call (validated against the FeatureMap). Returns `InvalidInState` when the cluster computes EffectiveControlMode (see [Effective modes](#effective-modes)). Not restored after a reboot                          |
 | `Attributes::ClusterRevision::Get`                                      | Not available. Use `PumpConfigurationAndControl::kRevision`                                                                                                                                                           |
 | `LogEvent(PumpConfigurationAndControl::Events::X::Type{}, ...)`         | `GenerateAlarmEvent(PumpConfigurationAndControl::Events::X::Type{})`                                                                                                                                                  |

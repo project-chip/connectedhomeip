@@ -124,7 +124,9 @@ public:
     const FixedAttributes & GetFixedAttributes() const { return mFixedAttributes; }
 
     /// Sets OperationMode and updates EffectiveOperationMode, EffectiveControlMode and
-    /// the remote sensor bits of PumpStatus.
+    /// the remote sensor bits of PumpStatus. While the local settings are active (see
+    /// SetLocalSettingsActive), only OperationMode is updated: the new value applies when the pump
+    /// leaves Local.
     ///
     /// Returns ConstraintError if the mode requires a feature that is not enabled.
     /// Returns Failure if the mode changes while the LocalOverride bit of PumpStatus is set.
@@ -142,18 +144,19 @@ public:
     /// the one used for the last computation, updates EffectiveControlMode and the remote sensor bits
     /// of PumpStatus. Call it when the value returned by Delegate::GetRemoteSensorType changes.
     ///
-    /// Has no effect unless the cluster is started and OperationMode is Normal: Startup queries the
-    /// remote sensor directly, and a remote sensor only applies in Normal mode. Never changes
-    /// EffectiveOperationMode.
+    /// Has no effect unless the cluster is started and EffectiveOperationMode is Normal: Startup
+    /// queries the remote sensor directly, and a remote sensor only applies in Normal effective
+    /// operation mode. Never changes EffectiveOperationMode.
     void OnRemoteSensorChanged();
 
     /// Overrides EffectiveControlMode. The application owns EffectiveControlMode while
-    /// OperationMode is Local, and in Normal mode when no remote sensor is active and either
-    /// ControlMode is Automatic or the ControlMode attribute is disabled. The next recompute (an
-    /// OperationMode or ControlMode change, or a remote sensor change reported with
-    /// OnRemoteSensorChanged) overwrites it.
+    /// EffectiveOperationMode is Local, and while EffectiveOperationMode is Normal with no active
+    /// remote sensor and either ControlMode is Automatic or the ControlMode attribute is disabled.
+    /// Recomputing effective modes (an EffectiveOperationMode change, a ControlMode change outside
+    /// Local effective operation mode, or a remote sensor change reported with OnRemoteSensorChanged)
+    /// overwrites it.
     ///
-    /// The value is not persisted: Startup computes EffectiveControlMode from OperationMode,
+    /// The value is not persisted: Startup computes EffectiveControlMode from EffectiveOperationMode,
     /// ControlMode and the remote sensor, so the application sets the override again after a
     /// restart.
     ///
@@ -162,15 +165,29 @@ public:
     CHIP_ERROR SetEffectiveControlMode(PumpConfigurationAndControl::ControlModeEnum controlMode);
     PumpConfigurationAndControl::ControlModeEnum GetEffectiveControlMode() const { return mEffectiveControlMode; }
 
-    /// Overrides EffectiveOperationMode, e.g. to Local while the pump is physically set to run with
-    /// its local settings. The next OperationMode change, or clearing the LocalOverride bit of
-    /// PumpStatus, sets it back to OperationMode. The value is not persisted: Startup sets it to
-    /// OperationMode.
+    /// Sets EffectiveOperationMode, which the spec allows to differ from OperationMode only by being
+    /// Local. Local calls SetLocalSettingsActive(true), and the current OperationMode calls
+    /// SetLocalSettingsActive(false). Kept for applications that set the attribute directly; prefer
+    /// SetLocalSettingsActive, which also covers the case where OperationMode is Local.
     ///
     /// Returns ConstraintError if the mode requires a feature that is not enabled.
-    /// Returns InvalidInState for a mode other than Local while the LocalOverride bit is set.
+    /// Returns InvalidInState for a mode other than Local and OperationMode, and for a mode other
+    /// than Local while the LocalOverride bit is set.
     CHIP_ERROR SetEffectiveOperationMode(PumpConfigurationAndControl::OperationModeEnum operationMode);
     PumpConfigurationAndControl::OperationModeEnum GetEffectiveOperationMode() const { return mEffectiveOperationMode; }
+
+    /// Sets whether the pump is physically set to run with its local settings. While this is true,
+    /// EffectiveOperationMode is Local, remote sensor control is suspended, and OperationMode and
+    /// ControlMode changes are stored without changing the effective modes. Setting it to false
+    /// applies the current OperationMode and ControlMode, and calls Delegate::OnOperationModeMinMax
+    /// if OperationMode is Minimum or Maximum. EffectiveOperationMode stays Local while the
+    /// LocalOverride bit of PumpStatus is set or OperationMode is Local.
+    ///
+    /// The value is not persisted: the application sets it again after a restart.
+    ///
+    /// Returns ConstraintError for true if the LocalOperation feature is not enabled.
+    CHIP_ERROR SetLocalSettingsActive(bool active);
+    bool IsLocalSettingsActive() const { return mLocalSettingsActive; }
 
     /// Sets the application-controlled bits of PumpStatus. The remote sensor bits
     /// (RemotePressure, RemoteFlow, RemoteTemperature) are owned by the cluster and ignored in
@@ -178,8 +195,11 @@ public:
     ///
     /// While the LocalOverride bit is set, EffectiveOperationMode is Local and OperationMode
     /// changes return Failure. Clearing the bit sets EffectiveOperationMode back to OperationMode
-    /// (and calls Delegate::OnOperationModeMinMax if that is Minimum or Maximum). LocalOverride
-    /// requires the LocalOperation feature: without it, the bit is ignored and an error is logged.
+    /// (and calls Delegate::OnOperationModeMinMax if that is Minimum or Maximum), unless the local
+    /// settings are active (see SetLocalSettingsActive). When
+    /// EffectiveOperationMode changes, EffectiveControlMode and the remote sensor bits of PumpStatus
+    /// are recomputed. LocalOverride requires the LocalOperation feature: without it, the bit is
+    /// ignored and an error is logged.
     ///
     /// Returns ConstraintError if a bit outside of PumpStatusBitmap is set.
     CHIP_ERROR SetPumpStatus(PumpStatusBitMask pumpStatus);
@@ -267,22 +287,26 @@ private:
     bool IsControlModeSupported(PumpConfigurationAndControl::ControlModeEnum controlMode) const;
     bool CanApplicationOwnEffectiveControlMode(PumpConfigurationAndControl::RemoteSensorType sensorType) const;
     bool IsLocalOverrideActive() const { return mPumpStatus.Has(PumpConfigurationAndControl::PumpStatusBitmap::kLocalOverride); }
-    PumpConfigurationAndControl::RemoteSensorType GetActiveRemoteSensor() const;
+    PumpConfigurationAndControl::RemoteSensorType
+    GetActiveRemoteSensor(PumpConfigurationAndControl::OperationModeEnum effectiveOperationMode) const;
     PumpConfigurationAndControl::ControlModeEnum
     SelectInitialControlMode(std::optional<PumpConfigurationAndControl::ControlModeEnum> configured) const;
+    /// Returns Local while LocalOverride is set in `pumpStatus` or the local settings are active,
+    /// otherwise OperationMode.
+    PumpConfigurationAndControl::OperationModeEnum ComputeEffectiveOperationMode(PumpStatusBitMask pumpStatus) const;
 
-    /// Recomputes the values that depend on OperationMode, ControlMode and the remote sensor
-    /// `sensorType` (the result of GetActiveRemoteSensor): EffectiveOperationMode (only when
-    /// `trigger` is OperationMode), EffectiveControlMode and the remote sensor bits of PumpStatus.
-    /// Then calls the delegate: OnOperationModeMinMax when OperationMode changed to Minimum or
-    /// Maximum, then OnAttributeChanged for `trigger` (unless kInvalidAttributeId) and for every
-    /// attribute changed here.
+    /// Recomputes EffectiveOperationMode from OperationMode, the local settings and the
+    /// LocalOverride bit of `pumpStatus`, then EffectiveControlMode and the remote sensor bits, and
+    /// sets PumpStatus to `pumpStatus` with these bits. Then calls the delegate:
+    /// OnOperationModeMinMax when EffectiveOperationMode changed to Minimum or Maximum, then
+    /// OnAttributeChanged for `trigger` (unless kInvalidAttributeId) and for every attribute
+    /// changed here.
     ///
     /// The delegate is called only after all values are written, and the state is not modified
     /// after the first delegate call. A delegate that calls back into the cluster (e.g.
     /// OnRemoteSensorChanged from OnAttributeChanged) therefore starts from a consistent state,
     /// and its update is not overwritten by this one.
-    void UpdateEffectiveModes(AttributeId trigger, PumpConfigurationAndControl::RemoteSensorType sensorType);
+    void UpdateEffectiveModes(AttributeId trigger, PumpStatusBitMask pumpStatus);
 
     const BitFlags<PumpConfigurationAndControl::Feature> mFeatures;
     const EnabledAttributeSet mEnabledOptionalAttributes;
@@ -295,8 +319,10 @@ private:
     PumpConfigurationAndControl::OperationModeEnum mEffectiveOperationMode;
     PumpConfigurationAndControl::ControlModeEnum mEffectiveControlMode;
     /// Remote sensor used for the last EffectiveControlMode computation. kNoSensor unless
-    /// OperationMode is Normal. The remote sensor bits of mPumpStatus always match this value.
+    /// EffectiveOperationMode is Normal. The remote sensor bits of mPumpStatus always match this value.
     PumpConfigurationAndControl::RemoteSensorType mActiveRemoteSensor = PumpConfigurationAndControl::RemoteSensorType::kNoSensor;
+    /// Set by SetLocalSettingsActive: the pump is physically set to run with its local settings.
+    bool mLocalSettingsActive = false;
     PumpStatusBitMask mPumpStatus{ 0 };
     QuieterReportingAttribute<int16_t> mCapacity{ DataModel::NullNullable };
     QuieterReportingAttribute<uint16_t> mSpeed{ DataModel::NullNullable };
