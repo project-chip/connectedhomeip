@@ -377,6 +377,7 @@ void WiFiManager::ScanResultHandler(Platform::UniquePtr<uint8_t> data, size_t le
 
     if (Instance().mScanResultCallback && !Instance().mInternalScan)
     {
+        VerifyOrReturn(scanResult->ssid_length <= sizeof(NetworkCommissioning::WiFiScanResponse::ssid));
         Instance().mScanResultCallback(ToScanResponse(scanResult));
     }
 }
