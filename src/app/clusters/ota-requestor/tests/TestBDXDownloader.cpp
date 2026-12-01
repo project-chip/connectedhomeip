@@ -27,6 +27,7 @@
 #include <protocols/secure_channel/Constants.h>
 #include <pw_unit_test/framework.h>
 
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -72,17 +73,20 @@ public:
         return CHIP_NO_ERROR;
     }
 
-    bool HasMessageType(Protocols::Id protocolId, uint8_t msgType) const
+    size_t CountMessageType(Protocols::Id protocolId, uint8_t msgType) const
     {
+        size_t count = 0;
         for (const auto & msg : messages)
         {
             if (msg.typeData.ProtocolId == protocolId && msg.typeData.MessageType == msgType)
             {
-                return true;
+                count++;
             }
         }
-        return false;
+        return count;
     }
+
+    bool HasMessageType(Protocols::Id protocolId, uint8_t msgType) const { return CountMessageType(protocolId, msgType) > 0; }
 
     CHIP_ERROR sendResult = CHIP_NO_ERROR;
     std::vector<RecordedMessage> messages;
@@ -120,6 +124,10 @@ public:
     CHIP_ERROR Finalize() override
     {
         finalizeCount++;
+        if (downloader != nullptr && syncOnFinalizedStatus.has_value())
+        {
+            syncOnFinalizedResult = downloader->OnFinalized(*syncOnFinalizedStatus);
+        }
         return finalizeResult;
     }
 
@@ -153,13 +161,16 @@ public:
         mParams.totalFileBytes  = total;
     }
 
+    OTADownloader * downloader        = nullptr;
     bool asyncFinalize                = false;
     bool updateProgressInProcessBlock = true;
     CHIP_ERROR finalizeResult         = CHIP_NO_ERROR;
-    int prepareCount                  = 0;
-    int processBlockCount             = 0;
-    int finalizeCount                 = 0;
-    int abortCount                    = 0;
+    std::optional<CHIP_ERROR> syncOnFinalizedStatus;
+    CHIP_ERROR syncOnFinalizedResult = CHIP_NO_ERROR;
+    int prepareCount                 = 0;
+    int processBlockCount            = 0;
+    int finalizeCount                = 0;
+    int abortCount                   = 0;
 };
 
 class TestBDXDownloader : public ::testing::Test
@@ -183,6 +194,7 @@ protected:
         mDownloader.SetMessageDelegate(&mMsgDelegate);
         mDownloader.SetStateDelegate(&mStateDelegate);
         mDownloader.SetImageProcessorDelegate(&mImageProcessor);
+        mImageProcessor.downloader = &mDownloader;
     }
 
     void TearDown() override
@@ -461,6 +473,46 @@ TEST_F(TestBDXDownloader, AsyncFinalizeHandlesEmptyBlockEofAfterDataBlock)
     ASSERT_SUCCESS(mDownloader.OnFinalized(CHIP_NO_ERROR));
     EXPECT_TRUE(mMsgDelegate.HasMessageType(kBdxProtocolId, kBlockAckEofMsgType));
     EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kComplete);
+}
+
+TEST_F(TestBDXDownloader, AsyncFinalizeWithSyncOnFinalizedSuccessSendsSingleBlockAckEof)
+{
+    mImageProcessor.asyncFinalize         = true;
+    mImageProcessor.syncOnFinalizedStatus = CHIP_NO_ERROR;
+    DriveTransferToBlockEof();
+
+    EXPECT_SUCCESS(mImageProcessor.syncOnFinalizedResult);
+    EXPECT_EQ(mImageProcessor.finalizeCount, 1);
+    EXPECT_EQ(mImageProcessor.abortCount, 0);
+    EXPECT_EQ(mMsgDelegate.CountMessageType(kBdxProtocolId, kBlockAckEofMsgType), 1u);
+    EXPECT_EQ(mMsgDelegate.CountMessageType(kSecureChannelProtocolId, kStatusReportMsgType), 0u);
+    EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kComplete);
+    ASSERT_EQ(mStateDelegate.transitions.size(), 3u);
+    EXPECT_EQ(mStateDelegate.transitions[0].state, OTADownloader::State::kPreparing);
+    EXPECT_EQ(mStateDelegate.transitions[1].state, OTADownloader::State::kInProgress);
+    EXPECT_EQ(mStateDelegate.transitions[2].state, OTADownloader::State::kComplete);
+    EXPECT_EQ(mStateDelegate.transitions[2].reason, OTAChangeReasonEnum::kSuccess);
+    EXPECT_EQ(mDownloader.OnFinalized(CHIP_NO_ERROR), CHIP_ERROR_INCORRECT_STATE);
+}
+
+TEST_F(TestBDXDownloader, AsyncFinalizeWithSyncOnFinalizedErrorSendsSingleStatusReport)
+{
+    mImageProcessor.asyncFinalize         = true;
+    mImageProcessor.syncOnFinalizedStatus = CHIP_ERROR_WRITE_FAILED;
+    DriveTransferToBlockEof();
+
+    EXPECT_SUCCESS(mImageProcessor.syncOnFinalizedResult);
+    EXPECT_EQ(mImageProcessor.finalizeCount, 1);
+    EXPECT_EQ(mImageProcessor.abortCount, 1);
+    EXPECT_EQ(mMsgDelegate.CountMessageType(kBdxProtocolId, kBlockAckEofMsgType), 0u);
+    EXPECT_EQ(mMsgDelegate.CountMessageType(kSecureChannelProtocolId, kStatusReportMsgType), 1u);
+    EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kIdle);
+    ASSERT_EQ(mStateDelegate.transitions.size(), 3u);
+    EXPECT_EQ(mStateDelegate.transitions[0].state, OTADownloader::State::kPreparing);
+    EXPECT_EQ(mStateDelegate.transitions[1].state, OTADownloader::State::kInProgress);
+    EXPECT_EQ(mStateDelegate.transitions[2].state, OTADownloader::State::kIdle);
+    EXPECT_EQ(mStateDelegate.transitions[2].reason, OTAChangeReasonEnum::kFailure);
+    EXPECT_EQ(mDownloader.OnFinalized(CHIP_NO_ERROR), CHIP_ERROR_INCORRECT_STATE);
 }
 
 } // namespace

@@ -99,6 +99,9 @@ private:
     uint32_t mPrevBlockCounter = 0;
     // True after BlockEOF while waiting for an async OTAImageProcessorInterface::Finalize() to call OnFinalized().
     bool mWaitingForFinalize = false;
+    // True while HandleBdxEvent() is inside mImageProcessor->Finalize() so a synchronous OnFinalized()
+    // leaves polling to the outer PollTransferSession() loop.
+    bool mInFinalize = false;
 };
 
 } // namespace chip
