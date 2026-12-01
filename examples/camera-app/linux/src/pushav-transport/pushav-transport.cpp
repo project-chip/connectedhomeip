@@ -794,7 +794,7 @@ CHIP_ERROR PushAVTransport::ModifyPushTransport(const TransportOptionsStorage & 
 
 bool PushAVTransport::GetBusyStatus()
 {
-    return (mUploader.get() != nullptr && mUploader->GetUploadQueueSize() > 0);
+    return (mUploader.get() != nullptr && mUploader->HasPendingUploads());
 }
 
 uint16_t PushAVTransport::GetPreRollLength()

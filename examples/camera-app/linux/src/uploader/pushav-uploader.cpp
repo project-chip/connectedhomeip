@@ -193,6 +193,7 @@ void PushAVUploader::ProcessQueue()
             {
                 uploadJob = std::move(mAvData.front());
                 mAvData.pop();
+                mUploadInProgress = true;
             }
         }
         if (!uploadJob.first.empty() && !uploadJob.second.empty())
@@ -203,6 +204,9 @@ void PushAVUploader::ProcessQueue()
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
+
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        mUploadInProgress = false;
     }
 }
 
