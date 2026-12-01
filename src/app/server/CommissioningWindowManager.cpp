@@ -151,6 +151,7 @@ void CommissioningWindowManager::ResetState()
 
     DeviceLayer::SystemLayer().CancelTimer(HandleCommissioningWindowTimeout, this);
     DeviceLayer::SystemLayer().CancelTimer(HandleSessionEstablishmentTimeout, this);
+    mSessionEstablishmentInProgress = false;
 
     mCommissioningTimeoutTimerArmed = false;
 }
@@ -164,6 +165,7 @@ void CommissioningWindowManager::Cleanup()
 void CommissioningWindowManager::OnSessionEstablishmentError(CHIP_ERROR err)
 {
     DeviceLayer::SystemLayer().CancelTimer(HandleSessionEstablishmentTimeout, this);
+    mSessionEstablishmentInProgress = false;
     HandleFailedAttempt(err);
 }
 
@@ -210,7 +212,7 @@ void CommissioningWindowManager::OnWiFiPAFPublisherSessionClosed(void * appState
     auto * self = static_cast<CommissioningWindowManager *>(appState);
     VerifyOrReturn(self->mIsWiFiPAF && self->mListeningForPASE && publishId == self->mPublishId);
     // A PASE attempt in progress republishes through HandleFailedAttempt() if it fails.
-    VerifyOrReturn(!DeviceLayer::SystemLayer().IsTimerActive(HandleSessionEstablishmentTimeout, self));
+    VerifyOrReturn(!self->mSessionEstablishmentInProgress);
 
     ChipLogProgress(WiFiPAF, "Wi-Fi PAF session closed, publishing again");
     self->mPublishId = WiFiPAF::kUndefinedWiFiPafSessionId;
@@ -231,6 +233,7 @@ void CommissioningWindowManager::OnSessionEstablishmentStarted()
     constexpr System::Clock::Timeout kPASESessionEstablishmentTimeout = System::Clock::Seconds16(60);
     TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(kPASESessionEstablishmentTimeout,
                                                                    HandleSessionEstablishmentTimeout, this);
+    mSessionEstablishmentInProgress = true;
 
     ChipLogProgress(AppServer, "Commissioning session establishment step started");
     if (mAppDelegate != nullptr)
@@ -245,6 +248,7 @@ void CommissioningWindowManager::OnSessionEstablished(const SessionHandle & sess
     Context & context = *mContext;
 
     DeviceLayer::SystemLayer().CancelTimer(HandleSessionEstablishmentTimeout, this);
+    mSessionEstablishmentInProgress = false;
 
     ChipLogProgress(AppServer, "Commissioning completed session establishment step");
     if (mAppDelegate != nullptr)

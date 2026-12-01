@@ -651,6 +651,7 @@ TEST_F(TestCommissioningWindowManager, TestEnhancedWindowDoesNotAdvertiseOverWiF
 // The test has no Wi-Fi PAF publish frequencies, so the replacement publish fails and leaves no publish id.
 TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnlyWhileWaitingForPASE)
 {
+    System::Clock::Internal::RAIIMockClock clock;
     CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
     chip::Testing::CommissioningWindowManagerTestAccess access(&commissionMgr);
     constexpr uint32_t kWindowPublishId = 5;
@@ -663,6 +664,11 @@ TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnl
     EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
 
     commissionMgr.OnSessionEstablishmentStarted();
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    // The PASE deadline has passed, but its timeout has not run yet.
+    clock.AdvanceMonotonic(System::Clock::Seconds64(61));
     access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
     EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
     commissionMgr.CloseCommissioningWindow();
