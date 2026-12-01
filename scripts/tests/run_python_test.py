@@ -42,7 +42,8 @@ from colorama import Fore, Style
 
 from matter.testing.commissioning_types import CommissioningMethod
 from matter.testing.defaults import TestingDefaults
-from matter.testing.metadata import TAG_OPTION_HELP, Metadata, MetadataReader, RunArgumentsError, TagFilter, extract_runs_args
+from matter.testing.metadata import (SLOW_TAG, TAG_OPTION_HELP, Metadata, MetadataReader, RunArgumentsError, TagFilter,
+                                     extract_runs_args)
 from matter.testing.runner import matter_test_args_parser
 from matter.testing.tasks import Subprocess
 
@@ -410,6 +411,8 @@ def main(app: str, factory_reset: bool, factory_reset_app_only: bool, app_args: 
 
     for run, commissioning_method, wifi_ssid, wifi_passphrase, thread_dataset_hex in runs_with_commissioning_args:
         log.info("Executing '%s' '%s'", run.py_script_path.split('/')[-1], run.run)
+        if SLOW_TAG in run.tags:
+            log.warning("SLOW run '%s' is executing. Be patient...", run.run)
         if bool(run.app) and commissioning_method == CommissioningMethod.BLE_WIFI:
             environment = linux_ble_wifi_environment(wifi_ssid, wifi_passphrase)
         elif bool(run.app) and commissioning_method == CommissioningMethod.BLE_THREAD:
