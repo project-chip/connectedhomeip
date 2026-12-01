@@ -25,8 +25,8 @@ namespace app {
 
 BindingCommandResponse::BindingCommandResponse(const UnicastBindingTarget & target, BindingCommandCallback callback,
                                                ResponseDecoder decoder, bool timedInvoke) :
-    mBinding(target.binding), mCallback(callback), mDecoder(decoder),
-    mSender(this, &target.exchangeManager, target.session, timedInvoke)
+    mBinding(target.binding),
+    mCallback(callback), mDecoder(decoder), mSender(this, &target.exchangeManager, target.session, timedInvoke)
 {}
 
 void BindingCommandResponse::Complete(CHIP_ERROR error)

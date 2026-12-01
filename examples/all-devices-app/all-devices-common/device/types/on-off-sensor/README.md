@@ -38,9 +38,9 @@ local group send succeeded; receivers do not acknowledge group commands. Pending
 CASE work uses the CASE session manager timeouts and reports terminal setup
 errors immediately. Removing a pending binding or its fabric, or shutting down
 the binding manager, reports `CHIP_ERROR_CANCELLED`. The response timeout
-defaults to 30 seconds. A response timeout can
-occur after a peer executed the command, so callers must not automatically retry
-Toggle. No cancellation handle or FIFO command queue is provided.
+defaults to 30 seconds. A response timeout can occur after a peer executed the
+command, so callers must not automatically retry Toggle. No cancellation handle
+or FIFO command queue is provided.
 
 ## Running
 
