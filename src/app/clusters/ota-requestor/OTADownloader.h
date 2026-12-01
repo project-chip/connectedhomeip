@@ -69,9 +69,9 @@ public:
     CHIP_ERROR virtual OnPreparedForDownload(CHIP_ERROR status) = 0;
 
     // Reports completion of Finalize() when IsFinalizeAsync() is true.
-    // Call once after Finalize() returns CHIP_NO_ERROR (sync or async), unless cancelled by Abort();
-    // do not call if Finalize() returns an error. Returns CHIP_ERROR_INCORRECT_STATE if the transfer
-    // already ended.
+    // Call once when Finalize() returns CHIP_NO_ERROR (inline before returning, or asynchronously
+    // later), unless cancelled by Abort(); do not call if Finalize() returns an error. Returns
+    // CHIP_ERROR_INCORRECT_STATE if the transfer already ended.
     virtual CHIP_ERROR OnFinalized(CHIP_ERROR status) { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
     // Should be called when it has been determined that the download has timed out.
