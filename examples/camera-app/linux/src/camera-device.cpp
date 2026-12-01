@@ -30,6 +30,7 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 #include <iostream>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <limits.h> // For PATH_MAX
 #include <memory>
@@ -270,6 +271,9 @@ GstBusSyncReply OnCapturePipelineBusSyncMessage(GstBus * bus, GstMessage * msg, 
     {
         return GST_BUS_PASS;
     }
+
+    // Returning GST_BUS_DROP makes this sync handler responsible for unreferencing msg.
+    auto releaseMessage = ScopeExit([msg]() { gst_message_unref(msg); });
 
     auto * holder = static_cast<std::shared_ptr<CapturePipelineBusContext> *>(user_data);
     if (holder == nullptr || *holder == nullptr || !(*holder)->active.load(std::memory_order_acquire))

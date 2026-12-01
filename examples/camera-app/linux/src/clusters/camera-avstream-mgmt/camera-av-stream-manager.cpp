@@ -53,8 +53,8 @@ void CameraAVStreamManager::SyncCurrentFrameRateFromHAL()
 {
     if (GetCameraAVStreamManagementCluster() != nullptr && mCameraDeviceHAL != nullptr)
     {
-        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
-            mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()
+            -> SetCurrentFrameRate(mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
     }
 }
 
@@ -1065,8 +1065,20 @@ CameraAVStreamManager::OnTransportAcquireAudioVideoStreams(const std::vector<uin
             {
                 if (stream.videoContext == nullptr)
                 {
+                    const VideoStreamStruct * restartParams = &stream.videoStreamParams;
+                    if (GetCameraAVStreamManagementCluster() != nullptr)
+                    {
+                        const auto & allocatedStreams = GetCameraAVStreamManagementCluster()->GetAllocatedVideoStreams();
+                        auto allocIt =
+                            std::find_if(allocatedStreams.begin(), allocatedStreams.end(),
+                                         [videoStreamID](const VideoStreamStruct & s) { return s.videoStreamID == videoStreamID; });
+                        if (allocIt != allocatedStreams.end())
+                        {
+                            restartParams = &(*allocIt);
+                        }
+                    }
                     ChipLogProgress(Camera, "Restarting inactive allocated video stream %u on transport acquire", videoStreamID);
-                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(stream.videoStreamParams);
+                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(*restartParams);
                     SyncCurrentFrameRateFromHAL();
                 }
                 if (stream.videoStreamParams.referenceCount < UINT8_MAX)
