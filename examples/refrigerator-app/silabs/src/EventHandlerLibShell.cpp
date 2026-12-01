@@ -24,6 +24,7 @@
 #include "app/server/Server.h"
 #include "platform/CHIPDeviceLayer.h"
 #include <clusters/RefrigeratorAlarm/Events.h>
+#include <lib/support/CHIPArgParser.hpp>
 #include <lib/support/CodeUtils.h>
 
 constexpr chip::EndpointId kRefEndpointId = REFRIGERATOR_ENDPOINT;
@@ -129,15 +130,12 @@ CHIP_ERROR RefrigeratorDoorEventHandler(int argc, char ** argv)
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
 
-    // Check if the argument is a valid integer
-    if (argv[0] == nullptr || !std::all_of(argv[0], argv[0] + strlen(argv[0]), ::isdigit))
+    int32_t value = 0;
+    if (argv[0] == nullptr || argv[0][0] == '\0' || !ArgParser::ParseInt(argv[0], value) || value < 0)
     {
         ChipLogError(Shell, "Invalid argument: Input must be a valid integer.");
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
-
-    // Convert the argument to an integer
-    int value = std::stoi(argv[0]); // Safe to use now, as we validated the input earlier
 
     RefrigeratorAlarmEventData * data = Platform::New<RefrigeratorAlarmEventData>();
     data->eventState                  = RefrigeratorAlarm::Events::Notify::Fields::kState;
