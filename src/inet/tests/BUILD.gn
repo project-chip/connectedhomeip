@@ -80,10 +80,15 @@ if (chip_build_tests) {
       "TestIPv6Datagram.cpp",
       "TestInetAddress.cpp",
       "TestInetErrorStr.cpp",
+      "TestRouteLookup.cpp",
     ]
     sources = []
 
     defines = [ "CALLER_HANDLES_CRITICAL_FAILURE=1" ]
+
+    if (chip_inet_route_lookup_backend == "sockets") {
+      test_sources += [ "TestRouteLookupSockets.cpp" ]
+    }
 
     if (chip_system_config_use_sockets && current_os != "zephyr") {
       test_sources += [ "TestInetEndPoint.cpp" ]
