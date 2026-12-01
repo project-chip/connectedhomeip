@@ -56,9 +56,9 @@ CHIP_ERROR ElectricalSurgeProtector::Register(EndpointId endpoint, CodeDrivenDat
 
     ReturnErrorOnFailure(RegisterDescriptor(endpoint, provider, composition));
 
-    mUserLabelCluster.Create(
-        endpoint,
-        Clusters::UserLabelCluster::Context{ .deviceInfoProvider = mContext.deviceInfoProvider, .fabricTable = mContext.fabricTable });
+    mUserLabelCluster.Create(endpoint,
+                             Clusters::UserLabelCluster::Context{ .deviceInfoProvider = mContext.deviceInfoProvider,
+                                                                  .fabricTable        = mContext.fabricTable });
     ReturnErrorOnFailure(provider.AddCluster(mUserLabelCluster.Registration()));
 
     BitMask<Clusters::PowerTopology::Feature> powerTopologyFeatures = mConfig.powerTopologyFeatures;

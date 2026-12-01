@@ -14,7 +14,6 @@
  *    limitations under the License.
  */
 
-
 #include <device/types/electrical-surge-protector/impl/SimulatedElectricalSurgeProtector.h>
 #include <providers/AllDevicesExampleDeviceInfoProviderImpl.h>
 #include <pw_unit_test/framework.h>
@@ -150,15 +149,16 @@ TEST_F(TestElectricalSurgeProtector, RegistersDeviceTypeAndClusters)
     EXPECT_EQ(deviceTypeBuffer[0].deviceTypeId, Device::Type::kElectricalSurgeProtector.deviceTypeId);
 
     EXPECT_EQ(GetServerClusters(mProvider, kEndpoint),
-              (std::vector<ClusterId>{ Clusters::Identify::Id, Clusters::OnOff::Id, Clusters::Descriptor::Id, Clusters::UserLabel::Id,
-                                       Clusters::PowerTopology::Id, Clusters::ElectricalDistribution::Id,
+              (std::vector<ClusterId>{ Clusters::Identify::Id, Clusters::OnOff::Id, Clusters::Descriptor::Id,
+                                       Clusters::UserLabel::Id, Clusters::PowerTopology::Id, Clusters::ElectricalDistribution::Id,
                                        Clusters::ElectricalProtectionAlarm::Id }));
 
     // Feature requirements of the device type: Power Topology ElectricalCircuit, On/Off OffOnly and
     // Electrical Protection Alarm OverVoltage.
     EXPECT_TRUE(device.PowerTopologyCluster().Features().Has(Clusters::PowerTopology::Feature::kElectricalCircuit));
     EXPECT_TRUE(device.OnOffCluster().GetFeatureMap().Has(Clusters::OnOff::Feature::kOffOnly));
-    EXPECT_TRUE(device.ElectricalProtectionAlarmCluster().GetFeatures().Has(Clusters::ElectricalProtectionAlarm::Feature::kOverVoltage));
+    EXPECT_TRUE(
+        device.ElectricalProtectionAlarmCluster().GetFeatures().Has(Clusters::ElectricalProtectionAlarm::Feature::kOverVoltage));
 
     EXPECT_TRUE(device.OnOffCluster().GetOnOff());
     EXPECT_FALSE(device.ElectricalProtectionAlarmCluster().GetState().HasAny());

@@ -35,17 +35,17 @@ constexpr uint64_t kTriggerClearVoltageSurgeFault = 0x00a3'0000'0000'0014;
 constexpr uint64_t kTriggerEndpointMask = 0x0000'FFFF'0000'0000;
 
 // Nameplate values of a 230 V, 16 A plug-in surge protector (IEC class III / type 3).
-constexpr int64_t kMaxContinuousCurrentMilliamps      = 16'000;
-constexpr int64_t kMaxVoltageMillivolts               = 250'000;
-constexpr uint16_t kNumberOfPoles                     = 2;
-constexpr int64_t kOverVoltageTripMillivolts          = 275'000;
-constexpr int64_t kMaxContinuousOperatingMillivolts   = 255'000;
-constexpr int64_t kMaxVoltageProtectionMillivolts     = 1'500'000;
-constexpr int64_t kMaxTemporaryVoltageMillivolts      = 335'000;
-constexpr int64_t kNominalDischargeCurrentMilliamps   = 3'000'000;
-constexpr int64_t kMaximumDischargeCurrentMilliamps   = 6'000'000;
-constexpr uint64_t kEnergyAbsorptionCapabilityJoules  = 1'200;
-constexpr uint64_t kVaristorResponseTimeNanoseconds   = 25;
+constexpr int64_t kMaxContinuousCurrentMilliamps     = 16'000;
+constexpr int64_t kMaxVoltageMillivolts              = 250'000;
+constexpr uint16_t kNumberOfPoles                    = 2;
+constexpr int64_t kOverVoltageTripMillivolts         = 275'000;
+constexpr int64_t kMaxContinuousOperatingMillivolts  = 255'000;
+constexpr int64_t kMaxVoltageProtectionMillivolts    = 1'500'000;
+constexpr int64_t kMaxTemporaryVoltageMillivolts     = 335'000;
+constexpr int64_t kNominalDischargeCurrentMilliamps  = 3'000'000;
+constexpr int64_t kMaximumDischargeCurrentMilliamps  = 6'000'000;
+constexpr uint64_t kEnergyAbsorptionCapabilityJoules = 1'200;
+constexpr uint64_t kVaristorResponseTimeNanoseconds  = 25;
 
 BitMask<AlarmBitmap> SupportedAlarms()
 {
@@ -63,9 +63,10 @@ ElectricalProtectionAlarmCluster::StartupConfiguration ProtectionAlarmConfigurat
     overVoltageRating.responseTime                  = MakeOptional(kVaristorResponseTimeNanoseconds);
 
     Structs::SurgeProtectionRatingsStruct::Type surgeProtectionRating;
-    surgeProtectionRating.tripMechanism   = MakeOptional(varistor);
-    surgeProtectionRating.protectionClass = MakeOptional(BitMask<SurgeProtectionClassBitmap>(SurgeProtectionClassBitmap::kClassIII));
-    surgeProtectionRating.protectionType  = MakeOptional(BitMask<SurgeProtectionTypeBitmap>(SurgeProtectionTypeBitmap::kType3));
+    surgeProtectionRating.tripMechanism = MakeOptional(varistor);
+    surgeProtectionRating.protectionClass =
+        MakeOptional(BitMask<SurgeProtectionClassBitmap>(SurgeProtectionClassBitmap::kClassIII));
+    surgeProtectionRating.protectionType = MakeOptional(BitMask<SurgeProtectionTypeBitmap>(SurgeProtectionTypeBitmap::kType3));
     surgeProtectionRating.maxContinuousOperatingVoltage = MakeOptional(kMaxContinuousOperatingMillivolts);
     surgeProtectionRating.maxVoltageProtection          = MakeOptional(kMaxVoltageProtectionMillivolts);
     surgeProtectionRating.maxTemporaryVoltage           = MakeOptional(kMaxTemporaryVoltageMillivolts);
@@ -98,7 +99,8 @@ SimulatedElectricalSurgeProtector::SimulatedElectricalSurgeProtector(const Conte
 
 CHIP_ERROR SimulatedElectricalSurgeProtector::RegisterOptionalClusters(EndpointId endpoint, CodeDrivenDataModelProvider & provider)
 {
-    mIdentifyCluster.Create(Clusters::IdentifyCluster::Config(endpoint, mContext.timerDelegate).WithDelegate(&mContext.identifyDelegate));
+    mIdentifyCluster.Create(
+        Clusters::IdentifyCluster::Config(endpoint, mContext.timerDelegate).WithDelegate(&mContext.identifyDelegate));
     ReturnErrorOnFailure(provider.AddCluster(mIdentifyCluster.Registration()));
 
     mOnOffCluster.Create(endpoint,
@@ -110,15 +112,15 @@ CHIP_ERROR SimulatedElectricalSurgeProtector::RegisterOptionalClusters(EndpointI
     mOnOffCluster.Cluster().AddDelegate(this);
     ReturnErrorOnFailure(provider.AddCluster(mOnOffCluster.Registration()));
 
-    mElectricalDistributionCluster.Create(endpoint,
-                                          ElectricalDistributionClusterT::StartupConfiguration{
-                                              .maxContinuousCurrent = DataModel::MakeNullable(kMaxContinuousCurrentMilliamps),
-                                              .maxVoltage           = DataModel::MakeNullable(kMaxVoltageMillivolts),
-                                              .numberOfPoles        = DataModel::MakeNullable(kNumberOfPoles),
-                                              .endOfLife =
-                                                  DataModel::MakeNullable(Clusters::ElectricalDistribution::EndOfLifeEnum::kNone),
-                                              .serviceEntranceRated = DataModel::MakeNullable(false),
-                                          });
+    mElectricalDistributionCluster.Create(
+        endpoint,
+        ElectricalDistributionClusterT::StartupConfiguration{
+            .maxContinuousCurrent = DataModel::MakeNullable(kMaxContinuousCurrentMilliamps),
+            .maxVoltage           = DataModel::MakeNullable(kMaxVoltageMillivolts),
+            .numberOfPoles        = DataModel::MakeNullable(kNumberOfPoles),
+            .endOfLife            = DataModel::MakeNullable(Clusters::ElectricalDistribution::EndOfLifeEnum::kNone),
+            .serviceEntranceRated = DataModel::MakeNullable(false),
+        });
     ReturnErrorOnFailure(provider.AddCluster(mElectricalDistributionCluster.Registration()));
 
     mElectricalProtectionAlarmCluster.Create(endpoint, ProtectionAlarmConfiguration());
