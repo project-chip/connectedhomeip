@@ -421,12 +421,19 @@ function cirquetest_run_all_tests() {
     echo "Logs will be stored at $LOG_DIR"
     test_pass=1
     mkdir -p "$LOG_DIR"
+    local test_log
     for test_name in "${CIRQUE_TESTS[@]}"; do
         echo "[ RUN] $test_name"
-        if cirquetest_run_test "$test_name" >"$LOG_DIR/${test_name//:/_}.log" 2>&1; then
+        test_log="$LOG_DIR/${test_name//:/_}.log"
+        if cirquetest_run_test "$test_name" >"$test_log" 2>&1; then
             echo -e "[$BOLD_GREEN_TEXT""PASS""$RESET_COLOR] $test_name"
         else
             echo -e "[$BOLD_RED_TEXT""FAIL""$RESET_COLOR] $test_name (Exitcode: $exitcode)"
+            if [[ "$GITHUB_ACTION_RUN" = "1" && -f "$test_log" ]]; then
+                echo "##[group]Failure log tail: $test_name"
+                tail -n 120 "$test_log"
+                echo "##[endgroup]"
+            fi
             test_pass=0
         fi
     done
