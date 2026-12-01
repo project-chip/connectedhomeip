@@ -94,6 +94,7 @@ COMMISSION_SUCCESS_RE = re.compile(
 )
 POST_COMMISSIONING_DIALOG_TITLE = 'Device Commissioned Successfully'
 POST_COMMISSIONING_SKIP_TEXT = 'Skip (Save as Unassigned)'
+POST_COMMISSIONING_SKIP_RESOURCE_ID = 'android:id/button3'
 UI_BOUNDS_RE = re.compile(r'^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
 CHIPTOOL_PERMISSIONS = (
     'android.permission.ACCESS_FINE_LOCATION',
@@ -101,6 +102,13 @@ CHIPTOOL_PERMISSIONS = (
     'android.permission.BLUETOOTH_SCAN',
     'android.permission.BLUETOOTH_CONNECT',
     'android.permission.BLUETOOTH_ADVERTISE',
+)
+GMS_PACKAGE_NAME = 'com.google.android.gms'
+GMS_BLE_SCAN_SERVICES = (
+    f'{GMS_PACKAGE_NAME}/.nearby.discovery.service.DiscoveryService',
+    f'{GMS_PACKAGE_NAME}/.nearby.messages.service.NearbyMessagesService',
+    f'{GMS_PACKAGE_NAME}/com.google.location.nearby.direct.service.NearbyDirectService',
+    f'{GMS_PACKAGE_NAME}/.nearby.sharing.ReceiveSurfaceService',
 )
 EMULATOR_DIAG_CMDS = (
     'adb devices -l',
@@ -267,12 +275,21 @@ def find_post_commissioning_skip_center(ui_xml: str) -> tuple[int, int] | None:
         root = ET.fromstring(ui_xml)
     except ET.ParseError:
         return None
+    expected_text = POST_COMMISSIONING_SKIP_TEXT.strip().casefold()
+    fallback_center: tuple[int, int] | None = None
     for node in root.iter('node'):
         bounds = UI_BOUNDS_RE.match(node.attrib.get('bounds', ''))
-        if node.attrib.get('text') == POST_COMMISSIONING_SKIP_TEXT and bounds:
-            x1, y1, x2, y2 = (int(v) for v in bounds.groups())
-            return (x1 + x2) // 2, (y1 + y2) // 2
-    return None
+        if not bounds:
+            continue
+        x1, y1, x2, y2 = (int(v) for v in bounds.groups())
+        if x2 <= x1 or y2 <= y1:
+            continue
+        center = ((x1 + x2) // 2, (y1 + y2) // 2)
+        if node.attrib.get('text', '').strip().casefold() == expected_text:
+            return center
+        if fallback_center is None and node.attrib.get('resource-id') == POST_COMMISSIONING_SKIP_RESOURCE_ID:
+            fallback_center = center
+    return fallback_center
 
 
 def latest_onoff_value(logcat_slice: str) -> bool | None:
@@ -476,6 +493,21 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             if self.logger is not None:
                 self.logger.debug('Best-effort logcat -G 16M failed on %s: %s', req_device_id, exc)
 
+    def _suppress_gms_background_ble_scanning(self, req_device_id: str) -> None:
+        """Best-effort suppression of GMS Nearby background BLE scans during E2E commissioning."""
+        steps = [
+            'settings put global ble_scan_always_enabled 0 2>/dev/null || true',
+            f'cmd appops set --uid {GMS_PACKAGE_NAME} BLUETOOTH_SCAN ignore 2>/dev/null || true',
+            f'cmd appops set {GMS_PACKAGE_NAME} BLUETOOTH_SCAN ignore 2>/dev/null || true',
+            *(f'pm disable {svc} 2>/dev/null || true' for svc in GMS_BLE_SCAN_SERVICES),
+        ]
+        cmd = f'adb shell "{"; ".join(steps)}"'
+        try:
+            self.execute_device_cmd(req_device_id, cmd)
+        except Exception as exc:
+            if self.logger is not None:
+                self.logger.debug('Best-effort GMS BLE scan suppression failed on %s: %s', req_device_id, exc)
+
     def _try_rest_emulator_init(self, req_device_id: str, boot_timeout_sec: float) -> bool:
         self.logger.info('Initializing Android emulator environment on %s', req_device_id)
         try:
@@ -631,9 +663,11 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     ) -> None:
         if self._try_rest_emulator_init(req_device_id, boot_timeout_sec):
             self._configure_emulator_logcat_buffer(req_device_id)
+            self._suppress_gms_background_ble_scanning(req_device_id)
             return
         self._boot_emulator_container_fallback(req_device_id, boot_timeout_sec)
         self._configure_emulator_logcat_buffer(req_device_id)
+        self._suppress_gms_background_ble_scanning(req_device_id)
         self._install_chiptool_apk(req_device_id)
         self._setup_virtual_bt_pty_bridge(req_device_id)
         self._setup_guest_wifi_dhcp(req_device_id)

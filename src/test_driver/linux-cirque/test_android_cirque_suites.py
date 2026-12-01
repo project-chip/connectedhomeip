@@ -1355,6 +1355,189 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 harness._assert_chiptool_logcat_oracles('emu1', passed)
 
+    def test_post_commissioning_skip_case_insensitive_and_button3_fallback(self):
+        find_skip = BASE_MOD.find_post_commissioning_skip_center
+        title_node = '<node text="Device Commissioned Successfully" bounds="[100,500][980,560]"/>'
+
+        # Uppercase textAllCaps rendering on Material/AppCompat AlertDialog neutral button.
+        upper_xml = (
+            f'<?xml version="1.0"?><hierarchy>{title_node}'
+            '<node text="SKIP (SAVE AS UNASSIGNED)" bounds="[100,1500][500,1600]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(find_skip(upper_xml), (300, 1550))
+
+        # Whitespace-padded mixed-case text match.
+        padded_xml = (
+            f'<?xml version="1.0"?><hierarchy>{title_node}'
+            '<node text="  sKiP (sAvE aS uNaSsIgNeD)  " bounds="[200,1400][600,1500]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(find_skip(padded_xml), (400, 1450))
+
+        # Secondary fallback to android:id/button3 when dialog title is present without text match.
+        button3_only_xml = (
+            f'<?xml version="1.0"?><hierarchy>{title_node}'
+            '<node resource-id="android:id/button1" text="SAVE &amp; FINISH" bounds="[600,1500][900,1600]"/>'
+            '<node resource-id="android:id/button3" text="Skip" bounds="[100,1500][500,1600]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(find_skip(button3_only_xml), (300, 1550))
+
+        # Secondary fallback also works when android:id/button3 has no text attribute.
+        button3_no_text_xml = (
+            f'<?xml version="1.0"?><hierarchy>{title_node}'
+            '<node resource-id="android:id/button3" bounds="[120,1520][520,1620]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(find_skip(button3_no_text_xml), (320, 1570))
+
+        # End-to-end dismissal taps the uppercase button center when shown.
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_dismiss_upper_dialog')
+        dismiss_cmds = []
+
+        def fake_dismiss_exec(_dev, cmd):
+            dismiss_cmds.append(cmd)
+            return {'return_code': '0', 'output': upper_xml if 'uiautomator dump' in cmd else ''}
+
+        harness.execute_device_cmd = fake_dismiss_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep'):
+            harness._dismiss_post_commissioning_dialog_if_shown('emu1')
+        self.assertIn('adb shell input tap 300 1550', dismiss_cmds)
+
+        # Text match must take precedence over android:id/button3 even if button3 precedes it in XML.
+        prefer_text_xml = (
+            f'<?xml version="1.0"?><hierarchy>{title_node}'
+            '<node resource-id="android:id/button3" text="Other Neutral" bounds="[10,10][50,50]"/>'
+            '<node resource-id="android:id/button2" text="SKIP (SAVE AS UNASSIGNED)" bounds="[200,1400][600,1500]"/>'
+            '</hierarchy>'
+        )
+        self.assertEqual(find_skip(prefer_text_xml), (400, 1450))
+
+        # Invalid bounds on button3 must not return a coordinate.
+        bad_bounds_xml = (
+            f'<?xml version="1.0"?><hierarchy>{title_node}'
+            '<node resource-id="android:id/button3" text="Skip" bounds="invalid"/>'
+            '</hierarchy>'
+        )
+        self.assertIsNone(find_skip(bad_bounds_xml))
+
+        # Degenerate (zero-area or inverted) bounds on button3 must be skipped.
+        for degenerate_bounds in ('[0,0][0,0]', '[200,200][100,100]'):
+            with self.subTest(degenerate_bounds=degenerate_bounds):
+                degenerate_node = (
+                    '<node resource-id="android:id/button3" text="Skip" '
+                    f'bounds="{degenerate_bounds}"/>'
+                )
+                degenerate_only_xml = f'<?xml version="1.0"?><hierarchy>{title_node}{degenerate_node}</hierarchy>'
+                self.assertIsNone(find_skip(degenerate_only_xml))
+
+                degenerate_then_valid_xml = (
+                    f'<?xml version="1.0"?><hierarchy>{title_node}{degenerate_node}'
+                    '<node resource-id="android:id/button3" text="Skip" bounds="[100,1500][500,1600]"/>'
+                    '</hierarchy>'
+                )
+                self.assertEqual(find_skip(degenerate_then_valid_xml), (300, 1550))
+
+        # Negative cases without the post-commissioning dialog title (or without button3/skip text).
+        other_dialog_button3_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node text="Other Dialog" bounds="[100,500][980,560]"/>'
+            '<node resource-id="android:id/button3" text="Cancel" bounds="[100,1500][500,1600]"/>'
+            '</hierarchy>'
+        )
+        self.assertIsNone(find_skip(other_dialog_button3_xml))
+
+        no_title_upper_xml = (
+            '<?xml version="1.0"?><hierarchy>'
+            '<node text="SKIP (SAVE AS UNASSIGNED)" bounds="[100,1500][500,1600]"/>'
+            '</hierarchy>'
+        )
+        self.assertIsNone(find_skip(no_title_upper_xml))
+
+        title_without_skip_xml = (
+            f'<?xml version="1.0"?><hierarchy>{title_node}'
+            '<node resource-id="android:id/button1" text="SAVE &amp; FINISH" bounds="[600,1500][900,1600]"/>'
+            '</hierarchy>'
+        )
+        self.assertIsNone(find_skip(title_without_skip_xml))
+
+    def test_setup_android_emulator_node_suppresses_gms_ble_scanning(self):
+        expected_fragments = (
+            'settings put global ble_scan_always_enabled 0 2>/dev/null || true',
+            'cmd appops set --uid com.google.android.gms BLUETOOTH_SCAN ignore 2>/dev/null || true',
+            'cmd appops set com.google.android.gms BLUETOOTH_SCAN ignore 2>/dev/null || true',
+            'pm disable com.google.android.gms/.nearby.discovery.service.DiscoveryService 2>/dev/null || true',
+            'pm disable com.google.android.gms/.nearby.messages.service.NearbyMessagesService 2>/dev/null || true',
+            'pm disable com.google.android.gms/com.google.location.nearby.direct.service.NearbyDirectService'
+            ' 2>/dev/null || true',
+            'pm disable com.google.android.gms/.nearby.sharing.ReceiveSurfaceService 2>/dev/null || true',
+        )
+
+        # REST init path: configures logcat buffer, then suppresses GMS background BLE scans.
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_gms_ble_suppression_rest')
+        cmds = []
+        harness.execute_device_cmd = lambda _dev, cmd: (cmds.append(cmd), {'return_code': '0', 'output': ''})[1]
+        with mock.patch.object(harness, '_try_rest_emulator_init', return_value=True):
+            harness._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
+        self.assertEqual(len(cmds), 2)
+        self.assertIn('logcat -G 16M', cmds[0])
+        self.assertTrue(cmds[1].startswith('adb shell "') and cmds[1].endswith('"'))
+        for fragment in expected_fragments:
+            self.assertIn(fragment, cmds[1])
+        for svc in BASE_MOD.GMS_BLE_SCAN_SERVICES:
+            self.assertIn(f'pm disable {svc} 2>/dev/null || true', cmds[1])
+
+        # Container fallback path: runs suppression after guest boot and before virtual BT bring-up.
+        events = []
+
+        def fake_exec(_dev, cmd):
+            if 'logcat -G 16M' in cmd:
+                events.append('logcat')
+            elif 'ble_scan_always_enabled' in cmd:
+                events.append('suppress_gms_ble')
+            return {'return_code': '0', 'output': ''}
+
+        harness_fb = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness_fb.logger = logging.getLogger('test_gms_ble_suppression_fallback')
+        harness_fb.execute_device_cmd = fake_exec
+        with (
+            mock.patch.object(harness_fb, '_try_rest_emulator_init', return_value=False),
+            mock.patch.object(
+                harness_fb, '_boot_emulator_container_fallback', side_effect=lambda *_a: events.append('boot')
+            ),
+            mock.patch.object(harness_fb, '_install_chiptool_apk', side_effect=lambda *_a: events.append('install')),
+            mock.patch.object(
+                harness_fb, '_setup_virtual_bt_pty_bridge', side_effect=lambda *_a: events.append('pty_bridge')
+            ),
+            mock.patch.object(harness_fb, '_setup_guest_wifi_dhcp', side_effect=lambda *_a: events.append('wifi')),
+            mock.patch.object(
+                harness_fb, '_configure_post_boot_guest_routes', side_effect=lambda *_a: events.append('routes')
+            ),
+        ):
+            harness_fb._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
+        self.assertEqual(events, ['boot', 'logcat', 'suppress_gms_ble', 'install', 'pty_bridge', 'wifi', 'routes'])
+
+        # Non-fatal when GMS is absent or execute_device_cmd raises (with or without logger).
+        raised_calls = 0
+
+        def fake_exec_fail(_dev, cmd):
+            nonlocal raised_calls
+            if 'ble_scan_always_enabled' in cmd:
+                raised_calls += 1
+                raise RuntimeError('Unknown package: com.google.android.gms')
+            return {'return_code': '0', 'output': ''}
+
+        for logger in (logging.getLogger('test_gms_ble_nonfatal'), None):
+            harness_err = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+            harness_err.logger = logger
+            harness_err.execute_device_cmd = fake_exec_fail
+            with mock.patch.object(harness_err, '_try_rest_emulator_init', return_value=True):
+                harness_err._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
+        self.assertEqual(raised_calls, 2)
+
 
 class RealChipTestBaseIntegrationTest(unittest.TestCase):
     """Verifies real CHIPVirtualHome._run_test_body teardown and preconditions."""
