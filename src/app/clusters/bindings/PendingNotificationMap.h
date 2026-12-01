@@ -114,7 +114,8 @@ public:
 
     /**
      * Replaces the notification for a binding, retaining context only on success.
-     * Returns CHIP_ERROR_INCORRECT_STATE if shutdown or a re-entrant insertion of the same binding occurs during release.
+     * Returns CHIP_ERROR_INCORRECT_STATE if shutdown, binding removal, or a re-entrant insertion of the same binding occurs
+     * during release.
      */
     CHIP_ERROR AddPendingNotification(uint8_t bindingEntryId, PendingNotificationContext * context);
 

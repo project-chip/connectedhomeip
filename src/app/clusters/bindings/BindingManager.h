@@ -114,6 +114,8 @@ public:
 
     /*
      * Notifies the BindingManager that a unicast binding is about to be removed from the given index.
+     * Returns CHIP_ERROR_INCORRECT_STATE if shutdown has started, including from a context-release callback.
+     * Callers must stop table mutation on failure.
      *
      */
     CHIP_ERROR UnicastBindingRemoved(uint8_t bindingEntryId);
@@ -159,6 +161,7 @@ public:
      *        BindingManager will be notified and the binding added callback will be called if it has been set
      *
      * @param entry binding to add
+     * @retval CHIP_ERROR_INCORRECT_STATE during binding or fabric removal, or after Shutdown.
      */
     CHIP_ERROR AddBindingEntry(const Binding::TableEntry & entry);
 
@@ -218,25 +221,7 @@ private:
         Callback::Callback<OnDeviceConnectionFailure> mOnConnectionFailureCallback;
     };
 
-    void OnFabricRemoved(const chip::FabricTable & fabricTable, chip::FabricIndex fabricIndex) override
-    {
-        VerifyOrReturn(!mIsShuttingDown);
-        FabricRemoved(fabricIndex);
-        VerifyOrReturn(!mIsShuttingDown);
-        auto & bindingTable = GetBindingTable();
-        auto iter           = bindingTable.begin();
-        while (iter != bindingTable.end())
-        {
-            if (iter->fabricIndex == fabricIndex)
-            {
-                TEMPORARY_RETURN_IGNORED bindingTable.RemoveAt(iter);
-            }
-            else
-            {
-                ++iter;
-            }
-        }
-    }
+    void OnFabricRemoved(const chip::FabricTable & fabricTable, chip::FabricIndex fabricIndex) override;
 
     CHIP_ERROR EstablishConnection(const ScopedNodeId & nodeId);
 

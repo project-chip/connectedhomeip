@@ -20,6 +20,7 @@
 #include <credentials/FabricTable.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/Defer.h>
 #include <lib/support/Scoped.h>
 
 #include <new>
@@ -73,6 +74,7 @@ CHIP_ERROR Manager::UnicastBindingRemoved(uint8_t bindingEntryId)
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     ScopedChange removing(mRemovingBindings, true);
     mPendingNotificationMap.RemoveEntry(bindingEntryId);
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     return CHIP_NO_ERROR;
 }
 
@@ -182,6 +184,45 @@ void Manager::HandleDeviceConnectionFailure(const ScopedNodeId & peerId, CHIP_ER
     // mPendingNotificationMap and CASESessionManager are implemented today.
 }
 
+void Manager::OnFabricRemoved(const chip::FabricTable &, chip::FabricIndex fabricIndex)
+{
+    VerifyOrReturn(!mIsShuttingDown);
+    VerifyOrDie(mInitParams.mCASESessionManager != nullptr);
+    ScopedChange removing(mRemovingBindings, true);
+
+    // Release callbacks must not interrupt persistent binding deletion.
+    PendingNotificationContext * contexts[PendingNotificationMap::kMaxPendingNotifications];
+    uint8_t count = 0;
+    for (PendingNotificationEntry pending : mPendingNotificationMap)
+    {
+        if (mBindingTable.GetAt(pending.mBindingEntryId).fabricIndex == fabricIndex && pending.mContext != nullptr)
+        {
+            pending.mContext->IncrementConsumersNumber();
+            contexts[count++] = pending.mContext;
+        }
+    }
+    auto release = MakeDefer([&] {
+        for (uint8_t i = 0; i < count; ++i)
+        {
+            contexts[i]->DecrementConsumersNumber();
+        }
+    });
+    mPendingNotificationMap.RemoveAllEntriesForFabric(fabricIndex);
+    auto it = mBindingTable.begin();
+    while (it != mBindingTable.end())
+    {
+        if (it->fabricIndex == fabricIndex)
+        {
+            LogErrorOnFailure(mBindingTable.RemoveAt(it));
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    mInitParams.mCASESessionManager->ReleaseSessionsForFabric(fabricIndex);
+}
+
 void Manager::FabricRemoved(FabricIndex fabricIndex)
 {
     VerifyOrReturn(!mIsShuttingDown);
@@ -241,7 +282,7 @@ CHIP_ERROR Manager::NotifyBoundClusterChanged(EndpointId endpoint, ClusterId clu
 
 CHIP_ERROR Manager::AddBindingEntry(const Binding::TableEntry & entry)
 {
-    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!mIsShuttingDown && !mRemovingBindings, CHIP_ERROR_INCORRECT_STATE);
     CHIP_ERROR err = mBindingTable.Add(entry);
     if (err == CHIP_ERROR_NO_MEMORY)
     {

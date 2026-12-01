@@ -183,6 +183,82 @@ TEST_F(TestPendingNotificationMap, ReentrantInsertionDuringReplacementRejectsThe
     EXPECT_EQ(record.releases, 3);
 }
 
+TEST_F(TestPendingNotificationMap, ReplacementRequiresTheOriginalBindingToRemainLive)
+{
+    enum class Mutation
+    {
+        None,
+        RemoveOther,
+        RemoveOriginal,
+        ReuseWithDifferentValues,
+        ReuseWithIdenticalValues,
+    };
+    for (auto mutation : { Mutation::None, Mutation::RemoveOther, Mutation::RemoveOriginal, Mutation::ReuseWithDifferentValues,
+                           Mutation::ReuseWithIdenticalValues })
+    {
+        TestPersistentStorageDelegate storage;
+        Table table;
+        table.SetPersistentStorage(&storage);
+        const auto originalBinding = TableEntry::ForNode(1, 111, 1, 2, 6);
+        ASSERT_SUCCESS(table.Add(originalBinding));
+        ASSERT_SUCCESS(table.Add(TableEntry::ForNode(2, 222, 3, 4, 6)));
+        struct Record
+        {
+            Table & table;
+            TableEntry original;
+            Mutation mutation;
+            int releases = 0;
+        } record{ table, originalBinding, mutation };
+        PendingNotificationMap map(table);
+        map.RegisterPendingNotificationContextReleaseHandler([](void * context) {
+            auto & result = *static_cast<Record *>(context);
+            if (++result.releases != 1 || result.mutation == Mutation::None)
+            {
+                return;
+            }
+            auto it = result.table.begin();
+            if (result.mutation == Mutation::RemoveOther)
+            {
+                ++it;
+            }
+            ASSERT_SUCCESS(result.table.RemoveAt(it));
+            if (result.mutation == Mutation::ReuseWithIdenticalValues)
+            {
+                ASSERT_SUCCESS(result.table.Add(result.original));
+            }
+            else if (result.mutation == Mutation::ReuseWithDifferentValues)
+            {
+                ASSERT_SUCCESS(result.table.Add(TableEntry::ForNode(3, 333, 5, 6, 8)));
+            }
+        });
+        const uint8_t index = table.begin().GetIndex();
+        auto * original     = map.NewPendingNotificationContext(&record);
+        ASSERT_NE(original, nullptr);
+        ASSERT_SUCCESS(map.AddPendingNotification(index, original));
+        auto * replacement = map.NewPendingNotificationContext(&record);
+        ASSERT_NE(replacement, nullptr);
+        replacement->IncrementConsumersNumber();
+        auto release         = MakeDefer([&] { replacement->DecrementConsumersNumber(); });
+        const bool stillLive = mutation == Mutation::None || mutation == Mutation::RemoveOther;
+        EXPECT_EQ(map.AddPendingNotification(index, replacement), stillLive ? CHIP_NO_ERROR : CHIP_ERROR_INCORRECT_STATE);
+        EXPECT_EQ(replacement->GetConsumersNumber(), stillLive ? 2u : 1u);
+        EXPECT_EQ(record.releases, 1);
+        if (stillLive)
+        {
+            auto it = map.begin();
+            ASSERT_NE(it, map.end());
+            EXPECT_EQ((*it).mContext, replacement);
+            EXPECT_EQ(++it, map.end());
+        }
+        else
+        {
+            EXPECT_EQ(map.begin(), map.end());
+        }
+        map.Shutdown();
+        EXPECT_EQ(record.releases, 1);
+    }
+}
+
 TEST_F(TestPendingNotificationMap, ReentrantShutdownDuringReplacementRejectsTheNewContext)
 {
     Table table;

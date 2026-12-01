@@ -24,6 +24,7 @@
 #include <lib/core/CHIPPersistentStorageDelegate.h>
 #include <lib/core/TLV.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
+#include <lib/support/Scoped.h>
 #include <optional>
 
 namespace chip {
@@ -162,6 +163,29 @@ public:
         uint8_t mIndex;
     };
 
+    /**
+     * Tracks one binding during a synchronous operation. Removal or table reload sets WasRemoved(); reinsertion does not reset it.
+     * The table must outlive the tracker. Trackers must be destroyed in reverse construction order.
+     */
+    class EntryRemovalTracker
+    {
+    public:
+        EntryRemovalTracker(Table & table, uint8_t index) :
+            mPrevious(table.mEntryRemovalTrackers), mIndex(index), mRegistration(table.mEntryRemovalTrackers, this)
+        {}
+        EntryRemovalTracker(const EntryRemovalTracker &)             = delete;
+        EntryRemovalTracker & operator=(const EntryRemovalTracker &) = delete;
+
+        bool WasRemoved() const { return mWasRemoved; }
+
+    private:
+        friend class Table;
+        EntryRemovalTracker * mPrevious;
+        uint8_t mIndex;
+        bool mWasRemoved = false;
+        ScopedChange<EntryRemovalTracker *> mRegistration;
+    };
+
     CHIP_ERROR Add(const TableEntry & entry);
 
     const TableEntry & GetAt(uint8_t index);
@@ -215,6 +239,7 @@ private:
     uint8_t mSize = 0;
 
     PersistentStorageDelegate * mStorage;
+    EntryRemovalTracker * mEntryRemovalTrackers = nullptr;
 };
 
 } // namespace Binding
