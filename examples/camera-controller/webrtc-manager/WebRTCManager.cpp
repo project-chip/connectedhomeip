@@ -118,13 +118,17 @@ WebRTCManager::WebRTCManager() {}
 WebRTCManager::~WebRTCManager()
 {
     Disconnect();
+    if (mWebRTCRegisteredServerCluster.IsConstructed() && mWebRTCRegisteredServerCluster.Registration().IsRegistered())
+    {
+        LogErrorOnFailure(CodegenDataModelProvider::Instance().Registry().Unregister(&mWebRTCRegisteredServerCluster.Cluster()));
+    }
 }
 
-void WebRTCManager::Init()
+void WebRTCManager::Init(chip::FabricTable & fabricTable)
 {
     Controller::AccessControl::InitAccessControl(kWebRTCRequesterDynamicEndpointId);
 
-    mWebRTCRegisteredServerCluster.Create(kWebRTCRequesterDynamicEndpointId, mWebRTCRequestorDelegate);
+    mWebRTCRegisteredServerCluster.Create(kWebRTCRequesterDynamicEndpointId, mWebRTCRequestorDelegate, fabricTable);
     CHIP_ERROR err = CodegenDataModelProvider::Instance().Registry().Register(mWebRTCRegisteredServerCluster.Registration());
     if (err != CHIP_NO_ERROR)
     {

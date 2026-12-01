@@ -16,32 +16,20 @@
  */
 
 #include <lib/dnssd/IPAddressSorter.h>
+
+#include <utility>
+#include <variant>
+
 #include <lib/support/SortUtils.h>
+#include <lib/support/TypeTraits.h>
 
 namespace chip {
 namespace Dnssd {
 namespace IPAddressSorter {
 
-void Sort(Inet::IPAddress * addresses, size_t count, Inet::InterfaceId interfaceId)
-{
-    Sorting::InsertionSort(addresses, count, [interfaceId](const Inet::IPAddress & a, const Inet::IPAddress & b) -> bool {
-        auto scoreA = to_underlying(ScoreIpAddress(a, interfaceId));
-        auto scoreB = to_underlying(ScoreIpAddress(b, interfaceId));
-        return scoreA > scoreB;
-    });
-}
+namespace {
 
-void Sort(const Span<Inet::IPAddress> & addresses, Inet::InterfaceId interfaceId)
-{
-    Sorting::InsertionSort(addresses.data(), addresses.size(),
-                           [interfaceId](const Inet::IPAddress & a, const Inet::IPAddress & b) -> bool {
-                               auto scoreA = to_underlying(ScoreIpAddress(a, interfaceId));
-                               auto scoreB = to_underlying(ScoreIpAddress(b, interfaceId));
-                               return scoreA > scoreB;
-                           });
-}
-
-IpScore ScoreIpAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
+IpScore DefaultScore(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
 {
     if (ip.IsIPv6())
     {
@@ -73,8 +61,55 @@ IpScore ScoreIpAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId
 
         return IpScore::kOtherIpv6;
     }
-
     return IpScore::kIpv4;
+}
+
+IPAddressScorer * sScorer = nullptr;
+
+} // namespace
+
+uint8_t IPAddressScorer::ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId)
+{
+    if (std::holds_alternative<Inet::NoRoute>(LookUpRouteTo(address, interfaceId)))
+    {
+        return to_underlying(IpScore::kInvalid);
+    }
+    return to_underlying(DefaultScore(address, interfaceId));
+}
+
+Inet::RouteLookupResult IPAddressScorer::LookUpRouteTo(const Inet::IPAddress & address, Inet::InterfaceId interfaceId)
+{
+    return Inet::LookUpRouteTo(address, interfaceId);
+}
+
+IPAddressScorer * SetIPAddressScorer(IPAddressScorer * scorer)
+{
+    return std::exchange(sScorer, scorer);
+}
+
+void Sort(Inet::IPAddress * addresses, size_t count, Inet::InterfaceId interfaceId)
+{
+    Sorting::InsertionSort(addresses, count, [interfaceId](const Inet::IPAddress & a, const Inet::IPAddress & b) -> bool {
+        return ScoreIPAddress(a, interfaceId) > ScoreIPAddress(b, interfaceId);
+    });
+}
+
+void Sort(const Span<Inet::IPAddress> & addresses, Inet::InterfaceId interfaceId)
+{
+    Sort(addresses.data(), addresses.size(), interfaceId);
+}
+
+uint8_t ScoreIPAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
+{
+    if (sScorer != nullptr)
+    {
+        return sScorer->ScoreIPAddress(ip, interfaceId);
+    }
+    if (std::holds_alternative<Inet::NoRoute>(Inet::LookUpRouteTo(ip, interfaceId)))
+    {
+        return to_underlying(IpScore::kInvalid);
+    }
+    return to_underlying(DefaultScore(ip, interfaceId));
 }
 
 } // namespace IPAddressSorter
