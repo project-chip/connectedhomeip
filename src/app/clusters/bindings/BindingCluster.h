@@ -29,7 +29,7 @@ namespace Clusters {
 using TargetStructType         = Binding::Structs::TargetStruct::Type;
 using DecodableBindingListType = Binding::Attributes::Binding::TypeInfo::DecodableType;
 
-class BindingCluster : public DefaultServerCluster, public Binding::Table::Listener
+class BindingCluster : public DefaultServerCluster, private Binding::Table::Listener
 {
 public:
     /// Injected dependencies for this cluster

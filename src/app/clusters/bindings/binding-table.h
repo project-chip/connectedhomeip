@@ -135,12 +135,16 @@ public:
     static constexpr size_t kMaxBindingEntries =
         static_cast<size_t>(CHIP_CONFIG_MAX_BINDING_ENTRIES_PER_FABRIC) * CHIP_CONFIG_MAX_FABRICS;
 
+    /// A listener can be registered with at most one Table at a time (registering it with a
+    /// second Table asserts) and unregisters automatically on destruction.
     class Listener : public IntrusiveListNodeBase<IntrusiveMode::AutoUnlink>
     {
     public:
         virtual ~Listener() = default;
 
         /// Called after a binding entry for @p endpointId is added to or removed from the table.
+        /// The listener may unregister or destroy itself during this callback, but must not
+        /// unregister or destroy other listeners on the same table.
         virtual void OnBindingsChanged(EndpointId endpointId) = 0;
     };
 
