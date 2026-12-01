@@ -309,11 +309,6 @@ CHIP_ERROR PushAvStreamTransportServerLogic::LoadTLSEndpointCertificates(FabricI
         });
 }
 
-// TLS endpoints are fabric-scoped and CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS is a per-fabric limit, so one
-// MutateEndpointReferenceCount() delta of at most INT8_MAX covers every connection that uses an endpoint.
-static_assert(CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS <= INT8_MAX,
-              "RaiseTLSEndpointReferenceCounts() raises a TLS endpoint's ReferenceCount in one step of at most INT8_MAX");
-
 void PushAvStreamTransportServerLogic::RaiseTLSEndpointReferenceCounts()
 {
     VerifyOrReturn(mTLSClientManagementDelegate != nullptr);
@@ -363,12 +358,22 @@ void PushAvStreamTransportServerLogic::RaiseTLSEndpointReferenceCounts()
             continue;
         }
 
-        if (referenceCount < expectedCount)
+        // Connections loaded from storage are not bounded by this build's CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS, so the
+        // deficit can exceed the largest delta MutateEndpointReferenceCount() takes.
+        size_t deficit = (referenceCount < expectedCount) ? expectedCount - referenceCount : 0;
+        while (deficit > 0)
         {
-            auto delta = static_cast<int8_t>(std::min<size_t>(expectedCount - referenceCount, static_cast<size_t>(INT8_MAX)));
+            auto delta = static_cast<int8_t>(std::min<size_t>(deficit, static_cast<size_t>(INT8_MAX)));
             ChipLogProgress(Zcl, "Push AV Stream Transport[ep=%d]: Raising TLS endpoint %u ReferenceCount by %d", mEndpointId,
                             tlsEndpointID, delta);
-            LogErrorOnFailure(MutateTLSEndpointReferenceCount(fabricIndex, tlsEndpointID, delta));
+            err = MutateTLSEndpointReferenceCount(fabricIndex, tlsEndpointID, delta);
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Cannot raise TLS endpoint %u count: %" CHIP_ERROR_FORMAT,
+                             mEndpointId, tlsEndpointID, err.Format());
+                break;
+            }
+            deficit -= static_cast<size_t>(delta);
         }
     }
 }

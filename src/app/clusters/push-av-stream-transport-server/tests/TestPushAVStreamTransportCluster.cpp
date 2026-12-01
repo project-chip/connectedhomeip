@@ -1080,6 +1080,37 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_LaterB
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 3);
 }
 
+// Connections loaded from storage are not bounded by this build's CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS, so the deficit can
+// be larger than the INT8_MAX delta one MutateEndpointReferenceCount() call takes.
+TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_RaisesDeficitAboveInt8Max)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
+
+    constexpr size_t kConnectionCount = INT8_MAX + 3;
+    const TransportConfigurationStorage allocated = mServer.GetLogic().mCurrentConnections[0];
+    for (size_t i = 1; i < kConnectionCount; ++i)
+    {
+        TransportConfigurationStorage connection = allocated;
+        connection.connectionID                  = static_cast<uint16_t>(allocated.connectionID + i);
+        mServer.GetLogic().mCurrentConnections.push_back(connection);
+    }
+    tlsClientManagementDelegate.referenceCounts.clear();
+
+    // Setting the TLS delegate runs the same reconciliation as a boot.
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], static_cast<int>(kConnectionCount));
+}
+
 TEST_F(TestPushAVStreamTransportServerLogic, ModifyPushTransportChecksTLSEndpointAndReloadsCertificates)
 {
     TestPushAVStreamTransportDelegateImpl mockDelegate;
