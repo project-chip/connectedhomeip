@@ -468,14 +468,15 @@ void PushAVTransport::StartRecordingAndStreaming()
 
     mRecorder->WaitForWorkerExit();
     uint64_t sessionNumber = StartNewSession();
-    mRecorder->Start();
-    mStreaming = true;
-    UpdateSendFlags();
-    if (IsStreaming())
+    // A recorder that fails at once queues PushTransportEnd for this session, so Begin is queued before it starts.
+    if (mTransportStatus == TransportStatusEnum::kActive)
     {
         ChipLogDetail(Camera, "Ready to stream");
         GeneratePushTransportBeginEvent(sessionNumber);
     }
+    mRecorder->Start();
+    mStreaming = true;
+    UpdateSendFlags();
 }
 
 uint64_t PushAVTransport::StartNewSession()
@@ -920,12 +921,12 @@ void PushAVTransport::CheckAndUpdateSession()
                                   .count();
         mRecorder->mClipInfo.mElapsedTimeS = static_cast<uint16_t>(elapsedSeconds);
 
-        mRecorder->Start();
-        mStreaming = true;
-        UpdateSendFlags();
-        if (IsStreaming())
+        if (mTransportStatus == TransportStatusEnum::kActive)
         {
             GeneratePushTransportBeginEvent(sessionNumber);
         }
+        mRecorder->Start();
+        mStreaming = true;
+        UpdateSendFlags();
     }
 }
