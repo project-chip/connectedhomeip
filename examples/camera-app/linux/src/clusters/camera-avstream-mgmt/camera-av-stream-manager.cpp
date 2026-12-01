@@ -53,8 +53,8 @@ void CameraAVStreamManager::SyncCurrentFrameRateFromHAL()
 {
     if (GetCameraAVStreamManagementCluster() != nullptr && mCameraDeviceHAL != nullptr)
     {
-        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()
-            -> SetCurrentFrameRate(mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
+            mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
     }
 }
 
