@@ -26,6 +26,7 @@
 #include <lib/core/DataModelTypes.h>
 #include <lib/support/BitMask.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/Span.h>
 
 #include <cstdint>
 #include <optional>
@@ -271,29 +272,31 @@ private:
     static EnabledAttributeSet BuildEnabledAttributes(BitFlags<PumpConfigurationAndControl::Feature> features,
                                                       BitMask<OptionalAttributes> optionalAttributes);
 
-    /// Assigns `value` to `dest` and, if the value changed, reports the change and calls
-    /// Delegate::OnAttributeChanged.
+    /// Assigns `value` to `dest` and, if the value changed, reports the change, stores it in
+    /// persistence, and calls Delegate::OnAttributeChanged.
     ///
     /// Only for setters where this is the last state change: the delegate may call back into
     /// the cluster.
-    template <typename T, typename U>
-    void UpdateAttribute(T & dest, const U & value, AttributeId attributeId)
-    {
-        VerifyOrReturn(SetAttributeValue(dest, value, attributeId));
-        mDelegate.OnAttributeChanged(mPath.mEndpointId, attributeId);
-    }
-
-    /// Same as UpdateAttribute, and also stores the new value in the attribute persistence provider.
-    template <typename T>
-    void UpdatePersistedAttribute(T & dest, const T & value, AttributeId attributeId);
+    void UpdatePersistedAttribute(DataModel::Nullable<uint32_t> & dest, const DataModel::Nullable<uint32_t> & value,
+                                  AttributeId attributeId);
 
     template <typename T>
     void UpdateQuietAttribute(QuieterReportingAttribute<T> & attr, const DataModel::Nullable<T> & value, AttributeId attributeId);
     void NotifyQuietAttributeChanged(AttributeId attributeId, bool valueChanged, AttributeDirtyState dirtyState);
 
-    /// Stores `value` for `attributeId`. Does nothing before Startup. Failures are logged.
-    template <typename T>
-    void StoreAttribute(AttributeId attributeId, const T & value);
+    /// Stores `data` for `attributeId`. Does nothing before Startup. Failures are logged.
+    void StoreRawAttribute(AttributeId attributeId, ByteSpan data);
+    void StoreAttribute(AttributeId attributeId, PumpConfigurationAndControl::OperationModeEnum value)
+    {
+        const uint8_t raw = static_cast<uint8_t>(value);
+        StoreRawAttribute(attributeId, ByteSpan(&raw, sizeof(raw)));
+    }
+    void StoreAttribute(AttributeId attributeId, PumpConfigurationAndControl::ControlModeEnum value)
+    {
+        const uint8_t raw = static_cast<uint8_t>(value);
+        StoreRawAttribute(attributeId, ByteSpan(&raw, sizeof(raw)));
+    }
+    void StoreAttribute(AttributeId attributeId, const DataModel::Nullable<uint32_t> & value);
 
     void SyncStoredEffectiveControlMode();
     void ClearStoredEffectiveControlModeOverride();
@@ -323,12 +326,20 @@ private:
     /// and its update is not overwritten by this one.
     void UpdateEffectiveModes(AttributeId trigger, PumpStatusBitMask pumpStatus);
 
+    PumpConfigurationAndControl::Delegate & mDelegate;
+    QuieterReportingAttribute<int16_t> mCapacity{ DataModel::NullNullable };
+    QuieterReportingAttribute<uint16_t> mSpeed{ DataModel::NullNullable };
+    QuieterReportingAttribute<uint32_t> mPower{ DataModel::NullNullable };
+
     const BitFlags<PumpConfigurationAndControl::Feature> mFeatures;
     const EnabledAttributeSet mEnabledOptionalAttributes;
-    const bool mControlModeEnabled;
-    const FixedAttributes mFixedAttributes;
-    PumpConfigurationAndControl::Delegate & mDelegate;
+    DataModel::Nullable<uint32_t> mLifetimeRunningHours;
+    DataModel::Nullable<uint32_t> mLifetimeEnergyConsumed;
 
+    const FixedAttributes mFixedAttributes;
+    PumpStatusBitMask mPumpStatus{ 0 };
+
+    const bool mControlModeEnabled;
     PumpConfigurationAndControl::OperationModeEnum mOperationMode;
     PumpConfigurationAndControl::ControlModeEnum mControlMode;
     PumpConfigurationAndControl::OperationModeEnum mEffectiveOperationMode;
@@ -336,17 +347,11 @@ private:
     /// Remote sensor used for the last EffectiveControlMode computation. kNoSensor unless
     /// EffectiveOperationMode is Normal. The remote sensor bits of mPumpStatus always match this value.
     PumpConfigurationAndControl::RemoteSensorType mActiveRemoteSensor = PumpConfigurationAndControl::RemoteSensorType::kNoSensor;
-    /// Set by SetLocalSettingsActive: the pump is physically set to run with its local settings.
-    bool mLocalSettingsActive = false;
     /// EffectiveControlMode override currently stored in persistence, or kUnknownEnumValue when none is stored.
     PumpConfigurationAndControl::ControlModeEnum mStoredEffectiveControlMode =
         PumpConfigurationAndControl::ControlModeEnum::kUnknownEnumValue;
-    PumpStatusBitMask mPumpStatus{ 0 };
-    QuieterReportingAttribute<int16_t> mCapacity{ DataModel::NullNullable };
-    QuieterReportingAttribute<uint16_t> mSpeed{ DataModel::NullNullable };
-    QuieterReportingAttribute<uint32_t> mPower{ DataModel::NullNullable };
-    DataModel::Nullable<uint32_t> mLifetimeRunningHours;
-    DataModel::Nullable<uint32_t> mLifetimeEnergyConsumed;
+    /// Set by SetLocalSettingsActive: the pump is physically set to run with its local settings.
+    bool mLocalSettingsActive = false;
 };
 
 } // namespace chip::app::Clusters

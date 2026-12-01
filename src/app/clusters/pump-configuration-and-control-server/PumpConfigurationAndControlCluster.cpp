@@ -224,16 +224,21 @@ bool LoadLifetimeRunningHours(AttributePersistenceProvider & provider, const Con
 
 } // namespace
 
-template <typename T>
-void PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId, const T & value)
+void PumpConfigurationAndControlCluster::StoreRawAttribute(AttributeId attributeId, ByteSpan data)
 {
     VerifyOrReturn(mContext != nullptr);
-    AttributePersistence persistence(mContext->attributeStorage);
-    CHIP_ERROR err = persistence.StoreNativeEndianValue({ mPath.mEndpointId, mPath.mClusterId, attributeId }, value);
+    const CHIP_ERROR err = mContext->attributeStorage.WriteValue({ mPath.mEndpointId, mPath.mClusterId, attributeId }, data);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Zcl, "PCC: failed to store attribute 0x%" PRIx32 ": %" CHIP_ERROR_FORMAT, attributeId, err.Format());
     }
+}
+
+void PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId, const DataModel::Nullable<uint32_t> & value)
+{
+    NumericAttributeTraits<uint32_t>::StorageType storageValue;
+    DataModel::NullableToStorage(value, storageValue);
+    StoreRawAttribute(attributeId, ByteSpan(reinterpret_cast<const uint8_t *>(&storageValue), sizeof(storageValue)));
 }
 
 void PumpConfigurationAndControlCluster::SyncStoredEffectiveControlMode()
@@ -259,8 +264,9 @@ void PumpConfigurationAndControlCluster::ClearStoredEffectiveControlModeOverride
     mStoredEffectiveControlMode = ControlModeEnum::kUnknownEnumValue;
 }
 
-template <typename T>
-void PumpConfigurationAndControlCluster::UpdatePersistedAttribute(T & dest, const T & value, AttributeId attributeId)
+void PumpConfigurationAndControlCluster::UpdatePersistedAttribute(DataModel::Nullable<uint32_t> & dest,
+                                                                  const DataModel::Nullable<uint32_t> & value,
+                                                                  AttributeId attributeId)
 {
     VerifyOrReturn(SetAttributeValue(dest, value, attributeId));
     StoreAttribute(attributeId, dest);
@@ -302,14 +308,14 @@ PumpConfigurationAndControlCluster::BuildEnabledAttributes(BitFlags<Feature> fea
 }
 
 PumpConfigurationAndControlCluster::PumpConfigurationAndControlCluster(EndpointId endpointId, const Config & config) :
-    DefaultServerCluster({ endpointId, PumpConfigurationAndControl::Id }), mFeatures(SanitizeFeatures(config.features, endpointId)),
-    mEnabledOptionalAttributes(BuildEnabledAttributes(mFeatures, config.optionalAttributes)),
+    DefaultServerCluster({ endpointId, PumpConfigurationAndControl::Id }), mDelegate(config.delegate),
+    mFeatures(SanitizeFeatures(config.features, endpointId)),
+    mEnabledOptionalAttributes(BuildEnabledAttributes(mFeatures, config.optionalAttributes)), mLifetimeRunningHours(0),
+    mLifetimeEnergyConsumed(0), mFixedAttributes(SanitizeFixedAttributes(config.fixedAttributes)),
     mControlModeEnabled(config.optionalAttributes.Has(OptionalAttributes::kControlMode)),
-    mFixedAttributes(SanitizeFixedAttributes(config.fixedAttributes)), mDelegate(config.delegate),
     mOperationMode(IsOperationModeSupported(config.operationMode) ? config.operationMode : OperationModeEnum::kNormal),
     mControlMode(SelectInitialControlMode(config.controlMode)), mEffectiveOperationMode(mOperationMode),
-    mEffectiveControlMode(ComputeEffectiveControlMode(mOperationMode, mControlMode, RemoteSensorType::kNoSensor)),
-    mLifetimeRunningHours(0), mLifetimeEnergyConsumed(0)
+    mEffectiveControlMode(ComputeEffectiveControlMode(mOperationMode, mControlMode, RemoteSensorType::kNoSensor))
 {}
 
 CHIP_ERROR PumpConfigurationAndControlCluster::Startup(ServerClusterContext & context)
@@ -508,12 +514,25 @@ CHIP_ERROR PumpConfigurationAndControlCluster::Attributes(const ConcreteClusterP
         LifetimeEnergyConsumed::kMetadataEntry, //
     };
 
+    if (mControlModeEnabled)
+    {
+        size_t totalAttributes = kMandatoryMetadata.size() + DefaultServerCluster::GlobalAttributes().size() + 1;
+        for (const auto & entry : kOptionalAttributes)
+        {
+            if (mEnabledOptionalAttributes.IsSet(entry.attributeId))
+            {
+                totalAttributes++;
+            }
+        }
+        ReturnErrorOnFailure(builder.EnsureAppendCapacity(totalAttributes));
+    }
+
     AttributeListBuilder listBuilder(builder);
     ReturnErrorOnFailure(listBuilder.Append(Span(kMandatoryMetadata), Span(kOptionalAttributes), mEnabledOptionalAttributes));
 
     if (mControlModeEnabled)
     {
-        return builder.AppendElements({ ControlMode::kMetadataEntry });
+        return builder.Append(ControlMode::kMetadataEntry);
     }
     return CHIP_NO_ERROR;
 }
@@ -619,7 +638,10 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetPumpStatus(PumpStatusBitMask p
 
     if (ComputeEffectiveOperationMode(pumpStatus) == mEffectiveOperationMode)
     {
-        UpdateAttribute(mPumpStatus, WithRemoteSensorBits(pumpStatus, mActiveRemoteSensor), PumpStatus::Id);
+        if (SetAttributeValue(mPumpStatus, WithRemoteSensorBits(pumpStatus, mActiveRemoteSensor), PumpStatus::Id))
+        {
+            mDelegate.OnAttributeChanged(mPath.mEndpointId, PumpStatus::Id);
+        }
         return CHIP_NO_ERROR;
     }
     UpdateEffectiveModes(kInvalidAttributeId, pumpStatus);
@@ -743,34 +765,29 @@ RemoteSensorType PumpConfigurationAndControlCluster::GetActiveRemoteSensor(Opera
 {
     VerifyOrReturnValue(IsStarted() && effectiveOperationMode == OperationModeEnum::kNormal, RemoteSensorType::kNoSensor);
     const RemoteSensorType sensorType = mDelegate.GetRemoteSensorType(mPath.mEndpointId);
+    Feature requiredFeature;
     switch (sensorType)
     {
     case RemoteSensorType::kPressureSensor:
-        if (mFeatures.Has(Feature::kConstantPressure))
-        {
-            return sensorType;
-        }
-        ChipLogError(Zcl, "PCC: remote pressure sensor requires ConstantPressure feature on endpoint %u, ignoring it",
-                     mPath.mEndpointId);
-        return RemoteSensorType::kNoSensor;
+        requiredFeature = Feature::kConstantPressure;
+        break;
     case RemoteSensorType::kFlowSensor:
-        if (mFeatures.Has(Feature::kConstantFlow))
-        {
-            return sensorType;
-        }
-        ChipLogError(Zcl, "PCC: remote flow sensor requires ConstantFlow feature on endpoint %u, ignoring it", mPath.mEndpointId);
-        return RemoteSensorType::kNoSensor;
+        requiredFeature = Feature::kConstantFlow;
+        break;
     case RemoteSensorType::kTemperatureSensor:
-        if (mFeatures.Has(Feature::kConstantTemperature))
-        {
-            return sensorType;
-        }
-        ChipLogError(Zcl, "PCC: remote temperature sensor requires ConstantTemperature feature on endpoint %u, ignoring it",
-                     mPath.mEndpointId);
-        return RemoteSensorType::kNoSensor;
+        requiredFeature = Feature::kConstantTemperature;
+        break;
     default:
         return RemoteSensorType::kNoSensor;
     }
+
+    if (mFeatures.Has(requiredFeature))
+    {
+        return sensorType;
+    }
+    ChipLogError(Zcl, "PCC: remote sensor %u requires feature 0x%" PRIx32 " on endpoint %u, ignoring it", to_underlying(sensorType),
+                 to_underlying(requiredFeature), mPath.mEndpointId);
+    return RemoteSensorType::kNoSensor;
 }
 
 ControlModeEnum PumpConfigurationAndControlCluster::SelectInitialControlMode(std::optional<ControlModeEnum> configured) const

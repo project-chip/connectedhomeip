@@ -319,29 +319,50 @@ namespace {
 
 using Protocols::InteractionModel::Status;
 
-template <typename T, typename Getter>
-Status GetFromCluster(EndpointId endpoint, AttributeId attributeId, T & value, Getter && getter)
+Status FindEnabledCluster(EndpointId endpoint, AttributeId attributeId, PumpConfigurationAndControlCluster *& cluster)
 {
-    PumpConfigurationAndControlCluster * cluster = FindClusterOnEndpoint(endpoint);
+    cluster = FindClusterOnEndpoint(endpoint);
     VerifyOrReturnValue(cluster != nullptr, Status::UnsupportedEndpoint);
     VerifyOrReturnValue(cluster->IsAttributeEnabled(attributeId), Status::UnsupportedAttribute);
-    value = getter(*cluster);
     return Status::Success;
 }
 
-template <typename T, typename Getter>
-Status GetFromCluster(EndpointId endpoint, AttributeId attributeId, T * value, Getter && getter)
+template <typename T>
+Status GetFixedAttribute(EndpointId endpoint, AttributeId attributeId, DataModel::Nullable<T> & value,
+                         DataModel::Nullable<T> PumpConfigurationAndControlCluster::FixedAttributes::* member)
 {
-    VerifyOrReturnValue(value != nullptr, Status::Failure);
-    return GetFromCluster(endpoint, attributeId, *value, getter);
+    PumpConfigurationAndControlCluster * cluster = nullptr;
+    const Status status                          = FindEnabledCluster(endpoint, attributeId, cluster);
+    VerifyOrReturnValue(status == Status::Success, status);
+    value = cluster->GetFixedAttributes().*member;
+    return Status::Success;
 }
 
-template <typename Setter>
-Status SetOnCluster(EndpointId endpoint, Setter && setter)
+template <typename T>
+Status GetAttribute(EndpointId endpoint, AttributeId attributeId, T & value,
+                    T (PumpConfigurationAndControlCluster::*getter)() const)
+{
+    PumpConfigurationAndControlCluster * cluster = nullptr;
+    const Status status                          = FindEnabledCluster(endpoint, attributeId, cluster);
+    VerifyOrReturnValue(status == Status::Success, status);
+    value = (cluster->*getter)();
+    return Status::Success;
+}
+
+template <typename T>
+Status GetAttribute(EndpointId endpoint, AttributeId attributeId, T * value,
+                    T (PumpConfigurationAndControlCluster::*getter)() const)
+{
+    VerifyOrReturnValue(value != nullptr, Status::Failure);
+    return GetAttribute(endpoint, attributeId, *value, getter);
+}
+
+template <typename T>
+Status SetAttribute(EndpointId endpoint, const T & value, CHIP_ERROR (PumpConfigurationAndControlCluster::*setter)(T))
 {
     PumpConfigurationAndControlCluster * cluster = FindClusterOnEndpoint(endpoint);
     VerifyOrReturnValue(cluster != nullptr, Status::UnsupportedEndpoint);
-    return Protocols::InteractionModel::ClusterStatusCode(setter(*cluster)).GetStatus();
+    return Protocols::InteractionModel::ClusterStatusCode((cluster->*setter)(value)).GetStatus();
 }
 
 } // namespace
@@ -351,98 +372,98 @@ namespace Attributes {
 namespace MaxPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxPressure; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxPressure);
 }
 } // namespace MaxPressure
 
 namespace MaxSpeed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxSpeed; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxSpeed);
 }
 } // namespace MaxSpeed
 
 namespace MaxFlow {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxFlow; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxFlow);
 }
 } // namespace MaxFlow
 
 namespace MinConstPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().minConstPressure; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstPressure);
 }
 } // namespace MinConstPressure
 
 namespace MaxConstPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxConstPressure; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstPressure);
 }
 } // namespace MaxConstPressure
 
 namespace MinCompPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().minCompPressure; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minCompPressure);
 }
 } // namespace MinCompPressure
 
 namespace MaxCompPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxCompPressure; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxCompPressure);
 }
 } // namespace MaxCompPressure
 
 namespace MinConstSpeed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().minConstSpeed; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstSpeed);
 }
 } // namespace MinConstSpeed
 
 namespace MaxConstSpeed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxConstSpeed; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstSpeed);
 }
 } // namespace MaxConstSpeed
 
 namespace MinConstFlow {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().minConstFlow; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstFlow);
 }
 } // namespace MinConstFlow
 
 namespace MaxConstFlow {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxConstFlow; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstFlow);
 }
 } // namespace MaxConstFlow
 
 namespace MinConstTemp {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().minConstTemp; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstTemp);
 }
 } // namespace MinConstTemp
 
 namespace MaxConstTemp {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetFixedAttributes().maxConstTemp; });
+    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstTemp);
 }
 } // namespace MaxConstTemp
 
 namespace Capacity {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetCapacity(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetCapacity);
 }
 Status Set(EndpointId endpoint, int16_t value)
 {
@@ -454,14 +475,14 @@ Status SetNull(EndpointId endpoint)
 }
 Status Set(EndpointId endpoint, const DataModel::Nullable<int16_t> & value)
 {
-    return SetOnCluster(endpoint, [&value](auto & cluster) { return cluster.SetCapacity(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetCapacity);
 }
 } // namespace Capacity
 
 namespace Speed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetSpeed(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetSpeed);
 }
 Status Set(EndpointId endpoint, uint16_t value)
 {
@@ -473,14 +494,14 @@ Status SetNull(EndpointId endpoint)
 }
 Status Set(EndpointId endpoint, const DataModel::Nullable<uint16_t> & value)
 {
-    return SetOnCluster(endpoint, [&value](auto & cluster) { return cluster.SetSpeed(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetSpeed);
 }
 } // namespace Speed
 
 namespace LifetimeRunningHours {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint32_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetLifetimeRunningHours(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetLifetimeRunningHours);
 }
 Status Set(EndpointId endpoint, uint32_t value)
 {
@@ -492,14 +513,14 @@ Status SetNull(EndpointId endpoint)
 }
 Status Set(EndpointId endpoint, const DataModel::Nullable<uint32_t> & value)
 {
-    return SetOnCluster(endpoint, [&value](auto & cluster) { return cluster.SetLifetimeRunningHours(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetLifetimeRunningHours);
 }
 } // namespace LifetimeRunningHours
 
 namespace Power {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint32_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetPower(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetPower);
 }
 Status Set(EndpointId endpoint, uint32_t value)
 {
@@ -511,14 +532,14 @@ Status SetNull(EndpointId endpoint)
 }
 Status Set(EndpointId endpoint, const DataModel::Nullable<uint32_t> & value)
 {
-    return SetOnCluster(endpoint, [&value](auto & cluster) { return cluster.SetPower(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetPower);
 }
 } // namespace Power
 
 namespace LifetimeEnergyConsumed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint32_t> & value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetLifetimeEnergyConsumed(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetLifetimeEnergyConsumed);
 }
 Status Set(EndpointId endpoint, uint32_t value)
 {
@@ -530,62 +551,62 @@ Status SetNull(EndpointId endpoint)
 }
 Status Set(EndpointId endpoint, const DataModel::Nullable<uint32_t> & value)
 {
-    return SetOnCluster(endpoint, [&value](auto & cluster) { return cluster.SetLifetimeEnergyConsumed(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetLifetimeEnergyConsumed);
 }
 } // namespace LifetimeEnergyConsumed
 
 namespace PumpStatus {
 Status Get(EndpointId endpoint, BitMask<PumpStatusBitmap> * value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetPumpStatus(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetPumpStatus);
 }
 Status Set(EndpointId endpoint, BitMask<PumpStatusBitmap> value)
 {
-    return SetOnCluster(endpoint, [value](auto & cluster) { return cluster.SetPumpStatus(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetPumpStatus);
 }
 } // namespace PumpStatus
 
 namespace EffectiveOperationMode {
 Status Get(EndpointId endpoint, OperationModeEnum * value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetEffectiveOperationMode(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetEffectiveOperationMode);
 }
 Status Set(EndpointId endpoint, OperationModeEnum value)
 {
-    return SetOnCluster(endpoint, [value](auto & cluster) { return cluster.SetEffectiveOperationMode(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetEffectiveOperationMode);
 }
 } // namespace EffectiveOperationMode
 
 namespace EffectiveControlMode {
 Status Get(EndpointId endpoint, ControlModeEnum * value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetEffectiveControlMode(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetEffectiveControlMode);
 }
 Status Set(EndpointId endpoint, ControlModeEnum value)
 {
-    return SetOnCluster(endpoint, [value](auto & cluster) { return cluster.SetEffectiveControlMode(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetEffectiveControlMode);
 }
 } // namespace EffectiveControlMode
 
 namespace OperationMode {
 Status Get(EndpointId endpoint, OperationModeEnum * value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetOperationMode(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetOperationMode);
 }
 Status Set(EndpointId endpoint, OperationModeEnum value)
 {
-    return SetOnCluster(endpoint, [value](auto & cluster) { return cluster.SetOperationMode(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetOperationMode);
 }
 } // namespace OperationMode
 
 namespace ControlMode {
 Status Get(EndpointId endpoint, ControlModeEnum * value)
 {
-    return GetFromCluster(endpoint, Id, value, [](auto & cluster) { return cluster.GetControlMode(); });
+    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetControlMode);
 }
 Status Set(EndpointId endpoint, ControlModeEnum value)
 {
-    return SetOnCluster(endpoint, [value](auto & cluster) { return cluster.SetControlMode(value); });
+    return SetAttribute(endpoint, value, &PumpConfigurationAndControlCluster::SetControlMode);
 }
 } // namespace ControlMode
 
