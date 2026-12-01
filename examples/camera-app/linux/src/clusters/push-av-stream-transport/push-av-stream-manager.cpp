@@ -208,7 +208,7 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
     if (mTransportMap.find(connectionID) == mTransportMap.end())
     {
         // A persisted connection has no runtime transport if restoring it failed. Reporting success lets the
-        // cluster remove the persisted connection, also when its expiry timer fires.
+        // cluster remove the persisted connection.
         ChipLogProgress(Camera, "PushAvStreamTransportManager, no runtime transport for Connection :[%u], nothing to deallocate",
                         connectionID);
         mTransportOptionsMap.erase(connectionID);
