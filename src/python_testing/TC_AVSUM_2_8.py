@@ -64,9 +64,9 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
             TestStep(5, "Create a half-sensor-size viewport in the top right corner of the sensor. Set this via DPTZSetViewport"),
             TestStep(6, "Send DPTZRelativeMove with DeltaX = -2 * x1 and DeltaY = -2 * height of the viewport, moving it beyond the cartesian plane. Verify success"),
             TestStep(7, "Read the DPTZStreams attribute, verify the viewport keeps its size and is moved to the top left corner of the sensor. Store it"),
-            TestStep(8, "Send DPTZRelativeMove with DeltaX = 100. Verify success"),
+            TestStep(8, "Send DPTZRelativeMove with DeltaX = 100, limited to the space between the viewport and the sensor edge. Verify success"),
             TestStep(9, "Read the DPTZStreams attribute, verify that the new viewport is the old viewport + deltaX"),
-            TestStep(10, "Send DPTZRelativeMove with DeltaY = 100. Verify success"),
+            TestStep(10, "Send DPTZRelativeMove with DeltaY = 100, limited to the space between the viewport and the sensor edge. Verify success"),
             TestStep(11, "Read the DPTZStreams attribute, verify that the new viewport is the old viewport + deltaY"),
             TestStep(12, "Send DPTZRelativeMove with ZoomDelta = -100 repeatedly (at most 20 times) until the viewport is the full sensor. Verify success each time and that the full sensor is reached"),
             TestStep(13, "Create values of deltaX and deltaY that would move the full-sensor viewport beyond the top left of the sensor Cartesian plane"),
@@ -130,6 +130,11 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
             log.info("Half the sensor size is smaller than MinViewportResolution, skipping the viewport movement steps")
             self.mark_all_remaining_steps_skipped(5)
             return
+        # Halving an odd sensor dimension can change the aspect ratio, and DPTZSetViewport rejects that viewport.
+        if viewportwidth * sensorheight != viewportheight * sensorwidth:
+            log.info("Half the sensor size does not have the aspect ratio of the sensor, skipping the viewport movement steps")
+            self.mark_all_remaining_steps_skipped(5)
+            return
 
         self.step(5)
         # Set a viewport
@@ -164,10 +169,11 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
             asserts.assert_fail("Allocated stream not found in DPTZStreams")
 
         self.step(8)
-        # Send a dptzrelativemove based on the current viewport
-        await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaX=100)
-        myViewport.x1 = myViewport.x1+100
-        myViewport.x2 = myViewport.x2+100
+        # Send a dptzrelativemove based on the current viewport, limited so that the DUT does not clamp it at the sensor edge
+        deltaX = min(100, sensorwidth - myViewport.x2)
+        await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaX=deltaX)
+        myViewport.x1 = myViewport.x1+deltaX
+        myViewport.x2 = myViewport.x2+deltaX
 
         self.step(9)
         asserts.assert_true(await self.dptzstreamentryvalid(endpoint, videoStreamID, myViewport),
@@ -175,9 +181,10 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
 
         self.step(10)
         # Send a dptzrelativemove based on the new viewport
-        await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaY=100)
-        myViewport.y1 = myViewport.y1+100
-        myViewport.y2 = myViewport.y2+100
+        deltaY = min(100, sensorheight - myViewport.y2)
+        await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaY=deltaY)
+        myViewport.y1 = myViewport.y1+deltaY
+        myViewport.y2 = myViewport.y2+deltaY
 
         self.step(11)
         asserts.assert_true(await self.dptzstreamentryvalid(endpoint, videoStreamID, myViewport),
