@@ -136,7 +136,7 @@ public:
 
 private:
     const BitFlags<Feature> mFeatureMap;
-    const OptionalAttributeSet mOptionalAttributeSet;
+    const AttributeSet mOptionalAttributeSet;
 
     char mPointOfDeliveryBuf[kMaximumStringSize]   = {};
     char mMeterSerialNumberBuf[kMaximumStringSize] = {};
