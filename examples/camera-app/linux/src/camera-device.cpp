@@ -193,12 +193,23 @@ constexpr int kMaxSnapshotBranchFrameRate = 5;
 
 struct StreamBranchBusContext
 {
+    std::atomic<bool> faulted{ false };
     std::atomic<bool> faultScheduled{ false };
 };
 
-void DestroyStreamBranchBusContext(gpointer data)
+void DestroyStreamBranchBusContextHolder(gpointer data)
 {
-    delete static_cast<StreamBranchBusContext *>(data);
+    delete static_cast<std::shared_ptr<StreamBranchBusContext> *>(data);
+}
+
+GstPadProbeReturn OnBranchSinkFaultDropProbe(GstPad * /* pad */, GstPadProbeInfo * /* info */, gpointer user_data)
+{
+    auto * holder = static_cast<std::shared_ptr<StreamBranchBusContext> *>(user_data);
+    if (holder != nullptr && *holder != nullptr && (*holder)->faulted.load(std::memory_order_acquire))
+    {
+        return GST_PAD_PROBE_DROP;
+    }
+    return GST_PAD_PROBE_OK;
 }
 
 GQuark GetStreamBranchQuark()
@@ -300,9 +311,9 @@ GstBusSyncReply OnCapturePipelineBusSyncMessage(GstBus * bus, GstMessage * msg, 
         GstElement * pipeline = (*holder)->pipeline;
         if (device != nullptr && pipeline != nullptr)
         {
-            GstElement * faultedBranch         = nullptr;
-            StreamBranchBusContext * branchCtx = nullptr;
-            bool fromSharedCapture             = false;
+            GstElement * faultedBranch                             = nullptr;
+            std::shared_ptr<StreamBranchBusContext> * branchHolder = nullptr;
+            bool fromSharedCapture                                 = false;
 
             if (GST_MESSAGE_SRC(msg) != nullptr)
             {
@@ -311,9 +322,9 @@ GstBusSyncReply OnCapturePipelineBusSyncMessage(GstBus * bus, GstMessage * msg, 
                 {
                     if (GST_IS_ELEMENT(current))
                     {
-                        branchCtx =
-                            static_cast<StreamBranchBusContext *>(g_object_get_qdata(G_OBJECT(current), GetStreamBranchQuark()));
-                        if (branchCtx != nullptr)
+                        branchHolder = static_cast<std::shared_ptr<StreamBranchBusContext> *>(
+                            g_object_get_qdata(G_OBJECT(current), GetStreamBranchQuark()));
+                        if (branchHolder != nullptr && *branchHolder != nullptr)
                         {
                             faultedBranch = GST_ELEMENT_CAST(current);
                             break;
@@ -333,9 +344,10 @@ GstBusSyncReply OnCapturePipelineBusSyncMessage(GstBus * bus, GstMessage * msg, 
                 }
             }
 
-            if (faultedBranch != nullptr && branchCtx != nullptr)
+            if (faultedBranch != nullptr && branchHolder != nullptr && *branchHolder != nullptr)
             {
-                if (!branchCtx->faultScheduled.exchange(true, std::memory_order_acq_rel))
+                (*branchHolder)->faulted.store(true, std::memory_order_release);
+                if (!(*branchHolder)->faultScheduled.exchange(true, std::memory_order_acq_rel))
                 {
                     GstElement * faultedPipeline = static_cast<GstElement *>(gst_object_ref(pipeline));
                     const CHIP_ERROR scheduleErr =
@@ -346,7 +358,7 @@ GstBusSyncReply OnCapturePipelineBusSyncMessage(GstBus * bus, GstMessage * msg, 
                         });
                     if (scheduleErr != CHIP_NO_ERROR)
                     {
-                        branchCtx->faultScheduled.store(false, std::memory_order_release);
+                        (*branchHolder)->faultScheduled.store(false, std::memory_order_release);
                         gst_object_unref(faultedBranch);
                         gst_object_unref(faultedPipeline);
                     }
@@ -1154,8 +1166,9 @@ CameraError CameraDevice::AttachStreamBranch(GstElement * branchBin, CameraError
         }
     }
 
-    g_object_set_qdata_full(G_OBJECT(branchBin), GetStreamBranchQuark(), new StreamBranchBusContext(),
-                            DestroyStreamBranchBusContext);
+    auto branchCtx = std::make_shared<StreamBranchBusContext>();
+    g_object_set_qdata_full(G_OBJECT(branchBin), GetStreamBranchQuark(), new std::shared_ptr<StreamBranchBusContext>(branchCtx),
+                            DestroyStreamBranchBusContextHolder);
 
     if (!gst_bin_add(GST_BIN(mCameraPipeline), branchBin))
     {
@@ -1176,6 +1189,12 @@ CameraError CameraDevice::AttachStreamBranch(GstElement * branchBin, CameraError
 
     GstPad * teeSrcPad     = gst_element_request_pad_simple(mCameraTee, "src_%u");
     GstPad * branchSinkPad = gst_element_get_static_pad(branchBin, "sink");
+    if (branchSinkPad != nullptr)
+    {
+        gst_pad_add_probe(branchSinkPad, static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_BUFFER_LIST),
+                          OnBranchSinkFaultDropProbe, new std::shared_ptr<StreamBranchBusContext>(branchCtx),
+                          DestroyStreamBranchBusContextHolder);
+    }
     if (teeSrcPad == nullptr || branchSinkPad == nullptr || gst_pad_link(teeSrcPad, branchSinkPad) != GST_PAD_LINK_OK)
     {
         ChipLogError(Camera, "Failed to link tee source pad to stream branch sink pad.");
