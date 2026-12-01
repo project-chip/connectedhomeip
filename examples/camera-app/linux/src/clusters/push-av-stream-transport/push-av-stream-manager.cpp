@@ -695,6 +695,10 @@ PushAvStreamTransportManager::PersistentAttributesLoadedCallback()
             const auto transportOptionsPtr = transportConfig.GetTransportOptionsPtr();
             if (transportOptionsPtr)
             {
+                // The certificates loaded for this connection, including the private key, are not kept past this iteration,
+                // whichever step below fails. AllocatePushTransport gives the transport its own copies.
+                auto clearCertBuffers = MakeDefer([this] { ClearTLSCertBuffers(); });
+
                 CHIP_ERROR certError = mPushAvStreamTransportServer->GetLogic().LoadTLSEndpointCertificates(
                     transportConfig.GetFabricIndex(), transportOptionsPtr->TLSEndpointID);
                 if (certError != CHIP_NO_ERROR)
