@@ -154,24 +154,8 @@ PumpConfigurationAndControlCluster::FixedAttributes ReadFixedAttributeDefaults(E
 
 BitMask<OptionalAttributes> ReadOptionalAttributes(EndpointId endpointId, uint32_t optionalAttributeBits)
 {
-    const AttributeSet enabled(optionalAttributeBits);
-    BitMask<OptionalAttributes> attributes;
-    attributes.Set(OptionalAttributes::kPumpStatus, enabled.IsSet(PumpStatus::Id));
-    attributes.Set(OptionalAttributes::kSpeed, enabled.IsSet(Speed::Id));
-    attributes.Set(OptionalAttributes::kLifetimeRunningHours, enabled.IsSet(LifetimeRunningHours::Id));
-    attributes.Set(OptionalAttributes::kPower, enabled.IsSet(Power::Id));
-    attributes.Set(OptionalAttributes::kLifetimeEnergyConsumed, enabled.IsSet(LifetimeEnergyConsumed::Id));
-    attributes.Set(OptionalAttributes::kMinConstPressure, enabled.IsSet(MinConstPressure::Id));
-    attributes.Set(OptionalAttributes::kMaxConstPressure, enabled.IsSet(MaxConstPressure::Id));
-    attributes.Set(OptionalAttributes::kMinCompPressure, enabled.IsSet(MinCompPressure::Id));
-    attributes.Set(OptionalAttributes::kMaxCompPressure, enabled.IsSet(MaxCompPressure::Id));
-    attributes.Set(OptionalAttributes::kMinConstSpeed, enabled.IsSet(MinConstSpeed::Id));
-    attributes.Set(OptionalAttributes::kMaxConstSpeed, enabled.IsSet(MaxConstSpeed::Id));
-    attributes.Set(OptionalAttributes::kMinConstFlow, enabled.IsSet(MinConstFlow::Id));
-    attributes.Set(OptionalAttributes::kMaxConstFlow, enabled.IsSet(MaxConstFlow::Id));
-    attributes.Set(OptionalAttributes::kMinConstTemp, enabled.IsSet(MinConstTemp::Id));
-    attributes.Set(OptionalAttributes::kMaxConstTemp, enabled.IsSet(MaxConstTemp::Id));
-    // ControlMode (0x21) is above the 32 attribute ids (0..31) covered by optionalAttributeBits.
+    // OptionalAttributes uses (1u << AttributeId) for ids < 32 and bit 31 for ControlMode (0x21).
+    BitMask<OptionalAttributes> attributes(optionalAttributeBits & ~to_underlying(OptionalAttributes::kControlMode));
     attributes.Set(OptionalAttributes::kControlMode,
                    emberAfContainsAttribute(endpointId, PumpConfigurationAndControl::Id, ControlMode::Id));
     return attributes;

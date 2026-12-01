@@ -19,7 +19,6 @@
 #include <app/clusters/pump-configuration-and-control-server/PumpConfigurationAndControlDelegate.h>
 #include <app/data-model/Nullable.h>
 #include <app/server-cluster/DefaultServerCluster.h>
-#include <app/server-cluster/OptionalAttributeSet.h>
 #include <clusters/PumpConfigurationAndControl/AttributeIds.h>
 #include <clusters/PumpConfigurationAndControl/ClusterId.h>
 #include <clusters/PumpConfigurationAndControl/Enums.h>
@@ -46,22 +45,23 @@ public:
     /// corresponding bit is set.
     enum class OptionalAttributes : uint32_t
     {
-        kPumpStatus             = 0x0001,
-        kSpeed                  = 0x0002,
-        kLifetimeRunningHours   = 0x0004,
-        kPower                  = 0x0008,
-        kLifetimeEnergyConsumed = 0x0010,
-        kControlMode            = 0x0020,
-        kMinConstPressure       = 0x0040,
-        kMaxConstPressure       = 0x0080,
-        kMinCompPressure        = 0x0100,
-        kMaxCompPressure        = 0x0200,
-        kMinConstSpeed          = 0x0400,
-        kMaxConstSpeed          = 0x0800,
-        kMinConstFlow           = 0x1000,
-        kMaxConstFlow           = 0x2000,
-        kMinConstTemp           = 0x4000,
-        kMaxConstTemp           = 0x8000,
+        kMinConstPressure       = 1u << PumpConfigurationAndControl::Attributes::MinConstPressure::Id,
+        kMaxConstPressure       = 1u << PumpConfigurationAndControl::Attributes::MaxConstPressure::Id,
+        kMinCompPressure        = 1u << PumpConfigurationAndControl::Attributes::MinCompPressure::Id,
+        kMaxCompPressure        = 1u << PumpConfigurationAndControl::Attributes::MaxCompPressure::Id,
+        kMinConstSpeed          = 1u << PumpConfigurationAndControl::Attributes::MinConstSpeed::Id,
+        kMaxConstSpeed          = 1u << PumpConfigurationAndControl::Attributes::MaxConstSpeed::Id,
+        kMinConstFlow           = 1u << PumpConfigurationAndControl::Attributes::MinConstFlow::Id,
+        kMaxConstFlow           = 1u << PumpConfigurationAndControl::Attributes::MaxConstFlow::Id,
+        kMinConstTemp           = 1u << PumpConfigurationAndControl::Attributes::MinConstTemp::Id,
+        kMaxConstTemp           = 1u << PumpConfigurationAndControl::Attributes::MaxConstTemp::Id,
+        kPumpStatus             = 1u << PumpConfigurationAndControl::Attributes::PumpStatus::Id,
+        kSpeed                  = 1u << PumpConfigurationAndControl::Attributes::Speed::Id,
+        kLifetimeRunningHours   = 1u << PumpConfigurationAndControl::Attributes::LifetimeRunningHours::Id,
+        kPower                  = 1u << PumpConfigurationAndControl::Attributes::Power::Id,
+        kLifetimeEnergyConsumed = 1u << PumpConfigurationAndControl::Attributes::LifetimeEnergyConsumed::Id,
+        // ControlMode::Id (0x21) exceeds the 0..31 range, so it uses an unused high bit.
+        kControlMode = 1u << 31,
     };
 
     using PumpStatusBitMask = BitMask<PumpConfigurationAndControl::PumpStatusBitmap>;
@@ -250,27 +250,10 @@ public:
     }
 
 private:
-    /// Enabled attributes with ids below 32. ControlMode is tracked by mControlModeEnabled.
-    using EnabledAttributeSet = app::OptionalAttributeSet<                  //
-        PumpConfigurationAndControl::Attributes::MinConstPressure::Id,      //
-        PumpConfigurationAndControl::Attributes::MaxConstPressure::Id,      //
-        PumpConfigurationAndControl::Attributes::MinCompPressure::Id,       //
-        PumpConfigurationAndControl::Attributes::MaxCompPressure::Id,       //
-        PumpConfigurationAndControl::Attributes::MinConstSpeed::Id,         //
-        PumpConfigurationAndControl::Attributes::MaxConstSpeed::Id,         //
-        PumpConfigurationAndControl::Attributes::MinConstFlow::Id,          //
-        PumpConfigurationAndControl::Attributes::MaxConstFlow::Id,          //
-        PumpConfigurationAndControl::Attributes::MinConstTemp::Id,          //
-        PumpConfigurationAndControl::Attributes::MaxConstTemp::Id,          //
-        PumpConfigurationAndControl::Attributes::PumpStatus::Id,            //
-        PumpConfigurationAndControl::Attributes::Speed::Id,                 //
-        PumpConfigurationAndControl::Attributes::LifetimeRunningHours::Id,  //
-        PumpConfigurationAndControl::Attributes::Power::Id,                 //
-        PumpConfigurationAndControl::Attributes::LifetimeEnergyConsumed::Id //
-        >;
+    static BitMask<OptionalAttributes> BuildEnabledAttributes(BitFlags<PumpConfigurationAndControl::Feature> features,
+                                                              BitMask<OptionalAttributes> optionalAttributes);
 
-    static EnabledAttributeSet BuildEnabledAttributes(BitFlags<PumpConfigurationAndControl::Feature> features,
-                                                      BitMask<OptionalAttributes> optionalAttributes);
+    bool IsControlModeEnabled() const { return mEnabledOptionalAttributes.Has(OptionalAttributes::kControlMode); }
 
     /// Assigns `value` to `dest` and, if the value changed, reports the change, stores it in
     /// persistence, and calls Delegate::OnAttributeChanged.
@@ -324,6 +307,7 @@ private:
     /// after the first delegate call. A delegate that calls back into the cluster (e.g.
     /// OnRemoteSensorChanged from OnAttributeChanged) therefore starts from a consistent state,
     /// and its update is not overwritten by this one.
+    void OnModeAttributeChanged(AttributeId attributeId, bool deferEffectiveUpdate);
     void UpdateEffectiveModes(AttributeId trigger, PumpStatusBitMask pumpStatus);
 
     PumpConfigurationAndControl::Delegate & mDelegate;
@@ -332,14 +316,13 @@ private:
     QuieterReportingAttribute<uint32_t> mPower{ DataModel::NullNullable };
 
     const BitFlags<PumpConfigurationAndControl::Feature> mFeatures;
-    const EnabledAttributeSet mEnabledOptionalAttributes;
+    const BitMask<OptionalAttributes> mEnabledOptionalAttributes;
     DataModel::Nullable<uint32_t> mLifetimeRunningHours;
     DataModel::Nullable<uint32_t> mLifetimeEnergyConsumed;
 
     const FixedAttributes mFixedAttributes;
     PumpStatusBitMask mPumpStatus{ 0 };
 
-    const bool mControlModeEnabled;
     PumpConfigurationAndControl::OperationModeEnum mOperationMode;
     PumpConfigurationAndControl::ControlModeEnum mControlMode;
     PumpConfigurationAndControl::OperationModeEnum mEffectiveOperationMode;
