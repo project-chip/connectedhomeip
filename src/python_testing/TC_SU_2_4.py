@@ -104,8 +104,8 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         self.provider_port = self.user_params.get('ota_provider_port', 5541)
         self.provider_kvs_path = self.user_params.get('provider_kvs_path', '/tmp/chip_kvs_provider')
         self.provider_log = self.user_params.get('provider_log_path', '/tmp/provider_2_4.log')
-        self.provider_app_pipe = self.user_params.get('provider_app_pipe', "")
-        self.provider_app_pipe_out = self.user_params.get('provider_app_pipe_out', "")
+        self.provider_app_pipe = self.user_params.get('provider_app_pipe', "/tmp/provider_2_4_fifo")
+        self.provider_app_pipe_out = self.user_params.get('provider_app_pipe_out', "/tmp/provider_2_4_fifo_out")
 
         # Safety guard: teardown clears files whose path starts with provider_kvs_path
         # via clear_kvs, so restrict the prefix to /tmp to make sure a stray value on
@@ -298,7 +298,6 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         expected_update_token = query_response_data['Payload']["UpdateToken"]
 
         last_progress_s1 = [None]
-
         def progress_liveness_s1(report):
             if report.attribute != Clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateStateProgress:
                 return False
