@@ -17,6 +17,7 @@
  */
 
 #include "pushav-clip-recorder.h"
+#include <app/clusters/push-av-stream-transport-server/CodegenIntegration.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -52,8 +53,7 @@ AVDictionary * options = NULL;
 
 PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStruct & aAudioInfo, VideoInfoStruct & aVideoInfo,
                                        PushAVUploader * aUploader) :
-    mClipInfo(aClipInfo),
-    mAudioInfo(aAudioInfo), mVideoInfo(aVideoInfo), mUploader(aUploader)
+    mClipInfo(aClipInfo), mAudioInfo(aAudioInfo), mVideoInfo(aVideoInfo), mUploader(aUploader)
 {
     mFormatContext          = nullptr;
     mInputFormatContext     = nullptr;
@@ -88,7 +88,10 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
         mAudioInfo.mAudioOutputStreamId = streamIndex++;
     }
     SetRecorderStatus(false); // Start off as not running
-    mUploader->setStreamIdNameMap(mStreamIdNameMap);
+    if (mUploader != nullptr)
+    {
+        mUploader->setStreamIdNameMap(mStreamIdNameMap);
+    }
     ChipLogProgress(Camera, "PushAVClipRecorder initialized for Track name: %s, output path: %s", mClipInfo.mTrackName.c_str(),
                     mClipInfo.mOutputPath.c_str());
 }
@@ -317,7 +320,7 @@ void AppendSegmentTimeline(std::vector<std::string> & outputLines, const std::st
 
 struct TransportStoppedEvent
 {
-    chip::app::Clusters::PushAvStreamTransportServer * server;
+    chip::EndpointId endpointId;
     uint16_t connectionID;
     chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum triggerType;
     uint64_t sessionNumber;
@@ -327,7 +330,10 @@ struct TransportStoppedEvent
 void NotifyTransportStoppedOnChipThread(intptr_t arg)
 {
     auto * event = reinterpret_cast<TransportStoppedEvent *>(arg);
-    event->server->NotifyTransportStopped(event->connectionID, event->triggerType, chip::MakeOptional(event->sessionNumber));
+    if (auto * server = chip::app::Clusters::PushAvStreamTransport::FindClusterOnEndpoint(event->endpointId); server != nullptr)
+    {
+        server->NotifyTransportStopped(event->connectionID, event->triggerType, chip::MakeOptional(event->sessionNumber));
+    }
     chip::Platform::Delete(event);
 }
 
@@ -422,8 +428,8 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
 
             // Normalize timestamp relative to clip start
             int64_t normalizedTimestampMs = timestampMs - mClipInfo.mClipStartPTS;
-            packet->pts                   = av_rescale_q(normalizedTimestampMs, (AVRational){ 1, 1000 }, mVideoInfo.mVideoTimeBase);
-            packet->dts                   = packet->pts;
+            packet->pts = av_rescale_q(normalizedTimestampMs, (AVRational) { 1, 1000 }, mVideoInfo.mVideoTimeBase);
+            packet->dts = packet->pts;
         }
         else
         {
@@ -452,8 +458,8 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
 
             // Normalize timestamp relative to clip start
             int64_t normalizedTimestampMs = timestampMs - mClipInfo.mClipStartPTS;
-            packet->pts                   = av_rescale_q(normalizedTimestampMs, (AVRational){ 1, 1000 }, mAudioInfo.mAudioTimeBase);
-            packet->dts                   = packet->pts;
+            packet->pts = av_rescale_q(normalizedTimestampMs, (AVRational) { 1, 1000 }, mAudioInfo.mAudioTimeBase);
+            packet->dts = packet->pts;
         }
         else
         {
@@ -514,10 +520,11 @@ void PushAVClipRecorder::Stop()
 
         // The event is posted to the CHIP event queue, which runs work in order, so this End is reported before the Begin of
         // any session started after it.
-        if (mPushAvStreamTransportServer != nullptr)
+        const chip::EndpointId endpointId = mEndpointId.load();
+        if (endpointId != chip::kInvalidEndpointId)
         {
             auto * event = chip::Platform::New<TransportStoppedEvent>(
-                TransportStoppedEvent{ mPushAvStreamTransportServer, mConnectionID, mTriggerType, sessionNumber });
+                TransportStoppedEvent{ endpointId, mConnectionID, mTriggerType, sessionNumber });
 
             CHIP_ERROR err = CHIP_ERROR_NO_MEMORY;
             if (event != nullptr)
@@ -535,7 +542,7 @@ void PushAVClipRecorder::Stop()
         }
         else
         {
-            ChipLogError(Camera, "PushAVClipRecorder::Stop - Cluster server reference is null for connection %u", mConnectionID);
+            ChipLogDetail(Camera, "PushAVClipRecorder::Stop - Cluster server detached for connection %u", mConnectionID);
         }
 
         {
@@ -709,7 +716,7 @@ RecorderStatus PushAVClipRecorder::AddStreamToOutput(AVMediaType type)
         mVideoStream->codecpar->codec_tag = 0;
         mVideoStream->codecpar->width     = mVideoInfo.mWidth;
         mVideoStream->codecpar->height    = mVideoInfo.mHeight;
-        mVideoStream->avg_frame_rate      = (AVRational){ mVideoInfo.mFrameRate, 1 };
+        mVideoStream->avg_frame_rate      = (AVRational) { mVideoInfo.mFrameRate, 1 };
     }
     else if (type == AVMEDIA_TYPE_AUDIO)
     {
@@ -745,7 +752,7 @@ RecorderStatus PushAVClipRecorder::AddStreamToOutput(AVMediaType type)
 
         mAudioEncoderContext->bit_rate              = mAudioInfo.mBitRate;
         mAudioEncoderContext->sample_fmt            = audioCodec->sample_fmts[0];
-        mAudioEncoderContext->time_base             = (AVRational){ 1, mAudioInfo.mSampleRate };
+        mAudioEncoderContext->time_base             = (AVRational) { 1, mAudioInfo.mSampleRate };
         mAudioEncoderContext->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
         AVDictionary * opts                         = NULL;
         av_dict_set(&opts, "strict", "experimental", 0);

@@ -213,12 +213,12 @@ public:
     void SetOnStopCallback(std::function<void()> cb) { mOnStopCallback = std::move(cb); }
 
     /**
-     * @brief Sets the PushAV stream transport server reference for direct API calls
-     * @param server Pointer to the PushAV stream transport server instance
+     * @brief Sets the PushAV stream transport server reference for event notifications
+     * @param server Pointer to the PushAV stream transport server instance (or nullptr when detached)
      */
     void SetPushAvStreamTransportServer(chip::app::Clusters::PushAvStreamTransportServer * server)
     {
-        mPushAvStreamTransportServer = server;
+        mEndpointId.store((server != nullptr) ? server->GetLogic().mEndpointId : chip::kInvalidEndpointId);
     }
 
     /**
@@ -294,12 +294,12 @@ private:
 
     PushAVUploader * mUploader;
 
-    // Cluster server reference for direct API calls
-    uint16_t mConnectionID                                                          = 0;
-    chip::FabricIndex mFabricIndex                                                  = 0;
-    chip::app::Clusters::PushAvStreamTransportServer * mPushAvStreamTransportServer = nullptr;
+    // Endpoint of the cluster server for event notifications (kInvalidEndpointId when detached)
+    uint16_t mConnectionID         = 0;
+    chip::FabricIndex mFabricIndex = 0;
+    std::atomic<chip::EndpointId> mEndpointId{ chip::kInvalidEndpointId };
     chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum mTriggerType;
-    chip ::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum> mReasonType;
+    chip::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum> mReasonType;
     std::filesystem::path mUploadFileBasePath;
 
     /// @name Internal Methods

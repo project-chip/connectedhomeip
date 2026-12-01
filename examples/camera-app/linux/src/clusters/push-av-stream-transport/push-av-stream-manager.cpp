@@ -34,6 +34,20 @@ using chip::Protocols::InteractionModel::Status;
 
 PushAvStreamTransportManager::~PushAvStreamTransportManager()
 {
+    Shutdown();
+}
+
+void PushAvStreamTransportManager::Init()
+{
+    ChipLogProgress(Zcl, "Push AV Stream Transport Initialized");
+}
+
+void PushAvStreamTransportManager::Shutdown()
+{
+    // Detach cluster server before tearing down active recorders so Stop() does not post ScheduleWork items onto an
+    // already-exited event loop during process shutdown.
+    SetPushAvStreamTransportServer(nullptr);
+
     // Unregister all transports from Media Controller before deleting them. This will ensure that any ongoing streams are
     // stopped.
     if (mMediaController != nullptr)
@@ -45,12 +59,7 @@ PushAvStreamTransportManager::~PushAvStreamTransportManager()
     }
     mTransportMap.clear();
     mTransportOptionsMap.clear();
-}
-
-void PushAvStreamTransportManager::Init()
-{
-    ChipLogProgress(Zcl, "Push AV Stream Transport Initialized");
-    return;
+    mTotalUsedBandwidthbps = 0;
 }
 
 void PushAvStreamTransportManager::SetMediaController(MediaController * mediaController)
@@ -66,11 +75,25 @@ void PushAvStreamTransportManager::SetCameraDevice(CameraDeviceInterface * aCame
 void PushAvStreamTransportManager::SetPushAvStreamTransportServer(PushAvStreamTransportServer * server)
 {
     mPushAvStreamTransportServer = server;
+    for (auto & kv : mTransportMap)
+    {
+        if (kv.second != nullptr)
+        {
+            kv.second->SetPushAvStreamTransportServer(server);
+        }
+    }
 }
 
 Protocols::InteractionModel::Status
 PushAvStreamTransportManager::AllocatePushTransport(const TransportOptionsStruct & transportOptions, const uint16_t connectionID,
                                                     FabricIndex accessingFabricIndex)
+{
+    return CreatePushTransport(transportOptions, connectionID, accessingFabricIndex, /* isRestored = */ false);
+}
+
+Protocols::InteractionModel::Status
+PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct & transportOptions, const uint16_t connectionID,
+                                                  FabricIndex accessingFabricIndex, bool isRestored)
 {
     if (mCameraDevice == nullptr)
     {
@@ -100,6 +123,16 @@ PushAvStreamTransportManager::AllocatePushTransport(const TransportOptionsStruct
         (mPushAvStreamTransportServer != nullptr) ? mPushAvStreamTransportServer->GetLogic().mEndpointId : kInvalidEndpointId;
     auto transport =
         std::make_unique<PushAVTransport>(transportOptions, endpointId, connectionID, mAudioStreamParams, mVideoStreamParams);
+
+    if (isRestored)
+    {
+        transport->LoadPersistedSessionNumber();
+    }
+    else
+    {
+        // Clear any orphaned persisted SessionNumber (e.g. from connections dropped during missing-fabric cleanup).
+        transport->ClearPersistedSessionNumber();
+    }
 
     CHIP_ERROR err = transport->ConfigureRecorderSettings(transportOptions, mAudioStreamParams, mVideoStreamParams);
     if (err != CHIP_NO_ERROR)
@@ -659,7 +692,8 @@ PushAvStreamTransportManager::PersistentAttributesLoadedCallback()
             if (transportOptionsPtr)
             {
                 Protocols::InteractionModel::Status status =
-                    this->AllocatePushTransport(*transportOptionsPtr, connectionID, transportConfig.GetFabricIndex());
+                    this->CreatePushTransport(*transportOptionsPtr, connectionID, transportConfig.GetFabricIndex(),
+                                              /* isRestored = */ true);
                 if (status != Protocols::InteractionModel::Status::Success)
                 {
                     ChipLogError(Zcl, "Failed to re-allocate transport for connection ID: %u, status: %u", connectionID,
@@ -870,6 +904,10 @@ bool PushAvStreamTransportManager::GetCMAFSessionNumber(const uint16_t connectio
     }
 
     sessionNumber = transportIt->second->GetSessionNumber();
+    if (sessionNumber == 0)
+    {
+        return false;
+    }
     return true;
 }
 

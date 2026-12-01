@@ -719,6 +719,9 @@ void CameraDevice::Shutdown()
     {
         StopSnapshotStream(stream.snapshotStreamParams.snapshotStreamID);
     }
+
+    // Tear down PushAV transports while CHIP memory and PlatformMgr are still initialized.
+    mPushAVTransportManager.Shutdown();
 }
 
 CameraError CameraDevice::InitializeCameraDevice()

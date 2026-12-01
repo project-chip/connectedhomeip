@@ -40,6 +40,9 @@ public:
     CHIP_ERROR Startup(ServerClusterContext & context) override;
 };
 
+/// Finds the PushAvStreamTransportServer instance registered on `endpointId`, or nullptr if none exists.
+PushAvStreamTransportServer * FindClusterOnEndpoint(chip::EndpointId endpointId);
+
 /// Sets the given delegate on an endpoint configured via code-generation
 void SetDelegate(chip::EndpointId endpointId, PushAvStreamTransportDelegate * delegate);
 
