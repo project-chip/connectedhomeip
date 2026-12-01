@@ -161,7 +161,6 @@ public final class NodeState {
     if (clusterState.getAttributeStates().containsKey(attributeId)) {
       clusterState.getAttributeStates().remove(attributeId);
     }
-    System.out.println("put : " + attributeId + ", " + statusToAdd);
     clusterState.getAttributeStatuses().put(attributeId, statusToAdd);
   }
 
