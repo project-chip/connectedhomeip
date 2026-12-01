@@ -46,7 +46,7 @@ public:
     {
         mInitCalls++;
         mAttributeChangeCallback = callback;
-        return CHIP_NO_ERROR;
+        return (callback != nullptr) ? mInitResult : CHIP_NO_ERROR;
     }
     bool GetPanChangeSupported() override { return mPanChangeSupported; }
     void GetBorderRouterName(MutableCharSpan & borderRouterName) override
@@ -95,6 +95,7 @@ public:
         return mSetPendingResult;
     }
 
+    CHIP_ERROR mInitResult                            = CHIP_NO_ERROR;
     bool mPanChangeSupported                          = true;
     bool mReturnEmptyDataset                          = false;
     std::string mName                                 = "FakeBR";
@@ -380,6 +381,30 @@ TEST_F(TestLegacyDelegateDriver, ClearRevertsAndReturnsTheError)
     EXPECT_EQ(delegate.mRevertCalls, 2);
     EXPECT_EQ(recorder.mResults.size(), 1u);
     EXPECT_EQ(listener.mDatasetChanges, std::vector<DatasetType>{ DatasetType::kActive });
+}
+
+TEST_F(TestLegacyDelegateDriver, FailedInitFailsTheSetOperationsUntilTheNextStartup)
+{
+    delegate.mInitResult = CHIP_ERROR_NO_MEMORY;
+    Start();
+    Thread::OperationalDatasetView dataset;
+    ASSERT_SUCCESS(dataset.Init(ByteSpan(kDataset)));
+    CompletionRecorder recorder;
+
+    EXPECT_EQ(listener.mNames, std::vector<std::string>{ "FakeBR" });
+    EXPECT_EQ(driver.SetActiveDataset(dataset, recorder.mCallback), CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(driver.SetPendingDataset(dataset, recorder.mCallback), CHIP_ERROR_INTERNAL);
+    EXPECT_TRUE(delegate.mActiveDataset.empty());
+    EXPECT_TRUE(delegate.mPendingDataset.empty());
+    EXPECT_TRUE(recorder.mResults.empty());
+
+    EXPECT_SUCCESS(driver.ClearActiveDataset(recorder.mCallback));
+    EXPECT_EQ(delegate.mRevertCalls, 1);
+
+    driver.OnShutdown(listener);
+    delegate.mInitResult = CHIP_NO_ERROR;
+    Start();
+    EXPECT_SUCCESS(driver.SetPendingDataset(dataset, recorder.mCallback));
 }
 
 TEST_F(TestLegacyDelegateDriver, SetPendingDatasetCompletesImmediately)

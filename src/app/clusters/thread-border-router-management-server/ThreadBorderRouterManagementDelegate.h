@@ -157,6 +157,11 @@ private:
      * GetDataset() reports an empty dataset as CHIP_ERROR_NOT_FOUND: the legacy API did not require
      * NOT_FOUND for a missing dataset, and the cluster used to read an empty one as null.
      *
+     * If the delegate's Init() or the adapter's event handler registration fails, the cluster still
+     * starts, but SetActiveDataset() and SetPendingDataset() fail with CHIP_ERROR_INTERNAL, because
+     * their completions or the commit may never arrive. ClearActiveDataset() still runs, so that an
+     * uncommitted dataset can be reverted.
+     *
      * Defined inline so that the platform code constructing legacy delegates does not depend on
      * the cluster library at link time.
      */
@@ -172,9 +177,12 @@ private:
 
         void OnStartup(Listener & listener) override
         {
-            mListener = &listener;
-            LogErrorOnFailure(mPlatformManager->AddEventHandler(OnPlatformEvent, reinterpret_cast<intptr_t>(this)));
-            LogErrorOnFailure(mDelegate.Init(this));
+            mListener              = &listener;
+            CHIP_ERROR handlerErr  = mPlatformManager->AddEventHandler(OnPlatformEvent, reinterpret_cast<intptr_t>(this));
+            CHIP_ERROR delegateErr = mDelegate.Init(this);
+            LogErrorOnFailure(handlerErr);
+            LogErrorOnFailure(delegateErr);
+            mStartupFailed = (handlerErr != CHIP_NO_ERROR || delegateErr != CHIP_NO_ERROR);
             PushScalars();
         }
 
@@ -198,6 +206,7 @@ private:
 
         CHIP_ERROR SetActiveDataset(Thread::OperationalDatasetView dataset, CompletionCallback::Owned onComplete) override
         {
+            VerifyOrReturnError(!mStartupFailed, CHIP_ERROR_INTERNAL);
             VerifyOrReturnError(mActivation == nullptr, CHIP_ERROR_INCORRECT_STATE);
             Thread::OperationalDataset activeDataset(dataset);
             mActivation            = onComplete.Take();
@@ -220,6 +229,7 @@ private:
 
         CHIP_ERROR SetPendingDataset(Thread::OperationalDatasetView dataset, CompletionCallback::Owned onComplete) override
         {
+            VerifyOrReturnError(!mStartupFailed, CHIP_ERROR_INTERNAL);
             ReturnErrorOnFailure(mDelegate.SetPendingDataset(Thread::OperationalDataset(dataset)));
             PushStateAfterOperation(DatasetType::kPending);
             onComplete.Invoke(CHIP_NO_ERROR);
@@ -290,6 +300,7 @@ private:
         ThreadBorderRouterManagementDelegate & mDelegate;
         Listener * mListener                            = nullptr;
         Callback::Cancelable * mActivation              = nullptr;
+        bool mStartupFailed                             = false;
         DeviceLayer::PlatformManager * mPlatformManager = nullptr; // set by AsDriver()
         uint32_t mSequenceNumber                        = 0;
     };
