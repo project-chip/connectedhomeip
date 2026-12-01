@@ -216,7 +216,7 @@ TEST_F(TestDynamicLightingCluster, StartupRejectsInvalidEffects)
         void (*mutate)(EffectList &);
     };
     const Case cases[] = {
-        { "duplicate id", [](EffectList & e) { e[1].effectID           = e[0].effectID; } },
+        { "duplicate id", [](EffectList & e) { e[1].effectID                      = e[0].effectID; } },
         { "duplicate label", [](EffectList & e) { e[1].label = e[0].label; } },
         { "empty label", [](EffectList & e) { e[0].label = CharSpan(); } },
         { "label too long", [](EffectList & e) { e[0].label = "123456789012345678901234567890123"_span; } },
