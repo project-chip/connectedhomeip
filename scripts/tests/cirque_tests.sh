@@ -464,7 +464,55 @@ function __cirquetest_run_tests() {
 }
 
 function cirquetest_run_all_tests() {
-    __cirquetest_run_tests "${CIRQUE_TESTS[@]}"
+    local shard_spec=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --shard)
+                if [[ $# -lt 2 ]]; then
+                    echo "ERROR: --shard requires an INDEX/TOTAL argument (e.g. 1/3)" >&2
+                    return 2
+                fi
+                shard_spec="$2"
+                shift 2
+                ;;
+            --shard=*)
+                shard_spec="${1#--shard=}"
+                shift
+                ;;
+            *)
+                echo "Unknown argument for run_all_tests: $1" >&2
+                return 2
+                ;;
+        esac
+    done
+
+    if [[ -z "$shard_spec" ]]; then
+        __cirquetest_run_tests "${CIRQUE_TESTS[@]}"
+        return $?
+    fi
+
+    if [[ ! "$shard_spec" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]]; then
+        echo "ERROR: invalid --shard '$shard_spec'; expected 1-based INDEX/TOTAL (e.g. 1/3)" >&2
+        return 2
+    fi
+
+    local shard_index="${BASH_REMATCH[1]}"
+    local shard_total="${BASH_REMATCH[2]}"
+    if ((shard_index > shard_total)); then
+        echo "ERROR: shard index $shard_index exceeds shard total $shard_total" >&2
+        return 2
+    fi
+
+    local -a shard_tests=()
+    local i
+    for ((i = 0; i < ${#CIRQUE_TESTS[@]}; i++)); do
+        if ((i % shard_total == shard_index - 1)); then
+            shard_tests+=("${CIRQUE_TESTS[$i]}")
+        fi
+    done
+
+    echo "Running Cirque shard $shard_index/$shard_total (${#shard_tests[@]} of ${#CIRQUE_TESTS[@]} tests): ${shard_tests[*]}"
+    __cirquetest_run_tests "${shard_tests[@]}"
 }
 
 function cirquetest_run_android_tests() {

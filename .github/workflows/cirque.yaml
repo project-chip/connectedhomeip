@@ -29,14 +29,125 @@ env:
     CHIP_LOG_TIMESTAMPS: false
 
 jobs:
+    cirque_build_linux:
+        name: Cirque Linux Build (${{ matrix.name }})
+
+        runs-on: ubuntu-latest
+        timeout-minutes: 60
+        if: github.actor != 'restyled-io[bot]'
+
+        container:
+            image: ghcr.io/project-chip/chip-build-cirque:222
+
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: debug
+                      flag: --debug-only
+                    - name: all-clusters
+                      flag: --all-clusters-only
+                    - name: tv-app
+                      flag: --tv-app-only
+                    - name: tv-casting-app
+                      flag: --tv-casting-app-only
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Checkout submodules & Bootstrap
+              uses: ./.github/actions/checkout-submodules-and-bootstrap
+              with:
+                platform: linux
+                bootstrap-log-name: bootstrap-logs-cirque-linux-${{ matrix.name }}
+            - name: Restore ccache
+              id: ccache-restore
+              if: ${{ !env.ACT }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-linux-${{ matrix.name }}-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
+                restore-keys: |
+                  cirque-linux-${{ matrix.name }}-ccache-${{ runner.os }}-
+            - name: Build Linux Cirque target
+              env:
+                GITHUB_ACTION_RUN: '1'
+                CCACHE_MAXSIZE: '2G'
+                BUILD_NAME: ${{ matrix.name }}
+                BUILD_FLAG: ${{ matrix.flag }}
+              run: |
+                scripts/build/gn_gen_cirque.sh "$BUILD_FLAG"
+                case "$BUILD_NAME" in
+                  debug)
+                    tar -cf "cirque-linux-${BUILD_NAME}.tar" \
+                      out/debug/linux_x64_gcc/chip-echo-requester \
+                      out/debug/linux_x64_gcc/chip-echo-responder \
+                      out/debug/linux_x64_gcc/chip-im-initiator \
+                      out/debug/linux_x64_gcc/chip-im-responder \
+                      out/debug/lit_icd/lit-icd-app \
+                      out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl \
+                      out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl
+                    ;;
+                  all-clusters)
+                    tar -cf "cirque-linux-${BUILD_NAME}.tar" \
+                      out/debug/standalone/chip-all-clusters-app
+                    ;;
+                  tv-app)
+                    tar -cf "cirque-linux-${BUILD_NAME}.tar" \
+                      out/debug/tv-app/chip-tv-app
+                    ;;
+                  tv-casting-app)
+                    tar -cf "cirque-linux-${BUILD_NAME}.tar" \
+                      out/debug/tv-casting-app/chip-tv-casting-app
+                    ;;
+                  *)
+                    echo "Unknown build target: $BUILD_NAME" >&2
+                    exit 2
+                    ;;
+                esac
+                ls -lh "cirque-linux-${BUILD_NAME}.tar"
+            - name: Evict stale ccache entries
+              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.ccache-restore.outputs.cache-hit != 'true') }}
+              run: CCACHE_DIR="$PWD/.ccache" ccache --evict-older-than 7d || true
+            - name: Delete existing ccache before save
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: ./.github/actions/delete-cache
+              with:
+                cache-key: cirque-linux-${{ matrix.name }}-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
+                github-token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Save ccache
+              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.ccache-restore.outputs.cache-hit != 'true') }}
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-linux-${{ matrix.name }}-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
+            - name: Upload Linux Cirque artifact
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ !env.ACT }}
+              with:
+                name: cirque-linux-${{ matrix.name }}
+                path: cirque-linux-${{ matrix.name }}.tar
+                if-no-files-found: error
+                retention-days: 1
+
     cirque:
-        name: Cirque
+        name: Cirque (shard ${{ matrix.shard }}/3)
+
+        needs: cirque_build_linux
 
         env:
             GITHUB_CACHE_PATH: /tmp/cirque-cache
 
         runs-on: ubuntu-latest
+        timeout-minutes: 60
         if: github.actor != 'restyled-io[bot]'
+
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3]
 
         # need to run with privilege, which isn't supported by job.XXX.contaner
         #  https://github.com/actions/container-action/issues/2
@@ -59,18 +170,6 @@ jobs:
               uses: ./.github/actions/checkout-submodules
               with:
                 platform: linux
-
-            # TODO: Is what's being cached here actually compatible with a regular bootstrap?
-            - name: Bootstrap Cache
-              uses: ./.github/actions/bootstrap-cache
-            - name: Bootstrap Cirque
-              run: |
-                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
-                    -- sh -c " \
-                       git config --global --add safe.directory '*' \
-                       && bash scripts/bootstrap.sh \
-                       && chown -R $(id -u):$(id -g) .environment \
-                    "
 
             - name: Get Cirque Bootstrap cache key
               id: cirque-bootstrap-cache-key
@@ -107,32 +206,66 @@ jobs:
                   cond: ${{ github.event.pull_request.number == '' }}
                   if_true: "${{ github.sha }}"
                   if_false: "pull-${{ github.event.pull_request.number }}"
-            - name: Build Binaries
+            - name: Download Linux Cirque binaries
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              if: ${{ !env.ACT }}
+              with:
+                  pattern: cirque-linux-*
+                  merge-multiple: true
+                  path: /tmp/cirque-linux-artifacts
+            - name: Extract Linux Cirque binaries
+              if: ${{ !env.ACT }}
+              run: |
+                  for archive in /tmp/cirque-linux-artifacts/cirque-linux-*.tar; do
+                    tar -xf "$archive"
+                  done
+                  rm -rf /tmp/cirque-linux-artifacts
+                  for bin in \
+                    out/debug/linux_x64_gcc/chip-echo-requester \
+                    out/debug/linux_x64_gcc/chip-echo-responder \
+                    out/debug/linux_x64_gcc/chip-im-initiator \
+                    out/debug/linux_x64_gcc/chip-im-responder \
+                    out/debug/lit_icd/lit-icd-app \
+                    out/debug/standalone/chip-all-clusters-app \
+                    out/debug/tv-app/chip-tv-app \
+                    out/debug/tv-casting-app/chip-tv-casting-app; do
+                    test -x "$bin"
+                  done
+                  ls -lh \
+                    out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl \
+                    out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl
+            - name: Build Binaries (Local ACT fallback)
+              if: ${{ env.ACT }}
               run: |
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    --env GITHUB_ACTION_RUN=1 \
                     -- sh -c " \
                        git config --global --add safe.directory '*' \
+                       && bash scripts/bootstrap.sh \
                        && scripts/build/gn_gen_cirque.sh \
                       "
             - name: Run Tests
+              env:
+                CIRQUE_SHARD: ${{ matrix.shard }}
               run: |
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
+                     --env CIRQUE_SHARD="$CIRQUE_SHARD" \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
                      -- sh -c " \
                        git config --global --add safe.directory '*' \
-                       && scripts/tests/cirque_tests.sh run_all_tests \
+                       && scripts/tests/cirque_tests.sh run_all_tests --shard \"\$CIRQUE_SHARD/3\" \
                       "
 
             - name: Uploading Binaries
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ always() && !env.ACT }}
               with:
-                  name: cirque_log-${{steps.outsuffix.outputs.value}}-logs
+                  name: cirque_log-${{ steps.outsuffix.outputs.value }}-shard-${{ matrix.shard }}-logs
                   path: /tmp/cirque_test_output/
             - name: Notify Slack on Failure
               if: failure()
@@ -141,7 +274,7 @@ jobs:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
 
     cirque_android_apks:
-        name: Cirque Android APKs
+        name: Cirque Android APK (${{ matrix.target }})
 
         runs-on: ubuntu-latest
         timeout-minutes: 60
@@ -150,6 +283,14 @@ jobs:
         container:
             image: ghcr.io/project-chip/chip-build-android:215
 
+        strategy:
+            fail-fast: false
+            matrix:
+                target:
+                    - android-x64-chip-tool
+                    - android-x64-tv-server
+                    - android-x64-tv-casting-app
+
         steps:
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,7 +298,22 @@ jobs:
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
                 platform: android
-            - name: Build Android x64 APKs
+                bootstrap-log-name: bootstrap-logs-cirque-android-${{ matrix.target }}
+            - name: Restore Android build cache
+              id: android-build-cache
+              if: ${{ !env.ACT }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: |
+                  .ccache
+                  .gradle-cache
+                  third_party/java_deps/artifacts
+                key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', 'third_party/java_deps/**') }}
+                restore-keys: |
+                  cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-
+            - name: Build Android x64 APK
+              env:
+                ANDROID_TARGET: ${{ matrix.target }}
               run: |
                   for attempt in 1 2 3; do
                     if third_party/java_deps/set_up_java_deps.sh; then
@@ -169,29 +325,80 @@ jobs:
                     fi
                     sleep $((attempt * 10))
                   done
-                  ./scripts/run_in_build_env.sh \
-                    "./scripts/build/build_examples.py \
-                       --target android-x64-chip-tool \
-                       --target android-x64-tv-server \
-                       --target android-x64-tv-casting-app \
-                       build"
-            - name: Upload Android APKs
+                  export CCACHE_NOHASHDIR=1
+                  export CCACHE_BASEDIR="$PWD"
+                  export CCACHE_DIR="$PWD/.ccache"
+                  export CCACHE_MAXSIZE="2G"
+                  export CCACHE_COMPILERCHECK="content"
+                  export CCACHE_SLOPPINESS="include_file_mtime,time_macros"
+                  export CCACHE_COMPRESS=1
+                  export CCACHE_COMPRESSLEVEL=6
+                  export GRADLE_USER_HOME="$PWD/.gradle-cache"
+                  export GRADLE_OPTS="-Dorg.gradle.daemon=false"
+                  mkdir -p "$CCACHE_DIR" "$GRADLE_USER_HOME"
+                  if command -v ccache >/dev/null 2>&1; then
+                    ./scripts/run_in_build_env.sh \
+                      "./scripts/build/build_examples.py --pw-command-launcher=ccache --target $ANDROID_TARGET build"
+                    ccache --show-stats || true
+                  else
+                    ./scripts/run_in_build_env.sh \
+                      "./scripts/build/build_examples.py --target $ANDROID_TARGET build"
+                  fi
+                  case "$ANDROID_TARGET" in
+                    android-x64-chip-tool)
+                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
+                        out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
+                      ;;
+                    android-x64-tv-server)
+                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
+                        out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk \
+                        out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
+                      ;;
+                    android-x64-tv-casting-app)
+                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
+                        out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                      ;;
+                    *)
+                      echo "Unknown Android target: $ANDROID_TARGET" >&2
+                      exit 2
+                      ;;
+                  esac
+                  ls -lh "cirque-android-apk-${ANDROID_TARGET}.tar"
+            - name: Evict stale ccache entries
+              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.android-build-cache.outputs.cache-hit != 'true') }}
+              run: CCACHE_DIR="$PWD/.ccache" ccache --evict-older-than 7d || true
+            - name: Delete existing Android build cache before save
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: ./.github/actions/delete-cache
+              with:
+                cache-key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', 'third_party/java_deps/**') }}
+                github-token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Save Android build cache
+              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.android-build-cache.outputs.cache-hit != 'true') }}
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: |
+                  .ccache
+                  .gradle-cache
+                  third_party/java_deps/artifacts
+                key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', 'third_party/java_deps/**') }}
+            - name: Upload Android APK
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ !env.ACT }}
               with:
-                  name: cirque-android-apks
-                  path: |
-                      out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
-                      out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
-                      out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
-                      out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                  name: cirque-android-apk-${{ matrix.target }}
+                  path: cirque-android-apk-${{ matrix.target }}.tar
                   if-no-files-found: error
                   retention-days: 1
 
     cirque_android:
         name: Cirque Android
 
-        needs: cirque_android_apks
+        needs:
+            - cirque_android_apks
+            - cirque_build_linux
 
         env:
             GITHUB_CACHE_PATH: /tmp/cirque-cache
@@ -213,17 +420,6 @@ jobs:
               uses: ./.github/actions/checkout-submodules
               with:
                 platform: linux
-
-            - name: Bootstrap Cache
-              uses: ./.github/actions/bootstrap-cache
-            - name: Bootstrap Cirque
-              run: |
-                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
-                    -- sh -c " \
-                       git config --global --add safe.directory '*' \
-                       && bash scripts/bootstrap.sh \
-                       && chown -R $(id -u):$(id -g) .environment \
-                    "
 
             - name: Get Cirque Bootstrap cache key
               id: cirque-bootstrap-cache-key
@@ -264,13 +460,35 @@ jobs:
               uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
               if: ${{ !env.ACT }}
               with:
-                  name: cirque-android-apks
-                  path: out
-            - name: Build Binaries
+                  pattern: cirque-android-apk-*
+                  merge-multiple: true
+                  path: /tmp/cirque-android-artifacts
+            - name: Download all-clusters-app
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              if: ${{ !env.ACT }}
+              with:
+                  name: cirque-linux-all-clusters
+                  path: /tmp/cirque-android-artifacts
+            - name: Extract Android APKs and all-clusters-app
+              if: ${{ !env.ACT }}
+              run: |
+                  for archive in /tmp/cirque-android-artifacts/*.tar; do
+                    tar -xf "$archive"
+                  done
+                  rm -rf /tmp/cirque-android-artifacts
+                  test -x out/debug/standalone/chip-all-clusters-app
+                  test -s out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
+                  test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
+                  test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+            - name: Build Binaries (Local ACT fallback)
+              if: ${{ env.ACT }}
               run: |
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    --env GITHUB_ACTION_RUN=1 \
                     -- sh -c " \
                        git config --global --add safe.directory '*' \
+                       && bash scripts/bootstrap.sh \
                        && scripts/build/gn_gen_cirque.sh --all-clusters-only \
                        && chown -R $(id -u):$(id -g) out \
                       "
