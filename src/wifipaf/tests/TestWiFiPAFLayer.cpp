@@ -668,6 +668,9 @@ TEST_F(TestWiFiPAFLayer, ReceiveConnectionTimerTimeout)
 
 TEST_F(TestWiFiPAFLayer, ShutdownClosesStalledEndpoints)
 {
+    int closedReports = 0;
+    SetPublisherSessionClosedHandler([](void * appState, uint32_t) { (*static_cast<int *>(appState))++; }, &closedReports);
+
     WiFiPAFSession sessionInfo = {
         .role          = kWiFiPafRole_Publisher,
         .id            = 1,
@@ -686,6 +689,9 @@ TEST_F(TestWiFiPAFLayer, ShutdownClosesStalledEndpoints)
 
     // Verify the endpoint is closed and dissociated from the layer
     EXPECT_EQ(EpGetWiFiPafLayer(), nullptr);
+    EXPECT_EQ(closedReports, 0);
+
+    SetPublisherSessionClosedHandler(nullptr, nullptr);
 }
 
 // kSystemLayer_NumPacketBufs counts every PacketBuffer only for the CHIP heap and pool backends.

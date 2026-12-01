@@ -151,7 +151,7 @@ void CommissioningWindowManager::ResetState()
 
     DeviceLayer::SystemLayer().CancelTimer(HandleCommissioningWindowTimeout, this);
     DeviceLayer::SystemLayer().CancelTimer(HandleSessionEstablishmentTimeout, this);
-    mSessionEstablishmentInProgress = false;
+    mPASEAttemptInProgress = false;
 
     mCommissioningTimeoutTimerArmed = false;
 }
@@ -165,12 +165,12 @@ void CommissioningWindowManager::Cleanup()
 void CommissioningWindowManager::OnSessionEstablishmentError(CHIP_ERROR err)
 {
     DeviceLayer::SystemLayer().CancelTimer(HandleSessionEstablishmentTimeout, this);
-    mSessionEstablishmentInProgress = false;
     HandleFailedAttempt(err);
 }
 
 void CommissioningWindowManager::HandleFailedAttempt(CHIP_ERROR err)
 {
+    mPASEAttemptInProgress = false;
     mFailedCommissioningAttempts++;
     ChipLogError(AppServer, "Commissioning failed (attempt %d): %" CHIP_ERROR_FORMAT, mFailedCommissioningAttempts, err.Format());
 #if CONFIG_NETWORK_LAYER_BLE
@@ -210,9 +210,10 @@ void CommissioningWindowManager::HandleFailedAttempt(CHIP_ERROR err)
 void CommissioningWindowManager::OnWiFiPAFPublisherSessionClosed(void * appState, uint32_t publishId)
 {
     auto * self = static_cast<CommissioningWindowManager *>(appState);
-    VerifyOrReturn(self->mIsWiFiPAF && self->mListeningForPASE && publishId == self->mPublishId);
+    VerifyOrReturn(self->mIsWiFiPAF && self->mListeningForPASE && publishId != 0 &&
+                   publishId != WiFiPAF::kUndefinedWiFiPafSessionId && publishId == self->mPublishId);
     // A PASE attempt in progress republishes through HandleFailedAttempt() if it fails.
-    VerifyOrReturn(!self->mSessionEstablishmentInProgress);
+    VerifyOrReturn(!self->mPASEAttemptInProgress);
 
     ChipLogProgress(WiFiPAF, "Wi-Fi PAF session closed, publishing again");
     self->mPublishId = WiFiPAF::kUndefinedWiFiPafSessionId;
@@ -233,7 +234,7 @@ void CommissioningWindowManager::OnSessionEstablishmentStarted()
     constexpr System::Clock::Timeout kPASESessionEstablishmentTimeout = System::Clock::Seconds16(60);
     TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(kPASESessionEstablishmentTimeout,
                                                                    HandleSessionEstablishmentTimeout, this);
-    mSessionEstablishmentInProgress = true;
+    mPASEAttemptInProgress = true;
 
     ChipLogProgress(AppServer, "Commissioning session establishment step started");
     if (mAppDelegate != nullptr)
@@ -248,7 +249,7 @@ void CommissioningWindowManager::OnSessionEstablished(const SessionHandle & sess
     Context & context = *mContext;
 
     DeviceLayer::SystemLayer().CancelTimer(HandleSessionEstablishmentTimeout, this);
-    mSessionEstablishmentInProgress = false;
+    mPASEAttemptInProgress = false;
 
     ChipLogProgress(AppServer, "Commissioning completed session establishment step");
     if (mAppDelegate != nullptr)
@@ -787,7 +788,8 @@ CHIP_ERROR CommissioningWindowManager::OnUnsolicitedMessageReceived(const Payloa
     // It's very important that we stop listening here, so that new incoming
     // PASE establishment attempts don't interrupt our existing establishment.
     LogErrorOnFailure(mContext->exchangeManager.UnregisterUnsolicitedMessageHandlerForType(MsgType::PBKDFParamRequest));
-    newDelegate = &mPairingSession;
+    mPASEAttemptInProgress = true;
+    newDelegate            = &mPairingSession;
     return CHIP_NO_ERROR;
 }
 
@@ -800,6 +802,7 @@ void CommissioningWindowManager::OnExchangeCreationFailed(Messaging::ExchangeDel
     // We couldn't create an exchange, so didn't manage to call
     // OnMessageReceived on mPairingSession.  Just go back to listening for
     // PBKDFParamRequest messages.
+    mPASEAttemptInProgress = false;
     LogErrorOnFailure(mContext->exchangeManager.RegisterUnsolicitedMessageHandlerForType(MsgType::PBKDFParamRequest, this));
 }
 

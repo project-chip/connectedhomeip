@@ -647,7 +647,8 @@ TEST_F(TestCommissioningWindowManager, TestEnhancedWindowDoesNotAdvertiseOverWiF
 }
 
 // Closing a PAF session cancels the window's publish instance. Only the window's own publish, while it
-// waits for PASE, is replaced; a PASE attempt in progress republishes through its own failure path.
+// waits for PASE, is replaced; a PASE attempt in progress, from its PBKDFParamRequest on, republishes
+// through its own failure path.
 // The test has no Wi-Fi PAF publish frequencies, so the replacement publish fails and leaves no publish id.
 TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnlyWhileWaitingForPASE)
 {
@@ -663,6 +664,18 @@ TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnl
     access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId + 1);
     EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
 
+    access.SetPublishId(0);
+    access.OnWiFiPAFPublisherSessionClosed(0);
+    EXPECT_EQ(access.GetPublishId(), 0u);
+    access.SetPublishId(kWindowPublishId);
+
+    // A PBKDFParamRequest has been received, but the PASE session has not started yet.
+    PayloadHeader payloadHeader;
+    Messaging::ExchangeDelegate * pairingDelegate = nullptr;
+    ASSERT_SUCCESS(commissionMgr.OnUnsolicitedMessageReceived(payloadHeader, pairingDelegate));
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
     commissionMgr.OnSessionEstablishmentStarted();
     access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
     EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
@@ -671,6 +684,17 @@ TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnl
     clock.AdvanceMonotonic(System::Clock::Seconds64(61));
     access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
     EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    commissionMgr.OnSessionEstablishmentError(CHIP_ERROR_TIMEOUT);
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+
+    access.SetPublishId(kWindowPublishId);
+    ASSERT_SUCCESS(commissionMgr.OnUnsolicitedMessageReceived(payloadHeader, pairingDelegate));
+    commissionMgr.OnExchangeCreationFailed(pairingDelegate);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
     commissionMgr.CloseCommissioningWindow();
 
     ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());

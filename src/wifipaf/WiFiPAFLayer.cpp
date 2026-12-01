@@ -242,6 +242,8 @@ CHIP_ERROR WiFiPAFLayer::Init(chip::System::Layer * systemLayer)
 
 void WiFiPAFLayer::Shutdown()
 {
+    // Closing the publisher's end point below must not start a new publish.
+    SetPublisherSessionClosedHandler(nullptr, nullptr);
     for (uint8_t i = 0; i < WIFIPAF_LAYER_NUM_PAF_ENDPOINTS; i++)
     {
         WiFiPAFEndPoint * endPoint = sWiFiPAFEndPointPool.Get(i);

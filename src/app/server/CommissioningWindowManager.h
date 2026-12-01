@@ -278,10 +278,10 @@ private:
     bool mListeningForPASE = false;
     // Boolean that tracks whether we have a live commissioning timeout timer.
     bool mCommissioningTimeoutTimerArmed = false;
-    // True from OnSessionEstablishmentStarted until the PASE attempt succeeds, fails or is cancelled.
-    bool mSessionEstablishmentInProgress = false;
-    uint32_t mECMIterations              = 0;
-    uint32_t mECMSaltLength              = 0;
+    // True from receipt of a PBKDFParamRequest until the PASE attempt succeeds, fails or is cancelled.
+    bool mPASEAttemptInProgress = false;
+    uint32_t mECMIterations     = 0;
+    uint32_t mECMSaltLength     = 0;
     uint8_t mECMSalt[Crypto::kSpake2p_Max_PBKDF_Salt_Length];
 
     // For tests only, so that we can test the commissioning window timeout

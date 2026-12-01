@@ -134,6 +134,12 @@ CHIP_ERROR ConnectivityManagerImplWiFiPAF::_WiFiPAFPublish(ConnectivityManager::
         }
     }
 
+    // _WiFiPAFShutdown removes these when a session closes. Removed first so that neither is added twice.
+    net_mgmt_del_event_callback(&mNanMgmtClbk);
+    net_mgmt_del_event_callback(&mWifiStaMgmtClbk);
+    net_mgmt_add_event_callback(&mNanMgmtClbk);
+    net_mgmt_add_event_callback(&mWifiStaMgmtClbk);
+
     // Prepare commissioning data
     struct PAFPublishSSI ssi;
     ssi.DevOpCode = 0;
