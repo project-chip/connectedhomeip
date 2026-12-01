@@ -535,6 +535,31 @@ TEST_F(TestClosureControlCluster, TestHandleMoveToNoArgumentsAndInvalidState)
               Status::InvalidInState);
 }
 
+TEST_F(TestClosureControlCluster, TestHandleMoveToAlreadyAtTargetSetsStoppedWithoutDelegate)
+{
+    ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate).WithPositioning());
+    EXPECT_EQ(cluster.SetOverallCurrentState(PositioningState(CurrentPositionEnum::kFullyClosed)), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.SetMainState(MainStateEnum::kMoving), CHIP_NO_ERROR);
+    mockDelegate.moveToCommandCalls = 0;
+
+    EXPECT_EQ(cluster.HandleMoveTo(Optional(TargetPositionEnum::kMoveToFullyClosed), NullOptional, NullOptional), Status::Success);
+    EXPECT_EQ(mockDelegate.moveToCommandCalls, 0);
+    EXPECT_EQ(cluster.GetMainState(), MainStateEnum::kStopped);
+}
+
+TEST_F(TestClosureControlCluster, TestHandleMoveToUnsupportedFeaturePositionConstraintErrorBeforeDelegate)
+{
+    // Positioning without Pedestrian: pedestrian target must be CONSTRAINT_ERROR and must not call the delegate.
+    ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate).WithPositioning());
+    EXPECT_EQ(cluster.SetOverallCurrentState(PositioningState(CurrentPositionEnum::kPartiallyOpened)), CHIP_NO_ERROR);
+    mockDelegate.moveToCommandCalls = 0;
+
+    EXPECT_EQ(cluster.HandleMoveTo(Optional(TargetPositionEnum::kMoveToPedestrianPosition), NullOptional, NullOptional),
+              Status::ConstraintError);
+    EXPECT_EQ(mockDelegate.moveToCommandCalls, 0);
+    EXPECT_EQ(cluster.GetMainState(), MainStateEnum::kStopped);
+}
+
 TEST_F(TestClosureControlCluster, TestHandleMoveToAllFeatures)
 {
     ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate)
