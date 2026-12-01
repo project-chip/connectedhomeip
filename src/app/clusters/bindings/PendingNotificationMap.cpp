@@ -32,7 +32,8 @@ class PendingCommandContext : public PendingNotificationContext
 public:
     PendingCommandContext(void * context, PendingNotificationContextReleaseHandler releaseHandler,
                           PendingCommandFailureHandler failureHandler) :
-        PendingNotificationContext(context, releaseHandler), mFailureHandler(failureHandler)
+        PendingNotificationContext(context, releaseHandler),
+        mFailureHandler(failureHandler)
     {}
 
     PendingCommandFailureHandler mFailureHandler;
