@@ -245,8 +245,7 @@ class AVSUMTestBase:
         for streams in dptz_streams_dut:
             if streams.videoStreamID == videoStreamID:
                 return streams.viewport
-        asserts.assert_fail(f"Stream {videoStreamID} not found in DPTZStreams")
-        return None
+        asserts.fail(f"Stream {videoStreamID} not found in DPTZStreams")
 
     async def video_stream_allocate_command(self, endpoint, expected_status: Status = Status.Success):
         cluster = Clusters.Objects.CameraAvStreamManagement

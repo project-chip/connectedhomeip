@@ -58,21 +58,23 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
             TestStep(3, "Send a VideoStreamAllocate command to AVStreamManagement to allocate a video stream ID. Record the returned ID"),
             TestStep(4, "Send DPTZRelativeMove with the allocated stream ID, invalid Zoom Delta. Verify ConstraintError response"),
             TestStep(5, "Create a viewport with the aspect ratio of the allocated stream, at least half the stream width but not smaller than MinViewportResolution. Set this via DPTZSetViewport"),
-            TestStep(6, "Setup deltaX and deltaY to move beyond the Cartesian plane, send via DPTZRelativeMove.",
-                        "Verify the viewport clamps at the sensor bounds for negative and positive deltas"),
-            TestStep(7, "Setup DeltaX and DeltaY to move the viewport back to the top left of the sensor plane"),
-            TestStep(8, "Read the DPTZStreams attribute, store the viewport associated with the allocated stream id"),
-            TestStep(9, "Setup deltaX to move the viewport to the right, send via DPTZRelativeMove. Verify success"),
-            TestStep(10, "Read the DPTZStreams attribute, verify that the new viewport is the old viewport + deltaX"),
-            TestStep(11, "Setup deltaY to move the viewport down, send via DPTZRelativeMove. Verify success"),
-            TestStep(12, "Read the DPTZStreams attribute, verify that the new viewport is the old viewport + deltaY"),
-            TestStep(13, "Move the viewport to the bottom right corner of the sensor, send DPTZRelativeMove with a Zoom Delta of +100%.",
+            TestStep(6, "Setup deltaX and deltaY to move beyond the Cartesian plane, send via DPTZRelativeMove."),
+            TestStep(7, "Read the DPTZStreams attribute. Verify the viewport clamps at the sensor bounds for negative and positive deltas"),
+            TestStep(8, "Setup deltaX and deltaY to be the sensor width and height respectively. Send via DPTZRelativeMove."),
+            TestStep(9, "Read the DPTZStreams attribute. Verify the viewport clamps at the bottom right of the sensor with its size unchanged"),
+            TestStep(10, "Setup DeltaX and DeltaY to move the viewport back to the top left of the sensor plane"),
+            TestStep(11, "Read the DPTZStreams attribute, store the viewport associated with the allocated stream id"),
+            TestStep(12, "Setup deltaX to move the viewport to the right, send via DPTZRelativeMove. Verify success"),
+            TestStep(13, "Read the DPTZStreams attribute, verify that the new viewport is the old viewport + deltaX"),
+            TestStep(14, "Setup deltaY to move the viewport down, send via DPTZRelativeMove. Verify success"),
+            TestStep(15, "Read the DPTZStreams attribute, verify that the new viewport is the old viewport + deltaY"),
+            TestStep(16, "Move the viewport to the bottom right corner of the sensor, send DPTZRelativeMove with a Zoom Delta of +100%.",
                          "Verify the viewport is at least MinViewportResolution and remains within the sensor bounds."),
-            TestStep(14, "Send a Zoom Delta of +100% and verify the viewport is unchanged"),
-            TestStep(15, "Repeatedly invoke DPTZRelativeMove with a Zoom Delta of -100% until the viewport stops changing, verify it fills the sensor in at least one dimension and remains within the sensor bounds"),
-            TestStep(16, "Create values of deltaX and deltaY that would move the viewport beyond the sensor's Cartesian plane"),
-            TestStep(17, "Via DPTZRelativeMove send the created values of deltaX and deltaY. Verify success"),
-            TestStep(18, "Read the DPTZStreams attribute, verify that the viewport moved by deltaX and deltaY, clamped inside the sensor with its size unchanged"),
+            TestStep(17, "Send a Zoom Delta of +100% and verify the viewport is unchanged"),
+            TestStep(18, "Repeatedly invoke DPTZRelativeMove with a Zoom Delta of -100% until the viewport stops changing, verify it fills the sensor in at least one dimension and remains within the sensor bounds"),
+            TestStep(19, "Create values of deltaX and deltaY that would move the viewport beyond the sensor's Cartesian plane"),
+            TestStep(20, "Via DPTZRelativeMove send the created values of deltaX and deltaY. Verify success"),
+            TestStep(21, "Read the DPTZStreams attribute, verify that the viewport moved by deltaX and deltaY, clamped inside the sensor with its size unchanged"),
         ]
 
     def pics_TC_AVSUM_2_8(self) -> list[str]:
@@ -140,17 +142,20 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
         deltaY = -viewportheight * 2
         await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaX=deltaX, deltaY=deltaY)
 
+        self.step(7)
         # The move is clamped, leaving the viewport pinned at the top left of the sensor
         homeViewport = Globals.Structs.ViewportStruct(x1=0, y1=0, x2=viewportwidth, y2=viewportheight)
         asserts.assert_equal(await self.read_dptz_viewport(endpoint, videoStreamID), homeViewport,
                              "Negative delta move did not clamp the viewport to the top left of the sensor")
 
+        self.step(8)
         # Send positive deltas that move beyond the right and bottom sensor edges. The move must clamp,
         # leaving the viewport pinned at the bottom right of the sensor with its size unchanged.
         deltaXP = sensordimensions.sensorWidth
         deltaYP = sensordimensions.sensorHeight
         await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaX=deltaXP, deltaY=deltaYP)
 
+        self.step(9)
         clampedViewport = Globals.Structs.ViewportStruct(x1=sensordimensions.sensorWidth - viewportwidth,
                                                          y1=sensordimensions.sensorHeight - viewportheight,
                                                          x2=sensordimensions.sensorWidth,
@@ -158,38 +163,38 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
         asserts.assert_equal(await self.read_dptz_viewport(endpoint, videoStreamID), clampedViewport,
                              "Positive delta move did not clamp the viewport to the bottom right of the sensor")
 
-        self.step(7)
+        self.step(10)
         # Move the viewport back to the top left for the following steps, which rely on an unclamped move
         await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaX=-deltaXP, deltaY=-deltaYP)
         asserts.assert_equal(await self.read_dptz_viewport(endpoint, videoStreamID), homeViewport,
                              "Viewport did not return to the top left of the sensor")
 
-        self.step(8)
+        self.step(11)
         myViewport = await self.read_dptz_viewport(endpoint, videoStreamID)
 
-        self.step(9)
+        self.step(12)
         # Move at most 100 pixels, limited to the space left before the sensor edge
         shiftX = min(100, sensordimensions.sensorWidth - myViewport.x2)
         await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaX=shiftX)
         myViewport.x1 = myViewport.x1+shiftX
         myViewport.x2 = myViewport.x2+shiftX
 
-        self.step(10)
+        self.step(13)
         asserts.assert_equal(await self.read_dptz_viewport(endpoint, videoStreamID), myViewport,
                              "Viewport not moved to the right as requested by DPTZRelativeMove")
 
-        self.step(11)
+        self.step(14)
         # Move at most 100 pixels, limited to the space left before the sensor edge
         shiftY = min(100, sensordimensions.sensorHeight - myViewport.y2)
         await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaY=shiftY)
         myViewport.y1 = myViewport.y1+shiftY
         myViewport.y2 = myViewport.y2+shiftY
 
-        self.step(12)
+        self.step(15)
         asserts.assert_equal(await self.read_dptz_viewport(endpoint, videoStreamID), myViewport,
                              "Viewport not moved down as requested by DPTZRelativeMove")
 
-        self.step(13)
+        self.step(16)
         # Move the viewport to the bottom right corner of the sensor, then zoom in. The zoom-in must
         # not shrink the viewport below the minimum resolution and must stay within the sensor bounds.
         # No aspect-ratio check until the MinViewportResolution and aspect-ratio rules are reconciled.
@@ -208,7 +213,7 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
         asserts.assert_true(zoomedInViewport.y2 <= sensordimensions.sensorHeight,
                             "Zoomed-in viewport exceeded the sensor height")
 
-        self.step(14)
+        self.step(17)
         # A zoom-in of +100% saturates at the minimum viewport size, so a second zoom-in must
         # leave the viewport unchanged. This catches a per-call drift of the viewport origin
         # when the size is recomputed at the minimum.
@@ -216,7 +221,7 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
         asserts.assert_equal(await self.read_dptz_viewport(endpoint, videoStreamID), zoomedInViewport,
                              "Repeated zoom-in at the minimum size moved the viewport")
 
-        self.step(15)
+        self.step(18)
         # Zoom out until a further zoom-out leaves the viewport unchanged. The largest viewport keeps the
         # stream's aspect ratio, so it fills the sensor in at least one dimension but not necessarily both.
         maxviewport = await self.read_dptz_viewport(endpoint, videoStreamID)
@@ -227,7 +232,7 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
             if maxviewport == previousviewport:
                 break
         else:
-            asserts.assert_fail("Viewport kept changing after repeated zoom-out")
+            asserts.fail("Viewport kept changing after repeated zoom-out")
 
         maxwidth = maxviewport.x2 - maxviewport.x1
         maxheight = maxviewport.y2 - maxviewport.y1
@@ -236,7 +241,7 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
         asserts.assert_true(maxviewport.x2 <= sensordimensions.sensorWidth and maxviewport.y2 <= sensordimensions.sensorHeight,
                             f"Zoomed-out viewport {maxviewport} exceeds the sensor")
 
-        self.step(16)
+        self.step(19)
         # The viewport is at its largest size, so it fills the sensor in at least one dimension and any
         # movement right and down leaves the sensor's Cartesian plane. Use positive deltas so the direction
         # matches the reported issue, where a positive move at the full-sensor viewport pushed the viewport
@@ -244,10 +249,10 @@ class TC_AVSUM_2_8(MatterTestCommissionedDevice, AVSUMTestBase):
         deltaX = sensordimensions.sensorWidth // 10
         deltaY = sensordimensions.sensorHeight // 10
 
-        self.step(17)
+        self.step(20)
         await self.send_dptz_relative_move_command(endpoint, videoStreamID, deltaX, deltaY)
 
-        self.step(18)
+        self.step(21)
         # The move is clamped, so the viewport keeps its size and stays inside the sensor.
         expectedx1 = min(maxviewport.x1 + deltaX, sensordimensions.sensorWidth - maxwidth)
         expectedy1 = min(maxviewport.y1 + deltaY, sensordimensions.sensorHeight - maxheight)
