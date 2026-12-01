@@ -58,6 +58,7 @@ CHIP_ERROR ValidateAvailableEffects(Span<const Structs::EffectStruct::Type> effe
         const auto & effect = effects[i];
         VerifyOrReturnError(!effect.label.empty() && effect.label.size() <= kMaxLabelLength, CHIP_ERROR_INVALID_ARGUMENT);
         VerifyOrReturnError(effect.effectID <= kMaxEncodableValue, CHIP_ERROR_INVALID_ARGUMENT);
+        VerifyOrReturnError(!effect.supportsColorPalette, CHIP_ERROR_INVALID_ARGUMENT);
         VerifyOrReturnError(effect.source == EffectSourceEnum::kInternal || effect.source == EffectSourceEnum::kSoundBased,
                             CHIP_ERROR_INVALID_ARGUMENT);
         VerifyOrReturnError(effect.maxSpeed >= 1 && effect.maxSpeed <= kMaxEncodableValue && effect.defaultSpeed >= 1 &&
@@ -183,14 +184,22 @@ DataModel::ActionReturnStatus DynamicLightingCluster::StartEffect(TLV::TLVReader
     VerifyOrReturnError(commandData.colorMode.IsNull() || commandData.colorMode.Value() != EffectColorModeEnum::kUnknownEnumValue,
                         Status::ConstraintError);
 
+    if (!effect->supportsColorPalette)
+    {
+        VerifyOrReturnError(commandData.colorMode.IsNull() && commandData.colorPalette.IsNull(), Status::InvalidCommand);
+    }
+
     if (!mCurrentEffectID.IsNull())
     {
         mDelegate.StopEffect();
-        SetAttributeValue(mCurrentEffectID, DataModel::NullNullable, CurrentEffectID::Id);
-        SetAttributeValue(mCurrentSpeed, DataModel::NullNullable, CurrentSpeed::Id);
     }
 
-    VerifyOrReturnError(mDelegate.StartEffect(*effect, commandData.speed) == CHIP_NO_ERROR, Status::Failure);
+    if (mDelegate.StartEffect(*effect, commandData.speed) != CHIP_NO_ERROR)
+    {
+        SetAttributeValue(mCurrentEffectID, DataModel::NullNullable, CurrentEffectID::Id);
+        SetAttributeValue(mCurrentSpeed, DataModel::NullNullable, CurrentSpeed::Id);
+        return Status::Failure;
+    }
 
     SetAttributeValue(mCurrentEffectID, effect->effectID, CurrentEffectID::Id);
     SetAttributeValue(mCurrentSpeed, commandData.speed, CurrentSpeed::Id);

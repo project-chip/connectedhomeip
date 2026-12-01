@@ -32,7 +32,7 @@ ColorLight::Delegates LoggingLightDriver::GetDelegates()
         .effect          = *this,
         .color           = *this,
         .identify        = *this,
-        .dynamicLighting = *this,
+        .dynamicLighting = this,
     };
 }
 

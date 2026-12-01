@@ -38,7 +38,6 @@ using namespace chip::Testing;
 
 namespace {
 
-using Protocols::InteractionModel::ClusterStatusCode;
 using Protocols::InteractionModel::Status;
 
 constexpr uint16_t kFireplaceId       = 1;
@@ -58,6 +57,8 @@ Structs::EffectStruct::Type MakeEffect(uint16_t id, CharSpan label, uint16_t max
     effect.supportsColorPalette = supportsPalette;
     return effect;
 }
+
+using EffectList = std::vector<Structs::EffectStruct::Type>;
 
 class TestDelegate : public DynamicLightingDelegate
 {
@@ -88,7 +89,7 @@ public:
         return setSpeedResult;
     }
 
-    std::vector<Structs::EffectStruct::Type> effects = {
+    EffectList effects = {
         MakeEffect(kFireplaceId, "Fireplace"_span, kFireplaceMaxSpeed, 5, false),
         MakeEffect(kCycleId, "Cycle"_span, kCycleMaxSpeed, kCycleDefaultSpeed, false),
     };
@@ -212,19 +213,20 @@ TEST_F(TestDynamicLightingCluster, StartupRejectsInvalidEffects)
     struct Case
     {
         const char * name;
-        void (*mutate)(std::vector<Structs::EffectStruct::Type> &);
+        void (*mutate)(EffectList &);
     };
     const Case cases[] = {
-        { "duplicate id", [](auto & e) { e[1].effectID           = e[0].effectID; } },
-        { "duplicate label", [](auto & e) { e[1].label = e[0].label; } },
-        { "empty label", [](auto & e) { e[0].label = CharSpan(); } },
-        { "label too long", [](auto & e) { e[0].label = "123456789012345678901234567890123"_span; } },
-        { "reserved effect id", [](auto & e) { e[0].effectID = 0xFFFF; } },
-        { "unknown source", [](auto & e) { e[0].source = static_cast<EffectSourceEnum>(3); } },
-        { "zero max speed", [](auto & e) { e[0].maxSpeed = 0; } },
-        { "reserved max speed", [](auto & e) { e[0].maxSpeed = 0xFFFF; } },
-        { "zero default speed", [](auto & e) { e[0].defaultSpeed = 0; } },
-        { "default above max", [](auto & e) { e[0].defaultSpeed = e[0].maxSpeed + 1; } },
+        { "duplicate id", [](EffectList & e) { e[1].effectID           = e[0].effectID; } },
+        { "duplicate label", [](EffectList & e) { e[1].label = e[0].label; } },
+        { "empty label", [](EffectList & e) { e[0].label = CharSpan(); } },
+        { "label too long", [](EffectList & e) { e[0].label = "123456789012345678901234567890123"_span; } },
+        { "reserved effect id", [](EffectList & e) { e[0].effectID = 0xFFFF; } },
+        { "color palette support", [](EffectList & e) { e[0].supportsColorPalette = true; } },
+        { "unknown source", [](EffectList & e) { e[0].source = static_cast<EffectSourceEnum>(3); } },
+        { "zero max speed", [](EffectList & e) { e[0].maxSpeed = 0; } },
+        { "reserved max speed", [](EffectList & e) { e[0].maxSpeed = 0xFFFF; } },
+        { "zero default speed", [](EffectList & e) { e[0].defaultSpeed = 0; } },
+        { "default above max", [](EffectList & e) { e[0].defaultSpeed = e[0].maxSpeed + 1; } },
     };
 
     for (const auto & testCase : cases)
@@ -421,10 +423,22 @@ TEST_F(TestDynamicLightingCluster, StartEffectReplacingRunningEffectNotifies)
     ASSERT_EQ(Start(tester, MakeStart(kFireplaceId, 3)), Status::Success);
     ClearNotifications();
 
-    ASSERT_EQ(Start(tester, MakeStart(kCycleId, 3)), Status::Success);
+    ASSERT_EQ(Start(tester, MakeStart(kCycleId, 4)), Status::Success);
 
     EXPECT_TRUE(IsNotified(EffectIDPath()));
     EXPECT_TRUE(IsNotified(SpeedPath()));
+}
+
+TEST_F(TestDynamicLightingCluster, StartEffectReplacingRunningEffectDoesNotNotifyUnchangedSpeed)
+{
+    ClusterTester tester(cluster);
+    ASSERT_EQ(Start(tester, MakeStart(kFireplaceId, 3)), Status::Success);
+    ClearNotifications();
+
+    ASSERT_EQ(Start(tester, MakeStart(kCycleId, 3)), Status::Success);
+
+    EXPECT_TRUE(IsNotified(EffectIDPath()));
+    EXPECT_FALSE(IsNotified(SpeedPath()));
 }
 
 TEST_F(TestDynamicLightingCluster, RejectedStartEffectDoesNotNotify)
@@ -618,4 +632,24 @@ TEST_F(TestDynamicLightingCluster, StartEffectRejectsMissingEffectID)
     EXPECT_EQ(Start(tester, MakeStart(0, 1)), Status::Success);
     EXPECT_EQ(zeroIdDelegate.lastStartedId, 0);
     zeroIdCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestDynamicLightingCluster, StartEffectRejectsColorModeOrPaletteForEffectWithoutPaletteSupport)
+{
+    ClusterTester tester(cluster);
+    ASSERT_EQ(Start(tester, MakeStart(kFireplaceId, 3)), Status::Success);
+
+    auto withMode = MakeStart(kCycleId, 3);
+    withMode.colorMode.SetNonNull(EffectColorModeEnum::kLevel);
+    EXPECT_EQ(Start(tester, withMode), Status::InvalidCommand);
+
+    Structs::EffectColorStruct::Type entry;
+    entry.level.SetNonNull(100);
+    auto withPalette = MakeStart(kCycleId, 3);
+    withPalette.colorPalette.SetNonNull(DataModel::List<const Structs::EffectColorStruct::Type>(&entry, 1));
+    EXPECT_EQ(Start(tester, withPalette), Status::InvalidCommand);
+
+    EXPECT_EQ(delegate.stopCalls, 0);
+    EXPECT_EQ(delegate.startCalls, 1);
+    EXPECT_EQ(ReadEffectID(tester), DataModel::MakeNullable<uint16_t>(kFireplaceId));
 }

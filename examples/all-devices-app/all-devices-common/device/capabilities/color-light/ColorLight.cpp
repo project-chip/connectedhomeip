@@ -23,10 +23,9 @@ namespace app {
 
 ColorLight::ColorLight(Span<const DataModel::DeviceTypeEntry> deviceTypes, const Context & context, const Delegates & delegates,
                        const Conformance & conformance) :
-    SingleEndpoint(deviceTypes),
-    mContext(context), mConformance(conformance), mOnOffDelegate(delegates.onOff), mLevelControlDelegate(delegates.levelControl),
-    mEffectDelegate(delegates.effect), mColorDelegate(delegates.color), mIdentifyDelegate(delegates.identify),
-    mDynamicLightingDelegate(delegates.dynamicLighting)
+    SingleEndpoint(deviceTypes), mContext(context), mConformance(conformance), mOnOffDelegate(delegates.onOff),
+    mLevelControlDelegate(delegates.levelControl), mEffectDelegate(delegates.effect), mColorDelegate(delegates.color),
+    mIdentifyDelegate(delegates.identify), mDynamicLightingDelegate(delegates.dynamicLighting)
 {}
 
 Clusters::OnOffLightingCluster & ColorLight::GetOnOffCluster()
@@ -65,10 +64,9 @@ Clusters::ColorControlCluster & ColorLight::GetColorControlCluster()
     return mColorControlCluster.Cluster();
 }
 
-Clusters::DynamicLightingCluster & ColorLight::GetDynamicLightingCluster()
+Clusters::DynamicLightingCluster * ColorLight::GetDynamicLightingCluster()
 {
-    VerifyOrDie(mDynamicLightingCluster.IsConstructed());
-    return mDynamicLightingCluster.Cluster();
+    return mDynamicLightingCluster.IsConstructed() ? &mDynamicLightingCluster.Cluster() : nullptr;
 }
 
 // Creates every cluster the leaf device types require, in an order the clusters themselves impose:
@@ -158,8 +156,11 @@ CHIP_ERROR ColorLight::Register(EndpointId endpoint, CodeDrivenDataModelProvider
     mColorControlCluster.Create(endpoint, colorConfig);
     ReturnErrorOnFailure(provider.AddCluster(mColorControlCluster.Registration()));
 
-    mDynamicLightingCluster.Create(endpoint, mDynamicLightingDelegate);
-    ReturnErrorOnFailure(provider.AddCluster(mDynamicLightingCluster.Registration()));
+    if (mDynamicLightingDelegate != nullptr)
+    {
+        mDynamicLightingCluster.Create(endpoint, *mDynamicLightingDelegate);
+        ReturnErrorOnFailure(provider.AddCluster(mDynamicLightingCluster.Registration()));
+    }
 
     // Scenes are enabled, so the scenable clusters must be registered as handlers to be able to
     // save and recall scenes.

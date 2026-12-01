@@ -33,7 +33,8 @@ public:
      * valid and unchanged while the cluster is started.
      *
      * Startup() fails if an entry violates the EffectStruct constraints, if two entries share an EffectID or a Label,
-     * or if EffectID or MaxSpeed is 0xFFFF (CurrentEffectID and CurrentSpeed are nullable and cannot represent it).
+     * if EffectID or MaxSpeed is 0xFFFF (CurrentEffectID and CurrentSpeed are nullable and cannot represent it), or if
+     * SupportsColorPalette is true (palette support is not implemented).
      * An empty list is accepted so that a cluster can be registered before an application provides effects.
      */
     virtual Span<const DynamicLighting::Structs::EffectStruct::Type> GetAvailableEffects() = 0;

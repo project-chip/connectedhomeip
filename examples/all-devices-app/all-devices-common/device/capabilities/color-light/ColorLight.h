@@ -70,7 +70,9 @@ public:
         Clusters::OnOffEffectDelegate & effect;
         Clusters::ColorControlDelegate & color;
         Clusters::IdentifyDelegate & identify;
-        Clusters::DynamicLightingDelegate & dynamicLighting;
+        /// Optional: Dynamic Lighting is registered only when this is set, because the cluster needs at least
+        /// one available effect.
+        Clusters::DynamicLightingDelegate * dynamicLighting = nullptr;
     };
 
     ~ColorLight() override = default;
@@ -85,7 +87,8 @@ public:
     Clusters::GroupsCluster & GetGroupsCluster();
     Clusters::ScenesManagementCluster & GetScenesManagementCluster();
     Clusters::ColorControlCluster & GetColorControlCluster();
-    Clusters::DynamicLightingCluster & GetDynamicLightingCluster();
+    /// Returns nullptr if no DynamicLightingDelegate was supplied.
+    Clusters::DynamicLightingCluster * GetDynamicLightingCluster();
 
 protected:
     /// The only part of the Device Library conformance that differs between the leaves built on
@@ -127,7 +130,7 @@ private:
     Clusters::OnOffEffectDelegate & mEffectDelegate;
     Clusters::ColorControlDelegate & mColorDelegate;
     Clusters::IdentifyDelegate & mIdentifyDelegate;
-    Clusters::DynamicLightingDelegate & mDynamicLightingDelegate;
+    Clusters::DynamicLightingDelegate * mDynamicLightingDelegate;
 
     DefaultScenesManagementTableProvider mScenesTableProvider;
 

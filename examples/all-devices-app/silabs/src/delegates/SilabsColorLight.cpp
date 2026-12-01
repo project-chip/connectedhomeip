@@ -61,12 +61,11 @@ constexpr uint8_t kColorLine           = 11;
 SilabsColorLight::SilabsColorLight(const Context & context, Clusters::IdentifyDelegate & identify, SilabsLCD & lcd) :
     ExtendedColorLight(
         Delegates{
-            .onOff           = *this,
-            .levelControl    = *this,
-            .effect          = *this,
-            .color           = *this,
-            .identify        = identify,
-            .dynamicLighting = *this,
+            .onOff        = *this,
+            .levelControl = *this,
+            .effect       = *this,
+            .color        = *this,
+            .identify     = identify,
         },
         context),
     mLCD(&lcd)
@@ -77,12 +76,11 @@ SilabsColorLight::SilabsColorLight(const Context & context, Clusters::IdentifyDe
 SilabsColorLight::SilabsColorLight(const Context & context, Clusters::IdentifyDelegate & identify) :
     ExtendedColorLight(
         Delegates{
-            .onOff           = *this,
-            .levelControl    = *this,
-            .effect          = *this,
-            .color           = *this,
-            .identify        = identify,
-            .dynamicLighting = *this,
+            .onOff        = *this,
+            .levelControl = *this,
+            .effect       = *this,
+            .color        = *this,
+            .identify     = identify,
         },
         context)
 {}
