@@ -582,6 +582,34 @@ TEST_F(TestThreadBorderRouterManagementClusterNew, UnreadableActiveDatasetIsNull
     EXPECT_EQ(SetActive().GetStatusCode(), ClusterStatusCode(Status::InvalidInState));
 }
 
+TEST_F(TestThreadBorderRouterManagementClusterNew, SetActiveReReadsAnUnreadableActiveDataset)
+{
+    driver.mActive      = MakeDataset(kActiveTimestamp);
+    driver.mActiveError = CHIP_ERROR_INCORRECT_STATE;
+    Start();
+    ArmFailSafe();
+
+    // Readable again, but the driver does not report it.
+    driver.mActiveError = CHIP_NO_ERROR;
+    EXPECT_EQ(SetActive().GetStatusCode(), ClusterStatusCode(Status::InvalidInState));
+    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ActiveDatasetTimestamp::Id));
+    EXPECT_EQ(ReadTimestamp(Attributes::ActiveDatasetTimestamp::Id), DataModel::MakeNullable(kActiveTimestamp));
+    EXPECT_EQ(driver.mSetActive.mCalls, 0);
+}
+
+TEST_F(TestThreadBorderRouterManagementClusterNew, SetPendingReReadsAnUnreadableActiveDataset)
+{
+    driver.mActive      = MakeDataset(kActiveTimestamp);
+    driver.mActiveError = CHIP_ERROR_INCORRECT_STATE;
+    Start();
+    ArmFailSafe();
+
+    EXPECT_EQ(SetPending(MakeDataset(kActiveTimestamp + 1, kPendingTimestamp, 30000)).GetStatusCode(),
+              ClusterStatusCode(Status::Busy));
+    driver.mActiveError = CHIP_NO_ERROR;
+    EXPECT_TRUE(SetPending(MakeDataset(kActiveTimestamp + 1, kPendingTimestamp, 30000)).IsSuccess());
+}
+
 TEST_F(TestThreadBorderRouterManagementClusterNew, UnreadablePendingDatasetDoesNotBlockCommands)
 {
     driver.mPending      = MakeDataset(kActiveTimestamp + 1, kPendingTimestamp, 30000);

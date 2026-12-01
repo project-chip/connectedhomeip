@@ -186,6 +186,7 @@ private:
 
     void UpdateDatasetState(DatasetType type);
     void RefreshDataset(DatasetType type);
+    void RetryUnreadableActiveDataset();
     DataModel::Nullable<uint64_t> CachedTimestamp(DatasetType type) const;
     TimestampAttributes ReadableTimestamps() const;
     void ReportChangedTimestamps(const TimestampAttributes & before);

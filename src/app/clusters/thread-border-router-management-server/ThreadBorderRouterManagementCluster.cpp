@@ -243,6 +243,7 @@ ThreadBorderRouterManagementCluster::HandleSetActiveDataset(ByteSpan datasetTlvs
     VerifyOrReturnValue(mFailSafeContext.IsFailSafeArmed(ctx->GetAccessingFabricIndex()), Status::FailsafeRequired);
     Thread::OperationalDatasetView dataset;
     VerifyOrReturnValue(dataset.Init(datasetTlvs) == CHIP_NO_ERROR && dataset.IsComplete(), Status::InvalidCommand);
+    RetryUnreadableActiveDataset();
     VerifyOrReturnValue(ReadableTimestamps().active.IsNull(), Status::InvalidInState);
     VerifyOrReturnValue(!IsBusy(), Status::Busy);
 
@@ -275,6 +276,7 @@ std::optional<DataModel::ActionReturnStatus> ThreadBorderRouterManagementCluster
                             dataset.GetPendingTimestamp(timestamp) == CHIP_NO_ERROR &&
                             dataset.GetDelayTimer(delayTimer) == CHIP_NO_ERROR,
                         Status::InvalidCommand);
+    RetryUnreadableActiveDataset();
     VerifyOrReturnValue(!IsBusy(), Status::Busy);
     VerifyOrReturnValue(!ReadableTimestamps().active.IsNull(), Status::InvalidInState);
 
@@ -478,6 +480,16 @@ void ThreadBorderRouterManagementCluster::RefreshDataset(DatasetType type)
     TimestampAttributes before = ReadableTimestamps();
     UpdateDatasetState(type);
     ReportChangedTimestamps(before);
+}
+
+void ThreadBorderRouterManagementCluster::RetryUnreadableActiveDataset()
+{
+    // If the active dataset state is unknown and the driver fails to call OnDatasetChanged(),
+    // the cluster could stay busy forever. Work around this by trying again from Set*Dataset().
+    if (mActiveDataset == DatasetState::kUnknown)
+    {
+        RefreshDataset(DatasetType::kActive);
+    }
 }
 
 ThreadBorderRouterManagementCluster::TimestampAttributes ThreadBorderRouterManagementCluster::ReadableTimestamps() const
