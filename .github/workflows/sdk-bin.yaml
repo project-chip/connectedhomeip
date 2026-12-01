@@ -9,7 +9,7 @@ jobs:
     outputs:
       targets: ${{ steps.set-targets.outputs.targets }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           sparse-checkout: |
@@ -30,7 +30,7 @@ jobs:
     container:
       image: ghcr.io/project-chip/chip-build:222
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
       - name: Checkout submodules & Bootstrap
@@ -141,7 +141,7 @@ jobs:
       CHIP_OPENSSL_ROOT: /opt/matter/openssl
       CHIP_OPENSSL_STATIC: "true"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
       - name: Checkout submodules & Bootstrap
@@ -191,7 +191,7 @@ jobs:
     container:
       image: ghcr.io/project-chip/chip-build:222
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
       - name: Checkout submodules & Bootstrap
@@ -284,7 +284,7 @@ jobs:
         contents: read
     steps:
       - name: Checkout just the files we need to copy to the image
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           sparse-checkout: |
