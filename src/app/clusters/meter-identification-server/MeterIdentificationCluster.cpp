@@ -64,7 +64,10 @@ void SetNullableString(char * buf, DataModel::Nullable<CharSpan> & dest, const D
     }
 
     const size_t len = std::min(value.Value().size(), MeterIdentificationCluster::kMaximumStringSize);
-    memmove(buf, value.Value().data(), len);
+    if (len > 0)
+    {
+        memmove(buf, value.Value().data(), len);
+    }
     dest.SetNonNull(CharSpan(buf, len));
 }
 
