@@ -95,11 +95,11 @@ CHIP_ERROR PendingNotificationMap::AddPendingNotification(uint8_t bindingEntryId
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     RemoveEntry(bindingEntryId);
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
-    if (mNumEntries == Table::kMaxBindingEntries)
+    for (uint8_t i = 0; i < mNumEntries; ++i)
     {
-        // We know that the RemoveEntry above did not do anything so we don't need to try restoring it.
-        return CHIP_ERROR_NO_MEMORY;
+        VerifyOrReturnError(mPendingBindingEntries[i] != bindingEntryId, CHIP_ERROR_INCORRECT_STATE);
     }
+    VerifyOrReturnError(mNumEntries < Table::kMaxBindingEntries, CHIP_ERROR_NO_MEMORY);
     mPendingBindingEntries[mNumEntries] = bindingEntryId;
     mPendingContexts[mNumEntries]       = context;
     if (context)

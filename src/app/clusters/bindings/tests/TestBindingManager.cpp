@@ -28,6 +28,8 @@
 #include <messaging/tests/MessagingContext.h>
 #include <pw_unit_test/framework.h>
 
+#include <cstdlib>
+
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
@@ -152,6 +154,19 @@ struct ConnectionRecord
         record.error = error;
     }
 };
+
+TEST_F(TestBindingManager, SingletonSurvivesDependencyTeardown)
+{
+    auto & manager = Binding::Manager::GetInstance();
+    ASSERT_SUCCESS(manager.Init({ &GetFabricTable(), &mCASESessionManager, &mStorage, false }));
+    manager.RegisterBoundDeviceChangedHandler(TestBoundDeviceChangedHandler);
+    // Leave a notification queued through process exit. Its release callback must not run after fixture teardown.
+    manager.RegisterBoundDeviceContextReleaseHandler([](void *) { std::abort(); });
+    ASSERT_SUCCESS(
+        manager.GetBindingTable().Add(Binding::TableEntry::ForNode(kUnknownFabric, 0x1234, kLocalEndpoint, 2, kTestClusterId)));
+    ASSERT_SUCCESS(manager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, nullptr));
+    EXPECT_EQ(&Binding::Manager::GetInstance(), &manager);
+}
 
 TEST_F(TestBindingManager, ShutdownBeforeInitIsFinal)
 {
@@ -364,6 +379,48 @@ TEST_F(TestBindingManager, ShutdownDuringDeliveryKeepsTheCurrentContextAlive)
         mManager.GetBindingTable().Add(Binding::TableEntry::ForGroup(GetBobFabricIndex(), 1, kLocalEndpoint, kTestClusterId)));
     ASSERT_SUCCESS(mManager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &record));
     EXPECT_EQ(record.changed, 1);
+    EXPECT_EQ(record.released, 1);
+}
+
+TEST_F(TestBindingManager, ShutdownDuringAsynchronousDeliveryKeepsTheCurrentContextAlive)
+{
+    ExpireSessionBobToAlice();
+    ExpireSessionAliceToBob();
+    PendingResolver resolver;
+    struct Record
+    {
+        Binding::Manager & manager;
+        int changed  = 0;
+        int released = 0;
+    } record{ mManager };
+    auto cleanup = MakeDefer([&] {
+        mManager.Shutdown();
+        mSessionSetupPool.ReleaseAllSessionSetup();
+    });
+    mManager.RegisterBoundDeviceChangedHandler([](const Binding::TableEntry &, OperationalDeviceProxy * device, void * context) {
+        auto & result = *static_cast<Record *>(context);
+        ASSERT_NE(device, nullptr);
+        ++result.changed;
+        EXPECT_EQ(result.released, 0);
+        result.manager.Shutdown();
+        EXPECT_EQ(result.released, 0);
+    });
+    mManager.RegisterBoundDeviceContextReleaseHandler([](void * context) { ++static_cast<Record *>(context)->released; });
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    ASSERT_SUCCESS(mManager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &record));
+    EXPECT_EQ(record.changed, 0);
+    EXPECT_EQ(record.released, 0);
+    EXPECT_EQ(resolver.lookups, 1);
+    auto * setup = mSessionSetupPool.FindSessionSetup(peer, false);
+    ASSERT_NE(setup, nullptr);
+    ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+    ASSERT_SUCCESS(CreateCASESessionAliceToBob());
+    setup->Connect(nullptr, static_cast<Callback::Callback<OnDeviceConnectionFailure> *>(nullptr));
+    EXPECT_EQ(record.changed, 1);
+    EXPECT_EQ(record.released, 1);
+    mManager.Shutdown();
     EXPECT_EQ(record.released, 1);
 }
 

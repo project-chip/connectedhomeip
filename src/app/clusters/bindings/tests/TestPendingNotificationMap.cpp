@@ -18,6 +18,7 @@
 #include <app/clusters/bindings/PendingNotificationMap.h>
 #include <app/clusters/bindings/binding-table.h>
 #include <lib/core/StringBuilderAdapters.h>
+#include <lib/support/Defer.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <pw_unit_test/framework.h>
@@ -134,6 +135,52 @@ TEST_F(TestPendingNotificationMap, BulkRemovalDetachesEntriesBeforeReleaseCallba
         map.Shutdown();
         EXPECT_EQ(record.releases, 4);
     }
+}
+
+TEST_F(TestPendingNotificationMap, ReentrantInsertionDuringReplacementRejectsTheOuterContext)
+{
+    Table table;
+    struct Record
+    {
+        PendingNotificationMap * map        = nullptr;
+        PendingNotificationContext * nested = nullptr;
+        int releases                        = 0;
+    } record;
+    PendingNotificationMap map(table);
+    record.map = &map;
+    map.RegisterPendingNotificationContextReleaseHandler([](void * context) {
+        auto & result = *static_cast<Record *>(context);
+        if (++result.releases == 1)
+        {
+            Platform::UniquePtr<PendingNotificationContext> nested(result.map->NewPendingNotificationContext(context));
+            ASSERT_NE(nested, nullptr);
+            ASSERT_SUCCESS(result.map->AddPendingNotification(0, nested.get()));
+            result.nested = nested.release();
+        }
+    });
+    auto * original = map.NewPendingNotificationContext(&record);
+    ASSERT_NE(original, nullptr);
+    ASSERT_SUCCESS(map.AddPendingNotification(0, original));
+    {
+        auto * replacement = map.NewPendingNotificationContext(&record);
+        ASSERT_NE(replacement, nullptr);
+        replacement->IncrementConsumersNumber();
+        auto release = MakeDefer([&] { replacement->DecrementConsumersNumber(); });
+        EXPECT_EQ(map.AddPendingNotification(0, replacement), CHIP_ERROR_INCORRECT_STATE);
+        EXPECT_EQ(replacement->GetConsumersNumber(), 1u);
+        EXPECT_EQ(record.releases, 1);
+        auto it = map.begin();
+        ASSERT_NE(it, map.end());
+        EXPECT_EQ((*it).mBindingEntryId, 0);
+        EXPECT_EQ((*it).mContext, record.nested);
+        EXPECT_EQ(++it, map.end());
+        map.RemoveEntry(0);
+        EXPECT_EQ(map.begin(), map.end());
+        EXPECT_EQ(record.releases, 2);
+        map.Shutdown();
+        EXPECT_EQ(record.releases, 2);
+    }
+    EXPECT_EQ(record.releases, 3);
 }
 
 TEST_F(TestPendingNotificationMap, ReentrantShutdownDuringReplacementRejectsTheNewContext)

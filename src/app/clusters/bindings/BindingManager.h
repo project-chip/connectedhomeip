@@ -70,8 +70,9 @@ struct ManagerInitParams
  *  - A watched cluster changes with a unicast binding but we cannot find an active connection to the peer.
  *
  * Call Shutdown on the Matter event loop or with the stack lock held before destroying callback state or
- * shutting down the fabric table, CASE session manager, storage, or platform memory. Destruction calls
- * Shutdown as a fallback and requires those dependencies if Shutdown has not already been called.
+ * shutting down the fabric table, CASE session manager, storage, or platform memory. Locally owned instances
+ * call Shutdown during destruction and require live dependencies unless explicitly shut down first.
+ * The GetInstance singleton is never destroyed; process exit does not invoke its cleanup callbacks.
  *
  * The class uses an LRU mechanism to choose the connection to eliminate when there is no space for a new connection.
  * The BindingManager class will not actively re-establish connection and will connect on-demand (when binding cluster
@@ -163,7 +164,7 @@ public:
 
     Table & GetBindingTable() { return mBindingTable; }
 
-    static Manager & GetInstance() { return sBindingManager; }
+    static Manager & GetInstance();
 
 private:
     /*
@@ -236,8 +237,6 @@ private:
             }
         }
     }
-
-    static Manager sBindingManager;
 
     CHIP_ERROR EstablishConnection(const ScopedNodeId & nodeId);
 

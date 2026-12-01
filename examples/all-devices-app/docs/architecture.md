@@ -306,8 +306,10 @@ Call `Binding::Manager::Shutdown()` on the Matter event loop or with the stack
 lock held before destroying notification callback state, devices, or server
 dependencies. Shutdown cancels the manager's CASE callbacks and releases queued
 notification contexts. Shared CASE setups can continue for other owners.
-Shutdown is final and repeated calls are safe. The destructor calls Shutdown as
-a fallback, so dependencies must still be alive unless shutdown was explicit.
+Shutdown is final and repeated calls are safe. Locally owned managers call
+Shutdown during destruction, so dependencies must still be alive unless shutdown
+was explicit. The singleton is never destroyed; process exit does not release
+queued notifications or invoke application callbacks.
 
 ## 6. Subsystem Design Documents
 

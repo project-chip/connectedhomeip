@@ -22,12 +22,20 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Scoped.h>
 
+#include <new>
+
 namespace chip {
 namespace app {
 namespace Clusters {
 namespace Binding {
 
-Manager Manager::sBindingManager;
+Manager & Manager::GetInstance()
+{
+    // The singleton may outlive its dependencies; cleanup requires an explicit Shutdown before they are destroyed.
+    alignas(Manager) static unsigned char storage[sizeof(Manager)];
+    static Manager * instance = new (storage) Manager;
+    return *instance;
+}
 
 Manager::~Manager()
 {
