@@ -3328,6 +3328,25 @@ TEST_F(MockEventLogging, NotifyTransportStoppedAfterDeallocationEmitsSuppliedCMA
         ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
         EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), 3u);
     }
+
+    // A start notification queued before the deallocation also runs afterward with its recorded CMAFSessionNumber.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand,
+                                             MakeOptional(TriggerActivationReasonEnum::kUserInitiated),
+                                             MakeOptional(static_cast<uint64_t>(3))),
+              Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportBegin::DecodableType beginEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, beginEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(beginEvent.connectionID, connectionID);
+        EXPECT_EQ(beginEvent.triggerType, TransportTriggerTypeEnum::kCommand);
+        ASSERT_TRUE(beginEvent.activationReason.HasValue());
+        EXPECT_EQ(beginEvent.activationReason.Value(), TriggerActivationReasonEnum::kUserInitiated);
+        ASSERT_TRUE(beginEvent.containerType.HasValue());
+        EXPECT_EQ(beginEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), 3u);
+    }
 }
 
 } // namespace PushAvStreamTransport

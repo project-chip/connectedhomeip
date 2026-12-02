@@ -348,6 +348,10 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
                     "PushTransportEnd reports a different session than its PushTransportBegin",
                 )
 
+            # Check the naturally ended sessions before deactivating, so the result does not depend on how deactivation
+            # handles pending uploads.
+            stream_1 = await self._wait_for_completed_sessions(upload_stream_id_1, kTriggerCount)
+
             await self._send_with_busy_retry(
                 pvcluster.Commands.SetTransportStatus(
                     connectionID=connection_id_1, transportStatus=pvcluster.Enums.TransportStatusEnum.kInactive
@@ -355,7 +359,6 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
                 endpoint=endpoint,
             )
 
-            stream_1 = await self._wait_for_completed_sessions(upload_stream_id_1, kTriggerCount)
             asserts.assert_equal(stream_1.get("error_uploads", []), [], f"Unexpected upload errors: {stream_1}")
             asserts.assert_equal(
                 [s["id"] for s in stream_1["sessions"]],

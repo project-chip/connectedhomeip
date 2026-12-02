@@ -163,6 +163,22 @@ int64_t PreRollBuffer::ResetSinkState(BufferSink * sink)
     }
     sink->registrationTimeMs     = NowMs();
     sink->hasDeliveredFirstFrame = false;
+    const int64_t windowStartMs  = sink->registrationTimeMs -
+        ((sink->requestedPreBufferLengthMs == 0) ? sink->minKeyframeIntervalMs : sink->requestedPreBufferLengthMs);
+    for (auto & entry : mBuffers)
+    {
+        for (const auto & frame : entry.second)
+        {
+            if (frame->ptsMs < windowStartMs)
+            {
+                frame->deliveredTo.insert(sink);
+            }
+            else
+            {
+                frame->deliveredTo.erase(sink);
+            }
+        }
+    }
     return sink->registrationTimeMs;
 }
 
