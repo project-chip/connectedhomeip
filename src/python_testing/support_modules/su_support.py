@@ -554,7 +554,7 @@ class SoftwareUpdateBaseTest(MatterBaseTest):
             resp = await controller.WriteAttribute(
                 attributes=[(0, attr_clear)],
                 nodeId=requestor_node_id,
-                interactionTimeoutMs=10000
+                interactionTimeoutMs=2000
             )
             if resp[0].Status == Status.Success:
                 log.info('Cleanup - DefaultOTAProviders cleared')
