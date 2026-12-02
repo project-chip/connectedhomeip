@@ -430,7 +430,8 @@ bool PushAVTransport::HandleTriggerDetected(
 
         int64_t elapsedClipDurationS = std::chrono::duration_cast<std::chrono::seconds>(now - mClipInfo.mActivationTime).count();
         shouldResetSinkState         = (mRecorder != nullptr &&
-                                (!mRecorder->GetRecorderStatus() || elapsedClipDurationS >= mClipInfo.mMotionDetectedDurationS));
+                                (!mRecorder->GetRecorderStatus() || mRecorder->mDeinitializeRecorder.load() ||
+                                 elapsedClipDurationS >= mClipInfo.mMotionDetectedDurationS));
     }
 
     // Reset transport sink state outside mRecorderMutex so lock ordering remains mConnectionsMutex -> mBufferMutex ->
@@ -516,8 +517,10 @@ void PushAVTransport::StartRecordingAndStreamingLocked()
 {
     VerifyOrReturn(mRecorder != nullptr && mUploader != nullptr);
 
-    if (mRecorder->mDeinitializeRecorder.load())
+    if (mRecorder->GetRecorderStatus() || mRecorder->mDeinitializeRecorder.load())
     {
+        mStreaming.store(false);
+        UpdateSendFlags();
         mRecorder.reset();
         InitializeRecorder();
         VerifyOrReturn(mRecorder != nullptr);
