@@ -30,8 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @ExperimentalCoroutinesApi
 class BluetoothManager : BleCallback {
   private val bluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
-  @Volatile private var bleGatt: BluetoothGatt? = null
-  @Volatile
+  private var bleGatt: BluetoothGatt? = null
   var connectionId = 0
     private set
 
@@ -60,7 +59,7 @@ class BluetoothManager : BleCallback {
   suspend fun getBluetoothDevice(
     context: Context,
     discriminator: Int,
-    isShortDiscriminator: Boolean,
+    isShortDiscriminator: Boolean
   ): BluetoothDevice? {
     if (!bluetoothAdapter.isEnabled) {
       bluetoothAdapter.enable()
@@ -121,35 +120,18 @@ class BluetoothManager : BleCallback {
       val bluetoothGattCallback = getBluetoothGattCallback(context, continuation)
 
       Log.i(TAG, "Connecting")
-      val appContext = context.applicationContext
-      val gatt = device.connectGatt(context, false, bluetoothGattCallback)
-      bleGatt = gatt
+      bleGatt = device.connectGatt(context, false, bluetoothGattCallback)
 
-      val connId = ChipClient.getAndroidChipPlatform(appContext).bleManager.addConnection(gatt)
-      connectionId = connId
-      ChipClient.getAndroidChipPlatform(appContext).bleManager.setBleCallback(this)
+      connectionId = ChipClient.getAndroidChipPlatform(context).bleManager.addConnection(bleGatt)
+      ChipClient.getAndroidChipPlatform(context).bleManager.setBleCallback(this)
 
-      continuation.invokeOnCancellation {
-        if (connectionId == connId && connId != 0) {
-          ChipClient.getAndroidChipPlatform(appContext).bleManager.removeConnection(connId)
-          connectionId = 0
-        }
-        try {
-          gatt?.disconnect()
-          gatt?.close()
-        } catch (_: SecurityException) {
-          Log.w(TAG, "Missing BLUETOOTH_CONNECT permission while closing cancelled GATT")
-        }
-        if (bleGatt === gatt) {
-          bleGatt = null
-        }
-      }
+      continuation.invokeOnCancellation { bleGatt?.disconnect() }
     }
   }
 
   private fun getBluetoothGattCallback(
     context: Context,
-    continuation: CancellableContinuation<BluetoothGatt?>,
+    continuation: CancellableContinuation<BluetoothGatt?>
   ): BluetoothGattCallback {
     return object : BluetoothGattCallback() {
       private val wrappedCallback = ChipClient.getAndroidChipPlatform(context).bleManager.callback
@@ -166,7 +148,7 @@ class BluetoothManager : BleCallback {
         super.onConnectionStateChange(gatt, status, newState)
         Log.i(
           TAG,
-          "${gatt?.device?.name}.onConnectionStateChange status = $status, newState=$newState",
+          "${gatt?.device?.name}.onConnectionStateChange status = $status, newState=$newState"
         )
         wrappedCallback.onConnectionStateChange(gatt, status, newState)
 
@@ -205,7 +187,7 @@ class BluetoothManager : BleCallback {
 
       override fun onCharacteristicChanged(
         gatt: BluetoothGatt,
-        characteristic: BluetoothGattCharacteristic,
+        characteristic: BluetoothGattCharacteristic
       ) {
         Log.d(TAG, "${gatt.device.name}.onCharacteristicChanged: ${characteristic.uuid}")
         wrappedCallback.onCharacteristicChanged(gatt, characteristic)
@@ -214,7 +196,7 @@ class BluetoothManager : BleCallback {
       override fun onCharacteristicRead(
         gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
-        status: Int,
+        status: Int
       ) {
         Log.d(TAG, "${gatt.device.name}.onCharacteristicRead: ${characteristic.uuid} -> $status")
         wrappedCallback.onCharacteristicRead(gatt, characteristic, status)
@@ -223,7 +205,7 @@ class BluetoothManager : BleCallback {
       override fun onCharacteristicWrite(
         gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
-        status: Int,
+        status: Int
       ) {
         Log.d(TAG, "${gatt.device.name}.onCharacteristicWrite: ${characteristic.uuid} -> $status")
         wrappedCallback.onCharacteristicWrite(gatt, characteristic, status)
@@ -232,7 +214,7 @@ class BluetoothManager : BleCallback {
       override fun onDescriptorRead(
         gatt: BluetoothGatt,
         descriptor: BluetoothGattDescriptor,
-        status: Int,
+        status: Int
       ) {
         Log.d(TAG, "${gatt.device.name}.onDescriptorRead: ${descriptor.uuid} -> $status")
         wrappedCallback.onDescriptorRead(gatt, descriptor, status)
@@ -241,7 +223,7 @@ class BluetoothManager : BleCallback {
       override fun onDescriptorWrite(
         gatt: BluetoothGatt,
         descriptor: BluetoothGattDescriptor,
-        status: Int,
+        status: Int
       ) {
         Log.d(TAG, "${gatt.device.name}.onDescriptorWrite: ${descriptor.uuid} -> $status")
         wrappedCallback.onDescriptorWrite(gatt, descriptor, status)
@@ -265,18 +247,13 @@ class BluetoothManager : BleCallback {
   }
 
   override fun onCloseBleComplete(connId: Int) {
-    if (connId == connectionId) {
-      connectionId = 0
-    }
-    Log.d(TAG, "onCloseBleComplete connId=$connId current=$connectionId")
+    connectionId = 0
+    Log.d(TAG, "onCloseBleComplete")
   }
 
   override fun onNotifyChipConnectionClosed(connId: Int) {
-    if (connId == connectionId) {
-      bleGatt?.close()
-      bleGatt = null
-      connectionId = 0
-    }
-    Log.d(TAG, "onNotifyChipConnectionClosed connId=$connId current=$connectionId")
+    bleGatt?.close()
+    connectionId = 0
+    Log.d(TAG, "onNotifyChipConnectionClosed")
   }
 }
