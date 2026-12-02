@@ -333,7 +333,7 @@ public:
      *
      * @return kOtherConnectionFailure if no attempt has failed since the last ResetConnectionRetryInterval() call
      */
-     // TODO: This should be removed/reworked after the change is bought from the matter_sdk
+    // TODO: This should be removed/reworked after the change is bought from the matter_sdk
     chip::app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum GetLastConnectFailureStatus() const
     {
         return mLastConnectFailureStatus;
