@@ -320,7 +320,7 @@ Status FindEnabledCluster(EndpointId endpoint, std::optional<OptionalAttributes>
 
 template <typename T>
 Status GetFixedAttribute(EndpointId endpoint, std::optional<OptionalAttributes> optionalAttribute, DataModel::Nullable<T> & value,
-                         DataModel::Nullable<T> PumpConfigurationAndControlCluster::FixedAttributes::* member)
+                         DataModel::Nullable<T> PumpConfigurationAndControlCluster::FixedAttributes::*member)
 {
     PumpConfigurationAndControlCluster * cluster = nullptr;
     const Status status                          = FindEnabledCluster(endpoint, optionalAttribute, cluster);
