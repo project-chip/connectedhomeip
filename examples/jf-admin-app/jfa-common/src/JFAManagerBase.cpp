@@ -17,6 +17,7 @@
  */
 
 #include "JFAManagerBase.h"
+#include "JFAFabricSelection.h"
 
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/ids/Attributes.h>
@@ -101,32 +102,31 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     // JF materials on JFC-B. A device commissioned in that window still lives on the local fabric,
     // so only switch to Fabric A once the JF materials are actually active.
     //
-    // The authoritative source is the fabric JFC reports in the ownership transfer: it is recorded
-    // when the device's NOC is issued, so it stays correct even if the JF materials became active
-    // (or were cleared) between the device's NOC issuance and this finalization. The JCM-state
-    // inference below is only a fallback for JFCs that do not report it.
-    FabricIndex finalizeFabricIndex = jfFabricIndex;
-    if (commissionedCompressedFabricId != kUndefinedCompressedFabricId)
+    // The only authoritative source is the fabric JFC reports in the ownership transfer: it is
+    // recorded when the device's NOC is issued, so it stays correct even if the JF materials became
+    // active (or were cleared) between the device's NOC issuance and this finalization. The current
+    // JCM state is never used to guess the fabric. If JFC omits it, the local fabric is accepted only
+    // while JF materials have never been activated; otherwise the transfer is rejected as ambiguous.
+    JointFabric::FinalizeFabricSelectionInput selection;
+    selection.reportedCompressedFabricId = commissionedCompressedFabricId;
+    selection.reportedFabricIndex        = (commissionedCompressedFabricId != kUndefinedCompressedFabricId)
+               ? FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId)
+               : kUndefinedFabricIndex;
+    selection.localFabricIndex         = jfFabricIndex;
+    selection.jfMaterialsEverActivated = mJFMaterialsEverActivated;
+
+    FabricIndex finalizeFabricIndex = kUndefinedFabricIndex;
+    CHIP_ERROR selectErr            = JointFabric::SelectFinalizeFabricIndex(selection, finalizeFabricIndex);
+    if (selectErr != CHIP_NO_ERROR)
     {
-        FabricIndex reported = FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId);
-        if (reported == kUndefinedFabricIndex)
-        {
-            ChipLogError(JointFabric,
-                         "FinalizeCommissioning: no local fabric matches commissioned compressed fabric id 0x" ChipLogFormatX64,
-                         ChipLogValueX64(commissionedCompressedFabricId));
-            return CHIP_ERROR_NOT_FOUND;
-        }
-        finalizeFabricIndex = reported;
-        ChipLogProgress(JointFabric, "FinalizeCommissioning: device commissioned on fabric index %u (reported by JFC)",
-                        static_cast<unsigned>(finalizeFabricIndex));
+        ChipLogError(JointFabric,
+                     "FinalizeCommissioning: cannot determine fabric of node 0x" ChipLogFormatX64
+                     " (reported cfid 0x" ChipLogFormatX64 "): %" CHIP_ERROR_FORMAT,
+                     ChipLogValueX64(nodeId), ChipLogValueX64(commissionedCompressedFabricId), selectErr.Format());
+        return selectErr;
     }
-    else if (IsJointFabricCommissioningActive())
-    {
-        finalizeFabricIndex = mPeerJFAFabricIndex;
-        ChipLogProgress(JointFabric,
-                        "FinalizeCommissioning: using Joint Fabric A index %u (JF materials active) instead of local index %u",
-                        static_cast<unsigned>(mPeerJFAFabricIndex), static_cast<unsigned>(jfFabricIndex));
-    }
+    ChipLogProgress(JointFabric, "FinalizeCommissioning: finalizing node on fabric index %u",
+                    static_cast<unsigned>(finalizeFabricIndex));
 
     ScopedNodeId scopedNodeId = ScopedNodeId(nodeId, finalizeFabricIndex);
 
@@ -954,6 +954,7 @@ CHIP_ERROR JFAManagerBase::PushJFMaterials(ByteSpan icac, ByteSpan rcac, ByteSpa
     mJFMaterialsActive = (err == CHIP_NO_ERROR);
     if (err == CHIP_NO_ERROR)
     {
+        mJFMaterialsEverActivated = true;
         ChipLogProgress(JointFabric, "PushJFMaterials: JF materials forwarded to local commissioner (%u ICAC, %u RCAC, %u IPK bytes)",
                         static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
                         static_cast<unsigned>(ipk.size()));

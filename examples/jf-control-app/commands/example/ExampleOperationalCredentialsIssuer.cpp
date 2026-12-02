@@ -616,21 +616,27 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
     }
 
     // Record the compressed fabric id of the fabric this NOC belongs to (root public key + fabric id).
+    // The ownership transfer reports it to JFA so the device is finalized on the fabric its NOC was
+    // issued under. If it cannot be computed, fail the issuance: continuing without a record would
+    // leave JFA unable to tell which fabric the device lives on.
+    mLastIssuedNodeId             = kUndefinedNodeId;
+    mLastIssuedCompressedFabricId = kUndefinedCompressedFabricId;
     {
         P256PublicKey rootPubkey;
         CompressedFabricId compressedFabricId = kUndefinedCompressedFabricId;
-        if (ExtractPubkeyFromX509Cert(rcacSpan, rootPubkey) == CHIP_NO_ERROR &&
-            GenerateCompressedFabricId(rootPubkey, issuedFabricId, compressedFabricId) == CHIP_NO_ERROR)
+        CHIP_ERROR cfidErr                    = ExtractPubkeyFromX509Cert(rcacSpan, rootPubkey);
+        if (cfidErr == CHIP_NO_ERROR)
         {
-            mLastIssuedNodeId             = assignedId;
-            mLastIssuedCompressedFabricId = compressedFabricId;
+            cfidErr = GenerateCompressedFabricId(rootPubkey, issuedFabricId, compressedFabricId);
         }
-        else
+        if (cfidErr != CHIP_NO_ERROR || compressedFabricId == kUndefinedCompressedFabricId)
         {
-            ChipLogError(Controller, "GenerateNOCChain: could not compute compressed fabric id for issued NOC");
-            mLastIssuedNodeId             = kUndefinedNodeId;
-            mLastIssuedCompressedFabricId = kUndefinedCompressedFabricId;
+            ChipLogError(Controller, "GenerateNOCChain: could not compute compressed fabric id for issued NOC: %" CHIP_ERROR_FORMAT,
+                         cfidErr.Format());
+            return (cfidErr != CHIP_NO_ERROR) ? cfidErr : CHIP_ERROR_INTERNAL;
         }
+        mLastIssuedNodeId             = assignedId;
+        mLastIssuedCompressedFabricId = compressedFabricId;
     }
 
     // The below static assert validates a key assumption in types used (needed for public API conformance)

@@ -249,6 +249,11 @@ protected:
     // the local fabric and must be finalized over jfFabricIndex.
     bool mJFMaterialsActive = false;
 
+    // Sticky: true once JF materials have been installed on JFC-B at least once since startup. From
+    // then on JFC-B may have issued NOCs on either fabric, so a transfer that does not report the
+    // NOC's fabric is ambiguous and is rejected (see JointFabric::SelectFinalizeFabricIndex).
+    bool mJFMaterialsEverActivated = false;
+
     // Returns true when new commissionees live on Fabric A (the joint fabric): a peer JFA-A is
     // known and the Fabric-A JF materials are installed on JFC-B.
     bool IsJointFabricCommissioningActive() const
