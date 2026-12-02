@@ -16,7 +16,7 @@
  */
 
 #include <app/clusters/content-launch-server/content-launch-delegate.h>
-#include <app/clusters/content-launch-server/content-launch-server.h>
+#include <app/clusters/content-launch-server/ContentLaunchCluster.h>
 
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app/AttributeAccessInterface.h>
