@@ -185,6 +185,25 @@ public:
 private:
     CHIP_ERROR BroadcastImpl(chip::System::PacketBufferHandle && data, uint16_t port, BroadcastSendDelegate * delegate);
 
+<<<<<<< HEAD
+=======
+    const chip::Inet::IPAddress & BroadcastAddress(chip::Inet::IPAddressType addressType) const
+    {
+#if INET_CONFIG_ENABLE_IPV4
+        if (addressType == chip::Inet::IPAddressType::kIPv4)
+        {
+            return mIpv4BroadcastAddress;
+        }
+#endif
+        return mIpv6BroadcastAddress;
+    }
+
+    /// Returns true if the packet described by `info` came from the local link
+    /// of the interface it was received on (see PacketSourceFilter.h).
+    bool IsFromLocalLink(const chip::Inet::IPPacketInfo & info) const;
+    EndpointInfo * FindEndpoint(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType);
+
+>>>>>>> d49f0f1 (mdns minimal Implementing local link checking (#75365))
     static void OnUdpPacketReceived(chip::Inet::UDPEndPoint * endPoint, chip::System::PacketBufferHandle && buffer,
                                     const chip::Inet::IPPacketInfo * info);
 
