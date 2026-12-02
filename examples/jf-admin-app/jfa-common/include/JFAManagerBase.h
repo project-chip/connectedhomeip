@@ -125,8 +125,12 @@ public:
     // override this hook. The reference Linux example never arms it.
     virtual void OnNetworkReady() {}
 
+    // commissionedCompressedFabricId identifies the fabric JFC actually commissioned nodeId into (as
+    // reported in the ownership transfer). When provided it is authoritative for selecting the local
+    // fabric index; kUndefinedCompressedFabricId falls back to inferring it from the JCM state.
     CHIP_ERROR FinalizeCommissioning(NodeId nodeId, bool isJCM, chip::Crypto::P256PublicKey & trustedIcacPublicKeyB,
-                                     uint16_t peerAdminJFAdminClusterEndpointId);
+                                     uint16_t peerAdminJFAdminClusterEndpointId,
+                                     CompressedFabricId commissionedCompressedFabricId = kUndefinedCompressedFabricId);
 
     void SetJFARpc(JFARpc & aJFARpc);
     JFARpc * GetJFARpc();
@@ -281,6 +285,13 @@ protected:
     // JFA-B, which must be registered in the anchor JFA-A's authoritative JointFabricDatastore
     // NodeList. Set in FinalizeCommissioning and used by the register-in-JFA-A flow.
     NodeId mNewNodeId = kUndefinedNodeId;
+    // Local fabric index the device was finalized on (the fabric it was actually commissioned into).
+    // Registration in the anchor JFA-A datastore only applies when this is the joint fabric.
+    FabricIndex mNewNodeFabricIndex = kUndefinedFabricIndex;
+
+    // Map a compressed fabric id reported by JFC to the matching local fabric index, or
+    // kUndefinedFabricIndex when no local fabric matches.
+    FabricIndex FindFabricIndexByCompressedFabricId(CompressedFabricId compressedFabricId) const;
 
 
 
