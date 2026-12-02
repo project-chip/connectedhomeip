@@ -233,10 +233,11 @@ class TC_DA_1_9(MatterTestCommissioner):
                             resp = 'N'
                     else:
                         resp = self.wait_for_user_input(prompt_msg)
-
-                    commissioning_success = resp is not None and resp.lower() == 'y'
                 finally:
                     app_process.terminate()
+
+            asserts.assert_is_not_none(resp, "No response received from commissioning prompt")
+            commissioning_success = resp.lower() == 'y'
 
             asserts.assert_equal(
                 commissioning_success,
