@@ -76,7 +76,9 @@ public:
     // After this call, the next GenerateNOCChain invocation will produce a NOC
     // signed by the anchor ICAC key (mAnchorIntermediateIssuer) and return the
     // Fabric-A RCAC, enabling devices originally on Fabric B to join Fabric A.
-    void SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk);
+    // Returns CHIP_NO_ERROR only once the materials are installed in memory; the result is
+    // reported back to JFA-B as the JF_MATERIALS installation acknowledgment.
+    CHIP_ERROR SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk);
     bool HasJFMaterials() const { return mHasJFMaterials; }
     void ClearJFMaterials();
 
@@ -85,6 +87,16 @@ public:
     chip::ByteSpan GetJFMaterialsICAC() const { return chip::ByteSpan(mJFMaterialsICAC, mJFMaterialsICACLen); }
     chip::ByteSpan GetJFMaterialsRCAC() const { return chip::ByteSpan(mJFMaterialsRCAC, mJFMaterialsRCACLen); }
     chip::ByteSpan GetJFMaterialsIPK() const { return chip::ByteSpan(mJFMaterialsIPK, mJFMaterialsIPKLen); }
+
+    // Compressed fabric id of the fabric under which GenerateNOCChain issued the NOC for nodeId
+    // (Fabric A when JF materials were in use at issue time, otherwise the local fabric). Returns
+    // kUndefinedCompressedFabricId if no NOC was issued for that node by this issuer instance.
+    // This captures the fabric decision at NOC issue time, which is what determines where the
+    // device's operational identity actually lives.
+    CompressedFabricId GetIssuedCompressedFabricId(NodeId nodeId) const
+    {
+        return (mLastIssuedNodeId == nodeId) ? mLastIssuedCompressedFabricId : kUndefinedCompressedFabricId;
+    }
 
     void SetNodeIdForNextNOCRequest(NodeId nodeId) override
     {
@@ -177,6 +189,10 @@ private:
     size_t mJFMaterialsRCACLen = 0;
     uint8_t mJFMaterialsIPK[chip::Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES];
     size_t mJFMaterialsIPKLen = 0;
+
+    // Fabric recorded for the most recent NOC issued by GenerateNOCChain (one commissioning at a time).
+    NodeId mLastIssuedNodeId                        = kUndefinedNodeId;
+    CompressedFabricId mLastIssuedCompressedFabricId = kUndefinedCompressedFabricId;
 };
 
 } // namespace CustomCredentialsIssuer

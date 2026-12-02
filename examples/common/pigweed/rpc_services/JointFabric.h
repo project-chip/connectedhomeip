@@ -34,9 +34,10 @@ private:
     struct OwnershipTransferContext
     {
         OwnershipTransferContext(uint64_t nodeId, bool jcm, chip::ByteSpan trustedIcacPublicKeyB,
-                                 uint16_t peerAdminJFAdminClusterEndpointId) :
+                                 uint16_t peerAdminJFAdminClusterEndpointId, chip::CompressedFabricId compressedFabricId) :
             mNodeId(nodeId),
-            mJCM(jcm), mPeerAdminJFAdminClusterEndpointId(peerAdminJFAdminClusterEndpointId)
+            mJCM(jcm), mPeerAdminJFAdminClusterEndpointId(peerAdminJFAdminClusterEndpointId),
+            mCompressedFabricId(compressedFabricId)
         {
             memcpy(keyRawBytes, trustedIcacPublicKeyB.data(), chip::Crypto::kP256_PublicKey_Length);
             mTrustedIcacPublicKeyBSerialized = keyRawBytes;
@@ -48,13 +49,17 @@ private:
         chip::Crypto::P256PublicKey mTrustedIcacPublicKeyBSerialized;
 
         uint16_t mPeerAdminJFAdminClusterEndpointId;
+        // Fabric the node was commissioned into, as reported by JFC (0 when not provided).
+        chip::CompressedFabricId mCompressedFabricId;
     };
 
     static void FinalizeCommissioningWork(intptr_t arg)
     {
         OwnershipTransferContext * data = reinterpret_cast<OwnershipTransferContext *>(arg);
-        TEMPORARY_RETURN_IGNORED chip::JFAMgr().FinalizeCommissioning(
-            data->mNodeId, data->mJCM, data->mTrustedIcacPublicKeyBSerialized, data->mPeerAdminJFAdminClusterEndpointId);
+        TEMPORARY_RETURN_IGNORED chip::JFAMgr().FinalizeCommissioning(data->mNodeId, data->mJCM,
+                                                                      data->mTrustedIcacPublicKeyBSerialized,
+                                                                      data->mPeerAdminJFAdminClusterEndpointId,
+                                                                      data->mCompressedFabricId);
         chip::Platform::Delete(data);
     }
 

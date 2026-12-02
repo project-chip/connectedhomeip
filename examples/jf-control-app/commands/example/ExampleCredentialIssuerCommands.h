@@ -63,7 +63,10 @@ public:
     CHIP_ERROR GenerateIcacCsr(chip::MutableByteSpan & generatedIcacCsr) { return mOpCredsIssuer.ObtainICACSR(generatedIcacCsr); }
 
     // Store the cross-signed anchor ICAC, Fabric-A RCAC, and Fabric-A IPK so the next commissioning uses them.
-    void SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk) { mOpCredsIssuer.SetJFMaterials(icac, rcac, ipk); }
+    CHIP_ERROR SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk)
+    {
+        return mOpCredsIssuer.SetJFMaterials(icac, rcac, ipk);
+    }
     // Discard any previously stored JF materials (e.g. on fail-safe expiry or commissioning abort).
     void ClearJFMaterials() { mOpCredsIssuer.ClearJFMaterials(); }
 
@@ -72,6 +75,10 @@ public:
     chip::ByteSpan GetJFMaterialsICAC() const { return mOpCredsIssuer.GetJFMaterialsICAC(); }
     chip::ByteSpan GetJFMaterialsRCAC() const { return mOpCredsIssuer.GetJFMaterialsRCAC(); }
     chip::ByteSpan GetJFMaterialsIPK() const { return mOpCredsIssuer.GetJFMaterialsIPK(); }
+    chip::CompressedFabricId GetIssuedCompressedFabricId(chip::NodeId nodeId) const
+    {
+        return mOpCredsIssuer.GetIssuedCompressedFabricId(nodeId);
+    }
 
     // Cross-sign an ICAC CSR received from a commissionee using the anchor fabric PKI.
     CHIP_ERROR SignICAC(chip::ByteSpan csr, chip::FabricId anchorFabricId, chip::MutableByteSpan & icac)

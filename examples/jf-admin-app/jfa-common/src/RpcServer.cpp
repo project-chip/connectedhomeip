@@ -36,6 +36,12 @@ MutableByteSpan deviceRCACSpan{ deviceRCACBuf };
 uint8_t deviceIPKBuf[Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES] = { 0 };
 MutableByteSpan deviceIPKSpan{ deviceIPKBuf };
 
+// JF_MATERIALS installation acknowledgment from JFC-B.
+std::mutex jfMaterialsAckMutex;
+std::condition_variable jfMaterialsAckCv;
+bool jfMaterialsAckReceived = false;
+bool jfMaterialsInstalled   = false;
+
 
 ::pw::Status JointFabric::TransferOwnership(const ::OwnershipContext & request, ::pw_protobuf_Empty & response)
 {
@@ -56,7 +62,7 @@ MutableByteSpan deviceIPKSpan{ deviceIPKBuf };
 
     OwnershipTransferContext * data = Platform::New<OwnershipTransferContext>(
         request.node_id, request.jcm, ByteSpan(request.trustedIcacPublicKeyB.bytes, request.trustedIcacPublicKeyB.size),
-        request.peerAdminJFAdminClusterEndpointId);
+        request.peerAdminJFAdminClusterEndpointId, static_cast<CompressedFabricId>(request.compressed_fabric_id));
     VerifyOrReturnValue(data, pw::Status::Internal());
     TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(FinalizeCommissioningWork, reinterpret_cast<intptr_t>(data));
 
@@ -106,6 +112,14 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
             ByteSpan(responseBytes.ipk_bytes.bytes, responseBytes.ipk_bytes.size), deviceIPKSpan);
         deviceNOCReceived = true;
         deviceNOCCv.notify_one();
+        break;
+    }
+    case TransactionType::TransactionType_JF_MATERIALS: {
+        // Installation acknowledgment: 1-byte status, 0 = installed.
+        std::lock_guard<std::mutex> lock(jfMaterialsAckMutex);
+        jfMaterialsInstalled   = (responseBytes.response_bytes.size == 1) && (responseBytes.response_bytes.bytes[0] == 0);
+        jfMaterialsAckReceived = true;
+        jfMaterialsAckCv.notify_one();
         break;
     }
     case TransactionType::TransactionType_ICAC_CSR:
@@ -192,6 +206,10 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
     VerifyOrReturnError(anchorRCAC.size() <= sizeof(RequestOptions{}.rcac_bytes.bytes), CHIP_ERROR_BUFFER_TOO_SMALL);
     VerifyOrReturnError(anchorIPK.size() <= sizeof(RequestOptions{}.ipk_bytes.bytes), CHIP_ERROR_BUFFER_TOO_SMALL);
 
+    std::unique_lock<std::mutex> lock(jfMaterialsAckMutex);
+    jfMaterialsAckReceived = false;
+    jfMaterialsInstalled   = false;
+
     RequestOptions requestOptions{};
     requestOptions.transaction_type   = TransactionType::TransactionType_JF_MATERIALS;
     requestOptions.icac_bytes.size    = static_cast<uint16_t>(crossSignedICAC.size());
@@ -208,9 +226,25 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
         return CHIP_ERROR_SHUT_DOWN;
     }
 
-    ChipLogProgress(JointFabric, "PushJFMaterials: sent ICAC (%u bytes) + RCAC (%u bytes) + IPK (%u bytes) to JFC-B",
+    ChipLogProgress(JointFabric, "PushJFMaterials: sent ICAC (%u bytes) + RCAC (%u bytes) + IPK (%u bytes) to JFC-B, awaiting ack",
                     static_cast<unsigned>(crossSignedICAC.size()), static_cast<unsigned>(anchorRCAC.size()),
                     static_cast<unsigned>(anchorIPK.size()));
+
+    // Writing the request only queues it; report success only once JFC-B confirms the materials are
+    // installed, so callers never treat them as active before JFC-B can actually issue Fabric-A NOCs.
+    if (!jfMaterialsAckCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
+                                   [] { return jfMaterialsAckReceived; }))
+    {
+        ChipLogError(JointFabric, "PushJFMaterials: timed out waiting for JFC-B installation ack");
+        return CHIP_ERROR_TIMEOUT;
+    }
+    if (!jfMaterialsInstalled)
+    {
+        ChipLogError(JointFabric, "PushJFMaterials: JFC-B reported JF materials installation failure");
+        return CHIP_ERROR_INTERNAL;
+    }
+
+    ChipLogProgress(JointFabric, "PushJFMaterials: JFC-B acknowledged JF materials installation");
     return CHIP_NO_ERROR;
 }
 

@@ -747,6 +747,68 @@ exit:
     }
 }
 
+// JF materials pushed by JFA-B (JF_MATERIALS transaction), copied out of the RPC buffer so they can
+// be installed on the Matter platform thread (the same thread that runs GenerateNOCChain).
+struct JFMaterialsContext
+{
+    uint8_t mICAC[sizeof(RequestOptions{}.icac_bytes.bytes)];
+    size_t mICACLen = 0;
+    uint8_t mRCAC[sizeof(RequestOptions{}.rcac_bytes.bytes)];
+    size_t mRCACLen = 0;
+    uint8_t mIPK[sizeof(RequestOptions{}.ipk_bytes.bytes)];
+    size_t mIPKLen = 0;
+};
+
+// Install the JF materials and acknowledge the result to JFA-B. JFA-B treats the materials as
+// active only after it receives a successful acknowledgment, so JFC-B must not report success
+// before the credential issuer actually holds them.
+static void InstallJFMaterialsWork(intptr_t arg)
+{
+    // Static storage for the same pw_rpc call.cc:136 reason documented in GenerateReplyWork.
+    static ::pw::rpc::NanopbUnaryReceiver<::pw_protobuf_Empty> call;
+
+    JFMaterialsContext * ctx = reinterpret_cast<JFMaterialsContext *>(arg);
+    CHIP_ERROR err           = CHIP_ERROR_INCORRECT_STATE;
+    Response rsp             = Response_init_zero;
+
+    VerifyOrExit(ctx != nullptr, ChipLogError(JointFabric, "InstallJFMaterialsWork: invalid context"));
+
+    if (pkiProviderCredentialIssuer != nullptr)
+    {
+        err = (static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer))
+                  ->SetJFMaterials(ByteSpan(ctx->mICAC, ctx->mICACLen), ByteSpan(ctx->mRCAC, ctx->mRCACLen),
+                                   ByteSpan(ctx->mIPK, ctx->mIPKLen));
+    }
+    else
+    {
+        ChipLogError(JointFabric, "InstallJFMaterialsWork: no PKI provider");
+    }
+
+    if (err == CHIP_NO_ERROR)
+    {
+        ChipLogProgress(JointFabric, "InstallJFMaterialsWork: JF materials installed, acknowledging to JFA-B");
+    }
+    else
+    {
+        ChipLogError(JointFabric, "InstallJFMaterialsWork: installation failed: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+
+    // Acknowledge with a 1-byte status: 0 = installed, non-zero = installation failed.
+    rsp.transaction_type        = TransactionType::TransactionType_JF_MATERIALS;
+    rsp.response_bytes.bytes[0] = (err == CHIP_NO_ERROR) ? 0 : 1;
+    rsp.response_bytes.size     = 1;
+
+    call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
+    VerifyOrExit(call.active(), ChipLogError(JointFabric, "InstallJFMaterialsWork: stream error"));
+    VerifyOrExit(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "InstallJFMaterialsWork: stream error"));
+
+exit:
+    if (ctx != nullptr)
+    {
+        Platform::Delete(ctx);
+    }
+}
+
 void OnGetStreamOnNext(const RequestOptions & requestOptions)
 {
     ChipLogProgress(JointFabric, "OnGetStreamOnNext, fabricId: %ld, transaction_type=%d, csr_bytes.size=%u, node_id=0x%016" PRIx64,
@@ -758,16 +820,21 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
 
     if (requestOptions.transaction_type == TransactionType_JF_MATERIALS)
     {
-
-        // Store JF materials in the credential issuer so GenerateNOCChain uses them for
-        // the next Fabric-B device migration commissioning.
-        if (pkiProviderCredentialIssuer != nullptr)
+        // Install the JF materials on the platform thread and acknowledge the result to JFA-B,
+        // which only starts treating new commissionees as Fabric-A devices after a successful ack.
+        JFMaterialsContext * ctx = Platform::New<JFMaterialsContext>();
+        if (ctx == nullptr)
         {
-            chip::ByteSpan icacSpan(requestOptions.icac_bytes.bytes, requestOptions.icac_bytes.size);
-            chip::ByteSpan rcacSpan(requestOptions.rcac_bytes.bytes, requestOptions.rcac_bytes.size);
-            chip::ByteSpan ipkSpan(requestOptions.ipk_bytes.bytes, requestOptions.ipk_bytes.size);
-            (static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer))->SetJFMaterials(icacSpan, rcacSpan, ipkSpan);
+            ChipLogError(JointFabric, "OnGetStreamOnNext: no memory for JF materials");
+            return;
         }
+        ctx->mICACLen = requestOptions.icac_bytes.size;
+        memcpy(ctx->mICAC, requestOptions.icac_bytes.bytes, ctx->mICACLen);
+        ctx->mRCACLen = requestOptions.rcac_bytes.size;
+        memcpy(ctx->mRCAC, requestOptions.rcac_bytes.bytes, ctx->mRCACLen);
+        ctx->mIPKLen = requestOptions.ipk_bytes.size;
+        memcpy(ctx->mIPK, requestOptions.ipk_bytes.bytes, ctx->mIPKLen);
+        TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(InstallJFMaterialsWork, reinterpret_cast<intptr_t>(ctx));
         return;
     }
 
@@ -876,6 +943,22 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
 
                 request.peerAdminJFAdminClusterEndpointId = info.adminEndpointId;
             }
+
+            // Tell JFA which fabric this node was actually commissioned into, so it does not have to
+            // infer it from its own (possibly already changed) JCM state at finalization time. Use the
+            // fabric recorded when the node's NOC was issued (Fabric A if JF materials were in use at
+            // that moment, else the local fabric); fall back to the commissioner's own fabric.
+            CompressedFabricId commissionedCfid = kUndefinedCompressedFabricId;
+            if (mCredIssuerCmds != nullptr)
+            {
+                commissionedCfid =
+                    static_cast<ExampleCredentialIssuerCommands *>(mCredIssuerCmds)->GetIssuedCompressedFabricId(nodeId);
+            }
+            if (commissionedCfid == kUndefinedCompressedFabricId)
+            {
+                commissionedCfid = CurrentCommissioner().GetCompressedFabricId();
+            }
+            request.compressed_fabric_id = commissionedCfid;
 
             // Static storage so the call object is not destroyed at scope exit while its own
             // OnRPCTransferDone callback is still executing (same pw_rpc call.cc:136 deadlock-guard

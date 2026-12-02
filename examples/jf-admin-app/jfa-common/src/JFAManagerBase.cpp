@@ -71,7 +71,7 @@ CHIP_ERROR JFAManagerBase::GetJointFabricMode(uint8_t & jointFabricMode)
 }
 
 CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256PublicKey & trustedIcacPublicKeyB,
-                                                 uint16_t endpointId)
+                                                 uint16_t endpointId, CompressedFabricId commissionedCompressedFabricId)
 {
     if (jfFabricIndex == kUndefinedFabricId)
     {
@@ -100,8 +100,27 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     // AnnounceJointFabricAdministrator, which happens before the ICAC exchange installs the Fabric-A
     // JF materials on JFC-B. A device commissioned in that window still lives on the local fabric,
     // so only switch to Fabric A once the JF materials are actually active.
+    //
+    // The authoritative source is the fabric JFC reports in the ownership transfer: it is recorded
+    // when the device's NOC is issued, so it stays correct even if the JF materials became active
+    // (or were cleared) between the device's NOC issuance and this finalization. The JCM-state
+    // inference below is only a fallback for JFCs that do not report it.
     FabricIndex finalizeFabricIndex = jfFabricIndex;
-    if (IsJointFabricCommissioningActive())
+    if (commissionedCompressedFabricId != kUndefinedCompressedFabricId)
+    {
+        FabricIndex reported = FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId);
+        if (reported == kUndefinedFabricIndex)
+        {
+            ChipLogError(JointFabric,
+                         "FinalizeCommissioning: no local fabric matches commissioned compressed fabric id 0x" ChipLogFormatX64,
+                         ChipLogValueX64(commissionedCompressedFabricId));
+            return CHIP_ERROR_NOT_FOUND;
+        }
+        finalizeFabricIndex = reported;
+        ChipLogProgress(JointFabric, "FinalizeCommissioning: device commissioned on fabric index %u (reported by JFC)",
+                        static_cast<unsigned>(finalizeFabricIndex));
+    }
+    else if (IsJointFabricCommissioningActive())
     {
         finalizeFabricIndex = mPeerJFAFabricIndex;
         ChipLogProgress(JointFabric,
@@ -114,7 +133,8 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     // Remember the node just commissioned so that, once CommissioningComplete succeeds, it can be
     // registered in the anchor JFA-A's authoritative JointFabricDatastore NodeList when this JFA-B
     // is operating inside the Joint Fabric (post node-migration).
-    mNewNodeId = nodeId;
+    mNewNodeId          = nodeId;
+    mNewNodeFabricIndex = finalizeFabricIndex;
 
     if (!isJCM)
     {
@@ -139,6 +159,19 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     ConnectToNode(scopedNodeId, isJCM ? kJCMCommissioning : kStandardCommissioningComplete);
 
     return CHIP_NO_ERROR;
+}
+
+FabricIndex JFAManagerBase::FindFabricIndexByCompressedFabricId(CompressedFabricId compressedFabricId) const
+{
+    VerifyOrReturnValue(mServer != nullptr, kUndefinedFabricIndex);
+    for (const auto & fb : mServer->GetFabricTable())
+    {
+        if (fb.GetCompressedFabricId() == compressedFabricId)
+        {
+            return fb.GetFabricIndex();
+        }
+    }
+    return kUndefinedFabricIndex;
 }
 
 void JFAManagerBase::SetJFARpc(JFARpc & aJFARpc)
@@ -742,7 +775,10 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
             // the device session and connect to the peer JFA-A to run the AddPendingNode/RefreshNode
             // registration flow. Return early so the trailing generic ReleaseSession() below does
             // not tear down the session we are about to establish.
-            if (jfaManager->IsJointFabricCommissioningActive())
+            // Decide from the fabric this device was actually finalized on, not from the current JCM
+            // state, so a device commissioned on the local fabric is never registered in JFA-A.
+            if (jfaManager->mPeerJFANodeId != kUndefinedNodeId && jfaManager->mPeerJFAFabricIndex != kUndefinedFabricIndex &&
+                jfaManager->mNewNodeFabricIndex == jfaManager->mPeerJFAFabricIndex)
             {
                 ChipLogProgress(JointFabric,
                                 "OnCommissioningCompleteResponse: registering new node 0x" ChipLogFormatX64

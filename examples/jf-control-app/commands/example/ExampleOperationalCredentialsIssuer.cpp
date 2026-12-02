@@ -562,6 +562,10 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
     VerifyOrReturnError(rcac.Alloc(kMaxDERCertLength), CHIP_ERROR_NO_MEMORY);
     MutableByteSpan rcacSpan(rcac.Get(), kMaxDERCertLength);
 
+    // Fabric the NOC is issued under; recorded below so the ownership transfer can tell JFA which
+    // fabric this node was really commissioned into.
+    FabricId issuedFabricId = mNextFabricId;
+
     if (mHasJFMaterials)
     {
         // Use the cross-signed ICAC and Fabric-A RCAC received from JFA-A.
@@ -595,6 +599,7 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
         // Extract the fabricId from the cross-signed ICAC.
         FabricId anchorFabricId;
         ReturnErrorOnFailure(icac_dn.GetCertFabricId(anchorFabricId));
+        issuedFabricId = anchorFabricId;
 
         ChipDN noc_dn;
         ReturnErrorOnFailure(noc_dn.AddAttribute_MatterFabricId(anchorFabricId));
@@ -608,6 +613,24 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
     {
         ReturnErrorOnFailure(
             GenerateNOCChainAfterValidation(assignedId, mNextFabricId, mNextCATs, pubkey, rcacSpan, icacSpan, nocSpan));
+    }
+
+    // Record the compressed fabric id of the fabric this NOC belongs to (root public key + fabric id).
+    {
+        P256PublicKey rootPubkey;
+        CompressedFabricId compressedFabricId = kUndefinedCompressedFabricId;
+        if (ExtractPubkeyFromX509Cert(rcacSpan, rootPubkey) == CHIP_NO_ERROR &&
+            GenerateCompressedFabricId(rootPubkey, issuedFabricId, compressedFabricId) == CHIP_NO_ERROR)
+        {
+            mLastIssuedNodeId             = assignedId;
+            mLastIssuedCompressedFabricId = compressedFabricId;
+        }
+        else
+        {
+            ChipLogError(Controller, "GenerateNOCChain: could not compute compressed fabric id for issued NOC");
+            mLastIssuedNodeId             = kUndefinedNodeId;
+            mLastIssuedCompressedFabricId = kUndefinedCompressedFabricId;
+        }
     }
 
     // The below static assert validates a key assumption in types used (needed for public API conformance)
@@ -795,15 +818,19 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SignDeviceNOC(const ByteSpan & n
     return CHIP_NO_ERROR;
 }
 
-void ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk)
-
+CHIP_ERROR ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk)
 {
-    VerifyOrReturn(icac.size() <= sizeof(mJFMaterialsICAC),
-                   ChipLogError(Controller, "SetJFMaterials: ICAC too large (%u bytes)", static_cast<unsigned>(icac.size())));
-    VerifyOrReturn(rcac.size() <= sizeof(mJFMaterialsRCAC),
-                   ChipLogError(Controller, "SetJFMaterials: RCAC too large (%u bytes)", static_cast<unsigned>(rcac.size())));
-    VerifyOrReturn(ipk.size() <= sizeof(mJFMaterialsIPK),
-                   ChipLogError(Controller, "SetJFMaterials: IPK too large (%u bytes)", static_cast<unsigned>(ipk.size())));
+    VerifyOrReturnError(!icac.empty() && !rcac.empty() && ipk.size() == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES,
+                        CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(Controller, "SetJFMaterials: incomplete materials (ICAC=%u, RCAC=%u, IPK=%u bytes)",
+                                     static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
+                                     static_cast<unsigned>(ipk.size())));
+    VerifyOrReturnError(icac.size() <= sizeof(mJFMaterialsICAC), CHIP_ERROR_BUFFER_TOO_SMALL,
+                        ChipLogError(Controller, "SetJFMaterials: ICAC too large (%u bytes)", static_cast<unsigned>(icac.size())));
+    VerifyOrReturnError(rcac.size() <= sizeof(mJFMaterialsRCAC), CHIP_ERROR_BUFFER_TOO_SMALL,
+                        ChipLogError(Controller, "SetJFMaterials: RCAC too large (%u bytes)", static_cast<unsigned>(rcac.size())));
+    VerifyOrReturnError(ipk.size() <= sizeof(mJFMaterialsIPK), CHIP_ERROR_BUFFER_TOO_SMALL,
+                        ChipLogError(Controller, "SetJFMaterials: IPK too large (%u bytes)", static_cast<unsigned>(ipk.size())));
 
     memcpy(mJFMaterialsICAC, icac.data(), icac.size());
     mJFMaterialsICACLen = icac.size();
@@ -837,6 +864,7 @@ void ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan icac, ch
     ChipLogProgress(Controller, "SetJFMaterials: stored ICAC=%u bytes, RCAC=%u bytes, IPK=%u bytes",
                     static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
                     static_cast<unsigned>(ipk.size()));
+    return CHIP_NO_ERROR;
 }
 
 void ExampleOperationalCredentialsIssuer::ClearJFMaterials()

@@ -23,6 +23,11 @@ message OwnershipContext {
   bool jcm = 2; // should be set to true if jf-admin-app has to finalize the jcm process
   bytes trustedIcacPublicKeyB = 3; // see spec., JCM steps
   uint32 peerAdminJFAdminClusterEndpointId = 4;
+  // Compressed fabric id of the fabric on which JFC commissioned this node (the fabric whose
+  // credentials the node's NOC was issued under). JFA uses it to select the matching local fabric
+  // index when finalizing commissioning, instead of inferring it from its current JCM state.
+  // 0 (kUndefinedCompressedFabricId) means "not provided"; JFA then falls back to its own state.
+  uint64 compressed_fabric_id = 5;
 }
 
 enum TransactionType {
@@ -30,6 +35,8 @@ enum TransactionType {
   CROSS_SIGNED_ICAC = 1;
   // JFA-A pushes the cross-signed ICAC and Fabric-A RCAC to JFC-B so
   // that JFC-B can issue NOCs for Fabric-B devices being migrated to Fabric A.
+  // JFC-B acknowledges with a Response of this type once the materials are installed;
+  // response_bytes carries a 1-byte status (0 = installed, non-zero = installation failed).
   JF_MATERIALS = 2;
   // JFA-B tells JFC-B to discard previously received JF materials (e.g. on
   // fail-safe expiry or commissioning abort).
