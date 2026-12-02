@@ -213,13 +213,17 @@ void Manager::OnFabricRemoved(const chip::FabricTable &, chip::FabricIndex fabri
     {
         if (it->fabricIndex == fabricIndex)
         {
-            LogErrorOnFailure(mBindingTable.RemoveAt(it));
+            CHIP_ERROR err = mBindingTable.RemoveAt(it);
+            LogErrorOnFailure(err);
+            VerifyOrReturn(!mIsShuttingDown);
+            VerifyOrReturn(err != CHIP_ERROR_INCORRECT_STATE && err != CHIP_ERROR_INVALID_ARGUMENT);
         }
         else
         {
             ++it;
         }
     }
+    VerifyOrReturn(!mIsShuttingDown);
     mInitParams.mCASESessionManager->ReleaseSessionsForFabric(fabricIndex);
 }
 

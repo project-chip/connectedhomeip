@@ -366,6 +366,74 @@ TEST_F(TestBindingManager, FabricRemovalPersistsDeletionBeforeReleaseCallbackShu
     EXPECT_EQ(record.released, 1);
 }
 
+TEST_F(TestBindingManager, FabricRemovalStopsWhenTableListenerShutsDownManager)
+{
+    for (const auto bindingCount : { 1u, 2u })
+    {
+        gRecord = HandlerRecord{};
+        Binding::Manager manager;
+        ASSERT_SUCCESS(manager.Init({ &GetFabricTable(), &mCASESessionManager, &mStorage, false }));
+        auto cleanup = MakeDefer([&] { manager.Shutdown(); });
+        manager.RegisterBoundDeviceChangedHandler(TestBoundDeviceChangedHandler);
+        manager.RegisterBoundDeviceContextReleaseHandler(TestContextReleaseHandler);
+        auto & table = manager.GetBindingTable();
+        for (uint8_t i = 0; i < bindingCount; ++i)
+        {
+            ASSERT_SUCCESS(
+                table.Add(Binding::TableEntry::ForNode(kUnknownFabric, NodeId{ 0x1234 } + i, kLocalEndpoint, 2, kTestClusterId)));
+        }
+        ASSERT_SUCCESS(manager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &mContext));
+        EXPECT_EQ(gRecord.releaseCount, 0);
+
+        class ShutdownListener : public Binding::Table::Listener
+        {
+        public:
+            explicit ShutdownListener(Binding::Manager & bindingManager) : mManager(bindingManager) {}
+            void OnBindingsChanged(EndpointId) override
+            {
+                ++calls;
+                mManager.Shutdown();
+                EXPECT_EQ(gRecord.releaseCount, 0);
+            }
+            int calls = 0;
+
+        private:
+            Binding::Manager & mManager;
+        } listener(manager);
+        table.AddListener(listener);
+
+        static_cast<FabricTable::Delegate &>(manager).OnFabricRemoved(GetFabricTable(), kUnknownFabric);
+
+        EXPECT_EQ(listener.calls, 1);
+        EXPECT_EQ(table.Size(), bindingCount - 1);
+        EXPECT_EQ(gRecord.releaseCount, 1);
+        Binding::Table stored;
+        stored.SetPersistentStorage(&mStorage);
+        ASSERT_SUCCESS(stored.LoadFromStorage());
+        EXPECT_EQ(stored.Size(), bindingCount - 1);
+        manager.Shutdown();
+        EXPECT_EQ(gRecord.releaseCount, 1);
+    }
+}
+
+TEST_F(TestBindingManager, FabricRemovalStopsWhenStorageIsUnavailable)
+{
+    auto & table       = mManager.GetBindingTable();
+    const auto binding = Binding::TableEntry::ForGroup(kUnknownFabric, 1, kLocalEndpoint, kTestClusterId);
+    ASSERT_SUCCESS(table.Add(binding));
+    table.SetPersistentStorage(nullptr);
+
+    static_cast<FabricTable::Delegate &>(mManager).OnFabricRemoved(GetFabricTable(), kUnknownFabric);
+
+    ASSERT_EQ(table.Size(), 1u);
+    EXPECT_EQ(*table.begin(), binding);
+    Binding::Table stored;
+    stored.SetPersistentStorage(&mStorage);
+    ASSERT_SUCCESS(stored.LoadFromStorage());
+    ASSERT_EQ(stored.Size(), 1u);
+    EXPECT_EQ(*stored.begin(), binding);
+}
+
 TEST_F(TestBindingManager, ShutdownRejectsRequestsFromReleaseCallbacks)
 {
     struct Record
