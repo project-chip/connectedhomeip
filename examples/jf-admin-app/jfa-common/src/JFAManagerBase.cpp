@@ -507,6 +507,16 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
     ChipLogError(JointFabric, "Failed to establish connection to 0x" ChipLogFormatX64 " on fabric index %d",
                  ChipLogValueX64(peerId.GetNodeId()), peerId.GetFabricIndex());
 
+    // A failed connection during device migration (the initial AddNOC connection or the
+    // CommissioningComplete reconnect on Fabric A) must not stall the migration on the unreachable
+    // device. FinishCurrentMigration releases the session and advances to the next device. Other
+    // actions keep the release-only behavior.
+    if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete)
+    {
+        jfaManager->FinishCurrentMigration(error);
+        return;
+    }
+
     jfaManager->ReleaseSession();
 }
 
