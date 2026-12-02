@@ -40,7 +40,7 @@ def create_topology_problem(endpoint: int, message: str):
     return ProblemNotice(test_name="Tree graph", location=location, severity=ProblemSeverity.ERROR, problem=f"Bad topology on endpoint {endpoint}: {message}")
 
 
-def validate_parts_list(endpoint: int,  endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
+def validate_parts_and_device_type_lists(endpoint: int, endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
     e = endpoint_dict.get(endpoint)
     if e is None:
         return [create_topology_problem(endpoint, "Endpoint doesn't exist")]
@@ -50,21 +50,25 @@ def validate_parts_list(endpoint: int,  endpoint_dict: dict[int, Any]) -> list[P
     p = d.get(Clusters.Descriptor.Attributes.PartsList)
     if p is None:
         return [create_topology_problem(endpoint, "PartsList attribute missing")]
+    dt = d.get(Clusters.Descriptor.Attributes.DeviceTypeList)
+    if dt is None:
+        return [create_topology_problem(endpoint, "DeviceTypeList attribute missing")]
 
     problems: list[ProblemNotice] = []
     if len(p) != len(set(p)):
         problems.append(create_topology_problem(endpoint, "Duplicate endpoint ids found in the partsList attribute"))
     if endpoint in p:
         problems.append(create_topology_problem(endpoint, "PartsList attribute contains its own endpoint"))
-    if not set(p) < set(endpoint_dict.keys()):
+    unknown = set(p) - set(endpoint_dict.keys())
+    if unknown:
         problems.append(create_topology_problem(
-            endpoint, f"Unknown endpoints {set(p) - set(endpoint_dict.keys())} in partsList attribute"))
+            endpoint, f"Unknown endpoints {unknown} in partsList attribute"))
 
     return problems
 
 
 def parts_list(endpoint: int, endpoint_dict: dict[int, Any]) -> set[int]:
-    """Assumes that validate_parts_list returns no problems on this endpoint"""
+    """Assumes that `validate_parts_and_device_type_lists` returns no problems on this endpoint"""
     return set(endpoint_dict[endpoint][Clusters.Descriptor].get(Clusters.Descriptor.Attributes.PartsList))
 
 
@@ -95,7 +99,7 @@ def separate_endpoint_types(endpoint_dict: dict[int, Any]) -> tuple[list[int], l
 
 def validate_root_parts_list(endpoint_dict: dict[int, Any]) -> list[ProblemNotice]:
     problems: list[ProblemNotice] = []
-    problems.extend(validate_parts_list(0, endpoint_dict))
+    problems.extend(validate_parts_and_device_type_lists(0, endpoint_dict))
     if problems:
         return problems
 
@@ -277,9 +281,10 @@ def validate_flat_endpoints(endpoint_dict: dict[int, Any]) -> list[ProblemNotice
         sub_children = set()
         for child in pl:
             sub_children.update(get_all_descendants(child, endpoint_dict))
-        if not sub_children < pl:
+        missing = sub_children - pl
+        if missing:
             problems.append(create_topology_problem(
-                endpoint, f"Flat endpoint partsList attribute doesn't contain all its descendants. Missing endpoints: {sub_children - pl}"))
+                endpoint, f"Flat endpoint partsList attribute doesn't contain all its descendants. Missing endpoints: {missing}"))
 
     return problems
 
@@ -300,22 +305,30 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
     endpoint_dict = deepcopy(endpoint_dict)
     problems: list[ProblemNotice] = []
 
+    if 0 not in endpoint_dict:
+        return {}, [create_topology_problem(0, "Root endpoint missing")]
+
     for ep in endpoint_dict:
-        problems.extend(validate_parts_list(ep, endpoint_dict))
+        problems.extend(validate_parts_and_device_type_lists(ep, endpoint_dict))
 
     # fix self references, duplicates, non existent endpoints and unreachable parts lists, so we can detect other problems that are not connected to this.
     for problem in problems:
         ep = cast(ClusterPathLocation, problem.location).endpoint_id
-        if endpoint_dict.get(ep) is not None and endpoint_dict[ep].get(Clusters.Descriptor) is not None and endpoint_dict[ep][Clusters.Descriptor].get(Clusters.Descriptor.Attributes.PartsList) is not None:
-            # deduplicate and remove endpoints that do not exist and remove itself if present
-            pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep}
-            endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = sorted(pl_set)
-        else:
-            # if parts list is not reachable, make it empty
+        # if some things are missing, create them.
+        if ep not in endpoint_dict:
             endpoint_dict[ep] = {}
+        if Clusters.Descriptor not in endpoint_dict[ep]:
             endpoint_dict[ep][Clusters.Descriptor] = {}
+        if Clusters.Descriptor.Attributes.PartsList not in endpoint_dict[ep][Clusters.Descriptor]:
             endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = []
-            # for our purposes this is enough
+        if Clusters.Descriptor.Attributes.DeviceTypeList not in endpoint_dict[ep][Clusters.Descriptor]:
+            endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList] = []
+        # for our purposes this is enough
+
+        # deduplicate and remove endpoints that do not exist and remove itself if present
+        pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep}
+        endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = sorted(pl_set)
+
 
     problems.extend(validate_root_parts_list(endpoint_dict))
 

@@ -272,7 +272,7 @@ from matter.testing.runner import TestStep, default_matter_test_main
 from matter.testing.taglist_and_topology_test import (create_device_type_list_for_root, create_device_type_lists,
                                                       create_topology_problem, find_tag_list_problems, find_tree_roots,
                                                       get_all_descendants, get_direct_children, parts_list_problems,
-                                                      separate_endpoint_types, validate_flat_endpoints, validate_parts_list,
+                                                      separate_endpoint_types, validate_flat_endpoints, validate_parts_and_device_type_lists,
                                                       validate_root_parts_list)
 from matter.tlv import uint
 
@@ -902,21 +902,24 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             3, "For each endpoint on the DUT (including EP 0), verify the PartsList in the Descriptor cluster on that endpoint does not include itself")
         problems = []
         for ep in self.endpoints:
-            problems.extend(validate_parts_list(ep, self.endpoints))
+            problems.extend(validate_parts_and_device_type_lists(ep, self.endpoints))
         if problems:
             self.problems.extend(problems)
             self.fail_current_test(
                 "Problems with one or more endpoints not having partsList attributes or containing themselves in their own partsList")
 
         self.print_step(4, "Separate endpoints into flat and tree style")
-        flat, tree = separate_endpoint_types(self.endpoints)
+        _, tree = separate_endpoint_types(self.endpoints)
 
         self.print_step(5, "Check for cycles in the tree endpoints")
 
+        problems = []
         for ep in tree:
             if ep in get_all_descendants(ep, self.endpoints):
-                self.problems.append(create_topology_problem(ep, "Endpoint appears in its descendants, indicates a cycle"))
-                self.fail_current_test()
+                problems.append(create_topology_problem(ep, "Endpoint appears in its descendants, indicates a cycle"))
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test()
 
         self.print_step(6, "Check flat lists include all sub ids")
         problems = validate_flat_endpoints(self.endpoints)
@@ -1038,6 +1041,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
 
     def test_TC_DESC_2_2(self):
         CONTENT_APP_DEVICE_TYPE = 0x0024
+        BRIDGED_NODE_DEVICE_TYPE = 0x0013
 
         self.print_step(0, "Wildcard read of device - already done")
 
@@ -1053,6 +1057,12 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             )
         ]
         roots = find_tree_roots(tree, self.endpoints)
+
+        # add bridge nodes with non empty partslists to roots. Unlike aggregators, these flat endpoints do not have nodelabels, so we need to check tag lists for them.
+        for endpoint_id, endpoint in self.endpoints.items():
+            if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
+                roots.add(endpoint_id)
+
 
         self.print_step(
             1.1, "For each tree root, go through each of the children and add their endpoint IDs to a list of device types based on the DeviceTypes list")

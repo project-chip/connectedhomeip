@@ -82,6 +82,7 @@ TEST_F(TestBridgedNode, TestFullFamilyComposition)
     ASSERT_TRUE(it.Next());
     ovenRelatedEndpointIds.insert(it.GetValue());
     ASSERT_FALSE(it.Next());
+    EXPECT_SUCCESS(it.GetStatus());
     EXPECT_EQ(ovenRelatedEndpointIds,
               std::set<EndpointId>({ oven.GetEndpointId(), oven.GetCavity(0).GetEndpointId(), oven.Surface().GetEndpointId() }));
 
