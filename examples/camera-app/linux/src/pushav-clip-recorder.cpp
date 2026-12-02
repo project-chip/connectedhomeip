@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
@@ -316,6 +317,22 @@ void AppendSegmentTimeline(std::vector<std::string> & outputLines, const std::st
     outputLines.push_back(indent + "</SegmentTimeline>");
 }
 
+struct TransportStoppedEvent
+{
+    chip::app::Clusters::PushAvStreamTransportServer * server;
+    uint16_t connectionID;
+    chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum triggerType;
+    uint64_t sessionNumber;
+};
+
+// Runs on the CHIP thread through PlatformMgr().ScheduleWork(); takes ownership of the TransportStoppedEvent.
+void NotifyTransportStoppedOnChipThread(intptr_t arg)
+{
+    auto * event = reinterpret_cast<TransportStoppedEvent *>(arg);
+    event->server->NotifyTransportStopped(event->connectionID, event->triggerType, chip::MakeOptional(event->sessionNumber));
+    chip::Platform::Delete(event);
+}
+
 } // namespace
 
 bool PushAVClipRecorder::IsH264IFrame(const uint8_t * data, unsigned int length)
@@ -471,10 +488,7 @@ void PushAVClipRecorder::Start()
         mDeinitializeRecorder = true;
     }
 
-    if (mWorkerThread.joinable())
-    {
-        mWorkerThread.join();
-    }
+    WaitForWorkerExit();
 
     SetRecorderStatus(true);
     mWorkerThread = std::thread(&PushAVClipRecorder::StartClipRecording, this);
@@ -482,31 +496,43 @@ void PushAVClipRecorder::Start()
                     mClipInfo.mTrackName.c_str());
 }
 
+void PushAVClipRecorder::WaitForWorkerExit()
+{
+    if (mWorkerThread.joinable())
+    {
+        mWorkerThread.join();
+    }
+}
+
 void PushAVClipRecorder::Stop()
 {
     mDeinitializeRecorder = true;
+    // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
+    const uint64_t sessionNumber = mClipInfo.mSessionNumber;
     if (GetRecorderStatus())
     {
         SetRecorderStatus(false);
 
-        // Call the cluster server's NotifyTransportStopped method asynchronously to prevent blocking
+        // The event is posted to the CHIP event queue, which runs work in order, so this End is reported before the Begin of
+        // any session started after it.
         if (mPushAvStreamTransportServer != nullptr)
         {
-            ChipLogProgress(Camera,
-                            "PushAVClipRecorder::~PushAVClipRecorder - Scheduling async cluster server API call for connection %u",
-                            mConnectionID);
+            auto * event = chip::Platform::New<TransportStoppedEvent>(
+                TransportStoppedEvent{ mPushAvStreamTransportServer, mConnectionID, mTriggerType, sessionNumber });
 
-            uint16_t connectionID = mConnectionID;
-            auto triggerType      = mTriggerType;
-            auto * server         = mPushAvStreamTransportServer;
-
-            std::thread([server, connectionID, triggerType]() {
-                ChipLogProgress(Camera, "Async thread: Calling NotifyTransportStopped for connection %u", connectionID);
-                chip::DeviceLayer::PlatformMgr().LockChipStack();
-                server->NotifyTransportStopped(connectionID, triggerType);
-                chip::DeviceLayer::PlatformMgr().UnlockChipStack();
-                ChipLogProgress(Camera, "Async thread: NotifyTransportStopped completed for connection %u", connectionID);
-            }).detach();
+            CHIP_ERROR err = CHIP_ERROR_NO_MEMORY;
+            if (event != nullptr)
+            {
+                err = chip::DeviceLayer::PlatformMgr().ScheduleWork(NotifyTransportStoppedOnChipThread,
+                                                                    reinterpret_cast<intptr_t>(event));
+            }
+            if (err != CHIP_NO_ERROR)
+            {
+                chip::Platform::Delete(event);
+                ChipLogError(
+                    Camera, "PushAVClipRecorder::Stop - Failed to schedule PushTransportEnd for connection %u: %" CHIP_ERROR_FORMAT,
+                    mConnectionID, err.Format());
+            }
         }
         else
         {
@@ -535,7 +561,7 @@ void PushAVClipRecorder::Stop()
     }
     mCondition.notify_all();
 
-    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", mClipInfo.mSessionNumber,
+    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", sessionNumber,
                     mClipInfo.mTrackName.c_str());
 }
 
