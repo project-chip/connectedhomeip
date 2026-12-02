@@ -573,12 +573,20 @@ struct RequestOptionsContext
         {
             memcpy(mCsrBytes, csrData, csrLen);
         }
+        else
+        {
+            // Keep the length consistent with the bytes actually stored, so the signing paths never
+            // build a ByteSpan longer than mCsrBytes.
+            mCsrLen = 0;
+        }
     }
 
     uint64_t mAnchorFabricId;
     TransactionType mTransactionType;
     uint64_t mNodeId;
-    uint8_t mCsrBytes[chip::Crypto::kMIN_CSR_Buffer_Size];
+    // Sized from the generated nanopb field, so it always matches the csr_bytes max_size declared in
+    // joint_fabric_service.options (600 bytes) and accepts every CSR the RPC can carry.
+    uint8_t mCsrBytes[sizeof(RequestOptions{}.csr_bytes.bytes)];
     size_t mCsrLen;
 };
 
