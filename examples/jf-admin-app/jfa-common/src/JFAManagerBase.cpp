@@ -458,19 +458,20 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
     case kDeviceMigration: {
         // Session established to a Fabric-B device; begin the AddNOC migration flow by arming
         // the fail-safe on the device.
-        TEMPORARY_RETURN_IGNORED jfaManager->SendArmFailSafe();
+        jfaManager->HandleMigrationStepResult(jfaManager->SendArmFailSafe(), "SendArmFailSafe");
         break;
     }
     case kDatastoreAddPendingNode: {
         // Session established to the peer JFA-A; register the migrating device as pending in
         // JFA-A's datastore before connecting to the device itself.
-        TEMPORARY_RETURN_IGNORED jfaManager->SendDatastoreAddPendingNode();
+        jfaManager->HandleMigrationStepResult(jfaManager->SendDatastoreAddPendingNode(), "SendDatastoreAddPendingNode");
         break;
     }
     case kMigrationCommissioningComplete: {
         // Reconnected to the migrated device on the newly installed Fabric A; send
         // CommissioningComplete over this Fabric-A CASE session to finalize the migration.
-        TEMPORARY_RETURN_IGNORED jfaManager->SendMigrationCommissioningComplete();
+        jfaManager->HandleMigrationStepResult(jfaManager->SendMigrationCommissioningComplete(),
+                                              "SendMigrationCommissioningComplete");
         break;
     }
     case kReadAdminCAT: {
@@ -1365,7 +1366,7 @@ void JFAManagerBase::OnArmFailSafeResponse(void * context,
         return;
     }
 
-    TEMPORARY_RETURN_IGNORED jfaManager->SendCSRRequest();
+    jfaManager->HandleMigrationStepResult(jfaManager->SendCSRRequest(), "SendCSRRequest");
 }
 
 void JFAManagerBase::OnArmFailSafeFailure(void * context, CHIP_ERROR error)
@@ -1458,7 +1459,7 @@ void JFAManagerBase::OnCSRResponse(void * context, const OperationalCredentials:
                     static_cast<unsigned>(jfaManager->mDeviceRCACLen), static_cast<unsigned>(jfaManager->mIPKLen));
 
 
-    TEMPORARY_RETURN_IGNORED jfaManager->SendAddTrustedRootCertificate();
+    jfaManager->HandleMigrationStepResult(jfaManager->SendAddTrustedRootCertificate(), "SendAddTrustedRootCertificate");
 }
 
 void JFAManagerBase::OnCSRFailure(void * context, CHIP_ERROR error)
@@ -1500,7 +1501,7 @@ void JFAManagerBase::OnAddTrustedRootResponse(void * context, const chip::app::D
 
     ChipLogProgress(JointFabric, "OnAddTrustedRootResponse: Fabric-A root accepted, proceeding to AddNOC");
 
-    TEMPORARY_RETURN_IGNORED jfaManager->SendAddNOC();
+    jfaManager->HandleMigrationStepResult(jfaManager->SendAddNOC(), "SendAddNOC");
 }
 
 void JFAManagerBase::OnAddTrustedRootFailure(void * context, CHIP_ERROR error)
@@ -1522,28 +1523,25 @@ CHIP_ERROR JFAManagerBase::SendAddNOC()
         return CHIP_ERROR_UNINITIALIZED;
     }
 
-    // Log the state of each required input up front so a silent early-return (the return value
-    // is swallowed by TEMPORARY_RETURN_IGNORED at the call site) is visible in the trace.
+    // Log the state of each required input up front so an early return is visible in the trace.
+    // The caller (HandleMigrationStepResult) finishes the migration on any error returned here.
     ChipLogProgress(JointFabric, "SendAddNOC: entry (NOC %u, ICAC %u, IPK %u bytes)",
                     static_cast<unsigned>(mDeviceNOCLen), static_cast<unsigned>(mCrossSignedICACLen),
                     static_cast<unsigned>(mIPKLen));
 
     if (mDeviceNOCLen == 0)
     {
-        ChipLogError(JointFabric, "SendAddNOC: device NOC missing, aborting migration");
-        FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
+        ChipLogError(JointFabric, "SendAddNOC: device NOC missing");
         return CHIP_ERROR_INCORRECT_STATE;
     }
     if (mCrossSignedICACLen == 0)
     {
-        ChipLogError(JointFabric, "SendAddNOC: cross-signed ICAC missing, aborting migration");
-        FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
+        ChipLogError(JointFabric, "SendAddNOC: cross-signed ICAC missing");
         return CHIP_ERROR_INCORRECT_STATE;
     }
     if (mIPKLen == 0)
     {
-        ChipLogError(JointFabric, "SendAddNOC: IPK missing, aborting migration");
-        FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
+        ChipLogError(JointFabric, "SendAddNOC: IPK missing");
         return CHIP_ERROR_INCORRECT_STATE;
     }
 
@@ -1677,6 +1675,18 @@ void JFAManagerBase::OnMigrationCommissioningCompleteFailure(void * context, CHI
 
     ChipLogError(JointFabric, "OnMigrationCommissioningCompleteFailure: %s", chip::ErrorStr(error));
     jfaManager->FinishCurrentMigration(error);
+}
+
+void JFAManagerBase::HandleMigrationStepResult(CHIP_ERROR err, const char * step)
+{
+    // On success the command is in flight and its response/failure callback drives the next step.
+    VerifyOrReturn(err != CHIP_NO_ERROR);
+
+    // InvokeCommandRequest does not invoke the failure callback when it fails before sending, so
+    // this is the only place the error is seen: finish the current device and move on.
+    ChipLogError(JointFabric, "%s: could not start migration step for node 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT, step,
+                 ChipLogValueX64(mMigratingNodeId), err.Format());
+    FinishCurrentMigration(err);
 }
 
 void JFAManagerBase::FinishCurrentMigration(CHIP_ERROR err)
