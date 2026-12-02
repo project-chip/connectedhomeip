@@ -357,4 +357,13 @@ TEST(TestServiceNaming, TestSkipServiceSubtypeLabels)
 
     EXPECT_EQ(SkipServiceSubtypeLabels(nullptr), nullptr);
 }
+
+TEST(TestServiceNaming, TestUnknownFilterTypeIsRejected)
+{
+    char buffer[64];
+    DiscoveryFilter filter(static_cast<DiscoveryFilterType>(0xFF));
+
+    EXPECT_EQ(MakeServiceSubtype(buffer, sizeof(buffer), filter), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(MakeServiceTypeName(buffer, sizeof(buffer), filter, DiscoveryType::kCommissionableNode), CHIP_ERROR_INVALID_ARGUMENT);
+}
 } // namespace

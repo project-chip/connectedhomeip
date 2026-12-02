@@ -140,6 +140,8 @@ CHIP_ERROR AddServiceSubtype(StringBuilderBase & builder, const DiscoveryFilter 
         break;
     case DiscoveryFilterType::kNone:
         break;
+    default:
+        return CHIP_ERROR_INVALID_ARGUMENT;
     }
     return CHIP_NO_ERROR;
 }
