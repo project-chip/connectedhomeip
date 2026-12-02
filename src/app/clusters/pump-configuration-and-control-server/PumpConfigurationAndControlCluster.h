@@ -265,14 +265,17 @@ private:
     void UpdateQuietAttribute(QuieterReportingAttribute<T> & attr, const DataModel::Nullable<T> & value, AttributeId attributeId);
     void NotifyQuietAttributeChanged(AttributeId attributeId, bool valueChanged, AttributeDirtyState dirtyState);
 
-    /// Stores `data` for `attributeId`. Does nothing before Startup. Failures are logged.
-    void StoreRawAttribute(AttributeId attributeId, ByteSpan data);
+    /// Stores `data` for `attributeId`. Returns true if the value was written. Does nothing and
+    /// returns false before Startup. Failures are logged, so callers that do not depend on the
+    /// stored value may ignore the result.
+    bool StoreRawAttribute(AttributeId attributeId, ByteSpan data);
     /// Stores an enum attribute as its one-byte underlying value.
-    void StoreAttribute(AttributeId attributeId, uint8_t value);
-    void StoreAttribute(AttributeId attributeId, const DataModel::Nullable<uint32_t> & value);
+    bool StoreAttribute(AttributeId attributeId, uint8_t value);
+    bool StoreAttribute(AttributeId attributeId, const DataModel::Nullable<uint32_t> & value);
 
     /// Writes `desired` as the persisted EffectiveControlMode override, unless it is the value
-    /// already stored. kUnknownEnumValue means that no override is stored.
+    /// already stored. kUnknownEnumValue means that no override is stored. The cached stored value
+    /// changes only after a successful write, so a failed write is retried by the next call.
     void StoreEffectiveControlModeOverride(PumpConfigurationAndControl::ControlModeEnum desired);
     void SyncStoredEffectiveControlMode();
     void RestoreEffectiveModes();

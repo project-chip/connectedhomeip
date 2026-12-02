@@ -91,6 +91,42 @@ std::vector<DataModel::AttributeEntry> MandatoryPlus(std::initializer_list<DataM
     return result;
 }
 
+/// Forwards to `inner`, but fails writes for `mFailedAttributeId`.
+class FailingWritePersistenceProvider : public AttributePersistenceProvider
+{
+public:
+    explicit FailingWritePersistenceProvider(AttributePersistenceProvider & inner) : mInner(inner) {}
+
+    CHIP_ERROR WriteValue(const ConcreteAttributePath & path, const ByteSpan & value) override
+    {
+        VerifyOrReturnError(path.mAttributeId != mFailedAttributeId, CHIP_ERROR_PERSISTED_STORAGE_FAILED);
+        return mInner.WriteValue(path, value);
+    }
+
+    CHIP_ERROR ReadValue(const ConcreteAttributePath & path, MutableByteSpan & value) override
+    {
+        return mInner.ReadValue(path, value);
+    }
+
+    AttributeId mFailedAttributeId = kInvalidAttributeId;
+
+private:
+    AttributePersistenceProvider & mInner;
+};
+
+/// ServerClusterContext from `testContext` that uses `attributeStorage` for attribute persistence.
+ServerClusterContext ContextWithAttributeStorage(TestServerClusterContext & testContext,
+                                                 AttributePersistenceProvider & attributeStorage)
+{
+    ServerClusterContext & base = testContext.Get();
+    return ServerClusterContext{
+        .provider           = base.provider,
+        .storage            = base.storage,
+        .attributeStorage   = attributeStorage,
+        .interactionContext = base.interactionContext,
+    };
+}
+
 } // namespace
 
 TEST_F(TestPumpConfigurationAndControlCluster, AttributeListWithoutFeatures)
@@ -1745,6 +1781,113 @@ TEST_F(TestPumpConfigurationAndControlCluster, VendorControlModePersistsAcrossRe
         EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
         cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
     }
+}
+
+TEST_F(TestPumpConfigurationAndControlCluster, StartupClearsOverrideReplacedByComputedMode)
+{
+    // A restart with a remote sensor computes EffectiveControlMode, so the stored override must be
+    // cleared. Otherwise a later restart without the sensor restores the stale override instead of
+    // ControlMode.
+    PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(
+        BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kConstantFlow, Feature::kAutomatic));
+    config.optionalAttributes.Set(OptionalAttributes::kControlMode);
+    config.controlMode = ControlModeEnum::kAutomatic;
+
+    TestServerClusterContext sharedContext;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantFlow));
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    mDelegate.mRemoteSensorType = RemoteSensorType::kPressureSensor;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantPressure);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    mDelegate.mRemoteSensorType = RemoteSensorType::kNoSensor;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(sharedContext.Get()));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kAutomatic);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
+TEST_F(TestPumpConfigurationAndControlCluster, FailedOverrideClearIsRetried)
+{
+    PumpConfigurationAndControlCluster::Config config = ConfigWithFeatures(
+        BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kConstantFlow, Feature::kAutomatic));
+    config.optionalAttributes.Set(OptionalAttributes::kControlMode);
+    config.controlMode = ControlModeEnum::kAutomatic;
+
+    TestServerClusterContext testContext;
+    FailingWritePersistenceProvider attributeStorage(testContext.AttributePersistenceProvider());
+    ServerClusterContext context = ContextWithAttributeStorage(testContext, attributeStorage);
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(context));
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantFlow));
+
+        // Maximum computes EffectiveControlMode, but clearing the stored override fails.
+        attributeStorage.mFailedAttributeId = EffectiveControlMode::Id;
+        EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kMaximum));
+
+        // Returning to Normal computes EffectiveControlMode again and retries the clear.
+        attributeStorage.mFailedAttributeId = kInvalidAttributeId;
+        EXPECT_SUCCESS(cluster.SetOperationMode(OperationModeEnum::kNormal));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kAutomatic);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+    {
+        PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+        ASSERT_SUCCESS(restarted.Startup(context));
+        EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kAutomatic);
+        restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
+TEST_F(TestPumpConfigurationAndControlCluster, StartupKeepsOverrideWhenControlModeMigrationFails)
+{
+    // With ControlMode disabled, Startup moves a stored Normal override to ControlMode::Id. The
+    // override is the only stored copy of the mode until that write succeeds.
+    PumpConfigurationAndControlCluster::Config config =
+        ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantFlow));
+
+    TestServerClusterContext testContext;
+    FailingWritePersistenceProvider attributeStorage(testContext.AttributePersistenceProvider());
+    ServerClusterContext context = ContextWithAttributeStorage(testContext, attributeStorage);
+
+    const uint8_t storedOverride = to_underlying(ControlModeEnum::kConstantFlow);
+    ASSERT_SUCCESS(attributeStorage.WriteValue({ kTestEndpointId, PumpConfigurationAndControl::Id, EffectiveControlMode::Id },
+                                               ByteSpan(&storedOverride, sizeof(storedOverride))));
+
+    attributeStorage.mFailedAttributeId = ControlMode::Id;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(context));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    attributeStorage.mFailedAttributeId = kInvalidAttributeId;
+    for (int restart = 0; restart < 2; ++restart)
+    {
+        PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+        ASSERT_SUCCESS(restarted.Startup(context));
+        EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+        restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    ControlModeEnum storedControlMode = ControlModeEnum::kUnknownEnumValue;
+    AttributePersistence persistence(attributeStorage);
+    EXPECT_TRUE(persistence.LoadNativeEndianValue({ kTestEndpointId, PumpConfigurationAndControl::Id, ControlMode::Id },
+                                                  storedControlMode, ControlModeEnum::kUnknownEnumValue));
+    EXPECT_EQ(storedControlMode, ControlModeEnum::kConstantFlow);
 }
 
 TEST_F(TestPumpConfigurationAndControlCluster, LocalSettingsOverridePersistsWhenOperationModeBecomesLocal)
