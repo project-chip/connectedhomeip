@@ -17,10 +17,6 @@
 
 #pragma once
 
-#if !defined(__unix__) && !defined(__linux__) && !defined(__APPLE__) && !defined(__NuttX__)
-#error "ScopedSignalHandler is only supported on POSIX and Darwin platforms"
-#endif
-
 #include <lib/core/CHIPError.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
