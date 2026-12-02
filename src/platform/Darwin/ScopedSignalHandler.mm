@@ -22,10 +22,11 @@
 #include <platform/ScopedSignalHandler.h>
 
 #include <platform/CHIPDeviceLayer.h>
+#include <platform/LockTracker.h>
 #include <platform/PlatformManager.h>
 
 #include <atomic>
-#include <climits>
+#include <cstdint>
 
 namespace chip {
 namespace DeviceLayer {
@@ -33,7 +34,10 @@ namespace DeviceLayer {
     namespace {
 
         std::atomic<bool> gHandlerArmed { false };
-        std::atomic<ScopedSignalHandler::Callback> gActiveCallback { nullptr };
+        std::atomic<uint64_t> gActiveGeneration { 0 };
+        uint64_t gNextArmGeneration = 0;
+        ScopedSignalHandler * gOwner = nullptr;
+        ScopedSignalHandler::Callback gActiveCallback = nullptr;
         int gSignals[ScopedSignalHandler::kMaxSignals] = {};
         size_t gSignalCount = 0;
 
@@ -41,6 +45,7 @@ namespace DeviceLayer {
 
     CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
     {
+        assertChipStackLockedByCurrentThread();
         VerifyOrReturnError(!mArmed, CHIP_ERROR_INCORRECT_STATE);
         VerifyOrReturnError(callback != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
         VerifyOrReturnError(!signals.empty() && signals.size() <= kMaxSignals, CHIP_ERROR_INVALID_ARGUMENT);
@@ -55,17 +60,25 @@ namespace DeviceLayer {
 
         VerifyOrReturnError(!gHandlerArmed.exchange(true), CHIP_ERROR_BUSY);
 
+        const uint64_t generation = ++gNextArmGeneration;
         mArmed = true;
+        gOwner = this;
         gSignalCount = 0;
         gActiveCallback = callback;
 
         auto & platformMgr = PlatformMgrImpl();
         for (int sig : signals) {
             if (!platformMgr.RegisterSignalHandler(sig, ^{
-                    Callback cb = gActiveCallback.exchange(nullptr);
-                    if (cb != nullptr) {
-                        PlatformMgrImpl().UnregisterAllSignalHandlers();
-                        cb(sig);
+                    uint64_t expected = generation;
+                    if (gActiveGeneration.compare_exchange_strong(expected, 0)) {
+                        Callback cb = gActiveCallback;
+                        ScopedSignalHandler * owner = gOwner;
+                        if (owner != nullptr) {
+                            owner->Disarm();
+                        }
+                        if (cb != nullptr) {
+                            cb(sig);
+                        }
                     }
                 })) {
                 Disarm();
@@ -74,6 +87,7 @@ namespace DeviceLayer {
             gSignals[gSignalCount++] = sig;
         }
 
+        gActiveGeneration = generation;
         return CHIP_NO_ERROR;
     }
 
@@ -82,8 +96,11 @@ namespace DeviceLayer {
         if (!mArmed) {
             return;
         }
+        assertChipStackLockedByCurrentThread();
 
+        gActiveGeneration = 0;
         gActiveCallback = nullptr;
+        gOwner = nullptr;
         for (size_t i = gSignalCount; i > 0; --i) {
             PlatformMgrImpl().UnregisterSignalHandler(gSignals[i - 1]);
         }

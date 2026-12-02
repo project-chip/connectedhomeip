@@ -33,8 +33,9 @@ namespace DeviceLayer {
  *
  * Only one ScopedSignalHandler may be armed at a time per process. Arm() must
  * be called after PlatformMgr().InitChipStack(), and Disarm() (or destruction)
- * must run before PlatformMgr().Shutdown(). If the event loop is already
- * running on another thread, hold DeviceLayer::StackLock across Arm()/Disarm().
+ * must run before PlatformMgr().Shutdown(). While the event loop is running on
+ * another thread, hold DeviceLayer::StackLock (POSIX) or invoke Arm()/Disarm()
+ * on the Matter work queue (Darwin Dispatch).
  */
 class ScopedSignalHandler
 {
@@ -61,8 +62,9 @@ public:
     CHIP_ERROR Arm(Span<const int> signals, Callback callback);
 
     /**
-     * Restores previous signal dispositions and stops watching for signals.
-     * Safe to call multiple times, when not armed, or from inside the callback.
+     * Restores previous signal dispositions (resets to SIG_DFL on Darwin Dispatch)
+     * and stops watching for signals. Safe to call multiple times, when not armed,
+     * or from inside the callback.
      */
     void Disarm();
 

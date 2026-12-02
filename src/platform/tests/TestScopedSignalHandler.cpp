@@ -222,6 +222,58 @@ TEST_F(TestScopedSignalHandler, DisarmInsideCallbackIsSafe)
     EXPECT_EQ(state.receivedSignal, SIGUSR1);
 }
 
+TEST_F(TestScopedSignalHandler, StaleSignalBeforeDisarmDoesNotTriggerNextHandler)
+{
+    CallbackState state;
+    gState = &state;
+
+    {
+        ScopedSignalHandler first;
+        ASSERT_SUCCESS(first.Arm({ SIGUSR1 }, RecordAndStopLoop));
+        ASSERT_EQ(::kill(::getpid(), SIGUSR1), 0);
+        // Allow asynchronous signal delivery (e.g. Darwin mSignalQueue -> suspended mWorkQueue)
+        // to enqueue before Disarm().
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        first.Disarm();
+
+        ScopedSignalHandler second;
+        ASSERT_SUCCESS(second.Arm({ SIGUSR2 }, RecordAndStopLoop));
+
+        ASSERT_SUCCESS(PlatformMgr().ScheduleWork([](intptr_t) { EXPECT_EQ(::kill(::getpid(), SIGUSR2), 0); }, 0));
+
+        PlatformMgr().RunEventLoop();
+    }
+
+    gState = nullptr;
+    EXPECT_EQ(state.callCount, 1);
+    EXPECT_EQ(state.receivedSignal, SIGUSR2);
+}
+
+TEST_F(TestScopedSignalHandler, RearmAfterOneShotDeliverySucceeds)
+{
+    CallbackState state;
+    gState = &state;
+
+    {
+        ScopedSignalHandler handler;
+        ASSERT_SUCCESS(handler.Arm({ SIGUSR1 }, RecordAndStopLoop));
+        ASSERT_EQ(::kill(::getpid(), SIGUSR1), 0);
+        PlatformMgr().RunEventLoop();
+
+        EXPECT_EQ(state.callCount, 1);
+        EXPECT_EQ(state.receivedSignal, SIGUSR1);
+
+        // One-shot delivery disarms the handler, so re-arming without an explicit Disarm() succeeds.
+        ASSERT_SUCCESS(handler.Arm({ SIGUSR2 }, RecordAndStopLoop));
+        ASSERT_EQ(::kill(::getpid(), SIGUSR2), 0);
+        PlatformMgr().RunEventLoop();
+    }
+
+    gState = nullptr;
+    EXPECT_EQ(state.callCount, 2);
+    EXPECT_EQ(state.receivedSignal, SIGUSR2);
+}
+
 TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
 {
     // Reproduces the race where a termination signal interrupts the event loop
@@ -295,14 +347,20 @@ TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
 }
 
 #if CHIP_SYSTEM_CONFIG_TEST && !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
+struct ScopedTestSignalHook
+{
+    explicit ScopedTestSignalHook(void (*hook)(int)) { Internal::SetPosixSignalHandlerTestHook(hook); }
+    ~ScopedTestSignalHook() { Internal::SetPosixSignalHandlerTestHook(nullptr); }
+};
+
 TEST_F(TestScopedSignalHandler, ConcurrentDisarmWaitsForInFlightHandler)
 {
-    gInFlightHookEntered   = false;
-    gAllowInFlightHookExit = false;
-    Internal::SetPosixSignalHandlerTestHook(BlockingHook);
-
     ScopedSignalHandler handler;
     ASSERT_SUCCESS(handler.Arm({ SIGUSR1 }, NoopCallback));
+
+    gInFlightHookEntered   = false;
+    gAllowInFlightHookExit = false;
+    ScopedTestSignalHook hookGuard(BlockingHook);
 
     std::atomic<bool> targetReady{ false };
     std::atomic<bool> workerExit{ false };
@@ -330,7 +388,6 @@ TEST_F(TestScopedSignalHandler, ConcurrentDisarmWaitsForInFlightHandler)
         workerExit             = true;
         worker.join();
         handler.Disarm();
-        Internal::SetPosixSignalHandlerTestHook(nullptr);
         return;
     }
 
@@ -360,7 +417,6 @@ TEST_F(TestScopedSignalHandler, ConcurrentDisarmWaitsForInFlightHandler)
     workerExit = true;
     releaser.join();
     worker.join();
-    Internal::SetPosixSignalHandlerTestHook(nullptr);
 
     EXPECT_TRUE(observedDisarmBlocked);
 }

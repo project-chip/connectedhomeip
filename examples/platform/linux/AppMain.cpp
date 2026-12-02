@@ -16,6 +16,7 @@
  *    limitations under the License.
  */
 
+#include <atomic>
 #include <cstdlib>
 #include <string>
 
@@ -346,6 +347,7 @@ static constexpr uint8_t kWiFiStartCheckAttempts    = WIFI_START_CHECK_ATTEMPTS;
 
 namespace {
 AppMainLoopImplementation * gMainLoopImplementation = nullptr;
+std::atomic<bool> gMainLoopStopRequested{ false };
 
 // To hold SPAKE2+ verifier, discriminator, passcode
 LinuxCommissionableDataProvider gCommissionableDataProvider;
@@ -369,6 +371,10 @@ void EventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
 
 void StopMainEventLoop()
 {
+    if (gMainLoopStopRequested.exchange(true))
+    {
+        return;
+    }
     if (gMainLoopImplementation != nullptr)
     {
         gMainLoopImplementation->SignalSafeStopMainLoop();
@@ -866,6 +872,7 @@ chip::CommonCaseDeviceServerInitParams & ChipLinuxDefaultServerInitParams()
 void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplementation * impl)
 {
     gMainLoopImplementation = impl;
+    gMainLoopStopRequested  = false;
 
 #if CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
     if (LinuxDeviceOptions::GetInstance().tcVersion.HasValue() && LinuxDeviceOptions::GetInstance().tcRequired.HasValue())
@@ -1106,6 +1113,8 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     {
         DeviceLayer::PlatformMgr().RunEventLoop();
     }
+    stopOnSignal.Disarm();
+    gMainLoopStopRequested  = true;
     gMainLoopImplementation = nullptr;
 
     ApplicationShutdown();
@@ -1113,8 +1122,6 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
 #if defined(ENABLE_CHIP_SHELL)
     shellThread.join();
 #endif
-
-    stopOnSignal.Disarm();
 
     Server::GetInstance().Shutdown();
 

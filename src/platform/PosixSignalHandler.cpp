@@ -20,6 +20,7 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <platform/LockTracker.h>
 #include <system/SystemConfig.h>
 #include <system/SystemError.h>
 
@@ -30,8 +31,8 @@
 
 #include <atomic>
 #include <cerrno>
-#include <climits>
 #include <csignal>
+#include <cstdint>
 #include <fcntl.h>
 #include <sched.h>
 #include <unistd.h>
@@ -55,18 +56,14 @@ std::atomic<TestSignalHook> gTestSignalHook{ nullptr };
 
 struct HandlerState
 {
-    ScopedSignalHandler * owner                   = nullptr;
-    ScopedSignalHandler::Callback callback        = nullptr;
-    int readFd                                    = -1;
-    int writeFd                                   = -1;
-    int signals[ScopedSignalHandler::kMaxSignals] = {};
-#if defined(__APPLE__)
-    void (*prevHandlers[ScopedSignalHandler::kMaxSignals])(int) = {};
-#else
+    ScopedSignalHandler * owner                                    = nullptr;
+    ScopedSignalHandler::Callback callback                         = nullptr;
+    int readFd                                                     = -1;
+    int writeFd                                                    = -1;
+    int signals[ScopedSignalHandler::kMaxSignals]                  = {};
     struct sigaction prevActions[ScopedSignalHandler::kMaxSignals] = {};
-#endif
-    size_t signalCount = 0;
-    bool watching      = false;
+    size_t signalCount                                             = 0;
+    bool watching                                                  = false;
 #if CHIP_SYSTEM_CONFIG_USE_SOCKETS
     System::SocketWatchToken token = 0;
 #endif
@@ -222,13 +219,7 @@ void RestoreSignalHandlers()
     for (size_t i = gState.signalCount; i > 0; --i)
     {
         const size_t idx = i - 1;
-#if defined(__APPLE__)
-        // NOLINTBEGIN(bugprone-signal-handler)
-        ::signal(gState.signals[idx], gState.prevHandlers[idx]);
-        // NOLINTEND(bugprone-signal-handler)
-#else
         ::sigaction(gState.signals[idx], &gState.prevActions[idx], nullptr);
-#endif
     }
     gState.signalCount = 0;
 }
@@ -246,6 +237,7 @@ void SetPosixSignalHandlerTestHook(void (*hook)(int))
 
 CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
 {
+    assertChipStackLockedByCurrentThread();
     VerifyOrReturnError(!mArmed, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(callback != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!signals.empty() && signals.size() <= kMaxSignals, CHIP_ERROR_INVALID_ARGUMENT);
@@ -297,20 +289,6 @@ CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
 
     for (int sig : signals)
     {
-#if defined(__APPLE__)
-        // On Darwin with TSAN enabled, sigaction() handlers are not invoked during
-        // dispatch_semaphore_wait() in RunEventLoop(); signal() avoids that issue.
-        // NOLINTBEGIN(bugprone-signal-handler)
-        void (*prev)(int) = ::signal(sig, OnPosixSignal);
-        // NOLINTEND(bugprone-signal-handler)
-        if (prev == SIG_ERR)
-        {
-            err = CHIP_ERROR_POSIX(errno);
-            Disarm();
-            return err;
-        }
-        gState.prevHandlers[gState.signalCount] = prev;
-#else
         struct sigaction sa = {};
         sa.sa_handler       = OnPosixSignal;
         sa.sa_flags         = static_cast<int>(SA_RESETHAND);
@@ -320,7 +298,6 @@ CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
             Disarm();
             return err;
         }
-#endif
         gState.signals[gState.signalCount] = sig;
         ++gState.signalCount;
     }
@@ -334,6 +311,7 @@ void ScopedSignalHandler::Disarm()
     {
         return;
     }
+    assertChipStackLockedByCurrentThread();
 
     // Restore dispositions and invalidate write fd before draining in-flight handlers,
     // so no handler can write to a closed or reused descriptor.
