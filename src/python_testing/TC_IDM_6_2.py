@@ -112,13 +112,6 @@ class TC_IDM_6_2(IDMBaseTest):
         th: ChipDeviceController = self.default_controller
         dut_acl_original = await self.get_dut_acl(th)
 
-        fabric_admin = self.certificate_authority_manager.activeCaList[0].adminList[0]
-        cr2_nodeid = self.matter_test_config.controller_node_id + 1
-        cr2: ChipDeviceController = fabric_admin.NewController(
-            nodeId=cr2_nodeid,
-            paaTrustStorePath=str(self.matter_test_config.paa_trust_store_path),
-        )
-
         # Guarantee the DUT holds at least one readable event before the path shapes below
         # are exercised, rather than relying on the events commissioning happened to leave.
         await self.emit_access_control_entry_changed(ctrl=th)
@@ -169,7 +162,7 @@ class TC_IDM_6_2(IDMBaseTest):
             max_interval_sec=self.max_interval_ceiling_sec,
         ) as (handler, sub):
             await self.emit_access_control_entry_changed(ctrl=th)
-            await self.await_reports_held_until_min_interval(
+            self.await_reports_held_until_min_interval(
                 handler, sub, before_subscribe, mrp_timeout_sec,
                 min_interval_sec=self.min_interval_floor_sec,
             )
@@ -191,7 +184,7 @@ class TC_IDM_6_2(IDMBaseTest):
             # report includes the queued event and the later one.
             await self.emit_access_control_entry_changed(ctrl=th)
             await self.emit_access_control_entry_changed(ctrl=th)
-            await self.await_reports_held_until_min_interval(
+            self.await_reports_held_until_min_interval(
                 handler, sub, before_subscribe, mrp_timeout_sec,
                 min_interval_sec=self.min_interval_floor_sec,
                 minimum_events=2,
@@ -272,11 +265,17 @@ class TC_IDM_6_2(IDMBaseTest):
 
         self.step("14a", "TH sends Subscribe Request Message to DUT with EventRequests set only to an event path that TH does not have the privilege to read.",
                   expectation="Verify DUT responds with a Status Response Message with the INVALID_ACTION Status Code 0x80 and does not establish the subscription.")
+        fabric_admin = self.certificate_authority_manager.activeCaList[0].adminList[0]
+        cr2_nodeid = self.matter_test_config.controller_node_id + 1
         cr2_ace = Clusters.AccessControl.Structs.AccessControlEntryStruct(
             privilege=Clusters.AccessControl.Enums.AccessControlEntryPrivilegeEnum.kView,
             authMode=Clusters.AccessControl.Enums.AccessControlEntryAuthModeEnum.kCase,
             targets=[Clusters.AccessControl.Structs.AccessControlTargetStruct(cluster=UNPRIVILEGED_CLUSTER.id)],
             subjects=[cr2_nodeid],
+        )
+        cr2: ChipDeviceController = fabric_admin.NewController(
+            nodeId=cr2_nodeid,
+            paaTrustStorePath=str(self.matter_test_config.paa_trust_store_path),
         )
         try:
             await self.add_ace_to_dut_acl(th, cr2_ace, dut_acl_original)

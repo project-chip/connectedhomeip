@@ -2937,7 +2937,7 @@ class IDMBaseTest(BasicCompositionTests):
         reports, _first_at = self.take_event_reports(handler, timeout_sec, minimum)
         return reports
 
-    async def await_reports_held_until_min_interval(
+    def await_reports_held_until_min_interval(
         self,
         handler: EventSubscriptionHandler,
         sub: SubscriptionTransaction,
