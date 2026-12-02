@@ -238,15 +238,6 @@ def _get_targets(coverage: bool | None) -> list[ApplicationTarget]:
     targets.append(
         ApplicationTarget(
             kind=SubprocessKind.APP,
-            env_key="AIR_PURIFIER_APP",
-            cli_key="air-purifier",
-            target=f"{target_prefix}-air-purifier-{suffix}",
-            binary="chip-air-purifier-app",
-        )
-    )
-    targets.append(
-        ApplicationTarget(
-            kind=SubprocessKind.APP,
             env_key="CHIP_MICROWAVE_OVEN_APP",
             cli_key="microwave-oven",
             target=f"{target_prefix}-microwave-oven-{suffix}",
