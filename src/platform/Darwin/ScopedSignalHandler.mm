@@ -21,8 +21,6 @@
 
 #include <platform/ScopedSignalHandler.h>
 
-#if CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
-
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/PlatformManager.h>
 
@@ -36,6 +34,8 @@ namespace DeviceLayer {
 
         std::atomic<bool> gHandlerArmed { false };
         std::atomic<ScopedSignalHandler::Callback> gActiveCallback { nullptr };
+        int gSignals[ScopedSignalHandler::kMaxSignals] = {};
+        size_t gSignalCount = 0;
 
     } // namespace
 
@@ -56,7 +56,7 @@ namespace DeviceLayer {
         VerifyOrReturnError(!gHandlerArmed.exchange(true), CHIP_ERROR_BUSY);
 
         mArmed = true;
-        mSignalCount = 0;
+        gSignalCount = 0;
         gActiveCallback = callback;
 
         auto & platformMgr = PlatformMgrImpl();
@@ -71,7 +71,7 @@ namespace DeviceLayer {
                 Disarm();
                 return CHIP_ERROR_INTERNAL;
             }
-            mSignals[mSignalCount++] = sig;
+            gSignals[gSignalCount++] = sig;
         }
 
         return CHIP_NO_ERROR;
@@ -84,15 +84,13 @@ namespace DeviceLayer {
         }
 
         gActiveCallback = nullptr;
-        for (size_t i = mSignalCount; i > 0; --i) {
-            PlatformMgrImpl().UnregisterSignalHandler(mSignals[i - 1]);
+        for (size_t i = gSignalCount; i > 0; --i) {
+            PlatformMgrImpl().UnregisterSignalHandler(gSignals[i - 1]);
         }
-        mSignalCount = 0;
+        gSignalCount = 0;
         mArmed = false;
         gHandlerArmed = false;
     }
 
 } // namespace DeviceLayer
 } // namespace chip
-
-#endif // CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER

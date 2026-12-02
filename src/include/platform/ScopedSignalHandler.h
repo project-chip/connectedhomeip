@@ -17,23 +17,14 @@
 
 #pragma once
 
+#if !defined(__unix__) && !defined(__linux__) && !defined(__APPLE__) && !defined(__NuttX__)
+#error "ScopedSignalHandler is only supported on POSIX and Darwin platforms"
+#endif
+
 #include <lib/core/CHIPError.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
-#include <platform/CHIPDeviceConfig.h>
-#include <system/SystemConfig.h>
 
-#if CHIP_DEVICE_CONFIG_HAVE_SCOPED_SIGNAL_HANDLER
-
-#if !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
-#include <system/SystemLayer.h>
-#if !CHIP_SYSTEM_CONFIG_USE_SOCKETS
-#include <sys/select.h>
-#include <system/SystemLayerImplSelect.h>
-#endif
-#endif
-
-#include <csignal>
 #include <cstddef>
 #include <initializer_list>
 
@@ -43,11 +34,6 @@ namespace DeviceLayer {
 /**
  * Watches POSIX signals and delivers the first received signal on the Matter
  * event loop thread (one-shot).
- *
- * On Darwin with Dispatch, delegates to PlatformMgrImpl() GCD signal sources.
- * On other POSIX platforms, writes one byte to a non-blocking self-pipe from
- * the signal handler and dispatches the callback from System::Layer so the
- * signal handler never locks mutexes or allocates memory.
  *
  * Only one ScopedSignalHandler may be armed at a time per process. Arm() must
  * be called after PlatformMgr().InitChipStack(), and Disarm() (or destruction)
@@ -71,9 +57,6 @@ public:
     /**
      * Installs one-shot handlers for @p signals. Rejects empty, oversized,
      * out-of-range, or duplicate entries.
-     *
-     * When a signal arrives, this handler disarms itself before invoking
-     * @p callback on the Matter event loop thread.
      */
     CHIP_ERROR Arm(std::initializer_list<int> signals, Callback callback)
     {
@@ -87,58 +70,9 @@ public:
      */
     void Disarm();
 
-#if CHIP_SYSTEM_CONFIG_TEST && !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
-    using TestSignalHook = void (*)(int signum);
-    static void SetTestSignalHook(TestSignalHook hook);
-#endif
-
 private:
-#if CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
-    int mSignals[kMaxSignals] = {};
-    size_t mSignalCount       = 0;
-    bool mArmed               = false;
-#else
-    static void OnPosixSignal(int signum);
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-    static void OnPipeReadable(System::SocketEvents events, intptr_t data);
-#else
-    class PipeEventSource final : public System::LayerImplSelect::EventSource
-    {
-    public:
-        explicit PipeEventSource(ScopedSignalHandler & owner) : mOwner(owner) {}
-
-        void PrepareEvents(int & maxfd, fd_set & readfds, fd_set & writefds, fd_set & exceptfds, struct timeval & timeout) override;
-        void ProcessEvents(const fd_set & readfds, const fd_set & writefds, const fd_set & exceptfds) override;
-
-    private:
-        ScopedSignalHandler & mOwner;
-    };
-#endif
-
-    void HandlePipeReadable();
-    void RestoreSignalHandlers();
-
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-    System::SocketWatchToken mToken         = 0;
-#else
-    PipeEventSource mEventSource{ *this };
-#endif
-    int mReadFd                             = -1;
-    int mWriteFd                            = -1;
-    Callback mCallback                      = nullptr;
-    int mSignals[kMaxSignals]               = {};
-#if defined(__APPLE__)
-    void (*mPrevHandlers[kMaxSignals])(int) = {};
-#else
-    struct sigaction mPrevActions[kMaxSignals] = {};
-#endif
-    size_t mSignalCount                     = 0;
-    bool mWatching                          = false;
-    bool mArmed                             = false;
-#endif // CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
+    bool mArmed = false;
 };
 
 } // namespace DeviceLayer
 } // namespace chip
-
-#endif // CHIP_DEVICE_CONFIG_HAVE_SCOPED_SIGNAL_HANDLER

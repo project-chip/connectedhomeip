@@ -28,7 +28,6 @@
 #include <lib/core/CHIPError.h>
 #include <lib/shell/Command.h>
 
-#include <atomic>
 #include <stdarg.h>
 #include <stddef.h>
 
@@ -138,7 +137,7 @@ public:
 
 private:
     static void ProcessShellLineTask(intptr_t context);
-    std::atomic<bool> mRunning{ true };
+    bool mRunning = true;
 };
 
 } // namespace Shell

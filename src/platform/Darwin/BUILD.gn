@@ -100,7 +100,7 @@ static_library("Darwin") {
     sources += [ "system/SystemLayerImplDispatchSockets.mm" ]
   }
 
-  if (chip_device_config_use_darwin_signal_handler) {
+  if (chip_system_config_use_dispatch) {
     sources += [ "ScopedSignalHandler.mm" ]
   }
 

@@ -313,20 +313,3 @@ assert(
         chip_device_platform == "SiWx917" || chip_device_platform == "asr" ||
         chip_device_platform == "stm32wba" || chip_device_platform == "nuttx",
     "Please select a valid value for chip_device_platform")
-
-chip_device_config_use_darwin_signal_handler =
-    chip_device_platform == "darwin" && chip_system_config_use_dispatch
-
-chip_device_config_use_posix_signal_handler =
-    !chip_device_config_use_darwin_signal_handler &&
-    chip_device_platform != "none" && chip_device_platform != "fake" &&
-    chip_device_platform != "external" &&
-    (chip_system_config_use_sockets ||
-     chip_system_config_event_loop == "Select") &&
-    (current_os == "linux" || current_os == "mac" || current_os == "nuttx" ||
-     current_os == "tizen" || current_os == "webos" ||
-     current_os == "android" || current_os == "unix")
-
-chip_device_config_have_scoped_signal_handler =
-    chip_device_config_use_darwin_signal_handler ||
-    chip_device_config_use_posix_signal_handler

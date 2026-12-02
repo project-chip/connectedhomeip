@@ -17,16 +17,21 @@
 
 #include <platform/ScopedSignalHandler.h>
 
-#if CHIP_DEVICE_CONFIG_HAVE_SCOPED_SIGNAL_HANDLER && !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
-
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <system/SystemConfig.h>
 #include <system/SystemError.h>
+
+#if !CHIP_SYSTEM_CONFIG_USE_SOCKETS
+#include <sys/select.h>
+#include <system/SystemLayerImplSelect.h>
+#endif
 
 #include <atomic>
 #include <cerrno>
 #include <climits>
+#include <csignal>
 #include <fcntl.h>
 #include <sched.h>
 #include <unistd.h>
@@ -43,9 +48,134 @@ std::atomic<int> gSignalWriteFd{ -1 };
 std::atomic<int> gInFlightHandlers{ 0 };
 
 #if CHIP_SYSTEM_CONFIG_TEST
-static_assert(std::atomic<ScopedSignalHandler::TestSignalHook>::is_always_lock_free,
-              "Test hook requires lock-free atomic function pointer");
-std::atomic<ScopedSignalHandler::TestSignalHook> gTestSignalHook{ nullptr };
+using TestSignalHook = void (*)(int signum);
+static_assert(std::atomic<TestSignalHook>::is_always_lock_free, "Test hook requires lock-free atomic function pointer");
+std::atomic<TestSignalHook> gTestSignalHook{ nullptr };
+#endif
+
+struct HandlerState
+{
+    ScopedSignalHandler * owner                   = nullptr;
+    ScopedSignalHandler::Callback callback        = nullptr;
+    int readFd                                    = -1;
+    int writeFd                                   = -1;
+    int signals[ScopedSignalHandler::kMaxSignals] = {};
+#if defined(__APPLE__)
+    void (*prevHandlers[ScopedSignalHandler::kMaxSignals])(int) = {};
+#else
+    struct sigaction prevActions[ScopedSignalHandler::kMaxSignals] = {};
+#endif
+    size_t signalCount = 0;
+    bool watching      = false;
+#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
+    System::SocketWatchToken token = 0;
+#endif
+};
+
+HandlerState gState;
+
+void HandlePipeReadable()
+{
+    uint8_t firstSignal = 0;
+    bool gotSignal      = false;
+
+    while (true)
+    {
+        uint8_t buf[16];
+        ssize_t n = ::read(gState.readFd, buf, sizeof(buf));
+        if (n > 0)
+        {
+            if (!gotSignal)
+            {
+                firstSignal = buf[0];
+                gotSignal   = true;
+            }
+        }
+        else if (n < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    if (gotSignal && gState.owner != nullptr)
+    {
+        ScopedSignalHandler::Callback callback = gState.callback;
+        gState.owner->Disarm();
+        if (callback != nullptr)
+        {
+            callback(static_cast<int>(firstSignal));
+        }
+    }
+}
+
+#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
+void OnPipeReadable(System::SocketEvents, intptr_t)
+{
+    HandlePipeReadable();
+}
+
+CHIP_ERROR StartWatchingPipe()
+{
+    auto & socketsLayer = SystemLayerSockets();
+    gState.token        = socketsLayer.InvalidSocketWatchToken();
+    ReturnErrorOnFailure(socketsLayer.StartWatchingSocket(gState.readFd, &gState.token));
+    gState.watching = true;
+    ReturnErrorOnFailure(socketsLayer.SetCallback(gState.token, OnPipeReadable, 0));
+    return socketsLayer.RequestCallbackOnPendingRead(gState.token);
+}
+
+void StopWatchingPipe()
+{
+    LogErrorOnFailure(SystemLayerSockets().StopWatchingSocket(&gState.token));
+}
+#else
+class PipeEventSource final : public System::LayerImplSelect::EventSource
+{
+public:
+    void PrepareEvents(int & maxfd, fd_set & readfds, fd_set &, fd_set &, struct timeval &) override
+    {
+        if (gState.readFd >= 0)
+        {
+            FD_SET(gState.readFd, &readfds);
+            if (gState.readFd > maxfd)
+            {
+                maxfd = gState.readFd;
+            }
+        }
+    }
+
+    void ProcessEvents(const fd_set & readfds, const fd_set &, const fd_set &) override
+    {
+        // POSIX does not define the fd_set parameter of FD_ISSET() as const, even though it is not modified.
+        if (gState.readFd >= 0 && FD_ISSET(gState.readFd, const_cast<fd_set *>(&readfds)))
+        {
+            HandlePipeReadable();
+        }
+    }
+};
+
+PipeEventSource gEventSource;
+
+CHIP_ERROR StartWatchingPipe()
+{
+    VerifyOrReturnError(gState.readFd < FD_SETSIZE, CHIP_ERROR_INTERNAL);
+    auto & selectLayer = static_cast<System::LayerImplSelect &>(SystemLayer());
+    selectLayer.EventSourceAdd(&gEventSource);
+    selectLayer.Signal();
+    gState.watching = true;
+    return CHIP_NO_ERROR;
+}
+
+void StopWatchingPipe()
+{
+    auto & selectLayer = static_cast<System::LayerImplSelect &>(SystemLayer());
+    selectLayer.EventSourceRemove(&gEventSource);
+    selectLayer.Signal();
+}
 #endif
 
 CHIP_ERROR ConfigurePipeFd(int fd)
@@ -60,16 +190,7 @@ CHIP_ERROR ConfigurePipeFd(int fd)
     return CHIP_NO_ERROR;
 }
 
-} // namespace
-
-#if CHIP_SYSTEM_CONFIG_TEST
-void ScopedSignalHandler::SetTestSignalHook(TestSignalHook hook)
-{
-    gTestSignalHook = hook;
-}
-#endif
-
-void ScopedSignalHandler::OnPosixSignal(int signum)
+void OnPosixSignal(int signum)
 {
     const int savedErrno = errno;
 
@@ -96,98 +217,32 @@ void ScopedSignalHandler::OnPosixSignal(int signum)
     errno = savedErrno;
 }
 
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-void ScopedSignalHandler::OnPipeReadable(System::SocketEvents events, intptr_t data)
+void RestoreSignalHandlers()
 {
-    (void) events;
-    auto * self = reinterpret_cast<ScopedSignalHandler *>(data);
-    if (self != nullptr)
-    {
-        self->HandlePipeReadable();
-    }
-}
-#else
-void ScopedSignalHandler::PipeEventSource::PrepareEvents(int & maxfd, fd_set & readfds, fd_set & writefds, fd_set & exceptfds,
-                                                         struct timeval & timeout)
-{
-    (void) writefds;
-    (void) exceptfds;
-    (void) timeout;
-    if (mOwner.mReadFd >= 0)
-    {
-        FD_SET(mOwner.mReadFd, &readfds);
-        if (mOwner.mReadFd > maxfd)
-        {
-            maxfd = mOwner.mReadFd;
-        }
-    }
-}
-
-void ScopedSignalHandler::PipeEventSource::ProcessEvents(const fd_set & readfds, const fd_set & writefds, const fd_set & exceptfds)
-{
-    (void) writefds;
-    (void) exceptfds;
-    // POSIX does not define the fd_set parameter of FD_ISSET() as const, even though it is not modified.
-    if (mOwner.mReadFd >= 0 && FD_ISSET(mOwner.mReadFd, const_cast<fd_set *>(&readfds)))
-    {
-        mOwner.HandlePipeReadable();
-    }
-}
-#endif
-
-void ScopedSignalHandler::HandlePipeReadable()
-{
-    uint8_t firstSignal = 0;
-    bool gotSignal      = false;
-
-    while (true)
-    {
-        uint8_t buf[16];
-        ssize_t n = ::read(mReadFd, buf, sizeof(buf));
-        if (n > 0)
-        {
-            if (!gotSignal)
-            {
-                firstSignal = buf[0];
-                gotSignal   = true;
-            }
-        }
-        else if (n < 0 && errno == EINTR)
-        {
-            continue;
-        }
-        else
-        {
-            break;
-        }
-    }
-
-    if (gotSignal && mArmed)
-    {
-        Callback callback = mCallback;
-        Disarm();
-        if (callback != nullptr)
-        {
-            callback(static_cast<int>(firstSignal));
-        }
-    }
-}
-
-void ScopedSignalHandler::RestoreSignalHandlers()
-{
-    for (size_t i = mSignalCount; i > 0; --i)
+    for (size_t i = gState.signalCount; i > 0; --i)
     {
         const size_t idx = i - 1;
 #if defined(__APPLE__)
         // NOLINTBEGIN(bugprone-signal-handler)
-        ::signal(mSignals[idx], mPrevHandlers[idx]);
+        ::signal(gState.signals[idx], gState.prevHandlers[idx]);
         // NOLINTEND(bugprone-signal-handler)
 #else
-        ::sigaction(mSignals[idx], &mPrevActions[idx], nullptr);
+        ::sigaction(gState.signals[idx], &gState.prevActions[idx], nullptr);
 #endif
     }
-    mSignalCount = 0;
+    gState.signalCount = 0;
 }
+
+} // namespace
+
+#if CHIP_SYSTEM_CONFIG_TEST
+namespace Internal {
+void SetPosixSignalHandlerTestHook(void (*hook)(int))
+{
+    gTestSignalHook = hook;
+}
+} // namespace Internal
+#endif
 
 CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
 {
@@ -207,14 +262,11 @@ CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
 
     VerifyOrReturnError(!gHandlerArmed.exchange(true), CHIP_ERROR_BUSY);
 
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-    auto & socketsLayer = SystemLayerSockets();
-    mToken              = socketsLayer.InvalidSocketWatchToken();
-#endif
-    mCallback    = callback;
-    mSignalCount = 0;
-    mWatching    = false;
-    mArmed       = true;
+    gState.owner       = this;
+    gState.callback    = callback;
+    gState.signalCount = 0;
+    gState.watching    = false;
+    mArmed             = true;
 
     int fds[2] = { -1, -1 };
     if (::pipe(fds) < 0)
@@ -223,51 +275,25 @@ CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
         Disarm();
         return err;
     }
-    mReadFd  = fds[0];
-    mWriteFd = fds[1];
+    gState.readFd  = fds[0];
+    gState.writeFd = fds[1];
 
-    CHIP_ERROR err = ConfigurePipeFd(mReadFd);
+    CHIP_ERROR err = ConfigurePipeFd(gState.readFd);
     if (err == CHIP_NO_ERROR)
     {
-        err = ConfigurePipeFd(mWriteFd);
-    }
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-    if (err == CHIP_NO_ERROR)
-    {
-        err = socketsLayer.StartWatchingSocket(mReadFd, &mToken);
-        if (err == CHIP_NO_ERROR)
-        {
-            mWatching = true;
-        }
+        err = ConfigurePipeFd(gState.writeFd);
     }
     if (err == CHIP_NO_ERROR)
     {
-        err = socketsLayer.SetCallback(mToken, OnPipeReadable, reinterpret_cast<intptr_t>(this));
+        err = StartWatchingPipe();
     }
-    if (err == CHIP_NO_ERROR)
-    {
-        err = socketsLayer.RequestCallbackOnPendingRead(mToken);
-    }
-#else
-    if (err == CHIP_NO_ERROR && mReadFd >= FD_SETSIZE)
-    {
-        err = CHIP_ERROR_INTERNAL;
-    }
-    if (err == CHIP_NO_ERROR)
-    {
-        auto & selectLayer = static_cast<System::LayerImplSelect &>(SystemLayer());
-        selectLayer.EventSourceAdd(&mEventSource);
-        selectLayer.Signal();
-        mWatching = true;
-    }
-#endif
     if (err != CHIP_NO_ERROR)
     {
         Disarm();
         return err;
     }
 
-    gSignalWriteFd = mWriteFd;
+    gSignalWriteFd = gState.writeFd;
 
     for (int sig : signals)
     {
@@ -283,20 +309,20 @@ CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
             Disarm();
             return err;
         }
-        mPrevHandlers[mSignalCount] = prev;
+        gState.prevHandlers[gState.signalCount] = prev;
 #else
         struct sigaction sa = {};
         sa.sa_handler       = OnPosixSignal;
         sa.sa_flags         = static_cast<int>(SA_RESETHAND);
-        if (::sigaction(sig, &sa, &mPrevActions[mSignalCount]) < 0)
+        if (::sigaction(sig, &sa, &gState.prevActions[gState.signalCount]) < 0)
         {
             err = CHIP_ERROR_POSIX(errno);
             Disarm();
             return err;
         }
 #endif
-        mSignals[mSignalCount] = sig;
-        ++mSignalCount;
+        gState.signals[gState.signalCount] = sig;
+        ++gState.signalCount;
     }
 
     return CHIP_NO_ERROR;
@@ -319,35 +345,28 @@ void ScopedSignalHandler::Disarm()
         ::sched_yield();
     }
 
-    if (mWatching)
+    if (gState.watching)
     {
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-        LogErrorOnFailure(SystemLayerSockets().StopWatchingSocket(&mToken));
-#else
-        auto & selectLayer = static_cast<System::LayerImplSelect &>(SystemLayer());
-        selectLayer.EventSourceRemove(&mEventSource);
-        selectLayer.Signal();
-#endif
-        mWatching = false;
+        StopWatchingPipe();
+        gState.watching = false;
     }
 
-    if (mReadFd >= 0)
+    if (gState.readFd >= 0)
     {
-        ::close(mReadFd);
-        mReadFd = -1;
+        ::close(gState.readFd);
+        gState.readFd = -1;
     }
-    if (mWriteFd >= 0)
+    if (gState.writeFd >= 0)
     {
-        ::close(mWriteFd);
-        mWriteFd = -1;
+        ::close(gState.writeFd);
+        gState.writeFd = -1;
     }
 
-    mCallback     = nullptr;
-    mArmed        = false;
-    gHandlerArmed = false;
+    gState.owner    = nullptr;
+    gState.callback = nullptr;
+    mArmed          = false;
+    gHandlerArmed   = false;
 }
 
 } // namespace DeviceLayer
 } // namespace chip
-
-#endif // CHIP_DEVICE_CONFIG_HAVE_SCOPED_SIGNAL_HANDLER && !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER

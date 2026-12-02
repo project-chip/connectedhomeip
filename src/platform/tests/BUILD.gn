@@ -109,7 +109,8 @@ if (chip_device_platform != "none") {
       test_sources += [ "TestDarwinBleConnection.mm" ]
     }
 
-    if (chip_device_config_have_scoped_signal_handler && current_os != "ios") {
+    if (chip_device_platform == "linux" ||
+        (chip_device_platform == "darwin" && current_os != "ios")) {
       test_sources += [ "TestScopedSignalHandler.cpp" ]
     }
   }

@@ -35,6 +35,12 @@
 using namespace chip;
 using namespace chip::DeviceLayer;
 
+#if CHIP_SYSTEM_CONFIG_TEST && !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
+namespace chip::DeviceLayer::Internal {
+void SetPosixSignalHandlerTestHook(void (*hook)(int));
+} // namespace chip::DeviceLayer::Internal
+#endif
+
 namespace {
 
 class TestScopedSignalHandler : public ::testing::Test
@@ -92,7 +98,7 @@ void DisarmAndStopLoop(int signum)
     EXPECT_SUCCESS(PlatformMgr().StopEventLoopTask());
 }
 
-#if CHIP_SYSTEM_CONFIG_TEST && !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
+#if CHIP_SYSTEM_CONFIG_TEST && !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
 std::atomic<bool> gInFlightHookEntered{ false };
 std::atomic<bool> gAllowInFlightHookExit{ false };
 
@@ -271,7 +277,7 @@ TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
                 {
                     std::this_thread::yield();
                 }
-#if CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
+#if CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH
                 (void) mainThread;
                 EXPECT_EQ(::kill(::getpid(), SIGUSR1), 0);
 #else
@@ -288,12 +294,12 @@ TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
     }
 }
 
-#if CHIP_SYSTEM_CONFIG_TEST && !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
+#if CHIP_SYSTEM_CONFIG_TEST && !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
 TEST_F(TestScopedSignalHandler, ConcurrentDisarmWaitsForInFlightHandler)
 {
     gInFlightHookEntered   = false;
     gAllowInFlightHookExit = false;
-    ScopedSignalHandler::SetTestSignalHook(BlockingHook);
+    Internal::SetPosixSignalHandlerTestHook(BlockingHook);
 
     ScopedSignalHandler handler;
     ASSERT_SUCCESS(handler.Arm({ SIGUSR1 }, NoopCallback));
@@ -324,7 +330,7 @@ TEST_F(TestScopedSignalHandler, ConcurrentDisarmWaitsForInFlightHandler)
         workerExit             = true;
         worker.join();
         handler.Disarm();
-        ScopedSignalHandler::SetTestSignalHook(nullptr);
+        Internal::SetPosixSignalHandlerTestHook(nullptr);
         return;
     }
 
@@ -354,7 +360,7 @@ TEST_F(TestScopedSignalHandler, ConcurrentDisarmWaitsForInFlightHandler)
     workerExit = true;
     releaser.join();
     worker.join();
-    ScopedSignalHandler::SetTestSignalHook(nullptr);
+    Internal::SetPosixSignalHandlerTestHook(nullptr);
 
     EXPECT_TRUE(observedDisarmBlocked);
 }
