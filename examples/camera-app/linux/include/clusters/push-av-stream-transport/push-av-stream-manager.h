@@ -148,6 +148,8 @@ private:
                                                             const uint16_t connectionID, FabricIndex accessingFabricIndex,
                                                             bool isRestored);
 
+    void ApplyMotionZoneOptions(PushAVTransport & transport, const TransportOptionsStruct & transportOptions);
+
     /**
      * @brief Checks if the specified CMAF interface type is supported.
      * @param cmafInterface The CMAF interface enum to validate.

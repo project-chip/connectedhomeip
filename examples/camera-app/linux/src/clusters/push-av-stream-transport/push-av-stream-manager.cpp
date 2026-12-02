@@ -115,7 +115,11 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
         ChipLogDetail(Camera, "PushAvStreamTransportManager, CMAF interface selected: %u", static_cast<uint16_t>(cmafInterface));
     }
 
-    mTransportOptionsMap[connectionID] = transportOptions;
+    if (mMediaController == nullptr)
+    {
+        ChipLogError(Camera, "PushAvStreamTransportManager: MediaController is not set");
+        return Status::NotFound;
+    }
 
     ChipLogProgress(Camera, "PushAvStreamTransportManager, Create PushAV Transport for Connection: [%u]", connectionID);
 
@@ -131,7 +135,14 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
     else
     {
         // Clear any orphaned persisted SessionNumber (e.g. from connections dropped during missing-fabric cleanup).
-        transport->ClearPersistedSessionNumber();
+        CHIP_ERROR clearErr = transport->ClearPersistedSessionNumber();
+        if (clearErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(Camera,
+                         "PushAvStreamTransportManager, failed to reset persisted SessionNumber for Connection: [%u], error: %s",
+                         connectionID, ErrorStr(clearErr));
+            return Status::Failure;
+        }
     }
 
     CHIP_ERROR err = transport->ConfigureRecorderSettings(transportOptions, mAudioStreamParams, mVideoStreamParams);
@@ -141,17 +152,12 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
                      connectionID, ErrorStr(err));
         return Status::Failure;
     }
-    mTransportMap[connectionID] = std::move(transport);
+
+    mTransportOptionsMap[connectionID] = transportOptions;
+    mTransportMap[connectionID]        = std::move(transport);
     mTransportMap[connectionID]->SetTransportManager(this);
     mTransportMap[connectionID]->SetPushAvStreamTransportServer(mPushAvStreamTransportServer);
     mTransportMap[connectionID]->SetFabricIndex(accessingFabricIndex);
-
-    if (mMediaController == nullptr)
-    {
-        ChipLogError(Camera, "PushAvStreamTransportManager: MediaController is not set");
-        mTransportMap.erase(connectionID);
-        return Status::NotFound;
-    }
 
     std::vector<uint16_t> videoStreams;
     std::vector<uint16_t> audioStreams;
@@ -183,30 +189,7 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
                   "New transport bandwidth: %u bps. Total used bandwidth: %u bps.",
                   connectionID, newTransportBandwidthbps, mTotalUsedBandwidthbps);
 
-    if (transportOptions.triggerOptions.triggerType == TransportTriggerTypeEnum::kMotion &&
-        transportOptions.triggerOptions.motionZones.HasValue() && !transportOptions.triggerOptions.motionZones.Value().IsNull())
-    {
-        std::vector<std::pair<chip::app::DataModel::Nullable<uint16_t>, uint8_t>> zoneSensitivityList;
-
-        auto motionZones = transportOptions.triggerOptions.motionZones.Value().Value();
-        for (const auto & zoneOption : motionZones)
-        {
-            if (zoneOption.sensitivity.HasValue())
-            {
-                zoneSensitivityList.push_back({ zoneOption.zone, zoneOption.sensitivity.Value() });
-            }
-            else
-            {
-                zoneSensitivityList.push_back(
-                    { zoneOption.zone, transportOptions.triggerOptions.motionSensitivity.Value().Value() });
-            }
-        }
-
-        if (!zoneSensitivityList.empty())
-        {
-            mTransportMap[connectionID].get()->SetZoneSensitivityList(zoneSensitivityList);
-        }
-    }
+    ApplyMotionZoneOptions(*mTransportMap[connectionID], transportOptions);
 
 #ifndef TLS_CLUSTER_NOT_ENABLED
     ChipLogDetail(Camera, "PushAvStreamTransportManager: TLS Cluster enabled, using default certs");
@@ -220,6 +203,28 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
     return Status::Success;
 }
 
+void PushAvStreamTransportManager::ApplyMotionZoneOptions(PushAVTransport & transport,
+                                                          const TransportOptionsStruct & transportOptions)
+{
+    std::vector<std::pair<chip::app::DataModel::Nullable<uint16_t>, uint8_t>> zoneSensitivityList;
+    if (transportOptions.triggerOptions.triggerType == TransportTriggerTypeEnum::kMotion &&
+        transportOptions.triggerOptions.motionZones.HasValue() && !transportOptions.triggerOptions.motionZones.Value().IsNull())
+    {
+        const uint8_t fallbackSensitivity = (transportOptions.triggerOptions.motionSensitivity.HasValue() &&
+                                             !transportOptions.triggerOptions.motionSensitivity.Value().IsNull())
+            ? transportOptions.triggerOptions.motionSensitivity.Value().Value()
+            : static_cast<uint8_t>(kDefaultSensitivity);
+
+        auto motionZones = transportOptions.triggerOptions.motionZones.Value().Value();
+        for (const auto & zoneOption : motionZones)
+        {
+            uint8_t zoneSens = zoneOption.sensitivity.HasValue() ? zoneOption.sensitivity.Value() : fallbackSensitivity;
+            zoneSensitivityList.push_back({ zoneOption.zone, zoneSens });
+        }
+    }
+    transport.SetZoneSensitivityList(std::move(zoneSensitivityList));
+}
+
 Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePushTransport(const uint16_t connectionID)
 {
     if (mTransportMap.find(connectionID) == mTransportMap.end())
@@ -229,7 +234,7 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
     }
     mTotalUsedBandwidthbps -= mTransportMap[connectionID].get()->GetCurrentlyUsedBandwidthbps();
     mMediaController->UnregisterTransport(mTransportMap[connectionID].get());
-    mTransportMap[connectionID]->ClearPersistedSessionNumber();
+    TEMPORARY_RETURN_IGNORED mTransportMap[connectionID]->ClearPersistedSessionNumber();
     mTransportMap.erase(connectionID);
     mTransportOptionsMap.erase(connectionID);
 
@@ -252,6 +257,8 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                      ErrorStr(err));
         return Status::Failure;
     }
+
+    ApplyMotionZoneOptions(*mTransportMap[connectionID], transportOptions);
 
 #ifndef TLS_CLUSTER_NOT_ENABLED
     // The server passes the certificates of the transport's TLS endpoint through SetTLSCerts() before this call.

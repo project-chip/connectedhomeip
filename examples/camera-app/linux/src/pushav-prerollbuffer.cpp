@@ -145,6 +145,27 @@ void PreRollBuffer::DeregisterTransportFromBuffer(BufferSink * sink)
     mSinkSubscriptions.erase(sink);
 }
 
+void PreRollBuffer::SetSinkPreBufferLength(BufferSink * sink, int64_t preBufferLengthMs)
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    if (sink != nullptr)
+    {
+        sink->requestedPreBufferLengthMs = preBufferLengthMs;
+    }
+}
+
+int64_t PreRollBuffer::ResetSinkState(BufferSink * sink)
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    if (sink == nullptr)
+    {
+        return 0;
+    }
+    sink->registrationTimeMs     = NowMs();
+    sink->hasDeliveredFirstFrame = false;
+    return sink->registrationTimeMs;
+}
+
 void PreRollBuffer::TrimBuffer()
 {
     std::lock_guard<std::mutex> lock(mBufferMutex);

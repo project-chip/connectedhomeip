@@ -73,6 +73,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
 
     mVideoInfo.mVideoOutputStreamId = -1;
     mAudioInfo.mAudioOutputStreamId = -1;
+    mMotionDetectedDurationS.store(mClipInfo.mMotionDetectedDurationS);
 
     if (mClipInfo.mHasVideo)
     {
@@ -495,11 +496,12 @@ void PushAVClipRecorder::Start()
     }
 
     WaitForWorkerExit();
+    mMotionDetectedDurationS.store(mClipInfo.mMotionDetectedDurationS);
 
     SetRecorderStatus(true);
     mWorkerThread = std::thread(&PushAVClipRecorder::StartClipRecording, this);
-    ChipLogProgress(Camera, "Recording started for sessionID: %" PRIu64 " Track name: %s", mClipInfo.mSessionNumber,
-                    mClipInfo.mTrackName.c_str());
+    ChipLogProgress(Camera, "Recording started for sessionID: %llu Track name: %s",
+                    static_cast<unsigned long long>(mClipInfo.mSessionNumber), mClipInfo.mTrackName.c_str());
 }
 
 void PushAVClipRecorder::WaitForWorkerExit()
@@ -512,13 +514,35 @@ void PushAVClipRecorder::WaitForWorkerExit()
 
 void PushAVClipRecorder::Stop()
 {
-    mDeinitializeRecorder = true;
-    // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
-    const uint64_t sessionNumber = mClipInfo.mSessionNumber;
-    if (GetRecorderStatus())
+    uint64_t sessionNumber = 0;
+    bool wasRunning        = false;
     {
-        SetRecorderStatus(false);
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        mDeinitializeRecorder = true;
+        // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
+        sessionNumber = mClipInfo.mSessionNumber;
+        if (GetRecorderStatus())
+        {
+            wasRunning = true;
+            SetRecorderStatus(false);
 
+            while (!mVideoQueue.empty())
+            {
+                AVPacket * packet = mVideoQueue.front();
+                mVideoQueue.pop();
+                av_packet_free(&packet);
+            }
+            while (!mAudioQueue.empty())
+            {
+                AVPacket * packet = mAudioQueue.front();
+                mAudioQueue.pop();
+                av_packet_free(&packet);
+            }
+        }
+    }
+
+    if (wasRunning)
+    {
         // The event is posted to the CHIP event queue, which runs work in order, so this End is reported before the Begin of
         // any session started after it.
         const chip::EndpointId endpointId = mEndpointId.load();
@@ -545,22 +569,6 @@ void PushAVClipRecorder::Stop()
         {
             ChipLogDetail(Camera, "PushAVClipRecorder::Stop - Cluster server detached for connection %u", mConnectionID);
         }
-
-        {
-            std::lock_guard<std::mutex> lock(mQueueMutex);
-            while (!mVideoQueue.empty())
-            {
-                AVPacket * packet = mVideoQueue.front();
-                mVideoQueue.pop();
-                av_packet_free(&packet);
-            }
-            while (!mAudioQueue.empty())
-            {
-                AVPacket * packet = mAudioQueue.front();
-                mAudioQueue.pop();
-                av_packet_free(&packet);
-            }
-        }
     }
     else
     {
@@ -568,7 +576,7 @@ void PushAVClipRecorder::Stop()
     }
     mCondition.notify_all();
 
-    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", sessionNumber,
+    ChipLogProgress(Camera, "Recording stopped for sessionID: %llu Track name: %s", static_cast<unsigned long long>(sessionNumber),
                     mClipInfo.mTrackName.c_str());
 }
 
@@ -1208,7 +1216,7 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
     int64_t clipLengthInPTS = currentPts - mCurrentClipStartPts;
     // Final duration has to be (clipDuration + preRollLen) seconds
     const int64_t remainingDuration =
-        mClipInfo.mMotionDetectedDurationS - mClipInfo.mElapsedTimeS + (mClipInfo.mPreRollLengthMs / 1000);
+        static_cast<int64_t>(mMotionDetectedDurationS.load()) - mClipInfo.mElapsedTimeS + (mClipInfo.mPreRollLengthMs / 1000);
     int64_t clipDuration = 0;
 
     if ((mClipInfo.mTriggerType != 2) && remainingDuration <= 0)
@@ -1358,4 +1366,16 @@ void PushAVClipRecorder::SetRecorderStatus(bool status)
 bool PushAVClipRecorder::GetRecorderStatus()
 {
     return mRunning;
+}
+
+bool PushAVClipRecorder::TryUpdateMotionDetectedDurationS(uint16_t durationS)
+{
+    std::lock_guard<std::mutex> lock(mQueueMutex);
+    if (!GetRecorderStatus() || mDeinitializeRecorder.load())
+    {
+        return false;
+    }
+    mClipInfo.mMotionDetectedDurationS = durationS;
+    mMotionDetectedDurationS.store(durationS);
+    return true;
 }

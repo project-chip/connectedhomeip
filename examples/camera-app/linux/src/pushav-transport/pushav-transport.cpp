@@ -243,6 +243,15 @@ CHIP_ERROR PushAVTransport::ConfigureRecorderSettings(const TransportOptionsStru
     }
 
     mTransportTriggerType = transportOptions.triggerOptions.triggerType;
+    if (transportOptions.triggerOptions.motionSensitivity.HasValue() &&
+        !transportOptions.triggerOptions.motionSensitivity.Value().IsNull())
+    {
+        mMotionSensitivity.store(transportOptions.triggerOptions.motionSensitivity.Value().Value());
+    }
+    else
+    {
+        mMotionSensitivity.store(0);
+    }
 
     // Configure audio settings
     if (audioStreamParams.channelCount == 0)
@@ -320,10 +329,9 @@ CHIP_ERROR PushAVTransport::ConfigureRecorderSettings(const TransportOptionsStru
 
     PrintTransportSettings(mClipInfo, mAudioInfo, mVideoInfo);
     UpdateSendFlags();
-    ChipLogProgress(Camera,
-                    "Transport[%u] Session[%" PRIu64 "] ConfigureRecorderSettings success - Track=%s HasVideo=%s HasAudio=%s",
-                    mConnectionID, mSessionNumber.load(), mClipInfo.mTrackName.c_str(), mClipInfo.mHasVideo ? "true" : "false",
-                    mClipInfo.mHasAudio ? "true" : "false");
+    ChipLogProgress(Camera, "Transport[%u] Session[%llu] ConfigureRecorderSettings success - Track=%s HasVideo=%s HasAudio=%s",
+                    mConnectionID, static_cast<unsigned long long>(mSessionNumber.load()), mClipInfo.mTrackName.c_str(),
+                    mClipInfo.mHasVideo ? "true" : "false", mClipInfo.mHasAudio ? "true" : "false");
 
     return CHIP_NO_ERROR;
 }
@@ -338,8 +346,8 @@ void PushAVTransport::InitializeRecorder()
         mRecorder->SetFabricIndex(mFabricIndex);
         mRecorder->SetPushAvStreamTransportServer(mPushAvStreamTransportServer);
         mRecorder->SetConnectionInfo(mConnectionID, mTransportTriggerType, chip::NullOptional);
-        ChipLogProgress(Camera, "PushAVTransport, Initialize Recorder done !!! FabricIdx: %u Session Id: %" PRIu64, mFabricIndex,
-                        mClipInfo.mSessionNumber);
+        ChipLogProgress(Camera, "PushAVTransport, Initialize Recorder done !!! FabricIdx: %u Session Id: %llu", mFabricIndex,
+                        static_cast<unsigned long long>(mClipInfo.mSessionNumber));
     }
     else
     {
@@ -441,10 +449,11 @@ bool PushAVTransport::HandleTriggerDetected(
     }
 
     int64_t elapsedClipDurationS = std::chrono::duration_cast<std::chrono::seconds>(now - mClipInfo.mActivationTime).count();
-    if (mClipInfo.mActivationTime == std::chrono::steady_clock::time_point() ||
-        elapsedClipDurationS >= mClipInfo.mMotionDetectedDurationS || (mRecorder != nullptr && !mRecorder->GetRecorderStatus()))
-    {
-        // Start new recording
+    const bool startNewRecording = (mClipInfo.mActivationTime == std::chrono::steady_clock::time_point()) ||
+        (elapsedClipDurationS >= mClipInfo.mMotionDetectedDurationS) ||
+        (mRecorder != nullptr && (!mRecorder->GetRecorderStatus() || mRecorder->mDeinitializeRecorder.load()));
+
+    auto initNewRecordingState = [&]() {
         ChipLogDetail(Camera, "PushAVTransport starting new recording");
         mHasAugmented                              = false;
         mClipInfo.mActivationTime                  = now;
@@ -454,11 +463,17 @@ bool PushAVTransport::HandleTriggerDetected(
         mClipInfo.mMotionDetectedDurationS         = mClipInfo.mInitialDurationS;
         mClipInfo.mPreviousMotionDetectedDurationS = 0;
         mClipInfo.mElapsedTimeS                    = 0;
+    };
+
+    if (startNewRecording)
+    {
+        initNewRecordingState();
     }
     else
     {
         // Handle augmentation for ongoing recording
-        ChipLogDetail(Camera, "PushAVTransport HandleTriggerDetected time since last trigger: %" PRId64, elapsedClipDurationS);
+        ChipLogDetail(Camera, "PushAVTransport HandleTriggerDetected time since last trigger: %lld",
+                      static_cast<long long>(elapsedClipDurationS));
 
         if (!mHasAugmented || (mHasAugmented && (elapsedClipDurationS >= mClipInfo.mPreviousMotionDetectedDurationS)))
         {
@@ -481,9 +496,16 @@ bool PushAVTransport::HandleTriggerDetected(
 
     if (mRecorder != nullptr && mUploader != nullptr)
     {
-        mRecorder->mClipInfo.mMotionDetectedDurationS = mClipInfo.mMotionDetectedDurationS;
-        if (!mRecorder->GetRecorderStatus())
+        if (startNewRecording)
         {
+            StartRecordingAndStreamingLocked();
+        }
+        else if (!mRecorder->TryUpdateMotionDetectedDurationS(mClipInfo.mMotionDetectedDurationS))
+        {
+            // The previous session finished concurrently while handling this trigger; join it first via
+            // StartRecordingAndStreamingLocked() before setting ClipInfo for the new session.
+            initNewRecordingState();
+            mBlindStartTime = mClipInfo.mActivationTime + std::chrono::seconds(mClipInfo.mMotionDetectedDurationS);
             StartRecordingAndStreamingLocked();
         }
     }
@@ -540,13 +562,13 @@ uint64_t PushAVTransport::StartNewSessionLocked()
         CHIP_ERROR err = KeyValueStoreMgr().Put(SessionNumberKey(mEndpointId, mConnectionID).KeyName(), sessionNumber);
         if (err != CHIP_NO_ERROR)
         {
-            ChipLogError(Camera, "Transport[%u] Failed to persist SessionNumber %" PRIu64 ": %" CHIP_ERROR_FORMAT, mConnectionID,
-                         sessionNumber, err.Format());
+            ChipLogError(Camera, "Transport[%u] Failed to persist SessionNumber %llu: %" CHIP_ERROR_FORMAT, mConnectionID,
+                         static_cast<unsigned long long>(sessionNumber), err.Format());
         }
     }
 
-    ChipLogProgress(Camera, "Transport[%u] Session[%" PRIu64 "] SESSION_STARTED Track=%s", mConnectionID, sessionNumber,
-                    mClipInfo.mTrackName.c_str());
+    ChipLogProgress(Camera, "Transport[%u] Session[%llu] SESSION_STARTED Track=%s", mConnectionID,
+                    static_cast<unsigned long long>(sessionNumber), mClipInfo.mTrackName.c_str());
     return sessionNumber;
 }
 
@@ -566,16 +588,21 @@ void PushAVTransport::LoadPersistedSessionNumber()
     }
 }
 
-void PushAVTransport::ClearPersistedSessionNumber()
+CHIP_ERROR PushAVTransport::ClearPersistedSessionNumber()
 {
     mSessionNumber.store(0);
-    VerifyOrReturn(CanPersistSessionNumber());
+    VerifyOrReturnError(CanPersistSessionNumber(), CHIP_NO_ERROR);
 
     CHIP_ERROR err = KeyValueStoreMgr().Delete(SessionNumberKey(mEndpointId, mConnectionID).KeyName());
-    if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        return CHIP_NO_ERROR;
+    }
+    if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Camera, "Transport[%u] Failed to delete SessionNumber: %" CHIP_ERROR_FORMAT, mConnectionID, err.Format());
     }
+    return err;
 }
 
 void PushAVTransport::GeneratePushTransportBeginEvent(uint64_t sessionNumber)
@@ -629,6 +656,20 @@ bool PushAVTransport::ValidateZoneAndSensitivity(
 
     if (zoneSensitivityList.empty())
     {
+        const uint8_t configuredSensitivity = mMotionSensitivity.load();
+        if (configuredSensitivity > 0)
+        {
+            if (configuredSensitivity <= static_cast<uint8_t>(sensitivity))
+            {
+                ChipLogDetail(Camera, "PushAVTransport whole-frame motion accepted (sensitivity %d >= threshold %u)", sensitivity,
+                              configuredSensitivity);
+                return true;
+            }
+            ChipLogProgress(Camera,
+                            "PushAVTransport motion transport trigger ignored - sensitivity %d below configured threshold %u",
+                            sensitivity, configuredSensitivity);
+            return false;
+        }
         ChipLogProgress(Camera, "PushAVTransport zoneSensitivityList NOT set, accepting all zones");
         return true;
     }
@@ -1009,9 +1050,10 @@ void PushAVTransport::CheckAndUpdateSessionLocked()
 
     if (std::chrono::steady_clock::now() - mSessionStartedTimestamp > std::chrono::minutes(kMaxSessionDurationMinutes))
     {
-        ChipLogProgress(
-            Camera, "Transport[%u] Session[%" PRIu64 "] Session duration limit reached (%d min). Starting a new session. Track=%s",
-            mConnectionID, mSessionNumber.load(), kMaxSessionDurationMinutes, mClipInfo.mTrackName.c_str());
+        ChipLogProgress(Camera,
+                        "Transport[%u] Session[%llu] Session duration limit reached (%d min). Starting a new session. Track=%s",
+                        mConnectionID, static_cast<unsigned long long>(mSessionNumber.load()), kMaxSessionDurationMinutes,
+                        mClipInfo.mTrackName.c_str());
         mStreaming.store(false);
         UpdateSendFlags();
 

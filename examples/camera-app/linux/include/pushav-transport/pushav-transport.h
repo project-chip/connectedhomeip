@@ -151,7 +151,7 @@ public:
     void LoadPersistedSessionNumber();
 
     // Deletes the persisted SessionNumber and resets in-memory numbering.
-    void ClearPersistedSessionNumber();
+    CHIP_ERROR ClearPersistedSessionNumber();
 
 private:
     void CheckAndUpdateSessionLocked();
@@ -191,6 +191,8 @@ private:
 
     // Note, a ZoneID within a Zone List can be Null, meaning the entry applies to all zones.
     std::vector<std::pair<chip::app::DataModel::Nullable<uint16_t>, uint8_t>> mZoneSensitivityList;
+    // Configured non-per-zone motion sensitivity threshold (1..10); 0 when unset or null.
+    std::atomic<uint8_t> mMotionSensitivity{ 0 };
 
     std::atomic<bool> mCanSendVideo{ false };
     std::atomic<bool> mCanSendAudio{ false };

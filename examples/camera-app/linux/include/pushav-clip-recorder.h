@@ -251,14 +251,22 @@ public:
     bool GetRecorderStatus();
 
     /**
+     * @brief Updates the active session's motion-detected clip duration if the recorder is still actively recording.
+     * @param durationS New clip duration in seconds.
+     * @return true if updated for the running session, false if the session has already stopped or is finalizing.
+     */
+    bool TryUpdateMotionDetectedDurationS(uint16_t durationS);
+
+    /**
      * @brief Sets the fabric index for the recording session
      * @param fabricIndex The fabric index to associate with this recorder
      */
     void SetFabricIndex(chip::FabricIndex fabricIndex) { mFabricIndex = fabricIndex; }
 
 private:
-    long unsigned int kMaxQueueSize = 500; ///< Maximum queue size for media packets
-    std::atomic<bool> mRunning{ false };   ///< Recording activity flag
+    long unsigned int kMaxQueueSize = 500;               ///< Maximum queue size for media packets
+    std::atomic<bool> mRunning{ false };                 ///< Recording activity flag
+    std::atomic<uint16_t> mMotionDetectedDurationS{ 0 }; ///< Synchronized motion clip duration for worker reads
 
     /// @name Stream Configuration
     /// @{

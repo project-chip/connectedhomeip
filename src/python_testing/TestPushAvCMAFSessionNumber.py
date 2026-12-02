@@ -102,6 +102,7 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
         transport_configs = await self.read_pavst_attribute_expect_success(
             endpoint, pvcluster.Attributes.CurrentConnections
         )
+        cleanup_errors: list[Exception] = []
         for config in transport_configs:
             if config.transportStatus == pvcluster.Enums.TransportStatusEnum.kActive:
                 try:
@@ -112,12 +113,26 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
                         ),
                         endpoint=endpoint,
                     )
-                except InteractionModelError:
-                    pass
-            await self._send_with_busy_retry(
-                pvcluster.Commands.DeallocatePushTransport(connectionID=config.connectionID),
-                endpoint=endpoint,
-            )
+                except InteractionModelError as e:
+                    # ExpiryTime auto-deallocation is spec-compliant if the timer expired after reading CurrentConnections.
+                    if e.status == Status.NotFound:
+                        log.info("Connection %u already expired before deactivation", config.connectionID)
+                        continue
+                    log.warning("Unexpected error deactivating connection %u during cleanup: %s", config.connectionID, e)
+                    cleanup_errors.append(e)
+            try:
+                await self._send_with_busy_retry(
+                    pvcluster.Commands.DeallocatePushTransport(connectionID=config.connectionID),
+                    endpoint=endpoint,
+                )
+            except InteractionModelError as e:
+                if e.status == Status.NotFound:
+                    log.info("Connection %u already expired before deallocation", config.connectionID)
+                else:
+                    log.warning("Unexpected error deallocating connection %u during cleanup: %s", config.connectionID, e)
+                    cleanup_errors.append(e)
+        if cleanup_errors:
+            raise cleanup_errors[0]
 
     def _find_server_stream(self, stream_id: str) -> dict | None:
         streams = self.server._get_json("/streams").get("streams", [])
@@ -163,33 +178,63 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
     async def teardown_test(self):
         endpoint = self.get_endpoint()
         avsm = Clusters.CameraAvStreamManagement
-        await self._cleanup_all_transports(endpoint)
-        await self.postcondition_remove_tls_endpoint(self.tlsEndpointId)
-        self.tlsEndpointId = None
+        cleanup_errors: list[Exception] = []
 
-        allocated_video = await self.read_single_attribute_check_success(
-            endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedVideoStreams
-        )
-        for stream in allocated_video:
-            try:
-                await self.send_single_cmd(
-                    endpoint=endpoint, cmd=avsm.Commands.VideoStreamDeallocate(videoStreamID=stream.videoStreamID)
-                )
-            except InteractionModelError:
-                pass
+        try:
+            await self._cleanup_all_transports(endpoint)
+        except Exception as e:
+            log.warning("Transport cleanup failed during teardown: %s", e)
+            cleanup_errors.append(e)
 
-        allocated_audio = await self.read_single_attribute_check_success(
-            endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedAudioStreams
-        )
-        for stream in allocated_audio:
-            try:
-                await self.send_single_cmd(
-                    endpoint=endpoint, cmd=avsm.Commands.AudioStreamDeallocate(audioStreamID=stream.audioStreamID)
-                )
-            except InteractionModelError:
-                pass
+        try:
+            await self.postcondition_remove_tls_endpoint(self.tlsEndpointId)
+        except Exception as e:
+            log.warning("TLS endpoint cleanup failed during teardown: %s", e)
+            cleanup_errors.append(e)
+        finally:
+            self.tlsEndpointId = None
+
+        try:
+            allocated_video = await self.read_single_attribute_check_success(
+                endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedVideoStreams
+            )
+            for stream in allocated_video:
+                try:
+                    await self.send_single_cmd(
+                        endpoint=endpoint, cmd=avsm.Commands.VideoStreamDeallocate(videoStreamID=stream.videoStreamID)
+                    )
+                except InteractionModelError as e:
+                    if e.status == Status.NotFound:
+                        log.info("Video stream %u already deallocated", stream.videoStreamID)
+                    else:
+                        log.warning("Failed to deallocate video stream %u: %s", stream.videoStreamID, e)
+                        cleanup_errors.append(e)
+        except Exception as e:
+            log.warning("Reading AllocatedVideoStreams during teardown failed: %s", e)
+            cleanup_errors.append(e)
+
+        try:
+            allocated_audio = await self.read_single_attribute_check_success(
+                endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedAudioStreams
+            )
+            for stream in allocated_audio:
+                try:
+                    await self.send_single_cmd(
+                        endpoint=endpoint, cmd=avsm.Commands.AudioStreamDeallocate(audioStreamID=stream.audioStreamID)
+                    )
+                except InteractionModelError as e:
+                    if e.status == Status.NotFound:
+                        log.info("Audio stream %u already deallocated", stream.audioStreamID)
+                    else:
+                        log.warning("Failed to deallocate audio stream %u: %s", stream.audioStreamID, e)
+                        cleanup_errors.append(e)
+        except Exception as e:
+            log.warning("Reading AllocatedAudioStreams during teardown failed: %s", e)
+            cleanup_errors.append(e)
 
         super().teardown_test()
+        if cleanup_errors:
+            raise cleanup_errors[0]
 
     @async_test_body
     async def test_session_number_per_manual_trigger(self):
@@ -332,13 +377,14 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
             self.server.update_expected_track_names(upload_stream_id_2, track_names)
 
             pavst_features = await self.read_pavst_attribute_expect_success(endpoint, pvcluster.Attributes.FeatureMap)
+            motion_initial_duration_sec = 60
             motion_trigger_options = {
                 "triggerType": pvcluster.Enums.TransportTriggerTypeEnum.kMotion,
                 "motionZones": [],
                 "motionTimeControl": {
-                    "initialDuration": 30,
+                    "initialDuration": motion_initial_duration_sec,
                     "augmentationDuration": 5,
-                    "maxDuration": 60,
+                    "maxDuration": motion_initial_duration_sec,
                     "blindDuration": 1,
                 },
                 "maxPreRollLen": 4000,
@@ -371,6 +417,7 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
                 endpoint=endpoint,
             )
 
+            trigger_start = time.monotonic()
             await self._send_with_busy_retry(
                 pvcluster.Commands.ManuallyTriggerTransport(
                     connectionID=connection_id_2,
@@ -396,11 +443,23 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
             )
 
             # Wait until at least one segment is uploaded on each track so finalization during deallocation produces a
-            # complete valid DASH session, then deallocate while the 30s recording is still active.
+            # complete valid DASH session, verify no natural PushTransportEnd has arrived yet, and deallocate well before
+            # the 60s initialDuration expires.
             await self._wait_for_first_segments_uploaded(upload_stream_id_2, track_names)
+            asserts.assert_equal(
+                event_callback.get_size(),
+                0,
+                "PushTransportEnd arrived before DeallocatePushTransport was sent",
+            )
             await self._send_with_busy_retry(
                 pvcluster.Commands.DeallocatePushTransport(connectionID=connection_id_2),
                 endpoint=endpoint,
+            )
+            elapsed_before_dealloc = time.monotonic() - trigger_start
+            asserts.assert_less(
+                elapsed_before_dealloc,
+                motion_initial_duration_sec - 10,
+                f"DeallocatePushTransport completed at {elapsed_before_dealloc:.1f}s, too close to {motion_initial_duration_sec}s natural clip expiry",
             )
 
             end_2 = event_callback.wait_for_event_report(pvcluster.Events.PushTransportEnd, timeout_sec=10)
