@@ -19,6 +19,7 @@
 #include <lib/dnssd/ServiceNaming.h>
 
 #include <string.h>
+#include <string>
 
 #include <pw_unit_test/framework.h>
 
@@ -259,12 +260,13 @@ TEST(TestServiceNaming, TestMakeServiceTypeName)
 TEST(TestServiceNaming, TestIsValidCommissionInstanceName)
 {
     EXPECT_TRUE(IsValidCommissionInstanceName("A"));
-    EXPECT_TRUE(IsValidCommissionInstanceName("0123456789ABCDEF"));
+    const std::string maxLengthInstanceName(Commission::kInstanceNameMaxLength, 'A');
+    EXPECT_TRUE(IsValidCommissionInstanceName(maxLengthInstanceName.c_str()));
 
     EXPECT_FALSE(IsValidCommissionInstanceName(nullptr));
     EXPECT_FALSE(IsValidCommissionInstanceName(""));
-    // One character more than Commission::kInstanceNameMaxLength.
-    EXPECT_FALSE(IsValidCommissionInstanceName("0123456789ABCDEF0"));
+    const std::string tooLongInstanceName(Commission::kInstanceNameMaxLength + 1, 'A');
+    EXPECT_FALSE(IsValidCommissionInstanceName(tooLongInstanceName.c_str()));
 }
 
 TEST(TestServiceNaming, TestMakeHostNameEmptyInput)

@@ -16,6 +16,8 @@
  */
 #include <lib/dnssd/Resolver.h>
 
+#include <string>
+
 #include <pw_unit_test/framework.h>
 
 #include <lib/core/StringBuilderAdapters.h>
@@ -128,10 +130,9 @@ TEST_F(TestResolverQueryNames, CommissionerByInstanceName)
 
 TEST_F(TestResolverQueryNames, InvalidInstanceNameIsRejected)
 {
-    static constexpr char kTooLongInstanceName[] = "A1B2C3D4E5F607180";
-    static_assert(sizeof(kTooLongInstanceName) - 1 == Commission::kInstanceNameMaxLength + 1);
+    const std::string tooLongInstanceName(Commission::kInstanceNameMaxLength + 1, 'A');
 
-    for (const char * name : { kTooLongInstanceName, "", static_cast<const char *>(nullptr) })
+    for (const char * name : { tooLongInstanceName.c_str(), "", static_cast<const char *>(nullptr) })
     {
         ExpectRejected(DiscoveryType::kCommissionableNode, name);
         ExpectRejected(DiscoveryType::kCommissionerNode, name);

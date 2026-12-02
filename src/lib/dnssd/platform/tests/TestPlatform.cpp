@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <string>
 
 #include <inet/IPAddress.h>
 #include <lib/core/PeerId.h>
@@ -356,8 +357,7 @@ TEST_F(TestDnssdPlatform, TestDiscoverCommissionableNodesByInstanceName)
 
 TEST_F(TestDnssdPlatform, TestDiscoverByInstanceNameRejectsInvalidNames)
 {
-    static constexpr char kTooLongInstanceName[] = "0123456789ABCDEF0";
-    static_assert(sizeof(kTooLongInstanceName) - 1 == Commission::kInstanceNameMaxLength + 1);
+    const std::string tooLongInstanceName(Commission::kInstanceNameMaxLength + 1, 'A');
 
     auto addresses = UniqueLocalAddressesThenLinkLocal();
     ASSERT_SUCCESS(test::SetResolvedAddresses(Span<const Inet::IPAddress>(addresses)));
@@ -368,7 +368,7 @@ TEST_F(TestDnssdPlatform, TestDiscoverByInstanceNameRejectsInvalidNames)
     ASSERT_NE(context, nullptr);
     context->SetDiscoveryDelegate(&recorder);
 
-    for (const char * name : { kTooLongInstanceName, "", static_cast<const char *>(nullptr) })
+    for (const char * name : { tooLongInstanceName.c_str(), "", static_cast<const char *>(nullptr) })
     {
         DiscoveryFilter filter(DiscoveryFilterType::kInstanceName, name);
         EXPECT_EQ(mdnsPlatform.DiscoverCommissionableNodes(filter, *context), CHIP_ERROR_INVALID_ARGUMENT);
