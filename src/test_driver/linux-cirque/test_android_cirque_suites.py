@@ -1984,9 +1984,13 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
             if 'addr show' in cmd
             else {'return_code': '0', 'output': '2 packets transmitted, 2 received, 0% packet loss'}
         )
-        with mock.patch.object(WIFI_MOD, 'wait_for_device_wlan0_ipv4', return_value='10.0.1.2'):
-            with self.assertRaises(AssertionError):
-                harness._verify_guest_wlan0_ping('emu1', 'dev1')
+        with (
+            mock.patch.object(
+                WIFI_MOD, 'wait_for_device_wlan0_ipv4', return_value='10.0.1.2'
+            ),
+            self.assertRaises(AssertionError),
+        ):
+            harness._verify_guest_wlan0_ping('emu1', 'dev1')
 
 
 if __name__ == '__main__':
