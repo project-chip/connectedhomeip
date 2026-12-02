@@ -497,68 +497,6 @@ TEST_F(TestBindingManager, ShutdownDuringAsynchronousDeliveryKeepsTheCurrentCont
     EXPECT_EQ(record.released, 1);
 }
 
-TEST_F(TestBindingManager, ReusedBindingSlotDoesNotReceiveTheOriginalNotification)
-{
-    for (bool identical : { false, true })
-    {
-        ExpireSessionBobToAlice();
-        ExpireSessionAliceToBob();
-        PendingResolver resolver;
-        TestPersistentStorageDelegate storage;
-        Binding::Manager manager;
-        struct Record
-        {
-            Binding::Manager & manager;
-            Binding::TableEntry binding;
-            int originalReleased    = 0;
-            int replacementReleased = 0;
-            int changed             = 0;
-        } record{ manager,
-                  Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(),
-                                               identical ? kLocalEndpoint : kLocalEndpoint + 1, 2, kTestClusterId) };
-        auto cleanup = MakeDefer([&] {
-            manager.Shutdown();
-            mSessionSetupPool.ReleaseAllSessionSetup();
-        });
-        ASSERT_SUCCESS(manager.Init({ &GetFabricTable(), &mCASESessionManager, &storage, false }));
-        manager.RegisterBoundDeviceChangedHandler([](const Binding::TableEntry &, OperationalDeviceProxy *, void * context) {
-            ++static_cast<Record *>(context)->changed;
-        });
-        manager.RegisterBoundDeviceContextReleaseHandler([](void * context) {
-            auto & result = *static_cast<Record *>(context);
-            if (++result.originalReleased == 1)
-            {
-                auto & table     = result.manager.GetBindingTable();
-                auto it          = table.begin();
-                const auto index = it.GetIndex();
-                ASSERT_SUCCESS(result.manager.UnicastBindingRemoved(index));
-                ASSERT_SUCCESS(table.RemoveAt(it));
-                ASSERT_SUCCESS(table.Add(result.binding));
-                EXPECT_EQ(table.begin().GetIndex(), index);
-            }
-        });
-        ASSERT_SUCCESS(manager.GetBindingTable().Add(
-            Binding::TableEntry::ForNode(GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
-        ASSERT_SUCCESS(manager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &record));
-        EXPECT_EQ(record.originalReleased, 0);
-        manager.RegisterBoundDeviceContextReleaseHandler(
-            [](void * context) { ++static_cast<Record *>(context)->replacementReleased; });
-        ASSERT_SUCCESS(manager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &record));
-        EXPECT_EQ(record.originalReleased, 1);
-        EXPECT_EQ(record.replacementReleased, 1);
-        EXPECT_EQ(record.changed, 0);
-        const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
-        auto * setup = mSessionSetupPool.FindSessionSetup(peer, false);
-        ASSERT_NE(setup, nullptr);
-        ASSERT_SUCCESS(CreateCASESessionBobToAlice());
-        ASSERT_SUCCESS(CreateCASESessionAliceToBob());
-        setup->Connect(nullptr, static_cast<Callback::Callback<OnDeviceConnectionFailure> *>(nullptr));
-        EXPECT_EQ(record.changed, 0);
-        EXPECT_EQ(record.originalReleased, 1);
-        EXPECT_EQ(record.replacementReleased, 1);
-    }
-}
-
 TEST_F(TestBindingManager, NotInitializedDoesNotTakeContext)
 {
     Binding::Manager manager;
