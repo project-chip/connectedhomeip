@@ -504,7 +504,7 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
                     Instance().mHandling.mOnConnectionDone(WIFI_STATUS_CONN_FAIL);
                 }
                 Instance().mWiFiState = WIFI_STATE_DISCONNECTED;
-                CHIP_ERROR clearErr = Instance().ClearStationProvisioningData(); 
+                CHIP_ERROR clearErr   = Instance().ClearStationProvisioningData();
                 if (clearErr != CHIP_NO_ERROR)
                 {
                     ChipLogError(DeviceLayer, "ClearStationProvisioningData failed: %" CHIP_ERROR_FORMAT, clearErr.Format());
@@ -679,7 +679,7 @@ void WiFiManager::DisconnectHandler(Platform::UniquePtr<uint8_t> data, size_t le
 #endif
         Instance().SetLastDisconnectReason(reason);
 
-        const bool applicationDisconnectRequested  = Instance().mApplicationDisconnectRequested;
+        const bool applicationDisconnectRequested = Instance().mApplicationDisconnectRequested;
         const bool wasAssociatedBeforeDisconnect  = (Instance().mWiFiState == WIFI_STATE_COMPLETED) ||
             (!Instance().mInternalScan && Instance().mWiFiState == WIFI_STATE_SCANNING &&
              Instance().mCachedWiFiState == WIFI_STATE_COMPLETED);
