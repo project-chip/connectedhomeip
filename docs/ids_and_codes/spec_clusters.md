@@ -91,9 +91,9 @@ The following markers are used in this document (matches the ID master list):
 |158           |0x009E    |Water Heater Mode                                         |WHM            |   |   |   |   |C  |C    |C    |C  |C    |C  |C    |C  |
 |159           |0x009F    |Device Energy Management Mode                             |DEMM           |   |   |   |P  |C  |C    |C    |C  |C    |C  |C    |C  |
 |160           |0x00A0    |Electrical Grid Conditions                                |EGC            |   |   |   |   |   |     |     |C  |C    |C  |C    |C  |
-|161           |0x00A1    |Electrical Alarm                                          |ESALM          |   |   |   |   |   |     |     |   |     |   |     |P  |
-|162           |0x00A2    |Electrical Distribution                                   |ELDIST         |   |   |   |   |   |     |     |   |     |   |     |P  |
-|163           |0x00A3    |Electrical Protection Alarm                               |EPALM          |   |   |   |   |   |     |     |   |     |   |     |P  |
+|161           |0x00A1    |Electrical Alarm                                          |ESALM          |   |   |   |   |   |     |     |   |     |   |     |C  |
+|162           |0x00A2    |Electrical Distribution                                   |ELDIST         |   |   |   |   |   |     |     |   |     |   |     |C  |
+|163           |0x00A3    |Electrical Protection Alarm                               |EPALM          |   |   |   |   |   |     |     |   |     |   |     |C  |
 |257           |0x0101    |Door Lock                                                 |DRLK           |C  |C  |C  |C  |C  |C    |C    |C  |C    |C  |C    |C  |
 |258           |0x0102    |Window Covering                                           |WNCV           |C  |C  |C  |C  |C  |C    |C    |C  |C    |C  |C    |C  |
 |260           |0x0104    |Closure Control                                           |CLCTRL         |   |   |   |   |   |     |     |C  |C    |C  |C    |C  |
