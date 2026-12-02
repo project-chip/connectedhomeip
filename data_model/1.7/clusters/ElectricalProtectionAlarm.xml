@@ -522,4 +522,9 @@ Davis, CA 95616, USA
       </mandatoryConform>
     </attribute>
   </attributes>
+  <commands>
+    <command id="0x01" name="ModifyEnabledAlarms">
+      <disallowConform/>
+    </command>
+  </commands>
 </cluster>

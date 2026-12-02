@@ -129,12 +129,9 @@ Davis, CA 95616, USA
       <entry type="CircuitNodeStruct"/>
       <access read="true" write="true" readPrivilege="view" writePrivilege="operate" fabricScoped="true"/>
       <quality persistence="nonVolatile"/>
-      <otherwiseConform>
-        <provisionalConform/>
-        <mandatoryConform>
-          <feature name="CIRC"/>
-        </mandatoryConform>
-      </otherwiseConform>
+      <mandatoryConform>
+        <feature name="CIRC"/>
+      </mandatoryConform>
       <constraint>
         <maxCount value="50"/>
       </constraint>

@@ -92,15 +92,23 @@ Davis, CA 95616, USA
     </enum>
   </dataTypes>
   <attributes>
-    <attribute id="0x0000" name="SupportedModes"/>
-    <attribute id="0x0001" name="CurrentMode"/>
+    <attribute id="0x0000" name="SupportedModes">
+      <mandatoryConform/>
+    </attribute>
+    <attribute id="0x0001" name="CurrentMode">
+      <mandatoryConform/>
+    </attribute>
     <attribute id="0x0002" name="StartUpMode">
       <disallowConform/>
     </attribute>
     <attribute id="0x0003" name="OnMode">
       <disallowConform/>
     </attribute>
-    <attribute id="0x0004" name="CoreModeTags"/>
+    <attribute id="0x0004" name="CoreModeTags">
+      <mandatoryConform>
+        <feature name="COREMODES"/>
+      </mandatoryConform>
+    </attribute>
   </attributes>
   <commands>
     <command id="0x00" name="ChangeToMode">
@@ -109,6 +117,10 @@ Davis, CA 95616, USA
     <command id="0x01" name="ChangeToModeResponse">
       <disallowConform/>
     </command>
-    <command id="0x02" name="ChangeToModeByCoreTag"/>
+    <command id="0x02" name="ChangeToModeByCoreTag">
+      <mandatoryConform>
+        <feature name="COREMODES"/>
+      </mandatoryConform>
+    </command>
   </commands>
 </cluster>

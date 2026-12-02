@@ -164,15 +164,38 @@ Davis, CA 95616, USA
     </enum>
   </dataTypes>
   <commands>
-    <command id="0x00" name="Pause"/>
+    <command id="0x00" name="Pause">
+      <otherwiseConform>
+        <mandatoryConform>
+          <command name="Resume"/>
+        </mandatoryConform>
+        <optionalConform/>
+      </otherwiseConform>
+    </command>
     <command id="0x01" name="Stop">
       <disallowConform/>
     </command>
     <command id="0x02" name="Start">
       <disallowConform/>
     </command>
-    <command id="0x03" name="Resume"/>
-    <command id="0x04" name="OperationalCommandResponse"/>
+    <command id="0x03" name="Resume">
+      <otherwiseConform>
+        <mandatoryConform>
+          <command name="Pause"/>
+        </mandatoryConform>
+        <optionalConform/>
+      </otherwiseConform>
+    </command>
+    <command id="0x04" name="OperationalCommandResponse">
+      <mandatoryConform>
+        <orTerm>
+          <command name="Pause"/>
+          <command name="Stop"/>
+          <command name="Start"/>
+          <command name="Resume"/>
+        </orTerm>
+      </mandatoryConform>
+    </command>
     <command id="0x80" name="GoHome" direction="commandToServer" response="OperationalCommandResponse">
       <access invokePrivilege="operate"/>
       <optionalConform/>
