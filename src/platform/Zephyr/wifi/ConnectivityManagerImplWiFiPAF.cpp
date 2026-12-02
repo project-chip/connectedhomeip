@@ -134,12 +134,6 @@ CHIP_ERROR ConnectivityManagerImplWiFiPAF::_WiFiPAFPublish(ConnectivityManager::
         }
     }
 
-    // _WiFiPAFShutdown removes these when a session closes. Removed first so that neither is added twice.
-    net_mgmt_del_event_callback(&mNanMgmtClbk);
-    net_mgmt_del_event_callback(&mWifiStaMgmtClbk);
-    net_mgmt_add_event_callback(&mNanMgmtClbk);
-    net_mgmt_add_event_callback(&mWifiStaMgmtClbk);
-
     // Prepare commissioning data
     struct PAFPublishSSI ssi;
     ssi.DevOpCode = 0;
@@ -405,11 +399,6 @@ CHIP_ERROR ConnectivityManagerImplWiFiPAF::_WiFiPAFShutdown(uint32_t id, WiFiPAF
         break;
     }
 
-    // Deregister event callbacks to prevent handler from firing after shutdown
-    net_mgmt_del_event_callback(&mNanMgmtClbk);
-    net_mgmt_del_event_callback(&mWifiStaMgmtClbk);
-    ChipLogProgress(DeviceLayer, "WiFi-PAF: Event callbacks deregistered");
-
     return err;
 }
 
@@ -419,6 +408,12 @@ void ConnectivityManagerImplWiFiPAF::OnNanReplied(const wifi_nan_replied_event *
 
     {
         NanMutexLock lock(mNanMutex);
+
+        if (!mPublishActive)
+        {
+            ChipLogProgress(DeviceLayer, "WiFi-PAF: Ignoring reply for inactive publish %u", event->publish_id);
+            return;
+        }
 
         // Verify this is for our active publish
         if (event->publish_id != mCurrentPublishId)

@@ -60,14 +60,15 @@ static bool ParseMacAddress(const char * str, uint8_t (&addr)[kMACAddressLength]
 }
 
 // Removes the publisher slot if its id is publishId. A successful cancel removes the slot at once, so the
-// terminated signal that wpa_supplicant sends for that publish afterwards finds no slot.
+// terminated signal that wpa_supplicant sends for that publish afterwards finds no slot. The caller holds
+// mWpaSupplicantMutex, which OnReplied and OnDiscoveryResult also hold while they use the slots.
 static void RmPublishSession(uint32_t publishId)
 {
     WiFiPAFSession sessionInfo  = { .id = publishId };
     WiFiPAFLayer & WiFiPafLayer = WiFiPAFLayer::GetWiFiPAFLayer();
     auto pPafInfo               = WiFiPafLayer.GetPAFInfo(PafInfoAccess::kAccSessionId, sessionInfo);
     VerifyOrReturn(pPafInfo != nullptr && pPafInfo->role == WiFiPafRole::kWiFiPafRole_Publisher && pPafInfo->id == publishId);
-    TEMPORARY_RETURN_IGNORED WiFiPafLayer.RmPafSession(PafInfoAccess::kAccSessionId, sessionInfo);
+    LogErrorOnFailure(WiFiPafLayer.RmPafSession(PafInfoAccess::kAccSessionId, sessionInfo));
 }
 
 /*
@@ -442,7 +443,10 @@ void ConnectivityManagerImpl::OnNanReceive(GVariant * obj)
 void ConnectivityManagerImpl::OnNanPublishTerminated(guint public_id, gchar * reason)
 {
     ChipLogProgress(Controller, "WiFi-PAF: Publish terminated (%u, %s)", public_id, reason);
-    LogErrorOnFailure(DeviceLayer::SystemLayer().ScheduleLambda([public_id]() { RmPublishSession(public_id); }));
+    LogErrorOnFailure(DeviceLayer::SystemLayer().ScheduleLambda([this, public_id]() {
+        std::lock_guard<std::mutex> lock(mWpaSupplicantMutex);
+        RmPublishSession(public_id);
+    }));
 }
 
 void ConnectivityManagerImpl::OnNanSubscribeTerminated(guint subscribe_id, gchar * reason)
