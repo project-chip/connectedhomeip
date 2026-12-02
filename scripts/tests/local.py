@@ -96,11 +96,13 @@ def get_coverage_default(coverage: bool | None) -> bool:
         return False
 
 
-def _get_variants(coverage: bool | None):
+def _get_variants(coverage: bool | None, ble: bool = False):
     """
     compute the build variant suffixes for the given options
     """
-    variants = ["no-ble", "clang", "boringssl"]
+    variants = ["clang", "boringssl"]
+    if not ble:
+        variants.insert(0, "no-ble")
 
     config = configparser.ConfigParser()
     config["OPTIONS"] = {}
@@ -388,6 +390,16 @@ def _get_targets(coverage: bool | None) -> list[ApplicationTarget]:
             env_key="ALL_DEVICES_APP",
             cli_key="all-devices",
             target=f"{target_prefix}-all-devices-{suffix}",
+            binary="all-devices-app"
+        )
+    )
+
+    targets.append(
+        ApplicationTarget(
+            kind=SubprocessKind.APP,
+            env_key="ALL_DEVICES_BLE_WIFI_APP",
+            cli_key="all-devices-ble-wifi",
+            target=f"{target_prefix}-all-devices-{_get_variants(coverage, ble=True)}",
             binary="all-devices-app"
         )
     )
