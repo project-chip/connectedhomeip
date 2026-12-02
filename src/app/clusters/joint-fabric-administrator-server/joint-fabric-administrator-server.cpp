@@ -75,7 +75,7 @@ public:
     {}
 
     CHIP_ERROR Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder) override;
-    void OnFailSafeTimerExpired();
+    void OnFailSafeTimerExpired(FabricIndex failSafeFabricIndex);
 
 private:
     CHIP_ERROR ReadAdministratorFabricIndex(AttributeValueEncoder & aEncoder);
@@ -101,6 +101,12 @@ private:
 
     std::optional<CommandHandler::Handle> mActiveCommandHandle;
     std::optional<JCMCommissionee> mActiveCommissionee;
+
+    // Fabric that owns the current JCM attempt: the accessing fabric on which JFA-A invoked
+    // AnnounceJointFabricAdministrator. The fail-safe for the JCM exchange (ICACCSRRequest / AddICAC)
+    // is armed on this same fabric. Only a fail-safe expiry on this fabric aborts the JCM attempt;
+    // expiries on other fabrics must leave the JCM state untouched.
+    std::optional<FabricIndex> mJCMFabricIndex;
 };
 
 JointFabricAdministratorGlobalInstance gJointFabricAdministratorGlobalInstance;
@@ -112,7 +118,7 @@ void OnPlatformEventHandler(const chip::DeviceLayer::ChipDeviceEvent * event, in
     {
         auto * instance = reinterpret_cast<JointFabricAdministratorGlobalInstance *>(arg);
         VerifyOrReturn(instance != nullptr);
-        instance->OnFailSafeTimerExpired();
+        instance->OnFailSafeTimerExpired(event->FailSafeTimerExpired.fabricIndex);
     }
 }
 } // anonymous namespace
@@ -308,6 +314,9 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
     mActiveCommandHandle.emplace(&ctx.mCommandHandler);
     mActiveCommissionee.emplace(mActiveCommandHandle.value(), commandData.endpointID, std::move(onComplete));
 
+    // Record the fabric that owns this JCM attempt so fail-safe expiry cleanup can be scoped to it.
+    mJCMFabricIndex = accessingFabricIndex;
+
     mActiveCommissionee->VerifyTrustAgainstCommissionerAdmin();
 
     return;
@@ -325,8 +334,22 @@ void JointFabricAdministratorGlobalInstance::CleanupAnnounceJFA()
     mActiveCommandHandle.reset();
 }
 
-void JointFabricAdministratorGlobalInstance::OnFailSafeTimerExpired()
+void JointFabricAdministratorGlobalInstance::OnFailSafeTimerExpired(FabricIndex failSafeFabricIndex)
 {
+    // Only the expiry of the fail-safe armed by the fabric that owns the JCM attempt aborts it. A
+    // fail-safe armed by any other fabric (or an expiry with no JCM attempt in progress) is unrelated
+    // and must not clear the JCM state.
+    if (!mJCMFabricIndex.has_value() || mJCMFabricIndex.value() != failSafeFabricIndex)
+    {
+        ChipLogDetail(JointFabric, "OnFailSafeTimerExpired: fail-safe on fabric index %u does not own a JCM attempt, ignoring",
+                      static_cast<unsigned>(failSafeFabricIndex));
+        return;
+    }
+
+    ChipLogProgress(JointFabric, "OnFailSafeTimerExpired: aborting JCM attempt owned by fabric index %u",
+                    static_cast<unsigned>(failSafeFabricIndex));
+    mJCMFabricIndex.reset();
+
     CleanupAnnounceJFA();
     Server::GetInstance().GetJointFabricAdministrator().ClearVidVerificationForFabric();
     Server::GetInstance().GetJointFabricAdministrator().SetPeerJFAdminClusterEndpointId(kInvalidEndpointId);
