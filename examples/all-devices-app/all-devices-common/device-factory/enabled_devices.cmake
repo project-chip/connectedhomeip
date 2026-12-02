@@ -69,6 +69,8 @@ set(ALL_DEVICES_DEVICE_SOURCES
     "${ALL_DEVICES_COMMON_DIR}/device/types/electrical-sensor/ElectricalSensor.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/electrical-sensor/impl/SimulatedElectricalSensor.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/electrical-sensor/impl/FakeReadings.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/electrical-surge-protector/ElectricalSurgeProtector.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/electrical-surge-protector/impl/SimulatedElectricalSurgeProtector.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/extended-color-light/ExtendedColorLight.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/extended-color-light/impl/LoggingExtendedColorLight.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/extractor-hood/ExtractorHood.cpp"
@@ -227,6 +229,7 @@ foreach(_key
         doorbell
         electrical-energy-tariff
         electrical-sensor
+        electrical-surge-protector
         extended-color-light
         extractor-hood
         fan
