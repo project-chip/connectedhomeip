@@ -328,4 +328,33 @@ TEST(TestServiceNaming, TestZeroLengthDestination)
 
     EXPECT_EQ(MakeHostName(buffer, 0, ByteSpan()), CHIP_ERROR_BUFFER_TOO_SMALL);
 }
+
+TEST(TestServiceNaming, TestSkipServiceSubtypeLabels)
+{
+    // No subtype: unchanged.
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_matterc._udp.default.service.arpa."), "_matterc._udp.default.service.arpa.");
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_matter._tcp.default.service.arpa."), "_matter._tcp.default.service.arpa.");
+
+    // Subtypes are skipped, even long ones.
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_S15._sub._matterc._udp.default.service.arpa."), "_matterc._udp.default.service.arpa.");
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_L3840._sub._matterc._udp.default.service.arpa."),
+                 "_matterc._udp.default.service.arpa.");
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_I0123456789ABCDEF._sub._matter._tcp.default.service.arpa."),
+                 "_matter._tcp.default.service.arpa.");
+
+    // "_sub" must be the whole second label.
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_S15._subtype._matterc._udp."), "_S15._subtype._matterc._udp.");
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_S15._su._matterc._udp."), "_S15._su._matterc._udp.");
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_matterc._udp._sub.default.service.arpa."), "_matterc._udp._sub.default.service.arpa.");
+
+    // Too short to hold a subtype.
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_S15._sub"), "_S15._sub");
+    EXPECT_STREQ(SkipServiceSubtypeLabels("_matterc"), "_matterc");
+    EXPECT_STREQ(SkipServiceSubtypeLabels(""), "");
+
+    // Empty subtype label: unchanged.
+    EXPECT_STREQ(SkipServiceSubtypeLabels("._sub._matterc._udp."), "._sub._matterc._udp.");
+
+    EXPECT_EQ(SkipServiceSubtypeLabels(nullptr), nullptr);
+}
 } // namespace

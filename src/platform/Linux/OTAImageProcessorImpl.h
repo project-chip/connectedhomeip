@@ -36,6 +36,7 @@ public:
     //////////// OTAImageProcessorInterface Implementation ///////////////
     CHIP_ERROR PrepareDownload() override;
     CHIP_ERROR Finalize() override;
+    bool IsFinalizeAsync() const override { return true; }
     CHIP_ERROR Apply() override;
     CHIP_ERROR Abort() override;
     CHIP_ERROR ProcessBlock(ByteSpan & block) override;
@@ -67,7 +68,7 @@ private:
 
     std::ofstream mOfs;
     MutableByteSpan mBlock;
-    OTADownloader * mDownloader;
+    OTADownloader * mDownloader = nullptr;
     OTAImageHeaderParser mHeaderParser;
     const char * mImageFile = nullptr;
 };
