@@ -229,6 +229,10 @@ CHIP_ERROR WiFiManager::Scan(const ByteSpan & ssid, ScanResultCallback resultCal
     mCachedWiFiState    = mWiFiState;
     mWiFiState          = WIFI_STATE_SCANNING;
     mSsidFound          = false;
+    if (internalScan)
+    {
+        ReturnErrorOnFailure(ClearStationProvisioningData());
+    }
 
     wifi_scan_params * scanParams{ nullptr };
     size_t scanParamsSize{ 0 };
@@ -270,6 +274,7 @@ CHIP_ERROR WiFiManager::Connect(const ByteSpan & ssid, const ByteSpan & credenti
     ChipLogDetail(DeviceLayer, "Connecting to WiFi network: %s", NullTerminated(ssid).c_str());
 
     AbortConnectionRecovery();
+    mJoinFailureRecoverySuppressed = false;
 
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     // Notify the Wi-Fi PAF layer that a station join is starting, before the internal scan
@@ -308,11 +313,13 @@ CHIP_ERROR WiFiManager::Disconnect()
 {
     AbortConnectionRecovery();
     mApplicationDisconnectRequested = true;
+    mJoinFailureRecoverySuppressed  = true;
     int status                      = net_mgmt(NET_REQUEST_WIFI_DISCONNECT, mNetIf, NULL, 0);
 
     if (status)
     {
         mApplicationDisconnectRequested = false;
+        mJoinFailureRecoverySuppressed  = false;
         if (status == -EALREADY)
         {
             ChipLogDetail(DeviceLayer, "Already disconnected");
@@ -449,8 +456,11 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
         if (Instance().mScanDoneCallback && !Instance().mInternalScan)
         {
             Instance().mScanDoneCallback(scanDoneStatus);
-            // restore the connection state from before the scan request was issued
-            Instance().mWiFiState = Instance().mCachedWiFiState;
+            // Restore the pre-scan state only if disconnect did not invalidate the cache.
+            if (Instance().mWiFiState == WIFI_STATE_SCANNING)
+            {
+                Instance().mWiFiState = Instance().mCachedWiFiState;
+            }
             return;
         }
 
@@ -494,6 +504,11 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
                     Instance().mHandling.mOnConnectionDone(WIFI_STATUS_CONN_FAIL);
                 }
                 Instance().mWiFiState = WIFI_STATE_DISCONNECTED;
+                CHIP_ERROR clearErr = Instance().ClearStationProvisioningData(); 
+                if (clearErr != CHIP_NO_ERROR)
+                {
+                    ChipLogError(DeviceLayer, "ClearStationProvisioningData failed: %" CHIP_ERROR_FORMAT, clearErr.Format());
+                }
                 Instance().ScheduleConnectionRecovery();
                 return;
             }
@@ -580,7 +595,7 @@ void WiFiManager::ConnectHandler(Platform::UniquePtr<uint8_t> data, size_t lengt
             {
                 Instance().AbortConnectionRecovery();
             }
-            else if (Instance().mWantedNetwork.IsConfigured())
+            else if (Instance().mWantedNetwork.IsConfigured() && !Instance().mJoinFailureRecoverySuppressed)
             {
                 Instance().ScheduleConnectionRecovery();
             }
@@ -664,9 +679,12 @@ void WiFiManager::DisconnectHandler(Platform::UniquePtr<uint8_t> data, size_t le
 #endif
         Instance().SetLastDisconnectReason(reason);
 
-        const bool wasConnected                    = (Instance().mWiFiState == WIFI_STATE_COMPLETED);
         const bool applicationDisconnectRequested  = Instance().mApplicationDisconnectRequested;
+        const bool wasAssociatedBeforeDisconnect  = (Instance().mWiFiState == WIFI_STATE_COMPLETED) ||
+            (!Instance().mInternalScan && Instance().mWiFiState == WIFI_STATE_SCANNING &&
+             Instance().mCachedWiFiState == WIFI_STATE_COMPLETED);
         Instance().mApplicationDisconnectRequested = false;
+        Instance().mCachedWiFiState                = WIFI_STATE_DISCONNECTED;
 
         ChipLogProgress(DeviceLayer, "WiFi station disconnected");
         Instance().mWiFiState = WIFI_STATE_DISCONNECTED;
@@ -682,7 +700,7 @@ void WiFiManager::DisconnectHandler(Platform::UniquePtr<uint8_t> data, size_t le
 
         // Reconnect after an unexpected drop from an associated state when credentials are still known.
         // Join failures are retried from ConnectHandler; avoid double-scheduling here.
-        if (wasConnected && !applicationDisconnectRequested && Instance().mWantedNetwork.IsConfigured())
+        if (wasAssociatedBeforeDisconnect && !applicationDisconnectRequested && Instance().mWantedNetwork.IsConfigured())
         {
             Instance().ScheduleConnectionRecovery();
         }
@@ -764,6 +782,16 @@ void WiFiManager::Recover(System::Layer *, void *)
     if (Instance().mWiFiState == WIFI_STATE_COMPLETED)
     {
         Instance().AbortConnectionRecovery();
+        return;
+    }
+
+    // Defer recovery while a commissioner-driven scan is in progress.
+    if (Instance().mWiFiState == WIFI_STATE_SCANNING && !Instance().mInternalScan)
+    {
+        auto currentTimeout = Instance().CalculateNextRecoveryTime();
+        ChipLogProgress(DeviceLayer, "Deferring connection recover until external scan completes (next attempt in %d ms)",
+                        currentTimeout.count());
+        DeviceLayer::SystemLayer().StartTimer(currentTimeout, Recover, nullptr);
         return;
     }
 

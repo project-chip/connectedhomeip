@@ -272,6 +272,8 @@ private:
     uint32_t mConnectionRecoveryCounter{ 0 };
     uint32_t mConnectionRecoveryTimeMs{ kConnectionRecoveryMinIntervalMs };
     bool mApplicationDisconnectRequested{ false };
+    // Set by Disconnect(); cleared by Connect(). Survives deferred ConnectHandler work after app disconnect.
+    bool mJoinFailureRecoverySuppressed{ false };
     uint16_t mLastDisconnectedReason;
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     OnConnectStartedCallback mOnConnectStartedCallback{ nullptr };
