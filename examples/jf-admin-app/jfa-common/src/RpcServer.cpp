@@ -60,6 +60,14 @@ bool jfMaterialsInstalled   = false;
         return pw::Status::OutOfRange();
     }
 
+    // The fabric the node's NOC was issued under is required; JFA never guesses it (see
+    // JointFabric::SelectFinalizeFabricIndex). Reject here so JFC gets the error synchronously.
+    if (request.compressed_fabric_id == kUndefinedCompressedFabricId)
+    {
+        ChipLogError(JointFabric, "OwnershipTransfer rejected: compressed_fabric_id not provided");
+        return pw::Status::InvalidArgument();
+    }
+
     OwnershipTransferContext * data = Platform::New<OwnershipTransferContext>(
         request.node_id, request.jcm, ByteSpan(request.trustedIcacPublicKeyB.bytes, request.trustedIcacPublicKeyB.size),
         request.peerAdminJFAdminClusterEndpointId, static_cast<CompressedFabricId>(request.compressed_fabric_id));

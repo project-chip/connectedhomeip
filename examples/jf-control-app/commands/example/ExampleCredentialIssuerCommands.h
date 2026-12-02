@@ -79,6 +79,7 @@ public:
     {
         return mOpCredsIssuer.GetIssuedCompressedFabricId(nodeId);
     }
+    const chip::JointFabric::IssuedFabricRecord & GetIssuedFabricRecord() const { return mOpCredsIssuer.GetIssuedFabricRecord(); }
 
     // Cross-sign an ICAC CSR received from a commissionee using the anchor fabric PKI.
     CHIP_ERROR SignICAC(chip::ByteSpan csr, chip::FabricId anchorFabricId, chip::MutableByteSpan & icac)
