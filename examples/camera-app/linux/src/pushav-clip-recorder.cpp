@@ -25,6 +25,7 @@
 #include <lib/support/CHIPMem.h>
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
+#include <limits>
 #include <platform/PlatformManager.h>
 #include <regex>
 #include <sys/stat.h>
@@ -49,8 +50,6 @@ extern "C" {
 #define IS_H264_FRAME_NALU_HEAD(frame)                                                                                             \
     (((frame)[0] == 0x00) && ((frame)[1] == 0x00) && (((frame)[2] == 0x01) || (((frame)[2] == 0x00) && ((frame)[3] == 0x01))))
 
-AVDictionary * options = NULL;
-
 PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStruct & aAudioInfo, VideoInfoStruct & aVideoInfo,
                                        PushAVUploader * aUploader) :
     mClipInfo(aClipInfo),
@@ -58,6 +57,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
 {
     mFormatContext          = nullptr;
     mInputFormatContext     = nullptr;
+    mInputAvioContext       = nullptr;
     mVideoStream            = nullptr;
     mAudioStream            = nullptr;
     mAudioEncoderContext    = nullptr;
@@ -66,6 +66,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
     mLastAudioPts           = 0;
     mClipInfo.mClipStartPTS = 0;
     mMetadataSet            = false;
+    mHeaderWritten          = false;
     mDeinitializeRecorder   = false;
     mUploadMPD              = true;
     mCurrentClipStartPts    = AV_NOPTS_VALUE;
@@ -115,6 +116,23 @@ PushAVClipRecorder::~PushAVClipRecorder()
         ChipLogProgress(Camera, "Waiting for worker thread to complete for connection %u", mConnectionID);
         mWorkerThread.join();
         ChipLogProgress(Camera, "Worker thread completed for connection %u", mConnectionID);
+    }
+
+    // Drain any queued packets that may remain after the worker exits.
+    {
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        while (!mVideoQueue.empty())
+        {
+            AVPacket * packet = mVideoQueue.front();
+            mVideoQueue.pop();
+            av_packet_free(&packet);
+        }
+        while (!mAudioQueue.empty())
+        {
+            AVPacket * packet = mAudioQueue.front();
+            mAudioQueue.pop();
+            av_packet_free(&packet);
+        }
     }
 
     std::filesystem::path mpdPath = mUploadFileBasePath / "index.mpd";
@@ -390,21 +408,28 @@ bool PushAVClipRecorder::IsH264IFrame(const uint8_t * data, unsigned int length)
 
 AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int64_t timestampMs, bool isVideo)
 {
+    if (size < 0 || (size > 0 && data == nullptr))
+    {
+        ChipLogError(Camera, "ERROR: Invalid packet buffer or size (%d)!", size);
+        return nullptr;
+    }
+
     AVPacket * packet = av_packet_alloc();
     if (!packet)
     {
         ChipLogError(Camera, "ERROR: AVPacket allocation failed!");
         return nullptr;
     }
-    packet->data = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(size)));
-    if (!packet->data)
+    if (av_new_packet(packet, size) < 0)
     {
         ChipLogError(Camera, "ERROR: AVPacket data allocation failed!");
         av_packet_free(&packet);
         return nullptr;
     }
-    memcpy(packet->data, data, static_cast<size_t>(size));
-    packet->size = size;
+    if (size > 0)
+    {
+        memcpy(packet->data, data, static_cast<size_t>(size));
+    }
 
     if (isVideo)
     {
@@ -475,6 +500,7 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
 
     if (packet->pts < 0)
     {
+        av_packet_free(&packet);
         return nullptr;
     }
 
@@ -588,6 +614,12 @@ void PushAVClipRecorder::PushPacket(const uint8_t * data, size_t size, int64_t t
         return;
     }
 
+    if (size > static_cast<size_t>(std::numeric_limits<int>::max()))
+    {
+        ChipLogError(Camera, "ERROR: Packet size exceeds supported limit");
+        return;
+    }
+
     AVPacket * packet = CreatePacket(data, static_cast<int>(size), timestampMs, isVideo);
     if (!packet)
     {
@@ -596,6 +628,11 @@ void PushAVClipRecorder::PushPacket(const uint8_t * data, size_t size, int64_t t
     }
 
     std::lock_guard<std::mutex> lock(mQueueMutex);
+    if (!GetRecorderStatus())
+    {
+        av_packet_free(&packet);
+        return;
+    }
     std::queue<AVPacket *> & queue = isVideo ? mVideoQueue : mAudioQueue;
     if (queue.size() >= kMaxQueueSize)
     {
@@ -641,9 +678,6 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
     av_opt_set(mFormatContext->priv_data, "init_seg_name", initSegPattern.c_str(), 0);
     av_opt_set(mFormatContext->priv_data, "media_seg_name", mediaSegPattern.c_str(), 0);
     av_opt_set_int(mFormatContext->priv_data, "use_template", 1, 0);
-    av_dict_set_int(&options, "dash_segment_type", 1, 0);
-    av_dict_set_int(&options, "use_timeline", 0, 0);
-    av_dict_set(&options, "strict", "experimental", 0);
     if (mClipInfo.mHasVideo && (AddStreamToOutput(AVMEDIA_TYPE_VIDEO) == RecorderStatus::kFail))
     {
         ChipLogError(Camera, "ERROR: adding video stream to output");
@@ -664,11 +698,18 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
         }
     }
 
-    if (avformat_write_header(mFormatContext, &options) < 0)
+    AVDictionary * options = nullptr;
+    av_dict_set_int(&options, "dash_segment_type", 1, 0);
+    av_dict_set_int(&options, "use_timeline", 0, 0);
+    av_dict_set(&options, "strict", "experimental", 0);
+    int writeHeaderResult = avformat_write_header(mFormatContext, &options);
+    av_dict_free(&options);
+    if (writeHeaderResult < 0)
     {
         ChipLogError(Camera, "Error: writing output header");
         return RecorderStatus::kFail;
     }
+    mHeaderWritten = true;
     return RecorderStatus::kSuccess;
 }
 
@@ -763,9 +804,11 @@ RecorderStatus PushAVClipRecorder::AddStreamToOutput(AVMediaType type)
         mAudioEncoderContext->sample_fmt            = audioCodec->sample_fmts[0];
         mAudioEncoderContext->time_base             = (AVRational){ 1, mAudioInfo.mSampleRate };
         mAudioEncoderContext->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-        AVDictionary * opts                         = NULL;
+        AVDictionary * opts                         = nullptr;
         av_dict_set(&opts, "strict", "experimental", 0);
-        if (avcodec_open2(mAudioEncoderContext, audioCodec, &opts) < 0)
+        int openCodecResult = avcodec_open2(mAudioEncoderContext, audioCodec, &opts);
+        av_dict_free(&opts);
+        if (openCodecResult < 0)
         {
             ChipLogError(Camera, "Error: Cannot open audio encoder for audio stream");
             return RecorderStatus::kFail;
@@ -827,26 +870,49 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
         std::string initSegName  = "#__$RepresentationID$__#.init";
         std::string mediaSegName = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
         mInputFormatContext      = avformat_alloc_context();
+        if (!mInputFormatContext)
+        {
+            ChipLogError(Camera, "Error: Failed to allocate input format context");
+            return RecorderStatus::kFail;
+        }
         int64_t avioCtxBufferSize =
-            (static_cast<int64_t>(mVideoInfo.mBitRate + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
-        uint8_t * mAvioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
-        struct BufferData data       = { 0 };
-        data.mPtr                    = static_cast<uint8_t *>(pkt->data);
-        data.mSize                   = static_cast<size_t>(pkt->size);
-        mInputFormatContext->pb =
-            avio_alloc_context(mAvioContextBuffer, avioCtxBufferSize, 0, &data, &ReadPacket, nullptr, nullptr);
+            (static_cast<int64_t>(mVideoInfo.mBitRate + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) /
+            (static_cast<int64_t>(8) * 1000);
+        if (avioCtxBufferSize <= 0 || avioCtxBufferSize > std::numeric_limits<int>::max())
+        {
+            ChipLogError(Camera, "Error: Invalid AVIO context buffer size");
+            return RecorderStatus::kFail;
+        }
+        uint8_t * avioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
+        if (!avioContextBuffer)
+        {
+            ChipLogError(Camera, "Error: Failed to allocate AVIO context buffer");
+            return RecorderStatus::kFail;
+        }
+        BufferData data = { static_cast<uint8_t *>(pkt->data), static_cast<size_t>(pkt->size) };
+        mInputAvioContext =
+            avio_alloc_context(avioContextBuffer, static_cast<int>(avioCtxBufferSize), 0, &data, &ReadPacket, nullptr, nullptr);
+        if (!mInputAvioContext)
+        {
+            av_free(avioContextBuffer);
+            ChipLogError(Camera, "Error: Failed to allocate AVIO context");
+            return RecorderStatus::kFail;
+        }
+        mInputFormatContext->pb    = mInputAvioContext;
         mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
 
         if (mClipInfo.mHasVideo)
         {
             if (avformat_open_input(&mInputFormatContext, "", nullptr, nullptr) < 0)
             {
+                mInputAvioContext->opaque = nullptr;
                 ChipLogError(Camera, "Error: Failed to open input format for video");
                 return RecorderStatus::kFail;
             }
 
             if (avformat_find_stream_info(mInputFormatContext, nullptr) < 0)
             {
+                mInputAvioContext->opaque = nullptr;
                 ChipLogError(Camera, "Error: Failed to find stream info for video");
                 return RecorderStatus::kFail;
             }
@@ -857,6 +923,7 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
             // We'll set up the audio stream directly in AddStreamToOutput
             ChipLogProgress(Camera, "Setting up audio-only stream, skipping input format initialization");
         }
+        mInputAvioContext->opaque = nullptr;
 
         if (SetupOutput(mUploadFileBasePath, initSegName, mediaSegName) == RecorderStatus::kFail)
         {
@@ -874,7 +941,15 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
     if (pkt->pts == AV_NOPTS_VALUE && pkt->dts == AV_NOPTS_VALUE)
     {
         ChipLogError(Camera, "Warning packet has no valid timestamps");
-        av_packet_unref(pkt);
+        av_packet_free(&pkt);
+        if (useVideo)
+        {
+            mVideoQueue.pop();
+        }
+        else
+        {
+            mAudioQueue.pop();
+        }
         return RecorderStatus::kSuccess;
     }
 
@@ -888,12 +963,21 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
 
     if (pkt->pts < 0)
     {
-        ChipLogError(Camera, "Warning Negative PTS detected: %" PRId64, pkt->pts);
+        ChipLogError(Camera, "Warning Negative PTS detected: %lld", static_cast<long long>(pkt->pts));
         pkt->pts = (pkt->dts != AV_NOPTS_VALUE) ? pkt->dts : 0;
     }
     if (av_interleaved_write_frame(mFormatContext, pkt) < 0)
     {
         ChipLogError(Camera, "Error writing frame to output file");
+        av_packet_free(&pkt);
+        if (useVideo)
+        {
+            mVideoQueue.pop();
+        }
+        else
+        {
+            mAudioQueue.pop();
+        }
         FinalizeCurrentClip(ClipFinalizationReason::kErrorOccurred);
         return RecorderStatus::kWarning;
     }
@@ -916,10 +1000,14 @@ void PushAVClipRecorder::CleanupOutput()
 {
     if (mFormatContext)
     {
-        av_interleaved_write_frame(mFormatContext, nullptr);
-        if (av_write_trailer(mFormatContext) < 0)
+        if (mHeaderWritten)
         {
-            ChipLogError(Camera, "Error writing trailer to output file");
+            av_interleaved_write_frame(mFormatContext, nullptr);
+            if (av_write_trailer(mFormatContext) < 0)
+            {
+                ChipLogError(Camera, "Error writing trailer to output file");
+            }
+            mHeaderWritten = false;
         }
         if (!(mFormatContext->oformat->flags & AVFMT_NOFILE) && mFormatContext->pb)
         {
@@ -932,6 +1020,12 @@ void PushAVClipRecorder::CleanupOutput()
     {
         avformat_close_input(&mInputFormatContext);
         mInputFormatContext = nullptr;
+    }
+    if (mInputAvioContext)
+    {
+        // With AVFMT_FLAG_CUSTOM_IO, avformat_close_input does not free pb or its buffer (which FFmpeg may reallocate).
+        av_freep(&mInputAvioContext->buffer);
+        avio_context_free(&mInputAvioContext);
     }
     if (mAudioEncoderContext)
     {

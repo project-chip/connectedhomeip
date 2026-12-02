@@ -278,6 +278,7 @@ private:
 
     AVFormatContext * mFormatContext;
     AVFormatContext * mInputFormatContext;
+    AVIOContext * mInputAvioContext;
     AVStream * mVideoStream;
     AVStream * mAudioStream;
     AVCodecContext * mAudioEncoderContext;
@@ -293,6 +294,7 @@ private:
     int64_t mLastVideoPts        = 0;
     int64_t mLastAudioPts        = 0;
     bool mMetadataSet            = false;
+    bool mHeaderWritten          = false;
     bool mUploadMPD              = false;
     bool firstSegmentReady       = false;
 
