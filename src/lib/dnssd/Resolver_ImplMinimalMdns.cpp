@@ -577,6 +577,10 @@ CHIP_ERROR MinMdnsResolver::BuildQuery(QueryBuilder & builder, const ActiveResol
         {
             qname = CheckAndAllocateQName(kCommissionerServiceName, kCommissionProtocol, kLocalDomain);
         }
+        else if (data.filter.type == DiscoveryFilterType::kInstanceName)
+        {
+            qname = CheckAndAllocateQName(data.filter.instanceName, kCommissionerServiceName, kCommissionProtocol, kLocalDomain);
+        }
         else
         {
             char subtypeStr[Common::kSubTypeMaxLength + 1];
@@ -728,6 +732,9 @@ void MinMdnsResolver::ExpireIncrementalResolvers()
 
 CHIP_ERROR MinMdnsResolver::StartDiscovery(DiscoveryType type, DiscoveryFilter filter, DiscoveryContext & context)
 {
+    const bool queriesInstance = filter.type == DiscoveryFilterType::kInstanceName && type != DiscoveryType::kOperational;
+    VerifyOrReturnError(!queriesInstance || IsValidCommissionInstanceName(filter.instanceName), CHIP_ERROR_INVALID_ARGUMENT);
+
     // minmdns currently supports only one discovery context at a time so override the previous context
     SetDiscoveryContext(&context);
 

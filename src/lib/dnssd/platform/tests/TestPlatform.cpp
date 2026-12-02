@@ -333,6 +333,53 @@ TEST_F(TestDnssdPlatform, TestDiscoverCommissionersByInstanceName)
     EXPECT_STREQ(recorder.mDiscovered->instanceName, kCommissionerInstanceName);
 }
 
+TEST_F(TestDnssdPlatform, TestDiscoverCommissionableNodesByInstanceName)
+{
+    static constexpr char kCommissionableInstanceName[] = "0123456789ABCDEF";
+
+    auto addresses = UniqueLocalAddressesThenLinkLocal();
+    ASSERT_SUCCESS(test::SetResolvedAddresses(Span<const Inet::IPAddress>(addresses)));
+
+    DiscoveredCommissionNodeRecorder recorder;
+    DiscoveryContext * context = Platform::New<DiscoveryContext>();
+    ASSERT_NE(context, nullptr);
+    context->SetDiscoveryDelegate(&recorder);
+
+    DiscoveryFilter filter(DiscoveryFilterType::kInstanceName, kCommissionableInstanceName);
+    EXPECT_SUCCESS(DiscoveryImplPlatform::GetInstance().DiscoverCommissionableNodes(filter, *context));
+    context->SetDiscoveryDelegate(nullptr);
+    context->Release();
+
+    ASSERT_TRUE(recorder.mDiscovered.has_value());
+    EXPECT_STREQ(recorder.mDiscovered->instanceName, kCommissionableInstanceName);
+}
+
+TEST_F(TestDnssdPlatform, TestDiscoverByInstanceNameRejectsInvalidNames)
+{
+    static constexpr char kTooLongInstanceName[] = "0123456789ABCDEF0";
+    static_assert(sizeof(kTooLongInstanceName) - 1 == Commission::kInstanceNameMaxLength + 1);
+
+    auto addresses = UniqueLocalAddressesThenLinkLocal();
+    ASSERT_SUCCESS(test::SetResolvedAddresses(Span<const Inet::IPAddress>(addresses)));
+
+    DiscoveryImplPlatform & mdnsPlatform = DiscoveryImplPlatform::GetInstance();
+    DiscoveredCommissionNodeRecorder recorder;
+    DiscoveryContext * context = Platform::New<DiscoveryContext>();
+    ASSERT_NE(context, nullptr);
+    context->SetDiscoveryDelegate(&recorder);
+
+    for (const char * name : { kTooLongInstanceName, "", static_cast<const char *>(nullptr) })
+    {
+        DiscoveryFilter filter(DiscoveryFilterType::kInstanceName, name);
+        EXPECT_EQ(mdnsPlatform.DiscoverCommissionableNodes(filter, *context), CHIP_ERROR_INVALID_ARGUMENT);
+        EXPECT_EQ(mdnsPlatform.DiscoverCommissioners(filter, *context), CHIP_ERROR_INVALID_ARGUMENT);
+    }
+    context->SetDiscoveryDelegate(nullptr);
+    context->Release();
+
+    EXPECT_FALSE(recorder.mDiscovered.has_value());
+}
+
 TEST_F(TestDnssdPlatform, TestCommissionNodeDataKeepsBestAddresses)
 {
     auto addresses = UniqueLocalAddressesThenLinkLocal();
