@@ -249,6 +249,17 @@ protected:
     // the local fabric and must be finalized over jfFabricIndex.
     bool mJFMaterialsActive = false;
 
+    // True while a CLEAR_JF_MATERIALS request for an aborted JCM attempt has not been handed to
+    // JFC-B yet (JFARpc missing or the stream write failed). While set, the clear is retried every
+    // kJFMaterialsClearRetryInterval until it is delivered, or until a newer PushJFMaterials
+    // replaces the materials on JFC-B. This keeps JFC-B from signing with an aborted attempt's set.
+    bool mJFMaterialsClearPending = false;
+    static constexpr System::Clock::Seconds32 kJFMaterialsClearRetryInterval{ 2 };
+    CHIP_ERROR SendClearJFMaterials();
+    void ScheduleClearJFMaterialsRetry();
+    void CancelClearJFMaterialsRetry();
+    static void OnClearJFMaterialsRetryTimer(System::Layer * layer, void * appState);
+
     // Returns true when new commissionees live on Fabric A (the joint fabric): a peer JFA-A is
     // known and the Fabric-A JF materials are installed on JFC-B.
     bool IsJointFabricCommissioningActive() const
