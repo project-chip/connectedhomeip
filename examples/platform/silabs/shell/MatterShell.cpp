@@ -30,9 +30,9 @@
 #include <lib/support/StringBuilder.h>
 #endif // SL_CATALOG_CLI_PRESENT
 #ifdef SL_WIFI
+#include <lib/shell/commands/WiFi.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/silabs/NetworkCommissioningWiFiDriver.h>
-#include <lib/shell/commands/WiFi.h>
 #endif // SL_WIFI
 
 using namespace ::chip;
