@@ -349,32 +349,34 @@ bool LoadLifetimeRunningHours(AttributePersistenceProvider & provider, const Con
 
 } // namespace
 
-void PumpConfigurationAndControlCluster::StoreRawAttribute(AttributeId attributeId, ByteSpan data)
+bool PumpConfigurationAndControlCluster::StoreRawAttribute(AttributeId attributeId, ByteSpan data)
 {
-    VerifyOrReturn(mContext != nullptr);
+    VerifyOrReturnValue(mContext != nullptr, false);
     const CHIP_ERROR err = mContext->attributeStorage.WriteValue({ mPath.mEndpointId, mPath.mClusterId, attributeId }, data);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Zcl, "PCC: failed to store attribute 0x%" PRIx32 ": %" CHIP_ERROR_FORMAT, attributeId, err.Format());
+        return false;
     }
+    return true;
 }
 
-void PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId, uint8_t value)
+bool PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId, uint8_t value)
 {
-    StoreRawAttribute(attributeId, ByteSpan(&value, sizeof(value)));
+    return StoreRawAttribute(attributeId, ByteSpan(&value, sizeof(value)));
 }
 
-void PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId, const DataModel::Nullable<uint32_t> & value)
+bool PumpConfigurationAndControlCluster::StoreAttribute(AttributeId attributeId, const DataModel::Nullable<uint32_t> & value)
 {
     NumericAttributeTraits<uint32_t>::StorageType storageValue;
     DataModel::NullableToStorage(value, storageValue);
-    StoreRawAttribute(attributeId, ByteSpan(reinterpret_cast<const uint8_t *>(&storageValue), sizeof(storageValue)));
+    return StoreRawAttribute(attributeId, ByteSpan(reinterpret_cast<const uint8_t *>(&storageValue), sizeof(storageValue)));
 }
 
 void PumpConfigurationAndControlCluster::StoreEffectiveControlModeOverride(ControlModeEnum desired)
 {
-    VerifyOrReturn(mContext != nullptr && desired != mStoredEffectiveControlMode);
-    StoreAttribute(EffectiveControlMode::Id, to_underlying(desired));
+    VerifyOrReturn(desired != mStoredEffectiveControlMode);
+    VerifyOrReturn(StoreAttribute(EffectiveControlMode::Id, to_underlying(desired)));
     mStoredEffectiveControlMode = desired;
 }
 
@@ -409,8 +411,9 @@ void PumpConfigurationAndControlCluster::RestoreEffectiveModes()
 {
     // EffectiveOperationMode is derived from the restored OperationMode and live hardware local
     // state. EffectiveControlMode restores a persisted override when the application owns it and
-    // EffectiveOperationMode matches OperationMode. The delegate is not notified: it may not be
-    // ready yet, and Level Control may not be initialized.
+    // EffectiveOperationMode matches OperationMode; otherwise it is computed and a stale stored
+    // override is cleared. The delegate is not notified: it may not be ready yet, and Level Control
+    // may not be initialized.
     mEffectiveOperationMode = ComputeEffectiveOperationMode(mPumpStatus);
     mActiveRemoteSensor     = GetActiveRemoteSensor(mEffectiveOperationMode);
 
@@ -428,13 +431,17 @@ void PumpConfigurationAndControlCluster::RestoreEffectiveModes()
         if (!IsControlModeEnabled() && mEffectiveOperationMode == OperationModeEnum::kNormal)
         {
             mControlMode = mStoredEffectiveControlMode;
-            StoreAttribute(ControlMode::Id, to_underlying(mControlMode));
-            StoreEffectiveControlModeOverride(ControlModeEnum::kUnknownEnumValue);
+            // The override is the only stored copy of the mode until ControlMode::Id is written.
+            if (StoreAttribute(ControlMode::Id, to_underlying(mControlMode)))
+            {
+                StoreEffectiveControlModeOverride(ControlModeEnum::kUnknownEnumValue);
+            }
         }
     }
     else
     {
         mEffectiveControlMode = ComputeEffectiveControlMode(mEffectiveOperationMode, mControlMode, mActiveRemoteSensor);
+        SyncStoredEffectiveControlMode();
     }
 
     if (mEnabledOptionalAttributes.Has(OptionalAttributes::kPumpStatus))
