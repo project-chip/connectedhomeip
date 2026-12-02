@@ -18,6 +18,7 @@
 #include <providers/AllDevicesExampleDeviceInfoProviderImpl.h>
 #include <pw_unit_test/framework.h>
 
+#include <app/clusters/electrical-protection-alarm-server/ElectricalProtectionAlarmTestEventTriggerHandler.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <clusters/Descriptor/ClusterId.h>
 #include <clusters/ElectricalDistribution/ClusterId.h>
@@ -44,11 +45,11 @@ using AlarmBitmap = Clusters::ElectricalProtectionAlarm::AlarmBitmap;
 constexpr EndpointId kEndpoint      = 1;
 constexpr EndpointId kOtherEndpoint = 2;
 
-constexpr uint64_t kTriggerClearAll               = 0x00a3'0000'0000'0000;
-constexpr uint64_t kTriggerSetShortCircuitFault   = 0x00a3'0000'0000'0001;
-constexpr uint64_t kTriggerSetOverVoltageFault    = 0x00a3'0000'0000'0003;
-constexpr uint64_t kTriggerSetVoltageSurgeFault   = 0x00a3'0000'0000'0004;
-constexpr uint64_t kTriggerClearVoltageSurgeFault = 0x00a3'0000'0000'0014;
+constexpr uint64_t kTriggerClearAll               = to_underlying(ElectricalProtectionAlarmTrigger::kClearAll);
+constexpr uint64_t kTriggerSetShortCircuitFault   = to_underlying(ElectricalProtectionAlarmTrigger::kSetShortCircuitFault);
+constexpr uint64_t kTriggerSetOverVoltageFault    = to_underlying(ElectricalProtectionAlarmTrigger::kSetOverVoltageFault);
+constexpr uint64_t kTriggerSetVoltageSurgeFault   = to_underlying(ElectricalProtectionAlarmTrigger::kSetVoltageSurgeFault);
+constexpr uint64_t kTriggerClearVoltageSurgeFault = to_underlying(ElectricalProtectionAlarmTrigger::kClearVoltageSurgeFault);
 
 constexpr uint64_t WithEndpoint(uint64_t eventTrigger, EndpointId endpoint)
 {

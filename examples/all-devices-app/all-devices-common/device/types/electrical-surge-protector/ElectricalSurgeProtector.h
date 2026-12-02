@@ -57,6 +57,8 @@ public:
     ElectricalSurgeProtector(const Context & context, const Delegates & delegates, const Config & config);
     ~ElectricalSurgeProtector() override = default;
 
+    using SingleEndpoint::Register;
+
     /// Fails with CHIP_ERROR_INCORRECT_STATE if RegisterOptionalClusters() did not
     /// add any of On/Off, Electrical Alarm or Electrical Protection Alarm.
     CHIP_ERROR Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition = {}) override;

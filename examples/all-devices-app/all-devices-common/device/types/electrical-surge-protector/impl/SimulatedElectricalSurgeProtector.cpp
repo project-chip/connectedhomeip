@@ -16,6 +16,7 @@
  */
 #include <device/types/electrical-surge-protector/impl/SimulatedElectricalSurgeProtector.h>
 
+#include <app/clusters/electrical-protection-alarm-server/ElectricalProtectionAlarmTestEventTriggerHandler.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 namespace chip::app {
@@ -23,13 +24,6 @@ namespace chip::app {
 using namespace Clusters::ElectricalProtectionAlarm;
 
 namespace {
-
-// Electrical Protection Alarm test event trigger codes, as used by the TC-EPALM tests.
-constexpr uint64_t kTriggerClearAll               = 0x00a3'0000'0000'0000;
-constexpr uint64_t kTriggerSetOverVoltageFault    = 0x00a3'0000'0000'0003;
-constexpr uint64_t kTriggerSetVoltageSurgeFault   = 0x00a3'0000'0000'0004;
-constexpr uint64_t kTriggerClearOverVoltageFault  = 0x00a3'0000'0000'0013;
-constexpr uint64_t kTriggerClearVoltageSurgeFault = 0x00a3'0000'0000'0014;
 
 // The event trigger carries the target endpoint in bits 32-47.
 constexpr uint64_t kTriggerEndpointMask = 0x0000'FFFF'0000'0000;
@@ -183,17 +177,17 @@ CHIP_ERROR SimulatedElectricalSurgeProtector::HandleEventTrigger(uint64_t eventT
     const EndpointId triggerEndpoint = static_cast<EndpointId>((eventTrigger & kTriggerEndpointMask) >> 32);
     VerifyOrReturnError(triggerEndpoint == 0 || triggerEndpoint == GetEndpointId(), CHIP_ERROR_INVALID_ARGUMENT);
 
-    switch (clearEndpointInEventTrigger(eventTrigger))
+    switch (static_cast<ElectricalProtectionAlarmTrigger>(clearEndpointInEventTrigger(eventTrigger)))
     {
-    case kTriggerSetOverVoltageFault:
+    case ElectricalProtectionAlarmTrigger::kSetOverVoltageFault:
         return ActivateFault(AlarmBitmap::kOverVoltageFault);
-    case kTriggerSetVoltageSurgeFault:
+    case ElectricalProtectionAlarmTrigger::kSetVoltageSurgeFault:
         return ActivateFault(AlarmBitmap::kVoltageSurgeFault);
-    case kTriggerClearOverVoltageFault:
+    case ElectricalProtectionAlarmTrigger::kClearOverVoltageFault:
         return DeactivateFault(AlarmBitmap::kOverVoltageFault);
-    case kTriggerClearVoltageSurgeFault:
+    case ElectricalProtectionAlarmTrigger::kClearVoltageSurgeFault:
         return DeactivateFault(AlarmBitmap::kVoltageSurgeFault);
-    case kTriggerClearAll:
+    case ElectricalProtectionAlarmTrigger::kClearAll:
         return Reset();
     default:
         return CHIP_ERROR_INVALID_ARGUMENT;
