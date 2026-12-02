@@ -232,6 +232,11 @@ void WebRTCSessionStorage::Assign(const WebRTCSessionStruct & session)
     mVideoStreams                             = std::move(videoStreamsCopy);
     mAudioStreams                             = std::move(audioStreamsCopy);
 
+    RebindStreamLists();
+}
+
+void WebRTCSessionStorage::RebindStreamLists() noexcept
+{
     if (videoStreams.HasValue())
     {
         videoStreams.SetValue(DataModel::List<const uint16_t>(mVideoStreams.data(), mVideoStreams.size()));
@@ -251,7 +256,13 @@ WebRTCTransportProviderCluster::WebRTCTransportProviderCluster(EndpointId endpoi
 CHIP_ERROR WebRTCTransportProviderCluster::Startup(ServerClusterContext & context)
 {
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
-    return mFabricTable.AddFabricDelegate(this);
+    CHIP_ERROR err = mFabricTable.AddFabricDelegate(this);
+    if (err != CHIP_NO_ERROR)
+    {
+        DefaultServerCluster::Shutdown(ClusterShutdownType::kClusterShutdown);
+        return err;
+    }
+    return CHIP_NO_ERROR;
 }
 
 void WebRTCTransportProviderCluster::Shutdown(ClusterShutdownType shutdownType)

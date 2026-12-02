@@ -33,6 +33,8 @@
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <protocols/interaction_model/StatusCode.h>
 
+#include <type_traits>
+
 namespace {
 
 using namespace chip;
@@ -557,6 +559,54 @@ TEST_F(TestWebRTCTransportProviderCluster, TestReOfferPassesStreamsToDelegate)
 
     mockDelegate.ReleaseTempBuffers();
     server.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestWebRTCTransportProviderCluster, TestWebRTCSessionStorageMoveOps)
+{
+    static_assert(std::is_nothrow_move_constructible_v<WebRTCSessionStorage>);
+    static_assert(std::is_nothrow_move_assignable_v<WebRTCSessionStorage>);
+
+    const uint16_t videoIds[] = { 10, 20 };
+    const uint16_t audioIds[] = { 30 };
+
+    WebRTCSessionStruct raw;
+    raw.id          = 42;
+    raw.streamUsage = StreamUsageEnum::kLiveView;
+    raw.videoStreams.SetValue(DataModel::List<const uint16_t>(videoIds, 2));
+    raw.audioStreams.SetValue(DataModel::List<const uint16_t>(audioIds, 1));
+
+    WebRTCSessionStorage original(raw);
+    ASSERT_TRUE(original.videoStreams.HasValue());
+    ASSERT_TRUE(original.audioStreams.HasValue());
+    const uint16_t * const originalVideoData = original.videoStreams.Value().data();
+    const uint16_t * const originalAudioData = original.audioStreams.Value().data();
+
+    WebRTCSessionStorage moveConstructed(std::move(original));
+    EXPECT_FALSE(original.videoStreams.HasValue());
+    EXPECT_FALSE(original.audioStreams.HasValue());
+    ASSERT_TRUE(moveConstructed.videoStreams.HasValue());
+    ASSERT_TRUE(moveConstructed.audioStreams.HasValue());
+    EXPECT_EQ(moveConstructed.id, 42u);
+    EXPECT_EQ(moveConstructed.videoStreams.Value().data(), originalVideoData);
+    EXPECT_EQ(moveConstructed.audioStreams.Value().data(), originalAudioData);
+    EXPECT_EQ(
+        std::vector<uint16_t>(moveConstructed.videoStreams.Value().begin(), moveConstructed.videoStreams.Value().end()),
+        (std::vector<uint16_t>{ 10, 20 }));
+    EXPECT_EQ(
+        std::vector<uint16_t>(moveConstructed.audioStreams.Value().begin(), moveConstructed.audioStreams.Value().end()),
+        (std::vector<uint16_t>{ 30 }));
+
+    WebRTCSessionStruct otherRaw;
+    otherRaw.id = 99;
+    WebRTCSessionStorage moveAssigned(otherRaw);
+    moveAssigned = std::move(moveConstructed);
+    EXPECT_FALSE(moveConstructed.videoStreams.HasValue());
+    EXPECT_FALSE(moveConstructed.audioStreams.HasValue());
+    ASSERT_TRUE(moveAssigned.videoStreams.HasValue());
+    ASSERT_TRUE(moveAssigned.audioStreams.HasValue());
+    EXPECT_EQ(moveAssigned.id, 42u);
+    EXPECT_EQ(moveAssigned.videoStreams.Value().data(), originalVideoData);
+    EXPECT_EQ(moveAssigned.audioStreams.Value().data(), originalAudioData);
 }
 
 } // namespace
