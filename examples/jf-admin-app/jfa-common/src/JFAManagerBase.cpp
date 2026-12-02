@@ -485,6 +485,12 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
         }
         break;
     }
+    case kMigrationRefreshNode: {
+        // Session established to the peer JFA-A after the migrated device accepted
+        // CommissioningComplete on Fabric A; commit the pending node in JFA-A's datastore.
+        jfaManager->HandleMigrationStepResult(jfaManager->SendMigrationRefreshNode(), "SendMigrationRefreshNode");
+        break;
+    }
     case kRegisterNewNodeInJFADatastore: {
         // Session established to the peer JFA-A (the anchor) after this JFA-B commissioned a new
         // device into Fabric A. Register the new node in JFA-A's authoritative datastore NodeList
@@ -512,7 +518,8 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
     // CommissioningComplete reconnect on Fabric A) must not stall the migration on the unreachable
     // device. FinishCurrentMigration releases the session and advances to the next device. Other
     // actions keep the release-only behavior.
-    if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete)
+    if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete ||
+        jfaManager->mOnConnectedAction == kMigrationRefreshNode)
     {
         jfaManager->FinishCurrentMigration(error);
         return;
@@ -848,6 +855,11 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
         case kReadAdminCAT: {
             // The Admin CAT read does not send CommissioningComplete, so this path is not reached.
             // Handled explicitly to satisfy -Werror=switch.
+            break;
+        }
+        case kMigrationRefreshNode: {
+            // The migration RefreshNode on JFA-A finalizes through OnMigrationRefreshNodeResponse,
+            // not through CommissioningComplete. Handled explicitly to satisfy -Werror=switch.
             break;
         }
         case kRegisterNewNodeInJFADatastore: {
@@ -1694,19 +1706,28 @@ void JFAManagerBase::OnMigrationCommissioningCompleteResponse(
 
     if (data.errorCode == GeneralCommissioning::CommissioningErrorEnum::kOk)
     {
-        // Commit the node in the Fabric-A (JFA-A) datastore.
-        CHIP_ERROR refreshErr = Server::GetInstance().GetJointFabricDatastore().RefreshNode(jfaManager->mMigratingNodeId);
-        if (refreshErr != CHIP_NO_ERROR)
+        // The node was added as pending in the peer JFA-A's datastore (SendDatastoreAddPendingNode),
+        // so it must be committed there too, not in this JFA-B's local datastore. Release the device
+        // session and connect to JFA-A to send JointFabricDatastore::RefreshNode, the same way the
+        // post-migration new-node path does (SendRegisterNewNodeRefreshNode). The migration of this
+        // device finishes in OnMigrationRefreshNodeResponse / OnMigrationRefreshNodeFailure.
+        jfaManager->ReleaseSession();
+
+        // ConnectToNode returns without invoking either callback for an undefined node location,
+        // which would stall the migration loop; finish this device explicitly instead.
+        if (jfaManager->mPeerJFANodeId == kUndefinedNodeId || jfaManager->mPeerJFAFabricIndex == kUndefinedFabricIndex)
         {
-            ChipLogError(JointFabric, "OnMigrationCommissioningCompleteResponse: RefreshNode failed: %" CHIP_ERROR_FORMAT,
-                         refreshErr.Format());
+            ChipLogError(JointFabric, "OnMigrationCommissioningCompleteResponse: peer JFA-A unknown, cannot commit node");
+            jfaManager->FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
+            return;
         }
-        else
-        {
-            ChipLogProgress(JointFabric, "OnMigrationCommissioningCompleteResponse: node 0x" ChipLogFormatX64
-                            " committed in Fabric-A NodeList", ChipLogValueX64(jfaManager->mMigratingNodeId));
-        }
-        jfaManager->FinishCurrentMigration(CHIP_NO_ERROR);
+
+        ScopedNodeId peerJFA(jfaManager->mPeerJFANodeId, jfaManager->mPeerJFAFabricIndex);
+        ChipLogProgress(JointFabric,
+                        "OnMigrationCommissioningCompleteResponse: committing node 0x" ChipLogFormatX64
+                        " in JFA-A datastore (peer 0x" ChipLogFormatX64 ")",
+                        ChipLogValueX64(jfaManager->mMigratingNodeId), ChipLogValueX64(jfaManager->mPeerJFANodeId));
+        jfaManager->ConnectToNode(peerJFA, kMigrationRefreshNode);
     }
     else
     {
@@ -1722,6 +1743,45 @@ void JFAManagerBase::OnMigrationCommissioningCompleteFailure(void * context, CHI
     VerifyOrDie(jfaManager != nullptr);
 
     ChipLogError(JointFabric, "OnMigrationCommissioningCompleteFailure: %s", chip::ErrorStr(error));
+    jfaManager->FinishCurrentMigration(error);
+}
+
+// Commit the migrated node in the peer JFA-A's datastore via RefreshNode.
+CHIP_ERROR JFAManagerBase::SendMigrationRefreshNode()
+{
+    if (!mExchangeMgr)
+    {
+        return CHIP_ERROR_UNINITIALIZED;
+    }
+
+    Clusters::JointFabricDatastore::Commands::RefreshNode::Type request;
+    request.nodeID = mMigratingNodeId;
+
+    ChipLogProgress(JointFabric, "SendMigrationRefreshNode: refresh node 0x" ChipLogFormatX64 " in JFA-A datastore",
+                    ChipLogValueX64(mMigratingNodeId));
+
+    // The JointFabricDatastore cluster lives on the JFA admin endpoint of the peer JFA-A.
+    Controller::ClusterBase cluster(*mExchangeMgr, mSessionHolder.Get().Value(), kJointFabricAdminEndpointId);
+    return cluster.InvokeCommand(request, this, OnMigrationRefreshNodeResponse, OnMigrationRefreshNodeFailure);
+}
+
+void JFAManagerBase::OnMigrationRefreshNodeResponse(void * context, const chip::app::DataModel::NullObjectType &)
+{
+    JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
+    VerifyOrDie(jfaManager != nullptr);
+
+    // JFA-A accepted the RefreshNode request; it completes the refresh (and the commit) itself.
+    ChipLogProgress(JointFabric, "OnMigrationRefreshNodeResponse: JFA-A accepted RefreshNode for node 0x" ChipLogFormatX64,
+                    ChipLogValueX64(jfaManager->mMigratingNodeId));
+    jfaManager->FinishCurrentMigration(CHIP_NO_ERROR);
+}
+
+void JFAManagerBase::OnMigrationRefreshNodeFailure(void * context, CHIP_ERROR error)
+{
+    JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
+    VerifyOrDie(jfaManager != nullptr);
+
+    ChipLogError(JointFabric, "OnMigrationRefreshNodeFailure: %s", chip::ErrorStr(error));
     jfaManager->FinishCurrentMigration(error);
 }
 
