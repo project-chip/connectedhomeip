@@ -66,7 +66,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
     mClipInfo.mClipStartPTS = 0;
     mMetadataSet            = false;
     mDeinitializeRecorder   = false;
-    mUploadMPD              = true;
+    mUploadMPD              = mClipInfo.mUploadManifest;
     mCurrentClipStartPts    = AV_NOPTS_VALUE;
     currentPts              = AV_NOPTS_VALUE;
 
@@ -113,15 +113,16 @@ PushAVClipRecorder::~PushAVClipRecorder()
     }
 
     std::filesystem::path mpdPath = mUploadFileBasePath / "index.mpd";
-    if (IsFileReadyForUpload(mpdPath))
+    if (mClipInfo.mUploadManifest && IsFileReadyForUpload(mpdPath))
     {
-        UpdateMPDParams(mpdPath.string());
-        std::string finalMpdPath = GetUploadMpdPath(mpdPath);
+        const std::optional<std::string> finalMpdPath = UpdateMPDParams(mpdPath.string());
         // Add SegmentTimeline to the MPD per spec
-        FinalizeMPD(finalMpdPath);
-        ChipLogProgress(Camera, "Uploading final MPD: %s for track: %s, sessionID: %" PRIu64 ", connectionID: %u",
-                        finalMpdPath.c_str(), mClipInfo.mTrackName.c_str(), mClipInfo.mSessionNumber, mConnectionID);
-        CheckAndUploadFile(finalMpdPath);
+        if (finalMpdPath.has_value() && FinalizeMPD(*finalMpdPath))
+        {
+            ChipLogProgress(Camera, "Uploading final MPD: %s for track: %s, sessionID: %" PRIu64 ", connectionID: %u",
+                            finalMpdPath->c_str(), mClipInfo.mTrackName.c_str(), mClipInfo.mSessionNumber, mConnectionID);
+            CheckAndUploadFile(*finalMpdPath);
+        }
     }
 }
 
@@ -928,13 +929,13 @@ void PushAVClipRecorder::CleanupOutput()
     ChipLogProgress(Camera, "Cleanup completed");
 }
 
-void PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
+std::optional<std::string> PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
 {
     std::ifstream inFile(mpdPath);
     if (!inFile)
     {
         ChipLogError(Camera, "ERROR: Failed to open MPD file for reading: %s", mpdPath.c_str());
-        return;
+        return std::nullopt;
     }
 
     // Define the exact pattern to find
@@ -978,32 +979,28 @@ void PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
     }
     inFile.close();
 
-    // Write the modified lines to a separate .upload file to avoid race condition
-    // with FFmpeg which continuously overwrites the original MPD during recording.
-    // The uploader will strip the .upload suffix when constructing the remote URL.
-    if (foundAndReplaced)
+    if (!foundAndReplaced)
     {
-        std::string uploadMpdPath = mpdPath + ".upload";
-        if (!WriteLinesToFile(uploadMpdPath, lines))
-        {
-            ChipLogError(Camera, "ERROR: Failed to write upload MPD file: %s", uploadMpdPath.c_str());
-            return;
-        }
-        ChipLogProgress(Camera, "Successfully updated stream info in upload MPD file: %s", uploadMpdPath.c_str());
+        ChipLogProgress(Camera, "Pattern not found in MPD file, snapshot is unchanged: %s", mpdPath.c_str());
     }
-    else
+
+    const std::string snapshotPath = mpdPath + "." + std::to_string(mManifestSnapshotCount++) + ".upload";
+    if (!WriteLinesToFile(snapshotPath, lines))
     {
-        ChipLogProgress(Camera, "Pattern not found in MPD file, no changes made: %s", mpdPath.c_str());
+        ChipLogError(Camera, "ERROR: Failed to write upload MPD file: %s", snapshotPath.c_str());
+        return std::nullopt;
     }
+    ChipLogProgress(Camera, "Wrote upload MPD file: %s", snapshotPath.c_str());
+    return snapshotPath;
 }
 
-void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
+bool PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
 {
     std::ifstream inFile(mpdPath);
     if (!inFile)
     {
         ChipLogError(Camera, "ERROR: Failed to open MPD file for finalization: %s", mpdPath.c_str());
-        return;
+        return false;
     }
 
     std::vector<std::string> lines;
@@ -1026,7 +1023,7 @@ void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
     if (segmentCounts.empty())
     {
         ChipLogProgress(Camera, "FinalizeMPD: No segments to add to timeline for %s", mpdPath.c_str());
-        return;
+        return true;
     }
 
     // Add SegmentTimeline to each SegmentTemplate.
@@ -1168,7 +1165,7 @@ void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
         if (!WriteLinesToFile(mpdPath, outputLines))
         {
             ChipLogError(Camera, "ERROR: Failed to write finalized MPD file: %s", mpdPath.c_str());
-            return;
+            return false;
         }
         ChipLogProgress(Camera, "FinalizeMPD: Successfully finalized MPD: %s", mpdPath.c_str());
     }
@@ -1176,17 +1173,12 @@ void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
     {
         ChipLogProgress(Camera, "FinalizeMPD: No modifications needed for %s", mpdPath.c_str());
     }
+    return true;
 }
 
 bool PushAVClipRecorder::IsFileReadyForUpload(const std::filesystem::path & path) const
 {
     return std::filesystem::exists(path) && !std::filesystem::exists(path.string() + ".tmp");
-}
-
-std::string PushAVClipRecorder::GetUploadMpdPath(const std::filesystem::path & mpdPath) const
-{
-    std::string uploadMpdPath = mpdPath.string() + ".upload";
-    return std::filesystem::exists(uploadMpdPath) ? uploadMpdPath : mpdPath.string();
 }
 
 /**
@@ -1283,9 +1275,12 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
     {
         if (IsFileReadyForUpload(mpdPath))
         {
-            UpdateMPDParams(mpdPath.string());
-            CheckAndUploadFile(GetUploadMpdPath(mpdPath));
-            mUploadMPD = false; // Reset flag after successful upload
+            const std::optional<std::string> snapshotPath = UpdateMPDParams(mpdPath.string());
+            if (snapshotPath.has_value())
+            {
+                CheckAndUploadFile(*snapshotPath);
+            }
+            mUploadMPD = false;
         }
         else
         {
@@ -1318,7 +1313,7 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
             mUploadSegmentID[i]++;
             // For testing purpose
 #ifdef TEST_UPLOAD_MPD_AFTER_EVERY_SEGMENT
-            mUploadMPD = true;
+            mUploadMPD = mClipInfo.mUploadManifest;
 #endif
             segment_path = make_segment_path(i, mUploadSegmentID[i]);
         }
@@ -1328,8 +1323,11 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
 #ifdef TEST_UPLOAD_MPD_AFTER_EVERY_SEGMENT
     if (IsFileReadyForUpload(mpdPath) && mUploadMPD)
     {
-        UpdateMPDParams(mpdPath.string());
-        CheckAndUploadFile(mpdPath.string());
+        const std::optional<std::string> snapshotPath = UpdateMPDParams(mpdPath.string());
+        if (snapshotPath.has_value())
+        {
+            CheckAndUploadFile(*snapshotPath);
+        }
         mUploadMPD = false;
     }
 #endif
