@@ -195,10 +195,6 @@ CHIP_ERROR Table::LoadFromStorage()
     ReturnErrorOnFailure(reader.Next(TLV::ContextTag(kTagHead)));
     uint8_t index;
     ReturnErrorOnFailure(reader.Get(index));
-    for (auto * tracker = mEntryRemovalTrackers; tracker != nullptr; tracker = tracker->mPrevious)
-    {
-        tracker->mWasRemoved = true;
-    }
     mHead = index;
     while (index != kNextNullIndex)
     {
@@ -314,13 +310,6 @@ CHIP_ERROR Table::RemoveAt(Iterator & iter)
         if (mStorage->SyncDeleteKeyValue(DefaultStorageKeyAllocator::BindingTableEntry(iter.mIndex).KeyName()) != CHIP_NO_ERROR)
         {
             ChipLogError(AppServer, "Failed to remove binding table entry %u from storage", iter.mIndex);
-        }
-        for (auto * tracker = mEntryRemovalTrackers; tracker != nullptr; tracker = tracker->mPrevious)
-        {
-            if (tracker->mIndex == iter.mIndex)
-            {
-                tracker->mWasRemoved = true;
-            }
         }
         mBindingTable[iter.mIndex].type = MATTER_UNUSED_BINDING;
         mNextIndex[iter.mIndex]         = kNextNullIndex;

@@ -181,29 +181,6 @@ public:
         uint8_t mIndex;
     };
 
-    /**
-     * Tracks one binding during a synchronous operation. Removal or table reload sets WasRemoved(); reinsertion does not reset it.
-     * The table must outlive the tracker. Trackers must be destroyed in reverse construction order.
-     */
-    class EntryRemovalTracker
-    {
-    public:
-        EntryRemovalTracker(Table & table, uint8_t index) :
-            mPrevious(table.mEntryRemovalTrackers), mIndex(index), mRegistration(table.mEntryRemovalTrackers, this)
-        {}
-        EntryRemovalTracker(const EntryRemovalTracker &)             = delete;
-        EntryRemovalTracker & operator=(const EntryRemovalTracker &) = delete;
-
-        bool WasRemoved() const { return mWasRemoved; }
-
-    private:
-        friend class Table;
-        EntryRemovalTracker * mPrevious;
-        uint8_t mIndex;
-        bool mWasRemoved = false;
-        ScopedChange<EntryRemovalTracker *> mRegistration;
-    };
-
     // Without configured storage, returns CHIP_ERROR_INCORRECT_STATE without changing the table.
     CHIP_ERROR Add(const TableEntry & entry);
 

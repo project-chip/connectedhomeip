@@ -93,9 +93,8 @@ CHIP_ERROR PendingNotificationMap::FindLRUConnectPeer(ScopedNodeId & nodeId)
 CHIP_ERROR PendingNotificationMap::AddPendingNotification(uint8_t bindingEntryId, PendingNotificationContext * context)
 {
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
-    Table::EntryRemovalTracker binding(mBindingTable, bindingEntryId);
     RemoveEntry(bindingEntryId);
-    VerifyOrReturnError(!mIsShuttingDown && !binding.WasRemoved(), CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     for (uint8_t i = 0; i < mNumEntries; ++i)
     {
         VerifyOrReturnError(mPendingBindingEntries[i] != bindingEntryId, CHIP_ERROR_INCORRECT_STATE);
