@@ -84,6 +84,7 @@ public class MatterServant {
     // then chipPlatform to prepare platform
     // then TvApp.preServerInit to initialize any server configuration
     // then start ChipAppServer
+    // then TvApp.postServerInit to init app platform
     //
     // TODO: Move all of the bellow KeypadInputManager...LevelManagerStub to
     // PlatformAppCommandDelegate

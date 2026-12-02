@@ -179,6 +179,12 @@ JNI_METHOD(void, preServerInit)(JNIEnv *, jobject app)
     ChipLogProgress(Zcl, "TvAppJNI::preServerInit");
 }
 
+JNI_METHOD(void, postServerInit)(JNIEnv *, jobject app, jobject contentAppEndpointManager)
+{
+    chip::DeviceLayer::StackLock lock;
+    ChipLogProgress(Zcl, "TvAppJNI::postServerInit");
+}
+
 JNI_METHOD(void, setOnOffManager)(JNIEnv *, jobject, jint endpoint, jobject manager)
 {
     OnOffManager::NewManager(endpoint, manager);

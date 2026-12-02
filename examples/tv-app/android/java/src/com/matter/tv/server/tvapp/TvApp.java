@@ -42,6 +42,9 @@ public class TvApp {
   // called before Matter server is inited
   public native void preServerInit();
 
+  // called after Matter server is inited
+  public native void postServerInit(ContentAppEndpointManager manager);
+
   public native void setKeypadInputManager(int endpoint, KeypadInputManager manager);
 
   public native void setApplicationLauncherManager(
