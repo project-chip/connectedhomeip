@@ -1247,9 +1247,19 @@ void JFAManagerBase::OnReadPeerGroupListSuccess(void * context, const app::DataM
             continue;
         }
 
-        uint16_t version = entry.groupCATVersionIsNull ? 0 : entry.groupCATVersion;
-        jfaManager->mAdminCAT =
-            (static_cast<CASEAuthTag>(kAdminCATIdentifier) << 16) | static_cast<CASEAuthTag>(version);
+        // Build the candidate and keep scanning if it is not a valid CAT (e.g. null or zero version):
+        // a later, versioned Administrator-CAT entry in the same GroupList must still be found.
+        // mAdminCAT stays kUndefinedCAT if no valid entry exists, so the abort check below applies.
+        uint16_t version      = entry.groupCATVersionIsNull ? 0 : entry.groupCATVersion;
+        CASEAuthTag candidate = (static_cast<CASEAuthTag>(kAdminCATIdentifier) << 16) | static_cast<CASEAuthTag>(version);
+        if (!IsValidCASEAuthTag(candidate))
+        {
+            ChipLogDetail(JointFabric,
+                          "OnReadPeerGroupListSuccess: skipping Administrator-CAT entry with invalid version %u",
+                          static_cast<unsigned>(version));
+            continue;
+        }
+        jfaManager->mAdminCAT = candidate;
 
         ChipLogProgress(JointFabric,
                         "OnReadPeerGroupListSuccess: resolved Admin CAT 0x%08" PRIX32 " (version %u) from JFA-A GroupList",
@@ -1268,8 +1278,8 @@ void JFAManagerBase::OnReadPeerGroupListSuccess(void * context, const app::DataM
         return;
     }
 
-    // A valid Administrator CAT requires a non-zero version. If no Administrator-CAT group was
-    // found, or it carried version 0, we cannot build the caseAdminSubject the devices expect:
+    // A valid Administrator CAT requires a non-zero version. If no Administrator-CAT group with a
+    // valid version was found, we cannot build the caseAdminSubject the devices expect:
     // abort the whole migration rather than sending AddNOC with a mismatched subject.
     if (!IsValidCASEAuthTag(jfaManager->mAdminCAT))
     {
