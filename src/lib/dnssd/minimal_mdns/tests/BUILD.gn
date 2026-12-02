@@ -33,6 +33,21 @@ chip_test_suite("tests") {
     test_sources += [ "TestAdvertiser.cpp" ]
   }
 
+<<<<<<< HEAD
+=======
+  # Binds real sockets on the host's interfaces; the vanished interface it
+  # uses is an index, which LwIP's InterfaceId is not.
+  if (chip_system_config_use_sockets && current_os != "zephyr") {
+    test_sources += [ "TestMinimalMdnsServer.cpp" ]
+  }
+
+  # Builds InterfaceId values from integer indexes, which LwIP's InterfaceId
+  # is not.
+  if (chip_system_config_use_sockets) {
+    test_sources += [ "TestPacketSourceFilter.cpp" ]
+  }
+
+>>>>>>> d49f0f1 (mdns minimal Implementing local link checking (#75365))
   cflags = [ "-Wconversion" ]
 
   public_deps = [
