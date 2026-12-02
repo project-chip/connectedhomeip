@@ -181,6 +181,10 @@ protected:
         // the peer JFA-A (the anchor) and register the new node in JFA-A's authoritative
         // JointFabricDatastore NodeList (AddPendingNode followed by RefreshNode).
         kRegisterNewNodeInJFADatastore  = 6,
+        // Device migration: after the migrated device accepted CommissioningComplete on Fabric A,
+        // connect to the peer JFA-A (the anchor) and commit the node that was added as pending in
+        // JFA-A's JointFabricDatastore NodeList (JointFabricDatastore::RefreshNode).
+        kMigrationRefreshNode           = 7,
 
         // First numeric value available for subclass-defined actions. Values
         // below this are reserved by the base.
@@ -354,6 +358,11 @@ protected:
     static void OnRegisterNewNodeAddPendingFailure(void * context, CHIP_ERROR error);
     // Invoke JointFabricDatastore::RefreshNode on the peer JFA-A to commit the pending node.
     CHIP_ERROR SendRegisterNewNodeRefreshNode();
+
+    // Device migration: commit the migrated node (mMigratingNodeId) in the peer JFA-A's datastore.
+    CHIP_ERROR SendMigrationRefreshNode();
+    static void OnMigrationRefreshNodeResponse(void * context, const chip::app::DataModel::NullObjectType &);
+    static void OnMigrationRefreshNodeFailure(void * context, CHIP_ERROR error);
     static void OnRegisterNewNodeRefreshResponse(void * context, const chip::app::DataModel::NullObjectType &);
     static void OnRegisterNewNodeRefreshFailure(void * context, CHIP_ERROR error);
 
