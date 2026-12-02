@@ -177,6 +177,10 @@ CHIP_ERROR JointFabric::GetICACCSRForJF(MutableByteSpan & icacCSR)
 
 CHIP_ERROR JointFabric::GetCrossSignedICAC(chip::FabricId anchorFabricId, chip::ByteSpan csr, chip::MutableByteSpan & icac)
 {
+    // The CSR is copied into the fixed-size csr_bytes array of the RPC request; reject anything that
+    // does not fit before touching the buffer.
+    VerifyOrReturnError(csr.size() <= sizeof(RequestOptions{}.csr_bytes.bytes), CHIP_ERROR_BUFFER_TOO_SMALL);
+
     std::unique_lock<std::mutex> lock(crossSignedICACMutex);
     ::pw::Status status;
 
@@ -273,6 +277,10 @@ CHIP_ERROR JointFabric::ClearJFMaterials()
 CHIP_ERROR JointFabric::GetNOCForDevice(chip::NodeId deviceNodeId, chip::ByteSpan csr, chip::MutableByteSpan & noc,
                                         chip::MutableByteSpan & icac, chip::MutableByteSpan & rcac, chip::MutableByteSpan & ipk)
 {
+    // The CSR is copied into the fixed-size csr_bytes array of the RPC request; reject anything that
+    // does not fit before touching the buffer.
+    VerifyOrReturnError(csr.size() <= sizeof(RequestOptions{}.csr_bytes.bytes), CHIP_ERROR_BUFFER_TOO_SMALL);
+
     std::unique_lock<std::mutex> lock(deviceNOCMutex);
     ::pw::Status status;
 
