@@ -22,12 +22,12 @@
 #include <system/SystemConfig.h>
 #include <system/SystemLayer.h>
 
-#if !CHIP_SYSTEM_CONFIG_USE_SOCKETS && !CHIP_SYSTEM_CONFIG_USE_DISPATCH
+#if CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
+
+#if !CHIP_SYSTEM_CONFIG_USE_SOCKETS
 #include <sys/select.h>
 #include <system/SystemLayerImplSelect.h>
 #endif
-
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS || !CHIP_SYSTEM_CONFIG_USE_DISPATCH
 
 #include <csignal>
 #include <cstddef>
@@ -133,4 +133,4 @@ private:
 } // namespace System
 } // namespace chip
 
-#endif // CHIP_SYSTEM_CONFIG_USE_SOCKETS || !CHIP_SYSTEM_CONFIG_USE_DISPATCH
+#endif // CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER

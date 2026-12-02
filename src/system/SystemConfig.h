@@ -838,6 +838,16 @@ struct LwIPEvent;
 #endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_EVENTFD
 
 /**
+ *  @def CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
+ *
+ *  @brief
+ *      Enable chip::System::PosixSignalWatcher on supported POSIX targets.
+ */
+#ifndef CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
+#define CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER 0
+#endif // CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
+
+/**
  * @def CHIP_SYSTEM_CONFIG_MAX_LARGE_BUFFER_SIZE_BYTES
  *
  * @brief Maximum buffer allocation size of a 'Large' message

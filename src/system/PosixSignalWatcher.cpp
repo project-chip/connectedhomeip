@@ -17,7 +17,7 @@
 
 #include <system/PosixSignalWatcher.h>
 
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS || !CHIP_SYSTEM_CONFIG_USE_DISPATCH
+#if CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
 
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
@@ -162,14 +162,15 @@ void PosixSignalWatcher::HandlePipeReadable()
 
 void PosixSignalWatcher::RestoreSignalHandlers()
 {
-    for (size_t i = 0; i < mSignalCount; ++i)
+    for (size_t i = mSignalCount; i > 0; --i)
     {
+        const size_t idx = i - 1;
 #if defined(__APPLE__)
         // NOLINTBEGIN(bugprone-signal-handler)
-        ::signal(mSignals[i], mPrevHandlers[i]);
+        ::signal(mSignals[idx], mPrevHandlers[idx]);
         // NOLINTEND(bugprone-signal-handler)
 #else
-        ::sigaction(mSignals[i], &mPrevActions[i], nullptr);
+        ::sigaction(mSignals[idx], &mPrevActions[idx], nullptr);
 #endif
     }
     mSignalCount = 0;
@@ -304,7 +305,7 @@ void PosixSignalWatcher::Stop()
     // so no handler can write to a closed or reused descriptor.
     RestoreSignalHandlers();
     gSignalWriteFd.store(-1, std::memory_order_seq_cst);
-    gAsyncSignalSafeHook.store(nullptr, std::memory_order_release);
+    gAsyncSignalSafeHook.store(nullptr, std::memory_order_seq_cst);
 
     while (gInFlightHandlers.load(std::memory_order_seq_cst) != 0)
     {
@@ -344,4 +345,4 @@ void PosixSignalWatcher::Stop()
 } // namespace System
 } // namespace chip
 
-#endif // CHIP_SYSTEM_CONFIG_USE_SOCKETS || !CHIP_SYSTEM_CONFIG_USE_DISPATCH
+#endif // CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
