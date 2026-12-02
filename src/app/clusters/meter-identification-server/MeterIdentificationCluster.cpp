@@ -51,10 +51,10 @@ bool NullableCharSpanEqual(const DataModel::Nullable<CharSpan> & a, const DataMo
     return a.Value().data_equal(b.Value());
 }
 
-// Copies `value` into `buf` (clamped to kMaximumStringSize) and stores the resulting span in `dest`,
-// or nulls `dest` if `value` is null. Uses memmove since `buf` may alias `value` (e.g. a caller
-// passing back a span obtained from this same cluster's Get*() accessor).
-void SetNullableString(char * buf, DataModel::Nullable<CharSpan> & dest, const DataModel::Nullable<CharSpan> & value)
+// Copies `value` into `buf` and stores the resulting span in `dest`, or nulls `dest` if `value` is
+// null. Uses memmove since `buf` may alias `value` (e.g. a caller passing back a span obtained from
+// this same cluster's Get*() accessor).
+void SetNullableString(MutableCharSpan buf, DataModel::Nullable<CharSpan> & dest, const DataModel::Nullable<CharSpan> & value)
 {
     if (value.IsNull())
     {
@@ -62,12 +62,12 @@ void SetNullableString(char * buf, DataModel::Nullable<CharSpan> & dest, const D
         return;
     }
 
-    const size_t len = std::min(value.Value().size(), MeterIdentificationCluster::kMaximumStringSize);
+    const size_t len = std::min(value.Value().size(), buf.size());
     if (len > 0)
     {
-        memmove(buf, value.Value().data(), len);
+        memmove(buf.data(), value.Value().data(), len);
     }
-    dest.SetNonNull(CharSpan(buf, len));
+    dest.SetNonNull(CharSpan(buf.data(), len));
 }
 
 } // namespace
@@ -172,7 +172,7 @@ CHIP_ERROR MeterIdentificationCluster::SetPointOfDelivery(const DataModel::Nulla
         VerifyOrReturnError(value.Value().size() <= kMaximumStringSize, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     }
 
-    SetNullableString(mPointOfDeliveryBuf, mPointOfDelivery, value);
+    SetNullableString(MutableCharSpan(mPointOfDeliveryBuf), mPointOfDelivery, value);
 
     NotifyAttributeChanged(PointOfDelivery::Id);
     return CHIP_NO_ERROR;
@@ -190,7 +190,7 @@ CHIP_ERROR MeterIdentificationCluster::SetMeterSerialNumber(const DataModel::Nul
         VerifyOrReturnError(value.Value().size() <= kMaximumStringSize, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     }
 
-    SetNullableString(mMeterSerialNumberBuf, mMeterSerialNumber, value);
+    SetNullableString(MutableCharSpan(mMeterSerialNumberBuf), mMeterSerialNumber, value);
 
     NotifyAttributeChanged(MeterSerialNumber::Id);
     return CHIP_NO_ERROR;
@@ -210,7 +210,7 @@ CHIP_ERROR MeterIdentificationCluster::SetProtocolVersion(const DataModel::Nulla
         VerifyOrReturnError(value.Value().size() <= kMaximumStringSize, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     }
 
-    SetNullableString(mProtocolVersionBuf, mProtocolVersion, value);
+    SetNullableString(MutableCharSpan(mProtocolVersionBuf), mProtocolVersion, value);
 
     NotifyAttributeChanged(ProtocolVersion::Id);
     return CHIP_NO_ERROR;
