@@ -102,10 +102,16 @@ NS_ASSUME_NONNULL_BEGIN
 
     NSUUID * peripheralID = [NSUUID UUID];
     [self.class.mockCoreBluetooth addMockCommissionableMatterDeviceWithIdentifier:peripheralID vendorID:@0xfff1 productID:@0x1234 discriminator:@0x444];
+
+    // Wait for discovery before removing the mock peripheral; centralManagerDidUpdateState:
+    // starts scanning asynchronously on the CHIP work queue.
+    [self waitForExpectations:@[ didFindDevice ] timeout:5];
+
     [self.class.mockCoreBluetooth removeMockPeripheralWithIdentifier:peripheralID];
 
-    // BleConnectionDelegateImpl kCachePeripheralTimeoutInSeconds is approximately 10 seconds
-    [self waitForExpectations:@[ didFindDevice, didRemoveDevice ] timeout:14 enforceOrder:YES];
+    // BleConnectionDelegateImpl kCachePeripheralTimeoutInSeconds is 9 seconds with 5 seconds of
+    // timer leeway (14 seconds max), plus 6 seconds of slack for CI scheduling.
+    [self waitForExpectations:@[ didRemoveDevice ] timeout:20];
     XCTAssertTrue([_controller stopBrowseForCommissionables]);
 }
 
