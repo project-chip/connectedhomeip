@@ -46,6 +46,7 @@
 #include <device/types/doorbell/Doorbell.h>
 #include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
 #include <device/types/electrical-sensor/impl/SimulatedElectricalSensor.h>
+#include <device/types/electrical-surge-protector/impl/SimulatedElectricalSurgeProtector.h>
 #include <device/types/extended-color-light/impl/LoggingExtendedColorLight.h>
 #include <device/types/extractor-hood/impl/LoggingExtractorHood.h>
 #include <device/types/fan/impl/LoggingFan.h>
@@ -94,6 +95,7 @@
 #include <device/types/thread-border-router/impl/SimulatedThreadBorderRouter.h>
 #include <device/types/water-heater/impl/SimulatedWaterHeater.h>
 #include <device/types/water-valve/impl/LoggingWaterValve.h>
+#include <device/types/window-covering-controller/WindowCoveringController.h>
 #include <device/types/window-covering/WindowCoveringVariants.h>
 #include <device/types/window-covering/impl/SimulatedWindowCovering.h>
 #include <devices/Types.h>
@@ -612,7 +614,10 @@ private:
         {
             RegisterCreator("device-energy-management", [this]() {
                 VerifyOrDie(mContext.has_value());
-                return MakeDevice<EnergyManagement>(mContext->timerDelegate);
+                return MakeDevice<EnergyManagement>(EnergyManagement::Context{
+                    .timerDelegate            = mContext->timerDelegate,
+                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
@@ -1041,6 +1046,19 @@ private:
             });
             RegisterAlias("electrical-sensor", "electrical-sensor-simulated");
         }
+        if constexpr (ALL_DEVICES_ENABLE_ELECTRICAL_SURGE_PROTECTOR)
+        {
+            RegisterCreator("electrical-surge-protector", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedElectricalSurgeProtector>(SimulatedElectricalSurgeProtector::Context{
+                    .timerDelegate            = mContext->timerDelegate,
+                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    .identifyDelegate         = mContext->identifyDelegate,
+                    .fabricTable              = mContext->fabricTable,
+                    .deviceInfoProvider       = mContext->deviceInfoProvider,
+                });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_EXTRACTOR_HOOD)
         {
             RegisterCreator("extractor-hood", [this]() {
@@ -1112,6 +1130,8 @@ private:
         }
         if constexpr (ALL_DEVICES_ENABLE_POWER_SOURCE)
         {
+            // Note: PositionTag::kMiddle is reserved below for smoke-co-alarm's sibling BatteryPowerSource
+            // so all top-level Power Source endpoints remain distinct under wildcard allocation (*).
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kPowerSourceTag = {
                 .mfgCode     = DataModel::NullNullable,
                 .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
@@ -1135,6 +1155,14 @@ private:
         }
         if constexpr (ALL_DEVICES_ENABLE_SMOKE_CO_ALARM)
         {
+            // Disambiguates the sibling BatteryPowerSource endpoint from power-source (kTop) and
+            // power-source-simulated (kBottom) above under wildcard allocation (*).
+            static const Clusters::Globals::Structs::SemanticTagStruct::Type kSmokeCoPowerSourceTag = {
+                .mfgCode     = DataModel::NullNullable,
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kMiddle),
+            };
+
             RegisterCreator("smoke-co-alarm", [this]() {
                 VerifyOrDie(mContext.has_value());
                 // Combined smoke + CO alarm exposing every optional attribute and both concentration measurement clusters,
@@ -1168,7 +1196,7 @@ private:
                         .medium = Clusters::ConcentrationMeasurement::MeasurementMediumEnum::kAir,
                         .unit   = Clusters::ConcentrationMeasurement::MeasurementUnitEnum::kPcft,
                     });
-                return MakeDevice<LoggingOnlySmokeCoAlarm>(mContext->timerDelegate, config);
+                return MakeDevice<LoggingOnlySmokeCoAlarm>(mContext->timerDelegate, config, Span(&kSmokeCoPowerSourceTag, 1));
             });
         }
 
@@ -1442,6 +1470,22 @@ private:
                 });
             }
             RegisterAlias("window-covering-simulated", "window-covering");
+        }
+
+        if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING_CONTROLLER)
+        {
+            RegisterCreator("window-covering-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<WindowCoveringController>(WindowCoveringController::Config{
+                    .bindingTable       = mContext->bindingTable,
+                    .bindingManager     = mContext->bindingManager,
+                    .platformManager    = mContext->platformManager,
+                    .bindingHandler     = mContext->bindingHandler,
+                    .timerDelegate      = mContext->timerDelegate,
+                    .withIdentifyServer = true,
+                    .withIdentifyClient = true,
+                });
+            });
         }
 
         // at least one device type MUST be enabled

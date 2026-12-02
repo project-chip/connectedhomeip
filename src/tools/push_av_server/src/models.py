@@ -45,8 +45,8 @@ class ValidUpload(BaseModel):
 
 class Session(BaseModel):
     """Represents a streaming session with upload tracking."""
-    # The id is the index in the stream's list.
-    # Keeping a duplicated value here to have it included in API responses.
+    # The session number. DASH and HLS sessions are numbered by their position in the stream's list.
+    # cmaf-ingest sessions take the number from the upload path, so a skipped session leaves a gap.
     id: int
     uploaded_segments: list[tuple[str, str]] = []
     uploaded_manifests: list[tuple[str, str]] = []
@@ -71,9 +71,10 @@ class Stream(BaseModel):
     error_uploads: list[UploadError] = []
     valid_uploads: list[ValidUpload] = []
 
-    def new_session(self) -> Session:
-        """Create a new session for this stream."""
-        session_id = len(self.sessions) + 1
+    def new_session(self, session_id: int | None = None) -> Session:
+        """Create a new session for this stream, numbered after the existing sessions unless session_id is given."""
+        if session_id is None:
+            session_id = len(self.sessions) + 1
         session = Session(id=session_id)
         self.sessions.append(session)
         return session
