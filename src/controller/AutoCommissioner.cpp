@@ -643,12 +643,17 @@ CommissioningStage AutoCommissioner::GetNextCommissioningStageInternal(Commissio
         return kInitialPhaseComplete;
     case CommissioningStage::kInitialPhaseComplete:
 #if CHIP_DEVICE_CONFIG_ENABLE_NFC_BASED_COMMISSIONING
-        if (IsCommissioningWithoutPower())
+        if (IsCommissioningWithoutPower() && mCommissioneeDeviceProxy != nullptr &&
+            mCommissioneeDeviceProxy->GetSecureSession().HasValue() &&
+            mCommissioneeDeviceProxy->GetSecureSession().Value()->AsSecureSession()->GetPeerAddress().GetTransportType() ==
+                Transport::Type::kNfc)
         {
             // Cleanup, the setup phase will happen after discovery of the device on the operational network.
             return CommissioningStage::kCleanup;
         }
 #endif
+        return CommissioningStage::kEvictPreviousCaseSessions;
+    case CommissioningStage::kSetupPhaseStart:
         return CommissioningStage::kEvictPreviousCaseSessions;
     case CommissioningStage::kEvictPreviousCaseSessions:
         return CommissioningStage::kFindOperationalForStayActive;
@@ -752,11 +757,11 @@ CHIP_ERROR AutoCommissioner::StartCommissioning(DeviceCommissioner * commissione
     }
 
     // Proxy is expected to have a valid secure session before starting to commission. However, in case of continuing
-    // commissioning post unpowered phase, allow proceeding if the stage is evict secure CASE sessions
+    // commissioning post unpowered phase, allow proceeding if the stage is kSetupPhaseStart
     if (proxy == nullptr ||
         (!proxy->GetSecureSession().HasValue()
 #if CHIP_DEVICE_CONFIG_ENABLE_NFC_BASED_COMMISSIONING
-         && commissioner->GetCommissioningStage() != CommissioningStage::kEvictPreviousCaseSessions
+         && commissioner->GetCommissioningStage() != CommissioningStage::kSetupPhaseStart
 #endif
          ))
     {

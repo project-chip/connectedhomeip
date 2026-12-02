@@ -246,6 +246,7 @@ void ScriptDevicePairingDelegate::OnICDStayActiveComplete(ScopedNodeId deviceId,
                     ChipLogValueX64(deviceId.GetNodeId()), promisedActiveDuration);
 }
 
+namespace {
 const char * TransportTypeToString(Transport::Type type)
 {
     switch (type)
@@ -269,13 +270,14 @@ const char * TransportTypeToString(Transport::Type type)
     }
     return "Unknown";
 }
+} // namespace
 
 void ScriptDevicePairingDelegate::OnInitialPhaseComplete(PeerId peerId, Transport::Type transportType, bool isUnpowered)
 {
     ChipLogProgress(Zcl, "ScriptDevicePairingDelegate::OnInitialPhaseComplete");
 
     ChipLogProgress(Zcl, "nodeId=" ChipLogFormatX64, ChipLogValueX64(peerId.GetNodeId()));
-    ChipLogProgress(Zcl, "stageStarting=%s (%d)", TransportTypeToString(transportType), int(transportType));
+    ChipLogProgress(Zcl, "transportType=%s (%d)", TransportTypeToString(transportType), int(transportType));
     ChipLogProgress(Zcl, "isUnpowered=%s", isUnpowered ? "true" : "false");
 
     if (mOnInitialPhaseCompleteCallback != nullptr)

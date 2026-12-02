@@ -246,7 +246,7 @@ public:
      *                   NodeID of the node, combined with the compressed fabric ID for
      *                   the fabric doing the commissioning.
      * @param[in] transportType the transport type of the commissioning channel used for the initial phase of commissioning.
-     * @param[in] isUnpowered true if the device was unpowered during the initial phase of commissioning, false otherwise     *
+     * @param[in] isUnpowered true if the device was unpowered during the initial phase of commissioning, false otherwise
      */
     virtual void OnInitialPhaseComplete(PeerId peerId, Transport::Type transportType, bool isUnpowered) {}
 };

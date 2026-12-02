@@ -149,8 +149,8 @@ class TC_DD_3_23(MatterTestCommissioner):
 
         asserts.assert_true(commissioning_success, "Device Commissioning using nfc transport has failed")
 
-        asserts.assert_true(self.initial_phase_complete_seen, "Stage 'InitialPhaseComplete' was seen which is not expected!")
-        asserts.assert_false(self.initial_phase_unpowered, "Stage 'InitialPhaseComplete' was seen which is not expected!")
+        asserts.assert_true(self.initial_phase_complete_seen, "Stage 'InitialPhaseComplete' was not seen!")
+        asserts.assert_false(self.initial_phase_unpowered, "Device was unpowered during initial phase, which is not expected!")
         asserts.assert_true(self.send_complete_seen, "Stage 'send_complete_seen' was not seen!")
 
         # Step 3: Perform the commissioning again to check if the device is already commissioned and commissioning fails

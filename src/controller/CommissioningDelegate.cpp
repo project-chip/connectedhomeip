@@ -118,6 +118,9 @@ const char * StageToString(CommissioningStage stage)
     case kInitialPhaseComplete:
         return "InitialPhaseComplete";
 
+    case kSetupPhaseStart:
+        return "SetupPhaseStart";
+
     case kEvictPreviousCaseSessions:
         return "EvictPreviousCaseSessions";
 
@@ -264,6 +267,9 @@ const char * MetricKeyForCommissioningStage(CommissioningStage stage)
 
     case kInitialPhaseComplete:
         return "core_commissioning_stage_initial_phase";
+
+    case kSetupPhaseStart:
+        return "core_commissioning_stage_setup_phase_start";
 
     case kEvictPreviousCaseSessions:
         return "core_commissioning_stage_evict_previous_case_sessions";

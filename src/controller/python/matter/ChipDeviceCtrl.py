@@ -197,6 +197,7 @@ class CommissioningStage(enum.IntEnum):
     WiFiNetworkEnable = enum.auto()
     ThreadNetworkEnable = enum.auto()
     InitialPhaseComplete = enum.auto()
+    SetupPhaseStart = enum.auto()
     EvictPreviousCaseSessions = enum.auto()
     FindOperationalForStayActive = enum.auto()
     FindOperationalForCommissioningComplete = enum.auto()
