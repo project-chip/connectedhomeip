@@ -18,8 +18,12 @@
 
 namespace chip::app {
 
-/// Set the given function to be called when user requests
-/// application stop (generally SIGINT and/or SIGTERM)
+/// Set the given function to be called on the Matter event loop thread when
+/// the user requests application stop (generally SIGINT and/or SIGTERM).
+/// Call ClearTerminateHandler() before PlatformMgr().Shutdown().
 void SetTerminateHandler(void (*handler)(int));
+
+/// Unregister any termination signal handlers installed by SetTerminateHandler().
+void ClearTerminateHandler();
 
 } // namespace chip::app

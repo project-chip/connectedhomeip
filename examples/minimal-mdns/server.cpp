@@ -15,6 +15,7 @@
  *    limitations under the License.
  */
 
+#include <csignal>
 #include <cstdio>
 #include <memory>
 
@@ -38,6 +39,7 @@
 #include <lib/support/CHIPArgParser.hpp>
 #include <lib/support/CHIPMem.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <system/PosixSignalWatcher.h>
 #include <system/SystemPacketBuffer.h>
 
 #include "PacketReporter.h"
@@ -184,13 +186,6 @@ private:
 
 mdns::Minimal::Server<10 /* endpoints */> gMdnsServer;
 
-void StopSignalHandler(int signal)
-{
-    gMdnsServer.Shutdown();
-
-    TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().StopEventLoopTask();
-}
-
 } // namespace
 
 int main(int argc, char ** args)
@@ -295,10 +290,17 @@ int main(int argc, char ** args)
         }
     }
 
-    signal(SIGTERM, StopSignalHandler);
-    signal(SIGINT, StopSignalHandler);
+    System::PosixSignalWatcher signalWatcher;
+    const int kTerminationSignals[] = { SIGTERM, SIGINT };
+    LogErrorOnFailure(
+        signalWatcher.Start(DeviceLayer::SystemLayerSockets(), Span<const int>(kTerminationSignals), [](int, intptr_t) {
+            gMdnsServer.Shutdown();
+            LogErrorOnFailure(DeviceLayer::PlatformMgr().StopEventLoopTask());
+        }));
 
     DeviceLayer::PlatformMgr().RunEventLoop();
+
+    signalWatcher.Stop();
 
     tracing_setup.StopTracing();
     DeviceLayer::PlatformMgr().Shutdown();

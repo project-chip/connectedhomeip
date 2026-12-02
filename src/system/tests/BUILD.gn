@@ -57,6 +57,13 @@ chip_test_suite("tests") {
     test_sources += [ "TestSystemDispatchSocketWatch.cpp" ]
   }
 
+  if (chip_system_config_use_sockets &&
+      (current_os == "linux" || current_os == "mac" || current_os == "nuttx" ||
+       current_os == "tizen" || current_os == "webos" ||
+       current_os == "android" || current_os == "unix")) {
+    test_sources += [ "TestPosixSignalWatcher.cpp" ]
+  }
+
   cflags = [ "-Wconversion" ]
 
   public_deps = [

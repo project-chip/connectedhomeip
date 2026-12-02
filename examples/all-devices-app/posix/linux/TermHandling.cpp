@@ -17,19 +17,43 @@
 #include "TermHandling.h"
 
 #include <csignal>
+#include <lib/support/CodeUtils.h>
+#include <lib/support/Span.h>
+#include <platform/CHIPDeviceLayer.h>
+#include <system/PosixSignalWatcher.h>
 
 namespace chip::app {
 
-/// Set the given function to be called when user requests
-/// application stop (generally SIGINT and/or SIGTERM)
+namespace {
+
+chip::System::PosixSignalWatcher gTerminateSignalWatcher;
+void (*gTerminateHandler)(int) = nullptr;
+
+} // namespace
+
 void SetTerminateHandler(void (*handler)(int))
 {
+    ClearTerminateHandler();
+    if (handler == nullptr)
+    {
+        return;
+    }
 
-    struct sigaction sa = {};
-    sa.sa_handler       = handler;
-    sa.sa_flags         = SA_RESETHAND;
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
+    gTerminateHandler    = handler;
+    const int kSignals[] = { SIGINT, SIGTERM };
+    LogErrorOnFailure(gTerminateSignalWatcher.Start(chip::DeviceLayer::SystemLayerSockets(), chip::Span<const int>(kSignals),
+                                                    [](int signum, intptr_t) {
+                                                        if (gTerminateHandler != nullptr)
+                                                        {
+                                                            gTerminateHandler(signum);
+                                                        }
+                                                    }));
+}
+
+void ClearTerminateHandler()
+{
+    gTerminateSignalWatcher.Stop();
+    gTerminateHandler = nullptr;
 }
 
 } // namespace chip::app

@@ -28,6 +28,7 @@
 #include <lib/core/CHIPError.h>
 #include <lib/shell/Command.h>
 
+#include <atomic>
 #include <stdarg.h>
 #include <stddef.h>
 
@@ -124,7 +125,7 @@ public:
      *
      * @note This method can be called from a signal handler to stop the main loop.
      */
-    void StopMainLoop() { mRunning = false; }
+    void StopMainLoop() { mRunning.store(false, std::memory_order_relaxed); }
 
     /**
      * Initialize the Shell::Engine.
@@ -137,7 +138,7 @@ public:
 
 private:
     static void ProcessShellLineTask(intptr_t context);
-    bool mRunning = true;
+    std::atomic<bool> mRunning{ true };
 };
 
 } // namespace Shell

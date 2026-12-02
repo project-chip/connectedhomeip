@@ -292,6 +292,15 @@ static_library("system") {
 
   if (chip_system_config_use_sockets) {
     sources += [ "SocketEvents.h" ]
+
+    if (current_os == "linux" || current_os == "mac" || current_os == "nuttx" ||
+        current_os == "tizen" || current_os == "webos" ||
+        current_os == "android" || current_os == "unix") {
+      sources += [
+        "PosixSignalWatcher.cpp",
+        "PosixSignalWatcher.h",
+      ]
+    }
   }
 
   if (current_os == "zephyr") {

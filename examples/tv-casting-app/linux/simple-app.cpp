@@ -16,7 +16,9 @@
  *    limitations under the License.
  */
 
+#include <atomic>
 #include <signal.h>
+#include <system/PosixSignalWatcher.h>
 
 #include "simple-app-helper.h"
 
@@ -96,19 +98,18 @@ public:
     }
 };
 
+std::atomic<bool> gMainLoopStopRequested{ false };
+
 void StopMainEventLoop()
 {
-    chip::Server::GetInstance().GenerateShutDownEvent();
-    TEMPORARY_RETURN_IGNORED chip::DeviceLayer::SystemLayer().ScheduleLambda(
-        []() { TEMPORARY_RETURN_IGNORED chip::DeviceLayer::PlatformMgr().StopEventLoopTask(); });
-}
+    if (gMainLoopStopRequested.exchange(true, std::memory_order_acq_rel))
+    {
+        return;
+    }
 
-void StopSignalHandler(int /* signal */)
-{
-#if defined(ENABLE_CHIP_SHELL)
-    chip::Shell::Engine::Root().StopMainLoop();
-#endif
-    StopMainEventLoop();
+    chip::Server::GetInstance().GenerateShutDownEvent();
+    LogErrorOnFailure(chip::DeviceLayer::SystemLayer().ScheduleLambda(
+        []() { LogErrorOnFailure(chip::DeviceLayer::PlatformMgr().StopEventLoopTask()); }));
 }
 
 int main(int argc, char * argv[])
@@ -183,17 +184,24 @@ int main(int argc, char * argv[])
     VerifyOrReturnValue(err == CHIP_NO_ERROR, -1,
                         ChipLogError(AppServer, "CastingPlayerDiscovery::StartDiscovery failed %" CHIP_ERROR_FORMAT, err.Format()));
 
-    struct sigaction sa = {};
-    sa.sa_handler       = StopSignalHandler;
-    sa.sa_flags         = SA_RESETHAND;
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
+    chip::System::PosixSignalWatcher signalWatcher;
+    const int kTerminationSignals[] = { SIGINT, SIGTERM };
+#if defined(ENABLE_CHIP_SHELL)
+    auto shellStopHook = [](int) { chip::Shell::Engine::Root().StopMainLoop(); };
+#else
+    chip::System::PosixSignalWatcher::AsyncSignalSafeHook shellStopHook = nullptr;
+#endif
+    LogErrorOnFailure(signalWatcher.Start(
+        chip::DeviceLayer::SystemLayerSockets(), chip::Span<const int>(kTerminationSignals),
+        [](int, intptr_t) { StopMainEventLoop(); }, 0, shellStopHook));
 
     chip::DeviceLayer::PlatformMgr().RunEventLoop();
 
 #if defined(ENABLE_CHIP_SHELL)
     shellThread.join();
 #endif
+
+    signalWatcher.Stop();
 
     chip::Server::GetInstance().Shutdown();
     chip::DeviceLayer::PlatformMgr().Shutdown();

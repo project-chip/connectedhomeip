@@ -17,15 +17,33 @@
 #include "TermHandling.h"
 
 #include <csignal>
+#include <lib/support/CodeUtils.h>
+#include <lib/support/Span.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/PlatformManager.h>
+#if !CHIP_SYSTEM_CONFIG_USE_DISPATCH
+#include <system/PosixSignalWatcher.h>
+#endif
 
 namespace chip::app {
 
-/// Set the given function to be called when user requests
-/// application stop (generally SIGINT and/or SIGTERM)
+#if !CHIP_SYSTEM_CONFIG_USE_DISPATCH
+namespace {
+
+chip::System::PosixSignalWatcher gTerminateSignalWatcher;
+void (*gTerminateHandler)(int) = nullptr;
+
+} // namespace
+#endif
+
 void SetTerminateHandler(void (*handler)(int))
 {
+    ClearTerminateHandler();
+    if (handler == nullptr)
+    {
+        return;
+    }
+
 #if CHIP_SYSTEM_CONFIG_USE_DISPATCH
     auto & platformMgr = chip::DeviceLayer::PlatformMgrImpl();
     platformMgr.RegisterSignalHandler(SIGINT, ^{
@@ -38,14 +56,25 @@ void SetTerminateHandler(void (*handler)(int))
         handler(SIGTERM);
     });
 #else
-    // NOTE: For some reason, on Darwin, the signal handler is not called if the signal is
-    //       registered with sigaction() call and TSAN is enabled. The problem seems to be
-    //       related with the dispatch_semaphore_wait() function in the RunEventLoop() method.
-    //       If this call is commented out, the signal handler is called as expected...
-    // NOLINTBEGIN(bugprone-signal-handler)
-    signal(SIGINT, handler);
-    signal(SIGTERM, handler);
-    // NOLINTEND(bugprone-signal-handler)
+    gTerminateHandler    = handler;
+    const int kSignals[] = { SIGINT, SIGTERM };
+    LogErrorOnFailure(gTerminateSignalWatcher.Start(chip::DeviceLayer::SystemLayerSockets(), chip::Span<const int>(kSignals),
+                                                    [](int signum, intptr_t) {
+                                                        if (gTerminateHandler != nullptr)
+                                                        {
+                                                            gTerminateHandler(signum);
+                                                        }
+                                                    }));
+#endif
+}
+
+void ClearTerminateHandler()
+{
+#if CHIP_SYSTEM_CONFIG_USE_DISPATCH
+    chip::DeviceLayer::PlatformMgrImpl().UnregisterAllSignalHandlers();
+#else
+    gTerminateSignalWatcher.Stop();
+    gTerminateHandler = nullptr;
 #endif
 }
 

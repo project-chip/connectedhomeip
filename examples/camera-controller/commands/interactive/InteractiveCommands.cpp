@@ -20,10 +20,12 @@
 
 #include <device-manager/DeviceManager.h>
 #include <platform/logging/LogV.h>
+#include <system/PosixSignalWatcher.h>
 #include <system/SystemClock.h>
 
 #include <editline.h>
 
+#include <csignal>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string>
@@ -135,6 +137,47 @@ void ENFORCE_FORMAT(3, 0) LoggingCallback(const char * module, uint8_t category,
     funlockfile(sLogFile);
 }
 
+class ScopedInteractiveSignalWatcher
+{
+public:
+    ScopedInteractiveSignalWatcher()
+    {
+#if CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH
+        auto & platformMgr = DeviceLayer::PlatformMgrImpl();
+        platformMgr.RegisterSignalHandler(SIGINT, ^{
+            StopInteractiveEventLoop();
+        });
+        platformMgr.RegisterSignalHandler(SIGTERM, ^{
+            StopInteractiveEventLoop();
+        });
+#else
+#if CONFIG_USE_SEPARATE_EVENTLOOP
+        DeviceLayer::StackLock lock;
+#endif
+        const int kTerminationSignals[] = { SIGINT, SIGTERM };
+        LogErrorOnFailure(mWatcher.Start(DeviceLayer::SystemLayerSockets(), Span<const int>(kTerminationSignals),
+                                         [](int, intptr_t) { StopInteractiveEventLoop(); }));
+#endif
+    }
+
+    ~ScopedInteractiveSignalWatcher()
+    {
+#if CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH
+        DeviceLayer::PlatformMgrImpl().UnregisterAllSignalHandlers();
+#else
+#if CONFIG_USE_SEPARATE_EVENTLOOP
+        DeviceLayer::StackLock lock;
+#endif
+        mWatcher.Stop();
+#endif
+    }
+
+private:
+#if !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
+    System::PosixSignalWatcher mWatcher;
+#endif
+};
+
 } // namespace
 
 std::string InteractiveStartCommand::GetCommand() const
@@ -184,6 +227,8 @@ std::string InteractiveStartCommand::GetHistoryFilePath() const
 
 CHIP_ERROR InteractiveStartCommand::RunCommand()
 {
+    ScopedInteractiveSignalWatcher signalWatcher;
+
     read_history(GetHistoryFilePath().c_str());
 
     if (mLogFilePath.HasValue())
@@ -451,6 +496,8 @@ void ENFORCE_FORMAT(3, 0) InteractiveServerLoggingCallback(const char * module, 
 
 CHIP_ERROR InteractiveServerCommand::RunCommand()
 {
+    ScopedInteractiveSignalWatcher signalWatcher;
+
     // Logs needs to be redirected in order to refresh the screen appropriately when something
     // is dumped to stdout while the user is typing a command.
     chip::Logging::SetLogRedirectCallback(InteractiveServerLoggingCallback);
@@ -510,7 +557,10 @@ void StopInteractiveEventLoop()
 {
     ChipLogProgress(NotSpecified, "Stop Interactive EventLoop, exiting...");
 
-    sShutdownRequested.store(true);
+    {
+        std::lock_guard<std::mutex> lock(sQueueMutex);
+        sShutdownRequested.store(true);
+    }
     sQueueCondition.notify_one();
 
     InteractiveServerCommand * command =
