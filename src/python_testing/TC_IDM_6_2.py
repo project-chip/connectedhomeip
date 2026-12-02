@@ -294,6 +294,7 @@ class TC_IDM_6_2(IDMBaseTest):
             self.step("15b", "TH sends Subscribe Request Message to DUT with EventRequests set to a Wildcard event path that includes events TH has the privilege to read and an event TH does not have the privilege to read.",
                       expectation="Verify the subscription is established and TH receives Report Data Message with no entry in the EventReports list for the event TH does not have the privilege to read.")
             priming = await self.priming_report_events(cr2, ['*'])
+            self.assert_event_status(priming, Status.UnsupportedAccess, expected_count=0)
             asserts.assert_equal(
                 self.successful_event_reports(priming, EVENT), [],
                 "Wildcard report included AccessControlEntryChanged, which CR2 cannot read")
