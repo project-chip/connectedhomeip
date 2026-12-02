@@ -504,8 +504,9 @@ Audio capture and playback use dedicated pipelines (`CreateAudioPipeline`,
 
     -   **Scaling & Rate Control:** `queue` -> `videoscale` -> `videorate` ->
         `capsfilter` (`I420` at the allocated stream resolution and frame rate).
-    -   **Encoding:** `x264enc` (`tune=zerolatency`, `speed-preset=ultrafast`)
-        with privacy-zone pad probes.
+    -   **Encoding:** `x264enc` (`tune=zerolatency`, `speed-preset=ultrafast`,
+        `bitrate` and `key-int-max` derived from the allocated stream) with
+        privacy-zone pad probes.
     -   **Sink:** `appsink` (`sync=FALSE`, `async=FALSE`) invoking
         `OnNewVideoSampleFromAppSink` to forward encoded H.264 frames to
         `DefaultMediaController`.

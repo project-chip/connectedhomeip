@@ -939,7 +939,8 @@ GstElement * CameraDevice::CreateSnapshotBranchBin(uint16_t streamID, int width,
     return bin;
 }
 
-GstElement * CameraDevice::CreateVideoBranchBin(uint16_t streamID, int width, int height, int framerate, CameraError & error)
+GstElement * CameraDevice::CreateVideoBranchBin(uint16_t streamID, int width, int height, int framerate, uint32_t maxBitRateBps,
+                                                uint16_t keyFrameIntervalMs, CameraError & error)
 {
     std::string binName     = "video-branch-" + std::to_string(streamID);
     GstElement * bin        = gst_bin_new(binName.c_str());
@@ -975,8 +976,12 @@ GstElement * CameraDevice::CreateVideoBranchBin(uint16_t streamID, int width, in
     g_object_set(capsfilter, "caps", caps, nullptr);
     gst_caps_unref(caps);
 
-    // Configure encoder for low-latency (0x04 = zerolatency) and force IDR at start
-    g_object_set(x264enc, "tune", 0x04, "speed-preset", 1, "key-int-max", framerate * 1, "insert-vui", TRUE, nullptr);
+    // Configure encoder for low-latency (0x00000004 = zerolatency) using allocated bitrate (kbps) and keyframe interval (frames)
+    const guint bitrateKbps = std::clamp<guint>(static_cast<guint>(maxBitRateBps / 1000), 1u, 2048000u);
+    const guint keyIntMax =
+        std::max<guint>(1u, static_cast<guint>((static_cast<uint64_t>(std::max(1, framerate)) * keyFrameIntervalMs) / 1000));
+    g_object_set(x264enc, "tune", 0x00000004, "speed-preset", 1, "bitrate", bitrateKbps, "key-int-max", keyIntMax, "insert-vui",
+                 TRUE, nullptr);
 
     // Configure appsink for receiving H.264 buffers data
     g_object_set(appsink, "emit-signals", TRUE, "sync", FALSE, "async", FALSE, nullptr);
@@ -1762,7 +1767,8 @@ CameraError CameraDevice::StartVideoStream(const VideoStreamStruct & allocatedSt
 
     CameraError error = CameraError::SUCCESS;
     GstElement * videoBranchBin =
-        CreateVideoBranchBin(streamID, allocatedStream.minResolution.width, allocatedStream.minResolution.height, framerate, error);
+        CreateVideoBranchBin(streamID, allocatedStream.minResolution.width, allocatedStream.minResolution.height, framerate,
+                             allocatedStream.maxBitRate, allocatedStream.keyFrameInterval, error);
     if (videoBranchBin == nullptr)
     {
         ChipLogError(Camera, "Failed to create video branch bin.");
@@ -2142,7 +2148,7 @@ VideoResolutionStruct & CameraDevice::GetMinViewport()
 std::vector<RateDistortionTradeOffStruct> & CameraDevice::GetRateDistortionTradeOffPoints()
 {
     static std::vector<RateDistortionTradeOffStruct> rateDistTradeOffs = {
-        { VideoCodecEnum::kH264, { kMinResolutionWidth, kMinResolutionHeight }, 10000 /* bitrate */ }
+        { VideoCodecEnum::kH264, { kMinResolutionWidth, kMinResolutionHeight }, kMinBitRateBps }
     };
     return rateDistTradeOffs;
 }
