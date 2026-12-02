@@ -303,42 +303,49 @@ namespace {
 
 using Protocols::InteractionModel::Status;
 
-Status FindEnabledCluster(EndpointId endpoint, AttributeId attributeId, PumpConfigurationAndControlCluster *& cluster)
+/// Passed as `optionalAttribute` by the accessors of mandatory attributes.
+constexpr std::optional<OptionalAttributes> kMandatoryAttribute = std::nullopt;
+
+/// Finds the cluster on `endpoint`. Returns UnsupportedAttribute if `optionalAttribute` has a value
+/// that is not enabled on that cluster.
+Status FindEnabledCluster(EndpointId endpoint, std::optional<OptionalAttributes> optionalAttribute,
+                          PumpConfigurationAndControlCluster *& cluster)
 {
     cluster = FindClusterOnEndpoint(endpoint);
     VerifyOrReturnValue(cluster != nullptr, Status::UnsupportedEndpoint);
-    VerifyOrReturnValue(cluster->IsAttributeEnabled(attributeId), Status::UnsupportedAttribute);
+    VerifyOrReturnValue(!optionalAttribute.has_value() || cluster->IsOptionalAttributeEnabled(*optionalAttribute),
+                        Status::UnsupportedAttribute);
     return Status::Success;
 }
 
 template <typename T>
-Status GetFixedAttribute(EndpointId endpoint, AttributeId attributeId, DataModel::Nullable<T> & value,
+Status GetFixedAttribute(EndpointId endpoint, std::optional<OptionalAttributes> optionalAttribute, DataModel::Nullable<T> & value,
                          DataModel::Nullable<T> PumpConfigurationAndControlCluster::FixedAttributes::* member)
 {
     PumpConfigurationAndControlCluster * cluster = nullptr;
-    const Status status                          = FindEnabledCluster(endpoint, attributeId, cluster);
+    const Status status                          = FindEnabledCluster(endpoint, optionalAttribute, cluster);
     VerifyOrReturnValue(status == Status::Success, status);
     value = cluster->GetFixedAttributes().*member;
     return Status::Success;
 }
 
 template <typename T>
-Status GetAttribute(EndpointId endpoint, AttributeId attributeId, T & value,
+Status GetAttribute(EndpointId endpoint, std::optional<OptionalAttributes> optionalAttribute, T & value,
                     T (PumpConfigurationAndControlCluster::*getter)() const)
 {
     PumpConfigurationAndControlCluster * cluster = nullptr;
-    const Status status                          = FindEnabledCluster(endpoint, attributeId, cluster);
+    const Status status                          = FindEnabledCluster(endpoint, optionalAttribute, cluster);
     VerifyOrReturnValue(status == Status::Success, status);
     value = (cluster->*getter)();
     return Status::Success;
 }
 
 template <typename T>
-Status GetAttribute(EndpointId endpoint, AttributeId attributeId, T * value,
+Status GetAttribute(EndpointId endpoint, std::optional<OptionalAttributes> optionalAttribute, T * value,
                     T (PumpConfigurationAndControlCluster::*getter)() const)
 {
     VerifyOrReturnValue(value != nullptr, Status::Failure);
-    return GetAttribute(endpoint, attributeId, *value, getter);
+    return GetAttribute(endpoint, optionalAttribute, *value, getter);
 }
 
 template <typename T>
@@ -356,98 +363,109 @@ namespace Attributes {
 namespace MaxPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxPressure);
+    return GetFixedAttribute(endpoint, kMandatoryAttribute, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::maxPressure);
 }
 } // namespace MaxPressure
 
 namespace MaxSpeed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxSpeed);
+    return GetFixedAttribute(endpoint, kMandatoryAttribute, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxSpeed);
 }
 } // namespace MaxSpeed
 
 namespace MaxFlow {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxFlow);
+    return GetFixedAttribute(endpoint, kMandatoryAttribute, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxFlow);
 }
 } // namespace MaxFlow
 
 namespace MinConstPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstPressure);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMinConstPressure, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::minConstPressure);
 }
 } // namespace MinConstPressure
 
 namespace MaxConstPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstPressure);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMaxConstPressure, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::maxConstPressure);
 }
 } // namespace MaxConstPressure
 
 namespace MinCompPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minCompPressure);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMinCompPressure, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::minCompPressure);
 }
 } // namespace MinCompPressure
 
 namespace MaxCompPressure {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxCompPressure);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMaxCompPressure, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::maxCompPressure);
 }
 } // namespace MaxCompPressure
 
 namespace MinConstSpeed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstSpeed);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMinConstSpeed, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::minConstSpeed);
 }
 } // namespace MinConstSpeed
 
 namespace MaxConstSpeed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstSpeed);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMaxConstSpeed, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::maxConstSpeed);
 }
 } // namespace MaxConstSpeed
 
 namespace MinConstFlow {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstFlow);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMinConstFlow, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::minConstFlow);
 }
 } // namespace MinConstFlow
 
 namespace MaxConstFlow {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstFlow);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMaxConstFlow, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::maxConstFlow);
 }
 } // namespace MaxConstFlow
 
 namespace MinConstTemp {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::minConstTemp);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMinConstTemp, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::minConstTemp);
 }
 } // namespace MinConstTemp
 
 namespace MaxConstTemp {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetFixedAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::FixedAttributes::maxConstTemp);
+    return GetFixedAttribute(endpoint, OptionalAttributes::kMaxConstTemp, value,
+                             &PumpConfigurationAndControlCluster::FixedAttributes::maxConstTemp);
 }
 } // namespace MaxConstTemp
 
 namespace Capacity {
 Status Get(EndpointId endpoint, DataModel::Nullable<int16_t> & value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetCapacity);
+    return GetAttribute(endpoint, kMandatoryAttribute, value, &PumpConfigurationAndControlCluster::GetCapacity);
 }
 Status Set(EndpointId endpoint, int16_t value)
 {
@@ -466,7 +484,7 @@ Status Set(EndpointId endpoint, const DataModel::Nullable<int16_t> & value)
 namespace Speed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint16_t> & value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetSpeed);
+    return GetAttribute(endpoint, OptionalAttributes::kSpeed, value, &PumpConfigurationAndControlCluster::GetSpeed);
 }
 Status Set(EndpointId endpoint, uint16_t value)
 {
@@ -485,7 +503,8 @@ Status Set(EndpointId endpoint, const DataModel::Nullable<uint16_t> & value)
 namespace LifetimeRunningHours {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint32_t> & value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetLifetimeRunningHours);
+    return GetAttribute(endpoint, OptionalAttributes::kLifetimeRunningHours, value,
+                        &PumpConfigurationAndControlCluster::GetLifetimeRunningHours);
 }
 Status Set(EndpointId endpoint, uint32_t value)
 {
@@ -504,7 +523,7 @@ Status Set(EndpointId endpoint, const DataModel::Nullable<uint32_t> & value)
 namespace Power {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint32_t> & value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetPower);
+    return GetAttribute(endpoint, OptionalAttributes::kPower, value, &PumpConfigurationAndControlCluster::GetPower);
 }
 Status Set(EndpointId endpoint, uint32_t value)
 {
@@ -523,7 +542,8 @@ Status Set(EndpointId endpoint, const DataModel::Nullable<uint32_t> & value)
 namespace LifetimeEnergyConsumed {
 Status Get(EndpointId endpoint, DataModel::Nullable<uint32_t> & value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetLifetimeEnergyConsumed);
+    return GetAttribute(endpoint, OptionalAttributes::kLifetimeEnergyConsumed, value,
+                        &PumpConfigurationAndControlCluster::GetLifetimeEnergyConsumed);
 }
 Status Set(EndpointId endpoint, uint32_t value)
 {
@@ -542,7 +562,7 @@ Status Set(EndpointId endpoint, const DataModel::Nullable<uint32_t> & value)
 namespace PumpStatus {
 Status Get(EndpointId endpoint, BitMask<PumpStatusBitmap> * value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetPumpStatus);
+    return GetAttribute(endpoint, OptionalAttributes::kPumpStatus, value, &PumpConfigurationAndControlCluster::GetPumpStatus);
 }
 Status Set(EndpointId endpoint, BitMask<PumpStatusBitmap> value)
 {
@@ -553,7 +573,7 @@ Status Set(EndpointId endpoint, BitMask<PumpStatusBitmap> value)
 namespace EffectiveOperationMode {
 Status Get(EndpointId endpoint, OperationModeEnum * value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetEffectiveOperationMode);
+    return GetAttribute(endpoint, kMandatoryAttribute, value, &PumpConfigurationAndControlCluster::GetEffectiveOperationMode);
 }
 Status Set(EndpointId endpoint, OperationModeEnum value)
 {
@@ -564,7 +584,7 @@ Status Set(EndpointId endpoint, OperationModeEnum value)
 namespace EffectiveControlMode {
 Status Get(EndpointId endpoint, ControlModeEnum * value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetEffectiveControlMode);
+    return GetAttribute(endpoint, kMandatoryAttribute, value, &PumpConfigurationAndControlCluster::GetEffectiveControlMode);
 }
 Status Set(EndpointId endpoint, ControlModeEnum value)
 {
@@ -575,7 +595,7 @@ Status Set(EndpointId endpoint, ControlModeEnum value)
 namespace OperationMode {
 Status Get(EndpointId endpoint, OperationModeEnum * value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetOperationMode);
+    return GetAttribute(endpoint, kMandatoryAttribute, value, &PumpConfigurationAndControlCluster::GetOperationMode);
 }
 Status Set(EndpointId endpoint, OperationModeEnum value)
 {
@@ -586,7 +606,7 @@ Status Set(EndpointId endpoint, OperationModeEnum value)
 namespace ControlMode {
 Status Get(EndpointId endpoint, ControlModeEnum * value)
 {
-    return GetAttribute(endpoint, Id, value, &PumpConfigurationAndControlCluster::GetControlMode);
+    return GetAttribute(endpoint, OptionalAttributes::kControlMode, value, &PumpConfigurationAndControlCluster::GetControlMode);
 }
 Status Set(EndpointId endpoint, ControlModeEnum value)
 {

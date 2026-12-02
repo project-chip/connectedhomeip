@@ -930,11 +930,10 @@ TEST_F(TestPumpConfigurationAndControlCluster, SettersRejectDisabledAttributes)
     EXPECT_EQ(cluster.SetLifetimeEnergyConsumed(DataModel::MakeNullable(static_cast<uint32_t>(1))), kUnsupported);
     EXPECT_EQ(cluster.SetControlMode(ControlModeEnum::kConstantSpeed), kUnsupported);
 
-    EXPECT_TRUE(cluster.IsAttributeEnabled(Capacity::Id));
-    EXPECT_TRUE(cluster.IsAttributeEnabled(MinConstSpeed::Id));
-    EXPECT_FALSE(cluster.IsAttributeEnabled(MinConstPressure::Id));
-    EXPECT_FALSE(cluster.IsAttributeEnabled(Speed::Id));
-    EXPECT_FALSE(cluster.IsAttributeEnabled(ControlMode::Id));
+    EXPECT_TRUE(cluster.IsOptionalAttributeEnabled(OptionalAttributes::kMinConstSpeed));
+    EXPECT_FALSE(cluster.IsOptionalAttributeEnabled(OptionalAttributes::kMinConstPressure));
+    EXPECT_FALSE(cluster.IsOptionalAttributeEnabled(OptionalAttributes::kSpeed));
+    EXPECT_FALSE(cluster.IsOptionalAttributeEnabled(OptionalAttributes::kControlMode));
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }

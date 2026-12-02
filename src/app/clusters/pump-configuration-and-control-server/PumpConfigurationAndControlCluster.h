@@ -120,8 +120,9 @@ public:
 
     BitFlags<PumpConfigurationAndControl::Feature> GetFeatures() const { return mFeatures; }
 
-    /// Returns whether a cluster-specific `attributeId` is enabled (does not cover global attributes).
-    bool IsAttributeEnabled(AttributeId attributeId) const;
+    /// Returns whether `attribute` is in the attribute list of this cluster instance: it is enabled
+    /// in Config::optionalAttributes, or required by an enabled feature.
+    bool IsOptionalAttributeEnabled(OptionalAttributes attribute) const { return mEnabledOptionalAttributes.Has(attribute); }
     const FixedAttributes & GetFixedAttributes() const { return mFixedAttributes; }
 
     /// Sets OperationMode and updates EffectiveOperationMode, EffectiveControlMode and
@@ -250,9 +251,6 @@ public:
     }
 
 private:
-    static BitMask<OptionalAttributes> BuildEnabledAttributes(BitFlags<PumpConfigurationAndControl::Feature> features,
-                                                              BitMask<OptionalAttributes> optionalAttributes);
-
     bool IsControlModeEnabled() const { return mEnabledOptionalAttributes.Has(OptionalAttributes::kControlMode); }
 
     /// Assigns `value` to `dest` and, if the value changed, reports the change, stores it in
@@ -269,33 +267,29 @@ private:
 
     /// Stores `data` for `attributeId`. Does nothing before Startup. Failures are logged.
     void StoreRawAttribute(AttributeId attributeId, ByteSpan data);
-    void StoreAttribute(AttributeId attributeId, PumpConfigurationAndControl::OperationModeEnum value)
-    {
-        const uint8_t raw = static_cast<uint8_t>(value);
-        StoreRawAttribute(attributeId, ByteSpan(&raw, sizeof(raw)));
-    }
-    void StoreAttribute(AttributeId attributeId, PumpConfigurationAndControl::ControlModeEnum value)
-    {
-        const uint8_t raw = static_cast<uint8_t>(value);
-        StoreRawAttribute(attributeId, ByteSpan(&raw, sizeof(raw)));
-    }
+    /// Stores an enum attribute as its one-byte underlying value.
+    void StoreAttribute(AttributeId attributeId, uint8_t value);
     void StoreAttribute(AttributeId attributeId, const DataModel::Nullable<uint32_t> & value);
 
+    /// Writes `desired` as the persisted EffectiveControlMode override, unless it is the value
+    /// already stored. kUnknownEnumValue means that no override is stored.
+    void StoreEffectiveControlModeOverride(PumpConfigurationAndControl::ControlModeEnum desired);
     void SyncStoredEffectiveControlMode();
-    void ClearStoredEffectiveControlModeOverride();
     void RestoreEffectiveModes();
 
-    bool IsOperationModeSupported(PumpConfigurationAndControl::OperationModeEnum operationMode) const;
-    bool IsControlModeSupported(PumpConfigurationAndControl::ControlModeEnum controlMode) const;
     bool CanApplicationOwnEffectiveControlMode(PumpConfigurationAndControl::RemoteSensorType sensorType) const;
     bool IsLocalOverrideActive() const { return mPumpStatus.Has(PumpConfigurationAndControl::PumpStatusBitmap::kLocalOverride); }
     PumpConfigurationAndControl::RemoteSensorType
     GetActiveRemoteSensor(PumpConfigurationAndControl::OperationModeEnum effectiveOperationMode) const;
-    PumpConfigurationAndControl::ControlModeEnum
-    SelectInitialControlMode(std::optional<PumpConfigurationAndControl::ControlModeEnum> configured) const;
     /// Returns Local while LocalOverride is set in `pumpStatus` or the local settings are active,
     /// otherwise OperationMode.
     PumpConfigurationAndControl::OperationModeEnum ComputeEffectiveOperationMode(PumpStatusBitMask pumpStatus) const;
+
+    /// Called after OperationMode or ControlMode (`attributeId`) changed while
+    /// EffectiveOperationMode stays Local, so the effective modes are not recomputed. Updates the
+    /// persisted EffectiveControlMode override and calls Delegate::OnAttributeChanged for
+    /// `attributeId`.
+    void NotifyDeferredModeChange(AttributeId attributeId);
 
     /// Recomputes EffectiveOperationMode from OperationMode, the local settings and the
     /// LocalOverride bit of `pumpStatus`, then EffectiveControlMode and the remote sensor bits, and
@@ -308,7 +302,6 @@ private:
     /// after the first delegate call. A delegate that calls back into the cluster (e.g.
     /// OnRemoteSensorChanged from OnAttributeChanged) therefore starts from a consistent state,
     /// and its update is not overwritten by this one.
-    void OnModeAttributeChanged(AttributeId attributeId, bool deferEffectiveUpdate);
     void UpdateEffectiveModes(AttributeId trigger, PumpStatusBitMask pumpStatus);
 
     PumpConfigurationAndControl::Delegate & mDelegate;
@@ -318,8 +311,8 @@ private:
 
     const BitFlags<PumpConfigurationAndControl::Feature> mFeatures;
     const BitMask<OptionalAttributes> mEnabledOptionalAttributes;
-    DataModel::Nullable<uint32_t> mLifetimeRunningHours;
-    DataModel::Nullable<uint32_t> mLifetimeEnergyConsumed;
+    DataModel::Nullable<uint32_t> mLifetimeRunningHours{ 0u };
+    DataModel::Nullable<uint32_t> mLifetimeEnergyConsumed{ 0u };
 
     const FixedAttributes mFixedAttributes;
     PumpStatusBitMask mPumpStatus{ 0 };
