@@ -39,8 +39,8 @@ namespace IPAddressSorter {
  *   bit 6      LookUpRouteTo reported a local address with the same scope as the address (rule 2)
  *   bits 5-0   Precedence (rule 6)
  *
- * For purposes of rule 2, link-local scope is fe80::/10 and 169.254.0.0/16, and every other address
- * has global scope.
+ * For purposes of rule 2, the addresses IPAddress::IsIPv6LinkLocal() reports and 169.254.0.0/16
+ * have link-local scope, and every other address has global scope.
  *
  * The other rules aren't applied:
  *

@@ -195,13 +195,13 @@ TEST(TestRFC6724IPAddressScorer, PrecedenceAboveTheMaximumCountsAsTheMaximum)
               kHasRouteBit | RFC6724IPAddressScorer::kMaxPrecedence);
 }
 
-TEST(TestRFC6724IPAddressScorer, DefaultPrecedenceRanksLinkLocalThenGlobalThenUniqueLocal)
+TEST(TestRFC6724IPAddressScorer, DefaultPrecedenceIsTheIpScore)
 {
-    FixedRoutesScorer scorer;
+    RFC6724IPAddressScorer scorer;
 
-    Score globalScore = scorer.ScoreIPAddress(GlobalAddress(), Inet::InterfaceId::Null());
-    EXPECT_GT(scorer.ScoreIPAddress(LinkLocalAddress(), Inet::InterfaceId::Null()), globalScore);
-    EXPECT_GT(globalScore, scorer.ScoreIPAddress(UniqueLocalAddress(), Inet::InterfaceId::Null()));
+    EXPECT_EQ(scorer.Precedence(LinkLocalAddress(), Inet::UnknownRoute{}), to_underlying(GetIpScore(LinkLocalAddress())));
+    EXPECT_EQ(scorer.Precedence(GlobalAddress(), Inet::UnknownRoute{}), to_underlying(GetIpScore(GlobalAddress())));
+    EXPECT_EQ(scorer.Precedence(UniqueLocalAddress(), Inet::UnknownRoute{}), to_underlying(GetIpScore(UniqueLocalAddress())));
 }
 
 } // namespace
