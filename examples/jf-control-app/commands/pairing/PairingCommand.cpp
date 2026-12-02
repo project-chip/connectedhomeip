@@ -947,7 +947,9 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             // Tell JFA which fabric this node was actually commissioned into, so it does not have to
             // infer it from its own (possibly already changed) JCM state at finalization time. Use the
             // fabric recorded when the node's NOC was issued (Fabric A if JF materials were in use at
-            // that moment, else the local fabric); fall back to the commissioner's own fabric.
+            // that moment, else the local fabric). There is no fallback: the commissioner's current
+            // fabric may have changed since issuance (JF materials installed or cleared), so if no
+            // record exists for this node the transfer is aborted instead of reporting a guess.
             CompressedFabricId commissionedCfid = kUndefinedCompressedFabricId;
             if (mCredIssuerCmds != nullptr)
             {
@@ -956,7 +958,11 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             }
             if (commissionedCfid == kUndefinedCompressedFabricId)
             {
-                commissionedCfid = CurrentCommissioner().GetCompressedFabricId();
+                ChipLogError(JointFabric,
+                             "RPC: OwnershipTransfer aborted, no issued-fabric record for node 0x" ChipLogFormatX64,
+                             ChipLogValueX64(nodeId));
+                SetCommandExitStatus(CHIP_ERROR_INCORRECT_STATE);
+                return;
             }
             request.compressed_fabric_id = commissionedCfid;
 
