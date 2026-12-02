@@ -77,8 +77,10 @@ public:
     // After this call, the next GenerateNOCChain invocation will produce a NOC
     // signed by the anchor ICAC key (mAnchorIntermediateIssuer) and return the
     // Fabric-A RCAC, enabling devices originally on Fabric B to join Fabric A.
-    // Returns CHIP_NO_ERROR only once the materials are installed in memory; the result is
-    // reported back to JFA-B as the JF_MATERIALS installation acknowledgment.
+    // The tuple is persisted as one storage record before it is installed in memory. Returns
+    // CHIP_NO_ERROR only once both succeeded; on a persistence failure the error is returned and the
+    // previous tuple (in memory and in storage) is kept. The result is reported back to JFA-B as
+    // the JF_MATERIALS installation acknowledgment.
     CHIP_ERROR SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk);
     bool HasJFMaterials() const { return mHasJFMaterials; }
     void ClearJFMaterials();
@@ -188,6 +190,13 @@ private:
     size_t mJFMaterialsRCACLen = 0;
     uint8_t mJFMaterialsIPK[chip::Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES];
     size_t mJFMaterialsIPKLen = 0;
+
+    // Single-record (TLV) persistence of the JF materials tuple.
+    CHIP_ERROR EncodeJFMaterialsRecord(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk,
+                                       chip::MutableByteSpan & out);
+    CHIP_ERROR DecodeJFMaterialsRecord(chip::ByteSpan record, chip::ByteSpan & icac, chip::ByteSpan & rcac,
+                                       chip::ByteSpan & ipk);
+    void DeleteLegacyJFMaterialsKeys();
 
     // Fabric recorded for the most recent NOC issued by GenerateNOCChain (one commissioning at a time).
     JointFabric::IssuedFabricRecord mIssuedFabric;

@@ -39,9 +39,24 @@ constexpr char kOperationalCredentialsIntermediateCertificateStorage[]   = "Exam
 constexpr char kOperationalCredentialsAnchorIntermediateIssuerKeypairStorage[] = "ExampleOpCredsAnchorICAKey";
 constexpr char kOperationalCredentialsAnchorIntermediateCertificateStorage[]   = "ExampleCAAnchorIntermediateCert";
 
-constexpr char kJFMaterialsICACStorage[] = "ExampleJFMaterialsICAC";
-constexpr char kJFMaterialsRCACStorage[] = "ExampleJFMaterialsRCAC";
-constexpr char kJFMaterialsIPKStorage[]  = "ExampleJFMaterialsIPK";
+// The JF materials (ICAC, RCAC, IPK) are one tuple and are persisted as a single TLV record under
+// one key, so a single write replaces the whole tuple and a restart can never restore a mix of two
+// generations. The three per-item keys below are from an older layout; they are never restored
+// and are only deleted.
+constexpr char kJFMaterialsStorage[] = "ExampleJFMaterials";
+
+constexpr char kLegacyJFMaterialsICACStorage[] = "ExampleJFMaterialsICAC";
+constexpr char kLegacyJFMaterialsRCACStorage[] = "ExampleJFMaterialsRCAC";
+constexpr char kLegacyJFMaterialsIPKStorage[]  = "ExampleJFMaterialsIPK";
+
+constexpr uint8_t kJFMaterialsTagICAC = 1;
+constexpr uint8_t kJFMaterialsTagRCAC = 2;
+constexpr uint8_t kJFMaterialsTagIPK  = 3;
+
+// Two certificates plus the IPK, with room for the TLV structure and element headers.
+constexpr size_t kJFMaterialsRecordMaxLen =
+    2 * Credentials::kMaxDERCertLength + Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES + 32;
+static_assert(kJFMaterialsRecordMaxLen <= UINT16_MAX, "JF materials record must fit a single storage value");
 
 using namespace Credentials;
 using namespace Crypto;
@@ -325,44 +340,41 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
     // active tuple, if any, is left completely untouched, so a partial read can never mix a new RCAC
     // with a previous ICAC/IPK.
     {
-        Platform::ScopedMemoryBuffer<uint8_t> icacTmp;
-        Platform::ScopedMemoryBuffer<uint8_t> rcacTmp;
-        uint8_t ipkTmp[sizeof(mJFMaterialsIPK)];
-        VerifyOrReturnError(icacTmp.Alloc(sizeof(mJFMaterialsICAC)), CHIP_ERROR_NO_MEMORY);
-        VerifyOrReturnError(rcacTmp.Alloc(sizeof(mJFMaterialsRCAC)), CHIP_ERROR_NO_MEMORY);
+        Platform::ScopedMemoryBuffer<uint8_t> record;
+        VerifyOrReturnError(record.Alloc(kJFMaterialsRecordMaxLen), CHIP_ERROR_NO_MEMORY);
+        uint16_t recordLen = static_cast<uint16_t>(kJFMaterialsRecordMaxLen);
 
-        uint16_t icacLen = static_cast<uint16_t>(sizeof(mJFMaterialsICAC));
-        uint16_t rcacLen = static_cast<uint16_t>(sizeof(mJFMaterialsRCAC));
-        uint16_t ipkLen  = static_cast<uint16_t>(sizeof(ipkTmp));
-
-        CHIP_ERROR icacErr = storage.SyncGetKeyValue(kJFMaterialsICACStorage, icacTmp.Get(), icacLen);
-        CHIP_ERROR rcacErr = storage.SyncGetKeyValue(kJFMaterialsRCACStorage, rcacTmp.Get(), rcacLen);
-        CHIP_ERROR ipkErr  = storage.SyncGetKeyValue(kJFMaterialsIPKStorage, ipkTmp, ipkLen);
-
-        if (icacErr == CHIP_NO_ERROR && rcacErr == CHIP_NO_ERROR && ipkErr == CHIP_NO_ERROR)
+        CHIP_ERROR readErr = storage.SyncGetKeyValue(kJFMaterialsStorage, record.Get(), recordLen);
+        ByteSpan icac, rcac, ipk;
+        if (readErr == CHIP_NO_ERROR)
         {
-            memcpy(mJFMaterialsICAC, icacTmp.Get(), icacLen);
-            memcpy(mJFMaterialsRCAC, rcacTmp.Get(), rcacLen);
-            memcpy(mJFMaterialsIPK, ipkTmp, ipkLen);
-            mJFMaterialsICACLen = icacLen;
-            mJFMaterialsRCACLen = rcacLen;
-            mJFMaterialsIPKLen  = ipkLen;
+            readErr = DecodeJFMaterialsRecord(ByteSpan(record.Get(), recordLen), icac, rcac, ipk);
+        }
+
+        if (readErr == CHIP_NO_ERROR)
+        {
+            // The spans point into the record buffer and were size-checked by the decoder.
+            memcpy(mJFMaterialsICAC, icac.data(), icac.size());
+            memcpy(mJFMaterialsRCAC, rcac.data(), rcac.size());
+            memcpy(mJFMaterialsIPK, ipk.data(), ipk.size());
+            mJFMaterialsICACLen = icac.size();
+            mJFMaterialsRCACLen = rcac.size();
+            mJFMaterialsIPKLen  = ipk.size();
             mHasJFMaterials     = true;
             ChipLogProgress(Controller, "Initialize: restored JF materials from storage (ICAC=%u, RCAC=%u, IPK=%u bytes)",
-                            static_cast<unsigned>(icacLen), static_cast<unsigned>(rcacLen), static_cast<unsigned>(ipkLen));
+                            static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
+                            static_cast<unsigned>(ipk.size()));
         }
         else
         {
             ChipLogProgress(Controller,
-                            "Initialize: no complete persisted JF materials (ICAC %" CHIP_ERROR_FORMAT ", RCAC %" CHIP_ERROR_FORMAT
-                            ", IPK %" CHIP_ERROR_FORMAT "); keeping current JF materials state (%s)",
-                            icacErr.Format(), rcacErr.Format(), ipkErr.Format(), mHasJFMaterials ? "active" : "none");
+                            "Initialize: no valid persisted JF materials record (%" CHIP_ERROR_FORMAT
+                            "); keeping current JF materials state (%s)",
+                            readErr.Format(), mHasJFMaterials ? "active" : "none");
         }
 
-        // Do not leave key material lying around in the temporary buffers.
-        ClearSecretData(icacTmp.Get(), sizeof(mJFMaterialsICAC));
-        ClearSecretData(rcacTmp.Get(), sizeof(mJFMaterialsRCAC));
-        ClearSecretData(ipkTmp, sizeof(ipkTmp));
+        // Do not leave key material lying around in the temporary buffer.
+        ClearSecretData(record.Get(), kJFMaterialsRecordMaxLen);
     }
 
     return CHIP_NO_ERROR;
@@ -862,6 +874,30 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan ic
     VerifyOrReturnError(ipk.size() <= sizeof(mJFMaterialsIPK), CHIP_ERROR_BUFFER_TOO_SMALL,
                         ChipLogError(Controller, "SetJFMaterials: IPK too large (%u bytes)", static_cast<unsigned>(ipk.size())));
 
+    // Persist the whole tuple as one record before touching the in-memory state. A single
+    // SyncSetKeyValue either replaces the previous record or leaves it in place, so storage never
+    // holds a mix of two generations. If the write fails, report it (JFC-B then NACKs JF_MATERIALS
+    // to JFA-B) and keep the previous in-memory tuple, so memory and storage stay consistent.
+    if (mStorage != nullptr)
+    {
+        Platform::ScopedMemoryBuffer<uint8_t> record;
+        VerifyOrReturnError(record.Alloc(kJFMaterialsRecordMaxLen), CHIP_ERROR_NO_MEMORY);
+        MutableByteSpan recordSpan(record.Get(), kJFMaterialsRecordMaxLen);
+
+        CHIP_ERROR err = EncodeJFMaterialsRecord(icac, rcac, ipk, recordSpan);
+        if (err == CHIP_NO_ERROR)
+        {
+            err = mStorage->SyncSetKeyValue(kJFMaterialsStorage, recordSpan.data(), static_cast<uint16_t>(recordSpan.size()));
+        }
+        ClearSecretData(record.Get(), kJFMaterialsRecordMaxLen);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Controller, "SetJFMaterials: failed to persist JF materials: %" CHIP_ERROR_FORMAT, err.Format());
+            return err;
+        }
+        DeleteLegacyJFMaterialsKeys();
+    }
+
     memcpy(mJFMaterialsICAC, icac.data(), icac.size());
     mJFMaterialsICACLen = icac.size();
     memcpy(mJFMaterialsRCAC, rcac.data(), rcac.size());
@@ -869,27 +905,6 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan ic
     memcpy(mJFMaterialsIPK, ipk.data(), ipk.size());
     mJFMaterialsIPKLen  = ipk.size();
     mHasJFMaterials     = true;
-
-    // Persist JF materials to storage so they survive a reboot.
-    if (mStorage != nullptr)
-    {
-        CHIP_ERROR err;
-        err = mStorage->SyncSetKeyValue(kJFMaterialsICACStorage, mJFMaterialsICAC, static_cast<uint16_t>(mJFMaterialsICACLen));
-        if (err != CHIP_NO_ERROR)
-        {
-            ChipLogError(Controller, "SetJFMaterials: failed to persist ICAC: %" CHIP_ERROR_FORMAT, err.Format());
-        }
-        err = mStorage->SyncSetKeyValue(kJFMaterialsRCACStorage, mJFMaterialsRCAC, static_cast<uint16_t>(mJFMaterialsRCACLen));
-        if (err != CHIP_NO_ERROR)
-        {
-            ChipLogError(Controller, "SetJFMaterials: failed to persist RCAC: %" CHIP_ERROR_FORMAT, err.Format());
-        }
-        err = mStorage->SyncSetKeyValue(kJFMaterialsIPKStorage, mJFMaterialsIPK, static_cast<uint16_t>(mJFMaterialsIPKLen));
-        if (err != CHIP_NO_ERROR)
-        {
-            ChipLogError(Controller, "SetJFMaterials: failed to persist IPK: %" CHIP_ERROR_FORMAT, err.Format());
-        }
-    }
 
     ChipLogProgress(Controller, "SetJFMaterials: stored ICAC=%u bytes, RCAC=%u bytes, IPK=%u bytes",
                     static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
@@ -904,24 +919,66 @@ void ExampleOperationalCredentialsIssuer::ClearJFMaterials()
     mJFMaterialsRCACLen = 0;
     mJFMaterialsIPKLen  = 0;
 
-    // Remove persisted JF materials from storage.
+    // Remove the persisted JF materials record (a single delete drops the whole tuple).
     if (mStorage != nullptr)
     {
-        CHIP_ERROR err;
-        err = mStorage->SyncDeleteKeyValue(kJFMaterialsICACStorage);
+        CHIP_ERROR err = mStorage->SyncDeleteKeyValue(kJFMaterialsStorage);
         if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
         {
-            ChipLogError(Controller, "ClearJFMaterials: failed to delete ICAC: %" CHIP_ERROR_FORMAT, err.Format());
+            ChipLogError(Controller, "ClearJFMaterials: failed to delete JF materials: %" CHIP_ERROR_FORMAT, err.Format());
         }
-        err = mStorage->SyncDeleteKeyValue(kJFMaterialsRCACStorage);
+        DeleteLegacyJFMaterialsKeys();
+    }
+}
+
+CHIP_ERROR ExampleOperationalCredentialsIssuer::EncodeJFMaterialsRecord(ByteSpan icac, ByteSpan rcac, ByteSpan ipk,
+                                                                         MutableByteSpan & out)
+{
+    TLVWriter writer;
+    writer.Init(out);
+    TLVType outer;
+    ReturnErrorOnFailure(writer.StartContainer(AnonymousTag(), kTLVType_Structure, outer));
+    ReturnErrorOnFailure(writer.Put(ContextTag(kJFMaterialsTagICAC), icac));
+    ReturnErrorOnFailure(writer.Put(ContextTag(kJFMaterialsTagRCAC), rcac));
+    ReturnErrorOnFailure(writer.Put(ContextTag(kJFMaterialsTagIPK), ipk));
+    ReturnErrorOnFailure(writer.EndContainer(outer));
+    ReturnErrorOnFailure(writer.Finalize());
+    out.reduce_size(writer.GetLengthWritten());
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR ExampleOperationalCredentialsIssuer::DecodeJFMaterialsRecord(ByteSpan record, ByteSpan & icac, ByteSpan & rcac,
+                                                                         ByteSpan & ipk)
+{
+    TLVReader reader;
+    reader.Init(record);
+    ReturnErrorOnFailure(reader.Next(kTLVType_Structure, AnonymousTag()));
+    TLVType outer;
+    ReturnErrorOnFailure(reader.EnterContainer(outer));
+    ReturnErrorOnFailure(reader.Next(ContextTag(kJFMaterialsTagICAC)));
+    ReturnErrorOnFailure(reader.Get(icac));
+    ReturnErrorOnFailure(reader.Next(ContextTag(kJFMaterialsTagRCAC)));
+    ReturnErrorOnFailure(reader.Get(rcac));
+    ReturnErrorOnFailure(reader.Next(ContextTag(kJFMaterialsTagIPK)));
+    ReturnErrorOnFailure(reader.Get(ipk));
+    ReturnErrorOnFailure(reader.ExitContainer(outer));
+
+    // Apply the same constraints as SetJFMaterials so a corrupt record is never restored.
+    VerifyOrReturnError(!icac.empty() && icac.size() <= sizeof(mJFMaterialsICAC), CHIP_ERROR_INVALID_TLV_ELEMENT);
+    VerifyOrReturnError(!rcac.empty() && rcac.size() <= sizeof(mJFMaterialsRCAC), CHIP_ERROR_INVALID_TLV_ELEMENT);
+    VerifyOrReturnError(ipk.size() == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES, CHIP_ERROR_INVALID_TLV_ELEMENT);
+    return CHIP_NO_ERROR;
+}
+
+void ExampleOperationalCredentialsIssuer::DeleteLegacyJFMaterialsKeys()
+{
+    // Best effort: the legacy per-item keys are never restored, so a failed delete is harmless.
+    for (const char * key : { kLegacyJFMaterialsICACStorage, kLegacyJFMaterialsRCACStorage, kLegacyJFMaterialsIPKStorage })
+    {
+        CHIP_ERROR err = mStorage->SyncDeleteKeyValue(key);
         if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
         {
-            ChipLogError(Controller, "ClearJFMaterials: failed to delete RCAC: %" CHIP_ERROR_FORMAT, err.Format());
-        }
-        err = mStorage->SyncDeleteKeyValue(kJFMaterialsIPKStorage);
-        if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
-        {
-            ChipLogError(Controller, "ClearJFMaterials: failed to delete IPK: %" CHIP_ERROR_FORMAT, err.Format());
+            ChipLogError(Controller, "Failed to delete legacy JF materials key %s: %" CHIP_ERROR_FORMAT, key, err.Format());
         }
     }
 }
