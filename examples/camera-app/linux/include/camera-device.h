@@ -50,8 +50,8 @@ static constexpr uint32_t kMaxEncodedPixelRate       = 248832000; // 1080p at 12
 static constexpr uint8_t kMicrophoneMinLevel         = 1;
 static constexpr uint8_t kMicrophoneMaxLevel         = 254;  // Spec constraint
 static constexpr uint8_t kMicrophoneMaxChannelCount  = 8;    // Spec Constraint in AudioStreamAllocate
-static constexpr uint16_t kMinResolutionWidth        = 640;  // Low VGA resolution
-static constexpr uint16_t kMinResolutionHeight       = 480;  // Low VGA resolution
+static constexpr uint16_t kMinResolutionWidth        = 640;  // 360p resolution
+static constexpr uint16_t kMinResolutionHeight       = 360;  // 360p resolution
 static constexpr uint16_t k720pResolutionWidth       = 1280; // 720p resolution
 static constexpr uint16_t k720pResolutionHeight      = 720;  // 720p resolution
 static constexpr uint16_t kMaxResolutionWidth        = 1920; // 1080p resolution
@@ -61,7 +61,7 @@ static constexpr uint16_t kMaxVideoFrameRate         = 120;
 static constexpr uint16_t k60fpsVideoFrameRate       = 60;
 static constexpr uint16_t k30fpsVideoFrameRate       = 30;
 static constexpr uint16_t kMinVideoFrameRate         = 15;
-static constexpr uint32_t kMinBitRateBps             = 10000;   // 10 kbps
+static constexpr uint32_t kMinBitRateBps             = 500000;  // 500 kbps
 static constexpr uint32_t kMaxBitRateBps             = 2000000; // 2 mbps
 static constexpr uint32_t kKeyFrameIntervalMsec      = 4000;    // 4 sec; recommendation from Spec
 static constexpr uint16_t kVideoSensorWidthPixels    = 1920;    // 1080p resolution
@@ -408,7 +408,8 @@ private:
                                snapshotStreamAllocateArgs,
                            uint16_t & outStreamID);
 
-    GstElement * CreateVideoPipeline(const std::string & device, int width, int height, int framerate, CameraError & error);
+    GstElement * CreateVideoPipeline(const std::string & device, int width, int height, int framerate, uint32_t maxBitRateBps,
+                                     uint16_t keyFrameIntervalMs, CameraError & error);
     GstElement * CreateAudioPipeline(const std::string & device, int channels, int sampleRate, int bitRate, CameraError & error);
     GstElement * CreateAudioPlaybackPipeline(CameraError & error);
 
