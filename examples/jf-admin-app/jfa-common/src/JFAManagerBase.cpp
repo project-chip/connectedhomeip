@@ -905,24 +905,65 @@ CHIP_ERROR JFAManagerBase::ClearJFMaterials()
     mCrossSignedICACLen = 0;
     memset(mCrossSignedICACBuf, 0, sizeof(mCrossSignedICACBuf));
 
-    // Tell JFC-B to discard its copy.
+    // Tell JFC-B to discard its copy. If the request cannot be delivered now, keep it pending and
+    // retry, so JFC-B never keeps signing with the materials of an aborted attempt.
+    mJFMaterialsClearPending = true;
+    CHIP_ERROR err           = SendClearJFMaterials();
+    if (err != CHIP_NO_ERROR)
+    {
+        ScheduleClearJFMaterialsRetry();
+    }
+    return err;
+}
+
+CHIP_ERROR JFAManagerBase::SendClearJFMaterials()
+{
     JFARpc * jfaRpc = GetJFARpc();
     if (jfaRpc == nullptr)
     {
-        ChipLogError(JointFabric, "ClearJFMaterials: JFARpc not available");
+        ChipLogError(JointFabric, "ClearJFMaterials: JFARpc not available, will retry");
         return CHIP_ERROR_UNINITIALIZED;
     }
 
     CHIP_ERROR err = jfaRpc->ClearJFMaterials();
     if (err == CHIP_NO_ERROR)
     {
+        mJFMaterialsClearPending = false;
+        CancelClearJFMaterialsRetry();
         ChipLogProgress(JointFabric, "ClearJFMaterials: JF materials cleared on JFC-B");
     }
     else
     {
-        ChipLogError(JointFabric, "ClearJFMaterials: RPC failed: %" CHIP_ERROR_FORMAT, err.Format());
+        ChipLogError(JointFabric, "ClearJFMaterials: RPC failed: %" CHIP_ERROR_FORMAT ", will retry", err.Format());
     }
     return err;
+}
+
+void JFAManagerBase::ScheduleClearJFMaterialsRetry()
+{
+    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(kJFMaterialsClearRetryInterval, OnClearJFMaterialsRetryTimer, this);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "ClearJFMaterials: failed to schedule retry: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+}
+
+void JFAManagerBase::CancelClearJFMaterialsRetry()
+{
+    DeviceLayer::SystemLayer().CancelTimer(OnClearJFMaterialsRetryTimer, this);
+}
+
+void JFAManagerBase::OnClearJFMaterialsRetryTimer(System::Layer * layer, void * appState)
+{
+    auto * self = static_cast<JFAManagerBase *>(appState);
+    if (self == nullptr || !self->mJFMaterialsClearPending)
+    {
+        return;
+    }
+    if (self->SendClearJFMaterials() != CHIP_NO_ERROR)
+    {
+        self->ScheduleClearJFMaterialsRetry();
+    }
 }
 
 void JFAManagerBase::SetPeerJFANodeId(NodeId nodeId, FabricIndex fabricIndex)
@@ -963,6 +1004,13 @@ CHIP_ERROR JFAManagerBase::PushJFMaterials(ByteSpan icac, ByteSpan rcac, ByteSpa
     mJFMaterialsActive = (err == CHIP_NO_ERROR);
     if (err == CHIP_NO_ERROR)
     {
+        // JFC-B just replaced its materials with the current attempt's set; a clear still pending
+        // from an earlier aborted attempt must not wipe them.
+        if (mJFMaterialsClearPending)
+        {
+            mJFMaterialsClearPending = false;
+            CancelClearJFMaterialsRetry();
+        }
         ChipLogProgress(JointFabric, "PushJFMaterials: JF materials forwarded to local commissioner (%u ICAC, %u RCAC, %u IPK bytes)",
                         static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
                         static_cast<unsigned>(ipk.size()));
