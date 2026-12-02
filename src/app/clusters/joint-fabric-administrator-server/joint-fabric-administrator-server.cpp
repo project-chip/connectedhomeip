@@ -502,6 +502,7 @@ void JointFabricAdministratorGlobalInstance::HandleAddICAC(HandlerContext & ctx,
             // local commissioner (JFC-B) so it can issue Fabric-A NOCs for device
             // migration. The RCAC and IPK are taken from the accessing fabric which
             // is the joint fabric (Fabric A) this device was just admitted to.
+            CHIP_ERROR transferErr = CHIP_NO_ERROR;
             {
                 FabricIndex accessingFabric = ctx.mCommandHandler.GetAccessingFabricIndex();
 
@@ -511,7 +512,7 @@ void JointFabricAdministratorGlobalInstance::HandleAddICAC(HandlerContext & ctx,
                 if (rcacErr != CHIP_NO_ERROR)
                 {
                     ChipLogError(Zcl, "HandleAddICAC: FetchRootCert failed: %" CHIP_ERROR_FORMAT, rcacErr.Format());
-                    // Non-fatal for the AddICAC response; log and skip PushJFMaterials.
+                    transferErr = rcacErr;
                 }
                 else
                 {
@@ -545,6 +546,7 @@ void JointFabricAdministratorGlobalInstance::HandleAddICAC(HandlerContext & ctx,
                         {
                             ChipLogError(Zcl, "HandleAddICAC: unexpected default IPK size %u",
                                          static_cast<unsigned>(defaultIpkSpan.size()));
+                            transferErr = CHIP_ERROR_INTERNAL;
                         }
                     }
 
@@ -559,9 +561,22 @@ void JointFabricAdministratorGlobalInstance::HandleAddICAC(HandlerContext & ctx,
                         else
                         {
                             ChipLogError(Zcl, "HandleAddICAC: PushJFMaterials failed: %" CHIP_ERROR_FORMAT, pushErr.Format());
+                            transferErr = pushErr;
                         }
                     }
                 }
+            }
+
+            // The ICAC itself is valid, but JFC-B did not receive the JF materials, so it cannot
+            // issue the Fabric-A NOCs needed for device migration. Do not acknowledge with kOk:
+            // that would let the initiator send CommissioningComplete on an incomplete attempt.
+            // Report a failure and re-open the single-invocation guard so the initiator can retry
+            // AddICAC under the same fail-safe (or let the fail-safe expire and restart).
+            if (transferErr != CHIP_NO_ERROR)
+            {
+                failSafeContext.ClearAddICACHasBeenInvoked();
+                nonDefaultStatus = Status::Failure;
+                goto exit;
             }
         }
     }
