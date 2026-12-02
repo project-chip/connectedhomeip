@@ -318,17 +318,32 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
 
 
     // Restore persisted JF materials if present.
+    //
+    // The ICAC, RCAC and IPK form one tuple and must only ever be used together. Read them into
+    // temporary buffers and commit buffers, lengths and mHasJFMaterials only after all three reads
+    // succeed. On any failure (including another identity with no stored materials) the currently
+    // active tuple, if any, is left completely untouched, so a partial read can never mix a new RCAC
+    // with a previous ICAC/IPK.
     {
+        Platform::ScopedMemoryBuffer<uint8_t> icacTmp;
+        Platform::ScopedMemoryBuffer<uint8_t> rcacTmp;
+        uint8_t ipkTmp[sizeof(mJFMaterialsIPK)];
+        VerifyOrReturnError(icacTmp.Alloc(sizeof(mJFMaterialsICAC)), CHIP_ERROR_NO_MEMORY);
+        VerifyOrReturnError(rcacTmp.Alloc(sizeof(mJFMaterialsRCAC)), CHIP_ERROR_NO_MEMORY);
+
         uint16_t icacLen = static_cast<uint16_t>(sizeof(mJFMaterialsICAC));
         uint16_t rcacLen = static_cast<uint16_t>(sizeof(mJFMaterialsRCAC));
-        uint16_t ipkLen  = static_cast<uint16_t>(sizeof(mJFMaterialsIPK));
+        uint16_t ipkLen  = static_cast<uint16_t>(sizeof(ipkTmp));
 
-        CHIP_ERROR icacErr = storage.SyncGetKeyValue(kJFMaterialsICACStorage, mJFMaterialsICAC, icacLen);
-        CHIP_ERROR rcacErr = storage.SyncGetKeyValue(kJFMaterialsRCACStorage, mJFMaterialsRCAC, rcacLen);
-        CHIP_ERROR ipkErr  = storage.SyncGetKeyValue(kJFMaterialsIPKStorage,  mJFMaterialsIPK,  ipkLen);
+        CHIP_ERROR icacErr = storage.SyncGetKeyValue(kJFMaterialsICACStorage, icacTmp.Get(), icacLen);
+        CHIP_ERROR rcacErr = storage.SyncGetKeyValue(kJFMaterialsRCACStorage, rcacTmp.Get(), rcacLen);
+        CHIP_ERROR ipkErr  = storage.SyncGetKeyValue(kJFMaterialsIPKStorage, ipkTmp, ipkLen);
 
         if (icacErr == CHIP_NO_ERROR && rcacErr == CHIP_NO_ERROR && ipkErr == CHIP_NO_ERROR)
         {
+            memcpy(mJFMaterialsICAC, icacTmp.Get(), icacLen);
+            memcpy(mJFMaterialsRCAC, rcacTmp.Get(), rcacLen);
+            memcpy(mJFMaterialsIPK, ipkTmp, ipkLen);
             mJFMaterialsICACLen = icacLen;
             mJFMaterialsRCACLen = rcacLen;
             mJFMaterialsIPKLen  = ipkLen;
@@ -338,8 +353,16 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
         }
         else
         {
-            ChipLogProgress(Controller, "Initialize: no persisted JF materials found");
+            ChipLogProgress(Controller,
+                            "Initialize: no complete persisted JF materials (ICAC %" CHIP_ERROR_FORMAT ", RCAC %" CHIP_ERROR_FORMAT
+                            ", IPK %" CHIP_ERROR_FORMAT "); keeping current JF materials state (%s)",
+                            icacErr.Format(), rcacErr.Format(), ipkErr.Format(), mHasJFMaterials ? "active" : "none");
         }
+
+        // Do not leave key material lying around in the temporary buffers.
+        ClearSecretData(icacTmp.Get(), sizeof(mJFMaterialsICAC));
+        ClearSecretData(rcacTmp.Get(), sizeof(mJFMaterialsRCAC));
+        ClearSecretData(ipkTmp, sizeof(ipkTmp));
     }
 
     return CHIP_NO_ERROR;
