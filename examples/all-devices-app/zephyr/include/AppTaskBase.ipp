@@ -32,6 +32,7 @@
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/DeviceControlServer.h>
+#include <platform/DeviceInfoProvider.h>
 #include <platform/DiagnosticDataProvider.h>
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
 #include <platform/ThreadStackManager.h>
@@ -55,7 +56,11 @@
 
 #if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
 #include <device/types/root-node/features/OtaFeature.h>
+#ifdef CHIP_ZEPHYR_OTA_IMAGE_PROCESSOR_HEADER
+#include CHIP_ZEPHYR_OTA_IMAGE_PROCESSOR_HEADER
+#else
 #include <platform/Zephyr/OTAImageProcessorImpl.h>
+#endif
 #endif
 
 namespace chip::app::AllDevices {
@@ -140,14 +145,14 @@ CHIP_ERROR AppTaskBase<Derived>::InitPersistence()
     ReturnErrorOnFailure(mInitParams.InitializeStaticResourcesBeforeServerInit());
 
     ReturnErrorOnFailure(mAttributePersistenceProvider.Init(mInitParams.persistentStorageDelegate));
-    ReturnErrorOnFailure(mSafeAttributePersistenceProvider.Init(mInitParams.persistentStorageDelegate));
-    SetSafeAttributePersistenceProvider(&mSafeAttributePersistenceProvider);
 
     mInitParams.groupDataProvider = &mGroupDataProvider;
+    mGroupDataProvider.SetGroupcastEnabled(CHIP_CONFIG_ENABLE_GROUPCAST);
     mGroupDataProvider.SetStorageDelegate(mInitParams.persistentStorageDelegate);
     mGroupDataProvider.SetSessionKeystore(mInitParams.sessionKeystore);
     ReturnErrorOnFailure(mGroupDataProvider.Init());
     Credentials::SetGroupDataProvider(&mGroupDataProvider);
+    DeviceLayer::SetDeviceInfoProvider(&mDeviceInfoProvider);
 
     return CHIP_NO_ERROR;
 }
@@ -256,8 +261,10 @@ CHIP_ERROR AppTaskBase<Derived>::InitRootNode()
         .breadcrumbTracker        = mRootNode->GeneralCommissioning(),
         .bindingTable             = Clusters::Binding::Table::GetInstance(),
         .bindingManager           = Clusters::Binding::Manager::GetInstance(),
+        .bindingHandler           = mBindingHandler,
         .testEventTriggerDelegate = *mInitParams.testEventTriggerDelegate,
         .identifyDelegate         = Self().GetIdentifyDelegate(),
+        .deviceInfoProvider       = mDeviceInfoProvider,
     });
 
     return CHIP_NO_ERROR;
@@ -300,8 +307,7 @@ CHIP_ERROR AppTaskBase<Derived>::RegisterAppDevices()
 
         auto created = NoHooksDeviceFactory::GetInstance().Create(deviceType);
         VerifyOrReturnError(created.device != nullptr, CHIP_ERROR_NO_MEMORY);
-        ReturnErrorOnFailure(created.device->Register(deviceAllocator, *mDataModelProvider));
-        VerifyOrDo(!created.onDeviceRegistered, created.onDeviceRegistered());
+        ReturnErrorOnFailure(created.Register(deviceAllocator, *mDataModelProvider));
         mDevices[mDeviceCount++] = std::move(created.device);
     }
 
@@ -319,6 +325,11 @@ CHIP_ERROR AppTaskBase<Derived>::InitBoardControls()
 template <class Derived>
 CHIP_ERROR AppTaskBase<Derived>::PostServerInit()
 {
+    // Runs before StartEventLoopTask(), so the Matter stack can be accessed without taking the stack lock.
+    auto & server = Server::GetInstance();
+    ReturnErrorOnFailure(mBindingHandler.Init(
+        Clusters::Binding::Manager::GetInstance(),
+        { &server.GetFabricTable(), server.GetCASESessionManager(), &server.GetPersistentStorage() }, server.GetExchangeManager()));
     DeviceLayer::ConfigurationMgr().LogDeviceConfig();
     PrintOnboardingCodes(RendezvousInformationFlags(RendezvousInformationFlag::kBLE));
     return CHIP_NO_ERROR;

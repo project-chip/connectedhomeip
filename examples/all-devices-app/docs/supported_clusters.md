@@ -75,7 +75,7 @@ To update or validate this list manually, follow these steps:
 | 29        | Commissioner Control                                       | 1873 (0x0751) | Yes                | No                  |                                                      |
 | 30        | Commissioning Proxy                                        | 1109 (0x0455) | Yes                | Yes                 |                                                      |
 | 31        | Commodity Metering                                         | 2823 (0x0B07) | No                 | No                  |                                                      |
-| 32        | Commodity Price                                            | 149 (0x0095)  | No                 | No                  |                                                      |
+| 32        | Commodity Price                                            | 149 (0x0095)  | Yes                | Yes                 | electrical-energy-tariff                             |
 | 33        | Commodity Tariff                                           | 1792 (0x0700) | No                 | No                  |                                                      |
 | 34        | Content App Observer                                       | 1296 (0x0510) | No                 | No                  |                                                      |
 | 35        | Content Control                                            | 1295 (0x050F) | No                 | No                  |                                                      |
@@ -189,18 +189,18 @@ To update or validate this list manually, follow these steps:
 | 143       | Time Synchronization                                       | 56 (0x0038)   | Yes                | No                  |                                                      |
 | 144       | Total Volatile Organic Compounds Concentration Measurement | 1070 (0x042E) | Yes                | Yes                 | Instance of Concentration Measurement                |
 | 145       | Unit Localization                                          | 45 (0x002D)   | Yes                | No                  |                                                      |
-| 146       | User Label                                                 | 65 (0x0041)   | Yes                | No                  |                                                      |
+| 146       | User Label                                                 | 65 (0x0041)   | Yes                | Yes                 |                                                      |
 | 147       | Valid Proxies                                              | 68 (0x0044)   | No                 | No                  |                                                      |
 | 148       | Valve Configuration and Control                            | 129 (0x0081)  | Yes                | Yes                 | Water Valve                                          |
 | 149       | Wake On LAN                                                | 1283 (0x0503) | No                 | No                  |                                                      |
-| 150       | Water Heater Management                                    | 148 (0x0094)  | Yes                | No                  |                                                      |
-| 151       | Water Heater Mode                                          | 158 (0x009E)  | Yes                | No                  | Instance of Mode Base                                |
+| 150       | Water Heater Management                                    | 148 (0x0094)  | Yes                | Yes                 |                                                      |
+| 151       | Water Heater Mode                                          | 158 (0x009E)  | Yes                | Yes                 | Instance of Mode Base                                |
 | 152       | Water Tank Level Monitoring                                | 121 (0x0079)  | Yes                | No                  | Alias of Resource Monitoring                         |
 | 153       | WebRTC Transport Provider                                  | 1363 (0x0553) | Yes                | No                  |                                                      |
 | 154       | WebRTC Transport Requestor                                 | 1364 (0x0554) | Yes                | No                  |                                                      |
 | 155       | Wi-Fi Network Diagnostics                                  | 54 (0x0036)   | Yes                | Yes                 |                                                      |
 | 156       | Wi-Fi Network Management                                   | 1105 (0x0451) | Yes                | Yes                 |                                                      |
-| 157       | Window Covering                                            | 258 (0x0102)  | Yes                | Yes                 | window-covering                                      |
+| 157       | Window Covering                                            | 258 (0x0102)  | Yes                | Yes                 | window-covering-\*                                   |
 | 158       | Zone Management                                            | 1360 (0x0550) | Yes                | No                  |                                                      |
 | 159       | Smoke Concentration Measurement                            | 1076 (0x0434) | Yes                | Yes                 | Instance of Concentration Measurement                |
-| **Total** | **159**                                                    |               | **109**            | **74**              |                                                      |
+| **Total** | **159**                                                    |               | **110**            | **78**              |                                                      |

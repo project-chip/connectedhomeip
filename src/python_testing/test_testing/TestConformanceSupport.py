@@ -21,9 +21,9 @@ from collections.abc import Callable
 from mobly import asserts
 
 from matter.testing.conformance import (EMPTY_CLUSTER_GLOBAL_ATTRIBUTES, Choice, Conformance, ConformanceAssessmentData,
-                                        ConformanceDecision, ConformanceException, ConformanceParseParameters, deprecated,
-                                        disallowed, mandatory, optional, parse_basic_callable_from_xml, parse_callable_from_xml,
-                                        provisional, zigbee)
+                                        ConformanceDecision, ConformanceException, ConformanceParseContext,
+                                        ConformanceParseParameters, EmptyClusterGlobalAttributes, deprecated, disallowed, mandatory,
+                                        optional, parse_basic_callable_from_xml, parse_callable_from_xml, provisional, zigbee)
 from matter.testing.matter_testing import CertificationUnitTestNoDevice
 from matter.testing.runner import default_matter_test_main
 from matter.tlv import uint
@@ -792,6 +792,58 @@ class TestConformanceSupport(CertificationUnitTestNoDevice):
         with asserts.assert_raises(ConformanceException):
             xml_callable = parse_callable_from_xml(et, self.params)
 
+    def test_device_type_revision(self):
+        def create_xml(revision: int) -> str:
+            return ('<mandatoryConform>'
+                    '<greaterOrEqualTerm>'
+                    '<revision value="current"/>'
+                    f'<revision value="{revision}"/>'
+                    '</greaterOrEqualTerm>'
+                    '</mandatoryConform>')
+
+        params = ConformanceParseParameters(
+            feature_map={}, attribute_map={}, command_map={},
+            context=ConformanceParseContext.DEVICE_TYPE
+        )
+
+        xml = create_xml(4)
+        et = ElementTree.fromstring(xml)
+        xml_callable = parse_callable_from_xml(et, params)
+        asserts.assert_equal(str(xml_callable), 'Rev >= v4')
+
+        # Test evaluation with explicit device_type_revision in ConformanceAssessmentData
+        conformance_assessment_data = ConformanceAssessmentData(
+            feature_map=0, attribute_list=[], all_command_list=[], cluster_revision=1, device_type_revision=3
+        )
+        asserts.assert_equal(xml_callable(conformance_assessment_data).decision, ConformanceDecision.NOT_APPLICABLE)
+
+        conformance_assessment_data.device_type_revision = 4
+        asserts.assert_equal(xml_callable(conformance_assessment_data).decision, ConformanceDecision.MANDATORY)
+
+        conformance_assessment_data.device_type_revision = 5
+        asserts.assert_equal(xml_callable(conformance_assessment_data).decision, ConformanceDecision.MANDATORY)
+
+        # Test raising ConformanceException when device_type_revision in assessment data is None
+        missing_dt_rev_data = ConformanceAssessmentData(
+            feature_map=0, attribute_list=[], all_command_list=[], cluster_revision=4, device_type_revision=None
+        )
+        with asserts.assert_raises(ConformanceException):
+            xml_callable(missing_dt_rev_data)
+
+        # Test EmptyClusterGlobalAttributes defaults to device_type_revision=1
+        empty_data = EmptyClusterGlobalAttributes()
+        asserts.assert_equal(xml_callable(empty_data).decision, ConformanceDecision.NOT_APPLICABLE)
+
+        # Test EmptyClusterGlobalAttributes with explicit device_type_revision
+        empty_with_rev3 = EmptyClusterGlobalAttributes(device_type_revision=3)
+        asserts.assert_equal(xml_callable(empty_with_rev3).decision, ConformanceDecision.NOT_APPLICABLE)
+
+        empty_with_rev4 = EmptyClusterGlobalAttributes(device_type_revision=4)
+        asserts.assert_equal(xml_callable(empty_with_rev4).decision, ConformanceDecision.MANDATORY)
+
+        empty_with_rev5 = EmptyClusterGlobalAttributes(device_type_revision=5)
+        asserts.assert_equal(xml_callable(empty_with_rev5).decision, ConformanceDecision.MANDATORY)
+
     def test_basic_conformance(self):
         basic_test('<mandatoryConform />', mandatory)
         basic_test('<optionalConform />', optional)
@@ -912,7 +964,8 @@ class TestConformanceSupport(CertificationUnitTestNoDevice):
         # - disallowed X.a
         # - deprecated D.a
 
-        choices = [('a+', 'choice="a" more="true"', True), ('a', 'choice="a"', False)]
+        choices = [('a+', 'choice="a" more="true"', True), ('a', 'choice="a"', False),
+                   ('a2+', 'choice="a" more="true" min="2"', True), ('a-', 'choice="a" max="1"', False)]
         for suffix, xml_attrs, more in choices:
 
             AB = self.feature_names_to_bits['AB']
@@ -1088,6 +1141,11 @@ class TestConformanceSupport(CertificationUnitTestNoDevice):
 
             xml = (f'<deprecateConform {xml_attrs}/>')
             check_bad_choice(xml)
+
+        # Ranges (O.a2-4) are allowed by the spec but Choice holds only one bound
+        for xml_attrs in ['choice="a" min="2" max="4"', 'choice="a" more="true" max="1"']:
+            with asserts.assert_raises(ConformanceException):
+                parse_callable_from_xml(ElementTree.fromstring(f'<optionalConform {xml_attrs} />'), self.params)
 
 
 if __name__ == "__main__":

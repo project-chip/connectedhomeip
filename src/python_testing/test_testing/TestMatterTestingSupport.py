@@ -149,8 +149,10 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
                      ' # comment',
                      ' SPACE.S.A0000 = 1']
         pics = parse_pics(pics_list)
-        # force the parsed pics here to be in the config so we can check the check_pics function
-        self.matter_test_config.pics = pics
+        # force the parsed pics here to be in the config so we can check the check_pics
+        # function. parse_pics returns a flat dict; the config holds an endpoint-keyed
+        # tree, so place these device-wide codes under endpoint 0.
+        self.matter_test_config.pics = {0: pics}
 
         asserts.assert_true(self.check_pics("TEST.S.A0000"), "PICS parsed incorrectly for TEST.S.A0000")
         asserts.assert_false(self.check_pics("TEST.S.A0001"), "PICS parsed incorrectly for TEST.S.A0001")
@@ -737,6 +739,14 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.STR.MULTI.1"), "foo")
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.STR.MULTI.2"), "bar")
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.JSON"), {"key": "value"})
+
+        for method in (None, "on-network", "ble-wifi"):
+            wifi_args = ["--wifi-ssid", "WIFI_1ST_AP", "--wifi-passphrase", "12345678"]
+            if method is not None:
+                wifi_args += ["--commissioning-method", method, "--discriminator", "3840", "--passcode", "20202021"]
+            parsed = convert_args_to_matter_config(p.parse_args(wifi_args))
+            asserts.assert_equal(parsed.wifi_ssid, "WIFI_1ST_AP")
+            asserts.assert_equal(parsed.wifi_passphrase, "12345678")
 
     def test_build_tree(self):
         # Root node is 0

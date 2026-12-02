@@ -26,6 +26,7 @@
 #include <app/server-cluster/testing/AttributeTesting.h>
 #include <app/server-cluster/testing/ClusterTester.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
+#include <app/server-cluster/testing/ValidateGlobalAttributes.h>
 #include <credentials/FabricTable.h>
 #include <lib/support/ReadOnlyBuffer.h>
 
@@ -343,6 +344,15 @@ TEST_F(TestTLSClientManagementCluster, TestAcceptedCommands)
     EXPECT_TRUE(EqualAcceptedCommandSets(listBuilder.TakeBuffer(), expectedListBuilder.TakeBuffer()));
 }
 
+TEST_F(TestTLSClientManagementCluster, TestGeneratedCommands)
+{
+    ASSERT_TRUE(IsGeneratedCommandsListEqualTo(mCluster,
+                                               {
+                                                   Commands::ProvisionEndpointResponse::Id,
+                                                   Commands::FindEndpointResponse::Id,
+                                               }));
+}
+
 TEST_F(TestTLSClientManagementCluster, TestReadMaxProvisioned)
 {
     uint8_t maxProvisioned = 0;
@@ -529,6 +539,15 @@ TEST_F(TestTLSClientManagementCluster, TestRemoveEndpointSuccess)
 
     // Verify it was removed
     EXPECT_EQ(mMockDelegate.endpoints.size(), 0u);
+}
+
+TEST_F(TestTLSClientManagementCluster, TestDelegateReportsProvisionedEndpointsChange)
+{
+    // Changes made through the delegate outside this cluster's commands, such as a ReferenceCount update by Push AV
+    // Stream Transport, are reported through the delegate.
+    mClusterTester.GetDirtyList().clear();
+    mMockDelegate.NotifyProvisionedEndpointsChanged();
+    EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::ProvisionedEndpoints::Id));
 }
 
 TEST_F(TestTLSClientManagementCluster, TestRemoveEndpointNotFound)
