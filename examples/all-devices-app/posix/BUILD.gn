@@ -144,9 +144,9 @@ source_set("device-instances") {
   ]
 
   if (chip_device_platform == "darwin") {
-    public_deps += [ "${chip_root}/examples/all-devices-app/posix/darwin" ]
+    public_deps += [ "darwin" ]
   } else {
-    public_deps += [ "${chip_root}/examples/all-devices-app/posix/linux" ]
+    public_deps += [ "linux" ]
   }
 
   if (chip_terms_and_conditions_required) {
@@ -190,9 +190,15 @@ executable("all-devices-app") {
   }
 
   if (chip_device_platform == "darwin") {
-    deps += [ "${chip_root}/examples/all-devices-app/posix/darwin" ]
+    deps += [
+      "darwin",
+      "darwin:commissioning-proxy-override",
+    ]
   } else {
-    deps += [ "${chip_root}/examples/all-devices-app/posix/linux" ]
+    deps += [
+      "linux",
+      "linux:commissioning-proxy-override",
+    ]
   }
 
   configs += [ ":posix-includes" ]

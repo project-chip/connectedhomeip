@@ -32,7 +32,6 @@ source_set("darwin") {
   sources = [
     "../include/AppRootNode.h",
     "../include/BleInit.h",
-    "../include/DeviceFactoryPlatformOverride.h",
     "../include/TermHandling.h",
     "BleInit.cpp",
     "TermHandling.cpp",
@@ -54,6 +53,21 @@ source_set("darwin") {
   # Public because DeviceInstances.h includes AppRootNode.h. Needed for gn check
   # even though Darwin doesn't offer --wifi-emulated.
   public_deps = [ "${chip_root}/examples/all-devices-app/posix/emulated_network:emulated-wifi-driver" ]
+
+  public_configs = [ ":includes" ]
+}
+
+source_set("commissioning-proxy-override") {
+  sources = [
+    "../include/PlatformCommissioningProxyOverride.h",
+    "CommissioningProxyOverride_Disabled.cpp",
+  ]
+
+  public_deps = [
+    "..:device-instances",
+    "${chip_root}/src/credentials",
+    "${chip_root}/src/lib/support",
+  ]
 
   public_configs = [ ":includes" ]
 }
