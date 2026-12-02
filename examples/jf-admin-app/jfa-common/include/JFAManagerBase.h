@@ -325,6 +325,12 @@ protected:
     CHIP_ERROR SendMigrationCommissioningComplete();
     void FinishCurrentMigration(CHIP_ERROR err);
 
+    // Handles the immediate result of starting a device-migration step (a Send* call). When the
+    // command could not be sent, no response or failure callback will ever run, so the migration of
+    // the current device is finished here (exactly once) and the batch advances to the next device.
+    // The migration Send* functions themselves never call FinishCurrentMigration.
+    void HandleMigrationStepResult(CHIP_ERROR err, const char * step);
+
 
     static void OnDatastoreAddPendingNodeResponse(void * context, const chip::app::DataModel::NullObjectType &);
     static void OnDatastoreAddPendingNodeFailure(void * context, CHIP_ERROR error);
