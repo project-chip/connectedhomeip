@@ -283,6 +283,7 @@ private:
 
     void SyncStoredEffectiveControlMode();
     void ClearStoredEffectiveControlModeOverride();
+    void RestoreEffectiveModes();
 
     bool IsOperationModeSupported(PumpConfigurationAndControl::OperationModeEnum operationMode) const;
     bool IsControlModeSupported(PumpConfigurationAndControl::ControlModeEnum controlMode) const;

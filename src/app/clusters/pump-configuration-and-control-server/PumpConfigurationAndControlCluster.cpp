@@ -176,17 +176,17 @@ void SanitizeFixedMinMaxPair(DataModel::Nullable<T> & minValue, AttributeId minA
                              AttributeId maxAttributeId,
                              T minAllowed = NumericAttributeTraits<T>::MinValue(/* isNullable = */ true))
 {
-    NullIfInvalid(minValue, minValue.IsNull() || (IsValidNullable(minValue) && minValue.Value() >= minAllowed), minAttributeId);
-    NullIfInvalid(maxValue,
-                  maxValue.IsNull() ||
-                      (IsValidNullable(maxValue) && maxValue.Value() >= minAllowed &&
-                       (minValue.IsNull() || maxValue.Value() >= minValue.Value())),
+    NullIfInvalid(minValue, minValue.IsNull() || (minValue.ExistingValueInEncodableRange() && minValue.Value() >= minAllowed),
+                  minAttributeId);
+    const T effectiveMin = minValue.ValueOr(minAllowed);
+    NullIfInvalid(maxValue, maxValue.IsNull() || (maxValue.ExistingValueInEncodableRange() && maxValue.Value() >= effectiveMin),
                   maxAttributeId);
 }
 
 PumpConfigurationAndControlCluster::FixedAttributes
-SanitizeFixedAttributes(PumpConfigurationAndControlCluster::FixedAttributes fixed)
+SanitizeFixedAttributes(const PumpConfigurationAndControlCluster::FixedAttributes & input)
 {
+    PumpConfigurationAndControlCluster::FixedAttributes fixed = input;
     NullIfInvalid(fixed.maxPressure, MaxPressure::Id);
     NullIfInvalid(fixed.maxSpeed, MaxSpeed::Id);
     NullIfInvalid(fixed.maxFlow, MaxFlow::Id);
@@ -230,11 +230,11 @@ PumpStatusBitMask WithRemoteSensorBits(PumpStatusBitMask status, RemoteSensorTyp
 }
 
 /// Loads LifetimeRunningHours in either the current 4-byte Nullable<uint32_t> format or the
-/// earlier 3-byte int24u format (0xFFFFFF is null). Falls back to `defaultValue` if no valid
+/// earlier 3-byte int24u format (0xFFFFFF is null). Leaves `value` unchanged if no valid
 /// value is stored. Returns true when a 3-byte value was loaded and should be rewritten in the
 /// current format.
 bool LoadLifetimeRunningHours(AttributePersistenceProvider & provider, const ConcreteAttributePath & path,
-                              DataModel::Nullable<uint32_t> & value, DataModel::Nullable<uint32_t> defaultValue)
+                              DataModel::Nullable<uint32_t> & value)
 {
     using CurrentTraits = NumericAttributeTraits<uint32_t>;
     using Int24uTraits  = NumericAttributeTraits<OddSizedInteger<3, false>>;
@@ -248,7 +248,6 @@ bool LoadLifetimeRunningHours(AttributePersistenceProvider & provider, const Con
         {
             ChipLogError(Zcl, "PCC: failed to load attribute 0x%" PRIx32 ": %" CHIP_ERROR_FORMAT, path.mAttributeId, err.Format());
         }
-        value = defaultValue;
         return false;
     }
 
@@ -256,10 +255,11 @@ bool LoadLifetimeRunningHours(AttributePersistenceProvider & provider, const Con
     {
         CurrentTraits::StorageType storage;
         std::memcpy(&storage, raw, sizeof(storage));
-        DataModel::StorageToNullable(storage, value);
-        if (!IsValidNullableInt24u(value))
+        DataModel::Nullable<uint32_t> loaded;
+        DataModel::StorageToNullable(storage, loaded);
+        if (IsValidNullableInt24u(loaded))
         {
-            value = defaultValue;
+            value = loaded;
         }
         return false;
     }
@@ -279,7 +279,6 @@ bool LoadLifetimeRunningHours(AttributePersistenceProvider & provider, const Con
         return true;
     }
 
-    value = defaultValue;
     return false;
 }
 
@@ -365,6 +364,43 @@ PumpConfigurationAndControlCluster::PumpConfigurationAndControlCluster(EndpointI
     mEffectiveControlMode(ComputeEffectiveControlMode(mOperationMode, mControlMode, RemoteSensorType::kNoSensor))
 {}
 
+void PumpConfigurationAndControlCluster::RestoreEffectiveModes()
+{
+    // EffectiveOperationMode is derived from the restored OperationMode and live hardware local
+    // state. EffectiveControlMode restores a persisted override when the application owns it and
+    // EffectiveOperationMode matches OperationMode. The delegate is not notified: it may not be
+    // ready yet, and Level Control may not be initialized.
+    mEffectiveOperationMode = ComputeEffectiveOperationMode(mPumpStatus);
+    mActiveRemoteSensor     = GetActiveRemoteSensor(mEffectiveOperationMode);
+
+    AttributePersistence persistence(mContext->attributeStorage);
+    ControlModeEnum storedEffectiveControlMode = ControlModeEnum::kUnknownEnumValue;
+    persistence.LoadNativeEndianValue({ mPath.mEndpointId, mPath.mClusterId, EffectiveControlMode::Id }, storedEffectiveControlMode,
+                                      ControlModeEnum::kUnknownEnumValue);
+    mStoredEffectiveControlMode =
+        IsControlModeSupported(storedEffectiveControlMode) ? storedEffectiveControlMode : ControlModeEnum::kUnknownEnumValue;
+    if (mEffectiveOperationMode == mOperationMode && CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor) &&
+        mStoredEffectiveControlMode != ControlModeEnum::kUnknownEnumValue)
+    {
+        mEffectiveControlMode = mStoredEffectiveControlMode;
+        if (!IsControlModeEnabled() && mEffectiveOperationMode == OperationModeEnum::kNormal)
+        {
+            mControlMode = mStoredEffectiveControlMode;
+            StoreAttribute(ControlMode::Id, mControlMode);
+            ClearStoredEffectiveControlModeOverride();
+        }
+    }
+    else
+    {
+        mEffectiveControlMode = ComputeEffectiveControlMode(mEffectiveOperationMode, mControlMode, mActiveRemoteSensor);
+    }
+
+    if (mEnabledOptionalAttributes.Has(OptionalAttributes::kPumpStatus))
+    {
+        mPumpStatus = WithRemoteSensorBits(mPumpStatus, mActiveRemoteSensor);
+    }
+}
+
 CHIP_ERROR PumpConfigurationAndControlCluster::Startup(ServerClusterContext & context)
 {
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
@@ -397,43 +433,12 @@ CHIP_ERROR PumpConfigurationAndControlCluster::Startup(ServerClusterContext & co
         mControlMode = defaultControlMode;
     }
 
-    // EffectiveOperationMode is derived from the restored OperationMode and live hardware local
-    // state. EffectiveControlMode restores a persisted override when the application owns it and
-    // EffectiveOperationMode matches OperationMode. The delegate is not notified: it may not be
-    // ready yet, and Level Control may not be initialized.
-    mEffectiveOperationMode = ComputeEffectiveOperationMode(mPumpStatus);
-    mActiveRemoteSensor     = GetActiveRemoteSensor(mEffectiveOperationMode);
-
-    ControlModeEnum storedEffectiveControlMode = ControlModeEnum::kUnknownEnumValue;
-    persistence.LoadNativeEndianValue({ endpointId, clusterId, EffectiveControlMode::Id }, storedEffectiveControlMode,
-                                      ControlModeEnum::kUnknownEnumValue);
-    mStoredEffectiveControlMode =
-        IsControlModeSupported(storedEffectiveControlMode) ? storedEffectiveControlMode : ControlModeEnum::kUnknownEnumValue;
-    if (mEffectiveOperationMode == mOperationMode && CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor) &&
-        mStoredEffectiveControlMode != ControlModeEnum::kUnknownEnumValue)
-    {
-        mEffectiveControlMode = mStoredEffectiveControlMode;
-        if (!IsControlModeEnabled() && mEffectiveOperationMode == OperationModeEnum::kNormal)
-        {
-            mControlMode = mStoredEffectiveControlMode;
-            StoreAttribute(ControlMode::Id, mControlMode);
-            ClearStoredEffectiveControlModeOverride();
-        }
-    }
-    else
-    {
-        mEffectiveControlMode = ComputeEffectiveControlMode(mEffectiveOperationMode, mControlMode, mActiveRemoteSensor);
-    }
-
-    if (mEnabledOptionalAttributes.Has(OptionalAttributes::kPumpStatus))
-    {
-        mPumpStatus = WithRemoteSensorBits(mPumpStatus, mActiveRemoteSensor);
-    }
+    RestoreEffectiveModes();
 
     if (mEnabledOptionalAttributes.Has(OptionalAttributes::kLifetimeRunningHours))
     {
         const ConcreteAttributePath path(endpointId, clusterId, LifetimeRunningHours::Id);
-        if (LoadLifetimeRunningHours(context.attributeStorage, path, mLifetimeRunningHours, mLifetimeRunningHours))
+        if (LoadLifetimeRunningHours(context.attributeStorage, path, mLifetimeRunningHours))
         {
             // Store the value in the current format, so that later loads do not need the conversion.
             StoreAttribute(LifetimeRunningHours::Id, mLifetimeRunningHours);
