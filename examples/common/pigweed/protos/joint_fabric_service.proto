@@ -26,7 +26,7 @@ message OwnershipContext {
   // Compressed fabric id of the fabric on which JFC commissioned this node (the fabric whose
   // credentials the node's NOC was issued under). JFA uses it to select the matching local fabric
   // index when finalizing commissioning, instead of inferring it from its current JCM state.
-  // 0 (kUndefinedCompressedFabricId) means "not provided"; JFA then falls back to its own state.
+  // Required: 0 (kUndefinedCompressedFabricId) is rejected by JFA, which never guesses the fabric.
   uint64 compressed_fabric_id = 5;
 }
 

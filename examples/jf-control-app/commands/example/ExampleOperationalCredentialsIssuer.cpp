@@ -619,8 +619,7 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
     // The ownership transfer reports it to JFA so the device is finalized on the fabric its NOC was
     // issued under. If it cannot be computed, fail the issuance: continuing without a record would
     // leave JFA unable to tell which fabric the device lives on.
-    mLastIssuedNodeId             = kUndefinedNodeId;
-    mLastIssuedCompressedFabricId = kUndefinedCompressedFabricId;
+    mIssuedFabric.Clear();
     {
         P256PublicKey rootPubkey;
         CompressedFabricId compressedFabricId = kUndefinedCompressedFabricId;
@@ -629,14 +628,16 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
         {
             cfidErr = GenerateCompressedFabricId(rootPubkey, issuedFabricId, compressedFabricId);
         }
-        if (cfidErr != CHIP_NO_ERROR || compressedFabricId == kUndefinedCompressedFabricId)
+        if (cfidErr == CHIP_NO_ERROR)
+        {
+            cfidErr = mIssuedFabric.Record(assignedId, compressedFabricId);
+        }
+        if (cfidErr != CHIP_NO_ERROR)
         {
             ChipLogError(Controller, "GenerateNOCChain: could not compute compressed fabric id for issued NOC: %" CHIP_ERROR_FORMAT,
                          cfidErr.Format());
-            return (cfidErr != CHIP_NO_ERROR) ? cfidErr : CHIP_ERROR_INTERNAL;
+            return cfidErr;
         }
-        mLastIssuedNodeId             = assignedId;
-        mLastIssuedCompressedFabricId = compressedFabricId;
     }
 
     // The below static assert validates a key assumption in types used (needed for public API conformance)

@@ -951,12 +951,14 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             // fabric may have changed since issuance (JF materials installed or cleared), so if no
             // record exists for this node the transfer is aborted instead of reporting a guess.
             CompressedFabricId commissionedCfid = kUndefinedCompressedFabricId;
+            CHIP_ERROR cfidErr                  = CHIP_ERROR_INCORRECT_STATE;
             if (mCredIssuerCmds != nullptr)
             {
-                commissionedCfid =
-                    static_cast<ExampleCredentialIssuerCommands *>(mCredIssuerCmds)->GetIssuedCompressedFabricId(nodeId);
+                cfidErr = static_cast<ExampleCredentialIssuerCommands *>(mCredIssuerCmds)
+                              ->GetIssuedFabricRecord()
+                              .ResolveForOwnershipTransfer(nodeId, commissionedCfid);
             }
-            if (commissionedCfid == kUndefinedCompressedFabricId)
+            if (cfidErr != CHIP_NO_ERROR)
             {
                 ChipLogError(JointFabric,
                              "RPC: OwnershipTransfer aborted, no issued-fabric record for node 0x" ChipLogFormatX64,

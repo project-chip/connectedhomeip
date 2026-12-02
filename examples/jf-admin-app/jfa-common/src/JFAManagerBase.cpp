@@ -104,16 +104,14 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     //
     // The only authoritative source is the fabric JFC reports in the ownership transfer: it is
     // recorded when the device's NOC is issued, so it stays correct even if the JF materials became
-    // active (or were cleared) between the device's NOC issuance and this finalization. The current
-    // JCM state is never used to guess the fabric. If JFC omits it, the local fabric is accepted only
-    // while JF materials have never been activated; otherwise the transfer is rejected as ambiguous.
+    // active (or were cleared) between the device's NOC issuance and this finalization. No JFA-B
+    // state is used to guess the fabric (it does not survive a JFA-B restart and can disagree with
+    // JFC-B if the JF materials acknowledgment is lost), so a transfer that omits it is rejected.
     JointFabric::FinalizeFabricSelectionInput selection;
     selection.reportedCompressedFabricId = commissionedCompressedFabricId;
     selection.reportedFabricIndex        = (commissionedCompressedFabricId != kUndefinedCompressedFabricId)
                ? FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId)
                : kUndefinedFabricIndex;
-    selection.localFabricIndex         = jfFabricIndex;
-    selection.jfMaterialsEverActivated = mJFMaterialsEverActivated;
 
     FabricIndex finalizeFabricIndex = kUndefinedFabricIndex;
     CHIP_ERROR selectErr            = JointFabric::SelectFinalizeFabricIndex(selection, finalizeFabricIndex);
@@ -954,7 +952,6 @@ CHIP_ERROR JFAManagerBase::PushJFMaterials(ByteSpan icac, ByteSpan rcac, ByteSpa
     mJFMaterialsActive = (err == CHIP_NO_ERROR);
     if (err == CHIP_NO_ERROR)
     {
-        mJFMaterialsEverActivated = true;
         ChipLogProgress(JointFabric, "PushJFMaterials: JF materials forwarded to local commissioner (%u ICAC, %u RCAC, %u IPK bytes)",
                         static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
                         static_cast<unsigned>(ipk.size()));

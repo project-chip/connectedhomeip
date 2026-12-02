@@ -29,6 +29,7 @@
 
 #pragma once
 
+#include "IssuedFabricRecord.h"
 #include <controller/OperationalCredentialsDelegate.h>
 #include <crypto/CHIPCryptoPAL.h>
 #include <lib/core/CASEAuthTag.h>
@@ -93,10 +94,8 @@ public:
     // kUndefinedCompressedFabricId if no NOC was issued for that node by this issuer instance.
     // This captures the fabric decision at NOC issue time, which is what determines where the
     // device's operational identity actually lives.
-    CompressedFabricId GetIssuedCompressedFabricId(NodeId nodeId) const
-    {
-        return (mLastIssuedNodeId == nodeId) ? mLastIssuedCompressedFabricId : kUndefinedCompressedFabricId;
-    }
+    CompressedFabricId GetIssuedCompressedFabricId(NodeId nodeId) const { return mIssuedFabric.Get(nodeId); }
+    const JointFabric::IssuedFabricRecord & GetIssuedFabricRecord() const { return mIssuedFabric; }
 
     void SetNodeIdForNextNOCRequest(NodeId nodeId) override
     {
@@ -191,8 +190,7 @@ private:
     size_t mJFMaterialsIPKLen = 0;
 
     // Fabric recorded for the most recent NOC issued by GenerateNOCChain (one commissioning at a time).
-    NodeId mLastIssuedNodeId                        = kUndefinedNodeId;
-    CompressedFabricId mLastIssuedCompressedFabricId = kUndefinedCompressedFabricId;
+    JointFabric::IssuedFabricRecord mIssuedFabric;
 };
 
 } // namespace CustomCredentialsIssuer

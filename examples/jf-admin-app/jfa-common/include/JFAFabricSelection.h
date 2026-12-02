@@ -27,8 +27,13 @@ namespace JointFabric {
 
 /**
  * Inputs used by JFA-B to select the local fabric index on which a just-commissioned device must be
- * finalized. The device lives on the fabric its NOC was issued under, which is only known reliably
- * from the compressed fabric id reported by JFC-B in the ownership transfer.
+ * finalized.
+ *
+ * The device lives on the fabric its NOC was issued under. Only JFC-B knows that, so the compressed
+ * fabric id it reports in the ownership transfer is the sole input. No JFA-B state (current JCM
+ * state, whether JF materials were pushed or acknowledged) is used: that state is volatile across a
+ * JFA-B restart (JFC-B may restore JF materials from storage) and can disagree with JFC-B when an
+ * installation acknowledgment is lost or delayed.
  */
 struct FinalizeFabricSelectionInput
 {
@@ -36,38 +41,21 @@ struct FinalizeFabricSelectionInput
     CompressedFabricId reportedCompressedFabricId = kUndefinedCompressedFabricId;
     // Local fabric index matching reportedCompressedFabricId (kUndefinedFabricIndex if none).
     FabricIndex reportedFabricIndex = kUndefinedFabricIndex;
-    // JFA-B's own locally-anchored fabric index.
-    FabricIndex localFabricIndex = kUndefinedFabricIndex;
-    // True if the Fabric-A JF materials have ever been installed on JFC-B since this JFA-B started.
-    // Once that has happened, JFC-B may have issued NOCs on either fabric, so the current JCM state
-    // cannot establish which fabric a given device belongs to.
-    bool jfMaterialsEverActivated = false;
 };
 
 /**
  * Selects the fabric index on which to finalize a newly commissioned device.
  *
- * - If JFC-B reported the NOC's fabric, it is authoritative. It must match a local fabric, otherwise
- *   CHIP_ERROR_NOT_FOUND is returned.
- * - If JFC-B omitted it, the local fabric is only unambiguous when JF materials have never been
- *   activated: every NOC was then issued on the local fabric. Otherwise the transfer is rejected
- *   with CHIP_ERROR_INCORRECT_STATE instead of guessing from the current (possibly changed) JCM
- *   state.
+ * - The reported compressed fabric id is required. If it is omitted the transfer is ambiguous and is
+ *   rejected with CHIP_ERROR_INVALID_ARGUMENT; the fabric is never guessed.
+ * - It must match a local fabric, otherwise CHIP_ERROR_NOT_FOUND is returned.
  */
 inline CHIP_ERROR SelectFinalizeFabricIndex(const FinalizeFabricSelectionInput & in, FabricIndex & outFabricIndex)
 {
     outFabricIndex = kUndefinedFabricIndex;
-
-    if (in.reportedCompressedFabricId != kUndefinedCompressedFabricId)
-    {
-        VerifyOrReturnError(in.reportedFabricIndex != kUndefinedFabricIndex, CHIP_ERROR_NOT_FOUND);
-        outFabricIndex = in.reportedFabricIndex;
-        return CHIP_NO_ERROR;
-    }
-
-    VerifyOrReturnError(!in.jfMaterialsEverActivated, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(in.localFabricIndex != kUndefinedFabricIndex, CHIP_ERROR_INCORRECT_STATE);
-    outFabricIndex = in.localFabricIndex;
+    VerifyOrReturnError(in.reportedCompressedFabricId != kUndefinedCompressedFabricId, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(in.reportedFabricIndex != kUndefinedFabricIndex, CHIP_ERROR_NOT_FOUND);
+    outFabricIndex = in.reportedFabricIndex;
     return CHIP_NO_ERROR;
 }
 
