@@ -22,10 +22,9 @@ import time
 
 from cirque.virtual_wifi.lease import get_device_wlan0_ipv4, get_device_wlan0_ipv6, wait_for_device_wlan0_ipv4
 from helper.AndroidCirqueTestBase import (CHIPTOOL_LOGCAT_FILTER_CMD, DEFAULT_ANDROID_RUNNER_IMAGE, DEFAULT_BOOT_TIMEOUT_SEC,
-                                          DEFAULT_CIRQUE_URL, DEFAULT_COMMISSION_TIMEOUT_SEC, ON_OFF_VALUE_RE,
-                                          REQUEST_TIMEOUT_SEC, TOGGLE_SUCCESS_RE, AndroidCirqueTestBase,
-                                          CommissioningInteractionResult, check_android_preconditions,
-                                          find_nonzero_commissioning_error, ping_has_zero_packet_loss)
+                                          DEFAULT_CIRQUE_URL, DEFAULT_COMMISSION_TIMEOUT_SEC, ON_OFF_VALUE_RE, REQUEST_TIMEOUT_SEC,
+                                          TOGGLE_SUCCESS_RE, AndroidCirqueTestBase, CommissioningInteractionResult,
+                                          check_android_preconditions, find_nonzero_commissioning_error, ping_has_zero_packet_loss)
 from helper.paths import CHIP_ALL_CLUSTERS_APP_ESC, CHIP_REPO_STR, CHIP_TOOL_APK_PATH
 
 logger = logging.getLogger('AndroidBleWiFiMobileDeviceTest')
