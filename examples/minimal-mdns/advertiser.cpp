@@ -14,7 +14,6 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-#include <csignal>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -28,7 +27,6 @@
 #include <lib/support/CHIPMem.h>
 #include <lib/support/Span.h>
 #include <platform/CHIPDeviceLayer.h>
-#include <system/PosixSignalWatcher.h>
 
 using namespace chip;
 
@@ -256,6 +254,11 @@ HelpOptions helpOptions("advertiser", "Usage: advertiser [options]", "1.0");
 
 OptionSet * allOptions[] = { &cmdLineOptions, &helpOptions, nullptr };
 
+void StopSignalHandler(int signal)
+{
+    TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().StopEventLoopTask();
+}
+
 } // namespace
 
 int main(int argc, char ** args)
@@ -371,16 +374,10 @@ int main(int argc, char ** args)
         return 1;
     }
 
-    System::PosixSignalWatcher signalWatcher;
-    const int kTerminationSignals[] = { SIGTERM, SIGINT };
-    CHIP_ERROR watchErr = signalWatcher.Start(DeviceLayer::SystemLayer(), Span<const int>(kTerminationSignals), [](int, intptr_t) {
-        LogErrorOnFailure(DeviceLayer::PlatformMgr().StopEventLoopTask());
-    });
-    LogErrorOnFailure(watchErr);
+    signal(SIGTERM, StopSignalHandler);
+    signal(SIGINT, StopSignalHandler);
 
     DeviceLayer::PlatformMgr().RunEventLoop();
-
-    signalWatcher.Stop();
 
     tracing_setup.StopTracing();
     Dnssd::Resolver::Instance().Shutdown();

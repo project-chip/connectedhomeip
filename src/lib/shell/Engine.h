@@ -125,7 +125,7 @@ public:
      *
      * @note This method can be called from a signal handler to stop the main loop.
      */
-    void StopMainLoop() { mRunning.store(false, std::memory_order_relaxed); }
+    void StopMainLoop() { mRunning = false; }
 
     /**
      * Initialize the Shell::Engine.

@@ -15,12 +15,13 @@
  *    limitations under the License.
  */
 
-#include <system/PosixSignalWatcher.h>
+#include <platform/ScopedSignalHandler.h>
 
-#if CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
+#if CHIP_DEVICE_CONFIG_HAVE_SCOPED_SIGNAL_HANDLER && !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER
 
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
+#include <platform/CHIPDeviceLayer.h>
 #include <system/SystemError.h>
 
 #include <atomic>
@@ -31,18 +32,21 @@
 #include <unistd.h>
 
 namespace chip {
-namespace System {
+namespace DeviceLayer {
 
 namespace {
 
 static_assert(std::atomic<int>::is_always_lock_free, "Signal handler requires lock-free atomic int");
-static_assert(std::atomic<PosixSignalWatcher::AsyncSignalSafeHook>::is_always_lock_free,
-              "Signal handler requires lock-free atomic function pointer");
 
-std::atomic<bool> gWatcherActive{ false };
+std::atomic<bool> gHandlerArmed{ false };
 std::atomic<int> gSignalWriteFd{ -1 };
-std::atomic<PosixSignalWatcher::AsyncSignalSafeHook> gAsyncSignalSafeHook{ nullptr };
 std::atomic<int> gInFlightHandlers{ 0 };
+
+#if CHIP_SYSTEM_CONFIG_TEST
+static_assert(std::atomic<ScopedSignalHandler::TestSignalHook>::is_always_lock_free,
+              "Test hook requires lock-free atomic function pointer");
+std::atomic<ScopedSignalHandler::TestSignalHook> gTestSignalHook{ nullptr };
+#endif
 
 CHIP_ERROR ConfigurePipeFd(int fd)
 {
@@ -58,87 +62,94 @@ CHIP_ERROR ConfigurePipeFd(int fd)
 
 } // namespace
 
-void PosixSignalWatcher::OnPosixSignal(int signum)
+#if CHIP_SYSTEM_CONFIG_TEST
+void ScopedSignalHandler::SetTestSignalHook(TestSignalHook hook)
+{
+    gTestSignalHook = hook;
+}
+#endif
+
+void ScopedSignalHandler::OnPosixSignal(int signum)
 {
     const int savedErrno = errno;
 
-    // Pair with Stop()'s seq_cst store(-1) + drain loop so Stop() never closes
-    // the pipe while an in-flight handler still holds writeFd.
-    gInFlightHandlers.fetch_add(1, std::memory_order_seq_cst);
+    // Increment before reading gSignalWriteFd so Disarm() waits for this handler
+    // before closing the pipe.
+    ++gInFlightHandlers;
 
-    const int writeFd = gSignalWriteFd.load(std::memory_order_seq_cst);
+    const int writeFd = gSignalWriteFd;
     if (writeFd >= 0)
     {
-        AsyncSignalSafeHook hook = gAsyncSignalSafeHook.load(std::memory_order_acquire);
-        if (hook != nullptr)
+#if CHIP_SYSTEM_CONFIG_TEST
+        if (TestSignalHook hook = gTestSignalHook; hook != nullptr)
         {
             hook(signum);
         }
-
+#endif
         const uint8_t byte = static_cast<uint8_t>(signum);
         // Pipe is non-blocking; if it is already full, the event loop is already woken.
         ssize_t written = ::write(writeFd, &byte, sizeof(byte));
         (void) written;
     }
 
-    gInFlightHandlers.fetch_sub(1, std::memory_order_release);
+    --gInFlightHandlers;
     errno = savedErrno;
 }
 
 #if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-void PosixSignalWatcher::OnPipeReadable(SocketEvents events, intptr_t data)
+void ScopedSignalHandler::OnPipeReadable(System::SocketEvents events, intptr_t data)
 {
     (void) events;
-    auto * self = reinterpret_cast<PosixSignalWatcher *>(data);
+    auto * self = reinterpret_cast<ScopedSignalHandler *>(data);
     if (self != nullptr)
     {
         self->HandlePipeReadable();
     }
 }
 #else
-void PosixSignalWatcher::PipeEventSource::PrepareEvents(int & maxfd, fd_set & readfds, fd_set & writefds, fd_set & exceptfds,
-                                                        struct timeval & timeout)
+void ScopedSignalHandler::PipeEventSource::PrepareEvents(int & maxfd, fd_set & readfds, fd_set & writefds, fd_set & exceptfds,
+                                                         struct timeval & timeout)
 {
     (void) writefds;
     (void) exceptfds;
     (void) timeout;
-    if (mWatcher.mReadFd >= 0)
+    if (mOwner.mReadFd >= 0)
     {
-        FD_SET(mWatcher.mReadFd, &readfds);
-        if (mWatcher.mReadFd > maxfd)
+        FD_SET(mOwner.mReadFd, &readfds);
+        if (mOwner.mReadFd > maxfd)
         {
-            maxfd = mWatcher.mReadFd;
+            maxfd = mOwner.mReadFd;
         }
     }
 }
 
-void PosixSignalWatcher::PipeEventSource::ProcessEvents(const fd_set & readfds, const fd_set & writefds, const fd_set & exceptfds)
+void ScopedSignalHandler::PipeEventSource::ProcessEvents(const fd_set & readfds, const fd_set & writefds, const fd_set & exceptfds)
 {
     (void) writefds;
     (void) exceptfds;
     // POSIX does not define the fd_set parameter of FD_ISSET() as const, even though it is not modified.
-    if (mWatcher.mReadFd >= 0 && FD_ISSET(mWatcher.mReadFd, const_cast<fd_set *>(&readfds)))
+    if (mOwner.mReadFd >= 0 && FD_ISSET(mOwner.mReadFd, const_cast<fd_set *>(&readfds)))
     {
-        mWatcher.HandlePipeReadable();
+        mOwner.HandlePipeReadable();
     }
 }
 #endif
 
-void PosixSignalWatcher::HandlePipeReadable()
+void ScopedSignalHandler::HandlePipeReadable()
 {
-    uint8_t received[kMaxSignals];
-    size_t count = 0;
+    uint8_t firstSignal = 0;
+    bool gotSignal      = false;
 
-    // Drain the pipe before invoking mCallback because mCallback may call Stop().
     while (true)
     {
         uint8_t buf[16];
         ssize_t n = ::read(mReadFd, buf, sizeof(buf));
         if (n > 0)
         {
-            for (ssize_t i = 0; i < n && count < kMaxSignals; ++i)
+            if (!gotSignal)
             {
-                received[count++] = buf[i];
+                firstSignal = buf[0];
+                gotSignal   = true;
             }
         }
         else if (n < 0 && errno == EINTR)
@@ -151,16 +162,18 @@ void PosixSignalWatcher::HandlePipeReadable()
         }
     }
 
-    for (size_t i = 0; i < count && mActive; ++i)
+    if (gotSignal && mArmed)
     {
-        if (mCallback != nullptr)
+        Callback callback = mCallback;
+        Disarm();
+        if (callback != nullptr)
         {
-            mCallback(static_cast<int>(received[i]), mContext);
+            callback(static_cast<int>(firstSignal));
         }
     }
 }
 
-void PosixSignalWatcher::RestoreSignalHandlers()
+void ScopedSignalHandler::RestoreSignalHandlers()
 {
     for (size_t i = mSignalCount; i > 0; --i)
     {
@@ -176,10 +189,9 @@ void PosixSignalWatcher::RestoreSignalHandlers()
     mSignalCount = 0;
 }
 
-CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Callback callback, intptr_t context,
-                                     AsyncSignalSafeHook asyncSignalSafeHook)
+CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
 {
-    VerifyOrReturnError(!mActive, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!mArmed, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(callback != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!signals.empty() && signals.size() <= kMaxSignals, CHIP_ERROR_INVALID_ARGUMENT);
 
@@ -193,24 +205,22 @@ CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Cal
         }
     }
 
-    VerifyOrReturnError(!gWatcherActive.exchange(true, std::memory_order_acq_rel), CHIP_ERROR_BUSY);
+    VerifyOrReturnError(!gHandlerArmed.exchange(true), CHIP_ERROR_BUSY);
 
-    mLayer = &layer;
 #if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-    auto & socketsLayer = static_cast<LayerSockets &>(layer);
+    auto & socketsLayer = SystemLayerSockets();
     mToken              = socketsLayer.InvalidSocketWatchToken();
 #endif
     mCallback    = callback;
-    mContext     = context;
     mSignalCount = 0;
     mWatching    = false;
-    mActive      = true;
+    mArmed       = true;
 
     int fds[2] = { -1, -1 };
     if (::pipe(fds) < 0)
     {
         CHIP_ERROR err = CHIP_ERROR_POSIX(errno);
-        Stop();
+        Disarm();
         return err;
     }
     mReadFd  = fds[0];
@@ -245,7 +255,7 @@ CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Cal
     }
     if (err == CHIP_NO_ERROR)
     {
-        auto & selectLayer = static_cast<LayerImplSelect &>(layer);
+        auto & selectLayer = static_cast<System::LayerImplSelect &>(SystemLayer());
         selectLayer.EventSourceAdd(&mEventSource);
         selectLayer.Signal();
         mWatching = true;
@@ -253,13 +263,11 @@ CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Cal
 #endif
     if (err != CHIP_NO_ERROR)
     {
-        Stop();
+        Disarm();
         return err;
     }
 
-    // Publish globals before installing signal handlers so an immediate signal sees them.
-    gAsyncSignalSafeHook.store(asyncSignalSafeHook, std::memory_order_release);
-    gSignalWriteFd.store(mWriteFd, std::memory_order_seq_cst);
+    gSignalWriteFd = mWriteFd;
 
     for (int sig : signals)
     {
@@ -272,7 +280,7 @@ CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Cal
         if (prev == SIG_ERR)
         {
             err = CHIP_ERROR_POSIX(errno);
-            Stop();
+            Disarm();
             return err;
         }
         mPrevHandlers[mSignalCount] = prev;
@@ -283,7 +291,7 @@ CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Cal
         if (::sigaction(sig, &sa, &mPrevActions[mSignalCount]) < 0)
         {
             err = CHIP_ERROR_POSIX(errno);
-            Stop();
+            Disarm();
             return err;
         }
 #endif
@@ -294,9 +302,9 @@ CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Cal
     return CHIP_NO_ERROR;
 }
 
-void PosixSignalWatcher::Stop()
+void ScopedSignalHandler::Disarm()
 {
-    if (!mActive)
+    if (!mArmed)
     {
         return;
     }
@@ -304,22 +312,21 @@ void PosixSignalWatcher::Stop()
     // Restore dispositions and invalidate write fd before draining in-flight handlers,
     // so no handler can write to a closed or reused descriptor.
     RestoreSignalHandlers();
-    gSignalWriteFd.store(-1, std::memory_order_seq_cst);
-    gAsyncSignalSafeHook.store(nullptr, std::memory_order_seq_cst);
+    gSignalWriteFd = -1;
 
-    while (gInFlightHandlers.load(std::memory_order_seq_cst) != 0)
+    while (gInFlightHandlers != 0)
     {
         ::sched_yield();
     }
 
-    if (mWatching && mLayer != nullptr)
+    if (mWatching)
     {
 #if CHIP_SYSTEM_CONFIG_USE_SOCKETS
-        LogErrorOnFailure(static_cast<LayerSockets *>(mLayer)->StopWatchingSocket(&mToken));
+        LogErrorOnFailure(SystemLayerSockets().StopWatchingSocket(&mToken));
 #else
-        auto * selectLayer = static_cast<LayerImplSelect *>(mLayer);
-        selectLayer->EventSourceRemove(&mEventSource);
-        selectLayer->Signal();
+        auto & selectLayer = static_cast<System::LayerImplSelect &>(SystemLayer());
+        selectLayer.EventSourceRemove(&mEventSource);
+        selectLayer.Signal();
 #endif
         mWatching = false;
     }
@@ -335,14 +342,12 @@ void PosixSignalWatcher::Stop()
         mWriteFd = -1;
     }
 
-    mLayer    = nullptr;
-    mCallback = nullptr;
-    mContext  = 0;
-    mActive   = false;
-    gWatcherActive.store(false, std::memory_order_release);
+    mCallback     = nullptr;
+    mArmed        = false;
+    gHandlerArmed = false;
 }
 
-} // namespace System
+} // namespace DeviceLayer
 } // namespace chip
 
-#endif // CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER
+#endif // CHIP_DEVICE_CONFIG_HAVE_SCOPED_SIGNAL_HANDLER && !CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER

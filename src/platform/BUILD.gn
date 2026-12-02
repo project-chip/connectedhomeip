@@ -462,7 +462,11 @@ if (chip_device_platform != "none" && chip_device_platform != "external") {
       defines += [ "CHIP_DEVICE_CONFIG_TEST_SERIAL_NUMBER=\"${chip_device_config_device_serial_number}\"" ]
     }
 
-    defines += [ "CHIP_DEVICE_CONFIG_MAX_DISCOVERED_IP_ADDRESSES=${chip_max_discovered_ip_addresses}" ]
+    defines += [
+      "CHIP_DEVICE_CONFIG_MAX_DISCOVERED_IP_ADDRESSES=${chip_max_discovered_ip_addresses}",
+      "CHIP_DEVICE_CONFIG_HAVE_SCOPED_SIGNAL_HANDLER=${chip_device_config_have_scoped_signal_handler}",
+      "CHIP_DEVICE_CONFIG_USE_DARWIN_SIGNAL_HANDLER=${chip_device_config_use_darwin_signal_handler}",
+    ]
 
     if (chip_enable_thread &&
         (chip_device_platform != "linux" ||
@@ -604,6 +608,14 @@ if (chip_device_platform != "none") {
 
     if (chip_enable_nfc_based_commissioning) {
       sources += [ "../include/platform/internal/NFCCommissioningManager.h" ]
+    }
+
+    if (chip_device_config_have_scoped_signal_handler) {
+      sources += [ "../include/platform/ScopedSignalHandler.h" ]
+    }
+
+    if (chip_device_config_use_posix_signal_handler) {
+      sources += [ "PosixSignalHandler.cpp" ]
     }
 
     if (current_os == "zephyr") {

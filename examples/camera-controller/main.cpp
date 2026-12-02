@@ -36,11 +36,27 @@
 
 using namespace chip;
 
+namespace {
+
+void StopSignalHandler(int signum)
+{
+    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([]() { StopInteractiveEventLoop(); });
+}
+
+} // namespace
+
 // ================================================================================
 // Main Code
 // ================================================================================
 int main(int argc, char * argv[])
 {
+    // ── SIGINT / SIGTERM: stop event‑loop ────────────────────────────────
+    struct sigaction saStop = {};
+    saStop.sa_handler       = StopSignalHandler;
+    sigemptyset(&saStop.sa_mask);
+    sigaction(SIGINT, &saStop, nullptr);
+    sigaction(SIGTERM, &saStop, nullptr);
+
     // ── SIGCHLD: reap exited children (video pipelines) ─────────────────
     struct sigaction saChld = {};
     saChld.sa_handler       = camera::DeviceManager::VideoStreamSignalHandler;

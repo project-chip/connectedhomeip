@@ -16,9 +16,7 @@
  *    limitations under the License.
  */
 
-#include <atomic>
 #include <signal.h>
-#include <system/PosixSignalWatcher.h>
 
 #include "commands/clusters/SubscriptionsCommands.h"
 #include "commands/common/Commands.h"
@@ -112,19 +110,19 @@ CHIP_ERROR ProcessClusterCommand(int argc, char ** argv)
     return CHIP_NO_ERROR;
 }
 
-std::atomic<bool> gMainLoopStopRequested{ false };
-
 void StopMainEventLoop()
 {
-    if (gMainLoopStopRequested.exchange(true, std::memory_order_acq_rel))
-    {
-        return;
-    }
-
     Server::GetInstance().GenerateShutDownEvent();
-    CHIP_ERROR stopErr =
-        DeviceLayer::SystemLayer().ScheduleLambda([]() { LogErrorOnFailure(DeviceLayer::PlatformMgr().StopEventLoopTask()); });
-    LogErrorOnFailure(stopErr);
+    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda(
+        []() { TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().StopEventLoopTask(); });
+}
+
+void StopSignalHandler(int /* signal */)
+{
+#if defined(ENABLE_CHIP_SHELL)
+    Engine::Root().StopMainLoop();
+#endif
+    StopMainEventLoop();
 }
 
 int main(int argc, char * argv[])
@@ -164,7 +162,6 @@ int main(int argc, char * argv[])
 #endif
 
     CHIP_ERROR err = CHIP_NO_ERROR;
-    System::PosixSignalWatcher signalWatcher;
 
     TEMPORARY_RETURN_IGNORED DeviceLayer::PersistedStorage::KeyValueStoreMgrImpl().Init(CHIP_CONFIG_KVS_PATH);
 
@@ -233,15 +230,11 @@ int main(int argc, char * argv[])
     }
 
     {
-        const int kTerminationSignals[] = { SIGINT, SIGTERM };
-#if defined(ENABLE_CHIP_SHELL)
-        auto shellStopHook = [](int) { Engine::Root().StopMainLoop(); };
-#else
-        System::PosixSignalWatcher::AsyncSignalSafeHook shellStopHook = nullptr;
-#endif
-        LogErrorOnFailure(signalWatcher.Start(
-            DeviceLayer::SystemLayer(), Span<const int>(kTerminationSignals), [](int, intptr_t) { StopMainEventLoop(); }, 0,
-            shellStopHook));
+        struct sigaction sa = {};
+        sa.sa_handler       = StopSignalHandler;
+        sa.sa_flags         = static_cast<int>(SA_RESETHAND);
+        sigaction(SIGINT, &sa, nullptr);
+        sigaction(SIGTERM, &sa, nullptr);
     }
 
     DeviceLayer::PlatformMgr().RunEventLoop();
@@ -251,8 +244,6 @@ exit:
 #if defined(ENABLE_CHIP_SHELL)
     shellThread.join();
 #endif
-
-    signalWatcher.Stop();
 
     chip::Server::GetInstance().Shutdown();
     chip::DeviceLayer::PlatformMgr().Shutdown();

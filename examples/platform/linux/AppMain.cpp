@@ -16,15 +16,12 @@
  *    limitations under the License.
  */
 
-#include <atomic>
 #include <cstdlib>
 #include <string>
 
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/PlatformManager.h>
-#if !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
-#include <system/PosixSignalWatcher.h>
-#endif
+#include <platform/ScopedSignalHandler.h>
 
 #include <app/InteractionModelEngine.h>
 #include <app/clusters/network-commissioning/network-commissioning.h>
@@ -349,7 +346,6 @@ static constexpr uint8_t kWiFiStartCheckAttempts    = WIFI_START_CHECK_ATTEMPTS;
 
 namespace {
 AppMainLoopImplementation * gMainLoopImplementation = nullptr;
-std::atomic<bool> gMainLoopStopRequested{ false };
 
 // To hold SPAKE2+ verifier, discriminator, passcode
 LinuxCommissionableDataProvider gCommissionableDataProvider;
@@ -373,11 +369,6 @@ void EventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
 
 void StopMainEventLoop()
 {
-    if (gMainLoopStopRequested.exchange(true, std::memory_order_acq_rel))
-    {
-        return;
-    }
-
     if (gMainLoopImplementation != nullptr)
     {
         gMainLoopImplementation->SignalSafeStopMainLoop();
@@ -399,15 +390,13 @@ void Cleanup()
     // TODO(16968): Lifecycle management of storage-using components like GroupDataProvider, etc
 }
 
-#if CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH
-void OnTerminationSignal()
+void OnTerminationSignal(int /* signal */)
 {
 #if defined(ENABLE_CHIP_SHELL)
     Engine::Root().StopMainLoop();
 #endif
     StopMainEventLoop();
 }
-#endif
 
 } // namespace
 
@@ -876,7 +865,6 @@ chip::CommonCaseDeviceServerInitParams & ChipLinuxDefaultServerInitParams()
 
 void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplementation * impl)
 {
-    gMainLoopStopRequested.store(false, std::memory_order_release);
     gMainLoopImplementation = impl;
 
 #if CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
@@ -1102,27 +1090,7 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
 
     ApplicationInit();
 
-#if CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH
-    auto & platformMgr = chip::DeviceLayer::PlatformMgrImpl();
-    platformMgr.RegisterSignalHandler(SIGINT, ^{
-        OnTerminationSignal();
-    });
-
-    platformMgr.RegisterSignalHandler(SIGTERM, ^{
-        OnTerminationSignal();
-    });
-#else
-    System::PosixSignalWatcher signalWatcher;
-    const int kTerminationSignals[] = { SIGINT, SIGTERM };
-#if defined(ENABLE_CHIP_SHELL)
-    auto shellStopHook              = [](int) { Engine::Root().StopMainLoop(); };
-#else
-    System::PosixSignalWatcher::AsyncSignalSafeHook shellStopHook = nullptr;
-#endif
-    LogErrorOnFailure(signalWatcher.Start(
-        DeviceLayer::SystemLayer(), Span<const int>(kTerminationSignals), [](int, intptr_t) { StopMainEventLoop(); }, 0,
-        shellStopHook));
-#endif
+    DeviceLayer::ScopedSignalHandler stopOnSignal({ SIGINT, SIGTERM }, OnTerminationSignal);
 
     // This message is used as a marker for when the application process has started.
     // See: scripts/tests/chiptest/test_definition.py
@@ -1146,11 +1114,7 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     shellThread.join();
 #endif
 
-#if CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH
-    platformMgr.UnregisterAllSignalHandlers();
-#else
-    signalWatcher.Stop();
-#endif
+    stopOnSignal.Disarm();
 
     Server::GetInstance().Shutdown();
 

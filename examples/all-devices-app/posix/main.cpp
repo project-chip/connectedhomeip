@@ -76,7 +76,6 @@
 #include <device/capabilities/identify/LoggingIdentifyDelegate.h>
 
 #include <algorithm>
-#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -92,7 +91,6 @@ void ApplicationShutdown();
 namespace {
 
 AppMainLoopImplementation * gMainLoopImplementation = nullptr;
-std::atomic<bool> gStopRequested{ false };
 
 Credentials::GroupDataProviderImpl gGroupDataProvider;
 DefaultTimerDelegate gTimerDelegate;
@@ -105,11 +103,6 @@ LinuxCommissionableDataProvider gCommissionableDataProvider;
 
 void StopSignalHandler(int /* signal */)
 {
-    if (gStopRequested.exchange(true, std::memory_order_acq_rel))
-    {
-        return;
-    }
-
     if (gMainLoopImplementation != nullptr)
     {
         gMainLoopImplementation->SignalSafeStopMainLoop();
@@ -137,7 +130,6 @@ void SetupNamedPipe(const char * namedPipePath)
 
 void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
 {
-    gStopRequested.store(false, std::memory_order_release);
     gMainLoopImplementation = mainLoop;
 
     static chip::CommonCaseDeviceServerInitParams initParams;
@@ -358,7 +350,6 @@ void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
         DeviceLayer::PlatformMgr().RunEventLoop();
     }
     gMainLoopImplementation = nullptr;
-    chip::app::ClearTerminateHandler();
 
     LogErrorOnFailure(NamedPipe::Dispatcher::Instance().Stop());
     gBindingHandler.Shutdown();

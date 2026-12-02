@@ -106,7 +106,6 @@ buildconfig_header("system_buildconfig") {
     "CHIP_SYSTEM_CONFIG_USE_LWIP=${chip_system_config_use_lwip}",
     "CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT=${chip_system_config_use_openthread_inet_endpoints}",
     "CHIP_SYSTEM_CONFIG_USE_SOCKETS=${chip_system_config_use_sockets}",
-    "CHIP_SYSTEM_CONFIG_HAVE_POSIX_SIGNAL_WATCHER=${chip_system_config_have_posix_signal_watcher}",
     "CHIP_SYSTEM_CONFIG_USE_NETWORK_FRAMEWORK=${chip_system_config_use_network_framework}",
     "CHIP_SYSTEM_CONFIG_POSIX_LOCKING=${chip_system_config_posix_locking}",
     "CHIP_SYSTEM_CONFIG_FREERTOS_LOCKING=${chip_system_config_freertos_locking}",
@@ -293,13 +292,6 @@ static_library("system") {
 
   if (chip_system_config_use_sockets) {
     sources += [ "SocketEvents.h" ]
-  }
-
-  if (chip_system_config_have_posix_signal_watcher) {
-    sources += [
-      "PosixSignalWatcher.cpp",
-      "PosixSignalWatcher.h",
-    ]
   }
 
   if (current_os == "zephyr") {

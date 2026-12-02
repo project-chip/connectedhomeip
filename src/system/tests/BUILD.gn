@@ -57,10 +57,6 @@ chip_test_suite("tests") {
     test_sources += [ "TestSystemDispatchSocketWatch.cpp" ]
   }
 
-  if (chip_system_config_have_posix_signal_watcher) {
-    test_sources += [ "TestPosixSignalWatcher.cpp" ]
-  }
-
   cflags = [ "-Wconversion" ]
 
   public_deps = [

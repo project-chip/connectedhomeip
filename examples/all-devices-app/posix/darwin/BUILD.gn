@@ -22,13 +22,12 @@ config("includes") {
   ]
 }
 
-# No commissioning proxy here, unlike the linux source_set: the proxy needs to
-# switch the local BLE role to central and to drive a scan that reports
-# commissionable devices, and src/platform/Darwin's BLEManagerImpl offers
-# neither. There is therefore no Darwin CommissioningProxyBleAdapter to build.
-# Darwin still compiles with the commissioning-proxy device enabled; the device
-# is simply never registered with the factory, so "--device commissioning-proxy"
-# reports an invalid device type.
+# No commissioning proxy here, unlike the linux source_set: the proxy needs to switch
+# the local BLE role to central and to drive a scan that reports commissionable
+# devices, and src/platform/Darwin's BLEManagerImpl offers neither.  There is
+# therefore no Darwin CommissioningProxyBleAdapter to build.  Darwin still compiles
+# with the commissioning-proxy device enabled; the device is simply never registered
+# with the factory, so "--device commissioning-proxy" reports an invalid device type.
 source_set("darwin") {
   sources = [
     "../include/AppRootNode.h",
@@ -48,8 +47,7 @@ source_set("darwin") {
     "${chip_root}/src/data-model-providers/codedriven",
     "${chip_root}/src/data-model-providers/codedriven/endpoint",
     "${chip_root}/src/platform/Darwin",
-    "${chip_root}/src/system",
-    "${chip_root}/third_party/miniaudio",
+    "${chip_root}/third_party/miniaudio:miniaudio",
     "${chip_root}/zzz_generated/app-common/devices",
   ]
 
