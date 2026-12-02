@@ -237,6 +237,21 @@ protected:
     // index, not on this device's own locally-commissioned fabric index.
     FabricIndex mPeerJFAFabricIndex = kUndefinedFabricIndex;
 
+    // True only once the Fabric-A JF materials (cross-signed ICAC, anchor RCAC, IPK) have been
+    // successfully installed on the local commissioner (JFC-B) via PushJFMaterials. From that
+    // point on JFC-B commissions new devices into Fabric A, so FinalizeCommissioning must reach
+    // them over mPeerJFAFabricIndex. Before that (including the window between
+    // AnnounceJointFabricAdministrator and the ICAC exchange) devices are still commissioned into
+    // the local fabric and must be finalized over jfFabricIndex.
+    bool mJFMaterialsActive = false;
+
+    // Returns true when new commissionees live on Fabric A (the joint fabric): a peer JFA-A is
+    // known and the Fabric-A JF materials are installed on JFC-B.
+    bool IsJointFabricCommissioningActive() const
+    {
+        return mJFMaterialsActive && mPeerJFAFabricIndex != kUndefinedFabricIndex && mPeerJFANodeId != kUndefinedNodeId;
+    }
+
 
     // --- Device migration (Fabric B -> Fabric A via AddNOC) state ---
     // After JCM succeeds, this JFA (acting as JFA-B commissioner) iterates all the Fabric-B
