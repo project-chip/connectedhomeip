@@ -95,8 +95,13 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     // Fabric-A fabric index (mPeerJFAFabricIndex, the fabric on which JFA-A invoked
     // AnnounceJointFabricAdministrator), not its locally-anchored jfFabricIndex. Using the wrong
     // fabric index derives the wrong compressed fabric id and mDNS resolution of the device times out.
+    //
+    // mPeerJFAFabricIndex alone is not sufficient: it is recorded when JFA-A invokes
+    // AnnounceJointFabricAdministrator, which happens before the ICAC exchange installs the Fabric-A
+    // JF materials on JFC-B. A device commissioned in that window still lives on the local fabric,
+    // so only switch to Fabric A once the JF materials are actually active.
     FabricIndex finalizeFabricIndex = jfFabricIndex;
-    if (mPeerJFAFabricIndex != kUndefinedFabricIndex)
+    if (IsJointFabricCommissioningActive())
     {
         finalizeFabricIndex = mPeerJFAFabricIndex;
         ChipLogProgress(JointFabric,
@@ -719,8 +724,7 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
             // the device session and connect to the peer JFA-A to run the AddPendingNode/RefreshNode
             // registration flow. Return early so the trailing generic ReleaseSession() below does
             // not tear down the session we are about to establish.
-            if (jfaManager->mPeerJFAFabricIndex != kUndefinedFabricIndex &&
-                jfaManager->mPeerJFANodeId != kUndefinedNodeId)
+            if (jfaManager->IsJointFabricCommissioningActive())
             {
                 ChipLogProgress(JointFabric,
                                 "OnCommissioningCompleteResponse: registering new node 0x" ChipLogFormatX64
@@ -832,7 +836,9 @@ CHIP_ERROR JFAManagerBase::StoreCrossSignedICAC(ByteSpan icac)
 
 CHIP_ERROR JFAManagerBase::ClearJFMaterials()
 {
-    // Discard the locally cached cross-signed ICAC.
+    // Discard the locally cached cross-signed ICAC. New commissionees are no longer issued
+    // Fabric-A credentials, so stop finalizing them over the Fabric-A index.
+    mJFMaterialsActive  = false;
     mCrossSignedICACLen = 0;
     memset(mCrossSignedICACBuf, 0, sizeof(mCrossSignedICACBuf));
 
@@ -873,6 +879,7 @@ void JFAManagerBase::ClearPeerJFANodeId()
     }
     mPeerJFANodeId      = kUndefinedNodeId;
     mPeerJFAFabricIndex = kUndefinedFabricIndex;
+    mJFMaterialsActive  = false;
 }
 
 
@@ -888,6 +895,9 @@ CHIP_ERROR JFAManagerBase::PushJFMaterials(ByteSpan icac, ByteSpan rcac, ByteSpa
     }
 
     CHIP_ERROR err = jfaRpc->PushJFMaterials(icac, rcac, ipk);
+    // JFC-B commissions into Fabric A only after it holds the JF materials; record that state so
+    // FinalizeCommissioning selects the Fabric-A index from this point on (and not earlier).
+    mJFMaterialsActive = (err == CHIP_NO_ERROR);
     if (err == CHIP_NO_ERROR)
     {
         ChipLogProgress(JointFabric, "PushJFMaterials: JF materials forwarded to local commissioner (%u ICAC, %u RCAC, %u IPK bytes)",
