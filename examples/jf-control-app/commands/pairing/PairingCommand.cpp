@@ -644,8 +644,7 @@ static void GenerateReplyWork(intptr_t arg)
     rsp.response_bytes.size = (short unsigned int) generatedCertificate.size();
 
     call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
-    VerifyOrExit(rpcClient.ResponseStream(rsp, OnRPCTransferDone).active(),
-                 ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
+    VerifyOrExit(call.active(), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
     VerifyOrExit(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
 
 exit:
