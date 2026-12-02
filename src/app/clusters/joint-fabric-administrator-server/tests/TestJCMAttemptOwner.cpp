@@ -1,0 +1,83 @@
+/*
+ *
+ *    Copyright (c) 2025 Project CHIP Authors
+ *
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+#include <app/clusters/joint-fabric-administrator-server/JCMAttemptOwner.h>
+
+#include <pw_unit_test/framework.h>
+
+using chip::FabricIndex;
+using chip::app::Clusters::JointFabricAdministrator::JCMAttemptOwner;
+
+namespace {
+
+constexpr FabricIndex kJCMFabric   = 1;
+constexpr FabricIndex kOtherFabric = 2;
+
+TEST(TestJCMAttemptOwner, NoAttemptIgnoresExpiry)
+{
+    JCMAttemptOwner owner;
+    EXPECT_FALSE(owner.IsActive());
+    EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+}
+
+TEST(TestJCMAttemptOwner, ExpiryOnOwningFabricAbortsAttempt)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    EXPECT_TRUE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+    EXPECT_FALSE(owner.IsActive());
+    // A second expiry has nothing left to abort.
+    EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+}
+
+TEST(TestJCMAttemptOwner, ExpiryOnOtherFabricIsIgnored)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kOtherFabric));
+    EXPECT_TRUE(owner.IsOwnedBy(kJCMFabric));
+}
+
+TEST(TestJCMAttemptOwner, LaterExpiryAfterSuccessfulCompletionIsIgnored)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+
+    // CommissioningComplete on another fabric does not end the JCM attempt.
+    EXPECT_FALSE(owner.OnCommissioningComplete(kOtherFabric));
+    EXPECT_TRUE(owner.IsOwnedBy(kJCMFabric));
+
+    // Successful completion on the owning fabric releases the owner.
+    EXPECT_TRUE(owner.OnCommissioningComplete(kJCMFabric));
+    EXPECT_FALSE(owner.IsActive());
+
+    // A later, unrelated fail-safe expiry on the same fabric must not trigger JCM cleanup.
+    EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+}
+
+TEST(TestJCMAttemptOwner, NewAttemptAfterCompletionIsTrackedAgain)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    EXPECT_TRUE(owner.OnCommissioningComplete(kJCMFabric));
+
+    owner.Begin(kOtherFabric);
+    EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+    EXPECT_TRUE(owner.ConsumeFailSafeExpiry(kOtherFabric));
+}
+
+} // namespace
