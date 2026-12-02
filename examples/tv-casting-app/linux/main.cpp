@@ -122,8 +122,9 @@ void StopMainEventLoop()
     }
 
     Server::GetInstance().GenerateShutDownEvent();
-    LogErrorOnFailure(
-        DeviceLayer::SystemLayer().ScheduleLambda([]() { LogErrorOnFailure(DeviceLayer::PlatformMgr().StopEventLoopTask()); }));
+    CHIP_ERROR stopErr =
+        DeviceLayer::SystemLayer().ScheduleLambda([]() { LogErrorOnFailure(DeviceLayer::PlatformMgr().StopEventLoopTask()); });
+    LogErrorOnFailure(stopErr);
 }
 
 int main(int argc, char * argv[])
@@ -239,7 +240,7 @@ int main(int argc, char * argv[])
         System::PosixSignalWatcher::AsyncSignalSafeHook shellStopHook = nullptr;
 #endif
         LogErrorOnFailure(signalWatcher.Start(
-            DeviceLayer::SystemLayerSockets(), Span<const int>(kTerminationSignals), [](int, intptr_t) { StopMainEventLoop(); }, 0,
+            DeviceLayer::SystemLayer(), Span<const int>(kTerminationSignals), [](int, intptr_t) { StopMainEventLoop(); }, 0,
             shellStopHook));
     }
 

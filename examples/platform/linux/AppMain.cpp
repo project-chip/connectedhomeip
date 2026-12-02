@@ -22,7 +22,9 @@
 
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/PlatformManager.h>
+#if !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
 #include <system/PosixSignalWatcher.h>
+#endif
 
 #include <app/InteractionModelEngine.h>
 #include <app/clusters/network-commissioning/network-commissioning.h>
@@ -383,7 +385,8 @@ void StopMainEventLoop()
     else
     {
         Server::GetInstance().GenerateShutDownEvent();
-        LogErrorOnFailure(SystemLayer().ScheduleLambda([]() { LogErrorOnFailure(PlatformMgr().StopEventLoopTask()); }));
+        CHIP_ERROR stopErr = SystemLayer().ScheduleLambda([]() { LogErrorOnFailure(PlatformMgr().StopEventLoopTask()); });
+        LogErrorOnFailure(stopErr);
     }
 }
 
@@ -1117,7 +1120,7 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     System::PosixSignalWatcher::AsyncSignalSafeHook shellStopHook = nullptr;
 #endif
     LogErrorOnFailure(signalWatcher.Start(
-        DeviceLayer::SystemLayerSockets(), Span<const int>(kTerminationSignals), [](int, intptr_t) { StopMainEventLoop(); }, 0,
+        DeviceLayer::SystemLayer(), Span<const int>(kTerminationSignals), [](int, intptr_t) { StopMainEventLoop(); }, 0,
         shellStopHook));
 #endif
 

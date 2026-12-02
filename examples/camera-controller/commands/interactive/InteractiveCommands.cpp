@@ -20,7 +20,9 @@
 
 #include <device-manager/DeviceManager.h>
 #include <platform/logging/LogV.h>
+#if !(CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH)
 #include <system/PosixSignalWatcher.h>
+#endif
 #include <system/SystemClock.h>
 
 #include <editline.h>
@@ -155,7 +157,7 @@ public:
         DeviceLayer::StackLock lock;
 #endif
         const int kTerminationSignals[] = { SIGINT, SIGTERM };
-        LogErrorOnFailure(mWatcher.Start(DeviceLayer::SystemLayerSockets(), Span<const int>(kTerminationSignals),
+        LogErrorOnFailure(mWatcher.Start(DeviceLayer::SystemLayer(), Span<const int>(kTerminationSignals),
                                          [](int, intptr_t) { StopInteractiveEventLoop(); }));
 #endif
     }

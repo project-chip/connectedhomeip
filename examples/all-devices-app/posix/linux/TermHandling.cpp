@@ -41,13 +41,13 @@ void SetTerminateHandler(void (*handler)(int))
 
     gTerminateHandler    = handler;
     const int kSignals[] = { SIGINT, SIGTERM };
-    LogErrorOnFailure(gTerminateSignalWatcher.Start(chip::DeviceLayer::SystemLayerSockets(), chip::Span<const int>(kSignals),
-                                                    [](int signum, intptr_t) {
-                                                        if (gTerminateHandler != nullptr)
-                                                        {
-                                                            gTerminateHandler(signum);
-                                                        }
-                                                    }));
+    LogErrorOnFailure(
+        gTerminateSignalWatcher.Start(chip::DeviceLayer::SystemLayer(), chip::Span<const int>(kSignals), [](int signum, intptr_t) {
+            if (gTerminateHandler != nullptr)
+            {
+                gTerminateHandler(signum);
+            }
+        }));
 }
 
 void ClearTerminateHandler()

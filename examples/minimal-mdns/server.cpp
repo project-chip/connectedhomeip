@@ -292,11 +292,11 @@ int main(int argc, char ** args)
 
     System::PosixSignalWatcher signalWatcher;
     const int kTerminationSignals[] = { SIGTERM, SIGINT };
-    LogErrorOnFailure(
-        signalWatcher.Start(DeviceLayer::SystemLayerSockets(), Span<const int>(kTerminationSignals), [](int, intptr_t) {
-            gMdnsServer.Shutdown();
-            LogErrorOnFailure(DeviceLayer::PlatformMgr().StopEventLoopTask());
-        }));
+    CHIP_ERROR watchErr = signalWatcher.Start(DeviceLayer::SystemLayer(), Span<const int>(kTerminationSignals), [](int, intptr_t) {
+        gMdnsServer.Shutdown();
+        LogErrorOnFailure(DeviceLayer::PlatformMgr().StopEventLoopTask());
+    });
+    LogErrorOnFailure(watchErr);
 
     DeviceLayer::PlatformMgr().RunEventLoop();
 

@@ -17,7 +17,7 @@
 
 #include <system/PosixSignalWatcher.h>
 
-#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
+#if CHIP_SYSTEM_CONFIG_USE_SOCKETS || !CHIP_SYSTEM_CONFIG_USE_DISPATCH
 
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
@@ -27,6 +27,7 @@
 #include <cerrno>
 #include <climits>
 #include <fcntl.h>
+#include <sched.h>
 #include <unistd.h>
 
 namespace chip {
@@ -41,6 +42,7 @@ static_assert(std::atomic<PosixSignalWatcher::AsyncSignalSafeHook>::is_always_lo
 std::atomic<bool> gWatcherActive{ false };
 std::atomic<int> gSignalWriteFd{ -1 };
 std::atomic<PosixSignalWatcher::AsyncSignalSafeHook> gAsyncSignalSafeHook{ nullptr };
+std::atomic<int> gInFlightHandlers{ 0 };
 
 CHIP_ERROR ConfigurePipeFd(int fd)
 {
@@ -60,24 +62,30 @@ void PosixSignalWatcher::OnPosixSignal(int signum)
 {
     const int savedErrno = errno;
 
-    AsyncSignalSafeHook hook = gAsyncSignalSafeHook.load(std::memory_order_acquire);
-    if (hook != nullptr)
-    {
-        hook(signum);
-    }
+    // Pair with Stop()'s seq_cst store(-1) + drain loop so Stop() never closes
+    // the pipe while an in-flight handler still holds writeFd.
+    gInFlightHandlers.fetch_add(1, std::memory_order_seq_cst);
 
-    const int writeFd = gSignalWriteFd.load(std::memory_order_acquire);
+    const int writeFd = gSignalWriteFd.load(std::memory_order_seq_cst);
     if (writeFd >= 0)
     {
+        AsyncSignalSafeHook hook = gAsyncSignalSafeHook.load(std::memory_order_acquire);
+        if (hook != nullptr)
+        {
+            hook(signum);
+        }
+
         const uint8_t byte = static_cast<uint8_t>(signum);
         // Pipe is non-blocking; if it is already full, the event loop is already woken.
         ssize_t written = ::write(writeFd, &byte, sizeof(byte));
         (void) written;
     }
 
+    gInFlightHandlers.fetch_sub(1, std::memory_order_release);
     errno = savedErrno;
 }
 
+#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
 void PosixSignalWatcher::OnPipeReadable(SocketEvents events, intptr_t data)
 {
     (void) events;
@@ -87,6 +95,34 @@ void PosixSignalWatcher::OnPipeReadable(SocketEvents events, intptr_t data)
         self->HandlePipeReadable();
     }
 }
+#else
+void PosixSignalWatcher::PipeEventSource::PrepareEvents(int & maxfd, fd_set & readfds, fd_set & writefds, fd_set & exceptfds,
+                                                        struct timeval & timeout)
+{
+    (void) writefds;
+    (void) exceptfds;
+    (void) timeout;
+    if (mWatcher.mReadFd >= 0)
+    {
+        FD_SET(mWatcher.mReadFd, &readfds);
+        if (mWatcher.mReadFd > maxfd)
+        {
+            maxfd = mWatcher.mReadFd;
+        }
+    }
+}
+
+void PosixSignalWatcher::PipeEventSource::ProcessEvents(const fd_set & readfds, const fd_set & writefds, const fd_set & exceptfds)
+{
+    (void) writefds;
+    (void) exceptfds;
+    // POSIX does not define the fd_set parameter of FD_ISSET() as const, even though it is not modified.
+    if (mWatcher.mReadFd >= 0 && FD_ISSET(mWatcher.mReadFd, const_cast<fd_set *>(&readfds)))
+    {
+        mWatcher.HandlePipeReadable();
+    }
+}
+#endif
 
 void PosixSignalWatcher::HandlePipeReadable()
 {
@@ -139,22 +175,30 @@ void PosixSignalWatcher::RestoreSignalHandlers()
     mSignalCount = 0;
 }
 
-CHIP_ERROR PosixSignalWatcher::Start(LayerSockets & layer, Span<const int> signals, Callback callback, intptr_t context,
+CHIP_ERROR PosixSignalWatcher::Start(Layer & layer, Span<const int> signals, Callback callback, intptr_t context,
                                      AsyncSignalSafeHook asyncSignalSafeHook)
 {
     VerifyOrReturnError(!mActive, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(callback != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!signals.empty() && signals.size() <= kMaxSignals, CHIP_ERROR_INVALID_ARGUMENT);
 
-    for (int sig : signals)
+    for (size_t i = 0; i < signals.size(); ++i)
     {
+        const int sig = signals[i];
         VerifyOrReturnError(sig > 0 && sig <= UINT8_MAX, CHIP_ERROR_INVALID_ARGUMENT);
+        for (size_t j = 0; j < i; ++j)
+        {
+            VerifyOrReturnError(signals[j] != sig, CHIP_ERROR_INVALID_ARGUMENT);
+        }
     }
 
     VerifyOrReturnError(!gWatcherActive.exchange(true, std::memory_order_acq_rel), CHIP_ERROR_BUSY);
 
-    mLayer       = &layer;
-    mToken       = layer.InvalidSocketWatchToken();
+    mLayer = &layer;
+#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
+    auto & socketsLayer = static_cast<LayerSockets &>(layer);
+    mToken              = socketsLayer.InvalidSocketWatchToken();
+#endif
     mCallback    = callback;
     mContext     = context;
     mSignalCount = 0;
@@ -176,9 +220,10 @@ CHIP_ERROR PosixSignalWatcher::Start(LayerSockets & layer, Span<const int> signa
     {
         err = ConfigurePipeFd(mWriteFd);
     }
+#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
     if (err == CHIP_NO_ERROR)
     {
-        err = mLayer->StartWatchingSocket(mReadFd, &mToken);
+        err = socketsLayer.StartWatchingSocket(mReadFd, &mToken);
         if (err == CHIP_NO_ERROR)
         {
             mWatching = true;
@@ -186,12 +231,25 @@ CHIP_ERROR PosixSignalWatcher::Start(LayerSockets & layer, Span<const int> signa
     }
     if (err == CHIP_NO_ERROR)
     {
-        err = mLayer->SetCallback(mToken, OnPipeReadable, reinterpret_cast<intptr_t>(this));
+        err = socketsLayer.SetCallback(mToken, OnPipeReadable, reinterpret_cast<intptr_t>(this));
     }
     if (err == CHIP_NO_ERROR)
     {
-        err = mLayer->RequestCallbackOnPendingRead(mToken);
+        err = socketsLayer.RequestCallbackOnPendingRead(mToken);
     }
+#else
+    if (err == CHIP_NO_ERROR && mReadFd >= FD_SETSIZE)
+    {
+        err = CHIP_ERROR_INTERNAL;
+    }
+    if (err == CHIP_NO_ERROR)
+    {
+        auto & selectLayer = static_cast<LayerImplSelect &>(layer);
+        selectLayer.EventSourceAdd(&mEventSource);
+        selectLayer.Signal();
+        mWatching = true;
+    }
+#endif
     if (err != CHIP_NO_ERROR)
     {
         Stop();
@@ -200,7 +258,7 @@ CHIP_ERROR PosixSignalWatcher::Start(LayerSockets & layer, Span<const int> signa
 
     // Publish globals before installing signal handlers so an immediate signal sees them.
     gAsyncSignalSafeHook.store(asyncSignalSafeHook, std::memory_order_release);
-    gSignalWriteFd.store(mWriteFd, std::memory_order_release);
+    gSignalWriteFd.store(mWriteFd, std::memory_order_seq_cst);
 
     for (int sig : signals)
     {
@@ -242,14 +300,26 @@ void PosixSignalWatcher::Stop()
         return;
     }
 
-    // Restore signal dispositions before clearing the write fd and closing the pipe.
+    // Restore dispositions and invalidate write fd before draining in-flight handlers,
+    // so no handler can write to a closed or reused descriptor.
     RestoreSignalHandlers();
-    gSignalWriteFd.store(-1, std::memory_order_release);
+    gSignalWriteFd.store(-1, std::memory_order_seq_cst);
     gAsyncSignalSafeHook.store(nullptr, std::memory_order_release);
+
+    while (gInFlightHandlers.load(std::memory_order_seq_cst) != 0)
+    {
+        ::sched_yield();
+    }
 
     if (mWatching && mLayer != nullptr)
     {
-        LogErrorOnFailure(mLayer->StopWatchingSocket(&mToken));
+#if CHIP_SYSTEM_CONFIG_USE_SOCKETS
+        LogErrorOnFailure(static_cast<LayerSockets *>(mLayer)->StopWatchingSocket(&mToken));
+#else
+        auto * selectLayer = static_cast<LayerImplSelect *>(mLayer);
+        selectLayer->EventSourceRemove(&mEventSource);
+        selectLayer->Signal();
+#endif
         mWatching = false;
     }
 
@@ -274,4 +344,4 @@ void PosixSignalWatcher::Stop()
 } // namespace System
 } // namespace chip
 
-#endif // CHIP_SYSTEM_CONFIG_USE_SOCKETS
+#endif // CHIP_SYSTEM_CONFIG_USE_SOCKETS || !CHIP_SYSTEM_CONFIG_USE_DISPATCH

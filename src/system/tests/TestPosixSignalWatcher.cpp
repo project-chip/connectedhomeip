@@ -24,6 +24,7 @@
 #include <system/PosixSignalWatcher.h>
 
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <memory>
 #include <pthread.h>
@@ -54,10 +55,20 @@ public:
 };
 
 std::atomic<int> gHookSignal{ 0 };
+std::atomic<bool> gInFlightHookEntered{ false };
+std::atomic<bool> gAllowInFlightHookExit{ false };
 
 void RecordHookSignal(int signum)
 {
     gHookSignal.store(signum, std::memory_order_relaxed);
+}
+
+void BlockingHook(int)
+{
+    gInFlightHookEntered.store(true, std::memory_order_release);
+    while (!gAllowInFlightHookExit.load(std::memory_order_acquire))
+    {
+    }
 }
 
 TEST_F(TestPosixSignalWatcher, RejectsInvalidArguments)
@@ -66,17 +77,33 @@ TEST_F(TestPosixSignalWatcher, RejectsInvalidArguments)
     const int kValidSignals[] = { SIGUSR1 };
     auto noopCallback         = [](int, intptr_t) {};
 
-    EXPECT_EQ(watcher.Start(SystemLayerSockets(), Span<const int>(kValidSignals), nullptr), CHIP_ERROR_INVALID_ARGUMENT);
-    EXPECT_EQ(watcher.Start(SystemLayerSockets(), Span<const int>(), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(watcher.Start(SystemLayer(), Span<const int>(kValidSignals), nullptr), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(watcher.Start(SystemLayer(), Span<const int>(), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
 
     const int kTooManySignals[] = { SIGUSR1, SIGUSR2, SIGINT, SIGTERM, SIGHUP };
-    EXPECT_EQ(watcher.Start(SystemLayerSockets(), Span<const int>(kTooManySignals), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(watcher.Start(SystemLayer(), Span<const int>(kTooManySignals), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
 
     const int kInvalidZero[] = { 0 };
-    EXPECT_EQ(watcher.Start(SystemLayerSockets(), Span<const int>(kInvalidZero), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(watcher.Start(SystemLayer(), Span<const int>(kInvalidZero), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
 
     const int kInvalidNeg[] = { -1 };
-    EXPECT_EQ(watcher.Start(SystemLayerSockets(), Span<const int>(kInvalidNeg), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(watcher.Start(SystemLayer(), Span<const int>(kInvalidNeg), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+}
+
+TEST_F(TestPosixSignalWatcher, RejectsDuplicateSignals)
+{
+    PosixSignalWatcher watcher;
+    auto noopCallback = [](int, intptr_t) {};
+
+    const int kAdjacentDuplicates[] = { SIGUSR1, SIGUSR1 };
+    EXPECT_EQ(watcher.Start(SystemLayer(), Span<const int>(kAdjacentDuplicates), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+
+    const int kNonAdjacentDuplicates[] = { SIGUSR1, SIGUSR2, SIGUSR1 };
+    EXPECT_EQ(watcher.Start(SystemLayer(), Span<const int>(kNonAdjacentDuplicates), noopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+
+    const int kValidSignals[] = { SIGUSR1 };
+    ASSERT_SUCCESS(watcher.Start(SystemLayer(), Span<const int>(kValidSignals), noopCallback));
+    watcher.Stop();
 }
 
 TEST_F(TestPosixSignalWatcher, RejectsSecondActiveWatcher)
@@ -87,12 +114,12 @@ TEST_F(TestPosixSignalWatcher, RejectsSecondActiveWatcher)
     PosixSignalWatcher first;
     PosixSignalWatcher second;
 
-    ASSERT_SUCCESS(first.Start(SystemLayerSockets(), Span<const int>(kSignals), noopCallback));
-    EXPECT_EQ(first.Start(SystemLayerSockets(), Span<const int>(kSignals), noopCallback), CHIP_ERROR_INCORRECT_STATE);
-    EXPECT_EQ(second.Start(SystemLayerSockets(), Span<const int>(kSignals), noopCallback), CHIP_ERROR_BUSY);
+    ASSERT_SUCCESS(first.Start(SystemLayer(), Span<const int>(kSignals), noopCallback));
+    EXPECT_EQ(first.Start(SystemLayer(), Span<const int>(kSignals), noopCallback), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(second.Start(SystemLayer(), Span<const int>(kSignals), noopCallback), CHIP_ERROR_BUSY);
 
     first.Stop();
-    ASSERT_SUCCESS(second.Start(SystemLayerSockets(), Span<const int>(kSignals), noopCallback));
+    ASSERT_SUCCESS(second.Start(SystemLayer(), Span<const int>(kSignals), noopCallback));
     second.Stop();
 }
 
@@ -112,7 +139,7 @@ TEST_F(TestPosixSignalWatcher, DeliversSignalOnEventLoopThread)
     const int kSignals[] = { SIGUSR1 };
     PosixSignalWatcher watcher;
     ASSERT_SUCCESS(watcher.Start(
-        SystemLayerSockets(), Span<const int>(kSignals),
+        SystemLayer(), Span<const int>(kSignals),
         [](int signum, intptr_t context) {
             auto * s                 = reinterpret_cast<CallbackState *>(context);
             s->receivedSignal        = signum;
@@ -166,7 +193,7 @@ TEST_F(TestPosixSignalWatcher, DeliversSignalSentBeforeEventLoopStarts)
     const int kSignals[] = { SIGUSR1 };
     PosixSignalWatcher watcher;
     ASSERT_SUCCESS(watcher.Start(
-        SystemLayerSockets(), Span<const int>(kSignals),
+        SystemLayer(), Span<const int>(kSignals),
         [](int signum, intptr_t context) {
             auto * s          = reinterpret_cast<CallbackState *>(context);
             s->receivedSignal = signum;
@@ -196,7 +223,7 @@ TEST_F(TestPosixSignalWatcher, StopInsideCallbackIsSafe)
     state.watcher = &watcher;
 
     ASSERT_SUCCESS(watcher.Start(
-        SystemLayerSockets(), Span<const int>(kSignals),
+        SystemLayer(), Span<const int>(kSignals),
         [](int, intptr_t context) {
             auto * s = reinterpret_cast<CallbackState *>(context);
             s->callCount++;
@@ -231,7 +258,7 @@ TEST_F(TestPosixSignalWatcher, ConcurrentSignalDuringEventQueueAndHeapStress)
         const int kSignals[] = { SIGUSR1 };
         PosixSignalWatcher watcher;
         ASSERT_SUCCESS(watcher.Start(
-            SystemLayerSockets(), Span<const int>(kSignals),
+            SystemLayer(), Span<const int>(kSignals),
             [](int, intptr_t context) {
                 auto * s = reinterpret_cast<StressState *>(context);
                 s->signalCount++;
@@ -291,6 +318,75 @@ TEST_F(TestPosixSignalWatcher, ConcurrentSignalDuringEventQueueAndHeapStress)
 
         EXPECT_EQ(state.signalCount, 1);
     }
+}
+
+TEST_F(TestPosixSignalWatcher, ConcurrentStopWaitsForInFlightHandler)
+{
+    gInFlightHookEntered.store(false, std::memory_order_relaxed);
+    gAllowInFlightHookExit.store(false, std::memory_order_relaxed);
+
+    const int kSignals[] = { SIGUSR1 };
+    PosixSignalWatcher watcher;
+    ASSERT_SUCCESS(watcher.Start(
+        SystemLayer(), Span<const int>(kSignals), [](int, intptr_t) {}, 0, BlockingHook));
+
+    std::atomic<bool> targetReady{ false };
+    std::atomic<bool> workerExit{ false };
+    pthread_t targetThread = {};
+
+    std::thread worker([&]() {
+        targetThread = ::pthread_self();
+        targetReady.store(true, std::memory_order_release);
+        while (!workerExit.load(std::memory_order_acquire))
+        {
+            std::this_thread::yield();
+        }
+    });
+
+    while (!targetReady.load(std::memory_order_acquire))
+    {
+        std::this_thread::yield();
+    }
+
+    const int killResult = ::pthread_kill(targetThread, SIGUSR1);
+    EXPECT_EQ(killResult, 0);
+    if (killResult != 0)
+    {
+        gAllowInFlightHookExit.store(true, std::memory_order_release);
+        workerExit.store(true, std::memory_order_release);
+        worker.join();
+        watcher.Stop();
+        return;
+    }
+
+    while (!gInFlightHookEntered.load(std::memory_order_acquire))
+    {
+        std::this_thread::yield();
+    }
+
+    std::atomic<bool> callingStop{ false };
+    std::atomic<bool> stopFinished{ false };
+    std::atomic<bool> observedStopBlocked{ false };
+
+    std::thread releaser([&]() {
+        while (!callingStop.load(std::memory_order_acquire))
+        {
+            std::this_thread::yield();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        observedStopBlocked.store(!stopFinished.load(std::memory_order_acquire), std::memory_order_release);
+        gAllowInFlightHookExit.store(true, std::memory_order_release);
+    });
+
+    callingStop.store(true, std::memory_order_release);
+    watcher.Stop();
+    stopFinished.store(true, std::memory_order_release);
+
+    workerExit.store(true, std::memory_order_release);
+    releaser.join();
+    worker.join();
+
+    EXPECT_TRUE(observedStopBlocked.load(std::memory_order_acquire));
 }
 
 } // namespace
