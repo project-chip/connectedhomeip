@@ -539,9 +539,12 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
 
     ChipLogProgress(JointFabric, "OnSendICACSRRequestResponse");
 
+    // Every early exit below ends this JCM attempt: no AddICAC is sent, so no AddICAC callback
+    // will ever run to release the session. Release it here so the attempt does not stall.
     if (!icaccsr.icaccsr.HasValue())
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: missing ICAC CSR");
+        jfaManagerCore->ReleaseSession();
         return;
     }
 
@@ -550,12 +553,14 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
     if (CHIP_NO_ERROR != VerifyCertificateSigningRequest(csrSpan.data(), csrSpan.size(), pubKey))
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: CSR verification failed");
+        jfaManagerCore->ReleaseSession();
         return;
     }
 
     if (!jfaManagerCore->peerAdminICACPubKey.Matches(pubKey))
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: CSR public key mismatch");
+        jfaManagerCore->ReleaseSession();
         return;
     }
 
@@ -563,13 +568,26 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
     if (csrSpan.size() > sizeof(jfaManagerCore->mPendingICACSRBuf))
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: CSR too large (%u bytes)", static_cast<unsigned>(csrSpan.size()));
+        jfaManagerCore->ReleaseSession();
         return;
     }
     memcpy(jfaManagerCore->mPendingICACSRBuf, csrSpan.data(), csrSpan.size());
     jfaManagerCore->mPendingICACSRLen = csrSpan.size();
 
     ChipLogProgress(JointFabric, "OnSendICACSRRequestResponse: validated ICAC CSR, requesting cross-signing");
-    TEMPORARY_RETURN_IGNORED jfaManagerCore->CrossSignICAC();
+
+    // On success CrossSignICAC has issued AddICAC, and OnSendAddICACResponse / OnSendAddICACFailure
+    // continue or terminate the flow. On failure (e.g. JFARpc unavailable, cross-signing RPC timeout,
+    // or AddICAC could not be sent) no AddICAC callback will run, so terminate the attempt here.
+    CHIP_ERROR err = jfaManagerCore->CrossSignICAC();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "OnSendICACSRRequestResponse: cross-signing failed, aborting JCM: %" CHIP_ERROR_FORMAT,
+                     err.Format());
+        jfaManagerCore->mPendingICACSRLen  = 0;
+        jfaManagerCore->mCrossSignedICACLen = 0;
+        jfaManagerCore->ReleaseSession();
+    }
 }
 
 CHIP_ERROR JFAManagerBase::CrossSignICAC()
