@@ -136,7 +136,7 @@ $ ./chip-lighting-app --capabilities 0x4 --passcode 11022044 --KVS light_a_kvs
 -   Commission lighting-app
 
 ```
->>> pairing onnetwork 2 11022044 --regular 1
+>>> pairing onnetwork 2 11022044
 ```
 
 Check that a Fabric having `AdminVendorID` set to 0xFFF1 has been installed:
@@ -154,6 +154,40 @@ jf-admin-app has been installed:
 
 A `Subjects` field equal to `18446744065119551489` (`FFFFFFFDFFFF0001` in hex)
 should be found.
+
+Note: Standard commissioning allows the jf-admin-app to populate the Joint
+Fabric Datastore node list in persistent memory. This allows
+`jointfabricdatastore read node-list` to report nodes even after a reset of the
+jf-admin-app.
+
+Note: Passing `--regular true` to the `pairing` command makes the jf-control-app
+complete the whole commissioning itself and no ownership transfer to the
+jf-admin-app takes place, so the commissioned node is not added to the Joint
+Fabric Datastore node list and nothing is persisted for it on the jf-admin-app
+side.
+
+To check what is in the Joint Fabric Datastore, read the node list from the
+jf-control-app:
+
+```
+>>> jointfabricdatastore read node-list 1 1
+```
+
+The jf-admin-app should respond with data similar to the following:
+
+```
+[1796374144.646] [2721:2723] [TOO] Endpoint: 1 Cluster: 0x0000_0752 Attribute 0x0000_0006 DataVersion: 2818820348
+[1796374144.648] [2721:2723] [TOO]   NodeList: 1 entries
+[1796374144.653] [2721:2723] [TOO]     [1]: {
+[1796374144.653] [2721:2723] [TOO]       NodeID: 2
+[1796374144.653] [2721:2723] [TOO]       FriendlyName: node-0x0000000000000002
+[1796374144.653] [2721:2723] [TOO]       CommissioningStatusEntry: {
+[1796374144.653] [2721:2723] [TOO]         State: 0
+[1796374144.653] [2721:2723] [TOO]         UpdateTimestamp: 0
+[1796374144.653] [2721:2723] [TOO]         FailureCode: 0
+[1796374144.653] [2721:2723] [TOO]        }
+[1796374144.653] [2721:2723] [TOO]      }
+```
 
 ### Initialize Ecosystem B (Vendor ID = 0xFFF2)
 
@@ -235,7 +269,7 @@ $ ./chip-lighting-app --capabilities 0x4 --passcode 11022066 --KVS light_b_kvs
 -   Commission lighting-app
 
 ```
->>> pairing onnetwork 22 11022066 --regular 1
+>>> pairing onnetwork 22 11022066
 ```
 
 Check that a Fabric having `AdminVendorID` set to 0xFFF2 has been installed:
@@ -279,6 +313,12 @@ On the Ecosystem A Joint Fabric Controller application
 ```
 pairing code 10 [manual pairing code] --jcm true
 ```
+
+Note: Joint Commissioning is triggered explicitly with `--jcm true`. This is the
+only path that performs the peer Administrator ICAC trust verification (peer
+Admin ICAC public key and trusted ICAC key). A regular commissioning (without
+`--jcm true`) skips this verification and relies on the standard commissioning
+procedure to perform the ownership transfer to the jf-admin-app.
 
 ## Unit Testing Joint Fabric
 
