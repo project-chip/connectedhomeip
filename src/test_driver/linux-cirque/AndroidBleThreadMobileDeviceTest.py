@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 
 from cirque.virtual_wifi.lease import wait_for_device_wlan0_ipv4
-from helper.AndroidCirqueTestBase import (CHIPTOOL_FULL_LOGCAT_DUMP_CMD, DEFAULT_ANDROID_RUNNER_IMAGE, DEFAULT_BOOT_TIMEOUT_SEC,
+from helper.AndroidCirqueTestBase import (CHIPTOOL_LOGCAT_FILTER_CMD, DEFAULT_ANDROID_RUNNER_IMAGE, DEFAULT_BOOT_TIMEOUT_SEC,
                                           DEFAULT_CIRQUE_URL, DEFAULT_COMMISSION_TIMEOUT_SEC, REQUEST_TIMEOUT_SEC,
                                           AndroidCirqueTestBase, CommissioningInteractionResult, check_android_preconditions)
 from helper.paths import CHIP_ALL_CLUSTERS_APP_ESC, CHIP_REPO_STR, CHIP_TOOL_APK_PATH
@@ -329,7 +329,7 @@ def _strip_otctl_done(raw: str) -> str:
 
 class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
 
-    ONOFF_LOGCAT_CMD = CHIPTOOL_FULL_LOGCAT_DUMP_CMD
+    ONOFF_LOGCAT_CMD = CHIPTOOL_LOGCAT_FILTER_CMD
 
     def __init__(self, device_config=None):
         super().__init__(CIRQUE_URL, DEVICE_CONFIG if device_config is None else device_config)
@@ -410,11 +410,11 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         return None
 
     def _configure_tbr_avahi_and_otbr(self, dev_id: str) -> None:
+        self._isolate_eth0(dev_id)
         self.execute_device_cmd(
             dev_id,
-            'sh -c "ip addr flush dev eth0 2>/dev/null || true;'
-            ' ip link set eth0 down 2>/dev/null || true;'
-            ' kill -9 $(pidof avahi-daemon dbus-daemon 2>/dev/null) 2>/dev/null || true;'
+            'sh -c "'
+            'kill -9 $(pidof avahi-daemon dbus-daemon 2>/dev/null) 2>/dev/null || true;'
             ' rm -f /var/run/avahi-daemon/pid /var/run/dbus/pid 2>/dev/null || true;'
             ' mkdir -p /var/run/dbus;'
             ' dbus-daemon --system --fork 2>/dev/null || true;'
@@ -430,7 +430,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         self.execute_device_cmd(
             dev_id,
             'sh -c "sed -i'
-            " 's/.*allow-interfaces=.*/allow-interfaces=eth0,wlan0,wpan0/;"
+            " 's/.*allow-interfaces=.*/allow-interfaces=wlan0,wpan0/;"
             ' s/.*enable-reflector=.*/enable-reflector=yes/;'
             ' s/.*use-ipv6=.*/use-ipv6=yes/;'
             " s/.*disable-unicast-responses=.*/disable-unicast-responses=yes/'"
@@ -453,10 +453,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         )
 
     def _configure_end_device_avahi_and_otbr(self, dev_id: str) -> None:
-        self.execute_device_cmd(
-            dev_id,
-            'sh -c "ip addr flush dev eth0 2>/dev/null || true; ip link set eth0 down 2>/dev/null || true"',
-        )
+        self._isolate_eth0(dev_id)
         self.execute_device_cmd(
             dev_id,
             'sh -c "sed -i \'s/.*allow-interfaces=.*/allow-interfaces=wpan0/;'
@@ -546,9 +543,9 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         for cmd in form_cmds:
             self.execute_device_cmd(tbr_id, cmd)
 
-        start_poll = time.time()
+        start_poll = time.monotonic()
         leader_formed = False
-        while time.time() - start_poll < 15.0:
+        while time.monotonic() - start_poll < 15.0:
             out = self._cmd_output_str(self.execute_device_cmd(tbr_id, 'ot-ctl state')).strip()
             if 'leader' in out:
                 leader_formed = True
@@ -695,7 +692,12 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         self._start_ui_video(req_device_id, '2_ble_thread_commissioning.mp4')
         try:
             self.logger.info('CHIPTool Thread trigger: %s', trigger)
-            comm_res = self.query_api('commission_chiptool', [self.home_id, req_device_id], params=params)
+            comm_res = self.query_api(
+                'commission_chiptool',
+                [self.home_id, req_device_id],
+                params=params,
+                timeout=min(REQUEST_TIMEOUT_SEC, ANDROID_COMMISSION_TIMEOUT_SEC + 30.0),
+            )
             endpoint_available = isinstance(comm_res, dict)
             if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
                 self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
@@ -925,6 +927,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         self._assert_chiptool_logcat_oracles(topo.req_device_id, interaction)
         self._verify_post_commissioning_thread_state(list(topo.tbr_ids), topo.server_ids)
         self._assert_ble_thread_device_logs(topo.server_ids)
+        self._assert_eth0_isolated(topo.all_thread_node_ids())
         self._assert_emulator_radio_path(topo.req_device_id)
 
 

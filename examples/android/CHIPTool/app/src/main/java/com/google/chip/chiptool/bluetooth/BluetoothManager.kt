@@ -30,7 +30,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 @ExperimentalCoroutinesApi
 class BluetoothManager : BleCallback {
   private val bluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
-  private var bleGatt: BluetoothGatt? = null
+  @Volatile private var bleGatt: BluetoothGatt? = null
+  @Volatile
   var connectionId = 0
     private set
 
@@ -120,12 +121,29 @@ class BluetoothManager : BleCallback {
       val bluetoothGattCallback = getBluetoothGattCallback(context, continuation)
 
       Log.i(TAG, "Connecting")
-      bleGatt = device.connectGatt(context, false, bluetoothGattCallback)
+      val appContext = context.applicationContext
+      val gatt = device.connectGatt(context, false, bluetoothGattCallback)
+      bleGatt = gatt
 
-      connectionId = ChipClient.getAndroidChipPlatform(context).bleManager.addConnection(bleGatt)
-      ChipClient.getAndroidChipPlatform(context).bleManager.setBleCallback(this)
+      val connId = ChipClient.getAndroidChipPlatform(appContext).bleManager.addConnection(gatt)
+      connectionId = connId
+      ChipClient.getAndroidChipPlatform(appContext).bleManager.setBleCallback(this)
 
-      continuation.invokeOnCancellation { bleGatt?.disconnect() }
+      continuation.invokeOnCancellation {
+        if (connectionId == connId && connId != 0) {
+          ChipClient.getAndroidChipPlatform(appContext).bleManager.removeConnection(connId)
+          connectionId = 0
+        }
+        try {
+          gatt?.disconnect()
+          gatt?.close()
+        } catch (_: SecurityException) {
+          Log.w(TAG, "Missing BLUETOOTH_CONNECT permission while closing cancelled GATT")
+        }
+        if (bleGatt === gatt) {
+          bleGatt = null
+        }
+      }
     }
   }
 

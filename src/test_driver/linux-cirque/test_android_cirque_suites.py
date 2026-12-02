@@ -77,8 +77,8 @@ def _make_fake_chip_test_base() -> types.ModuleType:
             return ret
 
         def assertTrue(self, expr, msg=None):
-            if not expr:
-                raise AssertionError(msg or 'Expected truthy expression')
+            if expr is not True:
+                raise AssertionError(msg or f'Expected True, got {expr!r}')
 
         def assertEqual(self, a, b, msg=None):
             if a != b:
@@ -110,6 +110,7 @@ def _load_cirque_test_module(
         get_element_center=lambda _xml, resource_id=None, text=None: (100, 200)
     )
     vwifi_lease = types.ModuleType('cirque.virtual_wifi.lease')
+    vwifi_lease.get_device_wlan0_ipv4 = lambda *args, **kwargs: None
     vwifi_lease.wait_for_device_wlan0_ipv4 = lambda *args, **kwargs: '10.0.1.2'
     vwifi_lease.get_device_wlan0_ipv6 = lambda *args, **kwargs: []
 
@@ -248,8 +249,8 @@ class AndroidBleThreadFixesTest(unittest.TestCase):
         cmds = []
         log_calls = [0]
 
-        def fake_query(endpoint, _args=None, params=None):
-            del params
+        def fake_query(endpoint, _args=None, params=None, timeout=None):
+            del params, timeout
             if endpoint in ('commission_chiptool', 'toggle_chiptool'):
                 return {'status': 'success'}
             if endpoint == 'read_chiptool':
@@ -389,7 +390,8 @@ class AndroidBleWiFiFixesTest(unittest.TestCase):
         video_starts = []
         log_calls = [0]
 
-        def fake_query(endpoint, _args=None, params=None):
+        def fake_query(endpoint, _args=None, params=None, timeout=None):
+            del timeout
             if endpoint == 'start_screen_recording':
                 video_starts.append(params.get('name') if isinstance(params, dict) else '')
                 return {'started': True}
@@ -531,7 +533,9 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
 
         harness.execute_device_cmd = fake_exec
         ticks = itertools.chain([0.0, 0.5, 35.0], itertools.repeat(35.0))
-        fake_time = types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda _s: None)
+        fake_time = types.SimpleNamespace(
+            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda _s: None
+        )
         with mock.patch.object(CASTING_MOD, 'time', fake_time):
             self.assertFalse(harness._ensure_emulator_wifi_ready('c1', timeout_sec=30.0))
         self.assertFalse(any('killall dhcpclient' in c for c in cmds))
@@ -588,7 +592,7 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         }
         ticks = itertools.chain([0.0, 0.5, 2.5, 10.0], itertools.repeat(10.0))
         fake_time = types.SimpleNamespace(
-            time=lambda: next(ticks), sleep=lambda _s: None
+            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda _s: None
         )
         with mock.patch.object(CASTING_MOD, 'time', fake_time):
             ready = harness._wait_for_tv_mdns_ready(
@@ -627,7 +631,7 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         harness.execute_device_cmd = fake_exec
         ticks_ok = itertools.chain([0.0, 0.5, 2.5, 4.5], itertools.repeat(4.5))
         fake_time_ok = types.SimpleNamespace(
-            time=lambda: next(ticks_ok), sleep=lambda _s: None
+            time=lambda: next(ticks_ok), monotonic=lambda: next(ticks_ok), sleep=lambda _s: None
         )
         with mock.patch.object(CASTING_MOD, 'time', fake_time_ok):
             ready = harness._wait_for_tv_mdns_ready(
@@ -850,7 +854,9 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
             'output': outputs.pop(0) if outputs else withdrawn_log,
         }
         ticks = itertools.chain([0.0, 0.5, 2.5, 10.0], itertools.repeat(10.0))
-        fake_time = types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda _s: None)
+        fake_time = types.SimpleNamespace(
+            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda _s: None
+        )
         with mock.patch.object(CASTING_MOD, 'time', fake_time):
             self.assertFalse(harness._wait_for_tv_mdns_ready('tv-1', timeout_sec=5.0, settle_sec=3.0))
 
@@ -873,14 +879,18 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
             'output': dumps.pop(0) if dumps else enabled_xml,
         }
         ticks = itertools.chain([0.0, 0.5, 1.5, 2.5], itertools.repeat(2.5))
-        fake_time = types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda _s: None)
+        fake_time = types.SimpleNamespace(
+            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda _s: None
+        )
         with mock.patch.object(CASTING_MOD, 'time', fake_time):
             self.assertTrue(harness._wait_for_next_button_enabled('cast-1', timeout_sec=10.0))
         self.assertEqual(dumps, [])
 
         harness.execute_device_cmd = lambda _cid, _cmd: {'return_code': '0', 'output': disabled_xml}
         ticks_timeout = itertools.chain([0.0, 0.5, 12.0], itertools.repeat(12.0))
-        fake_time_timeout = types.SimpleNamespace(time=lambda: next(ticks_timeout), sleep=lambda _s: None)
+        fake_time_timeout = types.SimpleNamespace(
+            time=lambda: next(ticks_timeout), monotonic=lambda: next(ticks_timeout), sleep=lambda _s: None
+        )
         with mock.patch.object(CASTING_MOD, 'time', fake_time_timeout):
             self.assertFalse(harness._wait_for_next_button_enabled('cast-1', timeout_sec=10.0))
 
@@ -971,7 +981,9 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         harness.execute_device_cmd = fake_exec
         harness._apply_emulator_wifi_routes = mock.MagicMock()
         ticks = itertools.chain([0.0, 0.5, 2.5, 4.5], itertools.repeat(4.5))
-        fake_time = types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda _s: None)
+        fake_time = types.SimpleNamespace(
+            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda _s: None
+        )
         with mock.patch.object(CASTING_MOD, 'time', fake_time):
             self.assertTrue(harness._ensure_emulator_wifi_ready('c1', timeout_sec=30.0))
         self.assertEqual(sum('__CIRQUE_CONN__' in c for c in cmds), 3)
@@ -1000,7 +1012,9 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
 
         harness.execute_device_cmd = fake_exec
         ticks = itertools.chain([0.0, 0.5, 2.5, 4.5, 6.5, 8.5, 10.5], itertools.repeat(10.5))
-        fake_time = types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda _s: None)
+        fake_time = types.SimpleNamespace(
+            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda _s: None
+        )
         with mock.patch.object(CASTING_MOD, 'time', fake_time):
             self.assertTrue(harness._wait_for_casting_discovery('cast-1', timeout_sec=30.0))
         self.assertEqual(sum('logcat -d' in c for c in cmds), 6)
@@ -1332,8 +1346,8 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
         self.assertTrue(res.toggle_ok)
         self.assertTrue(res.read_ok)
         self.assertEqual(log_outputs, [])
-        # Open cluster (2 sleeps) + post-toggle sleep + 3 read poll sleeps (< full 5 polls).
-        self.assertEqual(sleep_mock.call_count, 6)
+        # Open cluster (2 sleeps) + 1 toggle poll sleep + 2 read poll sleeps (< full 5 polls).
+        self.assertEqual(sleep_mock.call_count, 5)
 
     def test_chiptool_logcat_filter_retains_non_matching_tag_commissioning_failures(self):
         match = re.search(r"grep -E '([^']+)'", BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD)
@@ -1865,6 +1879,114 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
         for tag, filename, cls_name in suites:
             with self.subTest(suite=cls_name):
                 self._assert_precondition_patch_gates_suite(tag, filename, cls_name)
+
+
+class ReviewHardeningRegressionTest(unittest.TestCase):
+
+    def test_try_rest_onoff_read_requires_true_attribute_value(self):
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_rest_read_value')
+        for payload, expected in (
+            ({'status': 'success', 'value': 'true'}, True),
+            ({'status': 'success', 'value': '1'}, True),
+            ({'status': 'success', 'value': True}, True),
+            ({'status': 'success', 'value': 'false'}, False),
+            ({'status': 'success', 'value': '0'}, False),
+            ({'status': 'success'}, False),
+            ({'status': 'failed', 'value': 'true'}, False),
+        ):
+            harness.query_api = lambda *_a, p=payload, **_kw: p
+            self.assertIs(harness._try_rest_onoff_read('emu1'), expected, f'payload={payload!r}')
+
+    def test_fake_assert_true_enforces_strict_bool_parity(self):
+        fake_mod = _make_fake_chip_test_base()
+        home = fake_mod.CHIPVirtualHome()
+        home.assertTrue(True)
+        for non_bool in ('non-empty', 1, [1], re.search('a', 'a')):
+            with self.assertRaises(AssertionError):
+                home.assertTrue(non_bool)
+
+    def test_hci_index_from_mapping_handles_str_and_rejects_bool_or_malformed(self):
+        self.assertEqual(BASE_MOD._hci_index_from_mapping({'ble_adapt_id': 2}), 2)
+        self.assertEqual(BASE_MOD._hci_index_from_mapping({'ble_adapt_id': '3'}), 3)
+        self.assertIsNone(BASE_MOD._hci_index_from_mapping({'ble_adapt_id': True}))
+        self.assertEqual(BASE_MOD._hci_index_from_mapping({'ble_adapt': 'hci4'}), 4)
+        self.assertIsNone(BASE_MOD._hci_index_from_mapping({'ble_adapt': 'hciXYZ'}))
+
+    def test_isolate_eth0_and_assert_eth0_isolated(self):
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_eth0_iso')
+        harness.execute_device_cmd = lambda _dev, cmd: (
+            {'return_code': '0', 'output': '0x1002\n'} if 'flags' in cmd else {'return_code': '0', 'output': ''}
+        )
+        harness._isolate_eth0('dev1')
+        harness._assert_eth0_isolated(['dev1'])
+
+        harness.execute_device_cmd = lambda _dev, _cmd: {'return_code': '1', 'output': 'Operation not permitted'}
+        with self.assertRaises(AssertionError):
+            harness._isolate_eth0('dev1')
+
+        harness.execute_device_cmd = lambda _dev, cmd: (
+            {'return_code': '0', 'output': '2: eth0 inet 172.17.0.2/16'}
+            if 'addr show' in cmd
+            else {'return_code': '0', 'output': '0x1002'}
+        )
+        with self.assertRaises(AssertionError):
+            harness._assert_eth0_isolated(['dev1'])
+
+        harness.execute_device_cmd = lambda _dev, cmd: (
+            {'return_code': '0', 'output': '0x1003\n'} if 'flags' in cmd else {'return_code': '0', 'output': ''}
+        )
+        with self.assertRaises(AssertionError):
+            harness._assert_eth0_isolated(['dev1'])
+
+    def test_ui_toggle_waits_for_slow_toggle_before_tapping_read(self):
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_slow_toggle')
+        taps = []
+        # before_out -> 2 polls without toggle -> 3rd poll has toggle -> read poll has true
+        log_outputs = [
+            'I ChipTool: ready\n',
+            'I ChipTool: ready\n',
+            'I ChipTool: ready\n',
+            'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n',
+            (
+                'I ChipTool: ready\n'
+                'D OnOffClientFragment: Toggle command success\n'
+                'D OnOffClientFragment: On/Off attribute value: true\n'
+            ),
+        ]
+
+        def fake_exec(_dev, cmd):
+            if 'uiautomator dump' in cmd:
+                return {'output': 'onOffClusterBtn'}
+            if 'input tap' in cmd:
+                taps.append(cmd)
+                return {'return_code': '0', 'output': ''}
+            if 'logcat -d' in cmd:
+                return {'output': log_outputs.pop(0)}
+            return {'return_code': '0', 'output': ''}
+
+        harness.execute_device_cmd = fake_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep'):
+            res = harness._run_ui_toggle_and_read_steps('emu1', skip_toggle=False, check_state_before_toggle=False)
+        self.assertTrue(res.toggle_ok)
+        self.assertTrue(res.read_ok)
+        self.assertEqual(log_outputs, [])
+        self.assertIn('537 730', taps[-2])
+        self.assertIn('166 884', taps[-1])
+
+    def test_wifi_verify_guest_ping_rejects_duplicate_controller_ip(self):
+        harness = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
+        harness.logger = logging.getLogger('test_dup_ip')
+        harness.execute_device_cmd = lambda _dev, cmd: (
+            {'return_code': '0', 'output': 'inet 10.0.1.2/24 brd 10.0.1.255 scope global wlan0'}
+            if 'addr show' in cmd
+            else {'return_code': '0', 'output': '2 packets transmitted, 2 received, 0% packet loss'}
+        )
+        with mock.patch.object(WIFI_MOD, 'wait_for_device_wlan0_ipv4', return_value='10.0.1.2'):
+            with self.assertRaises(AssertionError):
+                harness._verify_guest_wlan0_ping('emu1', 'dev1')
 
 
 if __name__ == '__main__':

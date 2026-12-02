@@ -65,4 +65,9 @@ public class ResponseRegistry {
     // caller should manage null values
     return responses.remove(counter);
   }
+
+  public void removePending(int counter) {
+    latches.remove(counter);
+    responses.remove(counter);
+  }
 }

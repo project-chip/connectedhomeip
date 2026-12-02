@@ -38,6 +38,8 @@ jobs:
 
         container:
             image: ghcr.io/project-chip/chip-build-cirque:222
+            volumes:
+                - "/:/runner-root-volume"
 
         strategy:
             fail-fast: false
@@ -106,6 +108,7 @@ jobs:
                     ;;
                 esac
                 ls -lh "cirque-linux-${BUILD_NAME}.tar"
+                rm -rf out
             - name: Evict stale ccache entries
               if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.ccache-restore.outputs.cache-hit != 'true') }}
               run: CCACHE_DIR="$PWD/.ccache" ccache --evict-older-than 7d || true
@@ -282,6 +285,8 @@ jobs:
 
         container:
             image: ghcr.io/project-chip/chip-build-android:215
+            volumes:
+                - "/:/runner-root-volume"
 
         strategy:
             fail-fast: false
@@ -299,6 +304,11 @@ jobs:
               with:
                 platform: android
                 bootstrap-log-name: bootstrap-logs-cirque-android-${{ matrix.target }}
+            - name: Cleanup pigweed ARM CIPD packages
+              # Android builds use the NDK compilers; removing unused ARM cross-compile
+              # packages frees disk space (matching smoketest-android.yaml and full-android.yaml).
+              continue-on-error: true
+              run: rm -rf .environment/cipd/packages/arm
             - name: Restore Android build cache
               id: android-build-cache
               if: ${{ !env.ACT }}
@@ -308,7 +318,7 @@ jobs:
                   .ccache
                   .gradle-cache
                   third_party/java_deps/artifacts
-                key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', 'third_party/java_deps/**') }}
+                key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', '!third_party/android_deps/artifacts/**', '!third_party/android_deps/.gradle/**', 'third_party/java_deps/**', '!third_party/java_deps/artifacts/**') }}
                 restore-keys: |
                   cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-
             - name: Build Android x64 APK
@@ -364,6 +374,7 @@ jobs:
                       ;;
                   esac
                   ls -lh "cirque-android-apk-${ANDROID_TARGET}.tar"
+                  rm -rf out
             - name: Evict stale ccache entries
               if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.android-build-cache.outputs.cache-hit != 'true') }}
               run: CCACHE_DIR="$PWD/.ccache" ccache --evict-older-than 7d || true
@@ -372,7 +383,7 @@ jobs:
               continue-on-error: true
               uses: ./.github/actions/delete-cache
               with:
-                cache-key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', 'third_party/java_deps/**') }}
+                cache-key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', '!third_party/android_deps/artifacts/**', '!third_party/android_deps/.gradle/**', 'third_party/java_deps/**', '!third_party/java_deps/artifacts/**') }}
                 github-token: ${{ secrets.GITHUB_TOKEN }}
             - name: Save Android build cache
               if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.android-build-cache.outputs.cache-hit != 'true') }}
@@ -383,7 +394,7 @@ jobs:
                   .ccache
                   .gradle-cache
                   third_party/java_deps/artifacts
-                key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', 'third_party/java_deps/**') }}
+                key: cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-${{ hashFiles('build_overrides/**', 'third_party/android_deps/**', '!third_party/android_deps/artifacts/**', '!third_party/android_deps/.gradle/**', 'third_party/java_deps/**', '!third_party/java_deps/artifacts/**') }}
             - name: Upload Android APK
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ !env.ACT }}

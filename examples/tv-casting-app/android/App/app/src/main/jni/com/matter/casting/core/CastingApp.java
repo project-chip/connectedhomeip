@@ -56,6 +56,16 @@ public final class CastingApp {
     return sInstance;
   }
 
+  /** Returns true after {@link #initialize(AppParameters)} has completed successfully. */
+  public boolean isInitialized() {
+    return mState != CastingAppState.UNINITIALIZED;
+  }
+
+  /** Returns true when the Matter server has been started via {@link #start()}. */
+  public boolean isRunning() {
+    return mState == CastingAppState.RUNNING;
+  }
+
   /**
    * Initializes the CastingApp with appParameters
    *
@@ -179,7 +189,9 @@ public final class CastingApp {
     return MatterError.NO_ERROR;
   }
 
-  /** @brief Tears down all active subscriptions. */
+  /**
+   * @brief Tears down all active subscriptions.
+   */
   public native MatterError shutdownAllSubscriptions();
 
   /**

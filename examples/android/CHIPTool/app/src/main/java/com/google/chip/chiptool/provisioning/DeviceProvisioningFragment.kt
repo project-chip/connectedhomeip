@@ -19,6 +19,7 @@
 package com.google.chip.chiptool.provisioning
 
 import android.bluetooth.BluetoothGatt
+import android.content.Context
 import android.content.DialogInterface
 import android.os.Bundle
 import android.util.Log
@@ -43,7 +44,6 @@ import com.google.chip.chiptool.R
 import com.google.chip.chiptool.bluetooth.BluetoothManager
 import com.google.chip.chiptool.setuppayloadscanner.CHIPDeviceInfo
 import com.google.chip.chiptool.util.DeviceIdUtil
-import com.google.chip.chiptool.util.FragmentUtil
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -57,6 +57,14 @@ class DeviceProvisioningFragment : Fragment() {
 
   private var gatt: BluetoothGatt? = null
 
+  private var bleConnectionId: Int = 0
+
+  private var activeDeviceId: Long = -1L
+
+  private var pairingInProgress: Boolean = false
+
+  private var appContext: Context? = null
+
   private val networkCredentialsParcelable: NetworkCredentialsParcelable?
     get() = arguments?.getParcelable(ARG_NETWORK_CREDENTIALS)
 
@@ -66,15 +74,16 @@ class DeviceProvisioningFragment : Fragment() {
 
   private var dialog: AlertDialog? = null
 
-  private var sessionTornDown: Boolean = false
+  @Volatile private var sessionTornDown: Boolean = false
 
   private val instanceToken: Long = nextControllerOwnerToken.incrementAndGet()
 
-  private val commissioningSessionId: Long
-    get() = arguments?.getLong(ARG_COMMISSIONING_SESSION_ID, 0L) ?: 0L
+  @Volatile private var commissioningSessionId: Long = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    appContext = requireContext().applicationContext
+    commissioningSessionId = arguments?.getLong(ARG_COMMISSIONING_SESSION_ID, 0L) ?: 0L
     deviceController = ChipClient.getDeviceController(requireContext())
     activeControllerOwnerToken = instanceToken
   }
@@ -104,6 +113,39 @@ class DeviceProvisioningFragment : Fragment() {
     dialog = null
   }
 
+  private fun closeBleConnection(targetGatt: BluetoothGatt?, connId: Int) {
+    if (connId != 0) {
+      val ctx = appContext ?: context?.applicationContext
+      if (ctx != null) {
+        try {
+          ChipClient.getAndroidChipPlatform(ctx).bleManager.removeConnection(connId)
+        } catch (e: Exception) {
+          Log.w(TAG, "Failed to remove BLE connection $connId", e)
+        }
+      }
+    }
+    try {
+      targetGatt?.disconnect()
+      targetGatt?.close()
+    } catch (_: SecurityException) {
+      Log.w(TAG, "Missing BLUETOOTH_CONNECT permission while closing GATT")
+    }
+  }
+
+  private fun buildCommissionParameters(network: NetworkCredentials? = null): CommissionParameters {
+    val icdRegistrationInfo =
+      if (deviceInfo.isLIT) {
+        ICDRegistrationInfo.createForDeferredConfiguration()
+      } else {
+        null
+      }
+    return CommissionParameters.Builder()
+      .setCsrNonce(null)
+      .setNetworkCredentials(network)
+      .setICDRegistrationInfo(icdRegistrationInfo)
+      .build()
+  }
+
   internal fun teardownCommissioningSession() {
     if (sessionTornDown) return
     sessionTornDown = true
@@ -112,23 +154,30 @@ class DeviceProvisioningFragment : Fragment() {
     if (activeControllerOwnerToken == instanceToken) {
       activeControllerOwnerToken = 0L
       if (::deviceController.isInitialized) {
+        if (pairingInProgress && activeDeviceId > 0L) {
+          try {
+            deviceController.stopDevicePairing(activeDeviceId)
+          } catch (e: Exception) {
+            Log.w(TAG, "Failed to stop in-flight device pairing for node $activeDeviceId", e)
+          }
+          pairingInProgress = false
+        }
         deviceController.close()
+        deviceController.setCompletionListener(NoOpCompletionListener)
         deviceController.setDeviceAttestationDelegate(0, EmptyAttestationDelegate())
       }
     }
-    try {
-      gatt?.disconnect()
-      gatt?.close()
-    } catch (_: SecurityException) {
-      Log.w(TAG, "Missing BLUETOOTH_CONNECT permission while closing GATT")
-    }
+    closeBleConnection(gatt, bleConnectionId)
     gatt = null
+    bleConnectionId = 0
   }
 
   override fun onDestroy() {
     super.onDestroy()
     teardownCommissioningSession()
   }
+
+  private object NoOpCompletionListener : GenericChipDeviceListener()
 
   private class EmptyAttestationDelegate : DeviceAttestationDelegate {
     override fun onDeviceAttestationCompleted(
@@ -216,19 +265,10 @@ class DeviceProvisioningFragment : Fragment() {
 
     setAttestationDelegate()
 
-    val icdRegistrationInfo =
-      if (deviceInfo.isLIT) {
-        ICDRegistrationInfo.createForDeferredConfiguration()
-      } else {
-        null
-      }
+    val params = buildCommissionParameters()
 
-    val params =
-      CommissionParameters.Builder()
-        .setCsrNonce(null)
-        .setICDRegistrationInfo(icdRegistrationInfo)
-        .build()
-
+    activeDeviceId = id
+    pairingInProgress = true
     deviceController.pairDeviceWithAddress(
       id,
       deviceInfo.ipAddress,
@@ -265,25 +305,25 @@ class DeviceProvisioningFragment : Fragment() {
         device.name ?: device.address.toString(),
       )
       val connectedGatt = bluetoothManager.connect(connectContext, device)
+      val connId = bluetoothManager.connectionId
       if (!isAdded || sessionTornDown || activeControllerOwnerToken != instanceToken) {
-        try {
-          connectedGatt?.disconnect()
-          connectedGatt?.close()
-        } catch (_: SecurityException) {
-          Log.w(TAG, "Missing BLUETOOTH_CONNECT permission while closing detached GATT")
-        }
+        closeBleConnection(connectedGatt, connId)
+        return@launch
+      }
+      val pairingContext = context
+      if (pairingContext == null) {
+        closeBleConnection(connectedGatt, connId)
         return@launch
       }
       gatt = connectedGatt
+      bleConnectionId = connId
 
-      val pairingContext = context ?: return@launch
       showMessage(R.string.rendezvous_over_ble_pairing_text)
       deviceController.setCompletionListener(ConnectionCallback())
 
       val deviceId = DeviceIdUtil.getNextAvailableId(pairingContext)
-      val connId = bluetoothManager.connectionId
       var network: NetworkCredentials? = null
-      var networkParcelable = checkNotNull(networkCredentialsParcelable)
+      val networkParcelable = checkNotNull(networkCredentialsParcelable)
 
       val wifi = networkParcelable.wiFiCredentials
       if (wifi != null) {
@@ -301,20 +341,10 @@ class DeviceProvisioningFragment : Fragment() {
 
       setAttestationDelegate()
 
-      val icdRegistrationInfo =
-        if (deviceInfo.isLIT) {
-          ICDRegistrationInfo.createForDeferredConfiguration()
-        } else {
-          null
-        }
+      val params = buildCommissionParameters(network)
 
-      val params =
-        CommissionParameters.Builder()
-          .setCsrNonce(null)
-          .setNetworkCredentials(network)
-          .setICDRegistrationInfo(icdRegistrationInfo)
-          .build()
-
+      activeDeviceId = deviceId
+      pairingInProgress = true
       deviceController.pairDeviceThroughBLE(gatt, connId, deviceId, deviceInfo.setupPinCode, params)
       DeviceIdUtil.setNextAvailableId(pairingContext, deviceId + 1)
     }
@@ -340,31 +370,34 @@ class DeviceProvisioningFragment : Fragment() {
       Log.d(TAG, "Pairing status update: $status")
     }
 
+    private fun resolveCallbackHost(): Callback? =
+      (parentFragment as? Callback) ?: (activity as? Callback)
+
     override fun onCommissioningComplete(nodeId: Long, errorCode: Long) {
-      if (!isAdded || sessionTornDown || activeControllerOwnerToken != instanceToken) {
+      if (sessionTornDown || activeControllerOwnerToken != instanceToken) {
         Log.d(TAG, "Ignoring stale onCommissioningComplete for torn-down/replaced fragment")
         return
       }
+      pairingInProgress = false
+      val host = resolveCallbackHost() ?: return
       if (errorCode == STATUS_PAIRING_SUCCESS) {
-        FragmentUtil.getHost(this@DeviceProvisioningFragment, Callback::class.java)
-          ?.onCommissioningComplete(0L, nodeId, commissioningSessionId)
+        host.onCommissioningComplete(0L, nodeId, commissioningSessionId)
       } else {
         showMessage(R.string.rendezvous_over_ble_pairing_failure_text)
-        FragmentUtil.getHost(this@DeviceProvisioningFragment, Callback::class.java)
-          ?.onCommissioningComplete(errorCode, sessionId = commissioningSessionId)
+        host.onCommissioningComplete(errorCode, sessionId = commissioningSessionId)
       }
     }
 
     override fun onPairingComplete(code: Long) {
       Log.d(TAG, "onPairingComplete: $code")
-      if (!isAdded || sessionTornDown || activeControllerOwnerToken != instanceToken) {
+      if (sessionTornDown || activeControllerOwnerToken != instanceToken) {
         return
       }
 
       if (code != STATUS_PAIRING_SUCCESS) {
+        pairingInProgress = false
         showMessage(R.string.rendezvous_over_ble_pairing_failure_text)
-        FragmentUtil.getHost(this@DeviceProvisioningFragment, Callback::class.java)
-          ?.onCommissioningComplete(code, sessionId = commissioningSessionId)
+        resolveCallbackHost()?.onCommissioningComplete(code, sessionId = commissioningSessionId)
       }
     }
 
@@ -386,15 +419,22 @@ class DeviceProvisioningFragment : Fragment() {
 
     override fun onICDRegistrationInfoRequired() {
       Log.d(TAG, "onICDRegistrationInfoRequired")
+      if (sessionTornDown || activeControllerOwnerToken != instanceToken) {
+        return
+      }
       deviceController.updateCommissioningICDRegistrationInfo(
         ICDRegistrationInfo.newBuilder().setICDStayActiveDurationMsec(30000L).build()
       )
     }
 
     override fun onICDRegistrationComplete(errorCode: Long, icdDeviceInfo: ICDDeviceInfo) {
+      if (sessionTornDown || activeControllerOwnerToken != instanceToken) {
+        return
+      }
       Log.d(
         TAG,
-        "onICDRegistrationComplete - errorCode: $errorCode, symmetricKey : ${icdDeviceInfo.symmetricKey.toHex()}, icdDeviceInfo : $icdDeviceInfo",
+        "onICDRegistrationComplete - errorCode: $errorCode, " +
+          "symmetricKey : ${icdDeviceInfo.symmetricKey.toHex()}, icdDeviceInfo : $icdDeviceInfo",
       )
       val activity = activity ?: return
       activity.runOnUiThread {

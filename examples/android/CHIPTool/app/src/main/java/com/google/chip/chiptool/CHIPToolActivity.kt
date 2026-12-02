@@ -164,11 +164,11 @@ class CHIPToolActivity :
       }
       return
     }
-    pendingCommissioningNavigation = null
-    setIntent(intent)
-    isAutomatedCommissioningIntent = false
-    networkType = null
     if (intent.getBooleanExtra("open_scan", false)) {
+      pendingCommissioningNavigation = null
+      setIntent(intent)
+      isAutomatedCommissioningIntent = false
+      networkType = null
       teardownActiveProvisioningSession()
       clearBackStackIfSafe()
       showFragment(BarcodeFragment.newInstance(), false)
@@ -177,6 +177,10 @@ class CHIPToolActivity :
     } else if (intent.action == Intent.ACTION_VIEW) {
       onReturnIntent(intent)
     } else {
+      pendingCommissioningNavigation = null
+      setIntent(intent)
+      isAutomatedCommissioningIntent = false
+      networkType = null
       teardownActiveProvisioningSession()
       clearBackStackIfSafe()
       showFragment(SelectActionFragment.newInstance(), false)
@@ -200,6 +204,8 @@ class CHIPToolActivity :
   }
 
   private fun teardownActiveProvisioningSession() {
+    // Invalidate any already-queued runOnUiThread completion runnables for the prior session.
+    activeCommissioningSessionId += 1
     if (!canCommitFragments()) return
     if (supportFragmentManager.backStackEntryCount > 0) {
       supportFragmentManager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
@@ -491,6 +497,8 @@ class CHIPToolActivity :
         )
         return@runOnUiThread
       }
+      // Consume this session ID immediately so duplicate completion callbacks cannot fire twice.
+      activeCommissioningSessionId += 1
       ChipClient.getDeviceController(this).close()
       val wasAutomatedIntent = isAutomatedCommissioningIntent
       isAutomatedCommissioningIntent = false

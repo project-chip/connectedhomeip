@@ -152,9 +152,13 @@ if [[ "$BUILD_TV_CASTING_APP" == true ]]; then
     gn_pids+=($!)
 fi
 
+gn_failed=0
 for pid in "${gn_pids[@]}"; do
-    wait "$pid"
+    wait "$pid" || gn_failed=1
 done
+if ((gn_failed != 0)); then
+    exit 1
+fi
 
 # Run ninja builds sequentially to avoid OOM on 4-vCPU/16GB CI runners while
 # still reusing ccache entries across builds.

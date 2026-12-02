@@ -18,6 +18,10 @@ import com.matter.tv.app.api.MatterIntentConstants;
 import com.matter.tv.server.model.ContentApp;
 import com.matter.tv.server.receivers.ContentAppDiscoveryService;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -29,9 +33,12 @@ public class ContentAppAgentService extends Service {
       "com.matter.tv.app.api.action.MATTER_COMMAND_RESPONSE";
   public static final String EXTRA_RESPONSE_RECEIVING_PACKAGE = "EXTRA_RESPONSE_RECEIVING_PACKAGE";
   public static final String EXTRA_RESPONSE_ID = "EXTRA_RESPONSE_ID";
-  // The response id travels in the Intent data URI because a mutable PendingIntent lets the
-  // content app overwrite extras via fillIn(), but not data that is already set.
+  // The response id and per-request random nonce travel in the Intent data URI because a mutable
+  // PendingIntent lets the content app overwrite extras via fillIn(), but not data that is already
+  // set; the nonce prevents other apps holding BIND_SERVICE_PERMISSION from spoofing sequential IDs
+  // via direct startService().
   private static final String RESPONSE_URI_SCHEME = "matter-response";
+  private static final int RESPONSE_TOKEN_BYTES = 16;
 
   public static final String FAILURE_KEY = "PlatformError";
   public static final String FAILURE_STATUS_KEY = "Status";
@@ -45,6 +52,8 @@ public class ContentAppAgentService extends Service {
   private static final int COMMAND_TIMEOUT = 8; // seconds
   private static final int ATTRIBUTE_TIMEOUT = 2; // seconds
 
+  private static final SecureRandom RESPONSE_TOKEN_RANDOM = new SecureRandom();
+  private static final Map<Integer, String> pendingResponseTokens = new ConcurrentHashMap<>();
   private static ResponseRegistry responseRegistry = new ResponseRegistry();
   private static ExecutorService executorService =
       Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors());
@@ -125,11 +134,10 @@ public class ContentAppAgentService extends Service {
     flags |= Intent.FLAG_RECEIVER_FOREGROUND;
     in.setFlags(flags);
     int messageId = responseRegistry.getNextMessageCounter();
-    in.putExtra(
-        MatterIntentConstants.EXTRA_DIRECTIVE_RESPONSE_PENDING_INTENT,
-        getPendingIntentForResponse(context, packageName, messageId));
+    PendingIntent pendingIntent = getPendingIntentForResponse(context, packageName, messageId);
+    in.putExtra(MatterIntentConstants.EXTRA_DIRECTIVE_RESPONSE_PENDING_INTENT, pendingIntent);
     context.sendBroadcast(in);
-    return getResponse(messageId, COMMAND_TIMEOUT);
+    return getResponse(messageId, pendingIntent, COMMAND_TIMEOUT);
   }
 
   public static String sendAttributeReadRequest(
@@ -146,46 +154,34 @@ public class ContentAppAgentService extends Service {
     flags |= Intent.FLAG_RECEIVER_FOREGROUND;
     in.setFlags(flags);
     int messageId = responseRegistry.getNextMessageCounter();
-    in.putExtra(
-        MatterIntentConstants.EXTRA_DIRECTIVE_RESPONSE_PENDING_INTENT,
-        getPendingIntentForResponse(context, packageName, messageId));
+    PendingIntent pendingIntent = getPendingIntentForResponse(context, packageName, messageId);
+    in.putExtra(MatterIntentConstants.EXTRA_DIRECTIVE_RESPONSE_PENDING_INTENT, pendingIntent);
     context.sendBroadcast(in);
-    return getResponse(messageId, ATTRIBUTE_TIMEOUT);
+    return getResponse(messageId, pendingIntent, ATTRIBUTE_TIMEOUT);
   }
 
   @NonNull
-  private static String getResponse(int messageId, int timeout) {
-    ResponseRegistry.WaitState status =
-        responseRegistry.waitForMessage(messageId, timeout, TimeUnit.SECONDS);
+  private static String getResponse(int messageId, PendingIntent pendingIntent, int timeout) {
+    ResponseRegistry.WaitState status;
     String response = "";
-    switch (status) {
-      case SUCCESS:
-      case INVALID_COUNTER:
-        response = responseRegistry.readAndRemoveResponse(messageId);
-        if (response == null) {
-          response =
-              "{\""
-                  + FAILURE_KEY
-                  + "\":{\""
-                  + ContentAppAgentService.FAILURE_STATUS_KEY
-                  + "\":"
-                  + FAILED_UNKNOWN
-                  + "}}";
-        }
-        break;
-      case TIMED_OUT:
-        response =
-            "{\""
-                + FAILURE_KEY
-                + "\":{\""
-                + ContentAppAgentService.FAILURE_STATUS_KEY
-                + "\":"
-                + FAILED_TIMEOUT
-                + "}}";
-        break;
-      case INTERRUPTED:
-        response = responseRegistry.readAndRemoveResponse(messageId);
-        if (response == null) {
+    try {
+      status = responseRegistry.waitForMessage(messageId, timeout, TimeUnit.SECONDS);
+      switch (status) {
+        case SUCCESS:
+        case INVALID_COUNTER:
+          response = responseRegistry.readAndRemoveResponse(messageId);
+          if (response == null) {
+            response =
+                "{\""
+                    + FAILURE_KEY
+                    + "\":{\""
+                    + ContentAppAgentService.FAILURE_STATUS_KEY
+                    + "\":"
+                    + FAILED_UNKNOWN
+                    + "}}";
+          }
+          break;
+        case TIMED_OUT:
           response =
               "{\""
                   + FAILURE_KEY
@@ -194,29 +190,60 @@ public class ContentAppAgentService extends Service {
                   + "\":"
                   + FAILED_TIMEOUT
                   + "}}";
-        }
-        break;
-      default:
-        response =
-            "{\""
-                + FAILURE_KEY
-                + "\":{\""
-                + ContentAppAgentService.FAILURE_STATUS_KEY
-                + "\":"
-                + FAILED_UNKNOWN
-                + "}}";
+          break;
+        case INTERRUPTED:
+          response = responseRegistry.readAndRemoveResponse(messageId);
+          if (response == null) {
+            response =
+                "{\""
+                    + FAILURE_KEY
+                    + "\":{\""
+                    + ContentAppAgentService.FAILURE_STATUS_KEY
+                    + "\":"
+                    + FAILED_TIMEOUT
+                    + "}}";
+          }
+          break;
+        default:
+          response =
+              "{\""
+                  + FAILURE_KEY
+                  + "\":{\""
+                  + ContentAppAgentService.FAILURE_STATUS_KEY
+                  + "\":"
+                  + FAILED_UNKNOWN
+                  + "}}";
+      }
+    } finally {
+      pendingResponseTokens.remove(messageId);
+      responseRegistry.removePending(messageId);
+      pendingIntent.cancel();
     }
     Log.d(TAG, "Response " + response + " being returned for message " + messageId);
     return response;
   }
 
+  private static String generateResponseToken() {
+    byte[] bytes = new byte[RESPONSE_TOKEN_BYTES];
+    RESPONSE_TOKEN_RANDOM.nextBytes(bytes);
+    StringBuilder sb = new StringBuilder(bytes.length * 2);
+    for (byte b : bytes) {
+      sb.append(Character.forDigit((b >>> 4) & 0x0f, 16));
+      sb.append(Character.forDigit(b & 0x0f, 16));
+    }
+    return sb.toString();
+  }
+
   private static PendingIntent getPendingIntentForResponse(
       Context context, final String targetPackage, final int responseId) {
+    String token = generateResponseToken();
+    pendingResponseTokens.put(responseId, token);
     Intent ackBackIntent = new Intent(ACTION_MATTER_RESPONSE);
     ackBackIntent.setClass(context, ContentAppAgentService.class);
     ackBackIntent.putExtra(EXTRA_RESPONSE_RECEIVING_PACKAGE, targetPackage);
     ackBackIntent.putExtra(EXTRA_RESPONSE_ID, responseId);
-    ackBackIntent.setData(Uri.fromParts(RESPONSE_URI_SCHEME, Integer.toString(responseId), null));
+    ackBackIntent.setData(
+        Uri.fromParts(RESPONSE_URI_SCHEME, Integer.toString(responseId) + "/" + token, null));
     int flags = PendingIntent.FLAG_ONE_SHOT;
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       // The content app fills in EXTRA_RESPONSE_PAYLOAD, which requires a mutable PendingIntent.
@@ -225,23 +252,44 @@ public class ContentAppAgentService extends Service {
     return PendingIntent.getService(context, responseId, ackBackIntent, flags);
   }
 
-  private static int getResponseId(final Intent intent) {
+  private static int getAuthenticatedResponseId(final Intent intent) {
     Uri data = intent.getData();
     if (data == null || !RESPONSE_URI_SCHEME.equals(data.getScheme())) {
       return Integer.MAX_VALUE;
     }
+    String ssp = data.getSchemeSpecificPart();
+    if (ssp == null) {
+      return Integer.MAX_VALUE;
+    }
+    int slash = ssp.indexOf('/');
+    if (slash <= 0 || slash == ssp.length() - 1) {
+      return Integer.MAX_VALUE;
+    }
+    final int responseId;
     try {
-      return Integer.parseInt(data.getSchemeSpecificPart());
+      responseId = Integer.parseInt(ssp.substring(0, slash));
     } catch (NumberFormatException e) {
       return Integer.MAX_VALUE;
     }
+    String providedToken = ssp.substring(slash + 1);
+    String expectedToken = pendingResponseTokens.get(responseId);
+    if (expectedToken == null
+        || !MessageDigest.isEqual(
+            expectedToken.getBytes(StandardCharsets.UTF_8),
+            providedToken.getBytes(StandardCharsets.UTF_8))) {
+      return Integer.MAX_VALUE;
+    }
+    if (!pendingResponseTokens.remove(responseId, expectedToken)) {
+      return Integer.MAX_VALUE;
+    }
+    return responseId;
   }
 
   @Override
   public int onStartCommand(final Intent intent, final int flags, final int startId) {
     if (intent != null && ACTION_MATTER_RESPONSE.equals(intent.getAction())) {
       byte[] rawBytes = intent.getByteArrayExtra(MatterIntentConstants.EXTRA_RESPONSE_PAYLOAD);
-      int messageId = getResponseId(intent);
+      int messageId = getAuthenticatedResponseId(intent);
       if (messageId == Integer.MAX_VALUE) {
         Log.w(TAG, "Ignoring command response without a valid response id");
         return START_NOT_STICKY;

@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 import helper.CHIPTestBase as _chip_test_base
@@ -273,6 +273,17 @@ def has_commissioning_complete_marker(logcat_out: str) -> bool:
     return any(_line_is_commissioning_complete(line) for line in logcat_out.splitlines())
 
 
+def _iter_xml_node_centers(root: ET.Element) -> Iterator[tuple[ET.Element, tuple[int, int]]]:
+    for node in root.iter('node'):
+        bounds = UI_BOUNDS_RE.match(node.attrib.get('bounds', ''))
+        if not bounds:
+            continue
+        x1, y1, x2, y2 = (int(v) for v in bounds.groups())
+        if x2 <= x1 or y2 <= y1:
+            continue
+        yield node, ((x1 + x2) // 2, (y1 + y2) // 2)
+
+
 def find_post_commissioning_skip_center(ui_xml: str) -> tuple[int, int] | None:
     """Returns the tap center of CHIPTool's post-commissioning 'Skip' button, or None if not shown."""
     if POST_COMMISSIONING_DIALOG_TITLE not in ui_xml:
@@ -283,14 +294,7 @@ def find_post_commissioning_skip_center(ui_xml: str) -> tuple[int, int] | None:
         return None
     expected_text = POST_COMMISSIONING_SKIP_TEXT.strip().casefold()
     fallback_center: tuple[int, int] | None = None
-    for node in root.iter('node'):
-        bounds = UI_BOUNDS_RE.match(node.attrib.get('bounds', ''))
-        if not bounds:
-            continue
-        x1, y1, x2, y2 = (int(v) for v in bounds.groups())
-        if x2 <= x1 or y2 <= y1:
-            continue
-        center = ((x1 + x2) // 2, (y1 + y2) // 2)
+    for node, center in _iter_xml_node_centers(root):
         if node.attrib.get('text', '').strip().casefold() == expected_text:
             return center
         if fallback_center is None and node.attrib.get('resource-id') == POST_COMMISSIONING_SKIP_RESOURCE_ID:
@@ -301,14 +305,7 @@ def find_post_commissioning_skip_center(ui_xml: str) -> tuple[int, int] | None:
 def _find_onoff_cluster_center_in_root(root: ET.Element) -> tuple[int, int] | None:
     id_suffix = ':id/' + ONOFF_CLUSTER_RESOURCE_ID
     fallback_center: tuple[int, int] | None = None
-    for node in root.iter('node'):
-        bounds = UI_BOUNDS_RE.match(node.attrib.get('bounds', ''))
-        if not bounds:
-            continue
-        x1, y1, x2, y2 = (int(v) for v in bounds.groups())
-        if x2 <= x1 or y2 <= y1:
-            continue
-        center = ((x1 + x2) // 2, (y1 + y2) // 2)
+    for node, center in _iter_xml_node_centers(root):
         res_id = node.attrib.get('resource-id', '')
         if res_id == ONOFF_CLUSTER_RESOURCE_ID or res_id.endswith(id_suffix):
             return center
@@ -367,10 +364,15 @@ def parse_toggle_read_logcat(logcat_out: str, *, require_toggle: bool = True) ->
 def _hci_index_from_mapping(mapping: object) -> int | None:
     if not isinstance(mapping, dict):
         return None
-    if isinstance(mapping.get('ble_adapt_id'), int):
-        return mapping['ble_adapt_id']
+    raw_id = mapping.get('ble_adapt_id')
+    if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+        return raw_id
+    if isinstance(raw_id, str) and raw_id.strip().isdigit():
+        return int(raw_id.strip())
     ble_adapt = mapping.get('ble_adapt', '')
-    return int(ble_adapt[3:]) if isinstance(ble_adapt, str) and ble_adapt.startswith('hci') else None
+    if isinstance(ble_adapt, str) and ble_adapt.startswith('hci') and ble_adapt[3:].isdigit():
+        return int(ble_adapt[3:])
+    return None
 
 
 def extract_hci_index(device: object, default_index: int = 1) -> int:
@@ -399,7 +401,7 @@ def _parse_default_gateway_ip(route_output: str, fallback: str = '10.0.2.2') -> 
 class AndroidCirqueTestBase(CHIPVirtualHome):
     """Shared lifecycle, ADB, and CHIPTool interaction base for Android Cirque suites."""
 
-    ONOFF_LOGCAT_CMD = CHIPTOOL_FULL_LOGCAT_DUMP_CMD
+    ONOFF_LOGCAT_CMD = CHIPTOOL_LOGCAT_FILTER_CMD
 
     _extract_hci_index = staticmethod(extract_hci_index)
     _find_nonzero_commissioning_error = staticmethod(find_nonzero_commissioning_error)
@@ -560,7 +562,10 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.logger.info('Initializing Android emulator environment on %s', req_device_id)
         try:
             init_res = self.query_api(
-                'init_android_emulator', [self.home_id, req_device_id], params={'timeout': boot_timeout_sec}
+                'init_android_emulator',
+                [self.home_id, req_device_id],
+                params={'timeout': boot_timeout_sec},
+                timeout=min(REQUEST_TIMEOUT_SEC, boot_timeout_sec + 30.0),
             )
         except Exception as exc:
             self.logger.warning('REST init_android_emulator failed: %s; direct exec fallback', exc)
@@ -749,6 +754,26 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.execute_device_cmd(req_device_id, f'adb shell input tap {center[0]} {center[1]}')
         time.sleep(1.0)
 
+    def _isolate_eth0(self, device_id: str) -> None:
+        self.run_checked_device_cmd(
+            device_id,
+            'sh -c "ip addr flush dev eth0 && ip link set eth0 down"',
+            f'eth0 isolation on {device_id}',
+        )
+
+    def _assert_eth0_isolated(self, device_ids: Sequence[str]) -> None:
+        for device_id in device_ids:
+            addr_res = self.execute_device_cmd(device_id, 'ip -o addr show dev eth0')
+            addr_out = self._cmd_output_str(addr_res).strip()
+            self.assertEqual(addr_out, '', f'eth0 unexpectedly has addresses on {device_id}: {addr_out}')
+            flags_res = self.execute_device_cmd(device_id, 'cat /sys/class/net/eth0/flags')
+            flags_out = self._cmd_output_str(flags_res).strip()
+            if flags_out:
+                self.assertTrue(
+                    (int(flags_out, 0) & 0x1) == 0,
+                    f'eth0 is unexpectedly UP on {device_id} (flags={flags_out})',
+                )
+
     def _wait_for_onoff_cluster_tap_target(
         self, req_device_id: str, timeout_sec: float, poll_interval_sec: float
     ) -> tuple[int, int] | None:
@@ -760,14 +785,15 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                 return center
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                if self.logger is not None:
-                    self.logger.warning(
-                        'Timed out waiting %.1fs for CHIPTool On/Off cluster button on %s; using fallback tap',
-                        timeout_sec,
-                        req_device_id,
-                    )
-                return None
+                break
             time.sleep(min(interval, remaining))
+        if self.logger is not None:
+            self.logger.warning(
+                'Timed out waiting %.1fs for CHIPTool On/Off cluster button on %s; using fallback tap',
+                timeout_sec,
+                req_device_id,
+            )
+        return None
 
     def _open_chiptool_onoff_cluster(
         self,
@@ -799,6 +825,14 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                 return val
         return None
 
+    def _tap_toggle_and_wait(self, req_device_id: str, logcat_cmd: str, before_out: str) -> None:
+        self.execute_device_cmd(req_device_id, 'adb shell input tap 537 730')
+        for _ in range(5):
+            time.sleep(2.0)
+            toggle_log = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
+            if TOGGLE_SUCCESS_RE.search(_extract_logcat_delta(before_out, toggle_log)):
+                return
+
     def _run_ui_toggle_and_read_steps(
         self, req_device_id: str, skip_toggle: bool, check_state_before_toggle: bool
     ) -> ToggleReadResult:
@@ -812,8 +846,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                 return ToggleReadResult(toggle_ok=False, read_ok=False, require_toggle_marker=True)
         before_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
         if not skip_toggle:
-            self.execute_device_cmd(req_device_id, 'adb shell input tap 537 730')
-            time.sleep(2.0)
+            self._tap_toggle_and_wait(req_device_id, logcat_cmd, before_out)
         self.execute_device_cmd(req_device_id, 'adb shell input tap 166 884')
         result = ToggleReadResult(
             toggle_ok=skip_toggle,
@@ -851,7 +884,12 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
 
     def _try_rest_onoff_toggle(self, req_device_id: str) -> tuple[bool, bool]:
         try:
-            res = self.query_api('toggle_chiptool', [self.home_id, req_device_id], params={'timeout': 30.0})
+            res = self.query_api(
+                'toggle_chiptool',
+                [self.home_id, req_device_id],
+                params={'timeout': 30.0},
+                timeout=min(REQUEST_TIMEOUT_SEC, 60.0),
+            )
             if isinstance(res, dict) and res.get('status') == 'success':
                 return True, False
             return False, True
@@ -861,8 +899,17 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
 
     def _try_rest_onoff_read(self, req_device_id: str) -> bool:
         try:
-            res = self.query_api('read_chiptool', [self.home_id, req_device_id], params={'timeout': 30.0})
-            return isinstance(res, dict) and res.get('status') == 'success'
+            res = self.query_api(
+                'read_chiptool',
+                [self.home_id, req_device_id],
+                params={'timeout': 30.0},
+                timeout=min(REQUEST_TIMEOUT_SEC, 60.0),
+            )
+            return (
+                isinstance(res, dict)
+                and res.get('status') == 'success'
+                and str(res.get('value', '')).strip().lower() in ('true', '1')
+            )
         except Exception as exc:
             self.logger.warning('REST read_chiptool endpoint failed: %s; retrying Read via UI', exc)
             return False

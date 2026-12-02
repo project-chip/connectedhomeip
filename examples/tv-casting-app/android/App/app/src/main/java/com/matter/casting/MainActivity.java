@@ -64,19 +64,23 @@ public class MainActivity extends AppCompatActivity
     }
     boolean ret;
     if (GlobalCastingConstants.ChipCastingSimplified) {
-      MatterError initErr =
-          InitializationExample.initAndStart(
-              this.getApplicationContext(), browseServiceTimeoutMs, resolveServiceTimeoutMs);
-      if (MatterError.CHIP_ERROR_INCORRECT_STATE.equals(initErr)) {
-        MatterError startErr = CastingApp.getInstance().start();
-        if (startErr.hasNoError() || MatterError.CHIP_ERROR_INCORRECT_STATE.equals(startErr)) {
-          Log.i(TAG, "Matter TV casting library already initialized: " + initErr);
+      CastingApp castingApp = CastingApp.getInstance();
+      if (castingApp.isRunning()) {
+        Log.i(TAG, "Matter TV casting library already running");
+        ret = true;
+      } else if (castingApp.isInitialized()) {
+        MatterError startErr = castingApp.start();
+        if (startErr.hasNoError()) {
+          Log.i(TAG, "Started already-initialized Matter TV casting library");
           ret = true;
         } else {
           Log.e(TAG, "Failed to start Matter TV casting library: " + startErr);
           ret = false;
         }
       } else {
+        MatterError initErr =
+            InitializationExample.initAndStart(
+                this.getApplicationContext(), browseServiceTimeoutMs, resolveServiceTimeoutMs);
         if (initErr.hasError()) {
           Log.e(TAG, "Failed to initialize Matter TV casting library: " + initErr);
         }

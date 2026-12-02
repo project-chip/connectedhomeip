@@ -409,6 +409,22 @@ def _deactivate_matching_listener(
     confirmations.pop(listener, None)
 
 
+def _deactivate_replaced_entry(
+    entries: list[_NsdPublishedService],
+    confirmations: dict[str, tuple[str, int]],
+    rep_type: str,
+    rep_name: str,
+) -> None:
+    for entry in reversed(entries):
+        if not entry.matches_replacement(rep_type, rep_name):
+            continue
+        entry.active = False
+        entry.confirmed = False
+        if entry.listener is not None:
+            confirmations.pop(entry.listener, None)
+        return
+
+
 def _apply_nsd_publish_line(
     line: str,
     entries: list[_NsdPublishedService],
@@ -442,14 +458,7 @@ def _apply_nsd_publish_line(
         return True
     rep = NSD_REPLACING_REG_RE.search(line)
     if rep:
-        rep_type, rep_name = rep.group(1), rep.group(2)
-        for entry in reversed(entries):
-            if entry.matches_replacement(rep_type, rep_name):
-                entry.active = False
-                entry.confirmed = False
-                if entry.listener is not None:
-                    confirmations.pop(entry.listener, None)
-                break
+        _deactivate_replaced_entry(entries, confirmations, rep.group(1), rep.group(2))
         return True
     return False
 
@@ -906,8 +915,8 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
             'adb shell "cmd wifi status; printf \'\\n__CIRQUE_CONN__\\n\'; '
             'dumpsys connectivity; printf \'\\n__CIRQUE_IP__\\n\'; ip -4 addr show dev wlan0"'
         )
-        start_time = time.time()
-        while time.time() - start_time < timeout_sec:
+        start_time = time.monotonic()
+        while time.monotonic() - start_time < timeout_sec:
             status_out = self._cmd_output_str(self.execute_device_cmd(container_id, status_cmd))
             if '__CIRQUE_CONN__' in status_out and '__CIRQUE_IP__' in status_out:
                 wifi_out, rest = status_out.split('__CIRQUE_CONN__', 1)
@@ -945,9 +954,9 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
 
     def _wait_for_tv_mdns_ready(self, container_id, timeout_sec=45.0, settle_sec=3.0):
         logcat_cmd = f'adb logcat -d -e {shlex.quote(TV_MDNS_LOGCAT_PATTERN)}'
-        start_time = time.time()
+        start_time = time.monotonic()
         prev_adv_events = None
-        while time.time() - start_time < timeout_sec:
+        while time.monotonic() - start_time < timeout_sec:
             log_res = self.execute_device_cmd(container_id, logcat_cmd)
             log_output = str(log_res.get('output', '')) if str(log_res.get('return_code')) == '0' else ''
             has_commissioner = bool(re.search(r'InitCommissioner|initCommissioner', log_output))
@@ -990,11 +999,11 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         pattern = r'Discovered CastingPlayer deviceId:'
         logcat_cmd = f'adb logcat -d -e {shlex.quote(pattern)}'
         dump_cmd = 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
-        start_time = time.time()
+        start_time = time.monotonic()
         last_discovery_time = start_time
         poll = 0
         while True:
-            now = time.time()
+            now = time.monotonic()
             if now - start_time >= timeout_sec:
                 break
             log_res = self.execute_device_cmd(container_id, logcat_cmd)
@@ -1020,11 +1029,11 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         return False
 
     def _wait_for_logcat(self, container_id, pattern, timeout_sec, since_timestamp=None):
-        start_time = time.time()
+        start_time = time.monotonic()
         since_arg = f'--since {since_timestamp}' if since_timestamp else ''
         compiled_pattern = re.compile(pattern)
         quoted_pattern = shlex.quote(pattern)
-        while time.time() - start_time < timeout_sec:
+        while time.monotonic() - start_time < timeout_sec:
             res = self.execute_device_cmd(container_id, f'adb logcat -d -e {quoted_pattern} {since_arg}')
             if str(res['return_code']) != '0':
                 time.sleep(2)
@@ -1045,9 +1054,9 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         pattern = r'Successfully connected to CastingPlayer'
         logcat_cmd = f'adb logcat -d -e {shlex.quote(pattern)}'
         dump_cmd = 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
-        start_time = time.time()
+        start_time = time.monotonic()
         poll = 0
-        while time.time() - start_time < timeout_sec:
+        while time.monotonic() - start_time < timeout_sec:
             res = self.execute_device_cmd(container_id, logcat_cmd)
             if str(res['return_code']) == '0' and re.search(pattern, res['output']):
                 self.logger.info('CastingPlayer connection success matched via logcat')
@@ -1107,8 +1116,8 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
 
     def _wait_for_next_button_enabled(self, container_id: str, timeout_sec: float) -> bool:
         dump_cmd = 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
-        start_time = time.time()
-        while time.time() - start_time < timeout_sec:
+        start_time = time.monotonic()
+        while time.monotonic() - start_time < timeout_sec:
             dump_res = self.execute_device_cmd(container_id, dump_cmd)
             if str(dump_res.get('return_code')) == '0' and casting_ui_next_button_enabled(
                 str(dump_res.get('output', ''))
@@ -1170,7 +1179,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         disable_bt_cmd = 'adb shell "pm disable-user com.google.android.bluetooth || pm disable-user com.android.bluetooth"'
 
         self.logger.info('Starting TV App')
-        self.execute_device_cmd(tv_id, 'adb shell logcat -G 16M')
+        self._configure_emulator_logcat_buffer(tv_id)
         self.execute_device_cmd(tv_id, disable_bt_cmd)
         self.execute_device_cmd(tv_id, 'adb shell appops set com.matter.tv.server SYSTEM_ALERT_WINDOW allow')
         self.execute_device_cmd(tv_id, 'adb shell am start -n com.matter.tv.server/.MainActivity')
@@ -1181,7 +1190,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self.assertTrue(casting_wifi_ready, f'Casting client Wi-Fi not ready before launch on {casting_id}')
 
         self.logger.info('Starting Casting App')
-        self.execute_device_cmd(casting_id, 'adb shell logcat -G 16M')
+        self._configure_emulator_logcat_buffer(casting_id)
         self.execute_device_cmd(casting_id, disable_bt_cmd)
         self.execute_device_cmd(casting_id, 'adb shell am force-stop com.chip.casting')
         self.execute_device_cmd(casting_id, CASTING_APP_START_CMD)
@@ -1272,13 +1281,18 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         )
         self._init_and_connect_casting_emulators((tv_server, casting_client))
 
-        self._start_emulator_screen_recording(tv_server['id'], '1_tv_server_casting.mp4')
-        self._start_emulator_screen_recording(casting_client['id'], '2_casting_client_casting.mp4')
+        started_recordings: list[str] = []
         try:
+            for dev_id, filename in (
+                (tv_server['id'], '1_tv_server_casting.mp4'),
+                (casting_client['id'], '2_casting_client_casting.mp4'),
+            ):
+                self._start_emulator_screen_recording(dev_id, filename)
+                started_recordings.append(dev_id)
             self._run_tv_and_casting_ui_flow(tv_server, casting_client)
         finally:
-            self._stop_emulator_screen_recording(casting_client['id'])
-            self._stop_emulator_screen_recording(tv_server['id'])
+            for dev_id in reversed(started_recordings):
+                self._stop_emulator_screen_recording(dev_id)
 
         self._verify_casting_pcap_oracles(tv_server, casting_client)
         return TestResult.OK

@@ -15,14 +15,16 @@ limitations under the License.
 """
 
 import logging
+import re
 import shlex
 import sys
 import time
 
-from cirque.virtual_wifi.lease import get_device_wlan0_ipv6, wait_for_device_wlan0_ipv4
+from cirque.virtual_wifi.lease import get_device_wlan0_ipv4, get_device_wlan0_ipv6, wait_for_device_wlan0_ipv4
 from helper.AndroidCirqueTestBase import (CHIPTOOL_LOGCAT_FILTER_CMD, DEFAULT_ANDROID_RUNNER_IMAGE, DEFAULT_BOOT_TIMEOUT_SEC,
-                                          DEFAULT_CIRQUE_URL, DEFAULT_COMMISSION_TIMEOUT_SEC, ON_OFF_VALUE_RE, TOGGLE_SUCCESS_RE,
-                                          AndroidCirqueTestBase, CommissioningInteractionResult, check_android_preconditions,
+                                          DEFAULT_CIRQUE_URL, DEFAULT_COMMISSION_TIMEOUT_SEC, ON_OFF_VALUE_RE,
+                                          REQUEST_TIMEOUT_SEC, TOGGLE_SUCCESS_RE, AndroidCirqueTestBase,
+                                          CommissioningInteractionResult, check_android_preconditions,
                                           find_nonzero_commissioning_error, ping_has_zero_packet_loss)
 from helper.paths import CHIP_ALL_CLUSTERS_APP_ESC, CHIP_REPO_STR, CHIP_TOOL_APK_PATH
 
@@ -146,11 +148,11 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
         del req_device_id
         self.logger.info('Isolating eth0 on CHIPEndDevice and restricting avahi-daemon to wlan0')
         for server_id in server_ids:
+            self._isolate_eth0(server_id)
             self.execute_device_cmd(
                 server_id,
-                'sh -c "ip addr flush dev eth0 2>/dev/null || true;'
-                ' ip link set eth0 down 2>/dev/null || true;'
-                ' sysctl -w net.ipv6.conf.vwifi_phy.disable_ipv6=1 >/dev/null 2>&1 || true;'
+                'sh -c "'
+                'sysctl -w net.ipv6.conf.vwifi_phy.disable_ipv6=1 >/dev/null 2>&1 || true;'
                 ' sysctl -w net.ipv6.conf.wlan0.accept_ra=0 net.ipv6.conf.wlan0.autoconf=0 >/dev/null 2>&1 || true;'
                 ' ip -6 addr flush dev wlan0 scope global 2>/dev/null || true;'
                 ' ip addr flush dev vwifi_phy 2>/dev/null || true;'
@@ -203,6 +205,7 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
                     'psk': TEST_WIFI_PSK,
                     'timeout': ANDROID_COMMISSION_TIMEOUT_SEC,
                 },
+                timeout=min(REQUEST_TIMEOUT_SEC, ANDROID_COMMISSION_TIMEOUT_SEC + 30.0),
             )
             endpoint_available = isinstance(comm_res, dict)
             if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
@@ -287,6 +290,13 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             bool(dev_ip and dev_ip.startswith('10.0.1.')),
             f'Invalid end device IP on wlan0: {dev_ip}',
         )
+        guest_addr_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, 'adb shell ip -4 addr show dev wlan0'))
+        guest_ip_match = re.search(r'inet\s+(\d+\.\d+\.\d+\.\d+)', guest_addr_out)
+        if guest_ip_match:
+            self.assertTrue(
+                dev_ip != guest_ip_match.group(1),
+                f'CHIPEndDevice leased the emulator controller wlan0 address {dev_ip}',
+            )
         ping_res = self.execute_device_cmd(req_device_id, f'adb shell ping -I wlan0 -c 2 {dev_ip}')
         ping_out = self._cmd_output_str(ping_res)
         ping_rc = ping_res.get('return_code') if isinstance(ping_res, dict) else None
@@ -309,6 +319,12 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
 
         self._setup_android_emulator_node(req_device_id, boot_timeout_sec=ANDROID_BOOT_TIMEOUT_SEC)
         self._isolate_eth0_and_start_avahi(req_device_id, server_ids)
+        for server_id in server_ids:
+            pre_ip = get_device_wlan0_ipv4(self, server_id)
+            self.assertTrue(
+                pre_ip is None,
+                f'CHIPEndDevice {server_id} already has wlan0 IP {pre_ip} before BLE provisioning',
+            )
         self._start_wifi_end_devices(server_devices, host_libs_dir)
         self.assertTrue(
             self.wait_for_device_output(server_ids[0], 'GATT application registered', timeout=15),
@@ -319,6 +335,7 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
         self._assert_chiptool_logcat_oracles(req_device_id, interaction)
         self._assert_ble_wifi_device_logs(server_ids)
         self._verify_guest_wlan0_ping(req_device_id, server_ids[0])
+        self._assert_eth0_isolated(server_ids)
         self._assert_emulator_radio_path(req_device_id)
 
 
