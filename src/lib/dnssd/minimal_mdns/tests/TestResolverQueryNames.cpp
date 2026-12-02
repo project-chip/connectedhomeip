@@ -128,6 +128,11 @@ TEST_F(TestResolverQueryNames, CommissionerByInstanceName)
                     "A1B2C3D4E5F60718._matterd._udp.local.");
 }
 
+TEST_F(TestResolverQueryNames, InstanceNameFilterIsRejectedForOperationalDiscovery)
+{
+    ExpectRejected(DiscoveryType::kOperational, kInstanceName);
+}
+
 TEST_F(TestResolverQueryNames, InvalidInstanceNameIsRejected)
 {
     const std::string tooLongInstanceName(Commission::kInstanceNameMaxLength + 1, 'A');
