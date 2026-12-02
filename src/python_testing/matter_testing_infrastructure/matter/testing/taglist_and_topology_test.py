@@ -329,7 +329,6 @@ def build_endpoint_tree(endpoint_dict: dict[int, Any]) -> tuple[TreeDict, list[P
         pl_set = parts_list(ep, endpoint_dict) & set(endpoint_dict.keys()) - {ep}
         endpoint_dict[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList] = sorted(pl_set)
 
-
     problems.extend(validate_root_parts_list(endpoint_dict))
 
     flat_endpoints, tree_endpoints = separate_endpoint_types(endpoint_dict)

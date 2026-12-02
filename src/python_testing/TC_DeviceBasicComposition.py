@@ -272,8 +272,8 @@ from matter.testing.runner import TestStep, default_matter_test_main
 from matter.testing.taglist_and_topology_test import (create_device_type_list_for_root, create_device_type_lists,
                                                       create_topology_problem, find_tag_list_problems, find_tree_roots,
                                                       get_all_descendants, get_direct_children, parts_list_problems,
-                                                      separate_endpoint_types, validate_flat_endpoints, validate_parts_and_device_type_lists,
-                                                      validate_root_parts_list)
+                                                      separate_endpoint_types, validate_flat_endpoints,
+                                                      validate_parts_and_device_type_lists, validate_root_parts_list)
 from matter.tlv import uint
 
 log = logging.getLogger(__name__)
@@ -1062,7 +1062,6 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         for endpoint_id, endpoint in self.endpoints.items():
             if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
                 roots.add(endpoint_id)
-
 
         self.print_step(
             1.1, "For each tree root, go through each of the children and add their endpoint IDs to a list of device types based on the DeviceTypes list")

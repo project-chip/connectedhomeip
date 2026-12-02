@@ -241,7 +241,6 @@ def create_graph(wildcardResponse, xml_device_types, xml_namespaces=None, outfil
         device_types = wildcardResponse[endpoint][Clusters.Objects.Descriptor][Clusters.Objects.Descriptor.Attributes.DeviceTypeList]
         return any(dt.deviceType == BRIDGED_NODE_DEVICE_TYPE_ID for dt in device_types)
 
-
     def create_subgraph(endpoint: int):
         nonlocal currentAggregator
         # The Root Node carries the is_flat flag but has no application children
