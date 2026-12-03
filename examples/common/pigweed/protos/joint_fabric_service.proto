@@ -52,8 +52,8 @@ message RequestOptions {
   TransactionType transaction_type = 1;
   uint64 anchor_fabric_id = 2; // required only for CROSS_SIGNED_ICAC (DEVICE_NOC derives it internally from the stored cross-signed ICAC)
   bytes csr_bytes = 3;         // required for CROSS_SIGNED_ICAC / DEVICE_NOC: the CSR to sign
-  bytes icac_bytes = 4;        // required only for JF_MATERIALS: cross-signed ICAC (DER)
-  bytes rcac_bytes = 5;        // required only for JF_MATERIALS: Fabric-A root CA (DER)
+  bytes icac_bytes = 4;        // required only for JF_MATERIALS: cross-signed ICAC (CHIP TLV)
+  bytes rcac_bytes = 5;        // required only for JF_MATERIALS: Fabric-A root CA (CHIP TLV)
   bytes ipk_bytes = 6;         // required only for JF_MATERIALS: Fabric-A IPK epoch key 0 (16 bytes)
   uint64 node_id = 7;          // required only for DEVICE_NOC: the device node id to embed in the NOC
   // required only for DEVICE_NOC / CLEAR_JF_MATERIALS: non-zero id chosen by JFA-B for this request.
@@ -63,7 +63,9 @@ message RequestOptions {
 
 message Response {
   TransactionType transaction_type = 1;
-  bytes response_bytes = 2;    // ICAC CSR / cross-signed ICAC / device NOC depending on transaction_type
+  // ICAC_CSR: the ICAC CSR (DER). CROSS_SIGNED_ICAC: the cross-signed ICAC (CHIP TLV).
+  // DEVICE_NOC: the device NOC (CHIP TLV). JF_MATERIALS / CLEAR_JF_MATERIALS: 1-byte status.
+  bytes response_bytes = 2;
   // For DEVICE_NOC: JFC-B also returns the JF materials it holds so JFA-B can populate the
   // AddTrustedRootCertificate / AddNOC commands without needing a local cached copy.
   bytes icac_bytes = 3;        // DEVICE_NOC: cross-signed ICAC (CHIP TLV)
