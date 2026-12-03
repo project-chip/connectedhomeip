@@ -498,7 +498,13 @@ static MTROTAProviderDelegateImpl * sOTAProviderDelegate;
     sOTAProviderDelegate.transferEndHandler = ^(NSNumber * nodeID, MTRDeviceController * controller, MTRMetrics * metrics, NSError * _Nullable error) {
         XCTAssertEqualObjects(nodeID, nodeID);
         XCTAssertEqual(controller, sController);
-        XCTAssertNil(error);
+        if (bytesToSkipAfterFirstBlock > 0) {
+            // The download is missing the skipped bytes, so the requestor's check of the finalized image fails and it ends the
+            // transfer with a StatusReport instead of BlockAckEOF.
+            XCTAssertNotNil(error);
+        } else {
+            XCTAssertNil(error);
+        }
 
         sOTAProviderDelegate.transferEndHandler = nil;
         [self.bdxEndExpectation fulfill];
@@ -1152,9 +1158,9 @@ static BOOL sStackInitRan = NO;
                                                   applyUpdateAction:MTROTASoftwareUpdateProviderApplyUpdateActionDiscontinue
                                          bytesToSkipAfterFirstBlock:bytesToSkip
                                                            testcase:self];
-    // The downloaded image is missing the skipped bytes, so it fails the requestor's check of its payload size and digest:
-    // the requestor ends the download as failed and never asks to apply it.  The provider still sees the transfer end
-    // normally, since the check runs after BlockAckEOF.
+    // The downloaded image is missing the skipped bytes, so it fails the requestor's check of its payload size and digest.
+    // The check runs before BlockAckEOF, so the requestor ends the transfer with a StatusReport, which the provider sees as
+    // a transfer that ended with an error, and never asks to apply the image.
     checker.applyUpdateRequestExpectation.inverted = YES;
     checker.notifyUpdateAppliedExpectation.inverted = YES;
 
@@ -1181,7 +1187,8 @@ static BOOL sStackInitRan = NO;
 - (void)test004c_DoBDXTransferWithBlockQueryWithSkipPastEnd
 {
     // A skip past the end of the image has to be answered with an empty
-    // BlockEOF, and the transfer has to end successfully.
+    // BlockEOF.  The download is then missing the rest of the image, so
+    // the requestor ends the transfer with an error.
     [self doBDXTransferSkippingBytesAfterFirstBlock:100000 rawImagePath:@"/tmp/ota-test004c-raw-image"];
 }
 
