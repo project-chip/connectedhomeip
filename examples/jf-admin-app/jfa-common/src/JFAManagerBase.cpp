@@ -1212,6 +1212,13 @@ void JFAManagerBase::OnDatastoreAddPendingNodeResponse(void * context, const chi
 
 
 
+// TODO: Make a partially migrated node retryable. If JFA-A accepted AddPendingNode and a later
+// device step failed (for example ArmFailSafe), JFA-A keeps the Pending entry while JFA-B keeps
+// its own record. On the next run JFA-A rejects AddPendingNode as a duplicate NodeId
+// (ConstraintError) and this callback skips the node without contacting the device. Resume or
+// reconcile Pending entries created by an earlier migration of the same node before retrying,
+// without bypassing the duplicate check for an unrelated node.
+// See https://github.com/project-chip/connectedhomeip/pull/75572#discussion_r4768712458
 void JFAManagerBase::OnDatastoreAddPendingNodeFailure(void * context, CHIP_ERROR error)
 {
     JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
