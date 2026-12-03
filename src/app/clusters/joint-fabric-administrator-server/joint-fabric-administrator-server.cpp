@@ -453,6 +453,17 @@ void JointFabricAdministratorGlobalInstance::HandleAddICAC(HandlerContext & ctx,
     VerifyOrExit(failSafeContext.IsFailSafeArmed(ctx.mCommandHandler.GetAccessingFabricIndex()),
                  nonDefaultStatus = Status::FailsafeRequired);
 
+    // JF materials may only be installed under an active JCM attempt owned by the accessing fabric.
+    // After the attempt expires (owner released) a new fail-safe alone must not allow AddICAC to
+    // install materials, since the expiry path would no longer clear them.
+    if (!mJCMOwner.IsOwnedBy(ctx.mCommandHandler.GetAccessingFabricIndex()))
+    {
+        ChipLogError(Zcl, "AddICAC: no active JCM attempt owned by fabric %u",
+                     static_cast<unsigned>(ctx.mCommandHandler.GetAccessingFabricIndex()));
+        nonDefaultStatus = Status::InvalidInState;
+        goto exit;
+    }
+
     VerifyOrExit(!failSafeContext.AddICACCommandHasBeenInvoked(), nonDefaultStatus = Status::ConstraintError);
     failSafeContext.SetAddICACHasBeenInvoked();
 
