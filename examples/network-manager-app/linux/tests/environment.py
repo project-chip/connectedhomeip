@@ -55,3 +55,5 @@ class UbusEnvironment:
         except subprocess.TimeoutExpired:
             self.ubusd.kill()
             self.ubusd.wait()
+        finally:
+            UBUS_SOCKET.unlink(missing_ok=True)
