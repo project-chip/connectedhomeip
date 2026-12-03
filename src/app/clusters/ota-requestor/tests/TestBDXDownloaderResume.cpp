@@ -107,7 +107,7 @@ public:
 
     uint32_t mAbortCount        = 0;
     uint32_t mFinalizeCount     = 0;
-    bool mFinalizeAsync = false;
+    bool mFinalizeAsync         = false;
     uint32_t mProcessBlockCount = 0;
     uint64_t mBytesReceived     = 0;
     bool mSuspended             = false;
