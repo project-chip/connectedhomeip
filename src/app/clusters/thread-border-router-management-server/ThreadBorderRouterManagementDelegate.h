@@ -230,8 +230,9 @@ private:
         CHIP_ERROR SetPendingDataset(Thread::OperationalDatasetView dataset, CompletionCallback::Owned onComplete) override
         {
             VerifyOrReturnError(!mStartupFailed, CHIP_ERROR_INTERNAL);
-            ReturnErrorOnFailure(mDelegate.SetPendingDataset(Thread::OperationalDataset(dataset)));
+            CHIP_ERROR err = mDelegate.SetPendingDataset(Thread::OperationalDataset(dataset));
             PushStateAfterOperation(DatasetType::kPending);
+            ReturnErrorOnFailure(err);
             onComplete.Invoke(CHIP_NO_ERROR);
             return CHIP_NO_ERROR;
         }

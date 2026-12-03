@@ -419,9 +419,12 @@ TEST_F(TestLegacyDelegateDriver, SetPendingDatasetCompletesImmediately)
     EXPECT_EQ(recorder.mResults, std::vector<CHIP_ERROR>{ CHIP_NO_ERROR });
 
     delegate.mSetPendingResult = CHIP_ERROR_INVALID_ARGUMENT;
+    listener.Clear();
     CompletionRecorder failed;
     EXPECT_EQ(driver.SetPendingDataset(dataset, failed.mCallback), CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_TRUE(failed.mResults.empty());
+    // A legacy delegate may have changed state before failing.
+    EXPECT_EQ(listener.mDatasetChanges, std::vector<DatasetType>{ DatasetType::kPending });
 }
 
 TEST_F(TestLegacyDelegateDriver, CompletedOperationsReReadTheDelegateState)
