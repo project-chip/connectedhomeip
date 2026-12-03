@@ -457,6 +457,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (NSNumber *)unitTestTimeSynchronizationLossDetectionCadenceOverride:(MTRDevice *)device;
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionReattemptDispatchedForDevice:(MTRDevice *)device;
+- (NSNumber *)unitTestActiveCommunicationThresholdOverride:(MTRDevice *)device;
 @end
 #endif
 
@@ -5579,9 +5580,20 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
     // Ignore this call if actively receiving communication from this device
     {
         std::lock_guard lock(self->_lock);
+        __block NSTimeInterval activeCommunicationThreshold = MTRDEVICE_ACTIVE_COMMUNICATION_THRESHOLD_SECONDS;
+#ifdef DEBUG
+        [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+            if ([testDelegate respondsToSelector:@selector(unitTestActiveCommunicationThresholdOverride:)]) {
+                NSNumber * override = [testDelegate unitTestActiveCommunicationThresholdOverride:self];
+                if (override != nil) {
+                    activeCommunicationThreshold = override.doubleValue;
+                }
+            }
+        }];
+#endif
         if (self.lastSubscriptionActiveTime) {
             NSTimeInterval intervalSinceDeviceLastActive = -[self.lastSubscriptionActiveTime timeIntervalSinceNow];
-            if (intervalSinceDeviceLastActive < MTRDEVICE_ACTIVE_COMMUNICATION_THRESHOLD_SECONDS) {
+            if (intervalSinceDeviceLastActive < activeCommunicationThreshold) {
                 MTR_LOG("%@ _deviceMayBeReachable called and ignored, because last received communication from device %.6lf seconds ago", self, intervalSinceDeviceLastActive);
                 return;
             }

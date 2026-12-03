@@ -6863,7 +6863,8 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
 
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
-    delegate.subscriptionMaxIntervalOverride = @(20); // longer than the wait below, so a keepalive report doesn't make _deviceMayBeReachable a no-op
+    // So _deviceMayBeReachable isn't ignored for following the priming report or a keepalive.
+    delegate.activeCommunicationThresholdOverride = @(0);
     delegate.pretendThreadEnabled = YES;
 
     XCTestExpectation * subscriptionExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Initial subscription established" onEstablished:nil];
@@ -6879,10 +6880,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         ;
     }];
     XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
-
-    // _deviceMayBeReachable is ignored if the device was heard from in the
-    // last 1.5 seconds.
-    [NSThread sleepForTimeInterval:2];
 
     XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"Subscription reset by _deviceMayBeReachable"];
     __weak __auto_type weakDelegate = delegate;
@@ -7041,7 +7038,8 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
 
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
-    delegate.subscriptionMaxIntervalOverride = @(20); // longer than the wait below, so a keepalive report doesn't make _deviceMayBeReachable a no-op
+    // So _deviceMayBeReachable isn't ignored for following the priming report or a keepalive.
+    delegate.activeCommunicationThresholdOverride = @(0);
     delegate.pretendThreadEnabled = YES;
 
     XCTestExpectation * subscriptionExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Initial subscription established" onEstablished:nil];
@@ -7057,10 +7055,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         ;
     }];
     XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
-
-    // _deviceMayBeReachable is ignored if the device was heard from in the
-    // last 1.5 seconds.
-    [NSThread sleepForTimeInterval:2];
 
     NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
 
