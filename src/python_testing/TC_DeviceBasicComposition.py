@@ -893,7 +893,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         self.print_step(1, "Wildcard read of device - already done")
 
         self.print_step(2, "Verify the Descriptor cluster PartsList on endpoint 0 exactly lists all the other (non-0) endpoints on the DUT")
-        problems = validate_root_parts_list(self.endpoints)
+        problems = validate_root_parts_list(self.endpoints, self.get_test_name())
         if problems:
             self.problems.extend(problems)
             self.fail_current_test("Problems with root endpoint")
@@ -902,7 +902,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             3, "For each endpoint on the DUT (including EP 0), verify the PartsList in the Descriptor cluster on that endpoint does not include itself")
         problems = []
         for ep in self.endpoints:
-            problems.extend(validate_parts_and_device_type_lists(ep, self.endpoints))
+            problems.extend(validate_parts_and_device_type_lists(ep, self.endpoints, self.get_test_name()))
         if problems:
             self.problems.extend(problems)
             self.fail_current_test(
@@ -916,19 +916,19 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         problems = []
         for ep in tree:
             if ep in get_all_descendants(ep, self.endpoints):
-                problems.append(create_topology_problem(ep, "Endpoint appears in its descendants, indicates a cycle"))
+                problems.append(create_topology_problem(ep, "Endpoint appears in its descendants, indicates a cycle", self.get_test_name()))
         if problems:
             self.problems.extend(problems)
             self.fail_current_test()
 
         self.print_step(6, "Check flat lists include all sub ids")
-        problems = validate_flat_endpoints(self.endpoints)
+        problems = validate_flat_endpoints(self.endpoints, self.get_test_name())
         if problems:
             self.problems.extend(problems)
             self.fail_current_test("One or more problems found on flat endpoints")
 
         # Try to create the endpoint tree and if problems arise, report them
-        problems = parts_list_problems(self.endpoints)
+        problems = parts_list_problems(self.endpoints, self.get_test_name())
         if problems:
             self.problems.extend(problems)
             self.fail_current_test("Problems with endpoint tree")
@@ -1058,7 +1058,8 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         ]
         roots = find_tree_roots(tree, self.endpoints)
 
-        # add bridge nodes with non empty partslists to roots. Unlike aggregators, these flat endpoints do not have nodelabels, so we need to check tag lists for them.
+        # Add bridged nodes with non-empty PartsLists to roots. Unlike aggregators (whose bridged-node
+        # children carry NodeLabel), child endpoints of a bridged node need TagList disambiguation.
         for endpoint_id, endpoint in self.endpoints.items():
             if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
                 roots.add(endpoint_id)

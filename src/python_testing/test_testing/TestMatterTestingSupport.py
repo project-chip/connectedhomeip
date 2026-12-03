@@ -286,37 +286,37 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         def problem_endpoints():
             return {problem.location.endpoint_id for problem in problems}
 
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(len(problems), 0, "Found problems in the example tree")
 
         # Add in several cycles and make sure we detect them all
         # ep 10 refers back to itself (0 level cycle) on 10
         endpoints[10][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(10)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {10})
         endpoints[10][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(10)
 
         # ep 4 refers back to 3, creating a cycle between 3 and 4
         endpoints[4][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(3)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {3, 4})
         endpoints[4][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(3)
 
         # ep 16 refers back to 13 (2 level cycle) on 13 (will include 13, 14 and 16 in cycles)
         endpoints[16][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(13)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {13, 14, 16})
         endpoints[16][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(13)
 
         # ep 9 refers back to 2 (3 level cycle) on 2 (includes 2, 3, 5, and 9)
         endpoints[9][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(2)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {2, 3, 5, 9})
         endpoints[9][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(2)
 
         # Problem on ep17, where despite being a flat endpoint it doesn't contain all it's descendants
         endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(22)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {17})
         endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(22)
 
@@ -324,7 +324,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[18][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[19][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {17})
         endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(21)
         endpoints[18][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(21)
@@ -332,7 +332,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
 
         # Part list with non-existent endpoint listed
         endpoints[20][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(100)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {20})
         endpoints[20][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(100)
 
@@ -344,15 +344,15 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         endpoints[18][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[19][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[20][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(100)
-        problems = parts_list_problems(endpoints)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(problem_endpoints(), {2, 3, 4, 5, 9, 10, 13, 14, 16, 17, 20})
 
     def test_flat_list(self):
         endpoints = TestMatterTestingSupport.create_example_topology()
-        asserts.assert_equal(len(validate_flat_endpoints(endpoints)), 0, "Incorrect failure on flat list")
+        asserts.assert_equal(len(validate_flat_endpoints(endpoints, "test_flat_list")), 0, "Incorrect failure on flat list")
         # Remove one of the sub-children endpoints from the parts list - it should fail
         endpoints[11][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(14)
-        asserts.assert_equal(len(validate_flat_endpoints(endpoints)), 1, "Incorrect pass on flat list missing a part list entry")
+        asserts.assert_equal(len(validate_flat_endpoints(endpoints, "test_flat_list")), 1, "Incorrect pass on flat list missing a part list entry")
 
     def test_get_all_descendants(self):
         endpoints = TestMatterTestingSupport.create_example_topology()
@@ -771,7 +771,7 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         # 21
 
         endpoints = TestMatterTestingSupport.create_example_topology()
-        tree, problems = build_endpoint_tree(endpoints)
+        tree, problems = build_endpoint_tree(endpoints, "test_build_tree")
         all_endpoints = range(0, 23)
         asserts.assert_equal(len(problems), 0, "Problems reported on correct example tree")
         asserts.assert_equal(set(all_endpoints), set(tree.keys()), "Some endpoints were missing from the returned tree")
