@@ -17,11 +17,13 @@
  */
 
 #include "pushav-clip-recorder.h"
+#include <climits>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <lib/support/CHIPMem.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/PlatformManager.h>
@@ -388,15 +390,13 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
         ChipLogError(Camera, "ERROR: AVPacket allocation failed!");
         return nullptr;
     }
-    packet->data = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(size)));
-    if (!packet->data)
+    if (av_new_packet(packet, size) < 0)
     {
         ChipLogError(Camera, "ERROR: AVPacket data allocation failed!");
         av_packet_free(&packet);
         return nullptr;
     }
     memcpy(packet->data, data, static_cast<size_t>(size));
-    packet->size = size;
 
     if (isVideo)
     {
@@ -467,6 +467,7 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
 
     if (packet->pts < 0)
     {
+        av_packet_free(&packet);
         return nullptr;
     }
 
@@ -808,21 +809,57 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
 
     if (mMetadataSet == false)
     {
-        std::string initSegName  = "#__$RepresentationID$__#.init";
-        std::string mediaSegName = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
-        mInputFormatContext      = avformat_alloc_context();
-        int64_t avioCtxBufferSize =
-            (static_cast<int64_t>(mVideoInfo.mBitRate + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
-        uint8_t * mAvioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
-        struct BufferData data       = { 0 };
-        data.mPtr                    = static_cast<uint8_t *>(pkt->data);
-        data.mSize                   = static_cast<size_t>(pkt->size);
-        mInputFormatContext->pb =
-            avio_alloc_context(mAvioContextBuffer, avioCtxBufferSize, 0, &data, &ReadPacket, nullptr, nullptr);
-        mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+        std::string initSegName        = "#__$RepresentationID$__#.init";
+        std::string mediaSegName       = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
+        struct BufferData data         = {};
+        AVIOContext * inputAvioContext = nullptr;
+        // Declared after data so the custom AVIOContext is freed before data leaves scope.
+        auto cleanupInput = chip::ScopeExit([&] {
+            if (mInputFormatContext)
+            {
+                avformat_close_input(&mInputFormatContext);
+            }
+            if (inputAvioContext)
+            {
+                av_freep(&inputAvioContext->buffer);
+                avio_context_free(&inputAvioContext);
+            }
+        });
 
         if (mClipInfo.mHasVideo)
         {
+            int64_t avioCtxBufferSize =
+                ((static_cast<int64_t>(mVideoInfo.mBitRate) + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
+            if (avioCtxBufferSize <= 0 || avioCtxBufferSize > INT_MAX)
+            {
+                ChipLogError(Camera, "Error: Invalid AVIO context buffer size: %" PRId64, avioCtxBufferSize);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext = avformat_alloc_context();
+            if (!mInputFormatContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate input format context");
+                return RecorderStatus::kFail;
+            }
+            uint8_t * avioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
+            if (!avioContextBuffer)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context buffer");
+                return RecorderStatus::kFail;
+            }
+            data.mPtr  = static_cast<uint8_t *>(pkt->data);
+            data.mSize = static_cast<size_t>(pkt->size);
+            inputAvioContext =
+                avio_alloc_context(avioContextBuffer, static_cast<int>(avioCtxBufferSize), 0, &data, &ReadPacket, nullptr, nullptr);
+            if (!inputAvioContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context");
+                av_free(avioContextBuffer);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext->pb    = inputAvioContext;
+            mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+
             if (avformat_open_input(&mInputFormatContext, "", nullptr, nullptr) < 0)
             {
                 ChipLogError(Camera, "Error: Failed to open input format for video");
@@ -858,7 +895,15 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
     if (pkt->pts == AV_NOPTS_VALUE && pkt->dts == AV_NOPTS_VALUE)
     {
         ChipLogError(Camera, "Warning packet has no valid timestamps");
-        av_packet_unref(pkt);
+        av_packet_free(&pkt);
+        if (useVideo)
+        {
+            mVideoQueue.pop();
+        }
+        else
+        {
+            mAudioQueue.pop();
+        }
         return RecorderStatus::kSuccess;
     }
 

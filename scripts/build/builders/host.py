@@ -825,22 +825,15 @@ class HostBuilder(GnBuilder):
     def generate(self):
         super().generate(dedup=self.unified)
         if 'JAVA_HOME' in os.environ:
-            self._Execute(
-                ["third_party/java_deps/set_up_java_deps.sh"],
-                title="Setting up Java deps",
-            )
-
-            exampleName = self.app.ExamplePath()
-            if exampleName == "java-matter-controller":
+            java_apps = (HostApp.JAVA_MATTER_CONTROLLER, HostApp.KOTLIN_MATTER_CONTROLLER)
+            # src:tests includes the Java controller unit tests when JAVA_HOME is set.
+            if self.app in java_apps or self.app == HostApp.TESTS:
                 self._Execute(
-                    [
-                        "cp",
-                        os.path.join(self.root, "Manifest.txt"),
-                        self.output_dir,
-                    ],
-                    title="Copying Manifest.txt to " + self.output_dir,
+                    ["third_party/java_deps/set_up_java_deps.sh"],
+                    title="Setting up Java deps",
                 )
-            if exampleName == "kotlin-matter-controller":
+
+            if self.app in java_apps:
                 self._Execute(
                     [
                         "cp",
