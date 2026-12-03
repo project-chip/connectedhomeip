@@ -80,4 +80,30 @@ TEST(TestJCMAttemptOwner, NewAttemptAfterCompletionIsTrackedAgain)
     EXPECT_TRUE(owner.ConsumeFailSafeExpiry(kOtherFabric));
 }
 
+TEST(TestJCMAttemptOwner, OtherFabricCannotTakeOverActiveAttempt)
+{
+    JCMAttemptOwner owner;
+    EXPECT_TRUE(owner.CanBeginFor(kJCMFabric));
+    owner.Begin(kJCMFabric);
+
+    // While the attempt is in progress only the owning fabric may start again.
+    EXPECT_FALSE(owner.CanBeginFor(kOtherFabric));
+    EXPECT_TRUE(owner.CanBeginFor(kJCMFabric));
+
+    // The owner's fail-safe expiry still aborts the attempt.
+    EXPECT_TRUE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+    EXPECT_TRUE(owner.CanBeginFor(kOtherFabric));
+}
+
+TEST(TestJCMAttemptOwner, AbortReleasesOwner)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    owner.Abort();
+    EXPECT_FALSE(owner.IsActive());
+    EXPECT_TRUE(owner.CanBeginFor(kOtherFabric));
+    // Nothing is left for a later expiry to abort.
+    EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+}
+
 } // namespace

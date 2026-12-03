@@ -36,6 +36,10 @@ namespace JointFabricAdministrator {
  * - Begin() records the owner when a JCM attempt starts.
  * - OnCommissioningComplete() releases the owner when the attempt completes successfully on the
  *   owning fabric. The JF materials and peer identity are kept, since the attempt succeeded.
+ * - Abort() releases the owner when the attempt fails before a fail-safe is armed for it (for
+ *   example when trust verification of the Announce fails).
+ * - While an owner is active, an attempt from another fabric must be rejected (see
+ *   CanBeginFor()), so it cannot take over the owner of an attempt that is still in progress.
  * - ConsumeFailSafeExpiry() returns true (and releases the owner) only when the expired fail-safe
  *   belongs to the owning fabric of an attempt that is still in progress. Expiries on other fabrics,
  *   or after the attempt has completed, are unrelated and must not clear the JCM state.
@@ -44,6 +48,13 @@ class JCMAttemptOwner
 {
 public:
     void Begin(FabricIndex fabricIndex) { mOwner = fabricIndex; }
+
+    // True if a new attempt from fabricIndex may start: no attempt is in progress, or the attempt
+    // in progress is owned by the same fabric.
+    bool CanBeginFor(FabricIndex fabricIndex) const { return !mOwner.has_value() || mOwner.value() == fabricIndex; }
+
+    // Releases the owner of an attempt that ended without a fail-safe expiry or a completion.
+    void Abort() { mOwner.reset(); }
 
     // Returns true if the owner was released.
     bool OnCommissioningComplete(FabricIndex fabricIndex)
