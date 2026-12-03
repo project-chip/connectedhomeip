@@ -352,7 +352,8 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         asserts.assert_equal(len(validate_flat_endpoints(endpoints, "test_flat_list")), 0, "Incorrect failure on flat list")
         # Remove one of the sub-children endpoints from the parts list - it should fail
         endpoints[11][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(14)
-        asserts.assert_equal(len(validate_flat_endpoints(endpoints, "test_flat_list")), 1, "Incorrect pass on flat list missing a part list entry")
+        asserts.assert_equal(len(validate_flat_endpoints(endpoints, "test_flat_list")),
+                             1, "Incorrect pass on flat list missing a part list entry")
 
     def test_get_all_descendants(self):
         endpoints = TestMatterTestingSupport.create_example_topology()

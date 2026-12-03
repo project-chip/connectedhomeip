@@ -922,7 +922,8 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         problems = []
         for ep in tree:
             if ep in get_all_descendants(ep, self.endpoints):
-                problems.append(create_topology_problem(ep, "Endpoint appears in its descendants, indicates a cycle", self.get_test_name()))
+                problems.append(create_topology_problem(
+                    ep, "Endpoint appears in its descendants, indicates a cycle", self.get_test_name()))
         if problems:
             self.problems.extend(problems)
             self.fail_current_test()

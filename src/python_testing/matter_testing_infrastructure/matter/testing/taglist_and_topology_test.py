@@ -263,11 +263,13 @@ def validate_flat_endpoints(endpoint_dict: dict[int, Any], test_name: str) -> li
         if p1 < p2:
             # p2 contains p1, e1 is a descendant of e2, so we should find e1 in p2
             if e1 not in p2:
-                problems.append(create_topology_problem(e2, f"PartsList of this full-family endpoint probably should contain {e1}", test_name))
+                problems.append(create_topology_problem(
+                    e2, f"PartsList of this full-family endpoint probably should contain {e1}", test_name))
         # same for p2
         elif p2 < p1:
             if e2 not in p1:
-                problems.append(create_topology_problem(e1, f"PartsList of this full-family endpoint probably should contain {e2}", test_name))
+                problems.append(create_topology_problem(
+                    e1, f"PartsList of this full-family endpoint probably should contain {e2}", test_name))
         elif p1 & p2:
             # partsLists intersect without one containing other, or are the same which is bad too
             problems.append(create_topology_problem(
