@@ -47,8 +47,7 @@ scripts/run_in_python_env.sh out/venv \
 examples/network-manager-app/linux/tests/run-in-rootfs --remove $ROOTFS
 ```
 
-Note: The rootfs must be on a file system that supports ownership and Unix
-sockets: `ubusd` ignores ACL files that aren't owned by root, and
-`netman-openwrt-app` creates a `/dev/log` socket in the rootfs. A folder shared
-from the host into a VM generally isn't suitable, and neither is a bind mount
-into a container on macOS, which goes through such a VM.
+Note: The rootfs must be on a file system that supports ownership, because
+`ubusd` ignores ACL files that aren't owned by root. A folder shared from the
+host into a VM generally isn't suitable, and neither is a bind mount into a
+container on macOS, which goes through such a VM.
