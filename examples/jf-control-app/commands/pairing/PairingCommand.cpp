@@ -584,8 +584,8 @@ struct RequestOptionsContext
     uint64_t mAnchorFabricId;
     TransactionType mTransactionType;
     uint64_t mNodeId;
-    // DEVICE_NOC only: RequestOptions.request_id, echoed in Response.request_id so JFA-B can match the
-    // reply to its request.
+    // CROSS_SIGNED_ICAC / DEVICE_NOC: RequestOptions.request_id, echoed in Response.request_id so
+    // JFA-B can match the reply to its request.
     uint32_t mRequestId = 0;
     // Sized from the generated nanopb field, so it always matches the csr_bytes max_size declared in
     // joint_fabric_service.options (600 bytes) and accepts every CSR the RPC can carry.
@@ -703,16 +703,28 @@ static void GenerateReplyWork(intptr_t arg)
         break;
     }
     }
-    VerifyOrExit(err == CHIP_NO_ERROR, ChipLogError(JointFabric, "GenerateReplyWork: invalid request"));
-
-    rsp.transaction_type    = request->mTransactionType;
-    rsp.request_id          = request->mRequestId;
-    memcpy(rsp.response_bytes.bytes, generatedCertificate.data(), generatedCertificate.size());
-    rsp.response_bytes.size = (short unsigned int) generatedCertificate.size();
+    rsp.transaction_type = request->mTransactionType;
+    rsp.request_id       = request->mRequestId;
+    if (err != CHIP_NO_ERROR)
+    {
+        // A signing request has a JFA-B caller waiting for this id: send it the error so it ends the
+        // wait now instead of timing out. Other requests keep the no-reply behavior.
+        VerifyOrExit(request->mTransactionType == TransactionType::TransactionType_CROSS_SIGNED_ICAC ||
+                         request->mTransactionType == TransactionType::TransactionType_DEVICE_NOC,
+                     ChipLogError(JointFabric, "GenerateReplyWork: invalid request"));
+        rsp.status = err.AsInteger();
+        ChipLogError(JointFabric, "GenerateReplyWork: sending failure reply for request %u: %" CHIP_ERROR_FORMAT,
+                     static_cast<unsigned>(request->mRequestId), err.Format());
+    }
+    else
+    {
+        memcpy(rsp.response_bytes.bytes, generatedCertificate.data(), generatedCertificate.size());
+        rsp.response_bytes.size = (short unsigned int) generatedCertificate.size();
+    }
 
     // For DEVICE_NOC, also return the cross-signed ICAC, Fabric-A RCAC and Fabric-A IPK that were
     // saved when the JF materials were pushed. JFA-B uses these to populate AddNOC/AddTrustedRoot.
-    if (request->mTransactionType == TransactionType::TransactionType_DEVICE_NOC)
+    if (err == CHIP_NO_ERROR && request->mTransactionType == TransactionType::TransactionType_DEVICE_NOC)
     {
         ExampleCredentialIssuerCommands * issuer =
             static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer);
@@ -906,6 +918,10 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
     {
         options = Platform::New<RequestOptionsContext>(requestOptions.anchor_fabric_id, requestOptions.transaction_type,
                                                       requestOptions.csr_bytes.bytes, requestOptions.csr_bytes.size);
+        if (options != nullptr)
+        {
+            options->mRequestId = requestOptions.request_id;
+        }
     }
     else if (requestOptions.transaction_type == TransactionType_DEVICE_NOC && requestOptions.csr_bytes.size > 0)
     {
