@@ -785,6 +785,8 @@ CHIP_ERROR DiscoveryImplPlatform::DiscoverCommissioners(DiscoveryFilter filter, 
         {
             context.Release();
         }
+
+        return error;
     }
 
     char serviceName[kMaxCommissionerServiceNameSize];
