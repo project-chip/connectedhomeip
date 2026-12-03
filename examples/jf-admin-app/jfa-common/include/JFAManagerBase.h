@@ -127,8 +127,10 @@ public:
     // FinalizeCommissioning handles one device at a time: its state (mNewNodeId, the session and
     // the connected action) is shared by every step of the flow. TryBeginFinalization reserves the
     // flow for one ownership transfer and returns false if another one is still running.
-    // EndFinalization releases it and is called wherever the flow ends. A watchdog releases a
-    // reservation that was never ended. Both must be called with the CHIP stack lock held.
+    // EndFinalization releases it and is called wherever the flow ends. There is no timeout: every
+    // step is bounded (CASE and IM timeouts, bounded RefreshNode retries and commit polls), so a
+    // callback always ends the flow, and the reservation is never released while old work is still
+    // pending. Both must be called with the CHIP stack lock held.
     bool TryBeginFinalization();
     void EndFinalization();
     virtual void HandleCommissioningCompleteEvent();
@@ -393,8 +395,6 @@ protected:
 
     // Set while one ownership transfer is being finalized (see TryBeginFinalization).
     bool mFinalizationInProgress = false;
-    static constexpr System::Clock::Seconds32 kFinalizationTimeout{ 180 };
-    static void OnFinalizationTimeout(System::Layer * layer, void * appState);
     // Release the session and end the finalization flow.
     void AbortFinalization();
     void BeginDatastoreCommit(NodeId nodeId, bool isMigration);

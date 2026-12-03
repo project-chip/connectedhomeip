@@ -78,6 +78,9 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     {
         return CHIP_ERROR_INCORRECT_STATE;
     }
+    // ConnectToNode returns without calling back for an undefined node, which would never end the
+    // finalization flow. Reject it here so the caller releases the reservation.
+    VerifyOrReturnError(nodeId != kUndefinedNodeId, CHIP_ERROR_INVALID_ARGUMENT);
 
     ChipLogProgress(JointFabric, "FinalizeCommissioning for NodeID: 0x" ChipLogFormatX64 ", isJCM = %d, peerEndpointId = %d",
                     ChipLogValueX64(nodeId), isJCM, endpointId);
@@ -184,17 +187,11 @@ bool JFAManagerBase::TryBeginFinalization()
         return false;
     }
     mFinalizationInProgress = true;
-    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(kFinalizationTimeout, OnFinalizationTimeout, this);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(JointFabric, "TryBeginFinalization: cannot start watchdog: %" CHIP_ERROR_FORMAT, err.Format());
-    }
     return true;
 }
 
 void JFAManagerBase::EndFinalization()
 {
-    DeviceLayer::SystemLayer().CancelTimer(OnFinalizationTimeout, this);
     mFinalizationInProgress = false;
 }
 
@@ -202,15 +199,6 @@ void JFAManagerBase::AbortFinalization()
 {
     ReleaseSession();
     EndFinalization();
-}
-
-void JFAManagerBase::OnFinalizationTimeout(System::Layer * layer, void * appState)
-{
-    auto * self = static_cast<JFAManagerBase *>(appState);
-    VerifyOrReturn(self != nullptr);
-    ChipLogError(JointFabric, "Finalization of node 0x" ChipLogFormatX64 " did not end in time, accepting new transfers",
-                 ChipLogValueX64(self->mNewNodeId));
-    self->mFinalizationInProgress = false;
 }
 
 JFARpc * JFAManagerBase::GetJFARpc()
