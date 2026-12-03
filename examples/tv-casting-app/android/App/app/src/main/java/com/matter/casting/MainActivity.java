@@ -1,6 +1,7 @@
 package com.matter.casting;
 
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.util.Log;
 import androidx.appcompat.app.AppCompatActivity;
@@ -34,7 +35,7 @@ public class MainActivity extends AppCompatActivity
   // Optional launch extras that let tests on slow emulators lengthen DNS-SD timeouts.
   private static final String EXTRA_BROWSE_SERVICE_TIMEOUT_MS = "browseServiceTimeoutMs";
   private static final String EXTRA_RESOLVE_SERVICE_TIMEOUT_MS = "resolveServiceTimeoutMs";
-  private static boolean sLegacyJniInitialized = false;
+  private static final long MAX_SERVICE_TIMEOUT_MS = 60_000L;
 
   private TvCastingApp tvCastingApp;
 
@@ -44,24 +45,17 @@ public class MainActivity extends AppCompatActivity
     setContentView(R.layout.activity_main);
 
     Log.i(TAG, "ChipCastingSimplified = " + GlobalCastingConstants.ChipCastingSimplified);
+    Intent intent = getIntent();
     long browseServiceTimeoutMs =
-        getIntent()
-            .getLongExtra(
-                EXTRA_BROWSE_SERVICE_TIMEOUT_MS,
-                com.matter.casting.support.AppParameters.DEFAULT_BROWSE_SERVICE_TIMEOUT_MS);
-    if (browseServiceTimeoutMs <= 0) {
-      browseServiceTimeoutMs =
-          com.matter.casting.support.AppParameters.DEFAULT_BROWSE_SERVICE_TIMEOUT_MS;
-    }
+        getServiceTimeoutMs(
+            intent,
+            EXTRA_BROWSE_SERVICE_TIMEOUT_MS,
+            com.matter.casting.support.AppParameters.DEFAULT_BROWSE_SERVICE_TIMEOUT_MS);
     long resolveServiceTimeoutMs =
-        getIntent()
-            .getLongExtra(
-                EXTRA_RESOLVE_SERVICE_TIMEOUT_MS,
-                com.matter.casting.support.AppParameters.DEFAULT_RESOLVE_SERVICE_TIMEOUT_MS);
-    if (resolveServiceTimeoutMs <= 0) {
-      resolveServiceTimeoutMs =
-          com.matter.casting.support.AppParameters.DEFAULT_RESOLVE_SERVICE_TIMEOUT_MS;
-    }
+        getServiceTimeoutMs(
+            intent,
+            EXTRA_RESOLVE_SERVICE_TIMEOUT_MS,
+            com.matter.casting.support.AppParameters.DEFAULT_RESOLVE_SERVICE_TIMEOUT_MS);
     boolean ret;
     if (GlobalCastingConstants.ChipCastingSimplified) {
       CastingApp castingApp = CastingApp.getInstance();
@@ -188,6 +182,29 @@ public class MainActivity extends AppCompatActivity
             : CommissionerDiscoveryFragment.newInstance(tvCastingApp));
   }
 
+  private boolean isDebuggable() {
+    ApplicationInfo appInfo = getApplicationInfo();
+    return appInfo != null && (appInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+  }
+
+  private long getServiceTimeoutMs(Intent intent, String extraKey, long defaultTimeoutMs) {
+    if (intent == null || !isDebuggable()) {
+      return defaultTimeoutMs;
+    }
+    try {
+      long timeoutMs = intent.getLongExtra(extraKey, defaultTimeoutMs);
+      if (timeoutMs <= 0) {
+        return defaultTimeoutMs;
+      }
+      return Math.min(timeoutMs, MAX_SERVICE_TIMEOUT_MS);
+    } catch (RuntimeException e) {
+      // getLongExtra unparcels the Bundle and can throw BadParcelableException or other
+      // RuntimeException.
+      Log.w(TAG, "Ignoring invalid intent extra " + extraKey, e);
+      return defaultTimeoutMs;
+    }
+  }
+
   /**
    * The order is important, must first new TvCastingApp to load dynamic library, then
    * AndroidChipPlatform to prepare platform, then start ChipAppServer, then call init on
@@ -195,7 +212,16 @@ public class MainActivity extends AppCompatActivity
    */
   private boolean initJni() {
     tvCastingApp = TvCastingApp.getInstance();
-    if (sLegacyJniInitialized) {
+    CastingApp castingApp = CastingApp.getInstance();
+    if (castingApp.isRunning()) {
+      return true;
+    }
+    if (castingApp.isInitialized()) {
+      MatterError startErr = castingApp.start();
+      if (startErr.hasError()) {
+        Log.e(TAG, "Failed to start Matter TV casting library: " + startErr);
+        return false;
+      }
       return true;
     }
 
@@ -211,8 +237,7 @@ public class MainActivity extends AppCompatActivity
     appParameters.setRotatingDeviceIdUniqueId(rotatingDeviceIdUniqueId);
     appParameters.setSetupPasscode(GlobalCastingConstants.SetupPasscode);
     appParameters.setDiscriminator(GlobalCastingConstants.Discriminator);
-    sLegacyJniInitialized = tvCastingApp.initApp(this.getApplicationContext(), appParameters);
-    return sLegacyJniInitialized;
+    return tvCastingApp.initApp(this.getApplicationContext(), appParameters);
   }
 
   private void showFragment(Fragment fragment, boolean showOnBack) {

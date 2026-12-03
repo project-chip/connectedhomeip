@@ -22,6 +22,7 @@
 
 #include "ContentAppCommandDelegate.h"
 
+#include <app-common/zap-generated/cluster-enums-check.h>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/CommandHandlerInterface.h>
 #include <app/util/config.h>
@@ -44,6 +45,39 @@ namespace AppPlatform {
 const std::string FAILURE_KEY         = "PlatformError";
 const std::string FAILURE_STATUS_KEY  = "Status";
 const std::string RESPONSE_STATUS_KEY = "Status";
+
+namespace {
+
+bool ParsePlatformErrorStatus(const Json::Value & root, Protocols::InteractionModel::Status & outStatus)
+{
+    if (!root.isObject() || !root.isMember(FAILURE_KEY))
+    {
+        return false;
+    }
+
+    const Json::Value & error = root[FAILURE_KEY];
+    if (error.isNull())
+    {
+        return false;
+    }
+
+    outStatus = Protocols::InteractionModel::Status::Failure;
+    if (error.isObject() && error.isMember(FAILURE_STATUS_KEY))
+    {
+        const Json::Value & statusValue = error[FAILURE_STATUS_KEY];
+        if (statusValue.isUInt())
+        {
+            const unsigned int rawStatus = statusValue.asUInt();
+            if (rawStatus > 0 && rawStatus <= std::numeric_limits<uint8_t>::max())
+            {
+                outStatus = static_cast<Protocols::InteractionModel::Status>(rawStatus);
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 bool isValidJson(const char * response)
 {
@@ -197,15 +231,10 @@ Status ContentAppCommandDelegate::InvokeCommand(EndpointId epId, ClusterId clust
 
         // Parse response here in case there is failure response.
         // Return non-success error code to indicate to caller it should not parse response.
-        if (!value[FAILURE_KEY].empty())
+        Protocols::InteractionModel::Status errorStatus;
+        if (ParsePlatformErrorStatus(value, errorStatus))
         {
-            value = value[FAILURE_KEY];
-            if (value.isObject() && !value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt() &&
-                value[FAILURE_STATUS_KEY].asUInt() <= std::numeric_limits<uint8_t>::max())
-            {
-                return static_cast<Protocols::InteractionModel::Status>(value[FAILURE_STATUS_KEY].asUInt());
-            }
-            return chip::Protocols::InteractionModel::Status::Failure;
+            return errorStatus;
         }
 
         // Return success to indicate command has been sent, response returned and parsed successfully.
@@ -230,17 +259,10 @@ void ContentAppCommandDelegate::FormatResponseData(CommandHandlerInterface::Hand
     }
 
     // handle errors from platform-app
-    if (!value[FAILURE_KEY].empty())
+    Protocols::InteractionModel::Status errorStatus;
+    if (ParsePlatformErrorStatus(value, errorStatus))
     {
-        value = value[FAILURE_KEY];
-        if (value.isObject() && !value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt() &&
-            value[FAILURE_STATUS_KEY].asUInt() <= std::numeric_limits<uint8_t>::max())
-        {
-            handlerContext.mCommandHandler.AddStatus(
-                handlerContext.mRequestPath, static_cast<Protocols::InteractionModel::Status>(value[FAILURE_STATUS_KEY].asUInt()));
-            return;
-        }
-        handlerContext.mCommandHandler.AddStatus(handlerContext.mRequestPath, chip::Protocols::InteractionModel::Status::Failure);
+        handlerContext.mCommandHandler.AddStatus(handlerContext.mRequestPath, errorStatus);
         return;
     }
 
@@ -350,15 +372,21 @@ LaunchResponseType ContentAppCommandDelegate::FormatContentLauncherResponse(cons
         status = chip::Protocols::InteractionModel::Status::Failure;
         return launchResponse;
     }
-    else
+
+    auto enumStatus =
+        app::Clusters::EnsureKnownEnumValue(static_cast<app::Clusters::ContentLauncher::StatusEnum>(value[statusFieldId].asInt()));
+    if (enumStatus == app::Clusters::ContentLauncher::StatusEnum::kUnknownEnumValue)
     {
-        launchResponse.status = static_cast<app::Clusters::ContentLauncher::StatusEnum>(value[statusFieldId].asInt());
-        std::string dataFieldId =
-            std::to_string(to_underlying(app::Clusters::ContentLauncher::Commands::LauncherResponse::Fields::kData));
-        if (value[dataFieldId].isString())
-        {
-            launchResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
-        }
+        status = chip::Protocols::InteractionModel::Status::Failure;
+        return launchResponse;
+    }
+
+    launchResponse.status = enumStatus;
+    std::string dataFieldId =
+        std::to_string(to_underlying(app::Clusters::ContentLauncher::Commands::LauncherResponse::Fields::kData));
+    if (value[dataFieldId].isString())
+    {
+        launchResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
     }
     return launchResponse;
 }
@@ -374,15 +402,21 @@ NavigateTargetResponseType ContentAppCommandDelegate::FormatNavigateTargetRespon
         status = chip::Protocols::InteractionModel::Status::Failure;
         return navigateTargetResponse;
     }
-    else
+
+    auto enumStatus =
+        app::Clusters::EnsureKnownEnumValue(static_cast<app::Clusters::TargetNavigator::StatusEnum>(value[statusFieldId].asInt()));
+    if (enumStatus == app::Clusters::TargetNavigator::StatusEnum::kUnknownEnumValue)
     {
-        navigateTargetResponse.status = static_cast<app::Clusters::TargetNavigator::StatusEnum>(value[statusFieldId].asInt());
-        std::string dataFieldId =
-            std::to_string(to_underlying(app::Clusters::TargetNavigator::Commands::NavigateTargetResponse::Fields::kData));
-        if (value[dataFieldId].isString())
-        {
-            navigateTargetResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
-        }
+        status = chip::Protocols::InteractionModel::Status::Failure;
+        return navigateTargetResponse;
+    }
+
+    navigateTargetResponse.status = enumStatus;
+    std::string dataFieldId =
+        std::to_string(to_underlying(app::Clusters::TargetNavigator::Commands::NavigateTargetResponse::Fields::kData));
+    if (value[dataFieldId].isString())
+    {
+        navigateTargetResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
     }
     return navigateTargetResponse;
 }
@@ -398,15 +432,21 @@ PlaybackResponseType ContentAppCommandDelegate::FormatMediaPlaybackResponse(cons
         status = chip::Protocols::InteractionModel::Status::Failure;
         return playbackResponse;
     }
-    else
+
+    auto enumStatus =
+        app::Clusters::EnsureKnownEnumValue(static_cast<app::Clusters::MediaPlayback::StatusEnum>(value[statusFieldId].asInt()));
+    if (enumStatus == app::Clusters::MediaPlayback::StatusEnum::kUnknownEnumValue)
     {
-        playbackResponse.status = static_cast<app::Clusters::MediaPlayback::StatusEnum>(value[statusFieldId].asInt());
-        std::string dataFieldId =
-            std::to_string(to_underlying(app::Clusters::MediaPlayback::Commands::PlaybackResponse::Fields::kData));
-        if (value[dataFieldId].isString())
-        {
-            playbackResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
-        }
+        status = chip::Protocols::InteractionModel::Status::Failure;
+        return playbackResponse;
+    }
+
+    playbackResponse.status = enumStatus;
+    std::string dataFieldId =
+        std::to_string(to_underlying(app::Clusters::MediaPlayback::Commands::PlaybackResponse::Fields::kData));
+    if (value[dataFieldId].isString())
+    {
+        playbackResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
     }
     return playbackResponse;
 }

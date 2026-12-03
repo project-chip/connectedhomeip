@@ -129,15 +129,7 @@ public class ContentAppAgentService extends Service {
     extras.putLong(MatterIntentConstants.EXTRA_COMMAND_ID, commandId);
     extras.putLong(MatterIntentConstants.EXTRA_CLUSTER_ID, clusterId);
     in.putExtras(extras);
-    in.setPackage(packageName);
-    int flags = Intent.FLAG_INCLUDE_STOPPED_PACKAGES;
-    flags |= Intent.FLAG_RECEIVER_FOREGROUND;
-    in.setFlags(flags);
-    int messageId = responseRegistry.getNextMessageCounter();
-    PendingIntent pendingIntent = getPendingIntentForResponse(context, packageName, messageId);
-    in.putExtra(MatterIntentConstants.EXTRA_DIRECTIVE_RESPONSE_PENDING_INTENT, pendingIntent);
-    context.sendBroadcast(in);
-    return getResponse(messageId, pendingIntent, COMMAND_TIMEOUT);
+    return sendRequest(context, packageName, in, COMMAND_TIMEOUT);
   }
 
   public static String sendAttributeReadRequest(
@@ -149,75 +141,60 @@ public class ContentAppAgentService extends Service {
     extras.putLong(MatterIntentConstants.EXTRA_ATTRIBUTE_ID, attributeId);
     extras.putLong(MatterIntentConstants.EXTRA_CLUSTER_ID, clusterId);
     in.putExtras(extras);
-    in.setPackage(packageName);
-    int flags = Intent.FLAG_INCLUDE_STOPPED_PACKAGES;
-    flags |= Intent.FLAG_RECEIVER_FOREGROUND;
-    in.setFlags(flags);
-    int messageId = responseRegistry.getNextMessageCounter();
-    PendingIntent pendingIntent = getPendingIntentForResponse(context, packageName, messageId);
-    in.putExtra(MatterIntentConstants.EXTRA_DIRECTIVE_RESPONSE_PENDING_INTENT, pendingIntent);
-    context.sendBroadcast(in);
-    return getResponse(messageId, pendingIntent, ATTRIBUTE_TIMEOUT);
+    return sendRequest(context, packageName, in, ATTRIBUTE_TIMEOUT);
   }
 
   @NonNull
-  private static String getResponse(int messageId, PendingIntent pendingIntent, int timeout) {
-    ResponseRegistry.WaitState status;
-    String response = "";
+  private static String sendRequest(
+      Context context, String packageName, Intent in, int timeoutSeconds) {
+    in.setPackage(packageName);
+    int flags = Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND;
+    in.setFlags(flags);
+    int messageId = responseRegistry.getNextMessageCounter();
+    PendingIntent pendingIntent = null;
     try {
-      status = responseRegistry.waitForMessage(messageId, timeout, TimeUnit.SECONDS);
-      switch (status) {
-        case SUCCESS:
-        case INVALID_COUNTER:
-          response = responseRegistry.readAndRemoveResponse(messageId);
-          if (response == null) {
-            response =
-                "{\""
-                    + FAILURE_KEY
-                    + "\":{\""
-                    + ContentAppAgentService.FAILURE_STATUS_KEY
-                    + "\":"
-                    + FAILED_UNKNOWN
-                    + "}}";
-          }
-          break;
-        case TIMED_OUT:
-          response =
-              "{\""
-                  + FAILURE_KEY
-                  + "\":{\""
-                  + ContentAppAgentService.FAILURE_STATUS_KEY
-                  + "\":"
-                  + FAILED_TIMEOUT
-                  + "}}";
-          break;
-        case INTERRUPTED:
-          response = responseRegistry.readAndRemoveResponse(messageId);
-          if (response == null) {
-            response =
-                "{\""
-                    + FAILURE_KEY
-                    + "\":{\""
-                    + ContentAppAgentService.FAILURE_STATUS_KEY
-                    + "\":"
-                    + FAILED_TIMEOUT
-                    + "}}";
-          }
-          break;
-        default:
-          response =
-              "{\""
-                  + FAILURE_KEY
-                  + "\":{\""
-                  + ContentAppAgentService.FAILURE_STATUS_KEY
-                  + "\":"
-                  + FAILED_UNKNOWN
-                  + "}}";
-      }
+      pendingIntent = getPendingIntentForResponse(context, packageName, messageId);
+      in.putExtra(MatterIntentConstants.EXTRA_DIRECTIVE_RESPONSE_PENDING_INTENT, pendingIntent);
+      context.sendBroadcast(in);
+      return getResponse(messageId, timeoutSeconds);
     } finally {
       pendingResponseTokens.remove(messageId);
       responseRegistry.removePending(messageId);
-      pendingIntent.cancel();
+      if (pendingIntent != null) {
+        pendingIntent.cancel();
+      }
+    }
+  }
+
+  private static String failureResponse(int statusCode) {
+    return "{\"" + FAILURE_KEY + "\":{\"" + FAILURE_STATUS_KEY + "\":" + statusCode + "}}";
+  }
+
+  @NonNull
+  private static String getResponse(int messageId, int timeout) {
+    ResponseRegistry.WaitState status =
+        responseRegistry.waitForMessage(messageId, timeout, TimeUnit.SECONDS);
+    String response;
+    switch (status) {
+      case SUCCESS:
+        response = responseRegistry.readAndRemoveResponse(messageId);
+        if (response == null) {
+          response = failureResponse(FAILED_UNKNOWN);
+        }
+        break;
+      case TIMED_OUT:
+        response = failureResponse(FAILED_TIMEOUT);
+        break;
+      case INTERRUPTED:
+        response = responseRegistry.readAndRemoveResponse(messageId);
+        if (response == null) {
+          response = failureResponse(FAILED_TIMEOUT);
+        }
+        break;
+      case INVALID_COUNTER:
+      default:
+        response = failureResponse(FAILED_UNKNOWN);
+        break;
     }
     Log.d(TAG, "Response " + response + " being returned for message " + messageId);
     return response;
@@ -288,18 +265,23 @@ public class ContentAppAgentService extends Service {
   @Override
   public int onStartCommand(final Intent intent, final int flags, final int startId) {
     if (intent != null && ACTION_MATTER_RESPONSE.equals(intent.getAction())) {
-      byte[] rawBytes = intent.getByteArrayExtra(MatterIntentConstants.EXTRA_RESPONSE_PAYLOAD);
       int messageId = getAuthenticatedResponseId(intent);
       if (messageId == Integer.MAX_VALUE) {
         Log.w(TAG, "Ignoring command response without a valid response id");
         return START_NOT_STICKY;
       }
+      byte[] rawBytes;
+      try {
+        rawBytes = intent.getByteArrayExtra(MatterIntentConstants.EXTRA_RESPONSE_PAYLOAD);
+      } catch (RuntimeException e) {
+        Log.w(TAG, "Failed to read command response payload for message " + messageId, e);
+        responseRegistry.receivedMessageResponse(messageId, failureResponse(FAILED_UNKNOWN));
+        return START_NOT_STICKY;
+      }
       if (rawBytes == null) {
         Log.w(TAG, "Empty command response for message " + messageId);
         // Release the waiting caller instead of letting it block until the timeout.
-        responseRegistry.receivedMessageResponse(
-            messageId,
-            "{\"" + FAILURE_KEY + "\":{\"" + FAILURE_STATUS_KEY + "\":" + FAILED_UNKNOWN + "}}");
+        responseRegistry.receivedMessageResponse(messageId, failureResponse(FAILED_UNKNOWN));
         return START_NOT_STICKY;
       }
       String response = new String(rawBytes, StandardCharsets.UTF_8);

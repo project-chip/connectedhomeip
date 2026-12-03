@@ -117,7 +117,15 @@ public class AppPlatformService {
   }
 
   private void registerContentAppUpdatesReceiver() {
-    mBroadcastReceiver =
+    if (mBroadcastReceiver != null) {
+      try {
+        context.unregisterReceiver(mBroadcastReceiver);
+      } catch (IllegalArgumentException e) {
+        Log.w(TAG, "Prior content app updates receiver was not registered", e);
+      }
+      mBroadcastReceiver = null;
+    }
+    BroadcastReceiver receiver =
         new BroadcastReceiver() {
           @Override
           public void onReceive(Context context, Intent intent) {
@@ -159,10 +167,11 @@ public class AppPlatformService {
         new IntentFilter(ContentAppDiscoveryService.DISCOVERY_APPAGENT_ACTION_ADD);
     filter.addAction(ContentAppDiscoveryService.DISCOVERY_APPAGENT_ACTION_REMOVE);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      context.registerReceiver(mBroadcastReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+      context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
     } else {
-      context.registerReceiver(mBroadcastReceiver, filter);
+      context.registerReceiver(receiver, filter);
     }
+    mBroadcastReceiver = receiver;
   }
 
   public void setActivity(Activity activity) {

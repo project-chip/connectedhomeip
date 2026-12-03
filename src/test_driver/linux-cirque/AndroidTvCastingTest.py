@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import concurrent.futures
 import copy
 import logging
 import os
@@ -23,6 +24,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
@@ -116,6 +118,10 @@ CASTING_APP_START_CMD = (
     'adb shell am start -n com.chip.casting/com.matter.casting.MainActivity'
     ' --el browseServiceTimeoutMs 5000 --el resolveServiceTimeoutMs 15000'
 )
+CASTING_UI_DUMP_CMD = (
+    'timeout 20 adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
+)
+NSD_CONFLICT_SUFFIX_RE = re.compile(r' \(\d+\)$')
 NSD_PUBLISH_SERVICE_RE = re.compile(
     r'\bpublish\s+serviceName=(\S+)\s+type=([^\s,]+)'
 )
@@ -356,6 +362,12 @@ def connectivity_has_wifi_connected(dumpsys_output):
     )
 
 
+def _nsd_names_match(observed_name: str, expected_name: str) -> bool:
+    if observed_name == expected_name:
+        return True
+    return NSD_CONFLICT_SUFFIX_RE.sub('', observed_name) == expected_name
+
+
 @dataclass(slots=True)
 class _NsdPublishedService:
     """Tracks an NsdManagerServiceResolver registration and confirmation."""
@@ -369,7 +381,9 @@ class _NsdPublishedService:
     confirmed: bool = False
 
     def _matches_name(self, name: str) -> bool:
-        return name == self.requested_name or (self.original_name is not None and name == self.original_name)
+        return _nsd_names_match(name, self.requested_name) or (
+            self.original_name is not None and _nsd_names_match(name, self.original_name)
+        )
 
     def matches_replacement(self, rep_type: str, rep_name: str) -> bool:
         if not self.active or self.service_type != rep_type:
@@ -395,18 +409,28 @@ def _deactivate_matching_listener(
             entry.active = False
             entry.confirmed = False
             matched = True
+    conf_entry = confirmations.pop(listener, None)
     if not matched and map_key:
-        # Without Log.d listener bindings, bind the earliest active registration for this
-        # type:name (including original pre-rename mapKey) to the listener so its later
-        # onServiceUnregistered stays idempotent.
-        svc_type, _, name = map_key.partition(':')
+        # Without Log.d listener bindings, bind an active unbound registration matching
+        # service_type:name (from Remove) or service name (from onServiceUnregistered) to the listener.
+        if ':' in map_key:
+            svc_type, _, name = map_key.partition(':')
+            conf_seq = None
+        else:
+            svc_type, name = None, map_key
+            conf_seq = conf_entry[1] if conf_entry is not None else None
         for entry in entries:
-            if entry.active and entry.listener is None and entry.service_type == svc_type and entry._matches_name(name):
+            if not (entry.active and entry.listener is None):
+                continue
+            if svc_type is not None and entry.service_type != svc_type:
+                continue
+            if conf_seq is not None and entry.seq >= conf_seq:
+                continue
+            if entry._matches_name(name):
                 entry.listener = listener
                 entry.active = False
                 entry.confirmed = False
                 break
-    confirmations.pop(listener, None)
 
 
 def _deactivate_replaced_entry(
@@ -475,7 +499,7 @@ def _apply_nsd_callback_line(
         return
     unreg = NSD_SERVICE_UNREGISTERED_RE.search(line)
     if unreg:
-        _deactivate_matching_listener(entries, confirmations, unreg.group(2))
+        _deactivate_matching_listener(entries, confirmations, unreg.group(2), unreg.group(1).strip())
         return
     fail = NSD_REGISTRATION_FAILED_RE.search(line)
     if fail:
@@ -505,7 +529,7 @@ def _unbound_registrations_confirmed(
     confirm_seqs = sorted(
         conf_seq
         for listener, (conf_name, conf_seq) in confirmations.items()
-        if conf_name == name and listener not in bound_listeners
+        if _nsd_names_match(conf_name, name) and listener not in bound_listeners
     )
     pending_seqs = sorted(e.seq for e in entries if e.active and e.listener is None and e.requested_name == name)
     idx = 0
@@ -827,6 +851,9 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
     def __init__(self, device_config=None):
         raw_cfg = copy.deepcopy(DEVICE_CONFIG if device_config is None else device_config)
         self._guest_net_by_id, self._guest_net_by_apk = _snapshot_guest_endpoints(raw_cfg)
+        self._active_ips: dict[str, str] = {}
+        self._applied_wifi_routes: dict[str, str] = {}
+        self._state_lock = threading.Lock()
         super().__init__(CIRQUE_URL, raw_cfg)
         self.logger = logger
 
@@ -859,25 +886,36 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         return shlex.quote(shlex.quote(str(value)))
 
     def _apply_emulator_wifi_routes(self, container_id, ip_addr, interface='wlan0'):
-        route_rules = '; '.join([
-            f'ip route replace 10.0.1.0/24 dev {interface} src {ip_addr} 2>/dev/null || true',
-            f'ip route replace 224.0.0.0/4 dev {interface} 2>/dev/null || true',
-            'ip rule add to 10.0.1.0/24 lookup local_network pref 91 2>/dev/null || true',
-            f'ip rule add to 10.0.1.0/24 lookup {interface} pref 92 2>/dev/null || true',
-            'ip rule add to 224.0.0.0/4 lookup local_network pref 93 2>/dev/null || true',
-            f'ip rule add to 224.0.0.0/4 lookup {interface} pref 94 2>/dev/null || true',
-            'ip rule add to 10.0.1.0/24 lookup main pref 101 2>/dev/null || true',
-            'ip rule add to 224.0.0.0/4 lookup main pref 102 2>/dev/null || true',
-            f'ip route replace 10.0.1.0/24 dev {interface} table {interface} 2>/dev/null || true',
-            f'ip route replace 224.0.0.0/4 dev {interface} table {interface} 2>/dev/null || true',
-            f'ip route replace 10.0.1.0/24 dev {interface} table local_network 2>/dev/null || true',
-            f'ip route replace 224.0.0.0/4 dev {interface} table local_network 2>/dev/null || true',
-            f'ip route replace 10.0.1.0/24 dev {interface} src {ip_addr} table eth0 2>/dev/null || true',
-            f'ip route replace 224.0.0.0/4 dev {interface} table eth0 2>/dev/null || true',
-            f'iptables -I INPUT -i {interface} -j ACCEPT 2>/dev/null || true',
-            f'iptables -I OUTPUT -o {interface} -j ACCEPT 2>/dev/null || true',
+        ip_q = shlex.quote(str(ip_addr))
+        iface_q = shlex.quote(str(interface))
+        rules = [
+            f'ip route replace 10.0.1.0/24 dev {iface_q} src {ip_q} 2>/dev/null || true',
+            f'ip route replace 224.0.0.0/4 dev {iface_q} 2>/dev/null || true',
+        ]
+        for pref, subnet, table in (
+            (91, '10.0.1.0/24', 'local_network'),
+            (92, '10.0.1.0/24', iface_q),
+            (93, '224.0.0.0/4', 'local_network'),
+            (94, '224.0.0.0/4', iface_q),
+            (101, '10.0.1.0/24', 'main'),
+            (102, '224.0.0.0/4', 'main'),
+        ):
+            rules.append(
+                f'ip rule show pref {pref} 2>/dev/null | grep -q . '
+                f'|| ip rule add to {subnet} lookup {table} pref {pref} 2>/dev/null || true'
+            )
+        for table in (iface_q, 'local_network'):
+            rules.append(f'ip route replace 10.0.1.0/24 dev {iface_q} table {table} 2>/dev/null || true')
+            rules.append(f'ip route replace 224.0.0.0/4 dev {iface_q} table {table} 2>/dev/null || true')
+        rules.extend([
+            f'ip route replace 10.0.1.0/24 dev {iface_q} src {ip_q} table eth0 2>/dev/null || true',
+            f'ip route replace 224.0.0.0/4 dev {iface_q} table eth0 2>/dev/null || true',
+            f'iptables -C INPUT -i {iface_q} -j ACCEPT 2>/dev/null'
+            f' || iptables -I INPUT -i {iface_q} -j ACCEPT 2>/dev/null || true',
+            f'iptables -C OUTPUT -o {iface_q} -j ACCEPT 2>/dev/null'
+            f' || iptables -I OUTPUT -o {iface_q} -j ACCEPT 2>/dev/null || true',
         ])
-        self.execute_device_cmd(container_id, f'adb shell "{route_rules}"')
+        self.execute_device_cmd(container_id, f'adb shell {shlex.quote("; ".join(rules))}')
 
     def _nudge_emulator_wifi(self, container_id: str) -> None:
         self.execute_device_cmd(
@@ -899,11 +937,22 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         )
 
     def _record_active_wifi_ip(self, container_id: str, active_ip: str) -> None:
-        if not hasattr(self, '_active_ips'):
-            self._active_ips = {}
-        self._active_ips[container_id] = active_ip
-        self._apply_emulator_wifi_routes(container_id, active_ip)
-        self.logger.info('Emulator %s WIFI CONNECTED ready with IP %s', container_id, active_ip)
+        lock = getattr(self, '_state_lock', None)
+        if lock is None:
+            lock = threading.Lock()
+            self._state_lock = lock
+        with lock:
+            if not hasattr(self, '_active_ips'):
+                self._active_ips = {}
+            if not hasattr(self, '_applied_wifi_routes'):
+                self._applied_wifi_routes = {}
+            self._active_ips[container_id] = active_ip
+            should_apply = self._applied_wifi_routes.get(container_id) != active_ip
+        if should_apply:
+            self._apply_emulator_wifi_routes(container_id, active_ip)
+            with lock:
+                self._applied_wifi_routes[container_id] = active_ip
+            self.logger.info('Emulator %s WIFI CONNECTED ready with IP %s', container_id, active_ip)
 
     def _ensure_emulator_wifi_ready(self, container_id, expected_ip=None, timeout_sec=30.0):
         self.execute_device_cmd(
@@ -912,8 +961,10 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
             'settings put global captive_portal_detection_enabled 0 2>/dev/null || true"',
         )
         status_cmd = (
-            'adb shell "cmd wifi status; printf \'\\n__CIRQUE_CONN__\\n\'; '
-            'dumpsys connectivity; printf \'\\n__CIRQUE_IP__\\n\'; ip -4 addr show dev wlan0"'
+            'timeout 15 adb shell "cmd wifi status; printf \'\\n__CIRQUE_CONN__\\n\'; '
+            'dumpsys connectivity | grep -E \'NetworkAgentInfo|WIFI.*CONNECTED|WIFI.*state:[[:space:]]*CONNECTED\''
+            ' | head -n 40 || true; '
+            'printf \'\\n__CIRQUE_IP__\\n\'; ip -4 addr show dev wlan0"'
         )
         start_time = time.monotonic()
         while time.monotonic() - start_time < timeout_sec:
@@ -953,7 +1004,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         return tv_mdns_has_registered_matterd(post_output)
 
     def _wait_for_tv_mdns_ready(self, container_id, timeout_sec=45.0, settle_sec=3.0):
-        logcat_cmd = f'adb logcat -d -e {shlex.quote(TV_MDNS_LOGCAT_PATTERN)}'
+        logcat_cmd = f'timeout 15 adb logcat -d -e {shlex.quote(TV_MDNS_LOGCAT_PATTERN)}'
         start_time = time.monotonic()
         prev_adv_events = None
         while time.monotonic() - start_time < timeout_sec:
@@ -997,8 +1048,8 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
 
     def _wait_for_casting_discovery(self, container_id, timeout_sec, rediscover_interval_sec=35.0):
         pattern = r'Discovered CastingPlayer deviceId:'
-        logcat_cmd = f'adb logcat -d -e {shlex.quote(pattern)}'
-        dump_cmd = 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
+        logcat_cmd = f'timeout 15 adb logcat -d -e {shlex.quote(pattern)}'
+        dump_cmd = CASTING_UI_DUMP_CMD
         start_time = time.monotonic()
         last_discovery_time = start_time
         poll = 0
@@ -1028,20 +1079,28 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self.logger.error('Timeout waiting for CastingPlayer discovery')
         return False
 
-    def _wait_for_logcat(self, container_id, pattern, timeout_sec, since_timestamp=None):
+    def _wait_for_logcat(self, container_id, pattern, timeout_sec, since_timestamp=None, error_pattern=None):
         start_time = time.monotonic()
-        since_arg = f'--since {since_timestamp}' if since_timestamp else ''
+        since_arg = f' --since {shlex.quote(str(since_timestamp))}' if since_timestamp else ''
         compiled_pattern = re.compile(pattern)
-        quoted_pattern = shlex.quote(pattern)
+        compiled_error = re.compile(error_pattern) if error_pattern else None
+        query_pattern = f'{pattern}|{error_pattern}' if error_pattern else pattern
+        quoted_pattern = shlex.quote(query_pattern)
         while time.monotonic() - start_time < timeout_sec:
-            res = self.execute_device_cmd(container_id, f'adb logcat -d -e {quoted_pattern} {since_arg}')
+            res = self.execute_device_cmd(container_id, f'timeout 15 adb logcat -d -e {quoted_pattern}{since_arg}')
             if str(res['return_code']) != '0':
                 time.sleep(2)
                 continue
-            matched = next((line for line in res['output'].splitlines() if compiled_pattern.search(line)), None)
+            lines = res['output'].splitlines()
+            matched = next((line for line in lines if compiled_pattern.search(line)), None)
             if matched is not None:
                 self.logger.info('Found logcat pattern %s: %s', pattern, matched)
                 return True, matched
+            if compiled_error is not None:
+                err_matched = next((line for line in lines if compiled_error.search(line)), None)
+                if err_matched is not None:
+                    self.logger.error('Fail-fast logcat error for %s: %s', pattern, err_matched)
+                    return False, err_matched
             time.sleep(2)
         self.logger.error('Timeout waiting for logcat pattern %s', pattern)
         return False, ''
@@ -1051,19 +1110,26 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         return str(dump_res['return_code']) == '0' and casting_ui_shows_connected(dump_res['output'])
 
     def _wait_for_casting_connection(self, container_id, timeout_sec, tv_id: str | None = None):
-        pattern = r'Successfully connected to CastingPlayer'
-        logcat_cmd = f'adb logcat -d -e {shlex.quote(pattern)}'
-        dump_cmd = 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
+        success_pattern = r'Successfully connected to CastingPlayer'
+        error_pattern = r'CastingPlayer connection failed:'
+        logcat_cmd = f'timeout 15 adb logcat -d -e {shlex.quote(f"{success_pattern}|{error_pattern}")}'
+        dump_cmd = CASTING_UI_DUMP_CMD
         start_time = time.monotonic()
         poll = 0
+        dialog_accepted = False
         while time.monotonic() - start_time < timeout_sec:
             res = self.execute_device_cmd(container_id, logcat_cmd)
-            if str(res['return_code']) == '0' and re.search(pattern, res['output']):
-                self.logger.info('CastingPlayer connection success matched via logcat')
-                return True
+            if str(res['return_code']) == '0':
+                out = res['output']
+                if re.search(success_pattern, out):
+                    self.logger.info('CastingPlayer connection success matched via logcat')
+                    return True
+                if re.search(error_pattern, out):
+                    self.logger.error('CastingPlayer connection failed: %s', out.strip())
+                    return False
             poll += 1
-            if tv_id is not None and poll % 2 == 0:
-                self._accept_tv_commissioning_dialog_if_shown(tv_id, initial_wait_sec=0.0)
+            if tv_id is not None and not dialog_accepted and poll % 2 == 0:
+                dialog_accepted = self._accept_tv_commissioning_dialog_if_shown(tv_id, initial_wait_sec=0.0)
             if poll % 3 == 0 and self._ui_shows_casting_connected(container_id, dump_cmd):
                 self.logger.info('CastingPlayer connection success matched via ui')
                 return True
@@ -1072,9 +1138,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         return False
 
     def _click_ui_element(self, container_id, resource_id=None, text=None):
-        dump_res = self.execute_device_cmd(
-            container_id, 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
-        )
+        dump_res = self.execute_device_cmd(container_id, CASTING_UI_DUMP_CMD)
         if str(dump_res['return_code']) != '0':
             return False
         xml_content = dump_res['output']
@@ -1094,9 +1158,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         if initial_wait_sec > 0:
             self.logger.info('Waiting for TV App dialog to inflate')
             time.sleep(initial_wait_sec)
-        tv_dump = self.execute_device_cmd(
-            tv_id, 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
-        )
+        tv_dump = self.execute_device_cmd(tv_id, CASTING_UI_DUMP_CMD)
         dump_out = str(tv_dump.get('output', '')) if isinstance(tv_dump, dict) else ''
         xml_start = dump_out.find('<?xml')
         xml_content = dump_out[xml_start:] if xml_start >= 0 else ''
@@ -1115,7 +1177,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         return isinstance(tap_res, dict) and str(tap_res.get('return_code')) == '0'
 
     def _wait_for_next_button_enabled(self, container_id: str, timeout_sec: float) -> bool:
-        dump_cmd = 'adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
+        dump_cmd = CASTING_UI_DUMP_CMD
         start_time = time.monotonic()
         while time.monotonic() - start_time < timeout_sec:
             dump_res = self.execute_device_cmd(container_id, dump_cmd)
@@ -1154,9 +1216,17 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         )
         self.assertTrue(success, 'Failed to handle LaunchUrl on TV app')
 
-        # The casting app logs every LauncherResponse as "LaunchURL success"; only status 0 is a success.
-        success, _ = self._wait_for_logcat(casting_id, r'LaunchURL success\. Status: 0\b', ANDROID_COMMISSION_TIMEOUT_SEC)
-        self.assertTrue(success, 'Failed to get LaunchURL success')
+        # The casting app logs every LauncherResponse as "LaunchURL success"; require status 0 and non-empty Data.
+        success, _ = self._wait_for_logcat(
+            casting_id,
+            r'LaunchURL success\. Status: 0,\s*Data:\s*Optional\[[^\]]+\]',
+            ANDROID_COMMISSION_TIMEOUT_SEC,
+            error_pattern=(
+                r'LaunchURL failure|LaunchURL success\. Status: [1-9]\d*\b'
+                r'|LaunchURL success\. Status: 0,\s*Data:\s*Optional\.empty\b'
+            ),
+        )
+        self.assertTrue(success, 'Failed to get LaunchURL success with Status: 0 and non-empty Data')
 
         self.logger.info('Testing ReadVendorID')
         self.execute_device_cmd(casting_id, 'adb shell input keyevent 4')
@@ -1170,8 +1240,13 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
             self._click_ui_element(casting_id, resource_id='readVendorIdButton'),
             'Failed to click readVendorIdButton',
         )
-        success, _ = self._wait_for_logcat(casting_id, r'ReadVendorID success', ANDROID_COMMISSION_TIMEOUT_SEC)
-        self.assertTrue(success, 'Failed to ReadVendorID')
+        success, _ = self._wait_for_logcat(
+            casting_id,
+            r'ReadVendorID success\. Value:\s*65521\b',
+            ANDROID_COMMISSION_TIMEOUT_SEC,
+            error_pattern=r'ReadVendorID failure',
+        )
+        self.assertTrue(success, 'Failed to ReadVendorID Value: 65521')
 
     def _run_tv_and_casting_ui_flow(self, tv_server, casting_client):
         tv_id = tv_server['id']
@@ -1182,7 +1257,12 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self._configure_emulator_logcat_buffer(tv_id)
         self.execute_device_cmd(tv_id, disable_bt_cmd)
         self.execute_device_cmd(tv_id, 'adb shell appops set com.matter.tv.server SYSTEM_ALERT_WINDOW allow')
-        self.execute_device_cmd(tv_id, 'adb shell am start -n com.matter.tv.server/.MainActivity')
+        self.execute_device_cmd(tv_id, 'adb logcat -c')
+        self.run_checked_device_cmd(
+            tv_id,
+            'adb shell am start -n com.matter.tv.server/.MainActivity',
+            'Launch TV App',
+        )
         self.assertTrue(self._wait_for_tv_mdns_ready(tv_id), 'TV app mDNS advertisement did not become ready')
 
         casting_expected_ip = self._resolve_guest_endpoint(casting_client, default_ip='10.0.1.12').ipv4_addr
@@ -1193,7 +1273,8 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self._configure_emulator_logcat_buffer(casting_id)
         self.execute_device_cmd(casting_id, disable_bt_cmd)
         self.execute_device_cmd(casting_id, 'adb shell am force-stop com.chip.casting')
-        self.execute_device_cmd(casting_id, CASTING_APP_START_CMD)
+        self.execute_device_cmd(casting_id, 'adb logcat -c')
+        self.run_checked_device_cmd(casting_id, CASTING_APP_START_CMD, 'Launch Casting App')
 
         discovered = self._wait_for_casting_discovery(casting_id, ANDROID_COMMISSION_TIMEOUT_SEC)
         self.assertTrue(discovered, 'Failed to discover CastingPlayer')
@@ -1206,35 +1287,55 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         success, _ = self._wait_for_logcat(tv_id, r'UDC instance=', ANDROID_COMMISSION_TIMEOUT_SEC)
         self.assertTrue(success, 'Failed to receive UDC on TV app')
 
-        self._accept_tv_commissioning_dialog_if_shown(tv_id)
+        dialog_accepted = self._accept_tv_commissioning_dialog_if_shown(tv_id)
         self.assertTrue(
-            self._wait_for_casting_connection(casting_id, ANDROID_COMMISSION_TIMEOUT_SEC, tv_id=tv_id),
+            self._wait_for_casting_connection(
+                casting_id,
+                ANDROID_COMMISSION_TIMEOUT_SEC,
+                tv_id=None if dialog_accepted else tv_id,
+            ),
             'Failed to connect to CastingPlayer',
         )
         self._exercise_launch_url_and_read_vendor_id(tv_id, casting_id)
         self.logger.info('Test passed')
 
-    def _init_and_connect_casting_emulators(self, devices) -> None:
-        for dev in devices:
-            self.logger.info('Initializing Android emulator environment on %s', dev['id'])
-            try:
-                init_res = self.query_api(
-                    'init_android_emulator',
-                    [self.home_id, dev['id']],
-                    params={'timeout': ANDROID_BOOT_TIMEOUT_SEC},
-                )
-            except Exception as exc:
-                self.assertTrue(False, f'REST init_android_emulator failed: {exc}')
-                return
-            if isinstance(init_res, dict) and init_res.get('status') == 'success':
-                self.logger.info('Android emulator initialized via REST API: %s', init_res)
-            else:
-                self.assertTrue(False, f'REST init_android_emulator returned: {init_res}')
+    def _init_single_casting_emulator(self, dev: dict) -> None:
+        dev_id = dev['id']
+        inited = self._try_rest_emulator_init(dev_id, ANDROID_BOOT_TIMEOUT_SEC)
+        self.assertTrue(inited, f'REST init_android_emulator unavailable on {dev_id}')
+        expected_ip = self._resolve_guest_endpoint(dev).ipv4_addr
+        wifi_ready = self._ensure_emulator_wifi_ready(dev_id, expected_ip=expected_ip)
+        self.assertTrue(wifi_ready, f'Failed to verify WIFI CONNECTED state on {dev_id}')
+        self._assert_emulator_radio_path(dev_id)
 
-        for dev in devices:
-            expected_ip = self._resolve_guest_endpoint(dev).ipv4_addr
-            wifi_ready = self._ensure_emulator_wifi_ready(dev['id'], expected_ip=expected_ip)
-            self.assertTrue(wifi_ready, f"Failed to verify WIFI CONNECTED state on {dev['id']}")
+    def _init_and_connect_casting_emulators(self, devices) -> None:
+        if not devices:
+            return
+        boot_budget_sec = ANDROID_BOOT_TIMEOUT_SEC + 60.0
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(devices))
+        wait_workers = False
+        not_done = set()
+        try:
+            futures = {executor.submit(self._init_single_casting_emulator, dev): dev for dev in devices}
+            done, not_done = concurrent.futures.wait(
+                futures,
+                timeout=boot_budget_sec,
+                return_when=concurrent.futures.FIRST_EXCEPTION,
+            )
+            for fut in done:
+                fut.result()
+            if not_done:
+                pending_ids = [futures[fut].get('id', '?') for fut in not_done]
+                self.assertTrue(
+                    False,
+                    f'Timed out after {boot_budget_sec:.1f}s waiting for emulators {pending_ids}',
+                )
+            wait_workers = True
+        finally:
+            if not wait_workers:
+                for fut in not_done:
+                    fut.cancel()
+            executor.shutdown(wait=wait_workers, cancel_futures=True)
 
     def _verify_casting_pcap_oracles(self, tv_server, casting_client) -> None:
         self.logger.info('Checking pcap for oracles')

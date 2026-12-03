@@ -22,7 +22,9 @@ import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
+import android.os.BadParcelableException
 import android.os.Bundle
+import android.os.Parcelable
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
@@ -45,8 +47,10 @@ import com.google.chip.chiptool.setuppayloadscanner.CHIPDeviceInfo
 import com.google.chip.chiptool.setuppayloadscanner.CHIPLedgerDetailsFragment
 import com.google.chip.chiptool.util.DeviceIdUtil
 import matter.onboardingpayload.OnboardingPayload
+import matter.onboardingpayload.OnboardingPayloadException
 import matter.onboardingpayload.OnboardingPayloadParser
 import matter.onboardingpayload.UnrecognizedQrCodeException
+import org.json.JSONException
 import org.json.JSONObject
 
 class CHIPToolActivity :
@@ -58,13 +62,22 @@ class CHIPToolActivity :
   CHIPDeviceDetailsFragment.Callback,
   CHIPLedgerDetailsFragment.Callback {
 
-  private sealed interface PendingCommissioningNavigation {
+  internal sealed interface PendingCommissioningNavigation {
     data class PostCommissioningDialog(val code: Long, val nodeId: Long) :
       PendingCommissioningNavigation
 
     data object DeviceCenter : PendingCommissioningNavigation
 
     data object SelectAction : PendingCommissioningNavigation
+  }
+
+  internal enum class NewIntentRoute {
+    AUTOMATED_COMMISSIONING,
+    OPEN_SCAN,
+    RESET_TO_HOME,
+    NFC,
+    RETURN_VIEW,
+    IGNORE,
   }
 
   private var networkType: ProvisionNetworkType? = null
@@ -81,7 +94,7 @@ class CHIPToolActivity :
     if (savedInstanceState == null) {
       if (!handleAutomatedCommissioningIntent(intent)) {
         val fragment =
-          if (intent?.getBooleanExtra("open_scan", false) == true) {
+          if (safeGetBooleanExtra(intent, EXTRA_OPEN_SCAN, false)) {
             BarcodeFragment.newInstance()
           } else {
             SelectActionFragment.newInstance()
@@ -90,6 +103,12 @@ class CHIPToolActivity :
           .beginTransaction()
           .replace(R.id.nav_host_fragment, fragment, fragment.javaClass.simpleName)
           .commit()
+      }
+
+      if (intent?.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
+        onNfcIntent(intent)
+      } else if (Intent.ACTION_VIEW == intent?.action) {
+        onReturnIntent(intent)
       }
     } else {
       networkType =
@@ -102,23 +121,15 @@ class CHIPToolActivity :
       pendingNewIntent = savedInstanceState.getParcelable(ARG_PENDING_NEW_INTENT)
       activeCommissioningSessionId =
         savedInstanceState.getLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, 0L)
-    }
-
-    if (intent?.action == NfcAdapter.ACTION_NDEF_DISCOVERED) onNfcIntent(intent)
-
-    if (Intent.ACTION_VIEW == intent?.action) {
-      onReturnIntent(intent)
+      pendingCommissioningNavigation = restorePendingNavigation(savedInstanceState)
     }
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (!canCommitFragments()) {
-      if (!isFinishing && !isDestroyed) {
+      if (!isFinishing && !isDestroyed && resolveIntentRoute(intent) != NewIntentRoute.IGNORE) {
         pendingNewIntent = intent
-        if (!isAutomatedCommissioningAction(intent.action)) {
-          pendingCommissioningNavigation = null
-        }
       }
       return
     }
@@ -154,36 +165,46 @@ class CHIPToolActivity :
     }
   }
 
+  private fun resolveIntentRoute(intent: Intent): NewIntentRoute =
+    classifyNewIntent(
+      action = intent.action,
+      openScanExtra = safeGetBooleanExtra(intent, EXTRA_OPEN_SCAN, false),
+      isDebuggable = isDebuggableBuild(),
+    )
+
   private fun processNewIntent(intent: Intent) {
-    if (isAutomatedCommissioningAction(intent.action)) {
-      // Validate before touching activity state so a rejected intent cannot disturb an
-      // in-progress interactive session.
-      if (handleAutomatedCommissioningIntent(intent)) {
+    when (resolveIntentRoute(intent)) {
+      NewIntentRoute.AUTOMATED_COMMISSIONING -> {
+        // Validate before touching activity state so a rejected intent cannot disturb an
+        // in-progress interactive session.
+        if (handleAutomatedCommissioningIntent(intent)) {
+          pendingCommissioningNavigation = null
+          setIntent(intent)
+        }
+      }
+      NewIntentRoute.OPEN_SCAN -> {
         pendingCommissioningNavigation = null
         setIntent(intent)
+        isAutomatedCommissioningIntent = false
+        networkType = null
+        teardownActiveProvisioningSession()
+        clearBackStackIfSafe()
+        showFragment(BarcodeFragment.newInstance(), false)
       }
-      return
-    }
-    if (intent.getBooleanExtra("open_scan", false)) {
-      pendingCommissioningNavigation = null
-      setIntent(intent)
-      isAutomatedCommissioningIntent = false
-      networkType = null
-      teardownActiveProvisioningSession()
-      clearBackStackIfSafe()
-      showFragment(BarcodeFragment.newInstance(), false)
-    } else if (intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
-      onNfcIntent(intent)
-    } else if (intent.action == Intent.ACTION_VIEW) {
-      onReturnIntent(intent)
-    } else {
-      pendingCommissioningNavigation = null
-      setIntent(intent)
-      isAutomatedCommissioningIntent = false
-      networkType = null
-      teardownActiveProvisioningSession()
-      clearBackStackIfSafe()
-      showFragment(SelectActionFragment.newInstance(), false)
+      NewIntentRoute.RESET_TO_HOME -> {
+        pendingCommissioningNavigation = null
+        setIntent(intent)
+        isAutomatedCommissioningIntent = false
+        networkType = null
+        teardownActiveProvisioningSession()
+        clearBackStackIfSafe()
+        showFragment(SelectActionFragment.newInstance(), false)
+      }
+      NewIntentRoute.NFC -> onNfcIntent(intent)
+      NewIntentRoute.RETURN_VIEW -> onReturnIntent(intent)
+      NewIntentRoute.IGNORE -> {
+        Log.d(TAG, "Ignoring unhandled new intent action=${intent.action}")
+      }
     }
   }
 
@@ -267,6 +288,10 @@ class CHIPToolActivity :
     showOnBack: Boolean = true,
   ) {
     if (!canCommitFragments()) return
+    val currentFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+    if (currentFragment is DeviceProvisioningFragment) {
+      currentFragment.teardownCommissioningSession()
+    }
     pendingCommissioningNavigation = null
     activeCommissioningSessionId += 1L
     showFragment(
@@ -277,6 +302,22 @@ class CHIPToolActivity :
       ),
       showOnBack,
     )
+  }
+
+  private fun ensureHomeFragmentIfEmpty() {
+    if (!canCommitFragments()) return
+    if (supportFragmentManager.findFragmentById(R.id.nav_host_fragment) == null) {
+      showFragment(SelectActionFragment.newInstance(), false)
+    }
+  }
+
+  private fun onValidatedExternalDeviceIntent(intent: Intent) {
+    setIntent(intent)
+    isAutomatedCommissioningIntent = false
+    pendingCommissioningNavigation = null
+    networkType = null
+    teardownActiveProvisioningSession()
+    ensureHomeFragmentIfEmpty()
   }
 
   private fun canCommitFragments(): Boolean =
@@ -305,7 +346,7 @@ class CHIPToolActivity :
   private fun buildBleWifiCommissioningRequest(
     intent: Intent
   ): Pair<CHIPDeviceInfo, NetworkCredentialsParcelable>? {
-    val ssid = intent.getStringExtra(EXTRA_WIFI_SSID)
+    val ssid = safeGetStringExtra(intent, EXTRA_WIFI_SSID)
     if (ssid.isNullOrEmpty() || ssid.toByteArray(Charsets.UTF_8).size !in 1..MAX_WIFI_SSID_BYTES) {
       rejectCommissioningIntent(
         "Invalid or missing Wi-Fi SSID in commissioning intent",
@@ -313,7 +354,7 @@ class CHIPToolActivity :
       )
       return null
     }
-    val psk = intent.getStringExtra(EXTRA_WIFI_PASSWORD) ?: ""
+    val psk = safeGetStringExtra(intent, EXTRA_WIFI_PASSWORD) ?: ""
     if (psk.toByteArray(Charsets.UTF_8).size !in 0..MAX_WIFI_PSK_BYTES) {
       rejectCommissioningIntent(
         "Invalid Wi-Fi password length in commissioning intent",
@@ -321,8 +362,8 @@ class CHIPToolActivity :
       )
       return null
     }
-    val discriminator = intent.getIntExtra(EXTRA_DISCRIMINATOR, DEFAULT_DISCRIMINATOR)
-    val setupPinCode = intent.getLongExtra(EXTRA_SETUP_PIN_CODE, DEFAULT_SETUP_PIN_CODE)
+    val discriminator = safeGetIntExtra(intent, EXTRA_DISCRIMINATOR, DEFAULT_DISCRIMINATOR)
+    val setupPinCode = safeGetLongExtra(intent, EXTRA_SETUP_PIN_CODE, DEFAULT_SETUP_PIN_CODE)
     if (!hasValidCommissioningParams(discriminator, setupPinCode)) {
       rejectCommissioningIntent(
         "Out-of-range discriminator=$discriminator or setupPinCode",
@@ -355,19 +396,20 @@ class CHIPToolActivity :
   }
 
   private fun resolveThreadDatasetBytes(intent: Intent): ByteArray? {
-    if (intent.hasExtra(EXTRA_THREAD_OPERATIONAL_DATASET)) {
-      val rawDatasetHex = intent.getStringExtra(EXTRA_THREAD_OPERATIONAL_DATASET) ?: return null
+    if (safeHasExtra(intent, EXTRA_THREAD_OPERATIONAL_DATASET)) {
+      val rawDatasetHex =
+        safeGetStringExtra(intent, EXTRA_THREAD_OPERATIONAL_DATASET) ?: return null
       val decoded = decodeHexBytes(rawDatasetHex) ?: return null
       return decoded.takeIf { it.size in 1..MAX_THREAD_DATASET_BYTES }
     }
-    val channel = intent.getIntExtra(EXTRA_THREAD_CHANNEL, DEFAULT_THREAD_CHANNEL)
-    val panId = intent.getIntExtra(EXTRA_THREAD_PAN_ID, DEFAULT_THREAD_PAN_ID)
+    val channel = safeGetIntExtra(intent, EXTRA_THREAD_CHANNEL, DEFAULT_THREAD_CHANNEL)
+    val panId = safeGetIntExtra(intent, EXTRA_THREAD_PAN_ID, DEFAULT_THREAD_PAN_ID)
     if (channel !in MIN_THREAD_CHANNEL..MAX_THREAD_CHANNEL || panId !in 0..MAX_THREAD_PAN_ID) {
       return null
     }
-    val xpanIdStr = intent.getStringExtra(EXTRA_THREAD_XPAN_ID) ?: "11:11:11:11:22:22:22:22"
+    val xpanIdStr = safeGetStringExtra(intent, EXTRA_THREAD_XPAN_ID) ?: "11:11:11:11:22:22:22:22"
     val masterKeyStr =
-      intent.getStringExtra(EXTRA_THREAD_MASTER_KEY)
+      safeGetStringExtra(intent, EXTRA_THREAD_MASTER_KEY)
         ?: "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
     val xpanIdBytes = decodeHexBytes(xpanIdStr, expectedByteLength = 8) ?: return null
     val masterKeyBytes = decodeHexBytes(masterKeyStr, expectedByteLength = 16) ?: return null
@@ -394,8 +436,8 @@ class CHIPToolActivity :
   private fun buildBleThreadCommissioningRequest(
     intent: Intent
   ): Pair<CHIPDeviceInfo, NetworkCredentialsParcelable>? {
-    val discriminator = intent.getIntExtra(EXTRA_DISCRIMINATOR, DEFAULT_DISCRIMINATOR)
-    val setupPinCode = intent.getLongExtra(EXTRA_SETUP_PIN_CODE, DEFAULT_SETUP_PIN_CODE)
+    val discriminator = safeGetIntExtra(intent, EXTRA_DISCRIMINATOR, DEFAULT_DISCRIMINATOR)
+    val setupPinCode = safeGetLongExtra(intent, EXTRA_SETUP_PIN_CODE, DEFAULT_SETUP_PIN_CODE)
     if (!hasValidCommissioningParams(discriminator, setupPinCode)) {
       rejectCommissioningIntent(
         "Out-of-range discriminator=$discriminator or setupPinCode",
@@ -405,7 +447,7 @@ class CHIPToolActivity :
     }
     // LIT ICD registration (ICD Management RegisterClient during commissioning).
     // Defaults to false like CHIPDeviceInfo; tests pass true explicitly when testing LIT ICDs.
-    val isLIT = intent.getBooleanExtra(EXTRA_IS_LIT, false)
+    val isLIT = safeGetBooleanExtra(intent, EXTRA_IS_LIT, false)
 
     val datasetBytes = resolveThreadDatasetBytes(intent)
     if (datasetBytes == null) {
@@ -431,6 +473,7 @@ class CHIPToolActivity :
     outState.putBoolean(ARG_IS_AUTOMATED_COMMISSIONING_INTENT, isAutomatedCommissioningIntent)
     outState.putParcelable(ARG_PENDING_NEW_INTENT, pendingNewIntent)
     outState.putLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, activeCommissioningSessionId)
+    savePendingNavigation(outState, pendingCommissioningNavigation)
 
     super.onSaveInstanceState(outState)
   }
@@ -511,8 +554,8 @@ class CHIPToolActivity :
         // extra or, in debuggable builds only, the global setting.
         val intentShowDialogExtra =
           intent
-            ?.takeIf { it.hasExtra(EXTRA_SHOW_POST_COMMISSIONING_DIALOG) }
-            ?.getBooleanExtra(EXTRA_SHOW_POST_COMMISSIONING_DIALOG, true)
+            ?.takeIf { safeHasExtra(it, EXTRA_SHOW_POST_COMMISSIONING_DIALOG) }
+            ?.let { safeGetBooleanExtra(it, EXTRA_SHOW_POST_COMMISSIONING_DIALOG, true) }
         val shouldShowDialog =
           shouldShowPostCommissioningDialog(
             wasAutomatedIntent = wasAutomatedIntent,
@@ -582,27 +625,34 @@ class CHIPToolActivity :
   }
 
   private fun onNfcIntent(intent: Intent?) {
+    if (intent == null) return
     // Require 1 NDEF message containing 1 NDEF record
-    val messages = intent?.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES)
+    val messages = safeGetParcelableArrayExtra(intent, NfcAdapter.EXTRA_NDEF_MESSAGES)
     if (messages?.size != 1) return
 
-    val records = (messages[0] as NdefMessage).records
+    val ndefMessage = messages[0] as? NdefMessage ?: return
+    val records = ndefMessage.records
     if (records.size != 1) return
 
     // Require NDEF URI record starting with "mt:"
     val uri = records[0].toUri()
     if (!uri?.scheme.equals("mt", true)) return
 
-    lateinit var setupPayload: OnboardingPayload
-    try {
-      setupPayload = OnboardingPayloadParser().parseQrCode(uri.toString().uppercase())
-    } catch (ex: UnrecognizedQrCodeException) {
-      Log.e(TAG, "Unrecognized QR Code", ex)
-      Toast.makeText(this, "Unrecognized QR Code", Toast.LENGTH_SHORT).show()
-      return
-    }
+    val setupPayload =
+      try {
+        OnboardingPayloadParser().parseQrCode(uri.toString().uppercase())
+      } catch (ex: UnrecognizedQrCodeException) {
+        Log.e(TAG, "Unrecognized QR Code", ex)
+        Toast.makeText(this, "Unrecognized QR Code", Toast.LENGTH_SHORT).show()
+        return
+      } catch (ex: OnboardingPayloadException) {
+        Log.e(TAG, "Invalid QR Code payload", ex)
+        Toast.makeText(this, "Unrecognized QR Code", Toast.LENGTH_SHORT).show()
+        return
+      }
 
-    val deviceInfo = CHIPDeviceInfo.fromSetupPayload(setupPayload)
+    val parsedDeviceInfo = CHIPDeviceInfo.fromSetupPayload(setupPayload)
+    onValidatedExternalDeviceIntent(intent)
 
     val buttons =
       arrayOf(
@@ -620,7 +670,7 @@ class CHIPToolActivity :
             2 -> ProvisionNetworkType.THREAD
             else -> null
           }
-        onCHIPDeviceInfoReceived(deviceInfo)
+        onCHIPDeviceInfoReceived(parsedDeviceInfo)
       }
       .create()
       .show()
@@ -640,44 +690,59 @@ class CHIPToolActivity :
     }
 
     // parse payload
-    try {
-      val payloadBase64String = appLinkData?.getQueryParameter("payload")
-      if (payloadBase64String.isNullOrEmpty()) {
-        Log.d(TAG, "Unrecognized payload")
+    val parsedDeviceInfo =
+      try {
+        val payloadBase64String = appLinkData?.getQueryParameter("payload")
+        if (payloadBase64String.isNullOrEmpty()) {
+          Log.d(TAG, "Unrecognized payload")
+          return
+        }
+
+        val decodeBytes = Base64.decode(payloadBase64String, Base64.DEFAULT)
+        val payloadString = String(decodeBytes)
+        val payload = JSONObject(payloadString)
+
+        // parse payload from JSON
+        val setupPayload = OnboardingPayload()
+        // set defaults
+        setupPayload.discoveryCapabilities = mutableSetOf()
+        setupPayload.optionalQRCodeInfo = HashMap()
+
+        // read from payload
+        setupPayload.version = payload.getInt("version")
+        setupPayload.vendorId = payload.getInt("vendorId")
+        setupPayload.productId = payload.getInt("productId")
+        setupPayload.commissioningFlow = payload.getInt("commissioningFlow")
+        setupPayload.discriminator = payload.getInt("discriminator")
+        setupPayload.setupPinCode = payload.getLong("setupPinCode")
+
+        CHIPDeviceInfo.fromSetupPayload(setupPayload)
+      } catch (ex: UnrecognizedQrCodeException) {
+        Log.e(TAG, "Unrecognized Payload", ex)
+        Toast.makeText(this, "Unrecognized Setup Payload", Toast.LENGTH_SHORT).show()
+        return
+      } catch (ex: OnboardingPayloadException) {
+        Log.e(TAG, "Invalid Payload", ex)
+        Toast.makeText(this, "Unrecognized Setup Payload", Toast.LENGTH_SHORT).show()
+        return
+      } catch (ex: IllegalArgumentException) {
+        Log.e(TAG, "Malformed Base64 Payload", ex)
+        Toast.makeText(this, "Unrecognized Setup Payload", Toast.LENGTH_SHORT).show()
+        return
+      } catch (ex: JSONException) {
+        Log.e(TAG, "Malformed JSON Payload", ex)
+        Toast.makeText(this, "Unrecognized Setup Payload", Toast.LENGTH_SHORT).show()
         return
       }
 
-      val decodeBytes = Base64.decode(payloadBase64String, Base64.DEFAULT)
-      val payloadString = String(decodeBytes)
-      val payload = JSONObject(payloadString)
+    onValidatedExternalDeviceIntent(intent)
+    val buttons = arrayOf(getString(R.string.nfc_tag_action_show))
 
-      // parse payload from JSON
-      val setupPayload = OnboardingPayload()
-      // set defaults
-      setupPayload.discoveryCapabilities = mutableSetOf()
-      setupPayload.optionalQRCodeInfo = HashMap()
-
-      // read from payload
-      setupPayload.version = payload.getInt("version")
-      setupPayload.vendorId = payload.getInt("vendorId")
-      setupPayload.productId = payload.getInt("productId")
-      setupPayload.commissioningFlow = payload.getInt("commissioningFlow")
-      setupPayload.discriminator = payload.getInt("discriminator")
-      setupPayload.setupPinCode = payload.getLong("setupPinCode")
-
-      val deviceInfo = CHIPDeviceInfo.fromSetupPayload(setupPayload)
-      val buttons = arrayOf(getString(R.string.nfc_tag_action_show))
-
-      AlertDialog.Builder(this)
-        .setTitle(R.string.provision_custom_flow_alert_title)
-        .setItems(buttons) { _, _ -> onCHIPDeviceInfoReceived(deviceInfo) }
-        .create()
-        .show()
-    } catch (ex: UnrecognizedQrCodeException) {
-      Log.e(TAG, "Unrecognized Payload", ex)
-      Toast.makeText(this, "Unrecognized Setup Payload", Toast.LENGTH_SHORT).show()
-      return
-    }
+    AlertDialog.Builder(this)
+      .setTitle(R.string.provision_custom_flow_alert_title)
+      .setItems(buttons) { _, _ -> onCHIPDeviceInfoReceived(parsedDeviceInfo) }
+      .create()
+      .show()
   }
 
   override fun onResume() {
@@ -698,6 +763,13 @@ class CHIPToolActivity :
     private const val ARG_IS_AUTOMATED_COMMISSIONING_INTENT = "is_automated_commissioning_intent"
     private const val ARG_PENDING_NEW_INTENT = "pending_new_intent"
     private const val ARG_ACTIVE_COMMISSIONING_SESSION_ID = "active_commissioning_session_id"
+    private const val ARG_PENDING_NAV_TYPE = "pending_commissioning_nav_type"
+    private const val ARG_PENDING_NAV_CODE = "pending_commissioning_nav_code"
+    private const val ARG_PENDING_NAV_NODE_ID = "pending_commissioning_nav_node_id"
+    private const val NAV_TYPE_POST_COMMISSIONING_DIALOG = "post_commissioning_dialog"
+    private const val NAV_TYPE_DEVICE_CENTER = "device_center"
+    private const val NAV_TYPE_SELECT_ACTION = "select_action"
+    private const val EXTRA_OPEN_SCAN = "open_scan"
     private const val EXTRA_SHOW_POST_COMMISSIONING_DIALOG = "show_post_commissioning_dialog"
     internal const val SETTING_SKIP_POST_COMMISSIONING_DIALOG =
       "chiptool_skip_post_commissioning_dialog"
@@ -713,6 +785,107 @@ class CHIPToolActivity :
       return !(isDebuggable && skipDialogSettingValue != 0)
     }
 
+    internal fun classifyNewIntent(
+      action: String?,
+      openScanExtra: Boolean,
+      isDebuggable: Boolean,
+    ): NewIntentRoute =
+      when {
+        action == ACTION_COMMISSION_BLE_WIFI || action == ACTION_COMMISSION_BLE_THREAD ->
+          NewIntentRoute.AUTOMATED_COMMISSIONING
+        action == ACTION_RESET_TO_HOME ->
+          if (isDebuggable) NewIntentRoute.RESET_TO_HOME else NewIntentRoute.IGNORE
+        openScanExtra -> NewIntentRoute.OPEN_SCAN
+        action == NfcAdapter.ACTION_NDEF_DISCOVERED -> NewIntentRoute.NFC
+        action == Intent.ACTION_VIEW -> NewIntentRoute.RETURN_VIEW
+        else -> NewIntentRoute.IGNORE
+      }
+
+    internal fun encodePendingNavigation(
+      navigation: PendingCommissioningNavigation?
+    ): Triple<String?, Long, Long> =
+      when (navigation) {
+        is PendingCommissioningNavigation.PostCommissioningDialog ->
+          Triple(NAV_TYPE_POST_COMMISSIONING_DIALOG, navigation.code, navigation.nodeId)
+        PendingCommissioningNavigation.DeviceCenter -> Triple(NAV_TYPE_DEVICE_CENTER, 0L, 0L)
+        PendingCommissioningNavigation.SelectAction -> Triple(NAV_TYPE_SELECT_ACTION, 0L, 0L)
+        null -> Triple(null, 0L, 0L)
+      }
+
+    internal fun decodePendingNavigation(
+      type: String?,
+      code: Long,
+      nodeId: Long,
+    ): PendingCommissioningNavigation? =
+      when (type) {
+        NAV_TYPE_POST_COMMISSIONING_DIALOG ->
+          PendingCommissioningNavigation.PostCommissioningDialog(code = code, nodeId = nodeId)
+        NAV_TYPE_DEVICE_CENTER -> PendingCommissioningNavigation.DeviceCenter
+        NAV_TYPE_SELECT_ACTION -> PendingCommissioningNavigation.SelectAction
+        else -> null
+      }
+
+    internal fun savePendingNavigation(
+      outState: Bundle,
+      navigation: PendingCommissioningNavigation?,
+    ) {
+      val (type, code, nodeId) = encodePendingNavigation(navigation)
+      outState.putString(ARG_PENDING_NAV_TYPE, type)
+      outState.putLong(ARG_PENDING_NAV_CODE, code)
+      outState.putLong(ARG_PENDING_NAV_NODE_ID, nodeId)
+    }
+
+    internal fun restorePendingNavigation(savedState: Bundle?): PendingCommissioningNavigation? {
+      if (savedState == null) return null
+      return decodePendingNavigation(
+        type = savedState.getString(ARG_PENDING_NAV_TYPE),
+        code = savedState.getLong(ARG_PENDING_NAV_CODE, 0L),
+        nodeId = savedState.getLong(ARG_PENDING_NAV_NODE_ID, 0L),
+      )
+    }
+
+    private inline fun <T> safeReadExtra(fallback: T, block: () -> T): T =
+      try {
+        block()
+      } catch (e: BadParcelableException) {
+        Log.w(TAG, "Failed to read intent extra", e)
+        fallback
+      } catch (e: RuntimeException) {
+        Log.w(TAG, "Failed to read intent extra", e)
+        fallback
+      }
+
+    internal fun safeHasExtra(intent: Intent?, key: String): Boolean =
+      if (intent == null) false else safeReadExtra(false) { intent.hasExtra(key) }
+
+    internal fun safeGetBooleanExtra(intent: Intent?, key: String, defaultValue: Boolean): Boolean =
+      if (intent == null) {
+        defaultValue
+      } else {
+        safeReadExtra(defaultValue) { intent.getBooleanExtra(key, defaultValue) }
+      }
+
+    internal fun safeGetStringExtra(intent: Intent?, key: String): String? =
+      if (intent == null) null else safeReadExtra(null) { intent.getStringExtra(key) }
+
+    internal fun safeGetIntExtra(intent: Intent?, key: String, defaultValue: Int): Int =
+      if (intent == null) {
+        defaultValue
+      } else {
+        safeReadExtra(defaultValue) { intent.getIntExtra(key, defaultValue) }
+      }
+
+    internal fun safeGetLongExtra(intent: Intent?, key: String, defaultValue: Long): Long =
+      if (intent == null) {
+        defaultValue
+      } else {
+        safeReadExtra(defaultValue) { intent.getLongExtra(key, defaultValue) }
+      }
+
+    @Suppress("DEPRECATION")
+    internal fun safeGetParcelableArrayExtra(intent: Intent?, key: String): Array<Parcelable>? =
+      if (intent == null) null else safeReadExtra(null) { intent.getParcelableArrayExtra(key) }
+
     private const val DEFAULT_DISCRIMINATOR = 3840
     private const val MAX_DISCRIMINATOR = 0xFFF
     private const val DEFAULT_SETUP_PIN_CODE = 20202021L
@@ -727,6 +900,7 @@ class CHIPToolActivity :
     private const val DEFAULT_THREAD_PAN_ID = 0x1234
     private const val MAX_THREAD_PAN_ID = 0xFFFE
 
+    const val ACTION_RESET_TO_HOME = "com.google.chip.chiptool.action.RESET_TO_HOME"
     const val ACTION_COMMISSION_BLE_WIFI = "com.google.chip.chiptool.action.COMMISSION_BLE_WIFI"
     const val EXTRA_DISCRIMINATOR = "discriminator"
     const val EXTRA_SETUP_PIN_CODE = "setupPinCode"

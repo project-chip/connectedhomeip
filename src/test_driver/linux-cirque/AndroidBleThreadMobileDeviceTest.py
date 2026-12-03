@@ -327,6 +327,34 @@ def _strip_otctl_done(raw: str) -> str:
     return lines[0] if lines else ''
 
 
+def _thread_dataset_intent_args(tbr_dataset: dict | None) -> list[str]:
+    if not tbr_dataset:
+        return []
+    dataset_tlvs_hex = str(tbr_dataset.get('dataset_tlvs_hex') or '').strip()
+    if dataset_tlvs_hex:
+        return [f'--es threadOperationalDataset {shlex.quote(shlex.quote(dataset_tlvs_hex))}']
+
+    args: list[str] = []
+    channel_raw = tbr_dataset.get('channel')
+    if isinstance(channel_raw, bool):
+        raise TypeError(f'Thread channel must not be bool: {channel_raw!r}')
+    if channel_raw is not None:
+        args.append(f'--ei threadChannel {int(channel_raw)}')
+    pan_raw = tbr_dataset.get('pan_id')
+    if pan_raw is not None:
+        pan_int = (
+            pan_raw
+            if isinstance(pan_raw, int) and not isinstance(pan_raw, bool)
+            else int(str(pan_raw).strip(), 16)
+        )
+        args.append(f'--ei threadPanId {pan_int}')
+    if tbr_dataset.get('xpan_id'):
+        args.append(f'--es threadXpanId {shlex.quote(shlex.quote(str(tbr_dataset["xpan_id"])))}')
+    if tbr_dataset.get('master_key'):
+        args.append(f'--es threadMasterKey {shlex.quote(shlex.quote(str(tbr_dataset["master_key"])))}')
+    return args
+
+
 class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
 
     ONOFF_LOGCAT_CMD = CHIPTOOL_LOGCAT_FILTER_CMD
@@ -427,7 +455,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             dev_id,
             'sh -c "ip -6 addr replace fd11:22::2/64 dev wlan0 nodad 2>/dev/null || true"',
         )
-        self.execute_device_cmd(
+        self.run_checked_device_cmd(
             dev_id,
             'sh -c "sed -i'
             " 's/.*allow-interfaces=.*/allow-interfaces=wlan0,wpan0/;"
@@ -449,12 +477,14 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             " spinel+hdlc+uart:/''/''/dev/ttyUSB0"
             ' >/tmp/otbr-agent.log 2>&1 &'
             ' for i in 1 2 3 4 5 6 7 8 9 10; do'
-            ' ot-ctl state >/dev/null 2>&1 && break; sleep 0.5; done"',
+            ' ot-ctl state >/dev/null 2>&1 && break; sleep 0.5; done;'
+            ' ot-ctl state >/dev/null 2>&1"',
+            f'TBR Avahi and otbr-agent startup on {dev_id}',
         )
 
     def _configure_end_device_avahi_and_otbr(self, dev_id: str) -> None:
         self._isolate_eth0(dev_id)
-        self.execute_device_cmd(
+        self.run_checked_device_cmd(
             dev_id,
             'sh -c "sed -i \'s/.*allow-interfaces=.*/allow-interfaces=wpan0/;'
             ' s/.*enable-reflector=.*/enable-reflector=no/;'
@@ -470,7 +500,9 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             " otbr-agent -I wpan0 -B eth0 spinel+hdlc+uart:/''/''/dev/ttyUSB0"
             ' >/tmp/otbr-agent.log 2>&1 &'
             ' for i in 1 2 3 4 5 6 7 8 9 10; do'
-            ' ot-ctl state >/dev/null 2>&1 && break; sleep 0.5; done"',
+            ' ot-ctl state >/dev/null 2>&1 && break; sleep 0.5; done;'
+            ' ot-ctl state >/dev/null 2>&1"',
+            f'EndDevice Avahi and otbr-agent startup on {dev_id}',
         )
 
     def _isolate_eth0_and_start_avahi(self, device_ids):
@@ -686,29 +718,13 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
     def _commission_thread_via_rest(
         self, req_device_id: str, trigger: str, tbr_dataset: dict | None
     ) -> tuple[bool, bool]:
-        commissioned = False
-        endpoint_available = False
         params = self._build_thread_commission_params(trigger, tbr_dataset)
-        self._start_ui_video(req_device_id, '2_ble_thread_commissioning.mp4')
-        try:
-            self.logger.info('CHIPTool Thread trigger: %s', trigger)
-            comm_res = self.query_api(
-                'commission_chiptool',
-                [self.home_id, req_device_id],
-                params=params,
-                timeout=min(REQUEST_TIMEOUT_SEC, ANDROID_COMMISSION_TIMEOUT_SEC + 30.0),
-            )
-            endpoint_available = isinstance(comm_res, dict)
-            if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
-                self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
-                commissioned = True
-            else:
-                self.logger.error('REST commission_chiptool failed: %s', comm_res)
-        except Exception as exc:
-            self.logger.warning('REST commission_chiptool endpoint failed: %s', exc)
-        finally:
-            self._stop_ui_video(req_device_id)
-        return commissioned, endpoint_available
+        self.logger.info('CHIPTool Thread trigger: %s', trigger)
+        return self._try_rest_commission_chiptool(
+            req_device_id,
+            '2_ble_thread_commissioning.mp4',
+            params,
+        )
 
     def _commission_and_interact_chiptool(
         self, req_device_id, tbr_dataset=None
@@ -736,30 +752,20 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             commissioned=comm_ok,
             toggled=toggle_read.toggle_ok,
             read_verified=toggle_read.read_ok,
-            require_toggle_marker=toggle_read.require_toggle_marker,
         )
 
-    def _replace_edit_text_field(self, req_device_id: str, x: int, y: int, text_value: str) -> None:
-        self.execute_device_cmd(req_device_id, f'adb shell input tap {x} {y}')
-        time.sleep(0.3)
-        self.execute_device_cmd(
-            req_device_id,
-            'adb shell "input keyevent 123 && input keyevent 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67"',
-        )
-        time.sleep(0.2)
-        self.execute_device_cmd(req_device_id, f'adb shell input text {shlex.quote(text_value)}')
-
-    def _enter_thread_ui_credentials(self, req_device_id: str, tbr_dataset: dict | None) -> None:
-        if not tbr_dataset:
-            return
-        chan = tbr_dataset.get('channel')
-        if chan is not None and str(chan).strip() != '15':
-            self._replace_edit_text_field(req_device_id, 540, 650, str(chan).strip())
-        pan = tbr_dataset.get('pan_id')
-        if pan is not None:
-            pan_hex = str(pan).strip().removeprefix('0x').removeprefix('0X').upper()
-            if pan_hex and pan_hex != '1234':
-                self._replace_edit_text_field(req_device_id, 540, 800, pan_hex)
+    @staticmethod
+    def _build_thread_intent_cmd(tbr_dataset: dict | None = None) -> str:
+        parts = [
+            'adb shell am start',
+            '-a com.google.chip.chiptool.action.COMMISSION_BLE_THREAD',
+            f'--ei discriminator {TEST_DISCRIMINATOR}',
+            f'--el setupPinCode {TEST_SETUP_PIN}',
+            *_thread_dataset_intent_args(tbr_dataset),
+            '--ez show_post_commissioning_dialog false',
+            '-n com.google.chip.chiptool/.CHIPToolActivity',
+        ]
+        return ' '.join(parts)
 
     def _provision_thread_network_via_adb_and_otctl(self, req_device_id, tbr_dataset=None) -> bool:
         self._start_ui_video(req_device_id, '2_ble_thread_commissioning_fallback.mp4')
@@ -767,17 +773,11 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             self.execute_device_cmd(req_device_id, 'adb shell am force-stop com.google.chip.chiptool')
             time.sleep(0.5)
             self.execute_device_cmd(req_device_id, 'adb logcat -c')
-            self.execute_device_cmd(
+            self.run_checked_device_cmd(
                 req_device_id,
-                'adb shell am start -n com.google.chip.chiptool/.CHIPToolActivity --ez show_post_commissioning_dialog false',
+                self._build_thread_intent_cmd(tbr_dataset),
+                'Launch CHIPTool BLE-Thread commissioning intent',
             )
-            time.sleep(6.0)
-            self.execute_device_cmd(req_device_id, 'adb shell input tap 357 650')
-            time.sleep(2.0)
-            self.execute_device_cmd(req_device_id, 'adb shell input tap 964 2274')
-            time.sleep(2.0)
-            self._enter_thread_ui_credentials(req_device_id, tbr_dataset)
-            self.execute_device_cmd(req_device_id, 'adb shell input tap 858 2227')
             self.logger.info('Polling adb logcat for Thread commissioning completion...')
             return self._poll_commissioning_logcat(req_device_id, timeout_sec=ANDROID_COMMISSION_TIMEOUT_SEC)
         finally:

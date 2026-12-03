@@ -22,9 +22,9 @@ import time
 
 from cirque.virtual_wifi.lease import get_device_wlan0_ipv4, get_device_wlan0_ipv6, wait_for_device_wlan0_ipv4
 from helper.AndroidCirqueTestBase import (CHIPTOOL_LOGCAT_FILTER_CMD, DEFAULT_ANDROID_RUNNER_IMAGE, DEFAULT_BOOT_TIMEOUT_SEC,
-                                          DEFAULT_CIRQUE_URL, DEFAULT_COMMISSION_TIMEOUT_SEC, ON_OFF_VALUE_RE, REQUEST_TIMEOUT_SEC,
-                                          TOGGLE_SUCCESS_RE, AndroidCirqueTestBase, CommissioningInteractionResult,
-                                          check_android_preconditions, find_nonzero_commissioning_error, ping_has_zero_packet_loss)
+                                          DEFAULT_CIRQUE_URL, DEFAULT_COMMISSION_TIMEOUT_SEC, ON_OFF_VALUE_RE, TOGGLE_SUCCESS_RE,
+                                          AndroidCirqueTestBase, CommissioningInteractionResult, check_android_preconditions,
+                                          find_nonzero_commissioning_error, ping_has_zero_packet_loss)
 from helper.paths import CHIP_ALL_CLUSTERS_APP_ESC, CHIP_REPO_STR, CHIP_TOOL_APK_PATH
 
 logger = logging.getLogger('AndroidBleWiFiMobileDeviceTest')
@@ -148,18 +148,26 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
         self.logger.info('Isolating eth0 on CHIPEndDevice and restricting avahi-daemon to wlan0')
         for server_id in server_ids:
             self._isolate_eth0(server_id)
-            self.execute_device_cmd(
-                server_id,
-                'sh -c "'
-                'sysctl -w net.ipv6.conf.vwifi_phy.disable_ipv6=1 >/dev/null 2>&1 || true;'
+            ra_loop = (
+                'while sleep 2; do'
+                ' read -r ra < /proc/sys/net/ipv6/conf/wlan0/accept_ra 2>/dev/null || ra=;'
+                ' if [ "$ra" != "0" ]; then'
                 ' sysctl -w net.ipv6.conf.wlan0.accept_ra=0 net.ipv6.conf.wlan0.autoconf=0 >/dev/null 2>&1 || true;'
+                ' fi;'
+                ' if ip -6 addr show dev wlan0 scope global 2>/dev/null | grep -q inet6; then'
+                ' ip -6 addr flush dev wlan0 scope global 2>/dev/null || true;'
+                ' fi; done'
+            )
+            ra_outer = (
+                'kill $(cat /tmp/wlan0_ra_guard.pid 2>/dev/null) 2>/dev/null || true;'
+                ' sysctl -w net.ipv6.conf.vwifi_phy.disable_ipv6=1 >/dev/null 2>&1 || true;'
+                ' sysctl -w net.ipv6.conf.default.accept_ra=0 net.ipv6.conf.default.autoconf=0'
+                ' net.ipv6.conf.wlan0.accept_ra=0 net.ipv6.conf.wlan0.autoconf=0 >/dev/null 2>&1 || true;'
                 ' ip -6 addr flush dev wlan0 scope global 2>/dev/null || true;'
                 ' ip addr flush dev vwifi_phy 2>/dev/null || true;'
-                ' nohup sh -c \'while true; do'
-                ' sysctl -w net.ipv6.conf.wlan0.accept_ra=0 net.ipv6.conf.wlan0.autoconf=0 >/dev/null 2>&1 || true;'
-                ' ip -6 addr flush dev wlan0 scope global 2>/dev/null || true;'
-                ' sleep 0.3; done\' >/dev/null 2>&1 &"',
+                f' nohup sh -c {shlex.quote(ra_loop)} >/dev/null 2>&1 & echo $! > /tmp/wlan0_ra_guard.pid'
             )
+            self.execute_device_cmd(server_id, f'sh -c {shlex.quote(ra_outer)}')
             self.execute_device_cmd(
                 server_id,
                 'sh -c "sed -i \'s/.*allow-interfaces=.*/allow-interfaces=wlan0/;'
@@ -191,32 +199,29 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             )
 
     def _commission_wifi_via_rest(self, req_device_id: str) -> tuple[bool, bool]:
-        commissioned = False
-        endpoint_available = False
-        self._start_ui_video(req_device_id, '1_ble_wifi_commissioning.mp4')
-        try:
-            comm_res = self.query_api(
-                'commission_chiptool',
-                [self.home_id, req_device_id],
-                params={
-                    'network_type': 'wifi',
-                    'ssid': TEST_WIFI_SSID,
-                    'psk': TEST_WIFI_PSK,
-                    'timeout': ANDROID_COMMISSION_TIMEOUT_SEC,
-                },
-                timeout=min(REQUEST_TIMEOUT_SEC, ANDROID_COMMISSION_TIMEOUT_SEC + 30.0),
-            )
-            endpoint_available = isinstance(comm_res, dict)
-            if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
-                self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
-                commissioned = True
-            else:
-                self.logger.error('REST commission_chiptool failed: %s', comm_res)
-        except Exception as exc:
-            self.logger.warning('REST commission_chiptool endpoint failed: %s; falling back to intent/adb', exc)
-        finally:
-            self._stop_ui_video(req_device_id)
-        return commissioned, endpoint_available
+        return self._try_rest_commission_chiptool(
+            req_device_id,
+            '1_ble_wifi_commissioning.mp4',
+            {
+                'network_type': 'wifi',
+                'ssid': TEST_WIFI_SSID,
+                'psk': TEST_WIFI_PSK,
+                'timeout': ANDROID_COMMISSION_TIMEOUT_SEC,
+            },
+        )
+
+    @staticmethod
+    def _build_wifi_intent_cmd(ssid: str = TEST_WIFI_SSID, psk: str = TEST_WIFI_PSK) -> str:
+        parts = [
+            'adb shell am start',
+            '-a com.google.chip.chiptool.action.COMMISSION_BLE_WIFI',
+            f'--ei discriminator {TEST_DISCRIMINATOR}',
+            f'--el setupPinCode {TEST_SETUP_PIN}',
+            f'--es wifiSsid {shlex.quote(shlex.quote(ssid))}',
+            f'--es wifiPassword {shlex.quote(shlex.quote(psk))}',
+            '-n com.google.chip.chiptool/.CHIPToolActivity',
+        ]
+        return ' '.join(parts)
 
     def _commission_wifi_via_intent(self, req_device_id: str) -> bool:
         self._start_ui_video(req_device_id, '1_ble_wifi_commissioning.mp4')
@@ -224,15 +229,11 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             self.execute_device_cmd(req_device_id, 'adb shell am force-stop com.google.chip.chiptool')
             time.sleep(0.5)
             self.execute_device_cmd(req_device_id, 'adb logcat -c')
-            intent_cmd = (
-                'adb shell am start -a com.google.chip.chiptool.action.COMMISSION_BLE_WIFI '
-                f'--ei discriminator {TEST_DISCRIMINATOR} '
-                f'--el setupPinCode {TEST_SETUP_PIN} '
-                f'--es wifiSsid "{TEST_WIFI_SSID}" '
-                f'--es wifiPassword "{TEST_WIFI_PSK}" '
-                '-n com.google.chip.chiptool/.CHIPToolActivity'
+            self.run_checked_device_cmd(
+                req_device_id,
+                self._build_wifi_intent_cmd(TEST_WIFI_SSID, TEST_WIFI_PSK),
+                'Launch CHIPTool BLE-WiFi commissioning intent',
             )
-            self.execute_device_cmd(req_device_id, intent_cmd)
             self.logger.info('Polling adb logcat for commissioning completion...')
             comm_success = self._poll_commissioning_logcat(
                 req_device_id, timeout_sec=ANDROID_COMMISSION_TIMEOUT_SEC
@@ -267,7 +268,6 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             commissioned=comm_ok,
             toggled=toggle_read.toggle_ok,
             read_verified=toggle_read.read_ok,
-            require_toggle_marker=toggle_read.require_toggle_marker,
         )
 
     def _assert_ble_wifi_device_logs(self, server_ids):

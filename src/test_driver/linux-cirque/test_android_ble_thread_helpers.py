@@ -369,14 +369,51 @@ class AndroidBleThreadHelpersTest(unittest.TestCase):
         self.assertEqual(len(starts), 1)
         self.assertIn('--ez show_post_commissioning_dialog false', starts[0])
 
-    def test_ui_credentials_clear_edittext_and_uppercase_pan_hex(self):
+    def test_adb_fallback_launches_ble_thread_intent_with_full_dataset_tlvs_hex(self):
         harness = _FakeAndroidBleThreadTest({'emu1': {'type': 'android_emulator'}})
-        with mock.patch.object(MODULE.time, 'sleep'):
-            harness._enter_thread_ui_credentials('emu1', {'channel': 20, 'pan_id': '0xabcd'})
+        dataset = {
+            'channel': 20,
+            'pan_id': '0xabcd',
+            'xpan_id': '1111111122222222',
+            'master_key': '00112233445566778899aabbccddeeff',
+            'dataset_tlvs_hex': '0e0800000000000100000003000014',
+        }
+        with (
+            mock.patch.object(MODULE.time, 'sleep'),
+            mock.patch.object(harness, '_start_ui_video'),
+            mock.patch.object(harness, '_stop_ui_video'),
+            mock.patch.object(harness, '_poll_commissioning_logcat', return_value=True),
+        ):
+            self.assertTrue(harness._provision_thread_network_via_adb_and_otctl('emu1', tbr_dataset=dataset))
         cmds = [cmd for _, cmd in harness.commands]
-        self.assertTrue(any('keyevent 67' in c for c in cmds))
-        self.assertTrue(any('input text 20' in c for c in cmds))
-        self.assertTrue(any('input text ABCD' in c for c in cmds))
+        starts = [c for c in cmds if 'am start' in c]
+        self.assertEqual(len(starts), 1)
+        self.assertIn('-a com.google.chip.chiptool.action.COMMISSION_BLE_THREAD', starts[0])
+        self.assertIn(f'--ei discriminator {MODULE.TEST_DISCRIMINATOR}', starts[0])
+        self.assertIn(f'--el setupPinCode {MODULE.TEST_SETUP_PIN}', starts[0])
+        self.assertIn('--es threadOperationalDataset 0e0800000000000100000003000014', starts[0])
+        self.assertIn('--ez show_post_commissioning_dialog false', starts[0])
+        self.assertFalse(any('input tap' in c for c in cmds))
+
+        # When dataset_tlvs_hex is absent, fallback extras are passed.
+        fallback_cmd = harness._build_thread_intent_cmd({'channel': 20, 'pan_id': '0xabcd'})
+        self.assertIn('--ei threadChannel 20', fallback_cmd)
+        self.assertIn('--ei threadPanId 43981', fallback_cmd)
+
+        # Failed intent launch must fail fast via run_checked_device_cmd.
+        failing_harness = _FakeAndroidBleThreadTest(
+            {'emu1': {'type': 'android_emulator'}},
+            cmd_handler=lambda _d, c: (
+                {'output': 'Error', 'return_code': '1'} if 'am start' in c else {'output': '', 'return_code': '0'}
+            ),
+        )
+        with (
+            mock.patch.object(MODULE.time, 'sleep'),
+            mock.patch.object(failing_harness, '_start_ui_video'),
+            mock.patch.object(failing_harness, '_stop_ui_video'),
+            self.assertRaises(AssertionError),
+        ):
+            failing_harness._provision_thread_network_via_adb_and_otctl('emu1', tbr_dataset=dataset)
 
     def test_start_ble_thread_end_devices_populates_host_runtime_libs(self):
         harness = _FakeAndroidBleThreadTest(
@@ -387,11 +424,32 @@ class AndroidBleThreadHelpersTest(unittest.TestCase):
             harness._start_ble_thread_end_devices([{'id': 'end1', 'type': 'CHIPEndDevice'}])
         libs_mock.assert_called_once()
 
-    def test_end_device_avahi_otbr_waits_for_otctl_state_readiness(self):
-        harness = _FakeAndroidBleThreadTest({'end1': {'type': 'CHIPEndDevice'}})
+    def test_tbr_and_end_device_otbr_readiness_checks_final_otctl_state(self):
+        harness = _FakeAndroidBleThreadTest({'tbr1': {'type': 'ThreadBorderRouter'}, 'end1': {'type': 'CHIPEndDevice'}})
+        with mock.patch.object(MODULE, 'wait_for_device_wlan0_ipv4', return_value='10.0.1.2'):
+            harness._configure_tbr_avahi_and_otbr('tbr1')
         harness._configure_end_device_avahi_and_otbr('end1')
-        otbr_cmd = next(cmd for _, cmd in harness.commands if 'otbr-agent' in cmd)
-        self.assertIn('ot-ctl state >/dev/null 2>&1 && break', otbr_cmd)
+        tbr_otbr_cmd = next(cmd for dev, cmd in harness.commands if dev == 'tbr1' and 'otbr-agent' in cmd)
+        end_otbr_cmd = next(cmd for dev, cmd in harness.commands if dev == 'end1' and 'otbr-agent' in cmd)
+        for cmd in (tbr_otbr_cmd, end_otbr_cmd):
+            self.assertIn('ot-ctl state >/dev/null 2>&1 && break', cmd)
+            self.assertIn('done; ot-ctl state >/dev/null 2>&1', cmd)
+
+        for method, dev_id in (
+            ('_configure_tbr_avahi_and_otbr', 'tbr1'),
+            ('_configure_end_device_avahi_and_otbr', 'end1'),
+        ):
+            failing = _FakeAndroidBleThreadTest(
+                {dev_id: {'type': 'ThreadBorderRouter'}},
+                cmd_handler=lambda _d, c: (
+                    {'output': '', 'return_code': '1'} if 'otbr-agent' in c else {'output': '', 'return_code': '0'}
+                ),
+            )
+            with (
+                mock.patch.object(MODULE, 'wait_for_device_wlan0_ipv4', return_value='10.0.1.2'),
+                self.assertRaises(AssertionError),
+            ):
+                getattr(failing, method)(dev_id)
 
     def test_start_ble_thread_end_devices_waits_for_disabled_and_fails_fast_on_timeout(self):
         states = [

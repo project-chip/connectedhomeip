@@ -465,18 +465,25 @@ function __cirquetest_run_tests() {
 
 function cirquetest_run_all_tests() {
     local shard_spec=""
+    local has_shard=false
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --shard)
-                if [[ $# -lt 2 ]]; then
+                if [[ $# -lt 2 || -z "$2" ]]; then
                     echo "ERROR: --shard requires an INDEX/TOTAL argument (e.g. 1/3)" >&2
                     return 2
                 fi
+                has_shard=true
                 shard_spec="$2"
                 shift 2
                 ;;
             --shard=*)
                 shard_spec="${1#--shard=}"
+                if [[ -z "$shard_spec" ]]; then
+                    echo "ERROR: --shard requires a non-empty INDEX/TOTAL argument (e.g. 1/3)" >&2
+                    return 2
+                fi
+                has_shard=true
                 shift
                 ;;
             *)
@@ -486,7 +493,7 @@ function cirquetest_run_all_tests() {
         esac
     done
 
-    if [[ -z "$shard_spec" ]]; then
+    if [[ "$has_shard" != true ]]; then
         __cirquetest_run_tests "${CIRQUE_TESTS[@]}"
         return $?
     fi

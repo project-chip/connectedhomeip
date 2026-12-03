@@ -15,6 +15,7 @@ limitations under the License.
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,9 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+
+import requests
+import urllib3
 
 import helper.CHIPTestBase as _chip_test_base
 from cirque.nodes.android_diagnostics import save_android_emulator_diagnostics
@@ -37,13 +41,13 @@ DEFAULT_COMMISSION_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_COMMISSION
 ANDROID_COMMISSION_TIMEOUT_SEC = DEFAULT_COMMISSION_TIMEOUT_SEC
 
 CHIPTOOL_LOGCAT_FILTER_CMD = (
-    'adb shell "logcat -d | grep -E \'CTL|ChipTool|CHIP|DeviceProvisioningFragment|OnOffClientFragment|'
+    'timeout 15 adb shell "logcat -d | grep -E \'CTL|ChipTool|CHIP|DeviceProvisioningFragment|OnOffClientFragment|'
     'onCommissioningComplete|onCommissioningStatusUpdate|onPairingComplete|'
     'Commissioning completed|Commissioning failed|Commissioning complete|Toggle|attribute|value\' || true"'
 )
 CHIPTOOL_FULL_LOGCAT_DUMP_CMD = 'adb shell "logcat -d"'
 COMMISSION_LOGCAT_POLL_CMD = (
-    'adb shell "logcat -d | grep -E \'onCommissioningComplete|'
+    'timeout 15 adb shell "logcat -d | grep -E \'onCommissioningComplete|'
     'onCommissioningStatusUpdate|onPairingComplete|'
     'Device commissioning completed|Commissioning completed|'
     'Commissioning failed|Commissioning complete\' || true"'
@@ -123,7 +127,7 @@ EMULATOR_DIAG_CMDS = (
     'sh -c "tail -n 200 /tmp/emulator.log 2>/dev/null"',
 )
 UI_DUMP_CMD = (
-    'adb shell "uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1'
+    'timeout 20 adb shell "uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1'
     ' && cat /data/local/tmp/ui.xml 2>/dev/null || true"'
 )
 BOUNDED_EMULATOR_DIAG_SPECS = (
@@ -138,7 +142,6 @@ class ToggleReadResult:
 
     toggle_ok: bool
     read_ok: bool
-    require_toggle_marker: bool = True
 
     def __iter__(self) -> Iterator[bool]:
         yield self.toggle_ok
@@ -160,7 +163,6 @@ class CommissioningInteractionResult:
     commissioned: bool
     toggled: bool
     read_verified: bool
-    require_toggle_marker: bool = True
 
     @property
     def succeeded(self) -> bool:
@@ -357,7 +359,6 @@ def parse_toggle_read_logcat(logcat_out: str, *, require_toggle: bool = True) ->
     return ToggleReadResult(
         toggle_ok=bool(toggle_matches),
         read_ok=read_ok,
-        require_toggle_marker=require_toggle,
     )
 
 
@@ -558,6 +559,58 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             if self.logger is not None:
                 self.logger.debug('Best-effort CHIPTool test settings setup failed on %s: %s', req_device_id, exc)
 
+    @staticmethod
+    def _is_rest_endpoint_not_found(exc: Exception) -> bool:
+        response = getattr(exc, 'response', None)
+        if response is not None:
+            return getattr(response, 'status_code', None) == 404
+        if getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404:
+            return True
+        return bool(re.search(r'\b404\b', str(exc)))
+
+    @staticmethod
+    def _is_read_timeout_conn_exc(exc: Exception) -> bool:
+        if not isinstance(exc, requests.exceptions.ConnectionError):
+            return False
+        checker = getattr(CHIPVirtualHome, '_is_read_timeout_connection_error', None)
+        if callable(checker):
+            return bool(checker(exc))
+        timeout_types = (urllib3.exceptions.ReadTimeoutError, TimeoutError)
+        if any(isinstance(arg, timeout_types) for arg in getattr(exc, 'args', ())):
+            return True
+        return any(isinstance(getattr(exc, attr, None), timeout_types) for attr in ('__context__', '__cause__'))
+
+    def _try_rest_commission_chiptool(
+        self, req_device_id: str, video_name: str, params: dict
+    ) -> tuple[bool, bool]:
+        commissioned = False
+        endpoint_available = False
+        comm_timeout = float(params.get('timeout', DEFAULT_COMMISSION_TIMEOUT_SEC))
+        self._start_ui_video(req_device_id, video_name)
+        try:
+            comm_res = self.query_api(
+                'commission_chiptool',
+                [self.home_id, req_device_id],
+                params=params,
+                timeout=min(REQUEST_TIMEOUT_SEC, comm_timeout + 30.0),
+            )
+            endpoint_available = True
+            if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
+                self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
+                commissioned = True
+            else:
+                self.logger.error('REST commission_chiptool failed: %s', comm_res)
+        except Exception as exc:
+            if self._is_rest_endpoint_not_found(exc):
+                endpoint_available = False
+                self.logger.warning('REST commission_chiptool endpoint unavailable (404): %s', exc)
+            else:
+                endpoint_available = True
+                self.logger.error('REST commission_chiptool failed: %s', exc)
+        finally:
+            self._stop_ui_video(req_device_id)
+        return commissioned, endpoint_available
+
     def _try_rest_emulator_init(self, req_device_id: str, boot_timeout_sec: float) -> bool:
         self.logger.info('Initializing Android emulator environment on %s', req_device_id)
         try:
@@ -568,7 +621,15 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                 timeout=min(REQUEST_TIMEOUT_SEC, boot_timeout_sec + 30.0),
             )
         except Exception as exc:
-            self.logger.warning('REST init_android_emulator failed: %s; direct exec fallback', exc)
+            if self._is_rest_endpoint_not_found(exc):
+                self.logger.warning(
+                    'REST init_android_emulator endpoint unavailable (404): %s; direct exec fallback',
+                    exc,
+                )
+                return False
+            self.logger.error('REST init_android_emulator failed: %s', exc)
+            self._dump_emulator_diagnostics(req_device_id)
+            self.assertTrue(False, f'Android emulator init failed: {exc}')
             return False
         if isinstance(init_res, dict) and init_res.get('status') == 'success':
             self.logger.info('Android emulator initialized via REST API: %s', init_res)
@@ -582,16 +643,35 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.logger.info('Waiting for Android emulator boot completion...')
         deadline = time.monotonic() + boot_timeout_sec
         while time.monotonic() < deadline:
-            res = self.execute_device_cmd(req_device_id, 'adb shell getprop sys.boot_completed')
+            res = self.execute_device_cmd(req_device_id, 'timeout 15 adb shell getprop sys.boot_completed')
             rc_ok = isinstance(res, dict) and str(res.get('return_code')) == '0'
             if not (rc_ok and self._cmd_output_str(res).strip() == '1'):
                 time.sleep(1.0)
                 continue
-            self.execute_device_cmd(req_device_id, 'adb root')
+            self.execute_device_cmd(req_device_id, 'timeout 30 adb root')
             time.sleep(0.5)
             wait_res = self.execute_device_cmd(req_device_id, 'timeout 60 adb wait-for-device')
             if isinstance(wait_res, dict) and str(wait_res.get('return_code')) == '0':
-                self.execute_device_cmd(req_device_id, 'adb shell setenforce 0')
+                id_res = self.execute_device_cmd(req_device_id, 'timeout 15 adb shell id -u')
+                id_ok = (
+                    isinstance(id_res, dict)
+                    and str(id_res.get('return_code')) == '0'
+                    and self._cmd_output_str(id_res).strip() == '0'
+                )
+                if not id_ok:
+                    if self.logger is not None:
+                        self.logger.warning(
+                            'adb shell id -u did not return root (0) on %s (res=%s); retrying',
+                            req_device_id,
+                            id_res,
+                        )
+                    time.sleep(1.0)
+                    continue
+                self.run_checked_device_cmd(
+                    req_device_id,
+                    'timeout 15 adb shell setenforce 0',
+                    'adb setenforce 0',
+                )
                 return
             if self.logger is not None:
                 self.logger.warning(
@@ -635,7 +715,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             '/tmp/CHIPTool.apk',
         )
         for cand in apk_candidates:
-            chk = self.execute_device_cmd(req_device_id, f'test -f {cand}')
+            chk = self.execute_device_cmd(req_device_id, f'test -f {shlex.quote(cand)}')
             if isinstance(chk, dict) and str(chk.get('return_code')) == '0':
                 return cand
         return None
@@ -644,9 +724,13 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self._stage_chiptool_apk_if_needed(req_device_id)
         apk_target = self._find_chiptool_apk(req_device_id)
         self.assertTrue(bool(apk_target), f'CHIPTool APK not found on {req_device_id}')
-        self.run_checked_device_cmd(req_device_id, f'adb install -r -g {apk_target}', 'adb install CHIPTool APK')
+        self.run_checked_device_cmd(
+            req_device_id,
+            f'adb install -r -g {shlex.quote(apk_target)}',
+            'adb install CHIPTool APK',
+        )
         for perm in CHIPTOOL_PERMISSIONS:
-            self.execute_device_cmd(req_device_id, f'adb shell pm grant com.google.chip.chiptool {perm}')
+            self.execute_device_cmd(req_device_id, f'adb shell pm grant com.google.chip.chiptool {shlex.quote(perm)}')
 
     def _resolve_virtual_bt_gateway(self, req_device_id: str, hci_port: int) -> str:
         gw_ip = _parse_default_gateway_ip(self._cmd_output_str(self.execute_device_cmd(req_device_id, 'ip route')))
@@ -656,7 +740,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         if isinstance(relay_chk, dict) and str(relay_chk.get('return_code')) == '0':
             relay_cmd = (
                 'sh -c "pkill -9 -f \\"[b]t_tcp_to_unix_relay.py\\" || true; '
-                f'python3 /dev/virtual_bt/bin/bt_tcp_to_unix_relay.py {hci_port} '
+                f'python3 /dev/virtual_bt/bin/bt_tcp_to_unix_relay.py {int(hci_port)} '
                 '/dev/virtual_bt/shared_hci.sock >/dev/null 2>&1 &"'
             )
             self.execute_device_cmd(req_device_id, relay_cmd)
@@ -666,30 +750,35 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
 
     def _setup_virtual_bt_pty_bridge(self, req_device_id: str) -> None:
         cirque_pty = f'{CHIP_REPO_STR}/third_party/cirque/repo/cirque/virtual_bt/android/pty_bridge'
-        self.execute_device_cmd(
-            req_device_id,
-            (
-                'sh -c "adb push /opt/virtual_bt_android/pty_bridge /data/local/tmp/pty_bridge '
-                f'|| adb push {cirque_pty} /data/local/tmp/pty_bridge"'
-            ),
+        push_inner = (
+            'adb push /opt/virtual_bt_android/pty_bridge /data/local/tmp/pty_bridge '
+            f'|| adb push {shlex.quote(cirque_pty)} /data/local/tmp/pty_bridge'
         )
-        self.execute_device_cmd(req_device_id, 'adb shell chmod 755 /data/local/tmp/pty_bridge')
+        self.run_checked_device_cmd(
+            req_device_id,
+            f'sh -c {shlex.quote(push_inner)}',
+            'adb push pty_bridge',
+        )
+        self.run_checked_device_cmd(
+            req_device_id,
+            'adb shell chmod 755 /data/local/tmp/pty_bridge',
+            'chmod pty_bridge',
+        )
         bt_info = self.query_api('virtual_bt_info')
-        hci_port = bt_info.get('hci_port', 23458) if isinstance(bt_info, dict) else 23458
+        hci_port = int(bt_info.get('hci_port', 23458)) if isinstance(bt_info, dict) else 23458
         gw_ip = self._resolve_virtual_bt_gateway(req_device_id, hci_port)
+        gw_ip_q = shlex.quote(str(gw_ip))
         pin_cmd = (
-            f'ip route replace {gw_ip}/32 via 10.0.2.2 dev eth0 2>/dev/null || true; '
-            f'ip rule add to {gw_ip}/32 lookup main pref 100 2>/dev/null || true'
+            f'ip route replace {gw_ip_q}/32 via 10.0.2.2 dev eth0 2>/dev/null || true; '
+            f'ip rule add to {gw_ip_q}/32 lookup main pref 100 2>/dev/null || true'
         )
-        self.execute_device_cmd(req_device_id, f'adb shell "{pin_cmd}"')
+        self.execute_device_cmd(req_device_id, f'adb shell {shlex.quote(pin_cmd)}')
         self.execute_device_cmd(req_device_id, 'adb shell killall pty_bridge 2>/dev/null || true')
-        self.execute_device_cmd(
-            req_device_id,
-            (
-                f'adb shell "/data/local/tmp/pty_bridge /dev/bluetooth0 {gw_ip} {hci_port} '
-                'android_hci0 > /data/local/tmp/pty_bridge.log 2>&1 &"'
-            ),
+        pty_launch = (
+            f'/data/local/tmp/pty_bridge /dev/bluetooth0 {gw_ip_q} {hci_port} '
+            'android_hci0 > /data/local/tmp/pty_bridge.log 2>&1 &'
         )
+        self.execute_device_cmd(req_device_id, f'adb shell {shlex.quote(pty_launch)}')
         time.sleep(2.0)
         self.execute_device_cmd(req_device_id, 'adb shell chmod 666 /dev/bluetooth0 /dev/pts/* 2>/dev/null || true')
         self.execute_device_cmd(
@@ -763,16 +852,24 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
 
     def _assert_eth0_isolated(self, device_ids: Sequence[str]) -> None:
         for device_id in device_ids:
-            addr_res = self.execute_device_cmd(device_id, 'ip -o addr show dev eth0')
+            addr_res = self.run_checked_device_cmd(
+                device_id,
+                'ip -o addr show dev eth0',
+                f'eth0 address check on {device_id}',
+            )
             addr_out = self._cmd_output_str(addr_res).strip()
             self.assertEqual(addr_out, '', f'eth0 unexpectedly has addresses on {device_id}: {addr_out}')
-            flags_res = self.execute_device_cmd(device_id, 'cat /sys/class/net/eth0/flags')
+            flags_res = self.run_checked_device_cmd(
+                device_id,
+                'cat /sys/class/net/eth0/flags',
+                f'eth0 flags check on {device_id}',
+            )
             flags_out = self._cmd_output_str(flags_res).strip()
-            if flags_out:
-                self.assertTrue(
-                    (int(flags_out, 0) & 0x1) == 0,
-                    f'eth0 is unexpectedly UP on {device_id} (flags={flags_out})',
-                )
+            self.assertTrue(bool(flags_out), f'eth0 flags output was empty on {device_id}')
+            self.assertTrue(
+                (int(flags_out, 0) & 0x1) == 0,
+                f'eth0 is unexpectedly UP on {device_id} (flags={flags_out})',
+            )
 
     def _wait_for_onoff_cluster_tap_target(
         self, req_device_id: str, timeout_sec: float, poll_interval_sec: float
@@ -806,6 +903,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         if not visible:
             start_cmd = (
                 'adb shell am start --activity-clear-top --activity-single-top'
+                ' -a com.google.chip.chiptool.action.RESET_TO_HOME'
                 ' -n com.google.chip.chiptool/.CHIPToolActivity'
             )
             self.execute_device_cmd(req_device_id, start_cmd)
@@ -841,9 +939,9 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         if not skip_toggle and check_state_before_toggle:
             probed = self._probe_onoff_true_after_ambiguous_toggle(req_device_id, logcat_cmd)
             if probed is True:
-                return ToggleReadResult(toggle_ok=True, read_ok=True, require_toggle_marker=False)
+                return ToggleReadResult(toggle_ok=True, read_ok=True)
             if probed is None:
-                return ToggleReadResult(toggle_ok=False, read_ok=False, require_toggle_marker=True)
+                return ToggleReadResult(toggle_ok=False, read_ok=False)
         before_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
         if not skip_toggle:
             self._tap_toggle_and_wait(req_device_id, logcat_cmd, before_out)
@@ -851,7 +949,6 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         result = ToggleReadResult(
             toggle_ok=skip_toggle,
             read_ok=False,
-            require_toggle_marker=not skip_toggle,
         )
         for _ in range(5):
             time.sleep(2.0)
@@ -861,7 +958,6 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             result = ToggleReadResult(
                 toggle_ok=True if skip_toggle else parsed.toggle_ok,
                 read_ok=parsed.read_ok,
-                require_toggle_marker=not skip_toggle,
             )
             if result.toggle_ok and result.read_ok:
                 return result
@@ -895,6 +991,12 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             return False, True
         except Exception as exc:
             self.logger.warning('REST toggle_chiptool endpoint failed: %s', exc)
+            if self._is_rest_endpoint_not_found(exc):
+                return False, False
+            if isinstance(exc, (requests.exceptions.Timeout, TimeoutError)) or self._is_read_timeout_conn_exc(exc):
+                return False, True
+            if isinstance(exc, (requests.exceptions.ConnectionError, ConnectionRefusedError)):
+                return False, False
             return False, True
 
     def _try_rest_onoff_read(self, req_device_id: str) -> bool:
@@ -916,7 +1018,6 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
 
     def _interact_onoff_with_ui_fallback(self, req_device_id: str) -> ToggleReadResult:
         self._start_ui_video(req_device_id, '3_onoff_cluster_toggle_read.mp4')
-        require_toggle_marker = False
         try:
             self._dismiss_post_commissioning_dialog_if_shown(req_device_id)
             toggle_ok, toggle_ambiguous = self._try_rest_onoff_toggle(req_device_id)
@@ -929,7 +1030,6 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                     check_state_before_toggle=probe,
                     record_video=False,
                 )
-                require_toggle_marker = ui_res.require_toggle_marker
                 toggle_ok = toggle_ok or ui_res.toggle_ok
                 read_ok = read_ok or ui_res.read_ok
         finally:
@@ -937,13 +1037,18 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         return ToggleReadResult(
             toggle_ok=toggle_ok,
             read_ok=read_ok,
-            require_toggle_marker=require_toggle_marker,
         )
 
     def _assert_chiptool_logcat_oracles(
         self, req_device_id: str, interaction: CommissioningInteractionResult, logcat_cmd: str | None = None
     ) -> None:
-        logcat_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd or self.ONOFF_LOGCAT_CMD))
+        logcat_out = self._cmd_output_str(
+            self.run_checked_device_cmd(
+                req_device_id,
+                logcat_cmd or self.ONOFF_LOGCAT_CMD,
+                'CHIPTool logcat oracle read',
+            )
+        )
         self.logger.info('===== Android Logcat Snippet =====\n%s', logcat_out[-3000:])
         self.assertTrue(interaction.commissioned, 'Commissioning did not succeed')
         self.assertTrue(interaction.toggled, 'Toggle command was not observed in logcat')

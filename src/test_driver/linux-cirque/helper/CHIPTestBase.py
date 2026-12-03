@@ -193,6 +193,8 @@ class CHIPVirtualHome:
         chunks = []
         try:
             with requests.get(url, params=params, timeout=remaining, stream=True) as ret:
+                if getattr(ret, "status_code", None) == 404:
+                    ret.raise_for_status()
                 while True:
                     left = effective_deadline - time.monotonic()
                     if left <= 0:

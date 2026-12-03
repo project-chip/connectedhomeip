@@ -41,7 +41,7 @@ public final class CastingApp {
 
   private static CastingApp sInstance;
 
-  private CastingAppState mState = CastingAppState.UNINITIALIZED;
+  private volatile CastingAppState mState = CastingAppState.UNINITIALIZED;
   private AppParameters appParameters;
   private NsdManagerServiceResolver.NsdManagerResolverAvailState nsdManagerResolverAvailState;
   private ChipAppServer chipAppServer;
