@@ -732,12 +732,8 @@ void MinMdnsResolver::ExpireIncrementalResolvers()
 
 CHIP_ERROR MinMdnsResolver::StartDiscovery(DiscoveryType type, DiscoveryFilter filter, DiscoveryContext & context)
 {
-    if (filter.type == DiscoveryFilterType::kInstanceName)
-    {
-        VerifyOrReturnError(type == DiscoveryType::kCommissionableNode || type == DiscoveryType::kCommissionerNode,
-                            CHIP_ERROR_INVALID_ARGUMENT);
-        VerifyOrReturnError(IsValidCommissionInstanceName(filter.instanceName), CHIP_ERROR_INVALID_ARGUMENT);
-    }
+    const bool queriesInstance = filter.type == DiscoveryFilterType::kInstanceName && type != DiscoveryType::kOperational;
+    VerifyOrReturnError(!queriesInstance || IsValidCommissionInstanceName(filter.instanceName), CHIP_ERROR_INVALID_ARGUMENT);
 
     // minmdns currently supports only one discovery context at a time so override the previous context
     SetDiscoveryContext(&context);
