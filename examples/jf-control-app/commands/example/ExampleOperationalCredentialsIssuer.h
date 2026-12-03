@@ -83,7 +83,11 @@ public:
     // the JF_MATERIALS installation acknowledgment.
     CHIP_ERROR SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk);
     bool HasJFMaterials() const { return mHasJFMaterials; }
-    void ClearJFMaterials();
+    // Discard the JF materials in memory and delete the persisted record. Returns CHIP_NO_ERROR
+    // when the record is gone (including when there was none); otherwise the storage error, in
+    // which case the record may be restored on the next start. The result is reported back to
+    // JFA-B as the CLEAR_JF_MATERIALS acknowledgment.
+    CHIP_ERROR ClearJFMaterials();
 
     // Accessors for the JF materials, so the RPC layer can return them to JFA-B alongside the
     // device NOC during Fabric-B device migration (DEVICE_NOC transaction).
