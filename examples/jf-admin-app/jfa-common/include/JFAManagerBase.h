@@ -123,6 +123,14 @@ public:
     // kUndefinedFabricIndex when no local fabric matches. Must be called with the CHIP stack
     // lock held.
     FabricIndex FindFabricIndexByCompressedFabricId(CompressedFabricId compressedFabricId) const;
+
+    // FinalizeCommissioning handles one device at a time: its state (mNewNodeId, the session and
+    // the connected action) is shared by every step of the flow. TryBeginFinalization reserves the
+    // flow for one ownership transfer and returns false if another one is still running.
+    // EndFinalization releases it and is called wherever the flow ends. A watchdog releases a
+    // reservation that was never ended. Both must be called with the CHIP stack lock held.
+    bool TryBeginFinalization();
+    void EndFinalization();
     virtual void HandleCommissioningCompleteEvent();
 
     // Called when the system transitions to "network ready" (DNS-SD up).
@@ -382,6 +390,13 @@ protected:
     // commit slot. The migration commit for mMigratingNodeId is started by FinishDatastoreCommit
     // as soon as that new-node commit ends, so the active commit is never overwritten.
     bool mMigrationCommitDeferred = false;
+
+    // Set while one ownership transfer is being finalized (see TryBeginFinalization).
+    bool mFinalizationInProgress = false;
+    static constexpr System::Clock::Seconds32 kFinalizationTimeout{ 180 };
+    static void OnFinalizationTimeout(System::Layer * layer, void * appState);
+    // Release the session and end the finalization flow.
+    void AbortFinalization();
     void BeginDatastoreCommit(NodeId nodeId, bool isMigration);
     void FinishDatastoreCommit(CHIP_ERROR err);
     static constexpr uint8_t kMigrationRefreshMaxAttempts = 5;
