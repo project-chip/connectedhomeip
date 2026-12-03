@@ -32,9 +32,11 @@ on:
             - "scripts/tests/run_python_test.py"
             - ".github/workflows/network-manager-openwrt.yaml"
     workflow_dispatch:
+    workflow_call:
 
+# Not github.workflow: that is the caller's name when called, e.g. from nightly.yaml, which uses the same pattern.
 concurrency:
-    group: ${{ github.ref }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.number) || (github.event_name == 'workflow_dispatch' && github.run_number) || github.sha }}
+    group: ${{ github.ref }}-network-manager-openwrt-${{ (github.event_name == 'pull_request' && github.event.number) || (github.event_name == 'workflow_dispatch' && github.run_number) || github.sha }}
     cancel-in-progress: true
 
 env:
@@ -65,6 +67,11 @@ jobs:
                   name: openwrt-rootfs
                   path: ${{ steps.rootfs.outputs.rootfs }}
                   retention-days: 5
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./connectedhomeip/.github/actions/notify-slack-failure
+              with:
+                  slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
 
     test:
         name: Run OpenWrt tests
@@ -109,3 +116,8 @@ jobs:
                       scripts/run_in_python_env.sh out/venv \
                           "./scripts/tests/run_python_test.py --load-from-env /tmp/test_env.yaml --script $test"
                   done
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                  slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
