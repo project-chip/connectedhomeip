@@ -75,8 +75,10 @@ public:
         kPending,
     };
 
-    static constexpr size_t kBorderAgentIdLength = 16;
-    using BorderAgentId                          = FixedByteSpan<kBorderAgentIdLength>;
+    static constexpr size_t kBorderRouterNameMaxLength = 63;
+    static constexpr size_t kBorderAgentIdLength       = 16;
+
+    using BorderAgentId = FixedByteSpan<kBorderAgentIdLength>;
 
     /**
      * Receives state changes from the driver. Implemented by the cluster.
@@ -95,7 +97,7 @@ public:
         /// i.e. the Border Router is operating on, or trying to attach to, a Thread network.
         virtual void OnInterfaceEnabledChanged(bool enabled) = 0;
 
-        /// Reports the Border Router name (1 to 63 characters). The span is only valid for the call.
+        /// Reports the Border Router name (1 to kBorderRouterNameMaxLength characters). The span is only valid for the call.
         virtual void OnBorderRouterNameChanged(CharSpan name) = 0;
 
         /// Reports the Border Agent ID.

@@ -33,9 +33,6 @@ namespace chip::app::Clusters {
 using namespace ThreadBorderRouterManagement;
 using Protocols::InteractionModel::Status;
 
-static_assert(ThreadBorderRouterManagementCluster::kBorderRouterNameMaxLength ==
-              ThreadBorderRouterManagementDelegate::kBorderRouterNameMaxLength);
-
 namespace {
 
 Status StatusForDriverError(CHIP_ERROR error)

@@ -40,8 +40,8 @@ namespace chip::app::Clusters {
 class ThreadBorderRouterManagementDelegate
 {
 public:
-    static constexpr size_t kBorderRouterNameMaxLength = 63;
-    static constexpr size_t kBorderAgentIdLength       = 16;
+    static constexpr size_t kBorderRouterNameMaxLength = DeviceLayer::ThreadBorderRouterDriver::kBorderRouterNameMaxLength;
+    static constexpr size_t kBorderAgentIdLength       = DeviceLayer::ThreadBorderRouterDriver::kBorderAgentIdLength;
 
     ThreadBorderRouterManagementDelegate()          = default;
     virtual ~ThreadBorderRouterManagementDelegate() = default;

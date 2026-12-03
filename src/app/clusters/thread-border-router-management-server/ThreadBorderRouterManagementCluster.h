@@ -49,7 +49,7 @@ namespace chip::app::Clusters {
 class ThreadBorderRouterManagementCluster : public DefaultServerCluster, private DeviceLayer::ThreadBorderRouterDriver::Listener
 {
 public:
-    static constexpr size_t kBorderRouterNameMaxLength = 63;
+    static constexpr size_t kBorderRouterNameMaxLength = DeviceLayer::ThreadBorderRouterDriver::kBorderRouterNameMaxLength;
 
     struct Context
     {
