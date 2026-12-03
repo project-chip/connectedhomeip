@@ -118,6 +118,11 @@ public:
     ~JFAManagerBase() override = default;
 
     virtual CHIP_ERROR Init(Server & server);
+
+    // Map a compressed fabric id reported by JFC to the matching local fabric index, or
+    // kUndefinedFabricIndex when no local fabric matches. Must be called with the CHIP stack
+    // lock held.
+    FabricIndex FindFabricIndexByCompressedFabricId(CompressedFabricId compressedFabricId) const;
     virtual void HandleCommissioningCompleteEvent();
 
     // Called when the system transitions to "network ready" (DNS-SD up).
@@ -307,9 +312,6 @@ protected:
     // Registration in the anchor JFA-A datastore only applies when this is the joint fabric.
     FabricIndex mNewNodeFabricIndex = kUndefinedFabricIndex;
 
-    // Map a compressed fabric id reported by JFC to the matching local fabric index, or
-    // kUndefinedFabricIndex when no local fabric matches.
-    FabricIndex FindFabricIndexByCompressedFabricId(CompressedFabricId compressedFabricId) const;
 
 
 
