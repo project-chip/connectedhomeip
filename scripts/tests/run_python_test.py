@@ -264,7 +264,10 @@ def load_run_environment(spec: str) -> contextlib.AbstractContextManager:
     (app_command_prefix, test_command_prefix): the commands, as tuples of strings, that the runner puts in front of the
     app and test script command lines. The runner exits it after the run, not when a test restarts the app.
     """
-    target, *args = shlex.split(spec)
+    try:
+        target, *args = shlex.split(spec) or [""]
+    except ValueError as e:
+        raise click.ClickException(f"environment '{spec}' could not be parsed: {e}")
     location, _, name = target.rpartition(":")
     if not location or not name:
         raise click.ClickException(f"environment '{spec}' must be <path>.py:<name> or <module>:<name>, followed by arguments")
@@ -273,7 +276,11 @@ def load_run_environment(spec: str) -> contextlib.AbstractContextManager:
             module_spec = importlib.util.spec_from_file_location(f"_run_environment_{pathlib.Path(location).stem}", location)
             module = importlib.util.module_from_spec(module_spec)
             sys.modules[module_spec.name] = module
-            module_spec.loader.exec_module(module)
+            try:
+                module_spec.loader.exec_module(module)
+            except BaseException:
+                del sys.modules[module_spec.name]
+                raise
         else:
             module = importlib.import_module(location)
         factory = getattr(module, name)
