@@ -149,7 +149,7 @@ public:
      * Configures the given dataset as the active dataset and attaches to the Thread network.
      *
      * Only called when the cluster's ActiveDatasetTimestamp is null, i.e. the last GetDataset() for the
-     * active dataset returned none or one without Active Timestamp. Completes when the Thread stack
+     * active dataset returned CHIP_ERROR_NOT_FOUND. Completes when the Thread stack
      * is attached in some role with this dataset, i.e. it joined an existing partition or formed a
      * new one. The dataset view is only valid for the duration of the call.
      *
