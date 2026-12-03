@@ -206,6 +206,11 @@ CHIP_ERROR BdxOTASession::OnMessageToSend(TransferSession::OutputEvent & event)
     {
         mExchangeCtx = nullptr;
         EndSession(mAbortError == CHIP_NO_ERROR ? CHIP_ERROR_INTERNAL : mAbortError);
+        if (mRearmAfterStatusReport && mOwner != nullptr)
+        {
+            // EndSession() detached this session, so this reserves a new one for the restarted download from offset 0.
+            LogErrorOnFailure(mOwner->PrepareForTransfer(mFabricIndex, mNodeId));
+        }
     }
     return err;
 }
@@ -251,6 +256,7 @@ CHIP_ERROR BdxOTASession::OnTransferSessionBegin(TransferSession::OutputEvent & 
         {
             // A delegate that cannot serve the image from the requested offset throws, which rejects the offset as the BDX
             // specification requires; the requestor then downloads from offset 0.
+            mRearmAfterStatusReport = true;
             AbortTransfer(bdx::StatusCode::kStartOffsetNotSupported, CHIP_JNI_ERROR_EXCEPTION_THROWN);
             return CHIP_NO_ERROR;
         }
