@@ -56,7 +56,7 @@ jobs:
                   path: connectedhomeip
             - name: Build the rootfs
               id: rootfs
-              uses: project-chip/matter-openwrt/.github/actions/netman-ci-rootfs@main
+              uses: project-chip/matter-openwrt/.github/actions/netman-ci-rootfs@655e23ba7290ae0dbe325a1a7941085ee878caea # 2026-12-01
               with:
                   chip-path: connectedhomeip
             - name: Upload the rootfs
