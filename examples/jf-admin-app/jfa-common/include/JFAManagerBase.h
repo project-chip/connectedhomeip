@@ -393,8 +393,13 @@ protected:
     // as soon as that new-node commit ends, so the active commit is never overwritten.
     bool mMigrationCommitDeferred = false;
 
-    // Set while one ownership transfer is being finalized (see TryBeginFinalization).
+    // Set while one ownership transfer is being finalized or a device migration is running (see
+    // TryBeginFinalization). Both flows share the session, the connected action and the CASE
+    // callbacks, so only one of them may run at a time.
     bool mFinalizationInProgress = false;
+    // Set when a migration was requested while a finalization held the reservation. It starts as
+    // soon as that finalization ends.
+    bool mMigrationPending = false;
     // Release the session and end the finalization flow.
     void AbortFinalization();
     void BeginDatastoreCommit(NodeId nodeId, bool isMigration);
