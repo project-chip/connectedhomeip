@@ -1264,9 +1264,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     MTR_LOG("%@ saw new operational advertisement", self);
 
+    // Through the pool: browsing reports an advertisement for every device when
+    // it starts, and one per interface and domain, so these arrive in bursts.
     [self _accelerateSubscriptionWorkWithReason:@"operational advertisement seen"
                             nodeLikelyReachable:YES
-                                        usePool:NO];
+                                        usePool:YES];
 }
 
 - (void)_accelerateSubscriptionWorkWithReason:(NSString *)reason nodeLikelyReachable:(BOOL)nodeLikelyReachable usePool:(BOOL)usePool
@@ -1448,7 +1450,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         mtr_strongify(self);
         VerifyOrReturn(self, MTR_LOG_DEBUG("_readThroughSkipped asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-        [self _accelerateSubscriptionWorkWithReason:@"read-through skipped while not subscribed" nodeLikelyReachable:NO usePool:NO];
+        // Through the pool: a client reading many devices skips read-through on each.
+        [self _accelerateSubscriptionWorkWithReason:@"read-through skipped while not subscribed" nodeLikelyReachable:NO usePool:YES];
     }
                                      errorHandler:nil];
 }
@@ -2188,9 +2191,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     os_unfair_lock_unlock(&self->_lock);
 
-    // In case this is called while subscription work is waiting, start it now.
-    // This never creates work or releases a slot, so it can't disturb a setup
-    // in progress.
+    // Bypass the pool: right after this callback the ReadClient triggers its own
+    // scheduled resubscribe, outside the pool, so pool work could only take a
+    // slot later to find nothing to do.  This never creates work or releases a
+    // slot, so it can't disturb a setup in progress.
     [self _accelerateSubscriptionWorkWithReason:@"got unsolicited message from publisher" nodeLikelyReachable:NO usePool:NO];
 }
 
@@ -3300,7 +3304,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     assertChipStackLockedByCurrentThread();
 
-    [self _accelerateSubscriptionWorkWithReason:@"device connectivity changed" nodeLikelyReachable:YES usePool:NO];
+    // Through the pool: a network coming back changes connectivity for every device on it.
+    [self _accelerateSubscriptionWorkWithReason:@"device connectivity changed" nodeLikelyReachable:YES usePool:YES];
 }
 
 - (void)_stopConnectivityMonitoring
