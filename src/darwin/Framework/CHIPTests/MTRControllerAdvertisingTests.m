@@ -21,6 +21,7 @@
 #import <dns_sd.h>
 
 #import "MTRFabricInfoChecker.h"
+#import "MTRTestDeclarations.h"
 #import "MTRTestKeys.h"
 #import "MTRTestPerControllerStorage.h"
 
@@ -303,5 +304,128 @@ static const DNSServiceFlags kBrowseFlags = 0;
     [controller3 shutdown];
     XCTAssertFalse([controller3 isRunning]);
 }
+
+#ifdef DEBUG
+// An instance name no real node uses, and the node ID it carries.
+static NSString * const kInjectedInstanceName = @"1111222233334444-5566778899AABBCC";
+static NSString * const kOtherInjectedInstanceName = @"1111222233334444-0102030405060708";
+static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
+
+- (MTRDeviceController *)_startControllerForBrowseInjection
+{
+    // The operational browser only runs while a controller is active.
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    __auto_type * storage = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:@(0x2233445566778899)
+                                                                  nodeID:@(0x1928374655647382)
+                                                                 storage:storage
+                                                    advertiseOperational:NO
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+    return controller;
+}
+
+- (void)_injectFlags:(DNSServiceFlags)flags interface:(uint32_t)interfaceIndex instance:(NSString *)instanceName domain:(NSString *)domain
+{
+    [[MTRDeviceControllerFactory sharedInstance] unitTestInjectOperationalBrowseResultWithFlags:flags interfaceIndex:interfaceIndex instanceName:instanceName domain:domain];
+}
+
+- (NSUInteger)_notificationCount
+{
+    return [[MTRDeviceControllerFactory sharedInstance] unitTestOperationalInstanceAddedCountForNodeID:@(kInjectedNodeID)];
+}
+
+- (void)test002_RepeatedAddsForOneAdvertisementNotifyOnce
+{
+    // One advertisement is reported once per interface and per domain, in separate batches.
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"default.service.arpa."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+
+    [controller shutdown];
+}
+
+- (void)test003_AddsWithinOneBatchNotifyOnceAtItsEnd
+{
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:2 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline, @"notified before the end of the batch");
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"default.service.arpa."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+
+    [controller shutdown];
+}
+
+- (void)test004_InstanceRemovedEverywhereNotifiesAgainWhenReadvertised
+{
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:0 interface:2 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 2, @"a re-advertised instance was not reported");
+
+    [controller shutdown];
+}
+
+- (void)test005_InstanceStillAdvertisedElsewhereDoesNotNotifyAgain
+{
+    // Losing one interface while the instance is still advertised on another is not a new advertisement.
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+
+    [controller shutdown];
+}
+
+- (void)test006_InstanceAddedAndRemovedWithinOneBatchDoesNotNotify
+{
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline);
+
+    [controller shutdown];
+}
+
+- (void)test007_BatchEndingInARemovalStillNotifies
+{
+    // The last result of a batch is a removal of another instance; the Add earlier in the batch is still reported then.
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:0 interface:1 instance:kOtherInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1, @"the Add was not reported at the end of its batch");
+
+    [controller shutdown];
+}
+#endif
 
 @end

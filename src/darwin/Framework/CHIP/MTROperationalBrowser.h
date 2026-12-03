@@ -37,6 +37,12 @@ public:
     void ControllerActivated();
     void ControllerDeactivated();
 
+#ifdef DEBUG
+    // Delivers a browse result as if mDNSResponder had reported it.  Must be
+    // called on the Matter queue, while a controller is active.
+    void UnitTestInjectBrowseResult(DNSServiceFlags aFlags, uint32_t aInterfaceId, const char * aName, const char * aDomain);
+#endif
+
 private:
     static void OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags aFlags, uint32_t aInterfaceId, DNSServiceErrorType aError,
         const char * aName, const char * aType, const char * aDomain, void * aContext);
@@ -58,6 +64,12 @@ private:
     // going while this is nonzero;
     size_t mActiveControllerCount = 0;
 
-    // Queued-up instance names to notify about.
-    NSMutableSet<NSString *> * mAddedInstanceNames = nil;
+    // For each instance name, the interfaces and domains it is currently
+    // advertised on, as "<interface index>/<domain>" strings.  An instance with
+    // no entry is advertised nowhere.
+    NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> * mAdvertisedInstances = nil;
+
+    // Instances that went from advertised nowhere to advertised somewhere since
+    // the end of the last batch of browse results, to notify about.
+    NSMutableSet<NSString *> * mInstancesToNotify = nil;
 };
