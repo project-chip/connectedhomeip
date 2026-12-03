@@ -267,6 +267,16 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
     const NodeId peerJFANodeId =
         (subjectDescriptor.authMode == Access::AuthMode::kCase) ? subjectDescriptor.subject : kUndefinedNodeId;
 
+    // A JCM attempt owned by another fabric is still in progress (its fail-safe has not expired and
+    // it has not completed). Reject this one before touching any shared JCM state, so it cannot take
+    // over the owner and leave the other attempt's materials behind when its fail-safe expires.
+    if (!mJCMOwner.CanBeginFor(accessingFabricIndex))
+    {
+        ChipLogError(JointFabric, "AnnounceJointFabricAdministrator rejected: a JCM attempt from another fabric is in progress");
+        ctx.mCommandHandler.AddStatus(cachedPath, Status::Busy);
+        return;
+    }
+
     // Ensure that the accessing fabric is not marked as verified before we proceed
     Server::GetInstance().GetJointFabricAdministrator().ClearVidVerificationForFabric();
 
@@ -305,6 +315,8 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
             {
                 ChipLogError(JointFabric, "Failed to verify trust against commissioning fabric administrator");
                 commandHandler->AddStatus(cachedPath, Status::Failure);
+                // No fail-safe was armed for this attempt, so nothing else would release its owner.
+                mJCMOwner.Abort();
             }
         }
 
