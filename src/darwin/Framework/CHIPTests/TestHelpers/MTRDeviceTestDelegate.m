@@ -210,6 +210,20 @@
 
 @end
 
+@implementation MTRDeviceTestDelegateHoldingCASECompletion
+
+- (void)unitTestHoldCASECompletionForDevice:(MTRDevice *)device deliver:(void (^)(NSError * _Nullable error))deliver
+{
+    __auto_type onCASECompletionHeld = self.onCASECompletionHeld;
+    if (onCASECompletionHeld == nil) {
+        deliver(nil);
+        return;
+    }
+    onCASECompletionHeld(deliver);
+}
+
+@end
+
 @implementation MTRDeviceTestDelegateWithSubscriptionSetupOverride
 
 - (BOOL)unitTestShouldSetUpSubscriptionForDevice:(MTRDevice *)device

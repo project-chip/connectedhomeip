@@ -474,6 +474,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionReattemptDispatchedForDevice:(MTRDevice *)device;
 - (NSNumber *)unitTestActiveCommunicationThresholdOverride:(MTRDevice *)device;
+// Called instead of delivering the CASE completion of a subscription setup.  deliver must be called on the
+// Matter queue; a non-nil error is delivered instead of the real result.
+- (void)unitTestHoldCASECompletionForDevice:(MTRDevice *)device deliver:(void (^)(NSError * _Nullable error))deliver;
 @end
 #endif
 
@@ -2065,6 +2068,24 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     std::lock_guard lock(_lock);
     return _subscriptionPoolWorkCompletionBlock != nil;
+}
+
+- (uint32_t)unitTestLastSubscriptionAttemptWait
+{
+    std::lock_guard lock(_lock);
+    return _lastSubscriptionAttemptWait;
+}
+
+- (void)unitTestSetLastSubscriptionFailureTime:(NSDate *)date
+{
+    std::lock_guard lock(_lock);
+    _lastSubscriptionFailureTime = date;
+}
+
+- (BOOL)unitTestHasReadClient
+{
+    assertChipStackLockedByCurrentThread();
+    return self.matterCPPObjectsHolder.readClient != nullptr;
 }
 #endif
 
@@ -3750,6 +3771,36 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         });
 #endif
     };
+#ifdef DEBUG
+    __block id caseCompletionHolder = nil;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestHoldCASECompletionForDevice:deliver:)]) {
+            caseCompletionHolder = testDelegate;
+        }
+    }];
+    if (caseCompletionHolder != nil) {
+        MTRInternalDeviceConnectionCallback deliverCompletion = caseCompletion;
+        caseCompletion = ^(chip::Messaging::ExchangeManager * _Nullable exchangeManager,
+            const chip::Optional<chip::SessionHandle> & session, NSError * _Nullable error,
+            NSNumber * _Nullable retryDelay) {
+            auto heldSession = std::make_shared<chip::SessionHolder>();
+            if (session.HasValue()) {
+                heldSession->Grab(session.Value());
+            }
+            [caseCompletionHolder unitTestHoldCASECompletionForDevice:self deliver:^(NSError * _Nullable injectedError) {
+                assertChipStackLockedByCurrentThread();
+                if (injectedError != nil || !heldSession->Get().HasValue()) {
+                    deliverCompletion(nullptr, chip::NullOptional, injectedError ?: [MTRError errorForCHIPErrorCode:CHIP_ERROR_CANCELLED], nil);
+                } else {
+                    deliverCompletion(exchangeManager, heldSession->Get(), error, retryDelay);
+                }
+                // Here, on the Matter queue: a held session may only be released there, and this block
+                // can be freed on any thread.
+                heldSession->Release();
+            }];
+        };
+    }
+#endif
     [self._concreteController directlyGetSessionForNode:_nodeID.unsignedLongLongValue completion:caseCompletion];
 
     // Set up connectivity monitoring in case network becomes routable after any part of the subscription process goes into backoff retries.
