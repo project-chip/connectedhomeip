@@ -644,30 +644,43 @@ class TestRestartFlagWriter(unittest.TestCase):
 
 class TestFactoryResetRemoval(unittest.TestCase):
 
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(run_python_test, "FACTORY_RESET_TMP_DIR", str(self.tmp)))
+        self.elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
     def test_removes_files_and_directories(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            state_dir = Path(tmp, "chip-app-state")
-            (state_dir / "data").mkdir(parents=True)
-            (state_dir / "data" / "chip_kvs.ini").write_text("")
-            storage = Path(tmp, "admin.json")
-            storage.write_text("{}")
-            link_target = Path(tmp, "target")
-            link_target.mkdir()
-            link = Path(tmp, "chip-link")
-            link.symlink_to(link_target)
-            missing = Path(tmp, "chip-missing")
+        state_dir = self.tmp / "chip-app-state"
+        (state_dir / "data").mkdir(parents=True)
+        (state_dir / "data" / "chip_kvs.ini").write_text("")
+        repl_dir = self.tmp / "repl-storage"
+        repl_dir.mkdir()
+        storage = self.elsewhere / "admin.json"
+        storage.write_text("{}")
+        link_target = self.elsewhere / "target"
+        link_target.mkdir()
+        link = self.tmp / "chip-link"
+        link.symlink_to(link_target)
 
-            with mock.patch.object(run_python_test.glob, "glob",
-                                   side_effect=lambda pattern: [str(state_dir), str(link), str(missing)]
-                                   if pattern == "/tmp/chip*" else []):
-                run_python_test.factory_reset_config_removal(
-                    "", f"--storage-path {storage}", run_python_test.FactoryResetType.AppAndController)
+        run_python_test.factory_reset_config_removal(
+            "", f"--storage-path {storage}", run_python_test.FactoryResetType.AppAndController)
 
-            self.assertFalse(state_dir.exists())
-            self.assertFalse(storage.exists())
-            self.assertFalse(link.is_symlink())
-            self.assertTrue(link_target.is_dir(), "removed the target of a symlink")
+        self.assertFalse(state_dir.exists())
+        self.assertFalse(repl_dir.exists())
+        self.assertFalse(storage.exists())
+        self.assertFalse(link.is_symlink())
+        self.assertTrue(link_target.is_dir(), "removed the target of a symlink")
 
+    def test_keeps_directory_outside_tmp(self):
+        storage = self.elsewhere / "storage"
+        storage.mkdir()
+        (storage / "admin.json").write_text("{}")
+
+        with self.assertRaises(OSError):
+            run_python_test.factory_reset_config_removal(
+                "", f"--storage-path {storage}", run_python_test.FactoryResetType.AppAndController)
+
+        self.assertTrue((storage / "admin.json").exists())
 
 if __name__ == "__main__":
     unittest.main()
