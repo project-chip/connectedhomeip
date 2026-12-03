@@ -20,6 +20,11 @@ CHIP_ERROR icacCSRCopyStatus = CHIP_NO_ERROR;
 // schema-valid ICAC_CSR reply fits.
 uint8_t icacCSRBuf[sizeof(Response_response_bytes_t::bytes)] = { 0 };
 MutableByteSpan icacCSRSpan{ icacCSRBuf };
+// Id of the ICAC_CSR request GetICACCSRForJF is waiting for (0 = none). Only the reply echoing it
+// is accepted, so a late reply to an earlier, timed-out request cannot complete a later one.
+// Guarded by icacCSRMutex.
+uint32_t icacCSRExpectedRequestId = 0;
+uint32_t icacCSRLastRequestId     = 0;
 
 std::mutex crossSignedICACMutex;
 std::condition_variable crossSignedICACCv;
@@ -247,6 +252,12 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
     case TransactionType::TransactionType_ICAC_CSR:
     default: {
         std::lock_guard<std::mutex> lock(icacCSRMutex);
+        if (responseBytes.request_id == 0 || responseBytes.request_id != icacCSRExpectedRequestId)
+        {
+            ChipLogError(JointFabric, "ResponseStream: discarding ICAC_CSR reply for request %u (waiting for %u)",
+                         static_cast<unsigned>(responseBytes.request_id), static_cast<unsigned>(icacCSRExpectedRequestId));
+            break;
+        }
         // Reset the span to full buffer capacity before copying.
         icacCSRSpan = MutableByteSpan(icacCSRBuf, sizeof(icacCSRBuf));
         icacCSRCopyStatus = CopySpanToMutableSpan(
@@ -274,19 +285,31 @@ CHIP_ERROR JointFabric::GetICACCSRForJF(MutableByteSpan & icacCSR)
     icacCSRReceived   = false;
     icacCSRCopyStatus = CHIP_NO_ERROR;
 
+    // Tag this request with a fresh non-zero id; only the reply echoing it is accepted.
+    if (++icacCSRLastRequestId == 0)
+    {
+        ++icacCSRLastRequestId;
+    }
+    icacCSRExpectedRequestId = icacCSRLastRequestId;
+
     // JFA requests an ICAC CSR from JFC.
     RequestOptions requestOptions{};
     requestOptions.transaction_type = TransactionType::TransactionType_ICAC_CSR;
+    requestOptions.request_id       = icacCSRExpectedRequestId;
     status                          = rpcGetStream.Write(requestOptions);
 
     if (pw::OkStatus() != status)
     {
         ChipLogError(JointFabric, "GetICACCSRForJF: Writing to GetStream failed");
+        icacCSRExpectedRequestId = 0;
         return CHIP_ERROR_SHUT_DOWN;
     }
 
     // Wait for the ICAC CSR from JFC.
-    if (icacCSRCv.wait_for(lock, std::chrono::milliseconds(kRpcTimeoutMs), [&] { return icacCSRReceived; }))
+    const bool received =
+        icacCSRCv.wait_for(lock, std::chrono::milliseconds(kRpcTimeoutMs), [&] { return icacCSRReceived; });
+    icacCSRExpectedRequestId = 0;
+    if (received)
     {
         icacCSRReceived = false;
         // A reply that could not be stored must not be returned as a valid CSR.
