@@ -24,13 +24,38 @@ source_set("ota-requestor") {
     "OTARequestorCluster.h",
   ]
 
-  # TODO: DefaultOTARequestor depends on controller, however the cluster server itself does not.
-  # Maybe DefaultOTARequestor and related code should have its own source set.
+  # TODO: DefaultOTARequestor depends on controller, however the cluster server
+  # itself does not. Maybe DefaultOTARequestor and related code should have its
+  # own source set.
   public_deps = [
+    ":bdx-downloader",
     ":interface",
     "${chip_root}/src/app:user-consent",
     "${chip_root}/src/app/server-cluster",
     "${chip_root}/src/controller:interactions",
+  ]
+}
+
+source_set("bdx-downloader") {
+  sources = [
+    "BDXDownloader.cpp",
+    "BDXDownloader.h",
+  ]
+
+  deps = [
+    "${chip_root}/src/app/data-model:nullable",
+    "${chip_root}/src/lib/support",
+    "${chip_root}/src/platform",
+    "${chip_root}/src/protocols/secure_channel",
+  ]
+
+  public_deps = [
+    ":interface",
+    "${chip_root}/src/app/common:cluster-objects",
+    "${chip_root}/src/lib/core",
+    "${chip_root}/src/protocols/bdx",
+    "${chip_root}/src/system",
+    "${chip_root}/src/transport/raw",
   ]
 }
 

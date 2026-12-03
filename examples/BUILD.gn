@@ -46,6 +46,7 @@ if (chip_build_tests) {
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/device-energy-management/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/doorbell/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-energy-tariff/tests",
+      "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-surge-protector/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/flow-sensor/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/heat-pump/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/humidity-sensor/tests",
@@ -57,6 +58,7 @@ if (chip_build_tests) {
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/solar-power/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/temperature-sensor/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/water-heater/tests",
+      "${chip_root}/examples/all-devices-app/all-devices-common/device/types/window-covering-controller/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/oob-accessors/tests",
     ]
 
