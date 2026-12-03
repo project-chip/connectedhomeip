@@ -44,6 +44,9 @@ APP = "/usr/sbin/matter-network-manager-app"
 UBUS_SOCKET = pathlib.Path("/tmp/run/ubus/ubus.sock")  # /tmp is shared with the chroot, see run-in-rootfs
 UBUS_SOCKET_TIMEOUT_S = 10
 STATE_DIR = pathlib.Path("/tmp/chip-netman-openwrt")  # Removed by the runner on a factory reset
+# Linked to from the rootfs's /dev/log. Not in the rootfs itself, which would make the path too long for some rootfs
+# locations (sun_path is 108 bytes). /tmp is shared with the chroot.
+SYSLOG_SOCKET = pathlib.Path("/tmp/chip-netman-openwrt-syslog")
 
 # musl's syslog() sends "<PRI>Mmm dd hh:mm:ss ident[pid]: message"
 SYSLOG_PREFIX = re.compile(rb"^<\d+>(?:\w{3} [ \d]\d \d\d:\d\d:\d\d )?")
@@ -83,11 +86,13 @@ def wait_for_ubus() -> None:
 
 
 def open_syslog(rootfs: pathlib.Path) -> socket.socket:
-    path = rootfs / "dev/log"
-    path.unlink(missing_ok=True)
+    SYSLOG_SOCKET.unlink(missing_ok=True)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    sock.bind(str(path))
-    path.chmod(0o666)
+    sock.bind(str(SYSLOG_SOCKET))
+    SYSLOG_SOCKET.chmod(0o666)
+    link = rootfs / "dev/log"
+    link.unlink(missing_ok=True)
+    link.symlink_to(SYSLOG_SOCKET)
     return sock
 
 
