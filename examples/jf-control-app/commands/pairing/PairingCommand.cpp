@@ -584,6 +584,9 @@ struct RequestOptionsContext
     uint64_t mAnchorFabricId;
     TransactionType mTransactionType;
     uint64_t mNodeId;
+    // DEVICE_NOC only: RequestOptions.request_id, echoed in Response.request_id so JFA-B can match the
+    // reply to its request.
+    uint32_t mRequestId = 0;
     // Sized from the generated nanopb field, so it always matches the csr_bytes max_size declared in
     // joint_fabric_service.options (600 bytes) and accepts every CSR the RPC can carry.
     uint8_t mCsrBytes[sizeof(RequestOptions{}.csr_bytes.bytes)];
@@ -703,6 +706,7 @@ static void GenerateReplyWork(intptr_t arg)
     VerifyOrExit(err == CHIP_NO_ERROR, ChipLogError(JointFabric, "GenerateReplyWork: invalid request"));
 
     rsp.transaction_type    = request->mTransactionType;
+    rsp.request_id          = request->mRequestId;
     memcpy(rsp.response_bytes.bytes, generatedCertificate.data(), generatedCertificate.size());
     rsp.response_bytes.size = (short unsigned int) generatedCertificate.size();
 
@@ -867,6 +871,10 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
         options = Platform::New<RequestOptionsContext>(requestOptions.anchor_fabric_id, requestOptions.transaction_type,
                                                       requestOptions.csr_bytes.bytes, requestOptions.csr_bytes.size,
                                                       requestOptions.node_id);
+        if (options != nullptr)
+        {
+            options->mRequestId = requestOptions.request_id;
+        }
     }
     else
     {

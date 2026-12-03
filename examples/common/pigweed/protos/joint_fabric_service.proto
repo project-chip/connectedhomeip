@@ -54,6 +54,9 @@ message RequestOptions {
   bytes rcac_bytes = 5;        // required only for JF_MATERIALS: Fabric-A root CA (DER)
   bytes ipk_bytes = 6;         // required only for JF_MATERIALS: Fabric-A IPK epoch key 0 (16 bytes)
   uint64 node_id = 7;          // required only for DEVICE_NOC: the device node id to embed in the NOC
+  // required only for DEVICE_NOC: non-zero id chosen by JFA-B for this request. JFC-B echoes it in
+  // Response.request_id so JFA-B can match a reply to the request that produced it.
+  uint32 request_id = 8;
 }
 
 message Response {
@@ -64,6 +67,9 @@ message Response {
   bytes icac_bytes = 3;        // DEVICE_NOC: cross-signed ICAC (CHIP TLV)
   bytes rcac_bytes = 4;        // DEVICE_NOC: Fabric-A root CA (CHIP TLV)
   bytes ipk_bytes = 5;         // DEVICE_NOC: Fabric-A IPK epoch key 0 (16 bytes)
+  // DEVICE_NOC: RequestOptions.request_id of the request this reply answers. JFA-B discards a
+  // reply whose id does not match the request it is currently waiting for.
+  uint32 request_id = 6;
 }
 
 

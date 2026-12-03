@@ -26,6 +26,11 @@ MutableByteSpan crossSignedICACSpan{ crossSignedICACBuf };
 std::mutex deviceNOCMutex;
 std::condition_variable deviceNOCCv;
 bool deviceNOCReceived                              = false;
+// Id of the DEVICE_NOC request GetNOCForDevice is currently waiting for (0 = none). A response is
+// accepted only if it carries this id, so a late reply to an earlier, timed-out request can never
+// be returned for a different device. Guarded by deviceNOCMutex.
+uint32_t deviceNOCExpectedRequestId = 0;
+uint32_t deviceNOCLastRequestId     = 0;
 uint8_t deviceNOCBuf[Credentials::kMaxDERCertLength] = { 0 };
 MutableByteSpan deviceNOCSpan{ deviceNOCBuf };
 // JF materials returned by JFC-B alongside the device NOC (DEVICE_NOC transaction).
@@ -103,6 +108,12 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
     }
     case TransactionType::TransactionType_DEVICE_NOC: {
         std::lock_guard<std::mutex> lock(deviceNOCMutex);
+        if (responseBytes.request_id == 0 || responseBytes.request_id != deviceNOCExpectedRequestId)
+        {
+            ChipLogError(JointFabric, "ResponseStream: discarding DEVICE_NOC response for request %u (waiting for %u)",
+                         static_cast<unsigned>(responseBytes.request_id), static_cast<unsigned>(deviceNOCExpectedRequestId));
+            break;
+        }
         // Reset the spans to full buffer capacity before copying.
         deviceNOCSpan = MutableByteSpan(deviceNOCBuf, sizeof(deviceNOCBuf));
         TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
@@ -286,11 +297,19 @@ CHIP_ERROR JointFabric::GetNOCForDevice(chip::NodeId deviceNodeId, chip::ByteSpa
 
     deviceNOCReceived = false;
 
+    // Tag this request with a fresh non-zero id; only the response echoing it is accepted.
+    if (++deviceNOCLastRequestId == 0)
+    {
+        deviceNOCLastRequestId = 1;
+    }
+    deviceNOCExpectedRequestId = deviceNOCLastRequestId;
+
     // Send the device CSR to JFC-B so it can issue a Fabric-A NOC for migrating the device into Fabric A.
     // No fabric id is transmitted; JFC-B derives it internally from the cross-signed ICAC it holds.
     RequestOptions requestOptions{};
     requestOptions.transaction_type = TransactionType::TransactionType_DEVICE_NOC;
     requestOptions.node_id          = deviceNodeId;
+    requestOptions.request_id       = deviceNOCExpectedRequestId;
     requestOptions.csr_bytes.size   = static_cast<uint16_t>(csr.size());
     memcpy(requestOptions.csr_bytes.bytes, csr.data(), csr.size());
     status = rpcGetStream.Write(requestOptions);
@@ -298,21 +317,31 @@ CHIP_ERROR JointFabric::GetNOCForDevice(chip::NodeId deviceNodeId, chip::ByteSpa
     if (pw::OkStatus() != status)
     {
         ChipLogError(JointFabric, "GetNOCForDevice: Writing to GetStream failed");
+        deviceNOCExpectedRequestId = 0;
         return CHIP_ERROR_SHUT_DOWN;
     }
 
     // Wait for the device NOC (plus the JF materials) from JFC-B.
-    if (deviceNOCCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs), [&] { return deviceNOCReceived; }))
+    bool received =
+        deviceNOCCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs), [&] { return deviceNOCReceived; });
+
+    // Stop accepting responses for this request on every exit path, so a reply that arrives after a
+    // timeout is discarded instead of being returned to the next device's call.
+    deviceNOCExpectedRequestId = 0;
+    deviceNOCReceived          = false;
+
+    if (!received)
     {
-        ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceNOCSpan.data(), deviceNOCSpan.size()), noc));
-        ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceICACSpan.data(), deviceICACSpan.size()), icac));
-        ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceRCACSpan.data(), deviceRCACSpan.size()), rcac));
-        ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceIPKSpan.data(), deviceIPKSpan.size()), ipk));
-        deviceNOCReceived = false;
-        return CHIP_NO_ERROR;
+        ChipLogError(JointFabric, "GetNOCForDevice: timed out waiting for DEVICE_NOC request %u",
+                     static_cast<unsigned>(deviceNOCLastRequestId));
+        return CHIP_ERROR_TIMEOUT;
     }
 
-    return CHIP_ERROR_TIMEOUT;
+    ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceNOCSpan.data(), deviceNOCSpan.size()), noc));
+    ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceICACSpan.data(), deviceICACSpan.size()), icac));
+    ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceRCACSpan.data(), deviceRCACSpan.size()), rcac));
+    ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceIPKSpan.data(), deviceIPKSpan.size()), ipk));
+    return CHIP_NO_ERROR;
 }
 
 void JointFabric::CloseStreams()
