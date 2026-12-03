@@ -1070,8 +1070,8 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         # The `find_tree_roots` works with flat endpoints.
         for endpoint_id, endpoint in self.endpoints.items():
             if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
-                all(d.deviceType != AGGREGATOR_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
-                endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
+                    all(d.deviceType != AGGREGATOR_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
+                    endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
                 tree.append(endpoint_id)
 
         roots = find_tree_roots(tree, self.endpoints)
