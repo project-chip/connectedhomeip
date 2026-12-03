@@ -2042,12 +2042,20 @@ void JFAManagerBase::FinishCurrentMigration(CHIP_ERROR err)
         }
     }
 
-    // Clear per-device state and tear down the session. Cancel a pending RefreshNode retry so it can
-    // never fire for the next device.
-    DeviceLayer::SystemLayer().CancelTimer(OnMigrationRefreshRetryTimer, this);
-    mMigrationRefreshAttempts = 0;
-    DeviceLayer::SystemLayer().CancelTimer(OnMigrationCommitPollTimer, this);
-    mMigrationCommitPolls = 0;
+    // Clear per-device state and tear down the session. The RefreshNode retry and commit poll timers
+    // and counters belong to whichever flow owns the commit slot. Only release them when this
+    // migration owns it, so a new-node commit that is still running keeps its continuation. When
+    // the slot is released here, mCommitNodeId is cleared too so it can never stay occupied.
+    if (mCommitNodeId != kUndefinedNodeId && mCommitIsMigration)
+    {
+        DeviceLayer::SystemLayer().CancelTimer(OnMigrationRefreshRetryTimer, this);
+        DeviceLayer::SystemLayer().CancelTimer(OnMigrationCommitPollTimer, this);
+        mMigrationRefreshAttempts = 0;
+        mMigrationCommitPolls     = 0;
+        mCommitNodeId             = kUndefinedNodeId;
+    }
+    // A deferred commit belongs to the device being finished; never start it for the next device.
+    mMigrationCommitDeferred = false;
     mDeviceNOCLen = 0;
     memset(mDeviceNOCBuf, 0, sizeof(mDeviceNOCBuf));
     ReleaseSession();
