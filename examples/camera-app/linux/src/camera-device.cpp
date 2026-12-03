@@ -22,7 +22,6 @@
 #include <app/clusters/zone-management-server/zone-geometry.h>
 #include <atomic>
 #include <chrono>
-#include <fcntl.h> // For file descriptor operations
 #include <filesystem>
 #include <fstream>
 #include <gst/app/gstappsink.h>
@@ -30,10 +29,9 @@
 #include <gst/video/video.h>
 #include <iostream>
 #include <lib/support/logging/CHIPLogging.h>
-#include <limits.h>          // For PATH_MAX
-#include <linux/videodev2.h> // For V4L2 definitions
+#include <limits.h> // For PATH_MAX
 #include <memory>
-#include <sys/ioctl.h>
+#include <unistd.h> // For readlink
 
 // File used to store snapshot from stream and return for CaptureSnapshot
 // command.
@@ -692,13 +690,7 @@ CameraDevice::CameraDevice()
     mAVAnalysisManager.SetCameraDevice(this);
 }
 
-CameraDevice::~CameraDevice()
-{
-    if (videoDeviceFd != -1)
-    {
-        close(videoDeviceFd);
-    }
-}
+CameraDevice::~CameraDevice() = default;
 
 void CameraDevice::Init()
 {
@@ -737,21 +729,6 @@ CameraError CameraDevice::InitializeCameraDevice()
     {
         gst_init(nullptr, nullptr);
         gstreamerInitialized = true;
-    }
-
-    if (LinuxDeviceOptions::GetInstance().cameraTestVideosrc)
-    {
-        ChipLogProgress(Camera, "Using test video source, skipping physical camera initialization");
-        return CameraError::SUCCESS;
-    }
-
-    ChipLogDetail(Camera, "InitializeCameraDevice: %s", mVideoDevicePath.c_str());
-
-    videoDeviceFd = open(mVideoDevicePath.c_str(), O_RDWR);
-    if (videoDeviceFd == -1)
-    {
-        ChipLogError(Camera, "Error opening video device: %s at %s", strerror(errno), mVideoDevicePath.c_str());
-        return CameraError::ERROR_INIT_FAILED;
     }
 
     return CameraError::SUCCESS;
@@ -826,7 +803,7 @@ GstElement * CameraDevice::CreateSnapshotPipeline(const std::string & device, in
 // the camera, converts them to I420 format, encodes to H.264, and sends the encoded
 // stream to the media controller via app sink.
 GstElement * CameraDevice::CreateVideoPipeline(const std::string & device, int width, int height, int framerate,
-                                               CameraError & error)
+                                               uint32_t maxBitRateBps, uint16_t keyFrameIntervalMs, CameraError & error)
 {
     GstElement * pipeline     = gst_pipeline_new("video-pipeline");
     GstElement * capsfilter1  = gst_element_factory_make("capsfilter", "filter1");
@@ -882,8 +859,12 @@ GstElement * CameraDevice::CreateVideoPipeline(const std::string & device, int w
     g_object_set(capsfilter2, "caps", caps2, nullptr);
     gst_caps_unref(caps2);
 
-    // Configure encoder for low-latency (0x4 = zerolatency) and force IDR at start
-    g_object_set(x264enc, "tune", 0x00000004, "speed-preset", 1, "key-int-max", framerate * 1, "insert-vui", TRUE, nullptr);
+    // Configure encoder for low-latency (0x4 = zerolatency) using allocated bitrate (kbps) and keyframe interval (frames)
+    const guint bitrateKbps = std::clamp<guint>(static_cast<guint>(maxBitRateBps / 1000), 1u, 2048000u);
+    const guint keyIntMax =
+        std::max<guint>(1u, static_cast<guint>((static_cast<uint64_t>(std::max(1, framerate)) * keyFrameIntervalMs) / 1000));
+    g_object_set(x264enc, "tune", 0x00000004, "speed-preset", 1, "bitrate", bitrateKbps, "key-int-max", keyIntMax, "insert-vui",
+                 TRUE, nullptr);
 
     // Configure appsink for receiving H.264 buffers data
     g_object_set(appsink, "emit-signals", TRUE, nullptr);
@@ -1040,28 +1021,6 @@ GstElement * CameraDevice::CreateAudioPlaybackPipeline(CameraError & error)
     }
 
     return pipeline;
-}
-
-// Helper function to set V4L2 control
-CameraError CameraDevice::SetV4l2Control(uint32_t controlId, int value)
-{
-    if (videoDeviceFd == -1)
-    {
-        return CameraError::ERROR_INIT_FAILED;
-    }
-
-    v4l2_control control;
-    control.id    = controlId;
-    control.value = value;
-
-    if (ioctl(videoDeviceFd, VIDIOC_S_CTRL, &control) == -1)
-    {
-        ChipLogError(Camera, "Error setting V4L2 control: %s", strerror(errno));
-
-        return CameraError::ERROR_CONFIG_FAILED;
-    }
-
-    return CameraError::SUCCESS;
 }
 
 // Find the closest allocated snapshot stream with resolution >= requested, or closest possible
@@ -1299,9 +1258,10 @@ CameraError CameraDevice::StartVideoStream(const VideoStreamStruct & allocatedSt
     mCurrentVideoFrameRate = framerate;
 
     // Create Gstreamer video pipeline using the final allocated stream parameters
-    CameraError error          = CameraError::SUCCESS;
-    GstElement * videoPipeline = CreateVideoPipeline(mVideoDevicePath, allocatedStream.minResolution.width,
-                                                     allocatedStream.minResolution.height, framerate, error);
+    CameraError error = CameraError::SUCCESS;
+    GstElement * videoPipeline =
+        CreateVideoPipeline(mVideoDevicePath, allocatedStream.minResolution.width, allocatedStream.minResolution.height, framerate,
+                            allocatedStream.maxBitRate, allocatedStream.keyFrameInterval, error);
     if (videoPipeline == nullptr)
     {
         ChipLogError(Camera, "Failed to create video pipeline.");
@@ -1795,7 +1755,7 @@ VideoResolutionStruct & CameraDevice::GetMinViewport()
 std::vector<RateDistortionTradeOffStruct> & CameraDevice::GetRateDistortionTradeOffPoints()
 {
     static std::vector<RateDistortionTradeOffStruct> rateDistTradeOffs = {
-        { VideoCodecEnum::kH264, { kMinResolutionWidth, kMinResolutionHeight }, 10000 /* bitrate */ }
+        { VideoCodecEnum::kH264, { kMinResolutionWidth, kMinResolutionHeight }, kMinBitRateBps }
     };
     return rateDistTradeOffs;
 }
