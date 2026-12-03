@@ -87,11 +87,30 @@ uint32_t jfMaterialsClearLastRequestId     = 0;
         return pw::Status::InvalidArgument();
     }
 
+    // The reported fabric must exist locally. Check it here, while the RPC is still open, so JFC
+    // gets NotFound instead of a success for a transfer that finalization would reject.
+    {
+        DeviceLayer::StackLock lock;
+        if (JFAMgr().FindFabricIndexByCompressedFabricId(static_cast<CompressedFabricId>(request.compressed_fabric_id)) ==
+            kUndefinedFabricIndex)
+        {
+            ChipLogError(JointFabric, "OwnershipTransfer rejected: no local fabric matches cfid 0x" ChipLogFormatX64,
+                         ChipLogValueX64(request.compressed_fabric_id));
+            return pw::Status::NotFound();
+        }
+    }
+
     OwnershipTransferContext * data = Platform::New<OwnershipTransferContext>(
         request.node_id, request.jcm, ByteSpan(request.trustedIcacPublicKeyB.bytes, request.trustedIcacPublicKeyB.size),
         request.peerAdminJFAdminClusterEndpointId, static_cast<CompressedFabricId>(request.compressed_fabric_id));
     VerifyOrReturnValue(data, pw::Status::Internal());
-    TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(FinalizeCommissioningWork, reinterpret_cast<intptr_t>(data));
+    CHIP_ERROR scheduleErr = DeviceLayer::PlatformMgr().ScheduleWork(FinalizeCommissioningWork, reinterpret_cast<intptr_t>(data));
+    if (scheduleErr != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "OwnershipTransfer: ScheduleWork failed: %" CHIP_ERROR_FORMAT, scheduleErr.Format());
+        Platform::Delete(data);
+        return pw::Status::Internal();
+    }
 
     return pw::OkStatus();
 }
