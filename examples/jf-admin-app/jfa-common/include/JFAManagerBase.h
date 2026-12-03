@@ -376,6 +376,10 @@ protected:
     // at a time.
     NodeId mCommitNodeId     = kUndefinedNodeId;
     bool mCommitIsMigration  = false;
+    // Set when a migrated device finished CommissioningComplete while a new-node commit owned the
+    // commit slot. The migration commit for mMigratingNodeId is started by FinishDatastoreCommit
+    // as soon as that new-node commit ends, so the active commit is never overwritten.
+    bool mMigrationCommitDeferred = false;
     void BeginDatastoreCommit(NodeId nodeId, bool isMigration);
     void FinishDatastoreCommit(CHIP_ERROR err);
     static constexpr uint8_t kMigrationRefreshMaxAttempts = 5;

@@ -1707,6 +1707,17 @@ void JFAManagerBase::OnMigrationCommissioningCompleteResponse(
         // post-migration new-node path does (BeginDatastoreCommit). The migration of this
         // device finishes in OnMigrationRefreshNodeResponse / OnMigrationRefreshNodeFailure.
         jfaManager->ReleaseSession();
+        if (jfaManager->mCommitNodeId != kUndefinedNodeId)
+        {
+            // A new-node commit owns the commit slot. Do not overwrite it: the device already holds
+            // its Fabric-A credentials, so queue this commit and start it when the slot is free.
+            ChipLogProgress(JointFabric,
+                            "OnMigrationCommissioningCompleteResponse: commit of node 0x" ChipLogFormatX64
+                            " in progress, deferring commit of migrated node 0x" ChipLogFormatX64,
+                            ChipLogValueX64(jfaManager->mCommitNodeId), ChipLogValueX64(jfaManager->mMigratingNodeId));
+            jfaManager->mMigrationCommitDeferred = true;
+            return;
+        }
         jfaManager->BeginDatastoreCommit(jfaManager->mMigratingNodeId, true);
     }
     else
@@ -1764,6 +1775,18 @@ void JFAManagerBase::FinishDatastoreCommit(CHIP_ERROR err)
                      ChipLogValueX64(nodeId), err.Format());
     }
     ReleaseSession();
+
+    // A migrated device that finished while this new-node commit held the slot is committed now.
+    if (mMigrationCommitDeferred)
+    {
+        mMigrationCommitDeferred = false;
+        if (mMigratingNodeId != kUndefinedNodeId)
+        {
+            ChipLogProgress(JointFabric, "FinishDatastoreCommit: starting deferred commit of migrated node 0x" ChipLogFormatX64,
+                            ChipLogValueX64(mMigratingNodeId));
+            BeginDatastoreCommit(mMigratingNodeId, true);
+        }
+    }
 }
 
 // Send RefreshNode for mCommitNodeId to the peer JFA-A.
