@@ -377,7 +377,7 @@ TEST_F(TestBindingManager, FabricRemovalStopsWhenTableListenerShutsDownManager)
         manager.RegisterBoundDeviceChangedHandler(TestBoundDeviceChangedHandler);
         manager.RegisterBoundDeviceContextReleaseHandler(TestContextReleaseHandler);
         auto & table = manager.GetBindingTable();
-        for (uint8_t i = 0; i < bindingCount; ++i)
+        for (auto i = 0u; i < bindingCount; ++i)
         {
             ASSERT_SUCCESS(
                 table.Add(Binding::TableEntry::ForNode(kUnknownFabric, NodeId{ 0x1234 } + i, kLocalEndpoint, 2, kTestClusterId)));
