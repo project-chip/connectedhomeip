@@ -400,6 +400,11 @@ protected:
     // Set when a migration was requested while a finalization held the reservation. It starts as
     // soon as that finalization ends.
     bool mMigrationPending = false;
+    // Starts the pending migration, if any, and clears the pending flag. Used by the deferred start
+    // scheduled in EndFinalization and by its retry timer.
+    void RunPendingMigration();
+    static constexpr System::Clock::Seconds32 kMigrationPendingRetryInterval{ 1 };
+    static void OnMigrationPendingRetryTimer(System::Layer * layer, void * appState);
     // Release the session and end the finalization flow.
     void AbortFinalization();
     void BeginDatastoreCommit(NodeId nodeId, bool isMigration);
