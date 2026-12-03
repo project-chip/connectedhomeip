@@ -912,23 +912,35 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan ic
     return CHIP_NO_ERROR;
 }
 
-void ExampleOperationalCredentialsIssuer::ClearJFMaterials()
+CHIP_ERROR ExampleOperationalCredentialsIssuer::ClearJFMaterials()
 {
+    // Stop using the materials right away, whatever happens to the persisted record.
     mHasJFMaterials     = false;
     mJFMaterialsICACLen = 0;
     mJFMaterialsRCACLen = 0;
     mJFMaterialsIPKLen  = 0;
 
-    // Remove the persisted JF materials record (a single delete drops the whole tuple).
-    if (mStorage != nullptr)
+    if (mStorage == nullptr)
     {
-        CHIP_ERROR err = mStorage->SyncDeleteKeyValue(kJFMaterialsStorage);
-        if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
-        {
-            ChipLogError(Controller, "ClearJFMaterials: failed to delete JF materials: %" CHIP_ERROR_FORMAT, err.Format());
-        }
-        DeleteLegacyJFMaterialsKeys();
+        return CHIP_NO_ERROR;
     }
+
+    // Remove the persisted JF materials record (a single delete drops the whole tuple). A missing
+    // record already means cleared. Any other failure is returned so JFA-B keeps the clear pending
+    // and retries, since the record would otherwise be restored on the next start.
+    CHIP_ERROR err = mStorage->SyncDeleteKeyValue(kJFMaterialsStorage);
+    if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        err = CHIP_NO_ERROR;
+    }
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Controller, "ClearJFMaterials: failed to delete JF materials: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+
+    // Best effort: the legacy per-item keys are never restored, so they do not affect the result.
+    DeleteLegacyJFMaterialsKeys();
+    return err;
 }
 
 CHIP_ERROR ExampleOperationalCredentialsIssuer::EncodeJFMaterialsRecord(ByteSpan icac, ByteSpan rcac, ByteSpan ipk,

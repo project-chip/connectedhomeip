@@ -68,7 +68,7 @@ public:
         return mOpCredsIssuer.SetJFMaterials(icac, rcac, ipk);
     }
     // Discard any previously stored JF materials (e.g. on fail-safe expiry or commissioning abort).
-    void ClearJFMaterials() { mOpCredsIssuer.ClearJFMaterials(); }
+    CHIP_ERROR ClearJFMaterials() { return mOpCredsIssuer.ClearJFMaterials(); }
 
     // Accessors for the JF materials, so the RPC layer can return them to JFA-B alongside the device NOC.
     bool HasJFMaterials() const { return mOpCredsIssuer.HasJFMaterials(); }

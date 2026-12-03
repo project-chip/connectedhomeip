@@ -834,9 +834,18 @@ static void ClearJFMaterialsWork(intptr_t arg)
 
     if (pkiProviderCredentialIssuer != nullptr)
     {
-        (static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer))->ClearJFMaterials();
-        cleared = true;
-        ChipLogProgress(JointFabric, "ClearJFMaterialsWork: JF materials cleared, acknowledging to JFA-B");
+        // Report success only when the persisted record is gone too, so JFA-B retries otherwise.
+        CHIP_ERROR err = (static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer))->ClearJFMaterials();
+        cleared        = (err == CHIP_NO_ERROR);
+        if (cleared)
+        {
+            ChipLogProgress(JointFabric, "ClearJFMaterialsWork: JF materials cleared, acknowledging to JFA-B");
+        }
+        else
+        {
+            ChipLogError(JointFabric, "ClearJFMaterialsWork: clear failed: %" CHIP_ERROR_FORMAT ", reporting failure to JFA-B",
+                         err.Format());
+        }
     }
     else
     {
