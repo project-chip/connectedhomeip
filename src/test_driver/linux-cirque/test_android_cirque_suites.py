@@ -1002,6 +1002,7 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
 
         self.assertIn('--el browseServiceTimeoutMs 5000', CASTING_MOD.CASTING_APP_START_CMD)
         self.assertIn('--el resolveServiceTimeoutMs 15000', CASTING_MOD.CASTING_APP_START_CMD)
+        self.assertIn('--el discoveryTargetDeviceType 0', CASTING_MOD.CASTING_APP_START_CMD)
 
     def test_wait_for_tv_mdns_ready_rechecks_registration_after_settle(self):
         harness = CASTING_MOD.AndroidTvCastingTest({})
@@ -2159,6 +2160,56 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         self.assertIn('537 730', taps[-2])
         self.assertIn('166 884', taps[-1])
 
+    def test_ui_toggle_and_read_tap_buttons_resolved_by_resource_id(self):
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_onoff_resource_ids')
+        taps = []
+        ui_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
+            '<node resource-id="com.google.chip.chiptool:id/onOffClusterBtn" bounds="[10,10][110,60]" text="Light On/Off" />'
+            '<node resource-id="com.google.chip.chiptool:id/toggleBtn" bounds="[400,1000][600,1100]" text="Toggle" />'
+            '<node resource-id="com.google.chip.chiptool:id/readBtn" bounds="[100,1200][300,1300]" text="Read" />'
+            '</hierarchy>'
+        )
+        log_outputs = [
+            'I ChipTool: ready\n',
+            'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n',
+            (
+                'I ChipTool: ready\n'
+                'D OnOffClientFragment: Toggle command success\n'
+                'D OnOffClientFragment: On/Off attribute value: true\n'
+            ),
+        ]
+
+        def fake_exec(_dev, cmd):
+            if 'uiautomator dump' in cmd:
+                return {'output': ui_xml}
+            if 'input tap' in cmd:
+                taps.append(cmd)
+                return {'return_code': '0', 'output': ''}
+            if 'logcat -d' in cmd:
+                return {'output': log_outputs.pop(0)}
+            return {'return_code': '0', 'output': ''}
+
+        harness.execute_device_cmd = fake_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep'):
+            res = harness._run_ui_toggle_and_read_steps('emu1', skip_toggle=False, check_state_before_toggle=False)
+        self.assertTrue(res.toggle_ok)
+        self.assertTrue(res.read_ok)
+        self.assertEqual(taps, ['adb shell input tap 60 35', 'adb shell input tap 500 1050', 'adb shell input tap 200 1250'])
+        self.assertFalse(any('537 730' in t or '166 884' in t for t in taps))
+
+    def test_find_resource_id_center_matches_exact_and_package_scoped_ids(self):
+        xml = (
+            '<hierarchy><node resource-id="pkg:id/readBtnExtra" bounds="[0,0][10,10]" />'
+            '<node resource-id="pkg:id/readBtn" bounds="[20,20][40,60]" /></hierarchy>'
+        )
+        self.assertEqual(BASE_MOD.find_resource_id_center(xml, 'readBtn'), (30, 40))
+        bare_id_xml = '<hierarchy><node resource-id="readBtn" bounds="[0,0][4,4]" /></hierarchy>'
+        self.assertEqual(BASE_MOD.find_resource_id_center(bare_id_xml, 'readBtn'), (2, 2))
+        self.assertIsNone(BASE_MOD.find_resource_id_center(xml, 'toggleBtn'))
+        self.assertIsNone(BASE_MOD.find_resource_id_center('not xml', 'readBtn'))
+
     def test_wifi_verify_guest_ping_rejects_duplicate_controller_ip(self):
         harness = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
         harness.logger = logging.getLogger('test_dup_ip')
@@ -2675,6 +2726,16 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
             self.assertLess(time.monotonic() - t0, 1.0)
         finally:
             sibling_event.set()
+
+        # Init workers must be daemon threads so a stuck sibling cannot block interpreter exit.
+        harness6 = CASTING_MOD.AndroidTvCastingTest({})
+        harness6.logger = logging.getLogger('test_parallel_boot_daemon')
+        worker_daemon_flags = []
+        harness6._init_single_casting_emulator = lambda _dev: worker_daemon_flags.append(
+            threading.current_thread().daemon
+        )
+        harness6._init_and_connect_casting_emulators([{'id': 'tv-1'}, {'id': 'cast-1'}])
+        self.assertEqual(worker_daemon_flags, [True, True])
 
 
 if __name__ == '__main__':

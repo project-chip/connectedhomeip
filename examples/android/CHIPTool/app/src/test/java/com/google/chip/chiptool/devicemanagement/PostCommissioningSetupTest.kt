@@ -424,4 +424,42 @@ class PostCommissioningSetupTest {
     Mockito.`when`(bleManager.getConnection(1)).thenReturn(null)
     assertFalse(DeviceProvisioningFragment.shouldRemoveBleConnection(bleManager, gattA, 1))
   }
+
+  @Test
+  fun testIsValidWifiCredentialMatchesNetworkCommissioningLengths() {
+    // Lengths accepted by NetworkCommissioningCluster AddOrUpdateWiFiNetwork.
+    assertTrue(CHIPToolActivity.isValidWifiCredential(""))
+    assertTrue(CHIPToolActivity.isValidWifiCredential("abcde"))
+    assertTrue(CHIPToolActivity.isValidWifiCredential("12345678"))
+    assertTrue(CHIPToolActivity.isValidWifiCredential("ChipWiFiPassword123"))
+    assertTrue(CHIPToolActivity.isValidWifiCredential("p".repeat(63)))
+    assertTrue(CHIPToolActivity.isValidWifiCredential("0123456789abcdefABCDEF".repeat(3).take(64)))
+
+    // Lengths the device rejects with ConstraintError.
+    assertFalse(CHIPToolActivity.isValidWifiCredential("a"))
+    assertFalse(CHIPToolActivity.isValidWifiCredential("abcd"))
+    assertFalse(CHIPToolActivity.isValidWifiCredential("abcdef"))
+    assertFalse(CHIPToolActivity.isValidWifiCredential("1234567"))
+    assertFalse(CHIPToolActivity.isValidWifiCredential("g".repeat(64)))
+    assertFalse(CHIPToolActivity.isValidWifiCredential("a".repeat(65)))
+  }
+
+  @Test
+  fun testPersistablePendingIntentDropsAutomatedCommissioningIntents() {
+    assertNull(CHIPToolActivity.persistablePendingIntent(null))
+
+    for (action in
+      listOf(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI,
+        CHIPToolActivity.ACTION_COMMISSION_BLE_THREAD,
+      )) {
+      val credentialIntent = Mockito.mock(Intent::class.java)
+      Mockito.`when`(credentialIntent.action).thenReturn(action)
+      assertNull(CHIPToolActivity.persistablePendingIntent(credentialIntent))
+    }
+
+    val resetIntent = Mockito.mock(Intent::class.java)
+    Mockito.`when`(resetIntent.action).thenReturn(CHIPToolActivity.ACTION_RESET_TO_HOME)
+    assertEquals(resetIntent, CHIPToolActivity.persistablePendingIntent(resetIntent))
+  }
 }

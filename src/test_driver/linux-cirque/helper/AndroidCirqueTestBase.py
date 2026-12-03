@@ -102,6 +102,12 @@ CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING = 'chiptool_skip_post_commission
 ONOFF_CLUSTER_RESOURCE_ID = 'onOffClusterBtn'
 ONOFF_CLUSTER_TEXT_MARKER = 'light on/off'
 ONOFF_CLUSTER_FALLBACK_COORDS = (330, 947)
+# CHIPTool on_off_client_fragment.xml button ids; the coordinates are Pixel 6 fallbacks used only
+# when a UI dump does not expose the buttons.
+ONOFF_TOGGLE_RESOURCE_ID = 'toggleBtn'
+ONOFF_READ_RESOURCE_ID = 'readBtn'
+ONOFF_TOGGLE_FALLBACK_COORDS = (537, 730)
+ONOFF_READ_FALLBACK_COORDS = (166, 884)
 ONOFF_CLUSTER_READY_TIMEOUT_SEC = 15.0
 ONOFF_CLUSTER_POLL_INTERVAL_SEC = 0.5
 UI_BOUNDS_RE = re.compile(r'^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
@@ -301,6 +307,20 @@ def find_post_commissioning_skip_center(ui_xml: str) -> tuple[int, int] | None:
         if fallback_center is None and node.attrib.get('resource-id') == POST_COMMISSIONING_SKIP_RESOURCE_ID:
             fallback_center = center
     return fallback_center
+
+
+def find_resource_id_center(ui_xml: str, resource_id: str) -> tuple[int, int] | None:
+    """Returns the tap center of the first node whose resource-id matches, or None."""
+    try:
+        root = ET.fromstring(ui_xml)
+    except ET.ParseError:
+        return None
+    id_suffix = ':id/' + resource_id
+    for node, center in _iter_xml_node_centers(root):
+        res_id = node.attrib.get('resource-id', '')
+        if res_id == resource_id or res_id.endswith(id_suffix):
+            return center
+    return None
 
 
 def _find_onoff_cluster_center_in_root(root: ET.Element) -> tuple[int, int] | None:
@@ -911,9 +931,34 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.execute_device_cmd(req_device_id, f'adb shell input tap {tap_x} {tap_y}')
         time.sleep(2.0)
 
-    def _probe_onoff_true_after_ambiguous_toggle(self, req_device_id: str, logcat_cmd: str) -> bool | None:
+    def _resolve_onoff_button_centers(self, req_device_id: str) -> tuple[tuple[int, int], tuple[int, int]]:
+        """Resolves CHIPTool On/Off Toggle and Read tap centers by resource-id.
+
+        Falls back to Pixel 6 coordinates (with a warning) only when the UI dump does not expose
+        the buttons, so layout or font-scale changes surface in the log instead of silently
+        tapping the wrong widget.
+        """
+        ui_xml = self._dump_ui_xml(req_device_id)
+        toggle_center = find_resource_id_center(ui_xml, ONOFF_TOGGLE_RESOURCE_ID)
+        read_center = find_resource_id_center(ui_xml, ONOFF_READ_RESOURCE_ID)
+        if (toggle_center is None or read_center is None) and self.logger is not None:
+            self.logger.warning(
+                'CHIPTool On/Off buttons not found by resource-id on %s (toggle=%s, read=%s); '
+                'using fallback taps',
+                req_device_id,
+                toggle_center,
+                read_center,
+            )
+        return (
+            toggle_center or ONOFF_TOGGLE_FALLBACK_COORDS,
+            read_center or ONOFF_READ_FALLBACK_COORDS,
+        )
+
+    def _probe_onoff_true_after_ambiguous_toggle(
+        self, req_device_id: str, logcat_cmd: str, read_center: tuple[int, int]
+    ) -> bool | None:
         before_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
-        self.execute_device_cmd(req_device_id, 'adb shell input tap 166 884')
+        self.execute_device_cmd(req_device_id, f'adb shell input tap {read_center[0]} {read_center[1]}')
         for _ in range(5):
             time.sleep(2.0)
             probe_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
@@ -922,8 +967,10 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                 return val
         return None
 
-    def _tap_toggle_and_wait(self, req_device_id: str, logcat_cmd: str, before_out: str) -> None:
-        self.execute_device_cmd(req_device_id, 'adb shell input tap 537 730')
+    def _tap_toggle_and_wait(
+        self, req_device_id: str, logcat_cmd: str, before_out: str, toggle_center: tuple[int, int]
+    ) -> None:
+        self.execute_device_cmd(req_device_id, f'adb shell input tap {toggle_center[0]} {toggle_center[1]}')
         for _ in range(5):
             time.sleep(2.0)
             toggle_log = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
@@ -935,16 +982,17 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     ) -> ToggleReadResult:
         logcat_cmd = self.ONOFF_LOGCAT_CMD
         self._open_chiptool_onoff_cluster(req_device_id)
+        toggle_center, read_center = self._resolve_onoff_button_centers(req_device_id)
         if not skip_toggle and check_state_before_toggle:
-            probed = self._probe_onoff_true_after_ambiguous_toggle(req_device_id, logcat_cmd)
+            probed = self._probe_onoff_true_after_ambiguous_toggle(req_device_id, logcat_cmd, read_center)
             if probed is True:
                 return ToggleReadResult(toggle_ok=True, read_ok=True)
             if probed is None:
                 return ToggleReadResult(toggle_ok=False, read_ok=False)
         before_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
         if not skip_toggle:
-            self._tap_toggle_and_wait(req_device_id, logcat_cmd, before_out)
-        self.execute_device_cmd(req_device_id, 'adb shell input tap 166 884')
+            self._tap_toggle_and_wait(req_device_id, logcat_cmd, before_out, toggle_center)
+        self.execute_device_cmd(req_device_id, f'adb shell input tap {read_center[0]} {read_center[1]}')
         result = ToggleReadResult(
             toggle_ok=skip_toggle,
             read_ok=False,

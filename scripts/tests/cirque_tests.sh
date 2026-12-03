@@ -518,6 +518,12 @@ function cirquetest_run_all_tests() {
         fi
     done
 
+    # A shard that selects nothing must not report PASS (e.g. TOTAL larger than the test list).
+    if ((${#shard_tests[@]} == 0)); then
+        echo "ERROR: shard $shard_index/$shard_total selects none of the ${#CIRQUE_TESTS[@]} Cirque tests" >&2
+        return 2
+    fi
+
     echo "Running Cirque shard $shard_index/$shard_total (${#shard_tests[@]} of ${#CIRQUE_TESTS[@]} tests): ${shard_tests[*]}"
     __cirquetest_run_tests "${shard_tests[@]}"
 }

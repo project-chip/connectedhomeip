@@ -196,10 +196,13 @@ Status ContentAppCommandDelegate::InvokeCommand(EndpointId epId, ClusterId clust
             ChipLogError(Zcl, "Java exception in ContentAppCommandDelegate::sendCommand");
             env->ExceptionDescribe();
             env->ExceptionClear();
+            env->DeleteLocalRef(resp);
             return chip::Protocols::InteractionModel::Status::Failure;
         }
-        else
+
+        bool responseIsValidObject = false;
         {
+            // Scope respStr so its UTF chars are released before the local ref is deleted.
             JniUtfString respStr(env, resp);
             ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
 
@@ -211,23 +214,23 @@ Status ContentAppCommandDelegate::InvokeCommand(EndpointId epId, ClusterId clust
             if (!testReader->parse(respStr.c_str(), respStr.c_str() + std::strlen(respStr.c_str()), &value, &errors))
             {
                 ChipLogError(Zcl, "Failed to parse JSON: %s\n", errors.c_str());
-                return chip::Protocols::InteractionModel::Status::Failure;
             }
-
-            // Validate and access JSON data safely
-            if (!value.isObject())
+            else if (!value.isObject())
             {
                 ChipLogError(Zcl, "Invalid JSON structure: not an object");
-                return chip::Protocols::InteractionModel::Status::Failure;
             }
-
-            Json::Reader reader;
-            if (!reader.parse(respStr.c_str(), value))
+            else
             {
-                return chip::Protocols::InteractionModel::Status::Failure;
+                responseIsValidObject = true;
             }
         }
+        // Always release the response local ref: this runs on a long-lived attached thread, so
+        // early returns that skip it would slowly fill the JNI local reference table.
         env->DeleteLocalRef(resp);
+        if (!responseIsValidObject)
+        {
+            return chip::Protocols::InteractionModel::Status::Failure;
+        }
 
         // Parse response here in case there is failure response.
         // Return non-success error code to indicate to caller it should not parse response.

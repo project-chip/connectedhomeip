@@ -110,7 +110,7 @@ jobs:
                 ls -lh "cirque-linux-${BUILD_NAME}.tar"
                 rm -rf out
             - name: Evict stale ccache entries
-              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.ccache-restore.outputs.cache-hit != 'true') }}
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
               run: CCACHE_DIR="$PWD/.ccache" ccache --evict-older-than 7d || true
             - name: Delete existing ccache before save
               if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
@@ -120,7 +120,7 @@ jobs:
                 cache-key: cirque-linux-${{ matrix.name }}-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
                 github-token: ${{ secrets.GITHUB_TOKEN }}
             - name: Save ccache
-              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.ccache-restore.outputs.cache-hit != 'true') }}
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
               continue-on-error: true
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -133,7 +133,7 @@ jobs:
                 name: cirque-linux-${{ matrix.name }}
                 path: cirque-linux-${{ matrix.name }}.tar
                 if-no-files-found: error
-                retention-days: 1
+                retention-days: 3
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure
@@ -183,7 +183,7 @@ jobs:
                 ls -lh "cirque-linux-all-clusters.tar"
                 rm -rf out
             - name: Evict stale ccache entries
-              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.ccache-restore.outputs.cache-hit != 'true') }}
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
               run: CCACHE_DIR="$PWD/.ccache" ccache --evict-older-than 7d || true
             - name: Delete existing ccache before save
               if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
@@ -193,7 +193,7 @@ jobs:
                 cache-key: cirque-linux-all-clusters-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
                 github-token: ${{ secrets.GITHUB_TOKEN }}
             - name: Save ccache
-              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.ccache-restore.outputs.cache-hit != 'true') }}
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
               continue-on-error: true
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -206,7 +206,7 @@ jobs:
                 name: cirque-linux-all-clusters
                 path: cirque-linux-all-clusters.tar
                 if-no-files-found: error
-                retention-days: 1
+                retention-days: 3
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure
@@ -465,7 +465,7 @@ jobs:
                   ls -lh "cirque-android-apk-${ANDROID_TARGET}.tar"
                   rm -rf out
             - name: Evict stale ccache entries
-              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.android-build-cache.outputs.cache-hit != 'true') }}
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
               run: CCACHE_DIR="$PWD/.ccache" ccache --evict-older-than 7d || true
             - name: Delete existing Android build cache before save
               if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
@@ -475,7 +475,7 @@ jobs:
                 cache-key: ${{ steps.android-cache-key.outputs.key }}
                 github-token: ${{ secrets.GITHUB_TOKEN }}
             - name: Save Android build cache
-              if: ${{ !env.ACT && (github.ref == 'refs/heads/master' || steps.android-build-cache.outputs.cache-hit != 'true') }}
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
               continue-on-error: true
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -491,7 +491,7 @@ jobs:
                   name: cirque-android-apk-${{ matrix.target }}
                   path: cirque-android-apk-${{ matrix.target }}.tar
                   if-no-files-found: error
-                  retention-days: 1
+                  retention-days: 3
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure
@@ -633,17 +633,21 @@ jobs:
                   test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
                   test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
                   test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+            - name: Export Android SDK path for cache paths
+              # The `env` expression context only contains workflow-defined variables, not the
+              # runner image's ANDROID_HOME, so publish it through GITHUB_ENV first.
+              run: echo "ANDROID_SDK_DIR=$ANDROID_HOME" >> "$GITHUB_ENV"
             - name: Cache Android emulator and API 34 system image
               id: android-emulator-cache
-              if: ${{ !env.ACT }}
+              if: ${{ !env.ACT && env.ANDROID_SDK_DIR != '' }}
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                 path: |
-                  ${{ env.ANDROID_HOME }}/emulator
-                  ${{ env.ANDROID_HOME }}/platform-tools
-                  ${{ env.ANDROID_HOME }}/system-images/android-34/google_apis/x86_64
-                  ${{ env.ANDROID_HOME }}/licenses
-                key: cirque-android-api34-emulator-${{ runner.os }}-v1
+                  ${{ env.ANDROID_SDK_DIR }}/emulator
+                  ${{ env.ANDROID_SDK_DIR }}/platform-tools
+                  ${{ env.ANDROID_SDK_DIR }}/system-images/android-34/google_apis/x86_64
+                  ${{ env.ANDROID_SDK_DIR }}/licenses
+                key: cirque-android-api34-emulator-${{ runner.os }}-v2
             - name: Set up Android emulator
               run: |
                   ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" \
@@ -665,6 +669,10 @@ jobs:
                   echo no | ANDROID_AVD_HOME="$HOME/.android/avd" "$AVDMANAGER" create avd --force \
                     --name Pixel_6_API_34 --package "system-images;android-34;google_apis;x86_64" --device pixel_6
             - name: Run Tests
+              # Unlike the Linux `cirque` job, no host mac80211_hwsim setup or --network=host /
+              # --pid=host is needed: the Android suites use Cirque's TCP-tunnelled virtual Wi-Fi
+              # (use_virtual_wifi_tcp) and Bluetooth (use_virtual_bt_tcp) transports between
+              # sibling Cirque containers, plus KVM (udev rule above) for the emulators.
               run: |
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \

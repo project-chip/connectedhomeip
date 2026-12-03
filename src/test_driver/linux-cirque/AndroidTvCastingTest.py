@@ -14,7 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-import concurrent.futures
 import copy
 import logging
 import os
@@ -113,10 +112,12 @@ TV_MDNS_LOGCAT_PATTERN = (
     r'onRegistrationFailed|_matterd\._udp'
 )
 # Emulator DNS-SD is slower than real devices, so lengthen the casting app's browse/resolve
-# timeouts (defaults 2.5 s / 3 s) through its launch extras.
+# timeouts (defaults 2.5 s / 3 s) through its launch extras. discoveryTargetDeviceType=0 (honored
+# only by debuggable builds) browses _matterd._udp without the sample's default _T35 filter.
 CASTING_APP_START_CMD = (
     'adb shell am start -n com.chip.casting/com.matter.casting.MainActivity'
     ' --el browseServiceTimeoutMs 5000 --el resolveServiceTimeoutMs 15000'
+    ' --el discoveryTargetDeviceType 0'
 )
 CASTING_UI_DUMP_CMD = (
     'timeout 20 adb shell "uiautomator dump /data/local/tmp/dump.xml && cat /data/local/tmp/dump.xml"'
@@ -1312,30 +1313,43 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         if not devices:
             return
         boot_budget_sec = ANDROID_BOOT_TIMEOUT_SEC + 60.0
-        executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(devices))
-        wait_workers = False
-        not_done = set()
-        try:
-            futures = {executor.submit(self._init_single_casting_emulator, dev): dev for dev in devices}
-            done, not_done = concurrent.futures.wait(
-                futures,
-                timeout=boot_budget_sec,
-                return_when=concurrent.futures.FIRST_EXCEPTION,
+        errors: list[Exception] = []
+        errors_lock = threading.Lock()
+
+        def init_worker(dev: dict) -> None:
+            try:
+                self._init_single_casting_emulator(dev)
+            except Exception as err:  # Re-raised on the main thread below.
+                with errors_lock:
+                    errors.append(err)
+
+        # Daemon threads rather than a ThreadPoolExecutor: executor workers are joined at
+        # interpreter exit, so a worker stuck in a long REST/device command after a timeout,
+        # sibling failure or SIGTERM would hold the test process open and eat the cleanup budget.
+        workers = {
+            dev.get('id', '?'): threading.Thread(
+                target=init_worker, args=(dev,), name=f'casting-init-{dev.get("id", "?")}', daemon=True
             )
-            for fut in done:
-                fut.result()
-            if not_done:
-                pending_ids = [futures[fut].get('id', '?') for fut in not_done]
+            for dev in devices
+        }
+        for worker in workers.values():
+            worker.start()
+        deadline = time.monotonic() + boot_budget_sec
+        while True:
+            with errors_lock:
+                first_error = errors[0] if errors else None
+            if first_error is not None:
+                raise first_error
+            pending_ids = [dev_id for dev_id, worker in workers.items() if worker.is_alive()]
+            if not pending_ids:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 self.assertTrue(
                     False,
                     f'Timed out after {boot_budget_sec:.1f}s waiting for emulators {pending_ids}',
                 )
-            wait_workers = True
-        finally:
-            if not wait_workers:
-                for fut in not_done:
-                    fut.cancel()
-            executor.shutdown(wait=wait_workers, cancel_futures=True)
+            workers[pending_ids[0]].join(min(remaining, 0.05))
 
     def _verify_casting_pcap_oracles(self, tv_server, casting_client) -> None:
         self.logger.info('Checking pcap for oracles')

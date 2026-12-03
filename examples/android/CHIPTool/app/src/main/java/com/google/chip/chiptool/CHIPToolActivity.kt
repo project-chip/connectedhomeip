@@ -92,7 +92,11 @@ class CHIPToolActivity :
     setContentView(R.layout.top_activity)
 
     if (savedInstanceState == null) {
-      if (!handleAutomatedCommissioningIntent(intent)) {
+      // Relaunching from Recents redelivers the task's original intent; never replay an automated
+      // commissioning request (and its credentials) that way.
+      val launchedFromHistory =
+        ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+      if (launchedFromHistory || !handleAutomatedCommissioningIntent(intent)) {
         val fragment =
           if (safeGetBooleanExtra(intent, EXTRA_OPEN_SCAN, false)) {
             BarcodeFragment.newInstance()
@@ -118,7 +122,8 @@ class CHIPToolActivity :
       isAutomatedCommissioningIntent =
         savedInstanceState.getBoolean(ARG_IS_AUTOMATED_COMMISSIONING_INTENT, false)
       @Suppress("DEPRECATION")
-      pendingNewIntent = savedInstanceState.getParcelable(ARG_PENDING_NEW_INTENT)
+      pendingNewIntent =
+        persistablePendingIntent(savedInstanceState.getParcelable(ARG_PENDING_NEW_INTENT))
       activeCommissioningSessionId =
         savedInstanceState.getLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, 0L)
       pendingCommissioningNavigation = restorePendingNavigation(savedInstanceState)
@@ -274,11 +279,10 @@ class CHIPToolActivity :
     }
     teardownActiveProvisioningSession()
     networkType = null
-    isAutomatedCommissioningIntent = true
     deviceInfo = request.first
     pendingCommissioningNavigation = null
     clearBackStackIfSafe()
-    startProvisioningFragment(request.first, request.second, showOnBack = false)
+    startProvisioningFragment(request.first, request.second, showOnBack = false, automated = true)
     return true
   }
 
@@ -286,12 +290,16 @@ class CHIPToolActivity :
     targetDeviceInfo: CHIPDeviceInfo,
     networkCredentials: NetworkCredentialsParcelable?,
     showOnBack: Boolean = true,
+    automated: Boolean = false,
   ) {
     if (!canCommitFragments()) return
     val currentFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
     if (currentFragment is DeviceProvisioningFragment) {
       currentFragment.teardownCommissioningSession()
     }
+    // Every new session sets the flag, so an abandoned automated session cannot make a later
+    // interactive session skip the post-commissioning dialog.
+    isAutomatedCommissioningIntent = automated
     pendingCommissioningNavigation = null
     activeCommissioningSessionId += 1L
     showFragment(
@@ -355,10 +363,10 @@ class CHIPToolActivity :
       return null
     }
     val psk = safeGetStringExtra(intent, EXTRA_WIFI_PASSWORD) ?: ""
-    if (psk.toByteArray(Charsets.UTF_8).size !in 0..MAX_WIFI_PSK_BYTES) {
+    if (!isValidWifiCredential(psk)) {
       rejectCommissioningIntent(
-        "Invalid Wi-Fi password length in commissioning intent",
-        "Wi-Fi password must be 0..64 UTF-8 bytes",
+        "Invalid Wi-Fi password in commissioning intent",
+        "Wi-Fi password must be empty (open), 5 bytes (WEP-64), 8..63 bytes, or 64 hex digits",
       )
       return null
     }
@@ -471,7 +479,9 @@ class CHIPToolActivity :
     outState.putString(ARG_PROVISION_NETWORK_TYPE, networkType?.name)
     outState.putParcelable(ARG_DEVICE_INFO, deviceInfo)
     outState.putBoolean(ARG_IS_AUTOMATED_COMMISSIONING_INTENT, isAutomatedCommissioningIntent)
-    outState.putParcelable(ARG_PENDING_NEW_INTENT, pendingNewIntent)
+    // Automated commissioning intents carry Wi-Fi passphrases / Thread network keys. Keep them out
+    // of the persisted saved state so they are never replayed after process recreation.
+    outState.putParcelable(ARG_PENDING_NEW_INTENT, persistablePendingIntent(pendingNewIntent))
     outState.putLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, activeCommissioningSessionId)
     savePendingNavigation(outState, pendingCommissioningNavigation)
 
@@ -522,12 +532,21 @@ class CHIPToolActivity :
       return
     }
     showCompletionToastIfActive(code)
+    // The dialog outlives fragment transactions; only navigate if no newer session (automated
+    // intent, reset, NFC/VIEW payload) started while it was showing.
+    val dialogSessionId = activeCommissioningSessionId
     PostCommissioningDialogHelper.showPostCommissioningDialog(
       activity = this,
       nodeId = nodeId,
       registry = registry,
       deviceInfo = deviceInfo,
-      onComplete = { openDeviceCenterIfActive() },
+      onComplete = {
+        if (activeCommissioningSessionId == dialogSessionId) {
+          openDeviceCenterIfActive()
+        } else {
+          Log.d(TAG, "Skipping DeviceCenter navigation: a newer commissioning session started")
+        }
+      },
     )
   }
 
@@ -652,7 +671,6 @@ class CHIPToolActivity :
       }
 
     val parsedDeviceInfo = CHIPDeviceInfo.fromSetupPayload(setupPayload)
-    onValidatedExternalDeviceIntent(intent)
 
     val buttons =
       arrayOf(
@@ -661,9 +679,12 @@ class CHIPToolActivity :
         getString(R.string.nfc_tag_action_thread),
       )
 
+    // Tear down any in-flight session only once the user commits to the scanned device, so
+    // dismissing the chooser leaves the current commissioning untouched.
     AlertDialog.Builder(this)
       .setTitle(R.string.nfc_tag_action_title)
       .setItems(buttons) { _, which ->
+        onValidatedExternalDeviceIntent(intent)
         this.networkType =
           when (which) {
             1 -> ProvisionNetworkType.WIFI
@@ -735,12 +756,14 @@ class CHIPToolActivity :
         return
       }
 
-    onValidatedExternalDeviceIntent(intent)
     val buttons = arrayOf(getString(R.string.nfc_tag_action_show))
 
     AlertDialog.Builder(this)
       .setTitle(R.string.provision_custom_flow_alert_title)
-      .setItems(buttons) { _, _ -> onCHIPDeviceInfoReceived(parsedDeviceInfo) }
+      .setItems(buttons) { _, _ ->
+        onValidatedExternalDeviceIntent(intent)
+        onCHIPDeviceInfoReceived(parsedDeviceInfo)
+      }
       .create()
       .show()
   }
@@ -800,6 +823,30 @@ class CHIPToolActivity :
         action == Intent.ACTION_VIEW -> NewIntentRoute.RETURN_VIEW
         else -> NewIntentRoute.IGNORE
       }
+
+    /**
+     * Returns true when [credential] has a length the device-side Network Commissioning cluster
+     * accepts (spec 11.8.8.4, NetworkCommissioningCluster.cpp): empty for open networks, 5 bytes
+     * for WEP-64, 8..63 bytes for a WPA passphrase, or exactly 64 hex digits for a raw WPA PSK.
+     */
+    internal fun isValidWifiCredential(credential: String): Boolean {
+      val bytes = credential.toByteArray(Charsets.UTF_8)
+      return when (bytes.size) {
+        0,
+        WEP64_CREDENTIAL_BYTES -> true
+        in MIN_WPA_PASSPHRASE_BYTES..MAX_WPA_PASSPHRASE_BYTES -> true
+        WPA_PSK_HEX_DIGITS -> credential.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        else -> false
+      }
+    }
+
+    /**
+     * Returns [intent] unless it is an automated commissioning intent. Those carry network
+     * credentials and must not be persisted in saved state or replayed after recreation.
+     */
+    internal fun persistablePendingIntent(intent: Intent?): Intent? = intent?.takeUnless {
+      it.action == ACTION_COMMISSION_BLE_WIFI || it.action == ACTION_COMMISSION_BLE_THREAD
+    }
 
     internal fun encodePendingNavigation(
       navigation: PendingCommissioningNavigation?
@@ -892,7 +939,10 @@ class CHIPToolActivity :
     private const val MIN_SETUP_PIN_CODE = 1L
     private const val MAX_SETUP_PIN_CODE = 99_999_998L
     private const val MAX_WIFI_SSID_BYTES = 32
-    private const val MAX_WIFI_PSK_BYTES = 64
+    private const val WEP64_CREDENTIAL_BYTES = 5
+    private const val MIN_WPA_PASSPHRASE_BYTES = 8
+    private const val MAX_WPA_PASSPHRASE_BYTES = 63
+    private const val WPA_PSK_HEX_DIGITS = 64
     private const val MAX_THREAD_DATASET_BYTES = 254
     private const val DEFAULT_THREAD_CHANNEL = 15
     private const val MIN_THREAD_CHANNEL = 11
