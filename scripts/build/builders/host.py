@@ -137,7 +137,6 @@ class HostApp(Enum):
     ELECTRICAL_PROTECTION = auto()
     MICROWAVE_OVEN = auto()
     REFRIGERATOR = auto()
-    RVC = auto()
     AIR_PURIFIER = auto()
     LIT_ICD = auto()
     AIR_QUALITY_SENSOR = auto()
@@ -167,7 +166,6 @@ class HostApp(Enum):
             HostApp.LOCK: ":linux_lock_app",
             HostApp.MICROWAVE_OVEN: ":linux_microwave_oven_app",
             HostApp.OTA_PROVIDER: ":linux_ota_provider_app",
-            HostApp.RVC: ":linux_rvc_app",
             HostApp.THERMOSTAT: ":linux_thermostat_app",
             HostApp.TV_APP: ":linux_tv_app",
             HostApp.WATER_LEAK_DETECTOR: ":linux_water_leak_detector_app",
@@ -238,8 +236,6 @@ class HostApp(Enum):
             return 'electrical-protection-app/linux'
         if self == HostApp.REFRIGERATOR:
             return 'refrigerator-app/linux'
-        if self == HostApp.RVC:
-            return 'rvc-app/linux'
         if self == HostApp.AIR_PURIFIER:
             return 'air-purifier-app/linux'
         if self == HostApp.LIT_ICD:
@@ -376,9 +372,6 @@ class HostApp(Enum):
         elif self == HostApp.REFRIGERATOR:
             yield 'refrigerator-app'
             yield 'refrigerator-app.map'
-        elif self == HostApp.RVC:
-            yield 'chip-rvc-app'
-            yield 'chip-rvc-app.map'
         elif self == HostApp.AIR_PURIFIER:
             yield 'chip-air-purifier-app'
             yield 'chip-air-purifier-app.map'

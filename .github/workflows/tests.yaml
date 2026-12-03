@@ -286,7 +286,6 @@ jobs:
                         --target linux-x64-bridge-${BUILD_VARIANT}-unified \
                         --target linux-x64-lock-${BUILD_VARIANT}-unified \
                         --target linux-x64-microwave-oven-${BUILD_VARIANT}-unified \
-                        --target linux-x64-rvc-${BUILD_VARIANT}-unified \
                         --target linux-x64-ota-provider-${BUILD_VARIANT}-unified \
                         --pw-command-launcher=ccache \
                         build \
@@ -437,7 +436,6 @@ jobs:
                      --app-path bridge:./objdir-clone/linux-x64-bridge-${BUILD_VARIANT}-unified/chip-bridge-app \
                      --app-path lit-icd:./objdir-clone/linux-x64-lit-icd-${BUILD_VARIANT}/lit-icd-app \
                      --app-path microwave-oven:./objdir-clone/linux-x64-microwave-oven-${BUILD_VARIANT}-unified/chip-microwave-oven-app \
-                     --app-path rvc:./objdir-clone/linux-x64-rvc-${BUILD_VARIANT}-unified/chip-rvc-app \
                      --app-path network-manager:./objdir-clone/linux-x64-network-manager-${BUILD_VARIANT}/matter-network-manager-app \
                      --app-path energy-gateway:./objdir-clone/linux-x64-energy-gateway-${BUILD_VARIANT}/chip-energy-gateway-app \
                      --app-path evse:./objdir-clone/linux-x64-evse-${BUILD_VARIANT}/chip-evse-app \
@@ -629,7 +627,6 @@ jobs:
                         --target darwin-${{matrix.arch}}-lock-${BUILD_VARIANT}-unified \
                         --target darwin-${{matrix.arch}}-bridge-${BUILD_VARIANT}-unified \
                         --target darwin-${{matrix.arch}}-microwave-oven-${BUILD_VARIANT}-unified \
-                        --target darwin-${{matrix.arch}}-rvc-${BUILD_VARIANT}-unified \
                         --target darwin-${{matrix.arch}}-ota-provider-${BUILD_VARIANT}-unified \
                         --pw-command-launcher=ccache \
                         build \
@@ -688,7 +685,6 @@ jobs:
                      --app-path bridge:./objdir-clone/darwin-${{matrix.arch}}-bridge-${BUILD_VARIANT}-unified/chip-bridge-app \
                      --app-path lit-icd:./objdir-clone/darwin-${{matrix.arch}}-lit-icd-${BUILD_VARIANT}/lit-icd-app \
                      --app-path microwave-oven:./objdir-clone/darwin-${{matrix.arch}}-microwave-oven-${BUILD_VARIANT}-unified/chip-microwave-oven-app \
-                     --app-path rvc:./objdir-clone/darwin-${{matrix.arch}}-rvc-${BUILD_VARIANT}-unified/chip-rvc-app \
                      --app-path network-manager:./objdir-clone/darwin-${{matrix.arch}}-network-manager-${BUILD_VARIANT}/matter-network-manager-app \
                      --app-path energy-gateway:./objdir-clone/darwin-${{matrix.arch}}-energy-gateway-${BUILD_VARIANT}/chip-energy-gateway-app \
                      --app-path evse:./objdir-clone/darwin-${{matrix.arch}}-evse-${BUILD_VARIANT}/chip-evse-app \
@@ -953,7 +949,6 @@ jobs:
                         --target linux-x64-lock-${BUILD_VARIANT}-clang-test-unified \
                         --target linux-x64-microwave-oven-${BUILD_VARIANT}-clang-test-unified \
                         --target linux-x64-ota-provider-${BUILD_VARIANT}-clang-test-unified \
-                        --target linux-x64-rvc-${BUILD_VARIANT}-clang-test-unified \
                         --target linux-x64-water-leak-detector-${BUILD_VARIANT}-clang-test-unified \
                         --pw-command-launcher=ccache \
                         build \
@@ -1289,7 +1284,6 @@ jobs:
                   echo "CAMERA_CONTROLLER_APP: objdir-clone/linux-x64-camera-controller-${BUILD_VARIANT}/chip-camera-controller" >> /tmp/test_env.yaml
                   echo "CHIP_LOCK_APP: objdir-clone/linux-x64-lock-${BUILD_VARIANT}-clang-test-unified/chip-lock-app" >> /tmp/test_env.yaml
                   echo "CHIP_MICROWAVE_OVEN_APP: objdir-clone/linux-x64-microwave-oven-${BUILD_VARIANT}-clang-test-unified/chip-microwave-oven-app" >> /tmp/test_env.yaml
-                  echo "CHIP_RVC_APP: objdir-clone/linux-x64-rvc-${BUILD_VARIANT}-clang-test-unified/chip-rvc-app" >> /tmp/test_env.yaml
                   echo "CLOSURE_APP: objdir-clone/linux-x64-closure-${BUILD_VARIANT}-clang-test/closure-app" >> /tmp/test_env.yaml
                   echo "ELECTRICAL_PROTECTION_APP: objdir-clone/linux-x64-electrical-protection-${BUILD_VARIANT}-clang-test/chip-electrical-protection-app" >> /tmp/test_env.yaml
                   echo "ENERGY_GATEWAY_APP: objdir-clone/linux-x64-energy-gateway-${BUILD_VARIANT}-clang-test/chip-energy-gateway-app" >> /tmp/test_env.yaml

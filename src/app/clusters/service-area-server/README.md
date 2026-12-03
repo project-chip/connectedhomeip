@@ -11,7 +11,7 @@ The service area cluster is designed around four core classes:
 `StorageDelegate`; device-specific business logic lives in `Delegate`.
 
 `Instance` is a backwards-compatible wrapper around `ServiceAreaCluster`.
-Existing applications (such as `rvc-app`) can continue to use
+Existing applications can continue to use
 `ServiceArea::Instance` and `Instance::Init()` without modification. New code
 should prefer `ServiceAreaCluster` directly.
 
