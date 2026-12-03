@@ -96,6 +96,7 @@ The application supports the following device types (specified via the
 -   `doorbell`
 -   `electrical-energy-tariff`
 -   `electrical-sensor-simulated`
+-   `electrical-surge-protector`
 -   `extractor-hood`
 -   `fan`
 -   `fan-no-onoff`

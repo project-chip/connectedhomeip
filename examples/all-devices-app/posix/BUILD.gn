@@ -71,6 +71,7 @@ source_set("device-instances") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-energy-tariff",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-sensor:posix",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-surge-protector",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/extended-color-light",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/extractor-hood",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/fan",
