@@ -177,6 +177,42 @@ void JFAManagerBase::SetJFARpc(JFARpc & aJFARpc)
     mJFARpc = &aJFARpc;
 }
 
+bool JFAManagerBase::TryBeginFinalization()
+{
+    if (mFinalizationInProgress)
+    {
+        return false;
+    }
+    mFinalizationInProgress = true;
+    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(kFinalizationTimeout, OnFinalizationTimeout, this);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "TryBeginFinalization: cannot start watchdog: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+    return true;
+}
+
+void JFAManagerBase::EndFinalization()
+{
+    DeviceLayer::SystemLayer().CancelTimer(OnFinalizationTimeout, this);
+    mFinalizationInProgress = false;
+}
+
+void JFAManagerBase::AbortFinalization()
+{
+    ReleaseSession();
+    EndFinalization();
+}
+
+void JFAManagerBase::OnFinalizationTimeout(System::Layer * layer, void * appState)
+{
+    auto * self = static_cast<JFAManagerBase *>(appState);
+    VerifyOrReturn(self != nullptr);
+    ChipLogError(JointFabric, "Finalization of node 0x" ChipLogFormatX64 " did not end in time, accepting new transfers",
+                 ChipLogValueX64(self->mNewNodeId));
+    self->mFinalizationInProgress = false;
+}
+
 JFARpc * JFAManagerBase::GetJFARpc()
 {
     return mJFARpc;
@@ -448,11 +484,19 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
     switch (jfaManager->mOnConnectedAction)
     {
     case kStandardCommissioningComplete: {
-        TEMPORARY_RETURN_IGNORED jfaManager->SendCommissioningComplete();
+        if (jfaManager->SendCommissioningComplete() != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "SendCommissioningComplete could not be sent");
+            jfaManager->AbortFinalization();
+        }
         break;
     }
     case kJCMCommissioning: {
-        TEMPORARY_RETURN_IGNORED jfaManager->AnnounceJointFabricAdministrator();
+        if (jfaManager->AnnounceJointFabricAdministrator() != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "AnnounceJointFabricAdministrator could not be sent");
+            jfaManager->AbortFinalization();
+        }
         break;
     }
     case kDeviceMigration: {
@@ -517,7 +561,7 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
             ChipLogError(JointFabric,
                          "SendRegisterNewNodeAddPendingNode failed for node 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT,
                          ChipLogValueX64(jfaManager->mNewNodeId), err.Format());
-            jfaManager->ReleaseSession();
+            jfaManager->AbortFinalization();
         }
         break;
     }
@@ -558,6 +602,12 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
         jfaManager->FinishCurrentMigration(error);
         return;
     }
+    if (jfaManager->mOnConnectedAction == kStandardCommissioningComplete || jfaManager->mOnConnectedAction == kJCMCommissioning ||
+        jfaManager->mOnConnectedAction == kRegisterNewNodeInJFADatastore)
+    {
+        jfaManager->AbortFinalization();
+        return;
+    }
 
     jfaManager->ReleaseSession();
 }
@@ -587,14 +637,18 @@ void JFAManagerBase::OnAnnounceJointFabricAdministratorResponse(void * context, 
     ChipLogProgress(JointFabric, "OnAnnounceJointFabricAdministratorResponse");
 
     /* TODO: https://github.com/project-chip/connectedhomeip/issues/38202 */
-    TEMPORARY_RETURN_IGNORED jfaManagerCore->SendICACSRRequest();
+    if (jfaManagerCore->SendICACSRRequest() != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "OnAnnounceJointFabricAdministratorResponse: ICACCSRRequest could not be sent");
+        jfaManagerCore->AbortFinalization();
+    }
 }
 
 void JFAManagerBase::OnAnnounceJointFabricAdministratorFailure(void * context, CHIP_ERROR error)
 {
     JFAManagerBase * jfaManagerCore = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManagerCore != nullptr);
-    jfaManagerCore->ReleaseSession();
+    jfaManagerCore->AbortFinalization();
 
     ChipLogError(JointFabric, "OnAnnounceJointFabricAdministratorFailure: %s\n", chip::ErrorStr(error));
 }
@@ -627,7 +681,7 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
     if (!icaccsr.icaccsr.HasValue())
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: missing ICAC CSR");
-        jfaManagerCore->ReleaseSession();
+        jfaManagerCore->AbortFinalization();
         return;
     }
 
@@ -636,14 +690,14 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
     if (CHIP_NO_ERROR != VerifyCertificateSigningRequest(csrSpan.data(), csrSpan.size(), pubKey))
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: CSR verification failed");
-        jfaManagerCore->ReleaseSession();
+        jfaManagerCore->AbortFinalization();
         return;
     }
 
     if (!jfaManagerCore->peerAdminICACPubKey.Matches(pubKey))
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: CSR public key mismatch");
-        jfaManagerCore->ReleaseSession();
+        jfaManagerCore->AbortFinalization();
         return;
     }
 
@@ -651,7 +705,7 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
     if (csrSpan.size() > sizeof(jfaManagerCore->mPendingICACSRBuf))
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: CSR too large (%u bytes)", static_cast<unsigned>(csrSpan.size()));
-        jfaManagerCore->ReleaseSession();
+        jfaManagerCore->AbortFinalization();
         return;
     }
     memcpy(jfaManagerCore->mPendingICACSRBuf, csrSpan.data(), csrSpan.size());
@@ -669,7 +723,7 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
                      err.Format());
         jfaManagerCore->mPendingICACSRLen  = 0;
         jfaManagerCore->mCrossSignedICACLen = 0;
-        jfaManagerCore->ReleaseSession();
+        jfaManagerCore->AbortFinalization();
     }
 }
 
@@ -741,20 +795,24 @@ void JFAManagerBase::OnSendAddICACResponse(void * context,
     {
         ChipLogError(JointFabric, "OnSendAddICACResponse: commissionee rejected ICAC (statusCode=%u)",
                      to_underlying(response.statusCode));
-        jfaManagerCore->ReleaseSession();
+        jfaManagerCore->AbortFinalization();
         return;
     }
 
     ChipLogProgress(JointFabric, "OnSendAddICACResponse: ICAC accepted, proceeding to CommissioningComplete");
 
-    TEMPORARY_RETURN_IGNORED jfaManagerCore->SendCommissioningComplete();
+    if (jfaManagerCore->SendCommissioningComplete() != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "OnSendAddICACResponse: CommissioningComplete could not be sent");
+        jfaManagerCore->AbortFinalization();
+    }
 }
 
 void JFAManagerBase::OnSendAddICACFailure(void * context, CHIP_ERROR error)
 {
     JFAManagerBase * jfaManagerCore = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManagerCore != nullptr);
-    jfaManagerCore->ReleaseSession();
+    jfaManagerCore->AbortFinalization();
 
     ChipLogError(JointFabric, "OnSendAddICACFailure: %s\n", chip::ErrorStr(error));
 }
@@ -763,7 +821,7 @@ void JFAManagerBase::OnSendICACSRRequestFailure(void * context, CHIP_ERROR error
 {
     JFAManagerBase * jfaManagerCore = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManagerCore != nullptr);
-    jfaManagerCore->ReleaseSession();
+    jfaManagerCore->AbortFinalization();
 
     ChipLogError(JointFabric, "OnSendICACSRRequestFailure: %s\n", chip::ErrorStr(error));
 }
@@ -911,14 +969,14 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
 
     }
 
-    jfaManager->ReleaseSession();
+    jfaManager->AbortFinalization();
 }
 
 void JFAManagerBase::OnCommissioningCompleteFailure(void * context, CHIP_ERROR error)
 {
     JFAManagerBase * jfaManagerCore = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManagerCore != nullptr);
-    jfaManagerCore->ReleaseSession();
+    jfaManagerCore->AbortFinalization();
 
     ChipLogError(JointFabric, "Received failure response %s\n", chip::ErrorStr(error));
 }
@@ -1271,6 +1329,7 @@ void JFAManagerBase::OnRegisterNewNodeAddPendingResponse(void * context, const c
                      "OnRegisterNewNodeAddPendingResponse: commit of node 0x" ChipLogFormatX64
                      " still in progress, node 0x" ChipLogFormatX64 " stays pending in JFA-A",
                      ChipLogValueX64(jfaManager->mCommitNodeId), ChipLogValueX64(jfaManager->mNewNodeId));
+        jfaManager->EndFinalization();
         return;
     }
     jfaManager->BeginDatastoreCommit(jfaManager->mNewNodeId, false);
@@ -1282,7 +1341,7 @@ void JFAManagerBase::OnRegisterNewNodeAddPendingFailure(void * context, CHIP_ERR
     VerifyOrDie(jfaManager != nullptr);
 
     ChipLogError(JointFabric, "OnRegisterNewNodeAddPendingFailure: %s", chip::ErrorStr(error));
-    jfaManager->ReleaseSession();
+    jfaManager->AbortFinalization();
 }
 
 CHIP_ERROR JFAManagerBase::ReadPeerGroupList()
@@ -1790,7 +1849,8 @@ void JFAManagerBase::FinishDatastoreCommit(CHIP_ERROR err)
         ChipLogError(JointFabric, "FinishDatastoreCommit: new node 0x" ChipLogFormatX64 " not committed in JFA-A: %" CHIP_ERROR_FORMAT,
                      ChipLogValueX64(nodeId), err.Format());
     }
-    ReleaseSession();
+    // The new-node commit is the last step of the finalization flow.
+    AbortFinalization();
 
     // A migrated device that finished while this new-node commit held the slot is committed now.
     if (mMigrationCommitDeferred)

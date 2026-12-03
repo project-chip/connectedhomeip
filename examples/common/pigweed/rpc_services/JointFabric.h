@@ -56,10 +56,14 @@ private:
     static void FinalizeCommissioningWork(intptr_t arg)
     {
         OwnershipTransferContext * data = reinterpret_cast<OwnershipTransferContext *>(arg);
-        TEMPORARY_RETURN_IGNORED chip::JFAMgr().FinalizeCommissioning(data->mNodeId, data->mJCM,
-                                                                      data->mTrustedIcacPublicKeyBSerialized,
-                                                                      data->mPeerAdminJFAdminClusterEndpointId,
-                                                                      data->mCompressedFabricId);
+        CHIP_ERROR err = chip::JFAMgr().FinalizeCommissioning(data->mNodeId, data->mJCM, data->mTrustedIcacPublicKeyBSerialized,
+                                                              data->mPeerAdminJFAdminClusterEndpointId, data->mCompressedFabricId);
+        if (err != CHIP_NO_ERROR)
+        {
+            // No connection was started, so no callback will end the flow.
+            ChipLogError(JointFabric, "FinalizeCommissioning failed: %" CHIP_ERROR_FORMAT, err.Format());
+            chip::JFAMgr().EndFinalization();
+        }
         chip::Platform::Delete(data);
     }
 
