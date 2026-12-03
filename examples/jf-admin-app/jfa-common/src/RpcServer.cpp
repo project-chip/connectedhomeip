@@ -292,6 +292,9 @@ CHIP_ERROR JointFabric::GetCrossSignedICAC(chip::FabricId anchorFabricId, chip::
     // The CSR is copied into the fixed-size csr_bytes array of the RPC request; reject anything that
     // does not fit before touching the buffer.
     VerifyOrReturnError(csr.size() <= sizeof(RequestOptions{}.csr_bytes.bytes), CHIP_ERROR_BUFFER_TOO_SMALL);
+    // JFC-B ignores the request id of a request without a CSR, so its failure reply could never be
+    // matched and this call would time out. Reject an empty CSR here instead.
+    VerifyOrReturnError(!csr.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
     std::unique_lock<std::mutex> lock(crossSignedICACMutex);
     ::pw::Status status;
@@ -441,6 +444,9 @@ CHIP_ERROR JointFabric::GetNOCForDevice(chip::NodeId deviceNodeId, chip::ByteSpa
     // The CSR is copied into the fixed-size csr_bytes array of the RPC request; reject anything that
     // does not fit before touching the buffer.
     VerifyOrReturnError(csr.size() <= sizeof(RequestOptions{}.csr_bytes.bytes), CHIP_ERROR_BUFFER_TOO_SMALL);
+    // JFC-B ignores the request id of a request without a CSR, so its failure reply could never be
+    // matched and this call would time out. Reject an empty CSR here instead.
+    VerifyOrReturnError(!csr.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
     std::unique_lock<std::mutex> lock(deviceNOCMutex);
     ::pw::Status status;
