@@ -197,6 +197,20 @@ public:
     std::optional<ResolvedNodeData> mResolved;
 };
 
+class DiscoveredCommissionNodeRecorder : public DiscoverNodeDelegate
+{
+public:
+    void OnNodeDiscovered(const DiscoveredNodeData & nodeData) override
+    {
+        if (nodeData.Is<CommissionNodeData>())
+        {
+            mDiscovered = nodeData.Get<CommissionNodeData>();
+        }
+    }
+
+    std::optional<CommissionNodeData> mDiscovered;
+};
+
 class TestDnssdPlatform : public ::testing::Test
 {
 public:
@@ -224,7 +238,9 @@ TEST_F(TestDnssdPlatform, TestStub)
     // without an expected event.
     ChipLogError(Discovery, "Test platform returns error correctly");
     DiscoveryImplPlatform & mdnsPlatform = DiscoveryImplPlatform::GetInstance();
-    OperationalAdvertisingParameters params;
+    // A MAC is required to build the host name, so set one here: this case is about the
+    // platform's reaction to an unexpected start, not about the advertising parameters.
+    OperationalAdvertisingParameters params = OperationalAdvertisingParameters().SetMac(ByteSpan(kMac));
     EXPECT_EQ(mdnsPlatform.Advertise(params), CHIP_ERROR_UNEXPECTED_EVENT);
 }
 
@@ -294,6 +310,27 @@ TEST_F(TestDnssdPlatform, TestResolveNodeIdKeepsBestAddresses)
     const CommonResolutionData & resolution = recorder.mResolved->resolutionData;
     EXPECT_EQ(resolution.numIPs, kMaxIPs);
     EXPECT_TRUE(Contains(resolution, LinkLocalAddress()));
+}
+
+TEST_F(TestDnssdPlatform, TestDiscoverCommissionersByInstanceName)
+{
+    static constexpr char kCommissionerInstanceName[] = "A1B2C3D4E5F60718";
+
+    auto addresses = UniqueLocalAddressesThenLinkLocal();
+    ASSERT_SUCCESS(test::SetResolvedAddresses(Span<const Inet::IPAddress>(addresses)));
+
+    DiscoveredCommissionNodeRecorder recorder;
+    DiscoveryContext * context = Platform::New<DiscoveryContext>();
+    ASSERT_NE(context, nullptr);
+    context->SetDiscoveryDelegate(&recorder);
+
+    DiscoveryFilter filter(DiscoveryFilterType::kInstanceName, kCommissionerInstanceName);
+    EXPECT_SUCCESS(DiscoveryImplPlatform::GetInstance().DiscoverCommissioners(filter, *context));
+    context->SetDiscoveryDelegate(nullptr);
+    context->Release();
+
+    ASSERT_TRUE(recorder.mDiscovered.has_value());
+    EXPECT_STREQ(recorder.mDiscovered->instanceName, kCommissionerInstanceName);
 }
 
 TEST_F(TestDnssdPlatform, TestCommissionNodeDataKeepsBestAddresses)

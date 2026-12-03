@@ -278,7 +278,6 @@ private:
 
     AVFormatContext * mFormatContext;
     AVFormatContext * mInputFormatContext;
-    AVIOContext * mInputAvioContext;
     AVStream * mVideoStream;
     AVStream * mAudioStream;
     AVCodecContext * mAudioEncoderContext;

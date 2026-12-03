@@ -250,9 +250,13 @@ static void InterceptClassMethod(__strong os_block_t * inOutCleanup, Class cls, 
 {
     [self sync:^(BOOL isValid) {
         [_peripherals removeAllObjects];
+        if (isValid) {
+            _state = CBManagerStatePoweredOn;
+        }
         _onScanForPeripheralsWithServicesOptions = nil;
         _onStopScan = nil;
         _onConnectPeripheralWithOptions = nil;
+        _onWriteValueForCharacteristic = nil;
     }];
 }
 

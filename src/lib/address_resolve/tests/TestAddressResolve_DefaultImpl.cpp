@@ -328,7 +328,7 @@ TEST(TestAddressResolveDefaultImpl, LookupResultOrdersResultsByTheInstalledScore
     class UniqueLocalFirstScorer : public Dnssd::IPAddressSorter::IPAddressScorer
     {
     public:
-        uint8_t ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
+        Dnssd::IPAddressSorter::Score ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
         {
             return address.IsIPv6ULA() ? 2 : 1;
         }
@@ -370,9 +370,9 @@ TEST(TestAddressResolveDefaultImpl, TestLookupResult)
 
     // Ensure test expectations regarding ordering is matched
 
-    uint8_t lowScore    = ScoreIPAddress(lowResult.address.GetIPAddress(), Inet::InterfaceId::Null());
-    uint8_t mediumScore = ScoreIPAddress(mediumResult.address.GetIPAddress(), Inet::InterfaceId::Null());
-    uint8_t highScore   = ScoreIPAddress(highResult.address.GetIPAddress(), Inet::InterfaceId::Null());
+    Dnssd::IPAddressSorter::Score lowScore    = ScoreIPAddress(lowResult.address.GetIPAddress(), Inet::InterfaceId::Null());
+    Dnssd::IPAddressSorter::Score mediumScore = ScoreIPAddress(mediumResult.address.GetIPAddress(), Inet::InterfaceId::Null());
+    Dnssd::IPAddressSorter::Score highScore   = ScoreIPAddress(highResult.address.GetIPAddress(), Inet::InterfaceId::Null());
 
     EXPECT_LT(lowScore, mediumScore);
     EXPECT_LT(mediumScore, highScore);
