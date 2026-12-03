@@ -112,6 +112,12 @@ class TestRunEnvironment(unittest.TestCase):
         '''))
         self.assertEqual(run_python_test.load_run_environment(f"{path}:Environment a").arg, "a")
 
+    def test_failed_load_not_registered(self):
+        missing = os.path.join(self.dir.name, "missing.py")
+        with self.assertRaises(click.ClickException):
+            run_python_test.load_run_environment(f"{missing}:Recording")
+        self.assertNotIn("_run_environment_missing", sys.modules)
+
     def test_load_from_module(self):
         module = types.ModuleType("run_environment_test_module")
         exec(ENVIRONMENT_MODULE, module.__dict__)
@@ -121,7 +127,7 @@ class TestRunEnvironment(unittest.TestCase):
         self.assertEqual(module.events, [("enter", ("a", "b")), ("exit", ("a", "b"))])
 
     def test_invalid_specs(self):
-        for spec in ("no-colon", f"{self.env_path}:", ":Recording", f"{self.env_path}:Missing",
+        for spec in ("", "  ", "'unmatched", "no-colon", f"{self.env_path}:", ":Recording", f"{self.env_path}:Missing",
                      os.path.join(self.dir.name, "missing.py") + ":Recording", "no_such_module_for_test:Recording"):
             with self.subTest(spec=spec), self.assertRaises(click.ClickException):
                 run_python_test.load_run_environment(spec)
