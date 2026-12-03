@@ -24,6 +24,11 @@ MutableByteSpan icacCSRSpan{ icacCSRBuf };
 std::mutex crossSignedICACMutex;
 std::condition_variable crossSignedICACCv;
 bool crossSignedICACReceived                              = false;
+// Id of the CROSS_SIGNED_ICAC request GetCrossSignedICAC is waiting for (0 = none), and the result
+// reported by JFC-B for it. Guarded by crossSignedICACMutex.
+uint32_t crossSignedICACExpectedRequestId = 0;
+uint32_t crossSignedICACLastRequestId     = 0;
+CHIP_ERROR crossSignedICACStatus          = CHIP_NO_ERROR;
 uint8_t crossSignedICACBuf[Credentials::kMaxDERCertLength] = { 0 };
 MutableByteSpan crossSignedICACSpan{ crossSignedICACBuf };
 
@@ -35,6 +40,8 @@ bool deviceNOCReceived                              = false;
 // be returned for a different device. Guarded by deviceNOCMutex.
 uint32_t deviceNOCExpectedRequestId = 0;
 uint32_t deviceNOCLastRequestId     = 0;
+// Result reported by JFC-B for the DEVICE_NOC request being waited for. Guarded by deviceNOCMutex.
+CHIP_ERROR deviceNOCStatus = CHIP_NO_ERROR;
 uint8_t deviceNOCBuf[Credentials::kMaxDERCertLength] = { 0 };
 MutableByteSpan deviceNOCSpan{ deviceNOCBuf };
 // JF materials returned by JFC-B alongside the device NOC (DEVICE_NOC transaction).
@@ -143,10 +150,26 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
     {
     case TransactionType::TransactionType_CROSS_SIGNED_ICAC: {
         std::lock_guard<std::mutex> lock(crossSignedICACMutex);
+        if (responseBytes.request_id == 0 || responseBytes.request_id != crossSignedICACExpectedRequestId)
+        {
+            ChipLogError(JointFabric, "ResponseStream: discarding CROSS_SIGNED_ICAC response for request %u (waiting for %u)",
+                         static_cast<unsigned>(responseBytes.request_id),
+                         static_cast<unsigned>(crossSignedICACExpectedRequestId));
+            break;
+        }
         // Reset the span to full buffer capacity before copying.
         crossSignedICACSpan = MutableByteSpan(crossSignedICACBuf, sizeof(crossSignedICACBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
-            ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), crossSignedICACSpan);
+        if (responseBytes.status != 0)
+        {
+            crossSignedICACStatus = ChipError(static_cast<ChipError::StorageType>(responseBytes.status));
+            ChipLogError(JointFabric, "ResponseStream: JFC-B failed to cross-sign the ICAC: %" CHIP_ERROR_FORMAT,
+                         crossSignedICACStatus.Format());
+        }
+        else
+        {
+            crossSignedICACStatus = CopySpanToMutableSpan(
+                ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), crossSignedICACSpan);
+        }
         crossSignedICACReceived = true;
         crossSignedICACCv.notify_one();
         break;
@@ -159,6 +182,16 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
                          static_cast<unsigned>(responseBytes.request_id), static_cast<unsigned>(deviceNOCExpectedRequestId));
             break;
         }
+        if (responseBytes.status != 0)
+        {
+            deviceNOCStatus = ChipError(static_cast<ChipError::StorageType>(responseBytes.status));
+            ChipLogError(JointFabric, "ResponseStream: JFC-B failed to sign the device NOC: %" CHIP_ERROR_FORMAT,
+                         deviceNOCStatus.Format());
+            deviceNOCReceived = true;
+            deviceNOCCv.notify_one();
+            break;
+        }
+        deviceNOCStatus = CHIP_NO_ERROR;
         // Reset the spans to full buffer capacity before copying.
         deviceNOCSpan = MutableByteSpan(deviceNOCBuf, sizeof(deviceNOCBuf));
         TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
@@ -264,10 +297,19 @@ CHIP_ERROR JointFabric::GetCrossSignedICAC(chip::FabricId anchorFabricId, chip::
     ::pw::Status status;
 
     crossSignedICACReceived = false;
+    crossSignedICACStatus   = CHIP_NO_ERROR;
+
+    // Tag this request with a fresh non-zero id; only the response echoing it is accepted.
+    if (++crossSignedICACLastRequestId == 0)
+    {
+        crossSignedICACLastRequestId = 1;
+    }
+    crossSignedICACExpectedRequestId = crossSignedICACLastRequestId;
 
     // Send the commissionee CSR to the JFC for cross-signing.
     RequestOptions requestOptions{};
     requestOptions.transaction_type    = TransactionType::TransactionType_CROSS_SIGNED_ICAC;
+    requestOptions.request_id          = crossSignedICACExpectedRequestId;
     requestOptions.anchor_fabric_id    = anchorFabricId;
     requestOptions.csr_bytes.size      = static_cast<uint16_t>(csr.size());
     memcpy(requestOptions.csr_bytes.bytes, csr.data(), csr.size());
@@ -276,19 +318,27 @@ CHIP_ERROR JointFabric::GetCrossSignedICAC(chip::FabricId anchorFabricId, chip::
     if (pw::OkStatus() != status)
     {
         ChipLogError(JointFabric, "GetCrossSignedICAC: Writing to GetStream failed");
+        crossSignedICACExpectedRequestId = 0;
         return CHIP_ERROR_SHUT_DOWN;
     }
 
-    // Wait for the cross-signed ICAC from JFC.
-    if (crossSignedICACCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs), [&] { return crossSignedICACReceived; }))
+    // Wait for the cross-signed ICAC (or JFC-B's signing error) from JFC.
+    bool received = crossSignedICACCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
+                                               [&] { return crossSignedICACReceived; });
+
+    // Stop accepting responses for this request on every exit path, so a late reply is discarded.
+    crossSignedICACExpectedRequestId = 0;
+    crossSignedICACReceived          = false;
+
+    if (!received)
     {
-        ReturnErrorOnFailure(
-            CopySpanToMutableSpan(ByteSpan(crossSignedICACSpan.data(), crossSignedICACSpan.size()), icac));
-        crossSignedICACReceived = false;
-        return CHIP_NO_ERROR;
+        ChipLogError(JointFabric, "GetCrossSignedICAC: timed out waiting for request %u",
+                     static_cast<unsigned>(crossSignedICACLastRequestId));
+        return CHIP_ERROR_TIMEOUT;
     }
 
-    return CHIP_ERROR_TIMEOUT;
+    ReturnErrorOnFailure(crossSignedICACStatus);
+    return CopySpanToMutableSpan(ByteSpan(crossSignedICACSpan.data(), crossSignedICACSpan.size()), icac);
 }
 
 CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::ByteSpan anchorRCAC, chip::ByteSpan anchorIPK)
@@ -396,6 +446,7 @@ CHIP_ERROR JointFabric::GetNOCForDevice(chip::NodeId deviceNodeId, chip::ByteSpa
     ::pw::Status status;
 
     deviceNOCReceived = false;
+    deviceNOCStatus   = CHIP_NO_ERROR;
 
     // Tag this request with a fresh non-zero id; only the response echoing it is accepted.
     if (++deviceNOCLastRequestId == 0)
@@ -437,6 +488,8 @@ CHIP_ERROR JointFabric::GetNOCForDevice(chip::NodeId deviceNodeId, chip::ByteSpa
         return CHIP_ERROR_TIMEOUT;
     }
 
+    // JFC-B answered with a signing error: end the wait with it instead of a timeout.
+    ReturnErrorOnFailure(deviceNOCStatus);
     ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceNOCSpan.data(), deviceNOCSpan.size()), noc));
     ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceICACSpan.data(), deviceICACSpan.size()), icac));
     ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceRCACSpan.data(), deviceRCACSpan.size()), rcac));
