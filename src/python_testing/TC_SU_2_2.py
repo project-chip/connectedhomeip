@@ -1936,12 +1936,12 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             keepSubscriptions=False
         )
 
-        kIdle_s6 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kIdle
-        kDownloading_s6 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading
-        kQuerying_s6 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kQuerying
-        kApplying_s6 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kApplying
-        s6_forbidden = {kDownloading_s6, kApplying_s6}
-        UpdateState_s6 = Clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState
+        kIdle_s13 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kIdle
+        kDownloading_s13 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading
+        kQuerying_s13 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kQuerying
+        kApplying_s13 = Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kApplying
+        s13_forbidden = {kDownloading_s13, kApplying_s13}
+        UpdateState_s13 = Clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState
 
         # Confirm the DUT is idle before announcing, then flush the report queue so the strict
         # ordered wait below sees only post-announce reports (a lingering kIdle report would
@@ -1999,20 +1999,20 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         logger.info('%s: Step #13.3 - Phase A — waiting for kQuerying (DUT queries the provider after announce).',
                     step_number_s13)
         subscription_s13.await_first_value_asserting_no_forbidden(
-            target_value=kQuerying_s6,
-            forbidden_values=s6_forbidden,
+            target_value=kQuerying_s13,
+            forbidden_values=s13_forbidden,
             timeout_sec=STEP6_CYCLE_TIMEOUT_SEC,
-            expected_attribute=UpdateState_s6,
+            expected_attribute=UpdateState_s13,
         )
         logger.info('%s: kQuerying observed (expected).', step_number_s13)
 
         logger.info('%s: Phase B — waiting for return to kIdle (same-version image rejected, no download).',
                     step_number_s13)
         subscription_s13.await_first_value_asserting_no_forbidden(
-            target_value=kIdle_s6,
-            forbidden_values=s6_forbidden,
+            target_value=kIdle_s13,
+            forbidden_values=s13_forbidden,
             timeout_sec=STEP6_CYCLE_TIMEOUT_SEC,
-            expected_attribute=UpdateState_s6,
+            expected_attribute=UpdateState_s13,
         )
         logger.info('%s: kIdle after query observed — cycle completed without download.', step_number_s13)
 
