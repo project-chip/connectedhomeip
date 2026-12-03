@@ -185,6 +185,9 @@ protected:
         // connect to the peer JFA-A (the anchor) and commit the node that was added as pending in
         // JFA-A's JointFabricDatastore NodeList (JointFabricDatastore::RefreshNode).
         kMigrationRefreshNode           = 7,
+        // Device migration: connect to the peer JFA-A to read its JointFabricDatastore NodeList and
+        // check whether the migrated node reached Committed after RefreshNode was accepted.
+        kMigrationVerifyCommit          = 8,
 
         // First numeric value available for subclass-defined actions. Values
         // below this are reserved by the base.
@@ -373,6 +376,23 @@ protected:
     void StartMigrationRefreshNode();
     void HandleMigrationRefreshNodeFailure(CHIP_ERROR err);
     static void OnMigrationRefreshRetryTimer(System::Layer * layer, void * appState);
+
+    // A RefreshNode success response only means JFA-A started the (asynchronous) refresh. The local
+    // entry is removed only after JFA-A's NodeList reports the node as Committed. The NodeList is
+    // polled up to kMigrationCommitPollMax times, kMigrationCommitPollInterval apart. If the node
+    // is still Pending after that, is CommitFailed or missing, the RefreshNode step is retried
+    // (within kMigrationRefreshMaxAttempts); AddNOC and CommissioningComplete are never repeated.
+    static constexpr uint8_t kMigrationCommitPollMax = 10;
+    static constexpr System::Clock::Seconds32 kMigrationCommitPollInterval{ 1 };
+    uint8_t mMigrationCommitPolls = 0;
+    CHIP_ERROR ReadMigrationNodeList();
+    void ScheduleMigrationCommitPoll();
+    static void OnMigrationCommitPollTimer(System::Layer * layer, void * appState);
+    static void OnMigrationNodeListRead(
+        void * context,
+        const app::DataModel::DecodableList<
+            app::Clusters::JointFabricDatastore::Structs::DatastoreNodeInformationEntryStruct::DecodableType> & nodeList);
+    static void OnMigrationNodeListReadFailure(void * context, CHIP_ERROR error);
     static void OnRegisterNewNodeRefreshResponse(void * context, const chip::app::DataModel::NullObjectType &);
     static void OnRegisterNewNodeRefreshFailure(void * context, CHIP_ERROR error);
 

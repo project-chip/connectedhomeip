@@ -495,6 +495,16 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
         }
         break;
     }
+    case kMigrationVerifyCommit: {
+        // Session established to the peer JFA-A to check whether the migrated node is Committed.
+        CHIP_ERROR err = jfaManager->ReadMigrationNodeList();
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "kMigrationVerifyCommit: NodeList read failed: %" CHIP_ERROR_FORMAT, err.Format());
+            jfaManager->ScheduleMigrationCommitPoll();
+        }
+        break;
+    }
     case kRegisterNewNodeInJFADatastore: {
         // Session established to the peer JFA-A (the anchor) after this JFA-B commissioned a new
         // device into Fabric A. Register the new node in JFA-A's authoritative datastore NodeList
@@ -522,6 +532,12 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
     // CommissioningComplete reconnect on Fabric A) must not stall the migration on the unreachable
     // device. FinishCurrentMigration releases the session and advances to the next device. Other
     // actions keep the release-only behavior.
+    if (jfaManager->mOnConnectedAction == kMigrationVerifyCommit)
+    {
+        // JFA-A temporarily unreachable while checking the commit; poll again (bounded).
+        jfaManager->ScheduleMigrationCommitPoll();
+        return;
+    }
     if (jfaManager->mOnConnectedAction == kMigrationRefreshNode)
     {
         // The device already holds its Fabric-A credentials; retry only the JFA-A datastore commit.
@@ -1765,10 +1781,130 @@ void JFAManagerBase::OnMigrationRefreshNodeResponse(void * context, const chip::
     JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManager != nullptr);
 
-    // JFA-A accepted the RefreshNode request; it completes the refresh (and the commit) itself.
-    ChipLogProgress(JointFabric, "OnMigrationRefreshNodeResponse: JFA-A accepted RefreshNode for node 0x" ChipLogFormatX64,
+    // JFA-A accepted the RefreshNode request. This only means the refresh started: JFA-A runs it
+    // asynchronously and may leave the node Pending if it fails. Do not remove the local entry yet;
+    // first confirm through JFA-A's NodeList that the node reached Committed.
+    ChipLogProgress(JointFabric,
+                    "OnMigrationRefreshNodeResponse: JFA-A started RefreshNode for node 0x" ChipLogFormatX64
+                    ", verifying commit",
                     ChipLogValueX64(jfaManager->mMigratingNodeId));
-    jfaManager->FinishCurrentMigration(CHIP_NO_ERROR);
+    jfaManager->mMigrationCommitPolls = 0;
+    jfaManager->ReleaseSession();
+    jfaManager->ScheduleMigrationCommitPoll();
+}
+
+// Read the peer JFA-A NodeList over the current session to check the migrated node state.
+CHIP_ERROR JFAManagerBase::ReadMigrationNodeList()
+{
+    VerifyOrReturnError(mExchangeMgr != nullptr, CHIP_ERROR_UNINITIALIZED);
+    VerifyOrReturnError(mSessionHolder.Get().HasValue(), CHIP_ERROR_INCORRECT_STATE);
+
+    Controller::ClusterBase cluster(*mExchangeMgr, mSessionHolder.Get().Value(), kJointFabricAdminEndpointId);
+    return cluster.ReadAttribute<Clusters::JointFabricDatastore::Attributes::NodeList::TypeInfo>(
+        this, OnMigrationNodeListRead, OnMigrationNodeListReadFailure, true);
+}
+
+// Schedule the next commit check. Once the poll budget is spent the node is treated as not
+// committed and the RefreshNode step is retried (or the device is finished as failed).
+void JFAManagerBase::ScheduleMigrationCommitPoll()
+{
+    ReleaseSession();
+
+    if (mMigrationCommitPolls >= kMigrationCommitPollMax)
+    {
+        ChipLogError(JointFabric, "Migration: node 0x" ChipLogFormatX64 " not Committed in JFA-A after %u checks",
+                     ChipLogValueX64(mMigratingNodeId), static_cast<unsigned>(mMigrationCommitPolls));
+        mMigrationCommitPolls = 0;
+        HandleMigrationRefreshNodeFailure(CHIP_ERROR_TIMEOUT);
+        return;
+    }
+
+    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(kMigrationCommitPollInterval, OnMigrationCommitPollTimer, this);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "ScheduleMigrationCommitPoll: cannot start timer: %" CHIP_ERROR_FORMAT, err.Format());
+        mMigrationCommitPolls = 0;
+        HandleMigrationRefreshNodeFailure(err);
+    }
+}
+
+void JFAManagerBase::OnMigrationCommitPollTimer(System::Layer * layer, void * appState)
+{
+    auto * self = static_cast<JFAManagerBase *>(appState);
+    if (self == nullptr || self->mMigratingNodeId == kUndefinedNodeId)
+    {
+        return;
+    }
+    if (self->mPeerJFANodeId == kUndefinedNodeId || self->mPeerJFAFabricIndex == kUndefinedFabricIndex)
+    {
+        ChipLogError(JointFabric, "OnMigrationCommitPollTimer: peer JFA-A unknown, cannot verify commit");
+        self->FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
+        return;
+    }
+    self->mMigrationCommitPolls++;
+    self->ConnectToNode(ScopedNodeId(self->mPeerJFANodeId, self->mPeerJFAFabricIndex), kMigrationVerifyCommit);
+}
+
+void JFAManagerBase::OnMigrationNodeListRead(
+    void * context,
+    const app::DataModel::DecodableList<
+        app::Clusters::JointFabricDatastore::Structs::DatastoreNodeInformationEntryStruct::DecodableType> & nodeList)
+{
+    using Clusters::JointFabricDatastore::DatastoreStateEnum;
+
+    JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
+    VerifyOrDie(jfaManager != nullptr);
+
+    bool found              = false;
+    DatastoreStateEnum state = DatastoreStateEnum::kPending;
+    auto it                 = nodeList.begin();
+    while (it.Next())
+    {
+        const auto & entry = it.GetValue();
+        if (entry.nodeID == jfaManager->mMigratingNodeId)
+        {
+            found = true;
+            state = entry.commissioningStatusEntry.state;
+            break;
+        }
+    }
+
+    if (it.GetStatus() != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "OnMigrationNodeListRead: decode failed: %" CHIP_ERROR_FORMAT, it.GetStatus().Format());
+        jfaManager->ScheduleMigrationCommitPoll();
+        return;
+    }
+
+    if (found && state == DatastoreStateEnum::kCommitted)
+    {
+        ChipLogProgress(JointFabric, "OnMigrationNodeListRead: node 0x" ChipLogFormatX64 " Committed in JFA-A",
+                        ChipLogValueX64(jfaManager->mMigratingNodeId));
+        jfaManager->FinishCurrentMigration(CHIP_NO_ERROR);
+        return;
+    }
+
+    if (found && state == DatastoreStateEnum::kPending)
+    {
+        // Refresh still running (or it failed and left the node Pending); check again later.
+        jfaManager->ScheduleMigrationCommitPoll();
+        return;
+    }
+
+    // CommitFailed, DeletePending or missing entry: the commit did not happen; retry RefreshNode.
+    ChipLogError(JointFabric, "OnMigrationNodeListRead: node 0x" ChipLogFormatX64 " %s in JFA-A, retrying RefreshNode",
+                 ChipLogValueX64(jfaManager->mMigratingNodeId), found ? "not committed" : "missing");
+    jfaManager->mMigrationCommitPolls = 0;
+    jfaManager->HandleMigrationRefreshNodeFailure(CHIP_ERROR_INCORRECT_STATE);
+}
+
+void JFAManagerBase::OnMigrationNodeListReadFailure(void * context, CHIP_ERROR error)
+{
+    JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
+    VerifyOrDie(jfaManager != nullptr);
+
+    ChipLogError(JointFabric, "OnMigrationNodeListReadFailure: %" CHIP_ERROR_FORMAT, error.Format());
+    jfaManager->ScheduleMigrationCommitPoll();
 }
 
 void JFAManagerBase::OnMigrationRefreshNodeFailure(void * context, CHIP_ERROR error)
@@ -1878,6 +2014,8 @@ void JFAManagerBase::FinishCurrentMigration(CHIP_ERROR err)
     // never fire for the next device.
     DeviceLayer::SystemLayer().CancelTimer(OnMigrationRefreshRetryTimer, this);
     mMigrationRefreshAttempts = 0;
+    DeviceLayer::SystemLayer().CancelTimer(OnMigrationCommitPollTimer, this);
+    mMigrationCommitPolls = 0;
     mDeviceNOCLen = 0;
     memset(mDeviceNOCBuf, 0, sizeof(mDeviceNOCBuf));
     ReleaseSession();
