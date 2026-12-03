@@ -61,6 +61,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'doorbell',
     'electrical-energy-tariff',
     'electrical-sensor',
+    'electrical-surge-protector',
     'extended-color-light',
     'extractor-hood',
     'fan',
