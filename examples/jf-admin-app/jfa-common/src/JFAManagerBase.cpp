@@ -193,6 +193,12 @@ bool JFAManagerBase::TryBeginFinalization()
 void JFAManagerBase::EndFinalization()
 {
     mFinalizationInProgress = false;
+    if (mMigrationPending)
+    {
+        mMigrationPending = false;
+        // Start it from the event loop, not from inside the callback that ended the old flow.
+        TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this] { StartDeviceMigration(); });
+    }
 }
 
 void JFAManagerBase::AbortFinalization()
@@ -513,7 +519,7 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
         if (err != CHIP_NO_ERROR)
         {
             ChipLogError(JointFabric, "kReadAdminCAT: ReadPeerGroupList failed: %" CHIP_ERROR_FORMAT, err.Format());
-            jfaManager->ReleaseSession();
+            jfaManager->AbortFinalization();
         }
         break;
     }
@@ -585,13 +591,14 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
         jfaManager->HandleMigrationRefreshNodeFailure(error);
         return;
     }
-    if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete)
+    if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete ||
+        jfaManager->mOnConnectedAction == kDatastoreAddPendingNode)
     {
         jfaManager->FinishCurrentMigration(error);
         return;
     }
     if (jfaManager->mOnConnectedAction == kStandardCommissioningComplete || jfaManager->mOnConnectedAction == kJCMCommissioning ||
-        jfaManager->mOnConnectedAction == kRegisterNewNodeInJFADatastore)
+        jfaManager->mOnConnectedAction == kRegisterNewNodeInJFADatastore || jfaManager->mOnConnectedAction == kReadAdminCAT)
     {
         jfaManager->AbortFinalization();
         return;
@@ -1121,6 +1128,15 @@ CHIP_ERROR JFAManagerBase::PushJFMaterials(ByteSpan icac, ByteSpan rcac, ByteSpa
 
 void JFAManagerBase::StartDeviceMigration()
 {
+    // Migration and ownership-transfer finalization share the session and the CASE callbacks, so
+    // they never run at the same time. If a finalization is running, start once it ends.
+    if (!TryBeginFinalization())
+    {
+        ChipLogProgress(JointFabric, "StartDeviceMigration: a finalization is running, migration starts when it ends");
+        mMigrationPending = true;
+        return;
+    }
+
     // Snapshot every node currently in the local (Fabric-B) datastore NodeList so that we can
     // iterate even as we remove entries from the datastore during migration.
     mMigrationNodeList.clear();
@@ -1152,6 +1168,7 @@ void JFAManagerBase::StartDeviceMigration()
     if (mAnchorFabricId == kUndefinedFabricId)
     {
         ChipLogError(JointFabric, "StartDeviceMigration: anchor fabric id unknown, aborting migration");
+        EndFinalization();
         return;
     }
 
@@ -1162,11 +1179,13 @@ void JFAManagerBase::StartDeviceMigration()
     if (mPeerJFANodeId == kUndefinedNodeId)
     {
         ChipLogError(JointFabric, "StartDeviceMigration: peer JFA-A NodeId unknown, cannot read Administrator CAT");
+        EndFinalization();
         return;
     }
     if (mPeerJFAFabricIndex == kUndefinedFabricIndex)
     {
         ChipLogError(JointFabric, "StartDeviceMigration: peer JFA-A fabric index unknown, cannot reach JFA-A");
+        EndFinalization();
         return;
     }
 
@@ -1182,6 +1201,7 @@ void JFAManagerBase::MigrateNextNode()
     {
         ChipLogProgress(JointFabric, "MigrateNextNode: all Fabric-B devices migrated into Fabric A");
         mMigratingNodeId = kUndefinedNodeId;
+        EndFinalization();
         return;
     }
 
@@ -1403,7 +1423,7 @@ void JFAManagerBase::OnReadPeerGroupListSuccess(void * context, const app::DataM
     {
         ChipLogError(JointFabric, "OnReadPeerGroupListSuccess: GroupList decode error: %" CHIP_ERROR_FORMAT
                      "; aborting migration", it.GetStatus().Format());
-        jfaManager->ReleaseSession();
+        jfaManager->AbortFinalization();
         return;
     }
 
@@ -1416,7 +1436,7 @@ void JFAManagerBase::OnReadPeerGroupListSuccess(void * context, const app::DataM
                      "OnReadPeerGroupListSuccess: no valid Administrator CAT in JFA-A GroupList (resolved 0x%08" PRIX32
                      "); aborting migration",
                      static_cast<uint32_t>(jfaManager->mAdminCAT));
-        jfaManager->ReleaseSession();
+        jfaManager->AbortFinalization();
         return;
     }
 
@@ -1434,7 +1454,7 @@ void JFAManagerBase::OnReadPeerGroupListFailure(void * context, CHIP_ERROR error
     // this up-front read fails we cannot determine the caseAdminSubject the devices expect, so abort
     // the whole migration before any device is touched.
     ChipLogError(JointFabric, "OnReadPeerGroupListFailure: %s; aborting migration", chip::ErrorStr(error));
-    jfaManager->ReleaseSession();
+    jfaManager->AbortFinalization();
 }
 
 
@@ -1443,6 +1463,12 @@ void JFAManagerBase::ContinueMigrationAfterGroupList()
 {
     // Done with the JFA-A session; now connect to the device itself and run the AddNOC flow.
     ReleaseSession();
+    if (jfFabricIndex == kUndefinedFabricIndex)
+    {
+        ChipLogError(JointFabric, "ContinueMigrationAfterGroupList: local fabric index unknown");
+        FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
+        return;
+    }
 
     ScopedNodeId scopedNodeId(mMigratingNodeId, jfFabricIndex);
     ConnectToNode(scopedNodeId, kDeviceMigration);
