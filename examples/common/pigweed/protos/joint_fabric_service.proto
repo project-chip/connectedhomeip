@@ -39,7 +39,9 @@ enum TransactionType {
   // response_bytes carries a 1-byte status (0 = installed, non-zero = installation failed).
   JF_MATERIALS = 2;
   // JFA-B tells JFC-B to discard previously received JF materials (e.g. on
-  // fail-safe expiry or commissioning abort).
+  // fail-safe expiry or commissioning abort). JFC-B acknowledges with a Response of this type
+  // once the materials are discarded; response_bytes carries a 1-byte status (0 = cleared) and
+  // request_id echoes the request.
   CLEAR_JF_MATERIALS = 3;
   // JFA-B asks JFC-B to issue a Fabric-A NOC from a Fabric-B device CSR so the
   // device can be migrated into Fabric A (JCM device onboarding, AddNOC step).
@@ -54,8 +56,8 @@ message RequestOptions {
   bytes rcac_bytes = 5;        // required only for JF_MATERIALS: Fabric-A root CA (DER)
   bytes ipk_bytes = 6;         // required only for JF_MATERIALS: Fabric-A IPK epoch key 0 (16 bytes)
   uint64 node_id = 7;          // required only for DEVICE_NOC: the device node id to embed in the NOC
-  // required only for DEVICE_NOC: non-zero id chosen by JFA-B for this request. JFC-B echoes it in
-  // Response.request_id so JFA-B can match a reply to the request that produced it.
+  // required only for DEVICE_NOC / CLEAR_JF_MATERIALS: non-zero id chosen by JFA-B for this request.
+  // JFC-B echoes it in Response.request_id so JFA-B can match a reply to the request that produced it.
   uint32 request_id = 8;
 }
 
@@ -67,8 +69,8 @@ message Response {
   bytes icac_bytes = 3;        // DEVICE_NOC: cross-signed ICAC (CHIP TLV)
   bytes rcac_bytes = 4;        // DEVICE_NOC: Fabric-A root CA (CHIP TLV)
   bytes ipk_bytes = 5;         // DEVICE_NOC: Fabric-A IPK epoch key 0 (16 bytes)
-  // DEVICE_NOC: RequestOptions.request_id of the request this reply answers. JFA-B discards a
-  // reply whose id does not match the request it is currently waiting for.
+  // DEVICE_NOC / CLEAR_JF_MATERIALS: RequestOptions.request_id of the request this reply answers.
+  // JFA-B discards a reply whose id does not match the request it is currently waiting for.
   uint32 request_id = 6;
 }
 

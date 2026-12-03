@@ -35,7 +35,8 @@ public:
     // crossSignedICAC: the CHIP TLV cross-signed ICAC (from JFC-B's ICAC CSR, signed by JFA-A).
     // anchorRCAC: the Fabric-A root CA in CHIP TLV format.
     virtual CHIP_ERROR PushJFMaterials(ByteSpan crossSignedICAC, ByteSpan anchorRCAC, ByteSpan anchorIPK) = 0;
-    // Tell the paired commissioner (JFC-B) to discard previously received JF materials.
+    // Tell the paired commissioner (JFC-B) to discard previously received JF materials. Returns
+    // CHIP_NO_ERROR only after JFC-B confirmed the clear; any error means it may still hold them.
     virtual CHIP_ERROR ClearJFMaterials() = 0;
     // Ask JFC-B to issue a Fabric-A NOC from a Fabric-B device CSR, so the device can be
     // migrated into Fabric A. JFC-B derives the Fabric-A fabric id internally from the cross-signed
