@@ -548,6 +548,10 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
                                                       const ByteSpan & DAC, const ByteSpan & PAI,
                                                       Callback::Callback<chip::Controller::OnNOCChainGeneration> * onCompletion)
 {
+    // Drop the previous issuance record first, so a failure at any later step cannot leave the
+    // fabric of an earlier NOC for the same node to be reported in the ownership transfer.
+    mIssuedFabric.Clear();
+
     VerifyOrReturnError(mInitialized, CHIP_ERROR_UNINITIALIZED);
     // At this point, Credential issuer may wish to validate the CSR information
     (void) attestationChallenge;
@@ -654,7 +658,6 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
     // The ownership transfer reports it to JFA so the device is finalized on the fabric its NOC was
     // issued under. If it cannot be computed, fail the issuance: continuing without a record would
     // leave JFA unable to tell which fabric the device lives on.
-    mIssuedFabric.Clear();
     {
         P256PublicKey rootPubkey;
         CompressedFabricId compressedFabricId = kUndefinedCompressedFabricId;
