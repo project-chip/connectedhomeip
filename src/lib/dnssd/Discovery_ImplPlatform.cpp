@@ -129,8 +129,7 @@ static void HandleNodeBrowse(void * context, DnssdService * services, size_t ser
     }
 }
 
-/// Copies the instance name of a kInstanceName filter into service.mName. The name must be
-/// non-empty and at most Commission::kInstanceNameMaxLength characters.
+/// Sets service.mName from a kInstanceName filter. Fails if the filter's name is not a valid instance name.
 CHIP_ERROR SetInstanceNameFromFilter(DnssdService & service, const DiscoveryFilter & filter)
 {
     VerifyOrReturnError(IsValidCommissionInstanceName(filter.instanceName), CHIP_ERROR_INVALID_ARGUMENT);

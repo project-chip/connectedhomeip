@@ -58,8 +58,8 @@ CHIP_ERROR MakeInstanceName(char * buffer, size_t bufferLen, const PeerId & peer
 /// comes first) is parsed as a FABRICID-NODEID.
 CHIP_ERROR ExtractIdFromInstanceName(const char * name, PeerId * peerId);
 
-/// Returns true if name can be the instance name of a commissionable node or commissioner:
-/// non-null, non-empty, and at most Commission::kInstanceNameMaxLength characters.
+/// Checks an instance name before it is used to look up one commissionable node or commissioner.
+/// Returns false for an invalid name, including nullptr.
 bool IsValidCommissionInstanceName(const char * name);
 
 /// Generates the host name that a CHIP device is to use for a given unique
@@ -68,11 +68,11 @@ bool IsValidCommissionInstanceName(const char * name);
 CHIP_ERROR MakeHostName(char * buffer, size_t bufferLen, const chip::ByteSpan & macOrEui64);
 
 /// Writes the DNS-SD subtype label for the filter, e.g. "_L3840", or an empty string for kNone.
-/// Returns CHIP_ERROR_INVALID_ARGUMENT for kInstanceName: an instance name is not a subtype.
+/// Other filter types without a Matter subtype (e.g. kInstanceName) are rejected.
 CHIP_ERROR MakeServiceSubtype(char * buffer, size_t bufferLen, DiscoveryFilter subtype);
 
 /// Writes the service type to browse for, e.g. "_matterc" or "_L3840._sub._matterc".
-/// Returns CHIP_ERROR_INVALID_ARGUMENT for kInstanceName: a known instance is resolved, not browsed for.
+/// Only filters that can be browsed for are accepted.
 CHIP_ERROR MakeServiceTypeName(char * buffer, size_t bufferLen, DiscoveryFilter nameDesc, DiscoveryType type);
 
 /// Returns the part of a DNS-SD service name after a leading "<subtype>._sub.".
