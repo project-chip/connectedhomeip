@@ -844,9 +844,10 @@ class CHIPToolActivity :
      * Returns [intent] unless it is an automated commissioning intent. Those carry network
      * credentials and must not be persisted in saved state or replayed after recreation.
      */
-    internal fun persistablePendingIntent(intent: Intent?): Intent? = intent?.takeUnless {
-      it.action == ACTION_COMMISSION_BLE_WIFI || it.action == ACTION_COMMISSION_BLE_THREAD
-    }
+    internal fun persistablePendingIntent(intent: Intent?): Intent? =
+      intent?.takeUnless {
+        it.action == ACTION_COMMISSION_BLE_WIFI || it.action == ACTION_COMMISSION_BLE_THREAD
+      }
 
     internal fun encodePendingNavigation(
       navigation: PendingCommissioningNavigation?
