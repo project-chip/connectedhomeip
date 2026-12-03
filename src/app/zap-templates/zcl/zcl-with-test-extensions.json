@@ -679,22 +679,10 @@
         ],
         "Meter Identification": [
             "ClusterRevision",
-            {
-                "name": "MeterType",
-                "keepDefault": true
-            },
-            {
-                "name": "PointOfDelivery",
-                "keepDefault": true
-            },
-            {
-                "name": "MeterSerialNumber",
-                "keepDefault": true
-            },
-            {
-                "name": "ProtocolVersion",
-                "keepDefault": true
-            },
+            "MeterType",
+            "PointOfDelivery",
+            "MeterSerialNumber",
+            "ProtocolVersion",
             "PowerThreshold",
             {
                 "name": "FeatureMap",

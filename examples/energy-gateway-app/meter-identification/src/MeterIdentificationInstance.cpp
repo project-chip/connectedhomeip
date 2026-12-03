@@ -16,11 +16,36 @@
  */
 
 #include <MeterIdentificationInstance.h>
+#include <lib/support/CodeUtils.h>
+
+#include <memory>
 
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::MeterIdentification;
 
-MeterIdentificationCluster * MeterIdentification::GetInstance()
+namespace {
+static std::unique_ptr<Instance> gMeterIdentificationCluster;
+} // namespace
+
+Instance * MeterIdentification::GetInstance()
 {
-    return FindClusterOnEndpoint(1);
+    return gMeterIdentificationCluster.get();
+}
+
+void emberAfMeterIdentificationClusterInitCallback(chip::EndpointId endpointId)
+{
+    VerifyOrDie(endpointId == 1); // this cluster is only enabled for endpoint 1.
+    VerifyOrDie(gMeterIdentificationCluster == nullptr);
+    gMeterIdentificationCluster =
+        std::make_unique<Instance>(endpointId, chip::BitMask<Feature, uint32_t>(Feature::kPowerThreshold));
+    TEMPORARY_RETURN_IGNORED gMeterIdentificationCluster->Init();
+}
+
+void emberAfMeterIdentificationClusterShutdownCallback(chip::EndpointId endpointId)
+{
+    if (gMeterIdentificationCluster)
+    {
+        gMeterIdentificationCluster->Shutdown();
+        gMeterIdentificationCluster.reset(nullptr);
+    }
 }

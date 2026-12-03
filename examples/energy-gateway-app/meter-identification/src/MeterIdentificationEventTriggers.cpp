@@ -29,7 +29,7 @@ namespace {
 class OldMeterIdentificationAttributes
 {
 private:
-    MeterIdentificationCluster * mInstance         = nullptr;
+    Instance * mInstance                           = nullptr;
     static constexpr size_t kMaximumStringSize     = 64;
     char mPointOfDeliveryBuf[kMaximumStringSize]   = {};
     char mMeterSerialNumberBuf[kMaximumStringSize] = {};

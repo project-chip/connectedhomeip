@@ -19,29 +19,33 @@
 #pragma once
 
 #include <app/clusters/meter-identification-server/MeterIdentificationCluster.h>
+#include <app/server-cluster/ServerClusterInterfaceRegistry.h>
 #include <lib/support/BitMask.h>
 
 namespace chip::app::Clusters::MeterIdentification {
 
-MeterIdentificationCluster * FindClusterOnEndpoint(EndpointId endpointId);
-
-/// Backwards compatible API: applies the constructor's features instead of the .zap ones.
+/// Owns a MeterIdentificationCluster and registers it with the codegen data model provider.
+///
+/// Kept for applications written before the cluster became code driven: the features come from the
+/// constructor, not from the .zap file. ProtocolVersion is enabled if the .zap file includes it.
 class Instance
 {
 public:
     Instance(EndpointId endpointId, BitMask<Feature> features) : mEndpointId(endpointId), mFeatures(features) {}
+    ~Instance() { Shutdown(); }
 
     Instance(const Instance &)             = delete;
     Instance & operator=(const Instance &) = delete;
 
-    /// Call after the endpoint is initialized.
+    /// Creates and registers the cluster. Call after the endpoint is initialized.
     CHIP_ERROR Init();
-    /// Does nothing: codegen shuts the cluster down with its endpoint.
-    void Shutdown() {}
+    /// Unregisters and destroys the cluster. Doing this more than once is a no-op.
+    void Shutdown();
 
-    bool HasFeature(Feature feature) const { return mFeatures.Has(feature); }
+    /// False before Init() and after Shutdown().
+    bool HasFeature(Feature feature) const;
 
-    // Without a cluster on the endpoint, getters return null and setters return CHIP_ERROR_INCORRECT_STATE.
+    // Before Init() and after Shutdown(), getters return null and setters return CHIP_ERROR_INCORRECT_STATE.
     const DataModel::Nullable<MeterTypeEnum> & GetMeterType() const;
     const DataModel::Nullable<CharSpan> & GetPointOfDelivery() const;
     const DataModel::Nullable<CharSpan> & GetMeterSerialNumber() const;
@@ -57,6 +61,7 @@ public:
 private:
     const EndpointId mEndpointId;
     const BitMask<Feature> mFeatures;
+    LazyRegisteredServerCluster<MeterIdentificationCluster> mCluster;
 };
 
 } // namespace chip::app::Clusters::MeterIdentification

@@ -7,7 +7,7 @@ namespace app {
 namespace Clusters {
 namespace MeterIdentification {
 
-MeterIdentificationCluster * GetInstance();
+Instance * GetInstance();
 
 } // namespace MeterIdentification
 } // namespace Clusters
