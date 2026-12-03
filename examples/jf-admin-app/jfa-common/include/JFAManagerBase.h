@@ -359,8 +359,6 @@ protected:
     CHIP_ERROR SendRegisterNewNodeAddPendingNode();
     static void OnRegisterNewNodeAddPendingResponse(void * context, const chip::app::DataModel::NullObjectType &);
     static void OnRegisterNewNodeAddPendingFailure(void * context, CHIP_ERROR error);
-    // Invoke JointFabricDatastore::RefreshNode on the peer JFA-A to commit the pending node.
-    CHIP_ERROR SendRegisterNewNodeRefreshNode();
 
     // Device migration: commit the migrated node (mMigratingNodeId) in the peer JFA-A's datastore.
     CHIP_ERROR SendMigrationRefreshNode();
@@ -370,6 +368,16 @@ protected:
     // Bounded retry of the migration RefreshNode commit on JFA-A. Only the RefreshNode step is
     // repeated (reconnect to JFA-A, resend RefreshNode); AddNOC and CommissioningComplete are not.
     // Typical cause: JFA-A still refreshing the previous node (Busy / INCORRECT_STATE).
+    //
+    // The RefreshNode retry and the Committed check below are shared by both flows that register a
+    // node in JFA-A's datastore: device migration (mMigratingNodeId) and a new device commissioned
+    // into Fabric A after JCM (mNewNodeId). mCommitNodeId is the node being committed and
+    // mCommitIsMigration selects how the flow ends (FinishDatastoreCommit). Only one commit runs
+    // at a time.
+    NodeId mCommitNodeId     = kUndefinedNodeId;
+    bool mCommitIsMigration  = false;
+    void BeginDatastoreCommit(NodeId nodeId, bool isMigration);
+    void FinishDatastoreCommit(CHIP_ERROR err);
     static constexpr uint8_t kMigrationRefreshMaxAttempts = 5;
     static constexpr System::Clock::Seconds32 kMigrationRefreshRetryInterval{ 2 };
     uint8_t mMigrationRefreshAttempts = 0;
@@ -393,8 +401,6 @@ protected:
         const app::DataModel::DecodableList<
             app::Clusters::JointFabricDatastore::Structs::DatastoreNodeInformationEntryStruct::DecodableType> & nodeList);
     static void OnMigrationNodeListReadFailure(void * context, CHIP_ERROR error);
-    static void OnRegisterNewNodeRefreshResponse(void * context, const chip::app::DataModel::NullObjectType &);
-    static void OnRegisterNewNodeRefreshFailure(void * context, CHIP_ERROR error);
 
     static void OnReadPeerGroupListSuccess(void * context, const app::DataModel::DecodableList<JFAGroupInfoRaw> & groupList);
     static void OnReadPeerGroupListFailure(void * context, CHIP_ERROR error);
