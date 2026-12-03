@@ -61,6 +61,26 @@ class _TruncatedResponse:
         return False
 
 
+class _FakeSocket:
+    def __init__(self, raw_response: bytes):
+        self._raw_response = raw_response
+
+    def makefile(self, mode: str):
+        return io.BytesIO(self._raw_response)
+
+
+def _make_http_response(body: bytes, content_length: int) -> http.client.HTTPResponse:
+    raw = (
+        b"HTTP/1.1 200 OK\r\n"
+        + f"Content-Length: {content_length}\r\n".encode("ascii")
+        + b"\r\n"
+        + body
+    )
+    response = http.client.HTTPResponse(_FakeSocket(raw))
+    response.begin()
+    return response
+
+
 class TestDownloadFileWithRetry(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -130,17 +150,60 @@ class TestDownloadFileWithRetry(unittest.TestCase):
         def fake_urlopen(request, timeout):
             return _TruncatedResponse(b"partial-bytes")
 
-        with mock.patch.object(codegen.urllib.request, "urlopen", side_effect=fake_urlopen):
-            with self.assertRaises(http.client.IncompleteRead):
-                codegen.download_file_with_retry(
-                    "https://example.invalid/ktfmt.jar",
-                    self.dest,
-                    max_attempts=3,
-                    initial_delay=1.5,
-                    sleep_fn=sleeps.append,
-                )
+        with (
+            mock.patch.object(codegen.urllib.request, "urlopen", side_effect=fake_urlopen),
+            self.assertRaises(http.client.IncompleteRead),
+        ):
+            codegen.download_file_with_retry(
+                "https://example.invalid/ktfmt.jar",
+                self.dest,
+                max_attempts=3,
+                initial_delay=1.5,
+                sleep_fn=sleeps.append,
+            )
 
         self.assertEqual(sleeps, [1.5, 3.0])
+        self.assertFalse(self.dest.exists())
+
+    def test_retries_truncated_http_response_on_content_length_mismatch(self) -> None:
+        sleeps: list[float] = []
+        responses = [
+            _make_http_response(b"partial", content_length=20),
+            _make_http_response(b"complete-jar", content_length=len(b"complete-jar")),
+        ]
+
+        with mock.patch.object(codegen.urllib.request, "urlopen", side_effect=responses):
+            result = codegen.download_file_with_retry(
+                "https://example.invalid/ktfmt.jar",
+                self.dest,
+                max_attempts=3,
+                initial_delay=1.0,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertEqual(result, self.dest)
+        self.assertEqual(self.dest.read_bytes(), b"complete-jar")
+        self.assertEqual(sleeps, [1.0])
+
+    def test_raises_content_too_short_when_http_response_stays_truncated(self) -> None:
+        sleeps: list[float] = []
+
+        def fake_urlopen(request, timeout):
+            return _make_http_response(b"short", content_length=64)
+
+        with (
+            mock.patch.object(codegen.urllib.request, "urlopen", side_effect=fake_urlopen),
+            self.assertRaises(urllib.error.ContentTooShortError),
+        ):
+            codegen.download_file_with_retry(
+                "https://example.invalid/ktfmt.jar",
+                self.dest,
+                max_attempts=2,
+                initial_delay=1.0,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertEqual(sleeps, [1.0])
         self.assertFalse(self.dest.exists())
 
     def test_rejects_non_positive_max_attempts(self) -> None:
@@ -151,9 +214,11 @@ class TestDownloadFileWithRetry(unittest.TestCase):
 class TestFormattingAndCli(unittest.TestCase):
     def test_format_kotlin_files_propagates_download_error(self) -> None:
         err = urllib.error.HTTPError(codegen.KTFMT_JAR_URL, 404, "Not Found", hdrs=None, fp=None)
-        with mock.patch.object(codegen, "download_file_with_retry", side_effect=err):
-            with self.assertRaises(urllib.error.HTTPError):
-                codegen.format_kotlin_files(["Foo.kt"])
+        with (
+            mock.patch.object(codegen, "download_file_with_retry", side_effect=err),
+            self.assertRaises(urllib.error.HTTPError),
+        ):
+            codegen.format_kotlin_files(["Foo.kt"])
 
     def test_format_kotlin_files_propagates_java_failure(self) -> None:
         with (

@@ -73,6 +73,16 @@ def download_file_with_retry(
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response, open(dest, "wb") as out_file:
                 shutil.copyfileobj(response, out_file)
+                headers = getattr(response, "headers", None)
+                content_length = headers.get("Content-Length") if headers is not None else None
+                if content_length is not None:
+                    expected_length = int(content_length)
+                    actual_length = out_file.tell()
+                    if actual_length < expected_length:
+                        raise urllib.error.ContentTooShortError(
+                            f"retrieval incomplete: got only {actual_length} out of {expected_length} bytes",
+                            (dest.as_posix(), headers),
+                        )
             return dest
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
             dest.unlink(missing_ok=True)
