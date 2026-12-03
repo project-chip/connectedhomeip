@@ -732,6 +732,7 @@ void MinMdnsResolver::ExpireIncrementalResolvers()
 
 CHIP_ERROR MinMdnsResolver::StartDiscovery(DiscoveryType type, DiscoveryFilter filter, DiscoveryContext & context)
 {
+    // For commissionable and commissioner discovery, the instance name becomes part of the mDNS query name, so it must be valid.
     const bool queriesInstance = filter.type == DiscoveryFilterType::kInstanceName && type != DiscoveryType::kOperational;
     VerifyOrReturnError(!queriesInstance || IsValidCommissionInstanceName(filter.instanceName), CHIP_ERROR_INVALID_ARGUMENT);
 
