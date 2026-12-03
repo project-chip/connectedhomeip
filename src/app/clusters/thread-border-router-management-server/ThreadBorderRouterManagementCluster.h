@@ -41,6 +41,11 @@ namespace chip::app::Clusters {
  * committed. It reverts that dataset (via ClearActiveDataset()) when the fail-safe expires, or at Startup()
  * if the marker is still present, and commits it when commissioning completes.
  *
+ * While a SetActiveDatasetRequest is in flight, and while a revert runs, the active dataset reads as
+ * absent: ActiveDatasetTimestamp is null and GetActiveDatasetRequest returns an empty dataset. The
+ * spec only updates ActiveDatasetTimestamp once the activation succeeded, and requires BUSY for a
+ * SetActiveDatasetRequest during the activation.
+ *
  * Shutting the cluster down (e.g. unregistering it) while a fail-safe is armed withdraws the cluster
  * from that fail-safe: Shutdown() cancels any operation in flight, and the uncommitted dataset stays
  * marked for revert, which the next Startup() does. A kPermanentRemove instead deletes the marker
@@ -152,7 +157,7 @@ private:
         kPresent,
     };
 
-    // What the two timestamp attributes read; the active one also depends on IsReverting(). Code that
+    // What the two timestamp attributes read; the active one also depends on HidesActiveDataset(). Code that
     // changes the op or dataset state takes a snapshot first and passes it to ReportChangedTimestamps(),
     // to accurately report changes to either attribute.
     struct TimestampAttributes
@@ -182,6 +187,7 @@ private:
     void Revert();
 
     bool IsReverting() const { return std::holds_alternative<RevertOp>(mOp); }
+    bool HidesActiveDataset() const { return IsReverting() || std::holds_alternative<SetActiveOp>(mOp); }
     bool IsBusy() const { return !std::holds_alternative<std::monostate>(mOp) || mActiveDataset == DatasetState::kUnknown; }
 
     void UpdateDatasetState(DatasetType type);

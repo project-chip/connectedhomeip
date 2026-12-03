@@ -215,16 +215,18 @@ std::optional<DataModel::ActionReturnStatus>
 ThreadBorderRouterManagementCluster::HandleGetDataset(const ConcreteCommandPath & path, CommandHandler * ctx, DatasetType type)
 {
     Thread::OperationalDataset dataset;
-    // While reverting, the active dataset is reported as already gone.
-    CHIP_ERROR err = (type == DatasetType::kActive && IsReverting()) ? CHIP_ERROR_NOT_FOUND : mDriver.GetDataset(dataset, type);
-    if (err == CHIP_ERROR_NOT_FOUND)
+    if (type != DatasetType::kActive || !HidesActiveDataset())
     {
-        ReturnErrorOnFailure(dataset.Init(ByteSpan()));
-    }
-    else if (err != CHIP_NO_ERROR)
-    {
-        ChipLogFailure(err, Zcl, "TBRM: Failed to read dataset");
-        return Status::Failure;
+        CHIP_ERROR err = mDriver.GetDataset(dataset, type);
+        if (err == CHIP_ERROR_NOT_FOUND)
+        {
+            dataset.Clear();
+        }
+        else if (err != CHIP_NO_ERROR)
+        {
+            ChipLogFailure(err, Zcl, "TBRM: Failed to read dataset");
+            return Status::Failure;
+        }
     }
 
     Commands::DatasetResponse::Type response;
@@ -295,12 +297,13 @@ void ThreadBorderRouterManagementCluster::OnSetActiveDone(void * context, CHIP_E
     CommandHandler::Handle invoke      = std::move(op->invoke);
     std::optional<uint64_t> breadcrumb = op->breadcrumb;
     const bool wroteMarker             = op->wroteMarker;
+    TimestampAttributes before         = self->ReadableTimestamps(); // before clearing mOp
     self->mOp.emplace<std::monostate>();
 
     ChipLogFailure(error, Zcl, "TBRM: Failed to set active dataset");
     if (error == CHIP_NO_ERROR)
     {
-        self->RefreshDataset(DatasetType::kActive);
+        self->UpdateDatasetState(DatasetType::kActive);
         if (breadcrumb.has_value())
         {
             self->mBreadcrumbTracker.SetBreadCrumb(*breadcrumb);
@@ -314,12 +317,13 @@ void ThreadBorderRouterManagementCluster::OnSetActiveDone(void * context, CHIP_E
             self->ClearUncommittedMarker();
         }
         // The rejection may be due to a change the driver has not pushed yet, e.g. INCORRECT_STATE.
-        self->RefreshDataset(DatasetType::kActive);
+        self->UpdateDatasetState(DatasetType::kActive);
     }
     else
     {
         // The marker stays, because the dataset may be partly applied.
     }
+    self->ReportChangedTimestamps(before);
     self->Respond(invoke, Commands::SetActiveDatasetRequest::Id, StatusForDriverError(error));
 }
 
@@ -393,9 +397,10 @@ void ThreadBorderRouterManagementCluster::OnFailSafeExpired()
         invoke  = std::move(setPending->invoke);
         command = Commands::SetPendingDatasetRequest::Id;
     }
-    mOp.emplace<std::monostate>();
-    Respond(invoke, command, status);
+    // Don't clear mOp first, so that Revert()'s before snapshot sees the dataset as hidden during a
+    // SetActiveDatasetRequest and reports no ActiveDatasetTimestamp change.
     Revert();
+    Respond(invoke, command, status);
 }
 
 void ThreadBorderRouterManagementCluster::OnCommissioningComplete()
@@ -492,7 +497,7 @@ void ThreadBorderRouterManagementCluster::RetryUnreadableActiveDataset()
 ThreadBorderRouterManagementCluster::TimestampAttributes ThreadBorderRouterManagementCluster::ReadableTimestamps() const
 {
     TimestampAttributes timestamps;
-    if (!IsReverting())
+    if (!HidesActiveDataset())
     {
         timestamps.active = CachedTimestamp(DatasetType::kActive);
     }

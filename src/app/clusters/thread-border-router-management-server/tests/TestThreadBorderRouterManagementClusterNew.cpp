@@ -812,6 +812,41 @@ TEST_F(TestThreadBorderRouterManagementClusterNew, RejectionKeepsTheMarkerOfAnEa
     EXPECT_EQ(driver.mClear.mCalls, 1);
 }
 
+TEST_F(TestThreadBorderRouterManagementClusterNew, ActiveDatasetIsHiddenUntilTheActivationCompletes)
+{
+    Start();
+    ArmFailSafe();
+    driver.mSetActive.mHold = true;
+    (void) SetActive(MakeDataset(kActiveTimestamp));
+
+    // The stack has the dataset before attach completes.
+    driver.mListener->OnDatasetChanged(DatasetType::kActive);
+    EXPECT_FALSE(tester.IsAttributeDirty(Attributes::ActiveDatasetTimestamp::Id));
+    EXPECT_TRUE(ReadTimestamp(Attributes::ActiveDatasetTimestamp::Id).IsNull());
+    EXPECT_TRUE(GetActive().empty());
+    EXPECT_EQ(SetActive().GetStatusCode(), ClusterStatusCode(Status::Busy));
+
+    driver.mSetActive.mHeld.Complete(CHIP_NO_ERROR);
+    EXPECT_EQ(LastAsyncStatus(), ClusterStatusCode(Status::Success));
+    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ActiveDatasetTimestamp::Id));
+    EXPECT_EQ(ReadTimestamp(Attributes::ActiveDatasetTimestamp::Id), DataModel::MakeNullable(kActiveTimestamp));
+    EXPECT_EQ(GetActive(), driver.mActive);
+}
+
+TEST_F(TestThreadBorderRouterManagementClusterNew, RejectedActivationReportsNoActiveDataset)
+{
+    Start();
+    ArmFailSafe();
+    driver.mSetActive.mHold   = true;
+    driver.mSetActive.mResult = CHIP_ERROR_INVALID_ARGUMENT;
+    (void) SetActive(MakeDataset(kActiveTimestamp));
+
+    driver.mSetActive.mHeld.Complete(CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(LastAsyncStatus(), ClusterStatusCode(Status::InvalidCommand));
+    EXPECT_FALSE(tester.IsAttributeDirty(Attributes::ActiveDatasetTimestamp::Id));
+    EXPECT_TRUE(ReadTimestamp(Attributes::ActiveDatasetTimestamp::Id).IsNull());
+}
+
 TEST_F(TestThreadBorderRouterManagementClusterNew, SetActiveWithAConfiguredDatasetIsInvalidInStateEvenWhileBusy)
 {
     driver.mActive = MakeDataset(kActiveTimestamp);
@@ -865,8 +900,6 @@ TEST_F(TestThreadBorderRouterManagementClusterNew, FailSafeExpiryTimesOutSetActi
     driver.mClear.mHold     = true;
     (void) SetActive(MakeDataset(kActiveTimestamp), 42);
     driver.mListener->OnDatasetChanged(DatasetType::kActive);
-    EXPECT_EQ(ReadTimestamp(Attributes::ActiveDatasetTimestamp::Id), DataModel::MakeNullable(kActiveTimestamp));
-    tester.GetDirtyList().clear();
 
     DeliverPlatformEvent(DeviceLayer::DeviceEventType::kFailSafeTimerExpired);
     EXPECT_EQ(LastAsyncStatus(), ClusterStatusCode(Status::Timeout));
@@ -874,8 +907,8 @@ TEST_F(TestThreadBorderRouterManagementClusterNew, FailSafeExpiryTimesOutSetActi
     EXPECT_FALSE(breadcrumbTracker.mBreadcrumb.has_value());
     EXPECT_EQ(driver.mClear.mCalls, 1);
 
-    // While reverting, the dataset is reported as gone and commands are rejected.
-    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ActiveDatasetTimestamp::Id));
+    // The dataset stays hidden while reverting, and commands are rejected.
+    EXPECT_FALSE(tester.IsAttributeDirty(Attributes::ActiveDatasetTimestamp::Id));
     EXPECT_TRUE(ReadTimestamp(Attributes::ActiveDatasetTimestamp::Id).IsNull());
     EXPECT_TRUE(GetActive().empty());
     ArmFailSafe();
@@ -907,6 +940,20 @@ TEST_F(TestThreadBorderRouterManagementClusterNew, FailSafeExpiryFailsHeldSetPen
     EXPECT_EQ(LastAsyncStatus(), ClusterStatusCode(Status::Failure));
     EXPECT_FALSE(driver.mSetPending.mHeld.IsHeld());
     EXPECT_EQ(driver.mClear.mCalls, 1);
+}
+
+TEST_F(TestThreadBorderRouterManagementClusterNew, ActivatedDatasetIsReportedAsGoneWhileReverting)
+{
+    Start();
+    ArmFailSafe();
+    EXPECT_TRUE(SetActive(MakeDataset(kActiveTimestamp)).IsSuccess());
+    driver.mClear.mHold = true;
+    tester.GetDirtyList().clear();
+
+    DeliverPlatformEvent(DeviceLayer::DeviceEventType::kFailSafeTimerExpired);
+    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ActiveDatasetTimestamp::Id));
+    EXPECT_TRUE(ReadTimestamp(Attributes::ActiveDatasetTimestamp::Id).IsNull());
+    EXPECT_TRUE(GetActive().empty());
 }
 
 TEST_F(TestThreadBorderRouterManagementClusterNew, FailedClearIsNotRetried)
