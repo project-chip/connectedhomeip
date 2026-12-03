@@ -940,6 +940,11 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
     else
     {
         options = Platform::New<RequestOptionsContext>(requestOptions.anchor_fabric_id, requestOptions.transaction_type);
+        if (options != nullptr)
+        {
+            // Echoed in the reply so JFA-B can match it (for example an ICAC_CSR request).
+            options->mRequestId = requestOptions.request_id;
+        }
     }
 
 
