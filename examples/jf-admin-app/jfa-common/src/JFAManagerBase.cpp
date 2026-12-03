@@ -509,7 +509,16 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
         // Session established to the peer JFA-A (the anchor) after this JFA-B commissioned a new
         // device into Fabric A. Register the new node in JFA-A's authoritative datastore NodeList
         // via AddPendingNode, then RefreshNode to commit it.
-        TEMPORARY_RETURN_IGNORED jfaManager->SendRegisterNewNodeAddPendingNode();
+        CHIP_ERROR err = jfaManager->SendRegisterNewNodeAddPendingNode();
+        if (err != CHIP_NO_ERROR)
+        {
+            // InvokeCommand did not send the request, so no response or failure callback will
+            // run. Release the session here so the next flow can connect.
+            ChipLogError(JointFabric,
+                         "SendRegisterNewNodeAddPendingNode failed for node 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT,
+                         ChipLogValueX64(jfaManager->mNewNodeId), err.Format());
+            jfaManager->ReleaseSession();
+        }
         break;
     }
 
