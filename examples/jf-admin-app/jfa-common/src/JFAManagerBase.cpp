@@ -488,7 +488,11 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
     case kMigrationRefreshNode: {
         // Session established to the peer JFA-A after the migrated device accepted
         // CommissioningComplete on Fabric A; commit the pending node in JFA-A's datastore.
-        jfaManager->HandleMigrationStepResult(jfaManager->SendMigrationRefreshNode(), "SendMigrationRefreshNode");
+        CHIP_ERROR err = jfaManager->SendMigrationRefreshNode();
+        if (err != CHIP_NO_ERROR)
+        {
+            jfaManager->HandleMigrationRefreshNodeFailure(err);
+        }
         break;
     }
     case kRegisterNewNodeInJFADatastore: {
@@ -518,8 +522,13 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
     // CommissioningComplete reconnect on Fabric A) must not stall the migration on the unreachable
     // device. FinishCurrentMigration releases the session and advances to the next device. Other
     // actions keep the release-only behavior.
-    if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete ||
-        jfaManager->mOnConnectedAction == kMigrationRefreshNode)
+    if (jfaManager->mOnConnectedAction == kMigrationRefreshNode)
+    {
+        // The device already holds its Fabric-A credentials; retry only the JFA-A datastore commit.
+        jfaManager->HandleMigrationRefreshNodeFailure(error);
+        return;
+    }
+    if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete)
     {
         jfaManager->FinishCurrentMigration(error);
         return;
@@ -1712,22 +1721,8 @@ void JFAManagerBase::OnMigrationCommissioningCompleteResponse(
         // post-migration new-node path does (SendRegisterNewNodeRefreshNode). The migration of this
         // device finishes in OnMigrationRefreshNodeResponse / OnMigrationRefreshNodeFailure.
         jfaManager->ReleaseSession();
-
-        // ConnectToNode returns without invoking either callback for an undefined node location,
-        // which would stall the migration loop; finish this device explicitly instead.
-        if (jfaManager->mPeerJFANodeId == kUndefinedNodeId || jfaManager->mPeerJFAFabricIndex == kUndefinedFabricIndex)
-        {
-            ChipLogError(JointFabric, "OnMigrationCommissioningCompleteResponse: peer JFA-A unknown, cannot commit node");
-            jfaManager->FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
-            return;
-        }
-
-        ScopedNodeId peerJFA(jfaManager->mPeerJFANodeId, jfaManager->mPeerJFAFabricIndex);
-        ChipLogProgress(JointFabric,
-                        "OnMigrationCommissioningCompleteResponse: committing node 0x" ChipLogFormatX64
-                        " in JFA-A datastore (peer 0x" ChipLogFormatX64 ")",
-                        ChipLogValueX64(jfaManager->mMigratingNodeId), ChipLogValueX64(jfaManager->mPeerJFANodeId));
-        jfaManager->ConnectToNode(peerJFA, kMigrationRefreshNode);
+        jfaManager->mMigrationRefreshAttempts = 0;
+        jfaManager->StartMigrationRefreshNode();
     }
     else
     {
@@ -1782,7 +1777,66 @@ void JFAManagerBase::OnMigrationRefreshNodeFailure(void * context, CHIP_ERROR er
     VerifyOrDie(jfaManager != nullptr);
 
     ChipLogError(JointFabric, "OnMigrationRefreshNodeFailure: %s", chip::ErrorStr(error));
-    jfaManager->FinishCurrentMigration(error);
+    jfaManager->HandleMigrationRefreshNodeFailure(error);
+}
+
+// Connect to the peer JFA-A to send RefreshNode for mMigratingNodeId (one attempt).
+void JFAManagerBase::StartMigrationRefreshNode()
+{
+    // ConnectToNode returns without invoking either callback for an undefined node location,
+    // which would stall the migration loop; finish this device explicitly instead.
+    if (mPeerJFANodeId == kUndefinedNodeId || mPeerJFAFabricIndex == kUndefinedFabricIndex)
+    {
+        ChipLogError(JointFabric, "StartMigrationRefreshNode: peer JFA-A unknown, cannot commit node");
+        FinishCurrentMigration(CHIP_ERROR_INCORRECT_STATE);
+        return;
+    }
+
+    mMigrationRefreshAttempts++;
+    ChipLogProgress(JointFabric,
+                    "StartMigrationRefreshNode: committing node 0x" ChipLogFormatX64
+                    " in JFA-A datastore (peer 0x" ChipLogFormatX64 "), attempt %u/%u",
+                    ChipLogValueX64(mMigratingNodeId), ChipLogValueX64(mPeerJFANodeId),
+                    static_cast<unsigned>(mMigrationRefreshAttempts), static_cast<unsigned>(kMigrationRefreshMaxAttempts));
+    ConnectToNode(ScopedNodeId(mPeerJFANodeId, mPeerJFAFabricIndex), kMigrationRefreshNode);
+}
+
+// Every failure of the RefreshNode step (send, response or JFA-A connection) ends up here.
+void JFAManagerBase::HandleMigrationRefreshNodeFailure(CHIP_ERROR err)
+{
+    ReleaseSession();
+
+    if (mMigrationRefreshAttempts >= kMigrationRefreshMaxAttempts)
+    {
+        ChipLogError(JointFabric,
+                     "HandleMigrationRefreshNodeFailure: giving up on committing node 0x" ChipLogFormatX64
+                     " after %u attempts: %" CHIP_ERROR_FORMAT,
+                     ChipLogValueX64(mMigratingNodeId), static_cast<unsigned>(mMigrationRefreshAttempts), err.Format());
+        FinishCurrentMigration(err);
+        return;
+    }
+
+    CHIP_ERROR timerErr =
+        DeviceLayer::SystemLayer().StartTimer(kMigrationRefreshRetryInterval, OnMigrationRefreshRetryTimer, this);
+    if (timerErr != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "HandleMigrationRefreshNodeFailure: cannot schedule retry: %" CHIP_ERROR_FORMAT,
+                     timerErr.Format());
+        FinishCurrentMigration(err);
+        return;
+    }
+    ChipLogProgress(JointFabric, "HandleMigrationRefreshNodeFailure: %" CHIP_ERROR_FORMAT ", retrying RefreshNode in %u s",
+                    err.Format(), static_cast<unsigned>(kMigrationRefreshRetryInterval.count()));
+}
+
+void JFAManagerBase::OnMigrationRefreshRetryTimer(System::Layer * layer, void * appState)
+{
+    auto * self = static_cast<JFAManagerBase *>(appState);
+    if (self == nullptr || self->mMigratingNodeId == kUndefinedNodeId)
+    {
+        return;
+    }
+    self->StartMigrationRefreshNode();
 }
 
 void JFAManagerBase::HandleMigrationStepResult(CHIP_ERROR err, const char * step)
@@ -1820,7 +1874,10 @@ void JFAManagerBase::FinishCurrentMigration(CHIP_ERROR err)
         }
     }
 
-    // Clear per-device state and tear down the session.
+    // Clear per-device state and tear down the session. Cancel a pending RefreshNode retry so it can
+    // never fire for the next device.
+    DeviceLayer::SystemLayer().CancelTimer(OnMigrationRefreshRetryTimer, this);
+    mMigrationRefreshAttempts = 0;
     mDeviceNOCLen = 0;
     memset(mDeviceNOCBuf, 0, sizeof(mDeviceNOCBuf));
     ReleaseSession();
