@@ -363,6 +363,16 @@ protected:
     CHIP_ERROR SendMigrationRefreshNode();
     static void OnMigrationRefreshNodeResponse(void * context, const chip::app::DataModel::NullObjectType &);
     static void OnMigrationRefreshNodeFailure(void * context, CHIP_ERROR error);
+
+    // Bounded retry of the migration RefreshNode commit on JFA-A. Only the RefreshNode step is
+    // repeated (reconnect to JFA-A, resend RefreshNode); AddNOC and CommissioningComplete are not.
+    // Typical cause: JFA-A still refreshing the previous node (Busy / INCORRECT_STATE).
+    static constexpr uint8_t kMigrationRefreshMaxAttempts = 5;
+    static constexpr System::Clock::Seconds32 kMigrationRefreshRetryInterval{ 2 };
+    uint8_t mMigrationRefreshAttempts = 0;
+    void StartMigrationRefreshNode();
+    void HandleMigrationRefreshNodeFailure(CHIP_ERROR err);
+    static void OnMigrationRefreshRetryTimer(System::Layer * layer, void * appState);
     static void OnRegisterNewNodeRefreshResponse(void * context, const chip::app::DataModel::NullObjectType &);
     static void OnRegisterNewNodeRefreshFailure(void * context, CHIP_ERROR error);
 
