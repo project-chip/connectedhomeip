@@ -626,7 +626,20 @@ void OnRPCTransferDone(const _pw_protobuf_Empty & response, ::pw::Status status)
 {
     std::lock_guard<std::mutex> lock(responseMutex);
     responseReceived = true;
-    responseError    = status.ok() ? CHIP_NO_ERROR : CHIP_ERROR_INTERNAL;
+    // Keep Unavailable distinct: JFA-B returns it for an ownership transfer while another
+    // finalization or a device migration holds its reservation, and the caller reports it as busy.
+    if (status.ok())
+    {
+        responseError = CHIP_NO_ERROR;
+    }
+    else if (status.IsUnavailable())
+    {
+        responseError = CHIP_ERROR_BUSY;
+    }
+    else
+    {
+        responseError = CHIP_ERROR_INTERNAL;
+    }
     responseCv.notify_one();
 
     if (status.ok())
@@ -1065,10 +1078,25 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             }
 
             err = WaitForResponse(call);
-            if (err != CHIP_NO_ERROR)
+            if (err == CHIP_ERROR_BUSY)
+            {
+                // JFA-B is finalizing another device or migrating devices and did not accept this
+                // transfer. JFC-B does not retry it: the device is not finalized and its fail-safe
+                // rolls the commissioning back, so the pairing has to be run again later.
+                ChipLogError(JointFabric,
+                             "Joint Commissioning Method (nodeId=%ld) failed: JFA-B is busy (another transfer or a device "
+                             "migration is running), run the pairing again later",
+                             nodeId);
+            }
+            else if (err == CHIP_ERROR_TIMEOUT)
             {
                 ChipLogError(JointFabric, "OwnershipTransfer (nodeId=" ChipLogFormatX64 ") failed: %" CHIP_ERROR_FORMAT,
                              ChipLogValueX64(nodeId), err.Format());
+            }
+            else if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(JointFabric, "Joint Commissioning Method (nodeId=%ld) failed: JFA-B rejected the OwnershipTransfer: %"
+                             CHIP_ERROR_FORMAT, nodeId, err.Format());
             }
         }
     }
