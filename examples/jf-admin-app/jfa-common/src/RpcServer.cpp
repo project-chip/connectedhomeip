@@ -57,6 +57,10 @@ std::mutex jfMaterialsAckMutex;
 std::condition_variable jfMaterialsAckCv;
 bool jfMaterialsAckReceived = false;
 bool jfMaterialsInstalled   = false;
+// Request id of the push being waited for (0 = none). Only the ack echoing it is accepted, so a late
+// ack from an earlier, timed-out push cannot complete a later one. Guarded by jfMaterialsAckMutex.
+uint32_t jfMaterialsExpectedRequestId = 0;
+uint32_t jfMaterialsLastRequestId     = 0;
 
 // CLEAR_JF_MATERIALS completion from JFC-B. A clear only counts once JFC-B confirms it, and only
 // for the request id ClearJFMaterials is currently waiting for (0 = none), so a late ack of an
@@ -214,6 +218,13 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
     case TransactionType::TransactionType_JF_MATERIALS: {
         // Installation acknowledgment: 1-byte status, 0 = installed.
         std::lock_guard<std::mutex> lock(jfMaterialsAckMutex);
+        if (responseBytes.request_id == 0 || responseBytes.request_id != jfMaterialsExpectedRequestId)
+        {
+            ChipLogError(JointFabric, "ResponseStream: discarding JF_MATERIALS ack for request %u (waiting for %u)",
+                         static_cast<unsigned>(responseBytes.request_id),
+                         static_cast<unsigned>(jfMaterialsExpectedRequestId));
+            break;
+        }
         jfMaterialsInstalled   = (responseBytes.response_bytes.size == 1) && (responseBytes.response_bytes.bytes[0] == 0);
         jfMaterialsAckReceived = true;
         jfMaterialsAckCv.notify_one();
@@ -354,8 +365,16 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
     jfMaterialsAckReceived = false;
     jfMaterialsInstalled   = false;
 
+    // Tag this request with a fresh non-zero id; only the ack echoing it is accepted.
+    if (++jfMaterialsLastRequestId == 0)
+    {
+        ++jfMaterialsLastRequestId;
+    }
+    jfMaterialsExpectedRequestId = jfMaterialsLastRequestId;
+
     RequestOptions requestOptions{};
     requestOptions.transaction_type   = TransactionType::TransactionType_JF_MATERIALS;
+    requestOptions.request_id         = jfMaterialsExpectedRequestId;
     requestOptions.icac_bytes.size    = static_cast<uint16_t>(crossSignedICAC.size());
     memcpy(requestOptions.icac_bytes.bytes, crossSignedICAC.data(), crossSignedICAC.size());
     requestOptions.rcac_bytes.size    = static_cast<uint16_t>(anchorRCAC.size());
@@ -367,6 +386,7 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
     if (pw::OkStatus() != status)
     {
         ChipLogError(JointFabric, "PushJFMaterials: Writing to GetStream failed");
+        jfMaterialsExpectedRequestId = 0;
         return CHIP_ERROR_SHUT_DOWN;
     }
 
@@ -376,8 +396,10 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
 
     // Writing the request only queues it; report success only once JFC-B confirms the materials are
     // installed, so callers never treat them as active before JFC-B can actually issue Fabric-A NOCs.
-    if (!jfMaterialsAckCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
-                                   [] { return jfMaterialsAckReceived; }))
+    const bool acked = jfMaterialsAckCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
+                                                 [] { return jfMaterialsAckReceived; });
+    jfMaterialsExpectedRequestId = 0;
+    if (!acked)
     {
         ChipLogError(JointFabric, "PushJFMaterials: timed out waiting for JFC-B installation ack");
         return CHIP_ERROR_TIMEOUT;

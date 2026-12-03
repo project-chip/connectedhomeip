@@ -781,6 +781,8 @@ struct JFMaterialsContext
     size_t mRCACLen = 0;
     uint8_t mIPK[sizeof(RequestOptions{}.ipk_bytes.bytes)];
     size_t mIPKLen = 0;
+    // Echoed in the acknowledgment so JFA-B can match it to its push.
+    uint32_t mRequestId = 0;
 };
 
 // Install the JF materials and acknowledge the result to JFA-B. JFA-B treats the materials as
@@ -821,6 +823,7 @@ static void InstallJFMaterialsWork(intptr_t arg)
     rsp.transaction_type        = TransactionType::TransactionType_JF_MATERIALS;
     rsp.response_bytes.bytes[0] = (err == CHIP_NO_ERROR) ? 0 : 1;
     rsp.response_bytes.size     = 1;
+    rsp.request_id              = (ctx != nullptr) ? ctx->mRequestId : 0;
 
     call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
     VerifyOrExit(call.active(), ChipLogError(JointFabric, "InstallJFMaterialsWork: stream error"));
@@ -900,6 +903,7 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
         memcpy(ctx->mRCAC, requestOptions.rcac_bytes.bytes, ctx->mRCACLen);
         ctx->mIPKLen = requestOptions.ipk_bytes.size;
         memcpy(ctx->mIPK, requestOptions.ipk_bytes.bytes, ctx->mIPKLen);
+        ctx->mRequestId = requestOptions.request_id;
         TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(InstallJFMaterialsWork, reinterpret_cast<intptr_t>(ctx));
         return;
     }
