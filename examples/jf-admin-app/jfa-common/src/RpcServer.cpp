@@ -14,7 +14,11 @@ constexpr uint32_t kCrossSignedICACRpcTimeoutMs = 10000;
 std::mutex icacCSRMutex;
 std::condition_variable icacCSRCv;
 bool icacCSRReceived = false;
-uint8_t icacCSRBuf[Crypto::kMIN_CSR_Buffer_Size] = { 0 };
+// Result of copying the last ICAC_CSR reply into icacCSRBuf. Guarded by icacCSRMutex.
+CHIP_ERROR icacCSRCopyStatus = CHIP_NO_ERROR;
+// Sized to the Response.response_bytes limit (joint_fabric_service.options) so that every
+// schema-valid ICAC_CSR reply fits.
+uint8_t icacCSRBuf[sizeof(Response_response_bytes_t::bytes)] = { 0 };
 MutableByteSpan icacCSRSpan{ icacCSRBuf };
 
 std::mutex crossSignedICACMutex;
@@ -146,8 +150,14 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         std::lock_guard<std::mutex> lock(icacCSRMutex);
         // Reset the span to full buffer capacity before copying.
         icacCSRSpan = MutableByteSpan(icacCSRBuf, sizeof(icacCSRBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
+        icacCSRCopyStatus = CopySpanToMutableSpan(
             ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), icacCSRSpan);
+        if (icacCSRCopyStatus != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "ResponseStream: ICAC CSR of %u bytes does not fit: %" CHIP_ERROR_FORMAT,
+                         static_cast<unsigned>(responseBytes.response_bytes.size), icacCSRCopyStatus.Format());
+            icacCSRSpan.reduce_size(0);
+        }
         icacCSRReceived = true;
         icacCSRCv.notify_one();
         break;
@@ -162,7 +172,8 @@ CHIP_ERROR JointFabric::GetICACCSRForJF(MutableByteSpan & icacCSR)
     std::unique_lock<std::mutex> lock(icacCSRMutex);
     ::pw::Status status;
 
-    icacCSRReceived = false;
+    icacCSRReceived   = false;
+    icacCSRCopyStatus = CHIP_NO_ERROR;
 
     // JFA requests an ICAC CSR from JFC.
     RequestOptions requestOptions{};
@@ -178,8 +189,10 @@ CHIP_ERROR JointFabric::GetICACCSRForJF(MutableByteSpan & icacCSR)
     // Wait for the ICAC CSR from JFC.
     if (icacCSRCv.wait_for(lock, std::chrono::milliseconds(kRpcTimeoutMs), [&] { return icacCSRReceived; }))
     {
-        ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(icacCSRSpan.data(), icacCSRSpan.size()), icacCSR));
         icacCSRReceived = false;
+        // A reply that could not be stored must not be returned as a valid CSR.
+        ReturnErrorOnFailure(icacCSRCopyStatus);
+        ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(icacCSRSpan.data(), icacCSRSpan.size()), icacCSR));
         return CHIP_NO_ERROR;
     }
 
