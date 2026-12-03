@@ -814,6 +814,11 @@ def main_impl(app: str, factory_reset: bool, factory_reset_app_only: bool, app_a
                     log.warning("Failed to clean up flag file '%s': %r", path, e)
 
 
+# Where app and controller state is removed from on a factory reset. Only directories directly in it are removed
+# recursively; a directory passed as e.g. --storage-path elsewhere makes the reset fail instead.
+FACTORY_RESET_TMP_DIR = "/tmp"
+
+
 class FactoryResetType(enum.Enum):
     """Type of factory reset to perform."""
     AppOnly = 0
@@ -824,8 +829,9 @@ class FactoryResetType(enum.Enum):
 
         # App config files and KVS. Preserve runner-owned control files and sockets.
         runner_files = ('chip_test_restart_app', 'chip-dbus-')
-        yield from (f for f in glob.glob('/tmp/chip*') if not os.path.basename(f).startswith(runner_files))
-        yield from glob.glob('/tmp/repl*')
+        yield from (f for f in glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'chip*'))
+                    if not os.path.basename(f).startswith(runner_files))
+        yield from glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'repl*'))
 
         if match := re.search(r"--KVS (?P<path>[^ ]+)", app_args):
             yield match.group("path")
@@ -840,7 +846,7 @@ def factory_reset_config_removal(app_args: str, script_args: str, reset_type: Fa
     """Handles app factory reset requests by removing configuration and storage files and directories."""
     for path in reset_type.config_files(app_args, script_args):
         log.info("Removing config/storage file, path: '%s'...", path)
-        if os.path.isdir(path) and not os.path.islink(path):
+        if os.path.dirname(path) == FACTORY_RESET_TMP_DIR and os.path.isdir(path) and not os.path.islink(path):
             with contextlib.suppress(FileNotFoundError):
                 shutil.rmtree(path)
         else:
