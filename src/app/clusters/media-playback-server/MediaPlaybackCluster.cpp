@@ -22,8 +22,8 @@
  *******************************************************************************
  ******************************************************************************/
 
+#include <app/clusters/media-playback-server/CodegenIntegration.h>
 #include <app/clusters/media-playback-server/media-playback-delegate.h>
-#include <app/clusters/media-playback-server/media-playback-server.h>
 
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app/AttributeAccessInterface.h>

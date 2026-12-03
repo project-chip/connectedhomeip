@@ -91,7 +91,6 @@ types or functionality) as well as individual examples.
 
 | Example path                                   | Contact                      | Note(s)      |
 | ---------------------------------------------- | ---------------------------- | ------------ |
-| `examples/air-purifier-app`                    |                              | UNMAINTAINED |
 | `examples/air-quality-sensor-app`              |                              | UNMAINTAINED |
 | `examples/all-clusters-app`                    |                              | UNMAINTAINED |
 | `examples/all-clusters-minimal-app`            |                              | UNMAINTAINED |
