@@ -195,10 +195,38 @@ void JFAManagerBase::EndFinalization()
     mFinalizationInProgress = false;
     if (mMigrationPending)
     {
-        mMigrationPending = false;
-        // Start it from the event loop, not from inside the callback that ended the old flow.
-        TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this] { StartDeviceMigration(); });
+        // Start it from the event loop, not from inside the callback that ended the old flow. The
+        // pending flag is cleared only when the deferred start runs, so a scheduling failure does
+        // not lose the request.
+        CHIP_ERROR err = DeviceLayer::SystemLayer().ScheduleLambda([this] { RunPendingMigration(); });
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "EndFinalization: cannot schedule the pending migration: %" CHIP_ERROR_FORMAT
+                         ", retrying in %u s", err.Format(), static_cast<unsigned>(kMigrationPendingRetryInterval.count()));
+            err = DeviceLayer::SystemLayer().StartTimer(kMigrationPendingRetryInterval, OnMigrationPendingRetryTimer, this);
+            if (err != CHIP_NO_ERROR)
+            {
+                // The flag stays set, so the next EndFinalization tries again.
+                ChipLogError(JointFabric, "EndFinalization: cannot start the migration retry timer: %" CHIP_ERROR_FORMAT,
+                             err.Format());
+            }
+        }
     }
+}
+
+void JFAManagerBase::RunPendingMigration()
+{
+    // Several deferred starts may have been queued for one request; only the first one runs it.
+    VerifyOrReturn(mMigrationPending);
+    mMigrationPending = false;
+    StartDeviceMigration();
+}
+
+void JFAManagerBase::OnMigrationPendingRetryTimer(System::Layer * layer, void * appState)
+{
+    auto * self = static_cast<JFAManagerBase *>(appState);
+    VerifyOrReturn(self != nullptr);
+    self->RunPendingMigration();
 }
 
 void JFAManagerBase::AbortFinalization()
