@@ -2480,7 +2480,7 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
 
         outer_tokens = shlex.split(outer_script)
         nohup_idx = outer_tokens.index('nohup')
-        self.assertEqual(outer_tokens[nohup_idx + 1 : nohup_idx + 3], ['sh', '-c'])
+        self.assertEqual(outer_tokens[nohup_idx + 1: nohup_idx + 3], ['sh', '-c'])
         ra_loop = outer_tokens[nohup_idx + 3]
         self.assertIn('if [ "$ra" != "0" ]; then', ra_loop)
         subprocess.run(['sh', '-n', '-c', ra_loop], check=True)

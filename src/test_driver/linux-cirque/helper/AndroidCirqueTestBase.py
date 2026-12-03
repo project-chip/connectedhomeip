@@ -24,10 +24,9 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
+import helper.CHIPTestBase as _chip_test_base
 import requests
 import urllib3
-
-import helper.CHIPTestBase as _chip_test_base
 from cirque.nodes.android_diagnostics import save_android_emulator_diagnostics
 from helper.CHIPTestBase import REQUEST_TIMEOUT_SEC, CHIPVirtualHome, TestResult
 from helper.paths import CHIP_REPO_STR, CHIP_TOOL_APK_PATH
