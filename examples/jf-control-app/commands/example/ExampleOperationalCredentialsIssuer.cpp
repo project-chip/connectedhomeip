@@ -842,7 +842,9 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SignDeviceNOC(const ByteSpan & n
     ReturnErrorOnFailure(noc_dn.AddAttribute_MatterFabricId(icacFabricId));
 
     ReturnErrorOnFailure(noc_dn.AddAttribute_MatterNodeId(deviceNodeId));
-    ReturnErrorOnFailure(noc_dn.AddCATs(mNextCATs));
+    // Do not add mNextCATs here. It holds the CATs of the last pairing (for JCM, the
+    // Administrator CAT given to JFA-B), and a migrated device must not inherit them.
+    // Migrated device NOCs carry no CATs.
 
     // IssueX509Cert produces a DER-encoded cert; the AddNOC cluster command expects CHIP TLV, so convert.
     Platform::ScopedMemoryBuffer<uint8_t> derBuf;
