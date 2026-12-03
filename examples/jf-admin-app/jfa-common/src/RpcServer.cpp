@@ -51,6 +51,16 @@ std::condition_variable jfMaterialsAckCv;
 bool jfMaterialsAckReceived = false;
 bool jfMaterialsInstalled   = false;
 
+// CLEAR_JF_MATERIALS completion from JFC-B. A clear only counts once JFC-B confirms it, and only
+// for the request id ClearJFMaterials is currently waiting for (0 = none), so a late ack of an
+// earlier, timed-out clear is never taken for the current one. Guarded by jfMaterialsClearMutex.
+std::mutex jfMaterialsClearMutex;
+std::condition_variable jfMaterialsClearCv;
+bool jfMaterialsClearAckReceived        = false;
+bool jfMaterialsCleared                 = false;
+uint32_t jfMaterialsClearExpectedRequestId = 0;
+uint32_t jfMaterialsClearLastRequestId     = 0;
+
 
 ::pw::Status JointFabric::TransferOwnership(const ::OwnershipContext & request, ::pw_protobuf_Empty & response)
 {
@@ -143,6 +153,20 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         jfMaterialsInstalled   = (responseBytes.response_bytes.size == 1) && (responseBytes.response_bytes.bytes[0] == 0);
         jfMaterialsAckReceived = true;
         jfMaterialsAckCv.notify_one();
+        break;
+    }
+    case TransactionType::TransactionType_CLEAR_JF_MATERIALS: {
+        std::lock_guard<std::mutex> lock(jfMaterialsClearMutex);
+        if (responseBytes.request_id == 0 || responseBytes.request_id != jfMaterialsClearExpectedRequestId)
+        {
+            ChipLogError(JointFabric, "ResponseStream: discarding CLEAR_JF_MATERIALS ack for request %u (waiting for %u)",
+                         static_cast<unsigned>(responseBytes.request_id),
+                         static_cast<unsigned>(jfMaterialsClearExpectedRequestId));
+            break;
+        }
+        jfMaterialsCleared = (responseBytes.response_bytes.size == 1) && (responseBytes.response_bytes.bytes[0] == 0);
+        jfMaterialsClearAckReceived = true;
+        jfMaterialsClearCv.notify_one();
         break;
     }
     case TransactionType::TransactionType_ICAC_CSR:
@@ -286,15 +310,47 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
 
 CHIP_ERROR JointFabric::ClearJFMaterials()
 {
+    std::unique_lock<std::mutex> lock(jfMaterialsClearMutex);
+    jfMaterialsClearAckReceived = false;
+    jfMaterialsCleared          = false;
+
+    // Tag this request with a fresh non-zero id; only the ack echoing it is accepted.
+    if (++jfMaterialsClearLastRequestId == 0)
+    {
+        ++jfMaterialsClearLastRequestId;
+    }
+    jfMaterialsClearExpectedRequestId = jfMaterialsClearLastRequestId;
+
     RequestOptions requestOptions{};
     requestOptions.transaction_type = TransactionType::TransactionType_CLEAR_JF_MATERIALS;
+    requestOptions.request_id       = jfMaterialsClearExpectedRequestId;
     ::pw::Status status             = rpcGetStream.Write(requestOptions);
     if (pw::OkStatus() != status)
     {
         ChipLogError(JointFabric, "ClearJFMaterials: Writing to GetStream failed");
+        jfMaterialsClearExpectedRequestId = 0;
         return CHIP_ERROR_SHUT_DOWN;
     }
-    ChipLogProgress(JointFabric, "ClearJFMaterials: sent CLEAR_JF_MATERIALS to JFC-B");
+    ChipLogProgress(JointFabric, "ClearJFMaterials: sent CLEAR_JF_MATERIALS (request %u) to JFC-B, awaiting ack",
+                    static_cast<unsigned>(jfMaterialsClearExpectedRequestId));
+
+    // Writing the request only queues it. Report success only once JFC-B confirms the materials are
+    // gone, so the caller keeps the clear pending (and retries) if the stream drops first.
+    const bool acked = jfMaterialsClearCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
+                                                   [] { return jfMaterialsClearAckReceived; });
+    jfMaterialsClearExpectedRequestId = 0;
+    if (!acked)
+    {
+        ChipLogError(JointFabric, "ClearJFMaterials: timed out waiting for JFC-B ack");
+        return CHIP_ERROR_TIMEOUT;
+    }
+    if (!jfMaterialsCleared)
+    {
+        ChipLogError(JointFabric, "ClearJFMaterials: JFC-B reported that clearing the JF materials failed");
+        return CHIP_ERROR_INTERNAL;
+    }
+
+    ChipLogProgress(JointFabric, "ClearJFMaterials: JFC-B confirmed the JF materials are cleared");
     return CHIP_NO_ERROR;
 }
 

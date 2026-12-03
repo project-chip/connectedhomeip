@@ -821,6 +821,39 @@ exit:
     }
 }
 
+// Discard the JF materials and acknowledge to JFA-B, which keeps the clear pending (and retries it)
+// until this acknowledgment arrives. Runs on the Matter platform thread, like the installation.
+static void ClearJFMaterialsWork(intptr_t arg)
+{
+    // Static storage for the same pw_rpc call.cc:136 reason documented in GenerateReplyWork.
+    static ::pw::rpc::NanopbUnaryReceiver<::pw_protobuf_Empty> call;
+
+    const uint32_t requestId = static_cast<uint32_t>(arg);
+    Response rsp             = Response_init_zero;
+    bool cleared             = false;
+
+    if (pkiProviderCredentialIssuer != nullptr)
+    {
+        (static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer))->ClearJFMaterials();
+        cleared = true;
+        ChipLogProgress(JointFabric, "ClearJFMaterialsWork: JF materials cleared, acknowledging to JFA-B");
+    }
+    else
+    {
+        ChipLogError(JointFabric, "ClearJFMaterialsWork: no PKI provider");
+    }
+
+    // Acknowledge with a 1-byte status: 0 = cleared, non-zero = failed.
+    rsp.transaction_type        = TransactionType::TransactionType_CLEAR_JF_MATERIALS;
+    rsp.response_bytes.bytes[0] = cleared ? 0 : 1;
+    rsp.response_bytes.size     = 1;
+    rsp.request_id              = requestId;
+
+    call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
+    VerifyOrReturn(call.active(), ChipLogError(JointFabric, "ClearJFMaterialsWork: stream error"));
+    VerifyOrReturn(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "ClearJFMaterialsWork: stream error"));
+}
+
 void OnGetStreamOnNext(const RequestOptions & requestOptions)
 {
     ChipLogProgress(JointFabric, "OnGetStreamOnNext, fabricId: %ld, transaction_type=%d, csr_bytes.size=%u, node_id=0x%016" PRIx64,
@@ -853,11 +886,10 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
     if (requestOptions.transaction_type == TransactionType_CLEAR_JF_MATERIALS)
     {
         // Discard any JF materials stored in the credential issuer so stale credentials
-        // cannot be used after a commissioning attempt that was aborted or failed its fail-safe.
-        if (pkiProviderCredentialIssuer != nullptr)
-        {
-            (static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer))->ClearJFMaterials();
-        }
+        // cannot be used after a commissioning attempt that was aborted or failed its fail-safe,
+        // then acknowledge the clear to JFA-B.
+        TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(
+            ClearJFMaterialsWork, static_cast<intptr_t>(requestOptions.request_id));
         return;
     }
 

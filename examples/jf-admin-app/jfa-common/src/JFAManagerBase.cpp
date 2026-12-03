@@ -967,11 +967,14 @@ CHIP_ERROR JFAManagerBase::SendClearJFMaterials()
     {
         mJFMaterialsClearPending = false;
         CancelClearJFMaterialsRetry();
-        ChipLogProgress(JointFabric, "ClearJFMaterials: JF materials cleared on JFC-B");
+        // JFARpc::ClearJFMaterials only succeeds once JFC-B acknowledged the clear.
+        ChipLogProgress(JointFabric, "ClearJFMaterials: JFC-B confirmed the JF materials are cleared");
     }
     else
     {
-        ChipLogError(JointFabric, "ClearJFMaterials: RPC failed: %" CHIP_ERROR_FORMAT ", will retry", err.Format());
+        // Write failure, no ack (for example the stream dropped) or a failed clear: stay pending.
+        ChipLogError(JointFabric, "ClearJFMaterials: not confirmed by JFC-B: %" CHIP_ERROR_FORMAT ", will retry",
+                     err.Format());
     }
     return err;
 }
