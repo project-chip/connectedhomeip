@@ -137,7 +137,6 @@ class HostApp(Enum):
     ELECTRICAL_PROTECTION = auto()
     MICROWAVE_OVEN = auto()
     REFRIGERATOR = auto()
-    AIR_PURIFIER = auto()
     LIT_ICD = auto()
     AIR_QUALITY_SENSOR = auto()
     NETWORK_MANAGER = auto()
@@ -159,7 +158,6 @@ class HostApp(Enum):
         """
         TARGETS = {
             # keep-sorted start
-            HostApp.AIR_PURIFIER: ":linux_air_purifier_app",
             HostApp.BRIDGE: ":linux_bridge_app",
             HostApp.CLOSURE: ":linux_closure_app",
             HostApp.LIGHT: ":linux_lighting_app",
@@ -236,8 +234,6 @@ class HostApp(Enum):
             return 'electrical-protection-app/linux'
         if self == HostApp.REFRIGERATOR:
             return 'refrigerator-app/linux'
-        if self == HostApp.AIR_PURIFIER:
-            return 'air-purifier-app/linux'
         if self == HostApp.LIT_ICD:
             return 'lit-icd-app/linux'
         if self == HostApp.AIR_QUALITY_SENSOR:
@@ -372,9 +368,6 @@ class HostApp(Enum):
         elif self == HostApp.REFRIGERATOR:
             yield 'refrigerator-app'
             yield 'refrigerator-app.map'
-        elif self == HostApp.AIR_PURIFIER:
-            yield 'chip-air-purifier-app'
-            yield 'chip-air-purifier-app.map'
         elif self == HostApp.LIT_ICD:
             yield 'lit-icd-app'
             yield 'lit-icd-app.map'

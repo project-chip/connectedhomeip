@@ -178,7 +178,6 @@ RUN printf '%s\n' \
     chip-tool-ipv6only-platform-mdns-nfc-commission \
     shell-ipv6only-platform-mdns \
     chip-cert-ipv6only-platform-mdns \
-    air-purifier-ipv6only \
     all-clusters-ipv6only \
     all-clusters-ipv6only-nlfaultinject \
     all-clusters-minimal-ipv6only \
