@@ -142,11 +142,10 @@ def find_tree_roots(tree_endpoints: list[int], endpoint_dict: dict[int, Any]) ->
     tree_roots = set()
 
     def find_tree_root(current_id: int) -> int:
-        for endpoint_id, endpoint in endpoint_dict.items():
+        for endpoint_id in endpoint_dict:
             if endpoint_id not in tree_endpoints:
                 continue
-            parts_list = endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]
-            if current_id in parts_list:
+            if current_id in get_direct_children(endpoint_id, endpoint_dict):
                 # this is not the root, move up
                 return find_tree_root(endpoint_id)
         return current_id

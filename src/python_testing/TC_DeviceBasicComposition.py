@@ -1049,6 +1049,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
     def test_TC_DESC_2_2(self):
         CONTENT_APP_DEVICE_TYPE = 0x0024
         BRIDGED_NODE_DEVICE_TYPE = 0x0013
+        AGGREGATOR_DEVICE_TYPE = 0x000e
 
         self.print_step(0, "Wildcard read of device - already done")
 
@@ -1063,13 +1064,17 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                 for d in self.endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]
             )
         ]
-        roots = find_tree_roots(tree, self.endpoints)
 
-        # Add bridged nodes with non-empty PartsLists to roots. Unlike aggregators (whose bridged-node
-        # children carry NodeLabel), child endpoints of a bridged node need TagList disambiguation.
+        # Add bridged nodes that are not aggregators themselves and with non-empty PartsLists to `tree`. Unlike aggregators
+        # (whose bridged-node children carry NodeLabel), child endpoints of a bridged node need TagList disambiguation.
+        # The `find_tree_roots` works with flat endpoints.
         for endpoint_id, endpoint in self.endpoints.items():
-            if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
-                roots.add(endpoint_id)
+            if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
+                all(d.deviceType != AGGREGATOR_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
+                endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
+                tree.append(endpoint_id)
+
+        roots = find_tree_roots(tree, self.endpoints)
 
         self.print_step(
             1.1, "For each tree root, go through each of the children and add their endpoint IDs to a list of device types based on the DeviceTypes list")
