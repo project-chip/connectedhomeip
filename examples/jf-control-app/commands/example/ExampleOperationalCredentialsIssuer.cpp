@@ -377,6 +377,27 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
         ClearSecretData(record.Get(), kJFMaterialsRecordMaxLen);
     }
 
+    // The active ICAC must carry the public key of the anchor intermediate key loaded above, because
+    // every NOC issued under the JF materials is signed with that key. If this storage held a
+    // different anchor key, the active tuple no longer matches it: drop it from memory instead of
+    // issuing NOCs that cannot validate. The persisted record is left untouched.
+    if (mHasJFMaterials)
+    {
+        P256PublicKeySpan icacPubkey;
+        CHIP_ERROR keyErr = ExtractPublicKeyFromChipCert(ByteSpan(mJFMaterialsICAC, mJFMaterialsICACLen), icacPubkey);
+        const P256PublicKey & anchorPubkey = mAnchorIntermediateIssuer.Pubkey();
+        if (keyErr != CHIP_NO_ERROR || icacPubkey.size() != anchorPubkey.Length() ||
+            memcmp(icacPubkey.data(), anchorPubkey.ConstBytes(), icacPubkey.size()) != 0)
+        {
+            ChipLogError(Controller, "Initialize: JF materials ICAC does not match the anchor intermediate key, dropping them");
+            mHasJFMaterials     = false;
+            mJFMaterialsICACLen = 0;
+            mJFMaterialsRCACLen = 0;
+            ClearSecretData(mJFMaterialsIPK, sizeof(mJFMaterialsIPK));
+            mJFMaterialsIPKLen = 0;
+        }
+    }
+
     return CHIP_NO_ERROR;
 }
 
