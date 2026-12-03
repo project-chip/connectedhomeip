@@ -18,9 +18,6 @@
 
 #include "MeterIdentificationCluster.h"
 
-#include <algorithm>
-#include <cstring>
-
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/MeterIdentification/Metadata.h>
 #include <lib/core/CHIPError.h>
@@ -52,8 +49,8 @@ bool NullableCharSpanEqual(const DataModel::Nullable<CharSpan> & a, const DataMo
 }
 
 // Copies `value` into `buf` and stores the resulting span in `dest`, or nulls `dest` if `value` is
-// null. Uses memmove since `buf` may alias `value` (e.g. a caller passing back a span obtained from
-// this same cluster's Get*() accessor).
+// null. `buf` may alias `value` (e.g. a caller passing back a span obtained from this same cluster's
+// Get*() accessor).
 void SetNullableString(MutableCharSpan buf, DataModel::Nullable<CharSpan> & dest, const DataModel::Nullable<CharSpan> & value)
 {
     if (value.IsNull())
@@ -62,12 +59,8 @@ void SetNullableString(MutableCharSpan buf, DataModel::Nullable<CharSpan> & dest
         return;
     }
 
-    const size_t len = std::min(value.Value().size(), buf.size());
-    if (len > 0)
-    {
-        memmove(buf.data(), value.Value().data(), len);
-    }
-    dest.SetNonNull(CharSpan(buf.data(), len));
+    CopyCharSpanToMutableCharSpanWithTruncation(value.Value(), buf);
+    dest.SetNonNull(buf);
 }
 
 } // namespace
