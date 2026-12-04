@@ -139,21 +139,21 @@ const chip::Testing::MockNodeConfig & FuzzNodeConfig()
     using namespace chip::app::Clusters::Globals::Attributes;
 
     static const chip::Testing::MockNodeConfig config({
-        chip::Testing::MockEndpointConfig(1,
-                                          {
-                                              chip::Testing::MockClusterConfig(Identify::Id,
-                                                                              {
-                                                                                  ClusterRevision::Id,
-                                                                                  FeatureMap::Id,
-                                                                              },
-                                                                              {}, // events
-                                                                              {
-                                                                                  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-                                                                                  0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-                                                                                  0x10, 0x11, 0x12, 0x13, 0x14, 0x40,
-                                                                              }, // accepted commands
-                                                                              {}), // generated commands
-                                          }),
+        chip::Testing::MockEndpointConfig(
+            1,
+            {
+                chip::Testing::MockClusterConfig(Identify::Id,
+                                                 {
+                                                     ClusterRevision::Id,
+                                                     FeatureMap::Id,
+                                                 },
+                                                 {}, // events
+                                                 {
+                                                     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+                                                     0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x40,
+                                                 },   // accepted commands
+                                                 {}), // generated commands
+            }),
     });
     return config;
 }
@@ -246,9 +246,9 @@ public:
 
         if (!fieldBytes.empty())
         {
-            TLVWriter * pWriter       = commandDataIBBuilder.GetWriter();
-            TLVType dummyType         = TLVType::kTLVType_NotSpecified;
-            CHIP_ERROR containerErr   = pWriter->StartContainer(ContextTag(chip::to_underlying(CommandDataIB::Tag::kFields)),
+            TLVWriter * pWriter     = commandDataIBBuilder.GetWriter();
+            TLVType dummyType       = TLVType::kTLVType_NotSpecified;
+            CHIP_ERROR containerErr = pWriter->StartContainer(ContextTag(chip::to_underlying(CommandDataIB::Tag::kFields)),
                                                               TLVType::kTLVType_Structure, dummyType);
             EXPECT_EQ(containerErr, CHIP_NO_ERROR);
             if (containerErr == CHIP_NO_ERROR)
@@ -277,8 +277,7 @@ private:
 
         // A fuzzed payload can legitimately fail to send (e.g. message-length
         // limits); that is an accepted outcome, not a harness defect.
-        CHIP_ERROR sendErr = exchange->SendMessage(Protocols::InteractionModel::MsgType::InvokeCommandRequest,
-                                                   std::move(payload),
+        CHIP_ERROR sendErr = exchange->SendMessage(Protocols::InteractionModel::MsgType::InvokeCommandRequest, std::move(payload),
                                                    Messaging::SendFlags(Messaging::SendMessageFlags::kNone));
         (void) sendErr;
         DrainAndServiceIO();
@@ -303,7 +302,7 @@ private:
     chip::app::DataModel::Provider * mOldProvider = nullptr;
     chip::TestPersistentStorageDelegate mStorage;
     chip::Crypto::DefaultSessionKeystore mKeystore;
-    chip::Credentials::GroupDataProviderImpl mGroups{kMaxGroupsPerFuzz, kMaxGroupKeysPerFuzz};
+    chip::Credentials::GroupDataProviderImpl mGroups{ kMaxGroupsPerFuzz, kMaxGroupKeysPerFuzz };
     FuzzDeviceTypeResolver mDeviceTypeResolver;
     chip::Access::AccessControl mAccessControl;
 };
