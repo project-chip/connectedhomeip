@@ -826,7 +826,9 @@ def generate_coverage_report(out_dir: Path, output_dir: Path, chip_root: Path,
 
     # Step 3: Run genhtml
     if not skip_genhtml:
-        _run_genhtml(filtered_info, html_dir, parallel_args, timeout)
+        _run_genhtml(
+            filtered_info, html_dir, parallel_args, timeout, chip_root=chip_root
+        )
 
     # Step 4: Parse info and generate json & markdown
     return _write_coverage_summaries(
@@ -839,6 +841,7 @@ def _run_genhtml(
     html_dir: Path,
     parallel_args: list[str],
     timeout: int,
+    chip_root: Path | None = None,
 ) -> None:
     t_genhtml = time.monotonic()
     # lcov 2.0 rejects 'range' (it is dropped there); out-of-range records
@@ -854,6 +857,8 @@ def _run_genhtml(
         "count",
         "mismatch",
         "category",
+        "unmapped",
+        "unused",
     ]
     base_genhtml_cmd = [
         "genhtml",
@@ -864,7 +869,18 @@ def _run_genhtml(
         "max_message_count=1000",
         "--header-title",
         "Matter Cirque Virtual-Home Coverage",
+        "--synthesize-missing",
     ]
+    if chip_root is not None:
+        resolved_root = str(chip_root.resolve())
+        for ci_prefix in (
+            "/__w/connectedhomeip/connectedhomeip",
+            "/home/runner/work/connectedhomeip/connectedhomeip",
+        ):
+            if resolved_root != ci_prefix:
+                base_genhtml_cmd.extend(
+                    ["--substitute", f"s#{ci_prefix}#{resolved_root}#g"]
+                )
     genhtml_cmd = [*base_genhtml_cmd, *parallel_args]
     try:
         res = run_with_supported_ignore_errors(
@@ -992,7 +1008,9 @@ def merge_coverage_tracefiles(
         skip_genhtml = True
 
     if not skip_genhtml:
-        _run_genhtml(filtered_info, html_dir, parallel_args, timeout)
+        _run_genhtml(
+            filtered_info, html_dir, parallel_args, timeout, chip_root=chip_root
+        )
 
     return _write_coverage_summaries(
         filtered_info,

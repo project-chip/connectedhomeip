@@ -460,15 +460,15 @@ jobs:
                 ANDROID_TARGET: ${{ matrix.target }}
                 CIRQUE_COVERAGE: '1'
               run: |
-                  for attempt in 1 2 3; do
+                  for attempt in 1 2 3 4 5; do
                     if third_party/java_deps/set_up_java_deps.sh; then
                       break
                     fi
-                    if [ "$attempt" -eq 3 ]; then
-                      echo "Failed to set up Java dependencies after 3 attempts" >&2
+                    if [ "$attempt" -eq 5 ]; then
+                      echo "Failed to set up Java dependencies after 5 attempts" >&2
                       exit 1
                     fi
-                    sleep $((attempt * 10))
+                    sleep $((attempt * 15))
                   done
                   export CCACHE_NOHASHDIR=1
                   export CCACHE_BASEDIR="$PWD"
