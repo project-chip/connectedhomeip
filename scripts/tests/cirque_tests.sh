@@ -324,6 +324,7 @@ function __cirquetest_generate_coverage_report() {
             --output-dir "$cov_dir" \
             --chip-root "$REPO_DIR" \
             "${extra_args[@]}" || echo "Warning: Coverage report generation failed"
+        sudo chown -R "$(id -u):$(id -g)" "$cov_dir" 2>/dev/null || true
     else
         python3 "$TEST_DIR/helper/coverage_report.py" \
             --out-dir "$out_dir" \
