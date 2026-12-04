@@ -603,9 +603,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                 ):
                     return False
             body_text = str(getattr(response, 'text', '') or '').lower()
-            if 'home not found' in body_text:
-                return False
-            return True
+            return 'home not found' not in body_text
         return getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404
 
     @staticmethod
