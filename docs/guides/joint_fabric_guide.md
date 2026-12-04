@@ -609,10 +609,14 @@ Ecosystem A, together with its cross-signed ICAC:
 [TOO]      }
 ```
 
-On the Ecosystem B Joint Fabric Controller application, the same checks
-(`jointfabricdatastore read node-list 11 1`, `onoff toggle 2 1`,
-`onoff toggle 22 1` and `jointfabricdatastore read admin-list 11 1`) should
-also succeed.
+On the Ecosystem B Joint Fabric Controller application, the same checks should
+also succeed. Once the JF materials are installed, jf-control-app of Ecosystem B
+runs every command on Fabric A, so use the anchor jf-admin-app (node 1) for the
+datastore reads (`jointfabricdatastore read node-list 1 1` and
+`jointfabricdatastore read admin-list 1 1`) and the same lighting targets
+(`onoff toggle 2 1` and `onoff toggle 22 1`). Node 11 is the Fabric-B node id of
+jf-admin-app of Ecosystem B and is no longer reachable from jf-control-app of
+Ecosystem B.
 
 ## Unit Testing Joint Fabric
 
