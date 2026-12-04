@@ -68,8 +68,8 @@ node:
 
 `<NodeId>` is the 64-bit node ID written as 16 uppercase hex digits. On Linux,
 these keys are stored in the file passed with `--KVS` (for example `jfa_a_kvs`).
-Deleting that file clears the node list. It also deletes the admin app's fabric entries,
-so the admin app must be commissioned again.
+Deleting that file clears the node list. It also deletes the admin app's fabric
+entries, so the admin app must be commissioned again.
 
 ## Bootstrap Joint Fabric Demo on Linux
 
