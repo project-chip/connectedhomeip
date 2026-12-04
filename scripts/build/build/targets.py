@@ -61,6 +61,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'doorbell',
     'electrical-energy-tariff',
     'electrical-sensor',
+    'electrical-surge-protector',
     'extended-color-light',
     'extractor-hood',
     'fan',
@@ -101,6 +102,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'water-leak-detector',
     'water-valve',
     'window-covering',
+    'window-covering-controller',
     # keep-sorted: end
 ]
 
@@ -211,8 +213,6 @@ def BuildHostTarget():
         TargetPart('electrical-protection', app=HostApp.ELECTRICAL_PROTECTION),
         TargetPart('microwave-oven', app=HostApp.MICROWAVE_OVEN),
         TargetPart('refrigerator', app=HostApp.REFRIGERATOR),
-        TargetPart('rvc', app=HostApp.RVC),
-        TargetPart('air-purifier', app=HostApp.AIR_PURIFIER),
         TargetPart('lit-icd', app=HostApp.LIT_ICD),
         TargetPart('air-quality-sensor', app=HostApp.AIR_QUALITY_SENSOR),
         TargetPart('network-manager', app=HostApp.NETWORK_MANAGER),
@@ -297,14 +297,12 @@ def BuildHostTarget():
     target.AppendModifier('unified', unified=True).OnlyIfRe(
         "-(" + "|".join([
             # keep-sorted start
-            'air-purifier',
             'bridge',
             'closure',
             'light',
             'lock',
             'microwave-oven',
             'ota-provider',
-            'rvc',
             'thermostat',
             'tv-app',
             'water-leak-detector',
@@ -712,8 +710,6 @@ def Buildcc32xxTarget():
     # apps
     target.AppendFixedTargets([
         TargetPart('lock', app=cc32xxApp.LOCK),
-        TargetPart('air-purifier', app=cc32xxApp.AIR_PURIFIER),
-
     ])
 
     return target

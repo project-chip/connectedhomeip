@@ -187,6 +187,14 @@ public:
      * to complete before returning.
      */
     void Stop();
+
+    /**
+     * @brief Waits for a stopped worker thread to finish its cleanup.
+     *
+     * The worker still uses the session's ClipInfo after Stop() returns, so call this before changing ClipInfo for the
+     * next session. Call only when the recorder is not running, from a thread other than the worker.
+     */
+    void WaitForWorkerExit();
     /// @}
 
     /**

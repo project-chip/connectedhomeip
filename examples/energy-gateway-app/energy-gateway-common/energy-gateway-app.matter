@@ -2280,8 +2280,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    callback attribute featureMap;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap default = 1;
+    callback attribute clusterRevision;
   }
 
   server cluster CommodityMetering {

@@ -82,3 +82,34 @@ jobs:
               uses: ./.github/actions/notify-slack-failure
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    cirque_python_unit_tests:
+        name: Cirque Python Unit Tests
+        if: github.actor != 'restyled-io[bot]'
+
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Detect changed paths
+              uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+              id: changed_paths
+              with:
+                  filters: |
+                      cirque_tests:
+                        - 'src/test_driver/linux-cirque/**'
+                        - '.github/workflows/unit_integration_test.yaml'
+            - name: Run Cirque Python unit tests
+              if: steps.changed_paths.outputs.cirque_tests == 'true'
+              run: |
+                  python3 -m venv .cirque-test-venv
+                  .cirque-test-venv/bin/pip install -c scripts/setup/requirements.constraints.txt requests==2.33.0 urllib3==2.8.0
+                  .cirque-test-venv/bin/python -m unittest discover -s src/test_driver/linux-cirque -p 'test_*.py' -v
+                  .cirque-test-venv/bin/python -m unittest discover -s src/test_driver/linux-cirque/helper -p 'test_*.py' -v
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}

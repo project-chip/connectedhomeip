@@ -78,7 +78,7 @@ jobs:
               run: |
                 echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> $GITHUB_ENV
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             - name: Checkout submodules & Bootstrap
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
@@ -274,7 +274,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
 
             # NOTE: we need bootstrap to be able to use ASAN symbolizer and get ASAN Stack traces
             - name: Checkout submodules & Bootstrap
@@ -443,7 +443,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
 
             # The gh-pages Allure history is handled several times over on this
             # runner (checkout, history copy, deploy clone), so free up disk first.
@@ -466,7 +466,7 @@ jobs:
                   annotate_only: true
 
             - name: Checkout gh-pages for Allure history
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
               with:
                   ref: gh-pages
                   path: gh-pages

@@ -36,8 +36,12 @@ public:
     virtual ~WiFiPAFLayerDelegate()                                                                       = default;
     virtual CHIP_ERROR WiFiPAFMessageReceived(WiFiPAFSession & RxInfo, System::PacketBufferHandle && msg) = 0;
     virtual CHIP_ERROR WiFiPAFMessageSend(WiFiPAFSession & TxInfo, System::PacketBufferHandle && msg)     = 0;
-    virtual CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo)                                  = 0;
-    virtual bool WiFiPAFResourceAvailable()                                                               = 0;
+    /**
+     * Cancels the platform publish or subscribe instance of a closing session. Returns CHIP_NO_ERROR only if the
+     * cancel succeeded; WiFiPAFLayer reports a closed publisher session only in that case.
+     */
+    virtual CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo) = 0;
+    virtual bool WiFiPAFResourceAvailable()                              = 0;
 };
 
 } // namespace WiFiPAF
