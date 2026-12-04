@@ -217,7 +217,10 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
         }
         imageProcessor->mPartialImageBytesHashed = 0;
         imageProcessor->mHashingPartialImage     = true;
-        if (DeviceLayer::PlatformMgr().ScheduleWork(HandleHashPartialImage, context) != CHIP_NO_ERROR)
+        // Each chunk is scheduled on the system layer, not as platform work: the POSIX event loop runs platform work, including
+        // work queued meanwhile, until none is left, so chunks queued there would hold off network and timer events until the
+        // whole partial image is hashed.
+        if (DeviceLayer::SystemLayer().ScheduleWork(HandleHashPartialImage, imageProcessor) != CHIP_NO_ERROR)
         {
             imageProcessor->StopHashingPartialImage();
             TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
@@ -228,9 +231,9 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
     imageProcessor->FinishPrepare();
 }
 
-void OTAImageProcessorImpl::HandleHashPartialImage(intptr_t context)
+void OTAImageProcessorImpl::HandleHashPartialImage(System::Layer * layer, void * context)
 {
-    auto * imageProcessor = reinterpret_cast<OTAImageProcessorImpl *>(context);
+    auto * imageProcessor = static_cast<OTAImageProcessorImpl *>(context);
     // A suspend, an abort or another prepare queued since the last chunk stopped the hashing.
     VerifyOrReturn(imageProcessor != nullptr && imageProcessor->mHashingPartialImage && imageProcessor->mDownloader != nullptr);
 
@@ -249,7 +252,7 @@ void OTAImageProcessorImpl::HandleHashPartialImage(intptr_t context)
     }
     if (imageProcessor->mPartialImage.good())
     {
-        if (DeviceLayer::PlatformMgr().ScheduleWork(HandleHashPartialImage, context) != CHIP_NO_ERROR)
+        if (DeviceLayer::SystemLayer().ScheduleWork(HandleHashPartialImage, imageProcessor) != CHIP_NO_ERROR)
         {
             imageProcessor->StopHashingPartialImage();
             TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
@@ -283,6 +286,8 @@ void OTAImageProcessorImpl::FinishPrepare()
 
 void OTAImageProcessorImpl::StopHashingPartialImage()
 {
+    // A chunk still scheduled would otherwise run for a later prepare and hash its partial image twice over.
+    DeviceLayer::SystemLayer().CancelTimer(HandleHashPartialImage, this);
     mHashingPartialImage = false;
     mPartialImage.close();
     mPartialImage.clear();

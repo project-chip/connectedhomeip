@@ -58,7 +58,7 @@ private:
     static void HandleAbort(intptr_t context);
     static void HandleSuspend(intptr_t context);
     static void HandleProcessBlock(intptr_t context);
-    static void HandleHashPartialImage(intptr_t context);
+    static void HandleHashPartialImage(System::Layer * layer, void * context);
 
     // Opens the image file for appending and reports the prepare to the downloader.
     void FinishPrepare();
@@ -96,7 +96,7 @@ private:
     bool mPayloadVerified       = false;
     // SHA-256 of the payload bytes in the image file, updated as blocks are written.
     Crypto::Hash_SHA256_stream mPayloadHash;
-    // The partial image being hashed in chunks by a resumed prepare, one scheduled work item per chunk.
+    // The partial image being hashed in chunks by a resumed prepare, one system layer work item per chunk.
     std::ifstream mPartialImage;
     uint64_t mPartialImageBytesHashed = 0;
     bool mHashingPartialImage         = false;
