@@ -29,6 +29,11 @@ CHIP_ERROR BridgedDeviceTranslator::TranslateAndExecute(EndpointId endpointId, c
         {
             return CHIP_ERROR_INVALID_ARGUMENT;
         }
+
+        constexpr size_t kEndpointTag          = 1;
+        constexpr size_t kDeviceInterfaceIdTag = 2;
+        constexpr size_t kDeviceTypeTag        = 3;
+
         const std::string device            = json["Device"].asString();
         const std::string deviceInterfaceId = json["DeviceInterfaceId"].asString();
         VerifyOrReturnError(!deviceInterfaceId.empty(), CHIP_ERROR_INVALID_ARGUMENT);
@@ -48,10 +53,10 @@ CHIP_ERROR BridgedDeviceTranslator::TranslateAndExecute(EndpointId endpointId, c
         TlvMessageBuffer message(device.size() + deviceInterfaceId.size());
         TLV::TLVType outerType;
         ReturnErrorOnFailure(message.Writer().StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outerType));
-        ReturnErrorOnFailure(message.Writer().Put(TLV::ContextTag(1), endpointId));
-        ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(2), CharSpan(device.data(), device.size())));
-        ReturnErrorOnFailure(
-            message.Writer().PutString(TLV::ContextTag(3), CharSpan(deviceInterfaceId.data(), deviceInterfaceId.size())));
+        ReturnErrorOnFailure(message.Writer().Put(TLV::ContextTag(kEndpointTag), endpointId));
+        ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(kDeviceInterfaceIdTag),
+                                                        CharSpan(deviceInterfaceId.data(), deviceInterfaceId.size())));
+        ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(kDeviceTypeTag), CharSpan(device.data(), device.size())));
         ReturnErrorOnFailure(message.Writer().EndContainer(outerType));
 
         ByteSpan payload;
