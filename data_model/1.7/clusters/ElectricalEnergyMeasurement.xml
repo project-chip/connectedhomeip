@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-Copyright (C) Connectivity Standards Alliance (2025). All rights reserved.
+Copyright (C) Connectivity Standards Alliance (2026). All rights reserved.
 The information within this document is the property of the Connectivity
 Standards Alliance and its use and disclosure are restricted, except as
 expressly set forth herein.
@@ -139,10 +139,10 @@ Davis, CA 95616, USA
       <item value="14" name="ElectricalEnergy" summary="Electrical energy in milliwatt-hours (mWh)">
         <mandatoryConform/>
       </item>
-      <item value="15" name="ReactiveEnergy" summary="Reactive power in millivolt-amp-hours reactive (mVARh)">
+      <item value="15" name="ReactiveEnergy" summary="Reactive energy in millivolt-amp-hours reactive (mVARh)">
         <mandatoryConform/>
       </item>
-      <item value="16" name="ApparentEnergy" summary="Apparent power in millivolt-amp-hours (mVAh)">
+      <item value="16" name="ApparentEnergy" summary="Apparent energy in millivolt-amp-hours (mVAh)">
         <mandatoryConform/>
       </item>
     </enum>
@@ -273,7 +273,7 @@ Davis, CA 95616, USA
         </optionalConform>
         <constraint>
           <max>
-            <field name="PercentTypical"/>
+            <field name="PercentMax"/>
           </max>
         </constraint>
       </field>

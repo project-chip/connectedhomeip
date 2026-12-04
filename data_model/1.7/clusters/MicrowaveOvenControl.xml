@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-Copyright (C) Connectivity Standards Alliance (2025). All rights reserved.
+Copyright (C) Connectivity Standards Alliance (2026). All rights reserved.
 The information within this document is the property of the Connectivity
 Standards Alliance and its use and disclosure are restricted, except as
 expressly set forth herein.
@@ -223,9 +223,12 @@ Davis, CA 95616, USA
         </constraint>
       </field>
       <field id="3" name="WattSettingIndex" type="uint8">
-        <optionalConform choice="b" more="true" min="1">
-          <feature name="WATTS"/>
-        </optionalConform>
+        <otherwiseConform>
+          <provisionalConform/>
+          <optionalConform choice="b" more="true" min="1">
+            <feature name="WATTS"/>
+          </optionalConform>
+        </otherwiseConform>
         <constraint>
           <desc/>
         </constraint>

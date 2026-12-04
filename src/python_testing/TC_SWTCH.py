@@ -37,6 +37,8 @@
 #       --app-pipe /tmp/switch_2_2_fifo
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 12 seconds.
+#     tags: [slow]
 #   run2:
 #     app: ${ALL_CLUSTERS_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json --app-pipe /tmp/switch_fifo
@@ -55,6 +57,8 @@
 #       --app-pipe /tmp/switch_fifo
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 46 seconds.
+#     tags: [slow]
 #   run3:
 #     app: ${ALL_CLUSTERS_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json --app-pipe /tmp/switch_fifo
@@ -73,6 +77,8 @@
 #       --app-pipe /tmp/switch_fifo
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 35 seconds.
+#     tags: [slow]
 # === END CI TEST ARGUMENTS ===
 #
 # These tests run on every endpoint regardless of whether a switch is present because they are set up to auto-select.
@@ -299,7 +305,7 @@ class TC_SwitchTests(MatterTestCommissionedDevice):
         return False
 
     def steps_TC_SWTCH_2_2(self):
-        return [TestStep(1, test_plan_support.commission_if_required(), "", is_commissioning=True),
+        return [TestStep(1, test_plan_support.commission_if_required(), ""),
                 TestStep(2, "Set up subscription to all events and attributes of Switch cluster on the endpoint"),
                 TestStep(3, "Operator sets switch to first position on the DUT"),
                 TestStep(4, "TH reads the CurrentPosition attribute from the DUT.", "Verify that the value is 0."),
@@ -409,7 +415,7 @@ class TC_SwitchTests(MatterTestCommissionedDevice):
         attrib_listener.await_all_final_values_reported(expected_final_value, timeout_sec=post_prompt_settle_delay_seconds)
 
     def steps_TC_SWTCH_2_3(self):
-        return [TestStep(1, test_plan_support.commission_if_required(), "", is_commissioning=True),
+        return [TestStep(1, test_plan_support.commission_if_required(), ""),
                 TestStep(2, "Set up subscription to all events of Switch cluster on the endpoint"),
                 TestStep(3, "Operator does not operate switch on the DUT"),
                 TestStep(4, "TH reads the CurrentPosition attribute from the DUT", "Verify that the value is 0"),
@@ -488,7 +494,7 @@ class TC_SwitchTests(MatterTestCommissionedDevice):
         return "[TC-SWTCH-2.4] Momentary Switch Long Press Verification"
 
     def steps_TC_SWTCH_2_4(self):
-        return [TestStep(1, test_plan_support.commission_if_required(), "", is_commissioning=True),
+        return [TestStep(1, test_plan_support.commission_if_required(), ""),
                 TestStep(2, "Set up subscription to all events and attributes of Switch cluster on the endpoint"),
                 TestStep(3, "Operator does not operate switch on the DUT"),
                 TestStep(4, "TH reads the CurrentPosition attribute from the DUT", "Verify that the value is 0"),
@@ -585,7 +591,7 @@ class TC_SwitchTests(MatterTestCommissionedDevice):
                                            sequence=expected_events, timeout_sec=post_prompt_settle_delay_seconds)
 
     def steps_TC_SWTCH_2_5(self):
-        return [TestStep(1, test_plan_support.commission_if_required(), "", is_commissioning=True),
+        return [TestStep(1, test_plan_support.commission_if_required(), ""),
                 TestStep(2, "Set up a subscription to all Switch cluster events"),
                 TestStep(3, "Operate does not operate the switch on the DUT"),
                 TestStep("4a", "Operator operates switch (press briefly) associated with position 1 on the DUT then release switch from DUT",
@@ -778,7 +784,7 @@ class TC_SwitchTests(MatterTestCommissionedDevice):
         asserts.assert_equal(event.totalNumberOfPressesCounted, 1, "Unexpected count on MultiPressComplete")
 
     def steps_TC_SWTCH_2_6(self):
-        return [TestStep(1, test_plan_support.commission_if_required(), is_commissioning=True),
+        return [TestStep(1, test_plan_support.commission_if_required()),
                 TestStep(2, "Set up subscription to all Switch cluster events"),
                 TestStep(3, "Operator does not operate switch on the DUT"),
                 TestStep("4a", "Operator operates switch (press briefly) associated with position 1 on the DUT then release switch from DUT",
