@@ -315,8 +315,11 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
             {
                 ChipLogError(JointFabric, "Failed to verify trust against commissioning fabric administrator");
                 commandHandler->AddStatus(cachedPath, Status::Failure);
-                // No fail-safe was armed for this attempt, so nothing else would release its owner.
-                mJCMOwner.Abort();
+                // Release the owner only if no fail-safe is armed on this fabric. For a repeat
+                // Announce of an attempt already under way, the armed fail-safe's expiry (or
+                // CommissioningComplete) must still find the owner so it can clean up.
+                mJCMOwner.OnVerificationFailed(accessingFabricIndex,
+                                               Server::GetInstance().GetFailSafeContext().IsFailSafeArmed(accessingFabricIndex));
             }
         }
 

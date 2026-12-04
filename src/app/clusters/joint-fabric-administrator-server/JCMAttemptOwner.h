@@ -38,6 +38,8 @@ namespace JointFabricAdministrator {
  *   owning fabric. The JF materials and peer identity are kept, since the attempt succeeded.
  * - Abort() releases the owner when the attempt fails before a fail-safe is armed for it (for
  *   example when trust verification of the Announce fails).
+ * - OnVerificationFailed() releases the owner on a failed Announce verification only when no
+ *   fail-safe is armed on the owning fabric; otherwise the armed fail-safe keeps the rollback.
  * - While an owner is active, an attempt from another fabric must be rejected (see
  *   CanBeginFor()), so it cannot take over the owner of an attempt that is still in progress.
  * - ConsumeFailSafeExpiry() returns true (and releases the owner) only when the expired fail-safe
@@ -55,6 +57,21 @@ public:
 
     // Releases the owner of an attempt that ended without a fail-safe expiry or a completion.
     void Abort() { mOwner.reset(); }
+
+    // Called when the trust verification of an Announce from fabricIndex fails. A fail-safe armed
+    // on that fabric means an attempt is already under way (for example a repeat Announce after
+    // JF materials were installed); its expiry or CommissioningComplete releases the owner and
+    // cleans up, so the owner is kept. Without an armed fail-safe nothing else would release it.
+    // Returns true if the owner was released.
+    bool OnVerificationFailed(FabricIndex fabricIndex, bool failSafeArmedOnFabric)
+    {
+        if (!IsOwnedBy(fabricIndex) || failSafeArmedOnFabric)
+        {
+            return false;
+        }
+        mOwner.reset();
+        return true;
+    }
 
     // Returns true if the owner was released.
     bool OnCommissioningComplete(FabricIndex fabricIndex)

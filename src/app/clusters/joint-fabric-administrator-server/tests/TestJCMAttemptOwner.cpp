@@ -106,4 +106,38 @@ TEST(TestJCMAttemptOwner, AbortReleasesOwner)
     EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kJCMFabric));
 }
 
+TEST(TestJCMAttemptOwner, FailedFreshAnnounceReleasesOwner)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    // No fail-safe armed yet: nothing else would release the owner.
+    EXPECT_TRUE(owner.OnVerificationFailed(kJCMFabric, false));
+    EXPECT_FALSE(owner.IsActive());
+    EXPECT_TRUE(owner.CanBeginFor(kOtherFabric));
+}
+
+TEST(TestJCMAttemptOwner, FailedRepeatAnnounceKeepsOwnerForExpiryCleanup)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    // The fail-safe is armed and JF materials may be installed. The same fabric repeats Announce
+    // and its verification fails.
+    EXPECT_TRUE(owner.CanBeginFor(kJCMFabric));
+    owner.Begin(kJCMFabric);
+    EXPECT_FALSE(owner.OnVerificationFailed(kJCMFabric, true));
+    EXPECT_TRUE(owner.IsOwnedBy(kJCMFabric));
+    EXPECT_FALSE(owner.CanBeginFor(kOtherFabric));
+    // The armed fail-safe's expiry still owns the rollback.
+    EXPECT_TRUE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+    EXPECT_FALSE(owner.IsActive());
+}
+
+TEST(TestJCMAttemptOwner, FailedVerificationFromNonOwnerIsIgnored)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    EXPECT_FALSE(owner.OnVerificationFailed(kOtherFabric, false));
+    EXPECT_TRUE(owner.IsOwnedBy(kJCMFabric));
+}
+
 } // namespace
