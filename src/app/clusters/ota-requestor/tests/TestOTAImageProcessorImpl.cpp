@@ -233,6 +233,84 @@ TEST_F(TestOTAImageProcessorImpl, ResumedPartialImageIsHashedInItsOwnWorkItems)
     EXPECT_EQ(mDownloader.mPrepareStatus, CHIP_NO_ERROR);
 }
 
+// The chunks are system layer work, so other system layer events, such as network I/O and timers, run between them. Platform
+// work would not do: the POSIX event loop runs it until none is left, work queued meanwhile included, so the whole partial image
+// would be hashed before any other event.
+TEST_F(TestOTAImageProcessorImpl, ResumedPartialImageLetsOtherEventsRunBetweenChunks)
+{
+    // A payload of several hash chunks. Its size takes two bytes in the header, so the header is one byte longer than kHeader.
+    constexpr size_t kLargePayloadSize = 3 * 4096 + 100;
+    constexpr size_t kLargeHeaderSize  = sizeof(kHeader) + 1;
+    constexpr size_t kPayloadSizeTag   = 37;
+    mImage.assign(std::begin(kHeader), std::begin(kHeader) + kPayloadSizeTag);
+    const uint8_t payloadSize[] = { 0x25, 0x04, static_cast<uint8_t>(kLargePayloadSize & 0xff),
+                                    static_cast<uint8_t>(kLargePayloadSize >> 8) };
+    mImage.insert(mImage.end(), std::begin(payloadSize), std::end(payloadSize));
+    mImage.insert(mImage.end(), std::begin(kHeader) + kPayloadSizeTag + 3, std::end(kHeader));
+    ASSERT_EQ(mImage.size(), kLargeHeaderSize);
+    // The total size and the header size, little endian, and the digest, which moves with the TLV.
+    const uint64_t totalSize = kLargeHeaderSize + kLargePayloadSize;
+    for (size_t i = 0; i < 8; i++)
+    {
+        mImage[4 + i] = static_cast<uint8_t>(totalSize >> (8 * i));
+    }
+    mImage[12] = static_cast<uint8_t>(kLargeHeaderSize - 16);
+    for (size_t i = 0; i < kLargePayloadSize; i++)
+    {
+        mImage.push_back(static_cast<uint8_t>(i * 7));
+    }
+    ASSERT_EQ(Crypto::Hash_SHA256(&mImage[kLargeHeaderSize], kLargePayloadSize, &mImage[kDigestOffset + 1]), CHIP_NO_ERROR);
+
+    // Download all but the last 100 bytes of the payload, then suspend.
+    Prepare();
+    constexpr size_t kLargeBlockSize = 1024;
+    const size_t resumeAt            = mImage.size() - 100;
+    for (size_t offset = 0; offset < resumeAt; offset += kLargeBlockSize)
+    {
+        ByteSpan block(&mImage[offset], std::min(kLargeBlockSize, resumeAt - offset));
+        ASSERT_EQ(mProcessor.ProcessBlock(block), CHIP_NO_ERROR);
+        Drain();
+    }
+    Suspend();
+    ASSERT_EQ(mProcessor.GetResumeOffset(), resumeAt);
+
+    // Right after the prepare work, schedule a system layer event and record whether the prepare had completed when it ran.
+    static CHIP_ERROR sStatusWhenEventRan;
+    static bool sEventRan;
+    sStatusWhenEventRan        = CHIP_NO_ERROR;
+    sEventRan                  = false;
+    mDownloader.mPrepareStatus = CHIP_ERROR_INTERNAL;
+    ASSERT_EQ(mProcessor.PrepareDownloadFrom(resumeAt), CHIP_NO_ERROR);
+    ASSERT_EQ(DeviceLayer::PlatformMgr().ScheduleWork(
+                  [](intptr_t arg) {
+                      EXPECT_EQ(DeviceLayer::SystemLayer().ScheduleWork(
+                                    [](System::Layer *, void * downloader) {
+                                        sEventRan           = true;
+                                        sStatusWhenEventRan = static_cast<FakeDownloader *>(downloader)->mPrepareStatus;
+                                    },
+                                    reinterpret_cast<void *>(arg)),
+                                CHIP_NO_ERROR);
+                  },
+                  reinterpret_cast<intptr_t>(&mDownloader)),
+              CHIP_NO_ERROR);
+    for (int i = 0; i < 64 && mDownloader.mPrepareStatus == CHIP_ERROR_INTERNAL; i++)
+    {
+        Drain();
+    }
+
+    ASSERT_TRUE(sEventRan);
+    EXPECT_EQ(sStatusWhenEventRan, CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(mDownloader.mPrepareStatus, CHIP_NO_ERROR);
+
+    // The resumed image completes and passes its check.
+    ByteSpan rest(&mImage[resumeAt], mImage.size() - resumeAt);
+    ASSERT_EQ(mProcessor.ProcessBlock(rest), CHIP_NO_ERROR);
+    Drain();
+    Complete();
+    ASSERT_EQ(mDownloader.mFinalizeResults.size(), 1u);
+    EXPECT_EQ(mDownloader.mFinalizeResults[0], CHIP_NO_ERROR);
+}
+
 TEST_F(TestOTAImageProcessorImpl, FinalizeTwiceKeepsTheVerifiedResult)
 {
     Prepare();
