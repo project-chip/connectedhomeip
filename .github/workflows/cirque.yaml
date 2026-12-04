@@ -76,6 +76,7 @@ jobs:
                 restore-keys: |
                   cirque-linux-${{ matrix.name }}-ccache-${{ runner.os }}-
             - name: Build Linux Cirque target
+              shell: bash
               env:
                 GITHUB_ACTION_RUN: '1'
                 CIRQUE_COVERAGE: '1'
@@ -181,6 +182,7 @@ jobs:
                 restore-keys: |
                   cirque-linux-all-clusters-ccache-${{ runner.os }}-
             - name: Build Linux all-clusters-app
+              shell: bash
               env:
                 GITHUB_ACTION_RUN: '1'
                 CIRQUE_COVERAGE: '1'
@@ -452,6 +454,7 @@ jobs:
                 restore-keys: |
                   cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-
             - name: Build Android x64 APK
+              shell: bash
               env:
                 ANDROID_TARGET: ${{ matrix.target }}
                 CIRQUE_COVERAGE: '1'
