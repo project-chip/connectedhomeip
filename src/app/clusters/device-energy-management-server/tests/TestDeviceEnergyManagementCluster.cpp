@@ -28,8 +28,8 @@
 #include <clusters/DeviceEnergyManagement/Commands.h>
 #include <clusters/DeviceEnergyManagement/Events.h>
 #include <clusters/DeviceEnergyManagement/Metadata.h>
-#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <lib/support/TimeUtils.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <system/RAIIMockClock.h>
 #include <system/SystemClock.h>
 
