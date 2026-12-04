@@ -478,9 +478,9 @@ DataModel::ActionReturnStatus DeviceEnergyManagementCluster::HandleStartTimeAdju
     }
 
     // Subtract only after checking the order, so neither the comparison nor the later end-time update can wrap.
-    if (commandData.requestedStartTime > latestEndTimeEpoch || duration > latestEndTimeEpoch - commandData.requestedStartTime)
+    if (commandData.requestedStartTime > latestEndTimeEpoch || duration >= latestEndTimeEpoch - commandData.requestedStartTime)
     {
-        ChipLogError(Zcl, "DEM: Bad requestedStartTime %" PRIu32 " with duration %" PRIu32 ", exceeds latestEndTime %" PRIu32 ".",
+        ChipLogError(Zcl, "DEM: Bad requestedStartTime %" PRIu32 " with duration %" PRIu32 ", reaches latestEndTime %" PRIu32 ".",
                      commandData.requestedStartTime, duration, latestEndTimeEpoch);
         return Status::ConstraintError;
     }

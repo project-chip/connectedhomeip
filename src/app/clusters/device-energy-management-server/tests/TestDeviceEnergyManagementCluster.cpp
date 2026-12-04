@@ -794,6 +794,12 @@ TEST_F(TestDeviceEnergyManagementCluster, TestStartTimeAdjustRequest)
     command.requestedStartTime = 1200;
     EXPECT_FALSE(tester.Invoke(Commands::StartTimeAdjustRequest::Id, command).IsSuccess());
 
+    // Start time that makes end equal latestEndTime (2100) - rejected
+    command.requestedStartTime = 1100;
+    EXPECT_EQ(tester.Invoke(Commands::StartTimeAdjustRequest::Id, command).GetStatusCode(),
+              Protocols::InteractionModel::ClusterStatusCode(Protocols::InteractionModel::Status::ConstraintError));
+    EXPECT_EQ(mockDelegate.startTimeAdjustCalls, 0u);
+
     // Valid start time within range - succeeds
     command.requestedStartTime = 1000;
     EXPECT_TRUE(tester.Invoke(Commands::StartTimeAdjustRequest::Id, command).IsSuccess());
