@@ -298,4 +298,25 @@ TEST_F(TestWebRTCTransportProviderCluster, TestFabricRemovedTearsDownSessions)
     ASSERT_EQ(fabricHelper.TearDownTestFabric(fabric2), CHIP_NO_ERROR);
 }
 
+TEST_F(TestWebRTCTransportProviderCluster, TestRejectsEmptyICECandidates)
+{
+    TestServerClusterContext context;
+    MockWebRTCTransportProviderDelegate mockDelegate;
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
+
+    ClusterTester tester(server);
+    Commands::ProvideICECandidates::Type request;
+    request.webRTCSessionID = 1;
+    request.ICECandidates   = DataModel::List<ICECandidateStruct>();
+
+    auto response =
+        tester.Invoke<Commands::ProvideICECandidates::Type, DataModel::NullObjectType>(Commands::ProvideICECandidates::Id, request);
+    EXPECT_EQ(response.GetStatusCode(),
+              Protocols::InteractionModel::ClusterStatusCode(Protocols::InteractionModel::Status::ConstraintError));
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 } // namespace
