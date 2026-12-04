@@ -17,7 +17,6 @@
 package chip.devicecontroller.cluster.structs
 
 import chip.devicecontroller.cluster.*
-import java.util.Optional
 import matter.tlv.ContextSpecificTag
 import matter.tlv.Tag
 import matter.tlv.TlvReader
@@ -30,7 +29,7 @@ class ProximityRangingClusterRangingCapabilitiesStruct(
   val supportedRangingRoles: UInt,
   val RDRCapability: UInt,
   val periodicRangingSupport: Boolean,
-  val maxConcurrentSessions: Optional<UInt>,
+  val maxConcurrentSessions: UInt,
 ) {
   override fun toString(): String = buildString {
     append("ProximityRangingClusterRangingCapabilitiesStruct {\n")
@@ -53,10 +52,7 @@ class ProximityRangingClusterRangingCapabilitiesStruct(
       put(ContextSpecificTag(TAG_SUPPORTED_RANGING_ROLES), supportedRangingRoles)
       put(ContextSpecificTag(TAG_RDR_CAPABILITY), RDRCapability)
       put(ContextSpecificTag(TAG_PERIODIC_RANGING_SUPPORT), periodicRangingSupport)
-      if (maxConcurrentSessions.isPresent) {
-        val optmaxConcurrentSessions = maxConcurrentSessions.get()
-        put(ContextSpecificTag(TAG_MAX_CONCURRENT_SESSIONS), optmaxConcurrentSessions)
-      }
+      put(ContextSpecificTag(TAG_MAX_CONCURRENT_SESSIONS), maxConcurrentSessions)
       endStructure()
     }
   }
@@ -82,12 +78,7 @@ class ProximityRangingClusterRangingCapabilitiesStruct(
       val RDRCapability = tlvReader.getUInt(ContextSpecificTag(TAG_RDR_CAPABILITY))
       val periodicRangingSupport =
         tlvReader.getBoolean(ContextSpecificTag(TAG_PERIODIC_RANGING_SUPPORT))
-      val maxConcurrentSessions =
-        if (tlvReader.isNextTag(ContextSpecificTag(TAG_MAX_CONCURRENT_SESSIONS))) {
-          Optional.of(tlvReader.getUInt(ContextSpecificTag(TAG_MAX_CONCURRENT_SESSIONS)))
-        } else {
-          Optional.empty()
-        }
+      val maxConcurrentSessions = tlvReader.getUInt(ContextSpecificTag(TAG_MAX_CONCURRENT_SESSIONS))
 
       tlvReader.exitContainer()
 

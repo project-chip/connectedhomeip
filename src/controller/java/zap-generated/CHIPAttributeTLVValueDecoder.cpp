@@ -42799,25 +42799,12 @@ jobject DecodeAttributeValue(const app::ConcreteAttributePath & aPath, TLV::TLVR
                     newElement_0_periodicRangingSupportClassName.c_str(), newElement_0_periodicRangingSupportCtorSignature.c_str(),
                     jninewElement_0_periodicRangingSupport, newElement_0_periodicRangingSupport);
                 jobject newElement_0_maxConcurrentSessions;
-                if (!entry_0.maxConcurrentSessions.HasValue())
-                {
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr,
-                                                                                               newElement_0_maxConcurrentSessions);
-                }
-                else
-                {
-                    jobject newElement_0_maxConcurrentSessionsInsideOptional;
-                    std::string newElement_0_maxConcurrentSessionsInsideOptionalClassName     = "java/lang/Integer";
-                    std::string newElement_0_maxConcurrentSessionsInsideOptionalCtorSignature = "(I)V";
-                    jint jninewElement_0_maxConcurrentSessionsInsideOptional =
-                        static_cast<jint>(entry_0.maxConcurrentSessions.Value());
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
-                        newElement_0_maxConcurrentSessionsInsideOptionalClassName.c_str(),
-                        newElement_0_maxConcurrentSessionsInsideOptionalCtorSignature.c_str(),
-                        jninewElement_0_maxConcurrentSessionsInsideOptional, newElement_0_maxConcurrentSessionsInsideOptional);
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(
-                        newElement_0_maxConcurrentSessionsInsideOptional, newElement_0_maxConcurrentSessions);
-                }
+                std::string newElement_0_maxConcurrentSessionsClassName     = "java/lang/Integer";
+                std::string newElement_0_maxConcurrentSessionsCtorSignature = "(I)V";
+                jint jninewElement_0_maxConcurrentSessions                  = static_cast<jint>(entry_0.maxConcurrentSessions);
+                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
+                    newElement_0_maxConcurrentSessionsClassName.c_str(), newElement_0_maxConcurrentSessionsCtorSignature.c_str(),
+                    jninewElement_0_maxConcurrentSessions, newElement_0_maxConcurrentSessions);
 
                 {
                     jclass rangingCapabilitiesStructStructClass_1;
@@ -42834,7 +42821,7 @@ jobject DecodeAttributeValue(const app::ConcreteAttributePath & aPath, TLV::TLVR
                     err = chip::JniReferences::GetInstance().FindMethod(
                         env, rangingCapabilitiesStructStructClass_1, "<init>",
                         "(Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/"
-                        "Boolean;Ljava/util/Optional;)V",
+                        "Boolean;Ljava/lang/Integer;)V",
                         &rangingCapabilitiesStructStructCtor_1);
                     if (err != CHIP_NO_ERROR || rangingCapabilitiesStructStructCtor_1 == nullptr)
                     {

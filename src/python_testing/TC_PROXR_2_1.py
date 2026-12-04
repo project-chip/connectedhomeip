@@ -84,12 +84,6 @@ class TC_PROXR_2_1(MatterTestCommissionedDevice, ProximityRangingTestBase):
         ]
 
     def _assert_max_concurrent_sessions(self, cap):
-        # MaxConcurrentSessions is treated as MANDATORY here: the field is planned to
-        # change from optional to mandatory in the spec, so this test holds devices to
-        # that now. NOTE the deliberate divergence from the current SDK data model,
-        # which still declares `optional int8u maxConcurrentSessions = 6` in
-        # RangingCapabilitiesStruct - do not relax this assertion back to a
-        # present-only check; it is ahead of the data model on purpose.
         # The bound is the plan's own wording for steps 2a/2b/2c ("Verify the
         # MaxConcurrentSessions field is greater than 0"), so a device supporting
         # exactly one concurrent session is conformant.

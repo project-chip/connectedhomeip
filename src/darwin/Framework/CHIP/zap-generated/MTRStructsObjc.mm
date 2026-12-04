@@ -9878,7 +9878,7 @@ NS_ASSUME_NONNULL_BEGIN
 
         _periodicRangingSupport = @(0);
 
-        _maxConcurrentSessions = nil;
+        _maxConcurrentSessions = @(0);
     }
     return self;
 }

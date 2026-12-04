@@ -9784,7 +9784,7 @@ provisional cluster ProximityRanging = 1075 {
     RangingRoleSupportBitmap supportedRangingRoles = 3;
     RDRCapabilityEnum RDRCapability = 4;
     boolean periodicRangingSupport = 5;
-    optional int8u maxConcurrentSessions = 6;
+    int8u maxConcurrentSessions = 6;
   }
 
   struct RangingConstraintStruct {

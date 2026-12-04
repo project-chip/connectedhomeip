@@ -222,10 +222,7 @@ Structs::RangingCapabilitiesStruct::Type LoggingRangingAdapter::GetCapabilities(
     // technology (query the radio driver); do not hard-code both.
     capabilities.supportedRangingRoles =
         BitMask<RangingRoleSupportBitmap>(RangingRoleSupportBitmap::kInitiatorSupport, RangingRoleSupportBitmap::kResponderSupport);
-    // MaxConcurrentSessions is Optional<> in the current data model but is treated
-    // as mandatory by the cert tests (it is planned to become mandatory in the
-    // spec), so the stub always reports it.
-    capabilities.maxConcurrentSessions.SetValue(kDefaultMaxConcurrentSessions);
+    capabilities.maxConcurrentSessions = kDefaultMaxConcurrentSessions;
     switch (mTechnology)
     {
     case RangingTechEnum::kWiFiNextGenerationRanging:
