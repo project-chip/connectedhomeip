@@ -270,6 +270,16 @@ constexpr std::array<MatterCDSigningKey, 6> gCdSigningKeys = { {
     { FixedByteSpan<20>{ gCdSigningKey005Kid }, FixedByteSpan<65>{ gCdSigningKey005PubkeyBytes } },
 } };
 
+bool IsCsaCdRootCert(const ByteSpan & derCertBytes)
+{
+    return derCertBytes.data_equal(ByteSpan(gCdRootCert));
+}
+
+bool HasPaiFormat(const ByteSpan & derCertBytes)
+{
+    return VerifyAttestationCertificateFormat(derCertBytes, AttestationCertType::kPAI) == CHIP_NO_ERROR;
+}
+
 struct TestAttestationTrustStore final : public ArrayAttestationTrustStore
 {
     TestAttestationTrustStore() : ArrayAttestationTrustStore(GetTestPaaRootStore().data(), GetTestPaaRootStore().size()) {}
@@ -617,6 +627,13 @@ void DefaultDACVerifier::VerifyAttestationInformation(const DeviceAttestationVer
             ExitNow();
         }
 
+        if (IsCsaCdRootCert(paaDerBuffer))
+        {
+            attestationError = AttestationVerificationResult::kPaaNotFound;
+            ChipLogError(NotSpecified, "The CSA CD root is not a PAA");
+            ExitNow();
+        }
+
         if (AreVerboseLogsEnabled())
         {
             // PAA details following the DAC/PAI above.
@@ -903,6 +920,14 @@ CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & kid, const Crypto
 {
     VerifyOrReturnError(kid.size() <= SingleKeyEntry::kMaxKidSize, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!kid.empty(), CHIP_ERROR_INVALID_ARGUMENT);
+
+    P256PublicKey heldKey;
+    if (LookupVerifyingKey(kid, heldKey) == CHIP_NO_ERROR)
+    {
+        VerifyOrReturnError(heldKey.Matches(pubKey), CHIP_ERROR_INVALID_ARGUMENT);
+        return CHIP_NO_ERROR;
+    }
+
     VerifyOrReturnError(mNumTrustedKeys != kMaxNumTrustedKeys, CHIP_ERROR_NO_MEMORY);
 
     auto & entry = mTrustedKeys[mNumTrustedKeys];
@@ -928,11 +953,17 @@ CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & derCertBytes)
     {
         // Verify cert against CSA CD root of trust.
         CertificateChainValidationResult chainValidationResult;
-        VerifyOrReturnError(CHIP_NO_ERROR ==
-                                ValidateCertificateChain(gCdRootCert, sizeof(gCdRootCert), nullptr, 0, derCertBytes.data(),
-                                                         derCertBytes.size(), chainValidationResult),
-                            CHIP_ERROR_INVALID_ARGUMENT);
-        VerifyOrReturnError(chainValidationResult == CertificateChainValidationResult::kSuccess, CHIP_ERROR_INVALID_ARGUMENT);
+        CHIP_ERROR err = ValidateCertificateChain(gCdRootCert, sizeof(gCdRootCert), nullptr, 0, derCertBytes.data(),
+                                                  derCertBytes.size(), chainValidationResult);
+        if (err != CHIP_NO_ERROR || chainValidationResult != CertificateChainValidationResult::kSuccess)
+        {
+            if (HasPaiFormat(derCertBytes))
+            {
+                ChipLogProgress(SecureChannel, "Skipping a PAI given as a CD signing certificate");
+                return CHIP_NO_ERROR;
+            }
+            return CHIP_ERROR_INVALID_ARGUMENT;
+        }
     }
 
     return AddTrustedKey(kidSpan, pubKey);
