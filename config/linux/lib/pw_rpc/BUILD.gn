@@ -21,10 +21,11 @@ import("$dir_pw_build/target_types.gni")
 # payload plus protobuf field and pw_rpc packet overhead). The pw_rpc default
 # PW_RPC_ENCODING_BUFFER_SIZE_BYTES of 512 is too small and the encode fails
 # with "stream full". Raise the encoding buffer so the full message fits.
+# Only the buffer size is changed: the pw_rpc global mutex stays enabled (the
+# Pigweed default), because the RPC client receives packets on its own thread.
 config("large_encoding_buffer_config") {
   defines = [
-    "PW_RPC_USE_GLOBAL_MUTEX=0",
-    "PW_RPC_YIELD_MODE=PW_RPC_YIELD_MODE_BUSY_LOOP",
+    "PW_RPC_USE_GLOBAL_MUTEX=1",
     "PW_RPC_ENCODING_BUFFER_SIZE_BYTES=1024",
   ]
 }
