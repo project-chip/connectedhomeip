@@ -143,8 +143,9 @@ class TestThreadBROpenThreadUbus(MatterBaseTest):
 
         LOGGER.info("SetActiveDatasetRequest provisions otbr, and completes once otbr reports Attached")
         first = dataset(0x10000)
-        await self.send_single_cmd(cmd=Clusters.GeneralCommissioning.Commands.ArmFailSafe(expiryLengthSeconds=60, breadcrumb=1),
-                                   endpoint=0)
+        response = await self.send_single_cmd(
+            cmd=Clusters.GeneralCommissioning.Commands.ArmFailSafe(expiryLengthSeconds=60, breadcrumb=1), endpoint=0)
+        asserts.assert_equal(response.errorCode, Clusters.GeneralCommissioning.Enums.CommissioningErrorEnum.kOk)
         request = asyncio.create_task(self.send_single_cmd(
             cmd=TBRM.Commands.SetActiveDatasetRequest(activeDataset=first, breadcrumb=2), timedRequestTimeoutMs=5000))
         provision = await otbr.wait_event("provision")
@@ -153,7 +154,8 @@ class TestThreadBROpenThreadUbus(MatterBaseTest):
         asserts.assert_false(done, "SetActiveDatasetRequest completed before otbr reported Attached")
         await otbr.command(set={"Attached": True}, notify="state")
         await request
-        await self.send_single_cmd(cmd=Clusters.GeneralCommissioning.Commands.CommissioningComplete(), endpoint=0)
+        response = await self.send_single_cmd(cmd=Clusters.GeneralCommissioning.Commands.CommissioningComplete(), endpoint=0)
+        asserts.assert_equal(response.errorCode, Clusters.GeneralCommissioning.Enums.CommissioningErrorEnum.kOk)
 
         asserts.assert_true(await self.read_tbrm(TBRM.Attributes.InterfaceEnabled), "InterfaceEnabled with a dataset")
         asserts.assert_equal(await self.read_tbrm(TBRM.Attributes.ActiveDatasetTimestamp), 0x10000)
