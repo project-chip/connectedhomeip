@@ -59,12 +59,22 @@ CHIP_ERROR BridgedDeviceManager::InitializeDefaultAggregator()
     return CHIP_NO_ERROR;
 }
 
-std::optional<BridgedDeviceManager::DeviceInterfaceId> BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName,
-                                                                                              EndpointComposition composition,
-                                                                                              EndpointId aggregatorEndpointId,
-                                                                                              const std::string & nodeLabel,
-                                                                                              const std::string & bridgedNodeLabel)
+std::optional<BridgedDeviceManager::DeviceInterfaceId>
+BridgedDeviceManager::AddBridgedDevice(const DeviceInterfaceId & deviceInterfaceId, const std::string & deviceName,
+                                       EndpointComposition composition, EndpointId aggregatorEndpointId,
+                                       const std::string & nodeLabel, const std::string & bridgedNodeLabel)
 {
+    if (deviceInterfaceId.empty())
+    {
+        ChipLogError(AppServer, "Cannot add bridged device with an empty DeviceInterfaceId");
+        return std::nullopt;
+    }
+    if (GetDeviceStorageIterator(deviceInterfaceId) != mDeviceEntries.end())
+    {
+        ChipLogError(AppServer, "Cannot add bridged device with duplicate DeviceInterfaceId: %s", deviceInterfaceId.c_str());
+        return std::nullopt;
+    }
+
     if (deviceName == "bridged-node" || deviceName == "aggregator")
     {
         // We provide an API to add full functional device types. We do not want to allow utility types
@@ -130,11 +140,11 @@ std::optional<BridgedDeviceManager::DeviceInterfaceId> BridgedDeviceManager::Add
         return std::nullopt;
     }
 
-    mDeviceEntries.push_back(DeviceStorage{ ++mNextDeviceId, std::move(deviceEntry), std::move(bridgedNodeEntry) });
-    return mDeviceEntries.back().id;
+    mDeviceEntries.push_back(DeviceStorage{ deviceInterfaceId, std::move(deviceEntry), std::move(bridgedNodeEntry) });
+    return deviceInterfaceId;
 }
 
-DeviceInterface * BridgedDeviceManager::GetDevice(DeviceInterfaceId deviceInterfaceId)
+DeviceInterface * BridgedDeviceManager::GetDevice(const DeviceInterfaceId & deviceInterfaceId)
 {
     auto it = GetDeviceStorageIterator(deviceInterfaceId);
     if (it != mDeviceEntries.end())
@@ -144,7 +154,7 @@ DeviceInterface * BridgedDeviceManager::GetDevice(DeviceInterfaceId deviceInterf
     return nullptr;
 }
 
-void BridgedDeviceManager::RemoveDevice(DeviceInterfaceId deviceInterfaceId)
+void BridgedDeviceManager::RemoveDevice(const DeviceInterfaceId & deviceInterfaceId)
 {
     auto it = GetDeviceStorageIterator(deviceInterfaceId);
     VerifyOrReturn(it != mDeviceEntries.end());
@@ -164,7 +174,7 @@ void BridgedDeviceManager::RemoveAllDevices()
 }
 
 std::vector<BridgedDeviceManager::DeviceStorage>::iterator
-BridgedDeviceManager::GetDeviceStorageIterator(DeviceInterfaceId deviceInterfaceId)
+BridgedDeviceManager::GetDeviceStorageIterator(const DeviceInterfaceId & deviceInterfaceId)
 {
     return std::find_if(mDeviceEntries.begin(), mDeviceEntries.end(),
                         [deviceInterfaceId](const auto & device) { return device.id == deviceInterfaceId; });
