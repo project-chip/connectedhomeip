@@ -74,7 +74,7 @@ class DeviceProvisioningFragment : Fragment() {
 
   private lateinit var scope: CoroutineScope
 
-  private var dialog: AlertDialog? = null
+  @Volatile private var dialog: AlertDialog? = null
 
   @Volatile private var pendingAttestationDevicePtr: Long? = null
 
@@ -374,8 +374,8 @@ class DeviceProvisioningFragment : Fragment() {
           deviceInfo.isShortDiscriminator,
         )
           ?: run {
-            showMessage(R.string.rendezvous_over_ble_scanning_failed_text)
-            if (!sessionTornDown && activeControllerOwnerToken == instanceToken) {
+            if (isAdded && !sessionTornDown && activeControllerOwnerToken == instanceToken) {
+              showMessage(R.string.rendezvous_over_ble_scanning_failed_text)
               resolveCallbackHost()
                 ?.onCommissioningComplete(
                   STATUS_BLE_SCAN_FAILED,

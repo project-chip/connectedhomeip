@@ -488,4 +488,27 @@ class PostCommissioningSetupTest {
     Mockito.`when`(resetIntent.action).thenReturn(CHIPToolActivity.ACTION_RESET_TO_HOME)
     assertEquals(resetIntent, CHIPToolActivity.persistablePendingIntent(resetIntent))
   }
+
+  @Test
+  fun testShouldCaptureInitialShowDialogExtraSkipsAutomatedAndExternalIntents() {
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_THREAD
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(NfcAdapter.ACTION_NDEF_DISCOVERED)
+    )
+    assertFalse(CHIPToolActivity.shouldCaptureInitialShowDialogExtra(Intent.ACTION_VIEW))
+    assertTrue(CHIPToolActivity.shouldCaptureInitialShowDialogExtra(null))
+    assertTrue(CHIPToolActivity.shouldCaptureInitialShowDialogExtra(Intent.ACTION_MAIN))
+    assertTrue(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(CHIPToolActivity.ACTION_RESET_TO_HOME)
+    )
+  }
 }

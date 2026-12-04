@@ -174,6 +174,10 @@ void ContentAppCommandDelegate::InvokeCommand(CommandHandlerInterface::HandlerCo
             }
             else
             {
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
                 FormatResponseData(handlerContext, "{\"value\":{}}");
             }
         }
@@ -223,6 +227,10 @@ Status ContentAppCommandDelegate::InvokeCommand(EndpointId epId, ClusterId clust
             JniUtfString respStr(env, resp);
             if (respStr.c_str() == nullptr)
             {
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
                 ChipLogError(Zcl, "ContentAppCommandDelegate::InvokeCommand failed to read response UTF chars");
             }
             else

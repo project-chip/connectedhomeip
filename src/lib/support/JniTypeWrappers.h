@@ -36,8 +36,11 @@ public:
         {
             return;
         }
-        mChars      = env->GetStringUTFChars(string, 0);
-        mDataLength = env->GetStringUTFLength(string);
+        mChars = env->GetStringUTFChars(string, 0);
+        if (mChars != nullptr)
+        {
+            mDataLength = env->GetStringUTFLength(string);
+        }
     }
     ~JniUtfString()
     {
@@ -143,6 +146,7 @@ public:
         }
         env->SetByteArrayRegion(localRef, 0, dataLen, data);
         mArray = static_cast<jbyteArray>(env->NewGlobalRef(localRef));
+        env->DeleteLocalRef(localRef);
     }
 
     ByteArray(JNIEnv * env, chip::ByteSpan data) : mEnv(env)
@@ -154,6 +158,7 @@ public:
         }
         env->SetByteArrayRegion(localRef, 0, static_cast<jsize>(data.size()), reinterpret_cast<const jbyte *>(data.data()));
         mArray = static_cast<jbyteArray>(env->NewGlobalRef(localRef));
+        env->DeleteLocalRef(localRef);
     }
 
     ~ByteArray()

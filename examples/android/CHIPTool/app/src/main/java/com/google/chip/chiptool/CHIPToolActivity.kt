@@ -89,6 +89,9 @@ class CHIPToolActivity :
   private var pendingCommissioningNavigation: PendingCommissioningNavigation? = null
   private var activeCommissioningSessionId: Long = 0L
   private var postCommissioningDialog: AlertDialog? = null
+  private var activePostCommissioningDialogNav:
+    PendingCommissioningNavigation.PostCommissioningDialog? =
+    null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -99,7 +102,7 @@ class CHIPToolActivity :
       // commissioning request (and its credentials) that way.
       val launchedFromHistory =
         ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-      if (!launchedFromHistory) {
+      if (!launchedFromHistory && shouldCaptureInitialShowDialogExtra(intent?.action)) {
         pendingSessionShowDialogExtra = readShowDialogExtra(intent)
       }
       if (launchedFromHistory || !handleAutomatedCommissioningIntent(intent)) {
@@ -243,6 +246,7 @@ class CHIPToolActivity :
   private fun dismissPostCommissioningDialog() {
     postCommissioningDialog?.dismiss()
     postCommissioningDialog = null
+    activePostCommissioningDialogNav = null
   }
 
   private fun getSkipPostCommissioningDialogSetting(): Int {
@@ -522,7 +526,10 @@ class CHIPToolActivity :
     // of the persisted saved state so they are never replayed after process recreation.
     outState.putParcelable(ARG_PENDING_NEW_INTENT, persistablePendingIntent(pendingNewIntent))
     outState.putLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, activeCommissioningSessionId)
-    savePendingNavigation(outState, pendingCommissioningNavigation)
+    savePendingNavigation(
+      outState,
+      pendingCommissioningNavigation ?: activePostCommissioningDialogNav,
+    )
 
     super.onSaveInstanceState(outState)
   }
@@ -579,6 +586,8 @@ class CHIPToolActivity :
     // The dialog outlives fragment transactions; only navigate if no newer session (automated
     // intent, reset, NFC/VIEW payload) started while it was showing.
     val dialogSessionId = activeCommissioningSessionId
+    activePostCommissioningDialogNav =
+      PendingCommissioningNavigation.PostCommissioningDialog(code, nodeId)
     postCommissioningDialog =
       PostCommissioningDialogHelper.showPostCommissioningDialog(
         activity = this,
@@ -587,6 +596,7 @@ class CHIPToolActivity :
         deviceInfo = deviceInfo,
         onComplete = {
           postCommissioningDialog = null
+          activePostCommissioningDialogNav = null
           if (activeCommissioningSessionId == dialogSessionId) {
             openDeviceCenterIfActive()
           } else {
@@ -823,7 +833,8 @@ class CHIPToolActivity :
   }
 
   override fun onDestroy() {
-    dismissPostCommissioningDialog()
+    postCommissioningDialog?.dismiss()
+    postCommissioningDialog = null
     super.onDestroy()
   }
 
@@ -847,6 +858,12 @@ class CHIPToolActivity :
     private const val EXTRA_SHOW_POST_COMMISSIONING_DIALOG = "show_post_commissioning_dialog"
     internal const val SETTING_SKIP_POST_COMMISSIONING_DIALOG =
       "chiptool_skip_post_commissioning_dialog"
+
+    internal fun shouldCaptureInitialShowDialogExtra(action: String?): Boolean =
+      action != ACTION_COMMISSION_BLE_WIFI &&
+        action != ACTION_COMMISSION_BLE_THREAD &&
+        action != NfcAdapter.ACTION_NDEF_DISCOVERED &&
+        action != Intent.ACTION_VIEW
 
     internal fun shouldShowPostCommissioningDialog(
       wasAutomatedIntent: Boolean,
