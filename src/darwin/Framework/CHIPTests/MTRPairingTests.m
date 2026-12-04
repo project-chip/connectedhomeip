@@ -524,6 +524,11 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
 
 - (void)doPairingTestWithAttestationDelegate:(id<MTRDeviceAttestationDelegate>)attestationDelegate failSafeExtension:(NSNumber *)failSafeExtension startServerApp:(BOOL)startServerApp
 {
+    [self doPairingTestWithAttestationDelegate:attestationDelegate failSafeExtension:failSafeExtension startServerApp:startServerApp payload:kOnboardingPayload];
+}
+
+- (void)doPairingTestWithAttestationDelegate:(id<MTRDeviceAttestationDelegate>)attestationDelegate failSafeExtension:(NSNumber *)failSafeExtension startServerApp:(BOOL)startServerApp payload:(NSString *)payloadString
+{
     if (startServerApp) {
         [self startServerApp];
     }
@@ -556,7 +561,7 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
     XCTAssertEqual([sController unitTestDelegateCount], 2);
 
     NSError * error;
-    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:&error];
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:payloadString error:&error];
     XCTAssertNotNil(payload);
     XCTAssertNil(error);
 
@@ -649,6 +654,13 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
 
 - (void)doPairingTestAfterCancellationAtProgress:(NSString *)trigger attestationDelegate:(nullable id<MTRDeviceAttestationDelegate>)attestationDelegate
 {
+    [self doPairingTestAfterCancellationAtProgress:trigger attestationDelegate:attestationDelegate pairAgainWithPayload:kOnboardingPayload];
+}
+
+// pairAgainPayload is the accessory paired after the cancellation; its server app must already be running unless it is
+// kOnboardingPayload, which this starts.
+- (void)doPairingTestAfterCancellationAtProgress:(NSString *)trigger attestationDelegate:(nullable id<MTRDeviceAttestationDelegate>)attestationDelegate pairAgainWithPayload:(NSString *)pairAgainPayload
+{
     [self startServerApp];
 
     // Run pairing up and wait for the trigger
@@ -668,7 +680,7 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
     XCTAssertEqual(error.code, MTRErrorCodeCancelled);
 
     // Now pair again. If the previous attempt was cancelled correctly this should work fine.
-    [self doPairingTestWithAttestationDelegate:nil failSafeExtension:nil startServerApp:NO];
+    [self doPairingTestWithAttestationDelegate:nil failSafeExtension:nil startServerApp:NO payload:pairAgainPayload];
 }
 
 - (void)doPairingTestAfterCancellationAtProgress:(NSString *)trigger
@@ -707,25 +719,13 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
     [self waitForExpectations:@[ expectation ] timeout:kPairingTimeoutInSeconds];
 }
 
-- (void)test028_cancellationAtSendComplete
+- (void)test028_pairingAfterCancellation_SendComplete
 {
     // SendComplete goes over the operational session, so the commissionee is not the device being commissioned; cancelling
-    // here must still end the commissioning as cancelled. Unlike test005-test008 this does not pair again afterwards: the
-    // step sends CommissioningComplete before the cancel can run, so the accessory may already have joined the fabric and
-    // closed its commissioning window.
-    [self startServerApp];
-    [self doPairingAndWaitForProgress:@"Performing next commissioning step 'SendComplete'" attestationDelegate:nil];
-
-    XCTestExpectation * expectation = [self expectationWithDescription:@"commissioningComplete delegate method called"];
-    self.controllerDelegate.expectation = expectation;
-
-    NSError * error;
-    XCTAssertTrue([sController stopDevicePairing:sDeviceId error:&error], @"stopDevicePairing failed: %@", error);
-    [self waitForExpectations:@[ expectation ] timeout:kTimeoutInSeconds];
-
-    error = self.controllerDelegate.commissioningCompleteError;
-    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
-    XCTAssertEqual(error.code, MTRErrorCodeCancelled);
+    // here must still end the commissioning as cancelled. CommissioningComplete may already have reached the first accessory,
+    // closing its commissioning window, so pair a second accessory afterwards.
+    [self startServerAppWithPayload:kOnboardingPayload2];
+    [self doPairingTestAfterCancellationAtProgress:@"Performing next commissioning step 'SendComplete'" attestationDelegate:nil pairAgainWithPayload:kOnboardingPayload2];
 }
 
 - (void)test009_PairWithReadingEndpointInformation
