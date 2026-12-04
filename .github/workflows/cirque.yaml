@@ -366,6 +366,7 @@ jobs:
               if: ${{ always() && !env.ACT }}
               run: |
                   if [ -s /tmp/cirque_test_output/aggregated_coverage/lcov.info ]; then
+                    sudo chown -R "$(id -u):$(id -g)" /tmp/cirque_test_output/aggregated_coverage 2>/dev/null || true
                     cp -f /tmp/cirque_test_output/aggregated_coverage/lcov.info \
                       /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
                     chmod 0644 /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
@@ -749,6 +750,7 @@ jobs:
               if: ${{ always() && !env.ACT }}
               run: |
                   if [ -s /tmp/cirque_test_output/aggregated_coverage/lcov.info ]; then
+                    sudo chown -R "$(id -u):$(id -g)" /tmp/cirque_test_output/aggregated_coverage 2>/dev/null || true
                     cp -f /tmp/cirque_test_output/aggregated_coverage/lcov.info \
                       /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
                     chmod 0644 /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
