@@ -7,6 +7,7 @@
         -   [Initialize Ecosystem A (Vendor ID = 0xFFF1)](#initialize-ecosystem-a-vendor-id--0xfff1)
         -   [Initialize Ecosystem B (Vendor ID = 0xFFF2)](#initialize-ecosystem-b-vendor-id--0xfff2)
     -   [Manually Testing JCM (Joint Commissioning Method)](#manually-testing-jcm-joint-commissioning-method)
+        -   [Verify the Joint Fabric after JCM](#verify-the-joint-fabric-after-jcm)
     -   [Unit Testing Joint Fabric](#unit-testing-joint-fabric)
 
 ## Joint Fabric Example Applications
@@ -189,6 +190,31 @@ The jf-admin-app should respond with data similar to the following:
 [1796374144.653] [2721:2723] [TOO]      }
 ```
 
+-   Control the lighting-app
+
+```
+>>> onoff toggle 2 1
+```
+
+-   Read the Joint Fabric Datastore admin list
+
+```
+>>> jointfabricdatastore read admin-list 1 1
+```
+
+Only the jf-admin-app of Ecosystem A is listed at this point:
+
+```
+[TOO] Endpoint: 1 Cluster: 0x0000_0752 Attribute 0x0000_0007 DataVersion: 3908722751
+[TOO]   AdminList: 1 entries
+[TOO]     [1]: {
+[TOO]       NodeID: 1
+[TOO]       FriendlyName: Default JFA Admin
+[TOO]       VendorID: 65521
+[TOO]       Icac:
+[TOO]      }
+```
+
 ### Initialize Ecosystem B (Vendor ID = 0xFFF2)
 
 -   Start jf-admin-app
@@ -260,10 +286,14 @@ Subject: 1.3.6.1.4.1.37244.1.3 = 0000000000000003, OU = jf-anchor-icac
 -   Start the
     [lighting-app](https://github.com/project-chip/connectedhomeip/tree/master/examples/lighting-app/linux/README.md)
 
+The lighting-app of Ecosystem A already listens on the default port (5540), so
+the second lighting-app running on the same Linux host needs its own port and
+its own KVS file:
+
 ```
 $ cd ~/connectedhomeip/examples/lighting-app/linux/out/debug
 $ rm -rf light_b_kvs && touch light_b_kvs
-$ ./chip-lighting-app --capabilities 0x4 --passcode 11022066 --KVS light_b_kvs
+$ ./chip-lighting-app --capabilities 0x4 --passcode 11022066 --secured-device-port 5599 --KVS light_b_kvs
 ```
 
 -   Commission lighting-app
@@ -288,6 +318,50 @@ jf-admin-app has been installed:
 A `Subjects` field equal to `18446744065119551489` (`FFFFFFFDFFFF0001` in hex)
 should be found.
 
+-   Read the Joint Fabric Datastore node list
+
+```
+>>> jointfabricdatastore read node-list 11 1
+```
+
+```
+[TOO]   NodeList: 1 entries
+[TOO]     [1]: {
+[TOO]       NodeID: 22
+[TOO]       FriendlyName: node-0x0000000000000016
+[TOO]       CommissioningStatusEntry: {
+[TOO]         State: 0
+[TOO]         UpdateTimestamp: 0
+[TOO]         FailureCode: 0
+[TOO]        }
+[TOO]      }
+```
+
+-   Control the lighting-app
+
+```
+>>> onoff toggle 22 1
+```
+
+-   Read the Joint Fabric Datastore admin list
+
+```
+>>> jointfabricdatastore read admin-list 11 1
+```
+
+Only the jf-admin-app of Ecosystem B is listed at this point:
+
+```
+[TOO] Endpoint: 1 Cluster: 0x0000_0752 Attribute 0x0000_0007 DataVersion: 1693563072
+[TOO]   AdminList: 1 entries
+[TOO]     [1]: {
+[TOO]       NodeID: 11
+[TOO]       FriendlyName: Default JFA Admin
+[TOO]       VendorID: 65522
+[TOO]       Icac:
+[TOO]      }
+```
+
 ## Manually Testing JCM (Joint Commissioning Method)
 
 Execute all the initialization steps for Ecosystem A and Ecosystem B above.
@@ -311,7 +385,13 @@ Note: Capture the [manual pairing code]
 On the Ecosystem A Joint Fabric Controller application
 
 ```
-pairing code 10 [manual pairing code] --jcm true
+>>> pairing code 10 [manual pairing code] --jcm true
+```
+
+For example, with the manual pairing code printed in the previous step:
+
+```
+>>> pairing code 10 10918902158 --jcm true
 ```
 
 Note: Joint Commissioning is triggered explicitly with `--jcm true`. This is the
@@ -319,6 +399,84 @@ only path that performs the peer Administrator ICAC trust verification (peer
 Admin ICAC public key and trusted ICAC key). A regular commissioning (without
 `--jcm true`) skips this verification and relies on the standard commissioning
 procedure to perform the ownership transfer to the jf-admin-app.
+
+### Verify the Joint Fabric after JCM
+
+Once the JCM steps have completed, the device of Ecosystem B (node 22) has been
+migrated into the Joint Fabric and the jf-admin-app of Ecosystem B (node 10) is
+registered as an administrator.
+
+On the Ecosystem A Joint Fabric Controller application
+
+-   Read the Joint Fabric Datastore node list
+
+```
+>>> jointfabricdatastore read node-list 1 1
+```
+
+Both lighting-apps are now listed. The migrated device is reported with a
+`Migrated-` friendly name:
+
+```
+[TOO]   NodeList: 2 entries
+[TOO]     [1]: {
+[TOO]       NodeID: 2
+[TOO]       FriendlyName: node-0x0000000000000002
+[TOO]       CommissioningStatusEntry: {
+[TOO]         State: 0
+[TOO]         UpdateTimestamp: 0
+[TOO]         FailureCode: 0
+[TOO]        }
+[TOO]      }
+[TOO]     [2]: {
+[TOO]       NodeID: 22
+[TOO]       FriendlyName: Migrated-0x0000000000000016
+[TOO]       CommissioningStatusEntry: {
+[TOO]         State: 0
+[TOO]         UpdateTimestamp: 0
+[TOO]         FailureCode: 0
+[TOO]        }
+[TOO]      }
+```
+
+-   Control both lighting-apps from Ecosystem A
+
+```
+>>> onoff toggle 2 1
+>>> onoff toggle 22 1
+```
+
+Both commands should succeed.
+
+-   Read the Joint Fabric Datastore admin list
+
+```
+>>> jointfabricdatastore read admin-list 1 1
+```
+
+The jf-admin-app of Ecosystem B is now listed next to the jf-admin-app of
+Ecosystem A, together with its cross-signed ICAC:
+
+```
+[TOO]   AdminList: 2 entries
+[TOO]     [1]: {
+[TOO]       NodeID: 1
+[TOO]       FriendlyName: Default JFA Admin
+[TOO]       VendorID: 65521
+[TOO]       Icac:
+[TOO]      }
+[TOO]     [2]: {
+[TOO]       NodeID: 10
+[TOO]       FriendlyName: JFA-B-0x000000000000000A
+[TOO]       VendorID: 65535
+[TOO]       Icac: 1530010101240201370324140118260480228127...
+[TOO]      }
+```
+
+On the Ecosystem B Joint Fabric Controller application, the same checks
+(`jointfabricdatastore read node-list 11 1`, `onoff toggle 2 1`,
+`onoff toggle 22 1` and `jointfabricdatastore read admin-list 11 1`) should
+also succeed.
 
 ## Unit Testing Joint Fabric
 
