@@ -815,8 +815,8 @@ void WiFiManager::Recover(System::Layer *, void *)
     {
         ChipLogProgress(DeviceLayer, "Deferring connection recover until external scan completes (next attempt in %d ms)",
                         kConnectionRecoveryMinIntervalMs);
-        LogErrorOnFailure(DeviceLayer::SystemLayer().StartTimer(
-            System::Clock::Milliseconds32(kConnectionRecoveryMinIntervalMs), Recover, nullptr));
+        LogErrorOnFailure(DeviceLayer::SystemLayer().StartTimer(System::Clock::Milliseconds32(kConnectionRecoveryMinIntervalMs),
+                                                                Recover, nullptr));
         return;
     }
 
@@ -888,8 +888,8 @@ System::Clock::Milliseconds32 WiFiManager::CalculateNextRecoveryTime()
     if (mConnectionRecoveryTimeMs > kConnectionRecoveryMaxIntervalMs)
     {
         // Find the new random jitter value in range [-jitter, +jitter].
-        const int32_t jitter = static_cast<int32_t>(
-            chip::Crypto::GetRandU32() % (2 * kConnectionRecoveryJitterMs + 1) - kConnectionRecoveryJitterMs);
+        const int32_t jitter =
+            static_cast<int32_t>(chip::Crypto::GetRandU32() % (2 * kConnectionRecoveryJitterMs + 1) - kConnectionRecoveryJitterMs);
         mConnectionRecoveryTimeMs = kConnectionRecoveryMaxIntervalMs + jitter;
         return System::Clock::Milliseconds32(mConnectionRecoveryTimeMs);
     }

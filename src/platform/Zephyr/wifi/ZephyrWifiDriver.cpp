@@ -198,8 +198,7 @@ CHIP_ERROR ZephyrWifiDriver::RevertConfiguration()
                                                  Instance().OnNetworkConnStatusChanged(connStatus);
                                              },
                                               System::Clock::Seconds32{ kWiFiConnectNetworkTimeoutSeconds } };
-    ReturnErrorOnFailure(
-        WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(), handling));
+    ReturnErrorOnFailure(WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(), handling));
 
     return CHIP_NO_ERROR;
 }
