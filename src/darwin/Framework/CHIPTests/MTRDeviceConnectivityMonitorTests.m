@@ -1700,7 +1700,7 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
     MTRAttributeRequestPath * readPath = [self descriptorPartsListPath];
     // The claim is that the read is sent while the command waits, so wait for the send itself, not for the
     // read's response, whose round trip is what sanitizer builds slow down.  Only a read sent to this test's peer
-    // fulfils it, and the handler is cleared before the test ends, so a late read from another test cannot.
+    // fulfils it, and the handler is cleared after the wait and again at teardown, so a late read cannot.
     XCTestExpectation * readSent = [self expectationWithDescription:@"the read sent on its session while the command waits on DNS-SD"];
     readSent.assertForOverFulfill = NO;
     uint64_t expectedNodeID = peerNodeID.unsignedLongLongValue;
@@ -1708,6 +1708,9 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
         if (nodeID == expectedNodeID) {
             [readSent fulfill];
         }
+    }];
+    [self addTeardownBlock:^{
+        [MTRBaseDevice unitTestSetReadSentHandler:nil];
     }];
 
     // Both get to the Matter queue in one turn: the read first, then the command beside it.
