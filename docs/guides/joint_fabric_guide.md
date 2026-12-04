@@ -94,7 +94,7 @@ Each ecosystem runs one jf-control-app (JFC) and one jf-admin-app (JFA):
     Administrator cluster and the Joint Fabric Datastore cluster, finalizes
     commissioning after JFC transfers ownership, and drives the JCM exchange
     with the peer JFA over Matter.
--   **JFC and JFA of one ecosystem** talk over a local pw_rpc link (the
+-   **JFC and JFA of one ecosystem** talk over a local `pw_rpc` link (the
     `--rpc-server-port` option); they never talk Matter to each other.
 
 ### jf-control-app to jf-admin-app RPC Interface
