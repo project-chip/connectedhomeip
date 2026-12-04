@@ -31,15 +31,13 @@ namespace chip::app::Clusters {
 class MediaPlaybackCluster : public DefaultServerCluster
 {
 public:
-    using OptionalAttributeSet =
-        app::OptionalAttributeSet<MediaPlayback::Attributes::StartTime::Id, MediaPlayback::Attributes::Duration::Id,
-                                  MediaPlayback::Attributes::SampledPosition::Id, MediaPlayback::Attributes::PlaybackSpeed::Id,
-                                  MediaPlayback::Attributes::SeekRangeEnd::Id, MediaPlayback::Attributes::SeekRangeStart::Id,
-                                  MediaPlayback::Attributes::ActiveAudioTrack::Id,
-                                  MediaPlayback::Attributes::AvailableAudioTracks::Id,
-                                  MediaPlayback::Attributes::ActiveTextTrack::Id,
-                                  MediaPlayback::Attributes::AvailableTextTracks::Id,
-                                  MediaPlayback::Attributes::AvailableCommands::Id, MediaPlayback::Attributes::ContentInfo::Id>;
+    using OptionalAttributeSet = app::OptionalAttributeSet<
+        MediaPlayback::Attributes::StartTime::Id, MediaPlayback::Attributes::Duration::Id,
+        MediaPlayback::Attributes::SampledPosition::Id, MediaPlayback::Attributes::PlaybackSpeed::Id,
+        MediaPlayback::Attributes::SeekRangeEnd::Id, MediaPlayback::Attributes::SeekRangeStart::Id,
+        MediaPlayback::Attributes::ActiveAudioTrack::Id, MediaPlayback::Attributes::AvailableAudioTracks::Id,
+        MediaPlayback::Attributes::ActiveTextTrack::Id, MediaPlayback::Attributes::AvailableTextTracks::Id,
+        MediaPlayback::Attributes::AvailableCommands::Id, MediaPlayback::Attributes::ContentInfo::Id>;
 
     using OptionalCommandSet =
         app::OptionalAttributeSet<MediaPlayback::Commands::StartOver::Id, MediaPlayback::Commands::Previous::Id,

@@ -154,11 +154,11 @@ public:
     std::vector<Structs::TrackStruct::Type> availableTextTracks{ { .id = "text-1"_span } };
     uint32_t featureMap = 0;
 
-    Reply reply                       = Reply::kResponse;
-    Status failureStatus              = Status::Failure;
-    bool trackCommandResult           = true;
-    CharSpan expectedTrackId          = "track-7"_span;
-    CommandId lastCommandId           = kInvalidCommandId;
+    Reply reply              = Reply::kResponse;
+    Status failureStatus     = Status::Failure;
+    bool trackCommandResult  = true;
+    CharSpan expectedTrackId = "track-7"_span;
+    CommandId lastCommandId  = kInvalidCommandId;
     Optional<bool> lastAudioAdvanceUnmuted;
     uint64_t lastPosition             = 0;
     bool lastTrackIdMatched           = false;
@@ -228,9 +228,10 @@ TEST_F(TestMediaPlaybackCluster, AttributeListWithSomeOptionalAttributes)
                                      .Set<Attributes::ContentInfo::Id>(),
                                  MediaPlaybackCluster::OptionalCommandSet());
 
-    EXPECT_TRUE(IsAttributesListEqualTo(cluster,
-                                        { Attributes::CurrentState::kMetadataEntry, Attributes::StartTime::kMetadataEntry,
-                                          Attributes::AvailableTextTracks::kMetadataEntry, Attributes::ContentInfo::kMetadataEntry }));
+    EXPECT_TRUE(
+        IsAttributesListEqualTo(cluster,
+                                { Attributes::CurrentState::kMetadataEntry, Attributes::StartTime::kMetadataEntry,
+                                  Attributes::AvailableTextTracks::kMetadataEntry, Attributes::ContentInfo::kMetadataEntry }));
 }
 
 TEST_F(TestMediaPlaybackCluster, AttributeListWithAllOptionalAttributes)

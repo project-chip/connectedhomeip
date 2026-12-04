@@ -183,10 +183,12 @@ CHIP_ERROR MediaPlaybackCluster::Attributes(const ConcreteClusterPath & path,
 
     static constexpr DataModel::AttributeEntry kMandatoryAttributes[] = { CurrentState::kMetadataEntry };
     static constexpr DataModel::AttributeEntry kOptionalAttributes[]  = {
-        StartTime::kMetadataEntry,          Duration::kMetadataEntry,        SampledPosition::kMetadataEntry,
-        PlaybackSpeed::kMetadataEntry,      SeekRangeEnd::kMetadataEntry,    SeekRangeStart::kMetadataEntry,
-        ActiveAudioTrack::kMetadataEntry,   AvailableAudioTracks::kMetadataEntry, ActiveTextTrack::kMetadataEntry,
-        AvailableTextTracks::kMetadataEntry, AvailableCommands::kMetadataEntry, ContentInfo::kMetadataEntry,
+        StartTime::kMetadataEntry,         Duration::kMetadataEntry,
+        SampledPosition::kMetadataEntry,   PlaybackSpeed::kMetadataEntry,
+        SeekRangeEnd::kMetadataEntry,      SeekRangeStart::kMetadataEntry,
+        ActiveAudioTrack::kMetadataEntry,  AvailableAudioTracks::kMetadataEntry,
+        ActiveTextTrack::kMetadataEntry,   AvailableTextTracks::kMetadataEntry,
+        AvailableCommands::kMetadataEntry, ContentInfo::kMetadataEntry,
     };
 
     AttributeListBuilder listBuilder(builder);
@@ -204,10 +206,17 @@ CHIP_ERROR MediaPlaybackCluster::AcceptedCommands(const ConcreteClusterPath & pa
         Stop::kMetadataEntry,
     };
     static constexpr DataModel::AcceptedCommandEntry kOptionalCommands[] = {
-        StartOver::kMetadataEntry,          Previous::kMetadataEntry,          Next::kMetadataEntry,
-        Rewind::kMetadataEntry,             FastForward::kMetadataEntry,       SkipForward::kMetadataEntry,
-        SkipBackward::kMetadataEntry,       Seek::kMetadataEntry,              ActivateAudioTrack::kMetadataEntry,
-        ActivateTextTrack::kMetadataEntry,  DeactivateTextTrack::kMetadataEntry,
+        StartOver::kMetadataEntry,
+        Previous::kMetadataEntry,
+        Next::kMetadataEntry,
+        Rewind::kMetadataEntry,
+        FastForward::kMetadataEntry,
+        SkipForward::kMetadataEntry,
+        SkipBackward::kMetadataEntry,
+        Seek::kMetadataEntry,
+        ActivateAudioTrack::kMetadataEntry,
+        ActivateTextTrack::kMetadataEntry,
+        DeactivateTextTrack::kMetadataEntry,
     };
 
     ReturnErrorOnFailure(builder.EnsureAppendCapacity(std::size(kMandatoryCommands) + std::size(kOptionalCommands)));

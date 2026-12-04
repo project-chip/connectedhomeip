@@ -3,18 +3,18 @@
 `MediaPlaybackCluster` is a code-driven server cluster. It forwards all
 application-specific behavior to a `MediaPlayback::Delegate`:
 
-| Request                         | Delegate method                                         |
-| ------------------------------- | ------------------------------------------------------- |
-| Read FeatureMap                 | `GetFeatureMap(endpoint)`                               |
-| Read any other attribute        | `HandleGet<Attribute>(...)`                             |
-| Play, Pause, Stop, ..., Seek    | `Handle<Command>(helper, ...)`                          |
-| ActivateAudioTrack              | `HandleActivateAudioTrack(trackId, audioOutputIndex)`   |
-| ActivateTextTrack               | `HandleActivateTextTrack(trackId)`                      |
-| DeactivateTextTrack             | `HandleDeactivateTextTrack()`                           |
+| Request                      | Delegate method                                       |
+| ---------------------------- | ----------------------------------------------------- |
+| Read FeatureMap              | `GetFeatureMap(endpoint)`                             |
+| Read any other attribute     | `HandleGet<Attribute>(...)`                           |
+| Play, Pause, Stop, ..., Seek | `Handle<Command>(helper, ...)`                        |
+| ActivateAudioTrack           | `HandleActivateAudioTrack(trackId, audioOutputIndex)` |
+| ActivateTextTrack            | `HandleActivateTextTrack(trackId)`                    |
+| DeactivateTextTrack          | `HandleDeactivateTextTrack()`                         |
 
-The cluster has no attribute storage of its own. `ClusterRevision` is a
-constant (`MediaPlayback::kRevision`); `Delegate::GetClusterRevision` is no
-longer called.
+The cluster has no attribute storage of its own. `ClusterRevision` is a constant
+(`MediaPlayback::kRevision`); `Delegate::GetClusterRevision` is no longer
+called.
 
 The attribute list and accepted command list are fixed when the cluster is
 created. `CurrentState` and the `Play`, `Pause` and `Stop` commands are always
@@ -68,8 +68,8 @@ The delegate for an endpoint is resolved on every request, in this order:
 
 ContentApp endpoints only exist when `CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED`
 is set. Without a delegate, `FeatureMap` reports the value configured in ZAP,
-other attributes report an empty, null or zero value, playback commands return
-a `Failure` status and track commands return an `InvalidInState` status.
+other attributes report an empty, null or zero value, playback commands return a
+`Failure` status and track commands return an `InvalidInState` status.
 
 The enabled optional attributes and commands are read from the endpoint's ZAP
 configuration (or the dynamic endpoint declaration) when the cluster is created.
@@ -79,8 +79,9 @@ configuration (or the dynamic endpoint declaration) when the cluster is created.
 -   The cluster is listed in `CodeDrivenClusters`, so ZAP no longer generates
     `Get()` / `Set()` accessors for any Media Playback attribute. Only
     `GetDefault()` remains.
-    -   Delegates that called `Attributes::FeatureMap::Get(endpoint, &featureMap)`
-        should call `Attributes::FeatureMap::GetDefault(endpoint, featureMap)`.
+    -   Delegates that called
+        `Attributes::FeatureMap::Get(endpoint, &featureMap)` should call
+        `Attributes::FeatureMap::GetDefault(endpoint, featureMap)`.
     -   Delegates that kept values such as `CurrentState` or `PlaybackSpeed` in
         ZAP RAM must keep them in their own members, and call
         `MatterReportingAttributeChangeCallback` when they change.
