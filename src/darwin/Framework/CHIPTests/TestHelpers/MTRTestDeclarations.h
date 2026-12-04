@@ -116,6 +116,8 @@ MTR_TESTABLE_DIRECT_MEMBERS
 + (NSUInteger)unitTestSingleInvokeSendCount;
 + (void)unitTestResetReadSendCount;
 + (NSUInteger)unitTestReadSendCount;
+// Called with the peer node ID each time a read is sent; nil clears it.
++ (void)unitTestSetReadSentHandler:(void (^_Nullable)(uint64_t nodeID))handler;
 
 // Forces the MaxPathsPerInvoke reported for batched invokes; 0 restores reading it from the session.
 + (void)unitTestSetMaxPathsPerInvokeOverride:(uint16_t)maxPathsPerInvoke;

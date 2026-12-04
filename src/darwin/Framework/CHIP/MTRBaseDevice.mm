@@ -61,6 +61,9 @@
 
 #import <atomic>
 #import <memory>
+#ifdef DEBUG
+#import <mutex>
+#endif
 
 using namespace chip;
 using namespace chip::app;
@@ -266,6 +269,8 @@ static NSUInteger HashPath(NSNumber * _Nullable endpoint, NSNumber * _Nullable c
 static std::atomic<uint64_t> sBatchInvokeRequestMessageCount { 0 };
 static std::atomic<uint64_t> sSingleInvokeSendCount { 0 };
 static std::atomic<uint64_t> sReadSendCount { 0 };
+static std::mutex sReadSentHandlerLock;
+static void (^sReadSentHandler)(uint64_t nodeID) = nil;
 static std::atomic<uint16_t> sMaxPathsPerInvokeOverride { 0 };
 #endif
 
@@ -1272,6 +1277,16 @@ private:
             }
 #ifdef DEBUG
             sReadSendCount.fetch_add(1, std::memory_order_relaxed);
+            {
+                void (^readSentHandler)(uint64_t nodeID);
+                {
+                    std::lock_guard lock(sReadSentHandlerLock);
+                    readSentHandler = sReadSentHandler;
+                }
+                if (readSentHandler) {
+                    readSentHandler(session->GetPeer().GetNodeId());
+                }
+            }
 #endif
 
             //
@@ -2732,6 +2747,12 @@ MTREventPriority MTREventPriorityForValidPriorityLevel(chip::app::PriorityLevel 
 + (NSUInteger)unitTestReadSendCount
 {
     return static_cast<NSUInteger>(sReadSendCount.load(std::memory_order_relaxed));
+}
+
++ (void)unitTestSetReadSentHandler:(void (^_Nullable)(uint64_t nodeID))handler
+{
+    std::lock_guard lock(sReadSentHandlerLock);
+    sReadSentHandler = handler;
 }
 
 + (void)unitTestSetMaxPathsPerInvokeOverride:(uint16_t)maxPathsPerInvoke
