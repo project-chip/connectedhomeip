@@ -582,10 +582,31 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     def _is_rest_endpoint_not_found(exc: Exception) -> bool:
         response = getattr(exc, 'response', None)
         if response is not None:
-            return getattr(response, 'status_code', None) == 404
-        if getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404:
+            if getattr(response, 'status_code', None) != 404:
+                return False
+            headers = getattr(response, 'headers', None) or {}
+            content_type = ''
+            if isinstance(headers, dict):
+                content_type = str(headers.get('Content-Type') or headers.get('content-type') or '').lower()
+            elif hasattr(headers, 'get'):
+                content_type = str(headers.get('Content-Type') or headers.get('content-type') or '').lower()
+            if 'application/json' in content_type:
+                return False
+            json_fn = getattr(response, 'json', None)
+            if callable(json_fn):
+                try:
+                    payload = json_fn()
+                except (ValueError, TypeError):
+                    payload = None
+                if isinstance(payload, dict) and (
+                    payload.get('status') == 'failed' or 'home not found' in str(payload.get('error', '')).lower()
+                ):
+                    return False
+            body_text = str(getattr(response, 'text', '') or '').lower()
+            if 'home not found' in body_text:
+                return False
             return True
-        return bool(re.search(r'\b404\b', str(exc)))
+        return getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404
 
     @staticmethod
     def _is_read_timeout_conn_exc(exc: Exception) -> bool:
@@ -1102,6 +1123,10 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.assertTrue(interaction.read_verified, 'Read command was not observed in logcat')
         nonzero_err = find_nonzero_commissioning_error(logcat_out)
         self.assertTrue(nonzero_err is None, f'onCommissioningComplete returned a non-zero errorCode: {nonzero_err}')
+        self.assertTrue(
+            has_commissioning_complete_marker(logcat_out),
+            'CHIPTool logcat missing positive zero-code commissioning completion marker',
+        )
 
     def _assert_emulator_radio_path(self, req_device_id: str) -> None:
         ps_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, 'ps -ef'))

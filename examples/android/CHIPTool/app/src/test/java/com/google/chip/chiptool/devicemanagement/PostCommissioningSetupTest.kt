@@ -210,12 +210,12 @@ class PostCommissioningSetupTest {
       )
     )
 
-    // Explicit intent extra overrides the global setting in either direction.
+    // Explicit intent extra overrides the global setting in debuggable builds only.
     assertFalse(
       CHIPToolActivity.shouldShowPostCommissioningDialog(
         wasAutomatedIntent = false,
         intentShowDialogExtra = false,
-        isDebuggable = false,
+        isDebuggable = true,
         skipDialogSettingValue = 0,
       )
     )
@@ -228,7 +228,15 @@ class PostCommissioningSetupTest {
       )
     )
 
-    // Non-debuggable (release) builds always ignore the global opt-out setting.
+    // Non-debuggable (release) builds always ignore both the intent extra and global opt-out.
+    assertTrue(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = false,
+        intentShowDialogExtra = false,
+        isDebuggable = false,
+        skipDialogSettingValue = 0,
+      )
+    )
     assertTrue(
       CHIPToolActivity.shouldShowPostCommissioningDialog(
         wasAutomatedIntent = false,
@@ -316,12 +324,30 @@ class PostCommissioningSetupTest {
         isDebuggable = false,
       ),
     )
+    // Automated commissioning intents are ignored on release builds so they cannot clobber
+    // queued pendingNewIntent state.
+    assertEquals(
+      CHIPToolActivity.NewIntentRoute.IGNORE,
+      CHIPToolActivity.classifyNewIntent(
+        action = CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI,
+        openScanExtra = false,
+        isDebuggable = false,
+      ),
+    )
+    assertEquals(
+      CHIPToolActivity.NewIntentRoute.IGNORE,
+      CHIPToolActivity.classifyNewIntent(
+        action = CHIPToolActivity.ACTION_COMMISSION_BLE_THREAD,
+        openScanExtra = false,
+        isDebuggable = false,
+      ),
+    )
     assertEquals(
       CHIPToolActivity.NewIntentRoute.AUTOMATED_COMMISSIONING,
       CHIPToolActivity.classifyNewIntent(
         action = CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI,
         openScanExtra = false,
-        isDebuggable = false,
+        isDebuggable = true,
       ),
     )
     assertEquals(

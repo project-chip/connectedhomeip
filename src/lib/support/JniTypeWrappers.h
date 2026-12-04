@@ -41,7 +41,7 @@ public:
     }
     ~JniUtfString()
     {
-        if (mString != nullptr)
+        if (mString != nullptr && mChars != nullptr)
         {
             mEnv->ReleaseStringUTFChars(mString, mChars);
         }
@@ -99,6 +99,7 @@ public:
             return;
         }
         mData = static_cast<jstring>(env->NewGlobalRef(localRef));
+        env->DeleteLocalRef(localRef);
     }
 
     UtfString(JNIEnv * env, chip::CharSpan data) : mEnv(env)
@@ -110,6 +111,7 @@ public:
             return;
         }
         mData = static_cast<jstring>(env->NewGlobalRef(localRef));
+        env->DeleteLocalRef(localRef);
     }
 
     ~UtfString()
