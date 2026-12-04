@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import glob
 import json
 import logging
 import mmap
@@ -531,16 +532,39 @@ def has_llvm_coverage_mapping(binary: Path) -> bool:
         return False
 
 
-def append_llvm_profraw_coverage(out_dir, output_dir, chip_root, raw_info):
-    llvm_profdata = chip_root / ".environment/cipd/packages/pigweed/bin/llvm-profdata"
-    if not os.access(str(llvm_profdata), os.X_OK):
-        llvm_profdata = shutil.which("llvm-profdata") or shutil.which("llvm-profdata-18") or shutil.which("llvm-profdata-14") or shutil.which(
-            "llvm-profdata-13") or chip_root / "third_party/pigweed/repo/pw_env_setup/py/pw_env_setup/cipd_setup/clang/bin/llvm-profdata"
+def _find_llvm_tool(tool_name: str, chip_root: Path) -> Path | None:
+    candidates: list[Path] = [
+        chip_root / ".environment/cipd/packages/pigweed/bin" / tool_name,
+    ]
+    for name in (tool_name, *(f"{tool_name}-{v}" for v in (21, 20, 19, 18, 17, 16, 15, 14, 13))):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found))
+    ndk_root = os.environ.get("ANDROID_NDK_ROOT")
+    if ndk_root:
+        candidates.append(Path(ndk_root) / "toolchains/llvm/prebuilt/linux-x86_64/bin" / tool_name)
+    for pattern in (
+        "/opt/android/*/toolchains/llvm/prebuilt/linux-x86_64/bin/" + tool_name,
+        "/usr/lib/llvm-*/bin/" + tool_name,
+        "/opt/*/bin/" + tool_name,
+    ):
+        candidates.extend(sorted((Path(p) for p in glob.glob(pattern)), reverse=True))
+    for candidate in candidates:
+        if os.access(str(candidate), os.X_OK):
+            return candidate
+    return None
 
-    llvm_cov = chip_root / ".environment/cipd/packages/pigweed/bin/llvm-cov"
-    if not os.access(str(llvm_cov), os.X_OK):
-        llvm_cov = shutil.which("llvm-cov") or shutil.which("llvm-cov-18") or shutil.which("llvm-cov-14") or shutil.which(
-            "llvm-cov-13") or chip_root / "third_party/pigweed/repo/pw_env_setup/py/pw_env_setup/cipd_setup/clang/bin/llvm-cov"
+
+def append_llvm_profraw_coverage(out_dir, output_dir, chip_root, raw_info):
+    llvm_profdata = _find_llvm_tool("llvm-profdata", chip_root)
+    llvm_cov = _find_llvm_tool("llvm-cov", chip_root)
+    if llvm_profdata is None or llvm_cov is None:
+        logger.warning(
+            "Skipping LLVM profraw coverage: llvm-profdata=%s llvm-cov=%s",
+            llvm_profdata,
+            llvm_cov,
+        )
+        return False
 
     profraw_files = sorted((out_dir / "profraw").rglob("*.profraw"))
     if not profraw_files:

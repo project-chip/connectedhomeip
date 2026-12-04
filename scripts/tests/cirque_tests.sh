@@ -307,10 +307,18 @@ function __cirquetest_generate_coverage_report() {
     mkdir -p "$cov_dir"
     cd "$REPO_DIR"
     if ! grep -q 'docker\|containerd' /proc/1/cgroup 2>/dev/null && ! test -f /.dockerenv && [[ -x "$REPO_DIR/integrations/docker/images/stage-2/chip-build-cirque/run.sh" ]] && command -v docker >/dev/null 2>&1; then
+        local -a docker_extra=()
+        if [[ -d /opt/android ]]; then
+            docker_extra+=(--volume /opt/android:/opt/android:ro)
+        fi
+        if [[ -n "${ANDROID_NDK_ROOT:-}" ]]; then
+            docker_extra+=(--env "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT")
+        fi
         DOCKER_RUN_DIR="$REPO_DIR" \
             "$REPO_DIR/integrations/docker/images/stage-2/chip-build-cirque/run.sh" \
             --volume /tmp:/tmp \
             --volume "$REPO_DIR:$REPO_DIR" \
+            "${docker_extra[@]}" \
             -- python3 "$TEST_DIR/helper/coverage_report.py" \
             --out-dir "$out_dir" \
             --output-dir "$cov_dir" \
@@ -517,6 +525,7 @@ function __cirquetest_run_tests() {
     if [[ "${CIRQUE_COVERAGE:-0}" = "1" ]]; then
         echo "Zeroing coverage counters for aggregated test suite..."
         find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" \) -delete 2>/dev/null || true
+        chmod -R a+rwX "$REPO_DIR/out/debug" 2>/dev/null || true
     fi
     export CIRQUE_IN_RUN_ALL_TESTS=1
     local test_log

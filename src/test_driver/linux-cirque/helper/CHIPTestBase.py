@@ -238,6 +238,21 @@ class CHIPVirtualHome:
         """Execute a device command, optionally requiring a successful exit status."""
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
+        if (
+            os.environ.get("CIRQUE_COVERAGE") == "1"
+            and os.environ.get("GITHUB_ACTION_RUN") == "1"
+            and "CHIPCirqueDaemon.py -- run " in cmd
+            and "GCOV_PREFIX=" not in cmd
+        ):
+            repo_dir = os.environ.get("REPO_DIR") or os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "../../../..")
+            )
+            if not repo_dir.startswith("/__w/") and os.path.isdir(os.path.join(repo_dir, "out/debug")):
+                cmd = cmd.replace(
+                    "CHIPCirqueDaemon.py -- run ",
+                    f"CHIPCirqueDaemon.py -- run env GCOV_PREFIX={shlex.quote(repo_dir)} GCOV_PREFIX_STRIP=3 ",
+                    1,
+                )
         self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
         ret = requests.get(self._build_request_url('device_cmd', [self.home_id, device_id, cmd]),
                            params={'stream': stream},
