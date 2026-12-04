@@ -54,6 +54,7 @@ LOGGER = logging.getLogger(__name__)
 
 RUN_IN_ROOTFS = Path(__file__).resolve().parent / "run-in-rootfs"
 EVENT_TIMEOUT_S = 10
+PENDING_CHECK_S = 0.5  # How long a command that waits for otbr must stay pending
 
 TBRM = Clusters.ThreadBorderRouterManagement
 BORDER_AGENT_ID = bytes.fromhex("00112233445566778899aabbccddeeff")
@@ -148,7 +149,8 @@ class TestThreadBROpenThreadUbus(MatterBaseTest):
             cmd=TBRM.Commands.SetActiveDatasetRequest(activeDataset=first, breadcrumb=2), timedRequestTimeoutMs=5000))
         provision = await otbr.wait_event("provision")
         asserts.assert_equal(bytes.fromhex(provision["args"]["dataset"]), first)
-        asserts.assert_false(request.done(), "SetActiveDatasetRequest completed before otbr reported Attached")
+        done, _ = await asyncio.wait({request}, timeout=PENDING_CHECK_S)
+        asserts.assert_false(done, "SetActiveDatasetRequest completed before otbr reported Attached")
         await otbr.command(set={"Attached": True}, notify="state")
         await request
         await self.send_single_cmd(cmd=Clusters.GeneralCommissioning.Commands.CommissioningComplete(), endpoint=0)
