@@ -81,6 +81,9 @@ enum CommissioningStage : uint8_t
     kFailsafeBeforeThreadEnable,   ///< Extend the fail-safe before doing kThreadNetworkEnable
     kWiFiNetworkEnable,            ///< Send ConnectNetwork (0x31:6) command to the device for the WiFi network
     kThreadNetworkEnable,          ///< Send ConnectNetwork (0x31:6) command to the device for the Thread network
+    kInitialPhaseComplete,         ///< Initial phase of commissioning completed.
+    kSetupPhaseStart,              ///< Entry point for the setup phase when it starts after an unpowered initial phase. Never
+                                   ///< performed; the next stage is kEvictPreviousCaseSessions.
     kEvictPreviousCaseSessions,    ///< Evict previous stale case sessions from a commissioned device with this node ID before
     kFindOperationalForStayActive, ///< Perform operational discovery and establish a CASE session with the device for ICD
                                    ///< StayActive command
@@ -107,7 +110,6 @@ enum CommissioningStage : uint8_t
     kRequestWiFiCredentials,          ///< Wi-Fi credentials are needed; ask for those.
     kRequestThreadCredentials,        ///< Thread credentials are needed; ask for those.
     kPDCGetNetworkIdentity,           ///< Retrieve PDC Network Identity from the NetworkIdentityRegistrar
-    kUnpoweredPhaseComplete,          ///< Commissioning completed until connect network for unpowered commissioning (NFC)
 
     // NOTE: kCleanup must remain the highest-numbered stage; per-stage arrays are sized as kCleanup + 1.
     kCleanup, ///< Call delegates with status, free memory, clear timers and state.
