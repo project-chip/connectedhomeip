@@ -32,10 +32,20 @@ public final class AndroidChipPlatform {
       java.io.File tmp = new java.io.File(context.getFilesDir(), "coverage.profraw.tmp");
       java.io.File out = new java.io.File(context.getFilesDir(), "coverage.profraw");
       if (tmp.exists()) tmp.delete();
+      if (out.exists() && !out.delete()) {
+        android.util.Log.w(
+            "AndroidChipPlatform",
+            "Failed to remove stale coverage file: " + out.getAbsolutePath());
+      }
       android.system.Os.setenv("LLVM_PROFILE_FILE", tmp.getAbsolutePath(), true);
       nativeFlushCoverageProfile(tmp.getAbsolutePath());
       if (tmp.exists() && tmp.length() > 0) {
-        tmp.renameTo(out);
+        if (!tmp.renameTo(out)) {
+          android.util.Log.e(
+              "AndroidChipPlatform",
+              "Failed to rename " + tmp.getAbsolutePath() + " to " + out.getAbsolutePath());
+          tmp.delete();
+        }
       }
     } catch (Throwable t) {
       android.util.Log.w("AndroidChipPlatform", "Coverage flush skipped", t);

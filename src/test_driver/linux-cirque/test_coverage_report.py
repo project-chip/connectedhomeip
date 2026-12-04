@@ -17,11 +17,13 @@ limitations under the License.
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _CUR_DIR = Path(__file__).resolve().parent
 if str(_CUR_DIR) not in sys.path:
@@ -174,15 +176,115 @@ class TestCoverageReport(unittest.TestCase):
 
     def test_detect_gcov_tool(self):
         from helper.coverage_report import detect_gcov_tool  # noqa: E402 isort:skip
-        import tempfile  # noqa: E402 isort:skip
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
             # Create a mock gcno file with GCC 13 header (oncg + *33B)
             gcno_file = tmppath / "test.gcno"
             with open(gcno_file, "wb") as f:
                 f.write(b"oncg*33Bextra_data")
-            tool = detect_gcov_tool(tmppath)
-            self.assertTrue(tool.endswith("gcov-13") or tool.endswith("gcov"))
+            env_patch = {k: v for k, v in os.environ.items() if k != "CIRQUE_GCOV_TOOL"}
+            with (
+                mock.patch.dict(os.environ, env_patch, clear=True),
+                mock.patch.object(
+                    shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name in ("gcov-13", "gcov-14", "gcov") else None,
+                ),
+            ):
+                tool = detect_gcov_tool(tmppath)
+            self.assertEqual(tool, "/usr/bin/gcov-13")
+
+    def test_parse_lcov_info_merges_duplicate_sf(self):
+        dup_lcov = (
+            "TN:\n"
+            "SF:/home/user/connectedhomeip/src/app/CommandSender.cpp\n"
+            "FN:10,CommandSender::Init\n"
+            "FN:25,CommandSender::SendCommand\n"
+            "FNDA:1,CommandSender::Init\n"
+            "FNDA:0,CommandSender::SendCommand\n"
+            "DA:10,1\n"
+            "DA:11,0\n"
+            "LF:2\n"
+            "LH:1\n"
+            "end_of_record\n"
+            "SF:/home/user/connectedhomeip/src/app/CommandSender.cpp\n"
+            "FN:10,CommandSender::Init\n"
+            "FN:25,CommandSender::SendCommand\n"
+            "FNDA:0,CommandSender::Init\n"
+            "FNDA:2,CommandSender::SendCommand\n"
+            "DA:10,0\n"
+            "DA:11,3\n"
+            "DA:12,0\n"
+            "LF:3\n"
+            "LH:1\n"
+            "end_of_record\n"
+        )
+        stats = parse_lcov_info(dup_lcov)
+        self.assertEqual(len(stats), 1)
+        s = stats["/home/user/connectedhomeip/src/app/CommandSender.cpp"]
+        self.assertEqual(s["lines_found"], 3)
+        self.assertEqual(s["lines_hit"], 2)
+        self.assertEqual(s["functions_found"], 2)
+        self.assertEqual(s["functions_hit"], 2)
+
+    def test_canonicalize_lcov_symlinks_normalizes_ci_prefix_unconditionally(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chip_root = Path(tmpdir) / "connectedhomeip"
+            chip_root.mkdir()
+            raw_info = Path(tmpdir) / "lcov_raw.info"
+            raw_info.write_text(
+                "TN:\n"
+                "SF:/__w/connectedhomeip/connectedhomeip/third_party/nlio/repo/include/nlio.h\n"
+                "DA:1,1\n"
+                "end_of_record\n"
+                "SF:/home/runner/work/connectedhomeip/connectedhomeip/src/app/Missing.cpp\n"
+                "DA:2,1\n"
+                "end_of_record\n"
+            )
+            canonicalize_lcov_symlinks(raw_info, chip_root)
+            normalized = raw_info.read_text()
+            resolved = chip_root.resolve()
+            self.assertIn(f"SF:{resolved}/third_party/nlio/repo/include/nlio.h\n", normalized)
+            self.assertIn(f"SF:{resolved}/src/app/Missing.cpp\n", normalized)
+            self.assertNotIn("/__w/", normalized)
+            self.assertNotIn("/home/runner/work/", normalized)
+
+    def test_sanitize_lcov_3_field_fn_record_and_drops_matching_fnda(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_file = Path(tmpdir) / "Server.cpp"
+            src_file.write_text("line1\nline2\nline3\n")
+            raw_info = Path(tmpdir) / "lcov_raw.info"
+            raw_info.write_text(
+                "TN:\n"
+                f"SF:{src_file}\n"
+                "FN:1,3,chip::app::Keep<int, bool>(int, bool)\n"
+                "FN:2,5,chip::app::SpanningEof(int)\n"
+                "FN:6,8,chip::app::PastEof(int)\n"
+                "FNDA:2,chip::app::Keep<int, bool>(int, bool)\n"
+                "FNDA:1,chip::app::SpanningEof(int)\n"
+                "FNDA:1,chip::app::PastEof(int)\n"
+                "FNF:3\n"
+                "FNH:3\n"
+                "DA:1,2\n"
+                "LF:1\n"
+                "LH:1\n"
+                "end_of_record\n"
+            )
+            removed = sanitize_lcov_out_of_range_lines(raw_info)
+            self.assertEqual(removed, 4)
+            sanitized = raw_info.read_text()
+            self.assertIn("FN:1,3,chip::app::Keep<int, bool>(int, bool)\n", sanitized)
+            self.assertIn("FNDA:2,chip::app::Keep<int, bool>(int, bool)\n", sanitized)
+            self.assertNotIn("SpanningEof", sanitized)
+            self.assertNotIn("PastEof", sanitized)
+            self.assertIn("FNF:1\n", sanitized)
+            self.assertIn("FNH:1\n", sanitized)
+
+    def test_default_chip_root_is_repo_root(self):
+        from helper import coverage_report  # noqa: E402 isort:skip
+        default_root = Path(coverage_report.__file__).resolve().parents[4]
+        self.assertTrue((default_root / "src").is_dir())
+        self.assertTrue((default_root / "examples").is_dir())
 
     def test_canonicalize_lcov_symlinks(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -333,6 +435,10 @@ class TestAppendLlvmProfrawCoverage(unittest.TestCase):
     """Verifies ARM32 .profraw files are merged into the lcov tracefile."""
 
     def setUp(self):
+        self._env_patcher = mock.patch.dict(os.environ, {}, clear=False)
+        self._env_patcher.start()
+        os.environ.pop("ANDROID_NDK_ROOT", None)
+        os.environ.pop("ANDROID_NDK_HOME", None)
         self._tmp = tempfile.TemporaryDirectory()
         root = Path(self._tmp.name)
         self.chip_root = root / "connectedhomeip"
@@ -357,6 +463,7 @@ class TestAppendLlvmProfrawCoverage(unittest.TestCase):
             (bin_dir / tool).chmod(0o755)
 
     def tearDown(self):
+        self._env_patcher.stop()
         self._tmp.cleanup()
 
     def _write(self, rel: str, content: bytes) -> Path:
@@ -405,11 +512,62 @@ class TestAppendLlvmProfrawCoverage(unittest.TestCase):
         android_jni = self._write(
             "out/android-x64-chip-tool/lib/jni/x86_64/libCHIPController.so",
             b"ELF __llvm_covmap")
-        self.assertTrue(self._append())
+        with mock.patch("helper.coverage_report.glob.glob", return_value=[]):
+            self.assertTrue(self._append())
         lines = self.cov_args.read_text().splitlines()
         self.assertEqual(len(lines), 2)
         self.assertTrue(any(f"-object {lit_icd}" in line for line in lines))
         self.assertTrue(any(f"-object {android_jni}" in line for line in lines))
+
+    def test_android_binary_prefers_ndk_llvm_tools_over_path(self):
+        root = Path(self._tmp.name)
+        ndk_root = root / "ndk"
+        ndk_bin = ndk_root / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+        ndk_bin.mkdir(parents=True)
+        ndk_cov_args = root / "ndk-llvm-cov.args"
+        (ndk_bin / "llvm-profdata").write_text(
+            '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done; '
+            'echo ndk_merged > "$2"\n'
+        )
+        (ndk_bin / "llvm-cov").write_text(
+            f'#!/bin/sh\necho "$@" >> {ndk_cov_args}\n'
+            'printf "SF:/android/jni/ChipController.cpp\\nDA:1,1\\nend_of_record\\n"\n'
+        )
+        for tool in ("llvm-profdata", "llvm-cov"):
+            (ndk_bin / tool).chmod(0o755)
+
+        self._write("out/debug/profraw/android.profraw", b"raw")
+        android_jni = self._write(
+            "out/android-x64-chip-tool/lib/jni/x86_64/libCHIPController.so",
+            b"ELF __llvm_covmap",
+        )
+        with mock.patch.dict(os.environ, {"ANDROID_NDK_ROOT": str(ndk_root)}):
+            self.assertTrue(self._append())
+        self.assertTrue(ndk_cov_args.exists())
+        self.assertIn(f"-object {android_jni}", ndk_cov_args.read_text())
+        self.assertFalse(self.cov_args.exists())
+
+    def test_llvm_subprocess_calls_pass_timeout(self):
+        self._write("out/debug/profraw/lit-icd-1-0.profraw", b"raw")
+        self._write(
+            "out/arm-silabs-thread/chip-silabs-lit-icd-app",
+            b"ELF __llvm_covmap",
+        )
+        real_run = subprocess.run
+        recorded_timeouts = []
+
+        def _spy_run(*args, **kwargs):
+            recorded_timeouts.append(kwargs.get("timeout"))
+            return real_run(*args, **kwargs)
+
+        with mock.patch("helper.coverage_report.subprocess.run", side_effect=_spy_run):
+            self.assertTrue(
+                append_llvm_profraw_coverage(
+                    self.out_dir, self.output_dir, self.chip_root, self.raw_info, timeout=123
+                )
+            )
+        self.assertTrue(recorded_timeouts)
+        self.assertTrue(all(t == 123 for t in recorded_timeouts))
 
     @unittest.skipUnless(shutil.which("lcov"), "lcov not installed")
     def test_report_from_profraw_only_run(self):
@@ -577,12 +735,9 @@ class TestGenerateCoverageReportRealLcov(unittest.TestCase):
                 check=True,
             )
             subprocess.run([str(exe)], cwd=build, check=False)
-            os.environ["CIRQUE_GCOV_TOOL"] = "gcov"
-            try:
+            with mock.patch.dict(os.environ, {"CIRQUE_GCOV_TOOL": "gcov"}):
                 json_path, _ = generate_coverage_report(
                     build, root / "cov", root, skip_genhtml=True)
-            finally:
-                os.environ.pop("CIRQUE_GCOV_TOOL", None)
             metrics = json.loads(Path(json_path).read_text())
             self.assertGreaterEqual(metrics["overall"]["total_files"], 1)
             self.assertGreater(metrics["overall"]["lines_hit"], 0)
@@ -606,14 +761,16 @@ class TestGenerateCoverageReportRealLcov(unittest.TestCase):
                 check=True,
             )
             subprocess.run([str(exe)], cwd=build, check=False)
-            os.environ["CIRQUE_GCOV_TOOL"] = "gcov"
-            os.environ["CIRQUE_SKIP_GENHTML"] = "1"
-            try:
+            # Pre-seed a stale html/index.html to verify M40 stale output cleanup.
+            stale_html = root / "cov" / "html" / "index.html"
+            stale_html.parent.mkdir(parents=True)
+            stale_html.write_text("<html>stale</html>")
+            with mock.patch.dict(
+                os.environ,
+                {"CIRQUE_GCOV_TOOL": "gcov", "CIRQUE_SKIP_GENHTML": "1"},
+            ):
                 generate_coverage_report(
                     build, root / "cov", root, skip_genhtml=False)
-            finally:
-                os.environ.pop("CIRQUE_GCOV_TOOL", None)
-                os.environ.pop("CIRQUE_SKIP_GENHTML", None)
             self.assertFalse((root / "cov" / "html").exists())
             self.assertFalse((root / "cov" / "lcov_raw.info").exists())
 
@@ -672,11 +829,180 @@ class TestGenerateCoverageReportRealLcov(unittest.TestCase):
                 (llvm_bin / tool).chmod(0o755)
 
             cov_dir = root / "cov"
-            generate_coverage_report(out_dir, cov_dir, root, skip_genhtml=False)
+            with mock.patch.dict(os.environ, {"CIRQUE_SKIP_GENHTML": "0"}):
+                generate_coverage_report(out_dir, cov_dir, root, skip_genhtml=False)
             self.assertTrue(
                 (cov_dir / "html" / "index.html").is_file(),
                 "Expected html/index.html to be generated by genhtml",
             )
+
+
+def _build_minimal_class(
+    class_name: str,
+    source_file: str,
+    method_name: str,
+    method_desc: str,
+    bytecode: bytes,
+    line_table: list[tuple[int, int]],
+) -> bytes:
+    """Builds a minimal valid JVM .class file for jacoco_to_lcov unit tests."""
+    # Constant pool (1-indexed):
+    # 1: Utf8 class_name
+    # 2: Class -> 1
+    # 3: Utf8 "java/lang/Object"
+    # 4: Class -> 3
+    # 5: Utf8 method_name
+    # 6: Utf8 method_desc
+    # 7: Utf8 "Code"
+    # 8: Utf8 "LineNumberTable"
+    # 9: Utf8 "SourceFile"
+    # 10: Utf8 source_file
+    def cp_utf8(s: str) -> bytes:
+        b = s.encode("utf-8")
+        return b"\x01" + struct.pack(">H", len(b)) + b
+
+    cp_entries = [
+        cp_utf8(class_name),
+        b"\x07" + struct.pack(">H", 1),
+        cp_utf8("java/lang/Object"),
+        b"\x07" + struct.pack(">H", 3),
+        cp_utf8(method_name),
+        cp_utf8(method_desc),
+        cp_utf8("Code"),
+        cp_utf8("LineNumberTable"),
+        cp_utf8("SourceFile"),
+        cp_utf8(source_file),
+    ]
+    lnt_body = struct.pack(">H", len(line_table)) + b"".join(
+        struct.pack(">HH", pc, ln) for pc, ln in line_table
+    )
+    lnt_attr = struct.pack(">HI", 8, len(lnt_body)) + lnt_body
+    code_body = (
+        struct.pack(">HHI", 4, 4, len(bytecode))
+        + bytecode
+        + struct.pack(">HH", 0, 1)
+        + lnt_attr
+    )
+    code_attr = struct.pack(">HI", 7, len(code_body)) + code_body
+    method_info = struct.pack(">HHHH", 0x0001, 5, 6, 1) + code_attr
+    sf_attr = struct.pack(">HIH", 9, 2, 10)
+    return (
+        struct.pack(">IHHH", 0xCAFEBABE, 0, 55, len(cp_entries) + 1)
+        + b"".join(cp_entries)
+        + struct.pack(">HHHH", 0x0021, 2, 4, 0)
+        + struct.pack(">H", 0)
+        + struct.pack(">H", 1)
+        + method_info
+        + struct.pack(">H", 1)
+        + sf_attr
+    )
+
+
+def _encode_ec_block(class_name: str, probes: list[bool]) -> bytes:
+    name_b = class_name.encode("utf-8")
+    n = len(probes)
+    varint = bytearray()
+    val = n
+    while True:
+        byte = val & 0x7F
+        val >>= 7
+        if val:
+            varint.append(byte | 0x80)
+        else:
+            varint.append(byte)
+            break
+    probe_bytes = bytearray((n + 7) // 8)
+    for i, hit in enumerate(probes):
+        if hit:
+            probe_bytes[i // 8] |= 1 << (i % 8)
+    return (
+        b"\x11"
+        + struct.pack(">qH", 12345, len(name_b))
+        + name_b
+        + bytes(varint)
+        + bytes(probe_bytes)
+    )
+
+
+class TestJacocoToLcov(unittest.TestCase):
+    """Tests JaCoCo .ec and .class parsing in helper/jacoco_to_lcov.py."""
+
+    def test_sipush_probe_id_ge_128(self):
+        from helper.jacoco_to_lcov import parse_class_coverage  # noqa: E402 isort:skip
+        # Probe 0x0103 (259): low byte 0x03 would collide with iconst_0 if misread.
+        # Sequence: sipush 0x0103 (0x11 0x01 0x03), iconst_1 (0x04), bastore (0x54), return (0xb1)
+        bytecode = bytes([0x11, 0x01, 0x03, 0x04, 0x54, 0xB1])
+        class_bytes = _build_minimal_class(
+            "com/example/BigClass",
+            "BigClass.java",
+            "run",
+            "()V",
+            bytecode,
+            [(0, 42)],
+        )
+        probes = [False] * 300
+        probes[259] = True
+        source_file, line_hits, method_hits = parse_class_coverage(class_bytes, probes)
+        self.assertEqual(source_file, "BigClass.java")
+        self.assertEqual(line_hits, {42: 1})
+        self.assertEqual(method_hits, {"BigClass::run()V": (42, 1)})
+
+        # Verify probe 0 being True does NOT falsely credit probe 259.
+        probes_zero_only = [False] * 300
+        probes_zero_only[0] = True
+        _, line_hits_zero, method_hits_zero = parse_class_coverage(
+            class_bytes, probes_zero_only
+        )
+        self.assertEqual(line_hits_zero[42], 1)  # fallback for any(probes) with 0 matched
+        self.assertEqual(method_hits_zero["BigClass::run()V"], (42, 0))
+
+    def test_zero_hit_class_emitted_when_absent_from_ec(self):
+        from helper.jacoco_to_lcov import process_ec  # noqa: E402 isort:skip
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ec_dir = root / "ec"
+            cls_dir = root / "classes" / "com" / "example"
+            src_dir = root / "src"
+            (src_dir / "com" / "example").mkdir(parents=True)
+            ec_dir.mkdir(parents=True)
+            cls_dir.mkdir(parents=True)
+
+            # Empty valid .ec file (no classes executed)
+            (ec_dir / "empty.ec").write_bytes(b"\x01\xc0\xc0\x10\x07")
+            (src_dir / "com" / "example" / "Unused.java").write_text(
+                "package com.example;\nclass Unused {}\n"
+            )
+            bytecode = bytes([0xB1])
+            (cls_dir / "Unused.class").write_bytes(
+                _build_minimal_class(
+                    "com/example/Unused",
+                    "Unused.java",
+                    "unusedMethod",
+                    "()V",
+                    bytecode,
+                    [(0, 10), (1, 11)],
+                )
+            )
+            out_info = root / "jacoco.info"
+            process_ec([str(ec_dir)], [str(root / "classes")], [str(src_dir)], str(out_info), str(root))
+            content = out_info.read_text()
+            self.assertIn("Unused.java", content)
+            self.assertIn("DA:10,0\n", content)
+            self.assertIn("DA:11,0\n", content)
+            self.assertIn("LF:2\nLH:0\n", content)
+            self.assertIn("FNF:1\nFNH:0\n", content)
+
+    def test_truncated_ec_preserves_prior_blocks_without_crashing(self):
+        from helper.jacoco_to_lcov import read_ec  # noqa: E402 isort:skip
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ec_path = Path(tmpdir) / "truncated.ec"
+            valid_block = _encode_ec_block("com/example/Good", [True, False, True])
+            # Second block truncated right after class name length (no UTF payload)
+            truncated_second = b"\x11" + struct.pack(">qH", 99, 50) + b"com/ex"
+            ec_path.write_bytes(b"\x01\xc0\xc0\x10\x07" + valid_block + truncated_second)
+            classes = read_ec(str(ec_path))
+            self.assertIn("com/example/Good", classes)
+            self.assertEqual(classes["com/example/Good"], [True, False, True])
 
 
 if __name__ == "__main__":

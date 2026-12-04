@@ -387,6 +387,8 @@ jobs:
                   sudo find /tmp/cirque_test_output -type f -name 'lcov_raw.info' -delete 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
                   sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
 
             - name: Uploading Binaries
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -493,11 +495,31 @@ jobs:
                   while IFS= read -r -d '' f; do
                     cov_files+=("$f")
                   done < <(find "out/$ANDROID_TARGET" \( -path '*/lib/jni/*/*.so' -o -path '*/classes/*' -o -path '*/kotlin-classes/*' \) ! -path '*/instrumented/*' -type f -print0 2>/dev/null || true)
+                  ndk_llvm_files=()
+                  if [ "$ANDROID_TARGET" = "android-x64-chip-tool" ]; then
+                    ndk_llvm_root="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}/toolchains/llvm/prebuilt/linux-x86_64"
+                    if [ -x "$ndk_llvm_root/bin/llvm-profdata" ] && [ -x "$ndk_llvm_root/bin/llvm-cov" ]; then
+                      stage_root="out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64"
+                      mkdir -p "$stage_root/bin"
+                      cp -L "$ndk_llvm_root/bin/llvm-profdata" "$ndk_llvm_root/bin/llvm-cov" "$stage_root/bin/"
+                      while IFS= read -r lib_path; do
+                        case "$lib_path" in
+                          "$ndk_llvm_root"/*)
+                            rel_lib="${lib_path#"$ndk_llvm_root"/}"
+                            mkdir -p "$stage_root/$(dirname "$rel_lib")"
+                            cp -L "$lib_path" "$stage_root/$rel_lib"
+                            ;;
+                        esac
+                      done < <(ldd "$ndk_llvm_root/bin/llvm-profdata" "$ndk_llvm_root/bin/llvm-cov" 2>/dev/null | awk '/=> \//{print $3}' | sort -u)
+                      ndk_llvm_files+=(out/android-ndk-llvm)
+                    fi
+                  fi
                   case "$ANDROID_TARGET" in
                     android-x64-chip-tool)
                       tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
                         out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk \
-                        "${cov_files[@]}"
+                        "${cov_files[@]}" \
+                        "${ndk_llvm_files[@]}"
                       ;;
                     android-x64-tv-server)
                       tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
@@ -727,6 +749,12 @@ jobs:
               # (use_virtual_wifi_tcp) and Bluetooth (use_virtual_bt_tcp) transports between
               # sibling Cirque containers, plus KVM (udev rule above) for the emulators.
               run: |
+                  ndk_docker_args=()
+                  if [ -x "$PWD/out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" ]; then
+                    ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$PWD/out/android-ndk-llvm")
+                  elif [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ]; then
+                    ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" --volume "$ANDROID_NDK_LATEST_HOME:$ANDROID_NDK_LATEST_HOME:ro")
+                  fi
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
@@ -736,6 +764,7 @@ jobs:
                      --env ANDROID_HOME="$ANDROID_HOME" \
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
+                     "${ndk_docker_args[@]}" \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
@@ -771,6 +800,8 @@ jobs:
                   sudo find /tmp/cirque_test_output -type f -name 'lcov_raw.info' -delete 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
                   sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
 
             - name: Uploading Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -809,13 +840,33 @@ jobs:
                   merge-multiple: true
                   path: coverage-tracefiles
             - name: Merge coverage tracefiles and generate report
+              env:
+                  CIRQUE_LINUX_RESULT: ${{ needs.cirque.result }}
+                  CIRQUE_ANDROID_RESULT: ${{ needs.cirque_android.result }}
               run: |
+                  missing_shards=()
+                  if [ "$CIRQUE_LINUX_RESULT" = "success" ]; then
+                    for shard in 1 2 3; do
+                      if [ ! -s "coverage-tracefiles/lcov-shard-${shard}.info" ]; then
+                        missing_shards+=("lcov-shard-${shard}.info")
+                      fi
+                    done
+                  fi
+                  if [ "$CIRQUE_ANDROID_RESULT" = "success" ]; then
+                    if [ ! -s "coverage-tracefiles/lcov-android.info" ]; then
+                      missing_shards+=("lcov-android.info")
+                    fi
+                  fi
+                  if [ "${#missing_shards[@]}" -gt 0 ]; then
+                    echo "::error::Missing or empty expected shard coverage tracefile(s): ${missing_shards[*]}"
+                    exit 1
+                  fi
                   tracefiles=()
                   while IFS= read -r -d '' tf; do
                     if [ -s "$tf" ]; then
                       tracefiles+=("$tf")
                     fi
-                  done < <(find coverage-tracefiles -type f -name 'lcov-*.info' -print0 2>/dev/null || true)
+                  done < <(find coverage-tracefiles -type f -name 'lcov-*.info' -print0 2>/dev/null | sort -z || true)
                   if [ "${#tracefiles[@]}" -eq 0 ]; then
                     echo "::warning::No non-empty shard coverage tracefiles found to merge."
                     exit 0
@@ -823,14 +874,13 @@ jobs:
                   mkdir -p out/coverage_final
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                     --volume "$PWD:$PWD" \
-                    -- sh -c " \
-                      git config --global --add safe.directory '*' \
+                    -- sh -c '
+                      git config --global --add safe.directory "*" \
                       && python3 src/test_driver/linux-cirque/helper/coverage_report.py \
-                        --merge-tracefiles ${tracefiles[*]} \
+                        --merge-tracefiles "$@" \
                         --output-dir out/coverage_final \
-                        --chip-root \"\$PWD\" \
-                      && chown -R $(id -u):$(id -g) out/coverage_final \
-                    "
+                        --chip-root "$PWD"
+                    ' _ "${tracefiles[@]}"
                   sudo chown -R "$(id -u):$(id -g)" out/coverage_final || true
                   sudo chmod -R a+rX out/coverage_final || true
                   test -s out/coverage_final/html/index.html

@@ -77,7 +77,10 @@ dependencies {
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
 }
 
-if (System.getenv("CIRQUE_COVERAGE") == "1") {
+def enableCirqueCoverage = project.hasProperty('cirqueCoverage')
+    ? project.property('cirqueCoverage').toBoolean()
+    : (System.getenv("CIRQUE_COVERAGE") == "1")
+if (enableCirqueCoverage) {
     configurations { jacocoAnt }
     dependencies {
         jacocoAnt 'org.jacoco:org.jacoco.ant:0.8.11'

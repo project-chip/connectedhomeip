@@ -27,6 +27,12 @@ import java.io.FileOutputStream;
 public class CoverageReceiver extends BroadcastReceiver {
   @Override
   public void onReceive(Context context, Intent intent) {
+    File tmpFile = new File(context.getFilesDir(), "coverage.ec.tmp");
+    File outFile = new File(context.getFilesDir(), "coverage.ec");
+    if (tmpFile.exists()) tmpFile.delete();
+    if (outFile.exists() && !outFile.delete()) {
+      Log.w("CoverageReceiver", "Failed to remove stale JaCoCo file: " + outFile.getAbsolutePath());
+    }
     try {
       Class<?> rt = Class.forName("org.jacoco.agent.rt.RT");
       Object agent = rt.getMethod("getAgent").invoke(null);
@@ -35,13 +41,17 @@ public class CoverageReceiver extends BroadcastReceiver {
               Class.forName("org.jacoco.agent.rt.IAgent")
                   .getMethod("getExecutionData", boolean.class)
                   .invoke(agent, false);
-      File tmpFile = new File(context.getFilesDir(), "coverage.ec.tmp");
-      File outFile = new File(context.getFilesDir(), "coverage.ec");
       try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
         fos.write(data);
       }
-      tmpFile.renameTo(outFile);
-      Log.i("CoverageReceiver", "JaCoCo coverage dumped to " + outFile.getAbsolutePath());
+      if (tmpFile.renameTo(outFile)) {
+        Log.i("CoverageReceiver", "JaCoCo coverage dumped to " + outFile.getAbsolutePath());
+      } else {
+        Log.e(
+            "CoverageReceiver",
+            "Failed to rename JaCoCo coverage file to " + outFile.getAbsolutePath());
+        tmpFile.delete();
+      }
     } catch (Throwable t) {
       Log.e("CoverageReceiver", "Failed to dump JaCoCo coverage", t);
     }

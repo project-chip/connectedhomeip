@@ -528,7 +528,6 @@ JNI_METHOD(void, setServiceResolveListener)
 }
 
 #if defined(__clang__)
-extern "C" __attribute__((weak)) int __llvm_profile_write_file(void);
 extern "C" __attribute__((weak)) void __llvm_profile_set_filename(const char *);
 extern "C" __attribute__((weak)) uint64_t __llvm_profile_get_size_for_buffer(void);
 extern "C" __attribute__((weak)) int __llvm_profile_write_buffer(char *);
@@ -551,8 +550,12 @@ JNI_METHOD(void, nativeFlushCoverageProfile)(JNIEnv * env, jclass /* clazz */, j
                 FILE * f = fopen(path, "w");
                 if (f)
                 {
-                    fwrite(buf, 1, size, f);
-                    fclose(f);
+                    size_t written = fwrite(buf, 1, size, f);
+                    if (fclose(f) != 0 || written != size)
+                    {
+                        rc = -1;
+                        remove(path);
+                    }
                 }
                 else
                 {

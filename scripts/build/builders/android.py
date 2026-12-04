@@ -132,6 +132,28 @@ class AndroidBuilder(Builder):
         self.optimize_size = optimize_size
         self.use_coverage = use_coverage
 
+    def _coverage_enabled(self) -> bool:
+        requested = self.use_coverage or os.environ.get("CIRQUE_COVERAGE") == "1"
+        if not requested:
+            return False
+        if self.optimize_size or self.options.build_profile in (
+            BuildProfile.RELEASE,
+            BuildProfile.RELEASE_SIZE,
+        ):
+            log.warning(
+                "Skipping coverage instrumentation for non-debug/size-optimized build %s",
+                self.identifier,
+            )
+            return False
+        return True
+
+    def _gradle_coverage_flags(self) -> list[str]:
+        if self._coverage_enabled():
+            return ["-PcirqueCoverage=true"]
+        if os.environ.get("CIRQUE_COVERAGE") == "1":
+            return ["-PcirqueCoverage=false"]
+        return []
+
     def _get_sdk_manager_paths(self):
         """Get list of possible SDK manager paths for Android SDK compatibility."""
         paths = []
@@ -344,6 +366,7 @@ class AndroidBuilder(Builder):
                 f"-PmatterBuildSrcDir={self.output_dir}",
                 "-PmatterSdkSourceBuild=false",
                 f"-PbuildDir={self.output_dir}",
+                *self._gradle_coverage_flags(),
                 "assembleDebug",
             ],
             title="Building APP " + self.identifier,
@@ -353,6 +376,7 @@ class AndroidBuilder(Builder):
 
         # Example compilation
         optimize_flag = "-PoptimizeApkSize=true" if self.optimize_size else "-PoptimizeApkSize=false"
+        coverage_flags = self._gradle_coverage_flags()
 
         if self.app.Modules():
             for module in self.app.Modules():
@@ -365,6 +389,7 @@ class AndroidBuilder(Builder):
                         "-PmatterSdkSourceBuild=false",
                         f"-PbuildDir={self.output_dir}/{module}",
                         optimize_flag,
+                        *coverage_flags,
                         f":{module}:assembleDebug",
                     ],
                     title=f"Building Example {self.identifier}, module {module}",
@@ -379,6 +404,7 @@ class AndroidBuilder(Builder):
                     "-PmatterSdkSourceBuild=false",
                     f"-PbuildDir={self.output_dir}",
                     optimize_flag,
+                    *coverage_flags,
                     "assembleDebug",
                 ],
                 title="Building Example " + self.identifier,
@@ -454,7 +480,7 @@ class AndroidBuilder(Builder):
                     gn_args["chip_data_model_extra_logging"] = False
                     gn_args["enable_rtti"] = False
             gn_args.update(self.app.AppGnArgs())
-            if self.use_coverage or os.environ.get('CIRQUE_COVERAGE') == '1':
+            if self._coverage_enabled():
                 gn_args["use_coverage"] = True
 
             args_str = ""
@@ -493,6 +519,24 @@ class AndroidBuilder(Builder):
 
             # Handle SDK manager license acceptance
             self._handle_sdk_license_acceptance()
+        else:
+            args_gn = os.path.join(self.output_dir, "args.gn")
+            if os.path.isfile(args_gn):
+                try:
+                    with open(args_gn, encoding="utf-8") as fh:
+                        args_content = fh.read()
+                    gn_has_coverage = "use_coverage=true" in args_content.replace(" ", "")
+                    want_coverage = self._coverage_enabled()
+                    if gn_has_coverage != want_coverage:
+                        log.warning(
+                            "Reusing %s whose args.gn has use_coverage=%s, but requested coverage=%s; "
+                            "clean the output directory to switch coverage mode.",
+                            self.output_dir,
+                            gn_has_coverage,
+                            want_coverage,
+                        )
+                except OSError:
+                    pass
 
     @lock_output_dir
     def stripSymbols(self):
@@ -524,6 +568,7 @@ class AndroidBuilder(Builder):
                     f"-PmatterBuildSrcDir={os.path.abspath(self.output_dir)}",
                     "-PmatterSdkSourceBuild=true",
                     f"-PmatterSourceBuildAbiFilters={self.board.AbiName()}",
+                    *self._gradle_coverage_flags(),
                     "assembleDebug",
                 ],
                 title="Building APP " + self.identifier,

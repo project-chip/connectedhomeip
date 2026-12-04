@@ -266,28 +266,18 @@ def _classify_matter_udp(event: FlowEvent) -> None:
     where = f'{event.src} -> {event.dst}'
     if 'opcode' not in msg:
         sid, ctr = msg['session_id'], msg['message_counter']
+        if msg.get('truncated') and sid == 0:
+            event.sublayer = 'Unsecured'
+            event.title = f'Matter Unsecured (truncated) M:{ctr}'
+            event.summary = f'Truncated unsecured Matter message M:{ctr} {where}'
+            details['dedup_key'] = f'{event.layer}:unsecured_trunc:{ctr}:{event.src}'
+            return
         event.sublayer = 'Secure'
         event.stage = 'CLUSTER_CONTROL'
         event.title = f'Matter Secure S:{sid} M:{ctr}'
         event.summary = f'Encrypted Matter message S:{sid} M:{ctr} {where}'
         details['dedup_key'] = f'{event.layer}:secure:{sid}:{ctr}:{event.src}'
         return
-    if not on_thread:
-        event.layer = MATTER_LAYER
-    event.sublayer = 'CASE'
-    event.stage = 'CASE_CONNECT'
-    if 'src_ip6' in details:
-        event.title = 'Matter IPv6 Operational UDP :5540'
-        event.summary = 'Matter Secure Message over IPv6 UDP :5540'
-    else:
-        event.title = 'Matter UDP :5540 Message'
-        event.summary = (
-            f'Operational Matter Message {details.get("src_ip")}:'
-            f'{details.get("src_port")} -> {details.get("dst_ip")}:'
-            f'{details.get("dst_port")}'
-        )
-    if 'Matter Operational (UDP 5540)' not in event.encapsulation:
-        event.encapsulation.append('Matter Operational (UDP 5540)')
     proto, opcode = msg['protocol_id'], msg['opcode']
     if proto == 0:
         name = 'SecureChannel:' + SECURE_CHANNEL_OPCODES.get(
@@ -316,18 +306,46 @@ _ADD_NETWORK_STAGES = {
     'AddOrUpdateWiFiNetwork': 'WIFI_PROVISIONED',
     'AddOrUpdateThreadNetwork': 'THREAD_PROVISIONED',
 }
-_last_network_stage_by_log: dict[str, str] = {}
+# Fallback per-log state when matter_log_dissector is invoked directly via the
+# single-argument FLOW_DISSECTORS contract; tracks (last_line_number, stage) so
+# a re-parse starting at an earlier line resets state cleanly.
+_last_network_stage_by_log: dict[str, tuple[int | None, str]] = {}
 
 
-def _command_stage(command: str, log_file: str) -> str:
+def _command_stage(
+    command: str,
+    log_file: str,
+    network_stage_by_log: dict[str, str] | None = None,
+    line_number: int | None = None,
+) -> str:
+    if network_stage_by_log is not None:
+        if command in _ADD_NETWORK_STAGES:
+            network_stage_by_log[log_file] = _ADD_NETWORK_STAGES[command]
+        elif command == 'ConnectNetwork' and log_file in network_stage_by_log:
+            return network_stage_by_log[log_file]
+        return COMMAND_STAGES.get(command, 'CLUSTER_CONTROL')
+
+    prev = _last_network_stage_by_log.get(log_file)
+    if (
+        prev is not None
+        and line_number is not None
+        and prev[0] is not None
+        and line_number <= prev[0]
+    ):
+        _last_network_stage_by_log.pop(log_file, None)
+        prev = None
     if command in _ADD_NETWORK_STAGES:
-        _last_network_stage_by_log[log_file] = _ADD_NETWORK_STAGES[command]
-    elif command == 'ConnectNetwork' and log_file in _last_network_stage_by_log:
-        return _last_network_stage_by_log[log_file]
+        _last_network_stage_by_log[log_file] = (line_number, _ADD_NETWORK_STAGES[command])
+    elif command == 'ConnectNetwork' and prev is not None:
+        return prev[1]
     return COMMAND_STAGES.get(command, 'CLUSTER_CONTROL')
 
 
-def matter_log_dissector(event: FlowEvent) -> FlowEvent | None:
+def matter_log_dissector(
+    event: FlowEvent,
+    *,
+    network_stage_by_log: dict[str, str] | None = None,
+) -> FlowEvent | None:
     """Classifies container .log events that carry Matter exchange or session traffic."""
     details = event.details
     if 'log_file' not in details:
@@ -337,7 +355,13 @@ def matter_log_dissector(event: FlowEvent) -> FlowEvent | None:
     command = details.get('matter_command')
     if command:
         event.layer = MATTER_LAYER
-        event.stage = _command_stage(command, str(details['log_file']))
+        line_no = details.get('line_number')
+        event.stage = _command_stage(
+            command,
+            str(details['log_file']),
+            network_stage_by_log=network_stage_by_log,
+            line_number=line_no if isinstance(line_no, int) else None,
+        )
         if 'Matter Interaction Model' not in event.encapsulation:
             event.encapsulation.append('Matter Interaction Model')
         return event
@@ -537,9 +561,10 @@ def parse_log_file(log_path: str) -> list[FlowEvent]:
     """Extracts and Matter-classifies FlowEvents from a Cirque container .log file."""
     raw_events = _cirque_dissect_log_file(log_path)
     raw_events.extend(_parse_tbr_proxy_lines(log_path))
+    network_stage_by_log: dict[str, str] = {}
     classified: list[FlowEvent] = []
     for ev in raw_events:
-        res = matter_log_dissector(ev)
+        res = matter_log_dissector(ev, network_stage_by_log=network_stage_by_log)
         classified.append(res if res is not None else ev)
     return classified
 

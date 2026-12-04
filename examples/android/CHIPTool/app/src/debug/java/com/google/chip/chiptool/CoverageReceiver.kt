@@ -26,6 +26,12 @@ import java.io.FileOutputStream
 
 class CoverageReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    val tmpFile = File(context.filesDir, "coverage.ec.tmp")
+    val outFile = File(context.filesDir, "coverage.ec")
+    if (tmpFile.exists()) tmpFile.delete()
+    if (outFile.exists() && !outFile.delete()) {
+      Log.w("CoverageReceiver", "Failed to remove stale JaCoCo file: " + outFile.absolutePath)
+    }
     try {
       val rt = Class.forName("org.jacoco.agent.rt.RT")
       val agent = rt.getMethod("getAgent").invoke(null)
@@ -33,11 +39,13 @@ class CoverageReceiver : BroadcastReceiver() {
         agent.javaClass
           .getMethod("getExecutionData", Boolean::class.javaPrimitiveType)
           .invoke(agent, false) as ByteArray
-      val tmpFile = File(context.filesDir, "coverage.ec.tmp")
-      val outFile = File(context.filesDir, "coverage.ec")
       FileOutputStream(tmpFile).use { fos -> fos.write(data) }
-      tmpFile.renameTo(outFile)
-      Log.i("CoverageReceiver", "JaCoCo coverage dumped to " + outFile.absolutePath)
+      if (tmpFile.renameTo(outFile)) {
+        Log.i("CoverageReceiver", "JaCoCo coverage dumped to " + outFile.absolutePath)
+      } else {
+        Log.e("CoverageReceiver", "Failed to rename JaCoCo coverage file to " + outFile.absolutePath)
+        tmpFile.delete()
+      }
     } catch (e: Throwable) {
       Log.e("CoverageReceiver", "Failed to dump JaCoCo coverage", e)
     }

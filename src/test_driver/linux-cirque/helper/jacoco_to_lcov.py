@@ -30,15 +30,21 @@ def read_ec(ec_file):
 
     def read_i64():
         nonlocal idx
+        if idx + 8 > len(data):
+            raise EOFError("Truncated i64")
         v = struct.unpack_from('>q', data, idx)[0]
         idx += 8
         return v
 
     def read_utf():
         nonlocal idx
+        if idx + 2 > len(data):
+            raise EOFError("Truncated UTF length")
         length = struct.unpack_from('>H', data, idx)[0]
         idx += 2
-        v = data[idx: idx + length].decode('utf-8')
+        if idx + length > len(data):
+            raise EOFError("Truncated UTF payload")
+        v = data[idx: idx + length].decode('utf-8', errors='replace')
         idx += length
         return v
 
@@ -47,6 +53,8 @@ def read_ec(ec_file):
         v = 0
         shift = 0
         while True:
+            if idx >= len(data):
+                raise EOFError("Truncated varint")
             b = data[idx]
             idx += 1
             v |= (b & 0x7F) << shift
@@ -57,31 +65,35 @@ def read_ec(ec_file):
 
     classes = {}
     while idx < len(data):
-        block_type = data[idx]
-        idx += 1
-        if block_type == 0x10:
-            read_utf()
-            read_i64()
-            read_i64()
-        elif block_type == 0x11:
-            read_i64()
-            name = read_utf()
-            probes_count = read_var_int()
-            bytes_len = (probes_count + 7) // 8
-            probes = data[idx: idx + bytes_len]
-            if len(probes) < bytes_len:
-                print(f"Short probes! {len(probes)} < {bytes_len}")
-                break
-            idx += bytes_len
-            bools = []
-            for i in range(probes_count):
-                bools.append(bool((probes[i // 8] >> (i % 8)) & 1))
-            if name not in classes:
-                classes[name] = bools
+        try:
+            block_type = data[idx]
+            idx += 1
+            if block_type == 0x10:
+                read_utf()
+                read_i64()
+                read_i64()
+            elif block_type == 0x11:
+                read_i64()
+                name = read_utf()
+                probes_count = read_var_int()
+                bytes_len = (probes_count + 7) // 8
+                probes = data[idx: idx + bytes_len]
+                if len(probes) < bytes_len:
+                    print(f"Short probes! {len(probes)} < {bytes_len}")
+                    break
+                idx += bytes_len
+                bools = []
+                for i in range(probes_count):
+                    bools.append(bool((probes[i // 8] >> (i % 8)) & 1))
+                if name not in classes:
+                    classes[name] = bools
+                else:
+                    classes[name] = [a or b for a, b in zip(classes[name], bools)]
             else:
-                classes[name] = [a or b for a, b in zip(classes[name], bools)]
-        else:
-            print(f"Unknown block {block_type} at {idx}")
+                print(f"Unknown block {block_type} at {idx}")
+                break
+        except (EOFError, struct.error, IndexError) as exc:
+            print(f"Truncated .ec block in {ec_file} at {idx}: {exc}")
             break
     return classes
 
@@ -281,33 +293,36 @@ def parse_class_coverage(class_data, probes):
 
         cidx = 0
         method_hit = 0
-        while cidx < len(code):
-            opcode = code[cidx]
-            if opcode == 0x04 and cidx + 1 < len(code) and code[cidx + 1] == 0x54:
-                probe_id = -1
-                if cidx >= 2 and 0x10 <= code[cidx - 2] <= 0x11:
-                    if code[cidx - 2] == 0x10:
-                        probe_id = code[cidx - 1]
-                    elif code[cidx - 2] == 0x11 and cidx >= 3:
+        if probes:
+            while cidx < len(code):
+                opcode = code[cidx]
+                if opcode == 0x04 and cidx + 1 < len(code) and code[cidx + 1] == 0x54:
+                    probe_id = -1
+                    if cidx >= 3 and code[cidx - 3] == 0x11:
                         probe_id = struct.unpack_from('>H', code, cidx - 2)[0]
-                elif cidx >= 1 and 0x02 <= code[cidx - 1] <= 0x08:
-                    probe_id = code[cidx - 1] - 0x03
+                    elif cidx >= 2 and code[cidx - 2] == 0x10:
+                        probe_id = code[cidx - 1]
+                    elif cidx >= 1 and 0x03 <= code[cidx - 1] <= 0x08:
+                        probe_id = code[cidx - 1] - 0x03
 
-                if probe_id != -1 and probe_id < len(probes):
-                    line = get_line(cidx)
-                    if line != -1:
-                        if probes[probe_id]:
-                            line_hits[line] = 1
-                            method_hit = 1
-                        elif line not in line_hits:
-                            line_hits[line] = 0
-            cidx += 1
+                    if probe_id != -1 and probe_id < len(probes):
+                        line = get_line(cidx)
+                        if line != -1:
+                            if probes[probe_id]:
+                                line_hits[line] = 1
+                                method_hit = 1
+                            elif line not in line_hits:
+                                line_hits[line] = 0
+                cidx += 1
 
         if line_numbers:
             first_line = line_numbers[0][1]
             method_hits[method_key] = (first_line, method_hit)
 
-    if any(probes) and sum(line_hits.values()) == 0 and lines_found:
+    if probes is None:
+        for ln in lines_found:
+            line_hits.setdefault(ln, 0)
+    elif any(probes) and sum(line_hits.values()) == 0 and lines_found:
         line_hits[min(lines_found)] = 1
 
     return cf.source_file, line_hits, method_hits
@@ -336,6 +351,8 @@ def process_ec(ec_dirs, class_dirs, source_dirs, output, chip_root):
     for cf in class_files:
         with open(cf, 'rb') as f:
             data = f.read()
+        if len(data) < 4:
+            continue
         magic = struct.unpack_from('>I', data, 0)[0]
         if magic != 0xCAFEBABE:
             continue
@@ -346,12 +363,18 @@ def process_ec(ec_dirs, class_dirs, source_dirs, output, chip_root):
         except Exception:
             continue
 
-        this_class_name = c_obj.cp[c_obj.cp[c_obj.this_class][1]]
-        if this_class_name not in classes:
+        if not hasattr(c_obj, 'this_class') or c_obj.this_class >= len(c_obj.cp):
+            continue
+        class_info = c_obj.cp[c_obj.this_class]
+        if not (isinstance(class_info, tuple) and class_info[0] == 'Class'):
+            continue
+        this_class_name = c_obj.cp[class_info[1]]
+        if not this_class_name:
             continue
 
-        source_file, line_hits, method_hits = parse_class_coverage(data, classes[this_class_name])
-        if not source_file:
+        probes = classes.get(this_class_name)
+        source_file, line_hits, method_hits = parse_class_coverage(data, probes)
+        if not source_file or (not line_hits and not method_hits):
             continue
 
         abs_path = None

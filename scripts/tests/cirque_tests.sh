@@ -301,8 +301,13 @@ function __cirquetest_generate_coverage_report() {
     local out_dir="$1"
     local cov_dir="$2"
     local extra_args=()
+    local cov_timeout="${CIRQUE_COVERAGE_TIMEOUT:-600}"
     if [[ "${CIRQUE_SKIP_GENHTML:-0}" = "1" ]]; then
         extra_args+=("--skip-genhtml")
+    fi
+    local ndk_root="${ANDROID_NDK_ROOT:-}"
+    if [[ -z "$ndk_root" && -x "$REPO_DIR/out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" ]]; then
+        ndk_root="$REPO_DIR/out/android-ndk-llvm"
     fi
     mkdir -p "$cov_dir"
     cd "$REPO_DIR"
@@ -311,10 +316,19 @@ function __cirquetest_generate_coverage_report() {
         if [[ -d /opt/android ]]; then
             docker_extra+=(--volume /opt/android:/opt/android:ro)
         fi
-        if [[ -n "${ANDROID_NDK_ROOT:-}" ]]; then
-            docker_extra+=(--env "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT")
+        if [[ -n "$ndk_root" ]]; then
+            if [[ -d "$ndk_root" ]]; then
+                case "$ndk_root" in
+                    /opt/android | /opt/android/* | "$REPO_DIR" | "$REPO_DIR"/* | /tmp | /tmp/*) ;;
+                    *)
+                        docker_extra+=(--volume "$ndk_root:$ndk_root:ro")
+                        ;;
+                esac
+            fi
+            docker_extra+=(--env "ANDROID_NDK_ROOT=$ndk_root")
         fi
         DOCKER_RUN_DIR="$REPO_DIR" \
+            timeout --kill-after=30s "${cov_timeout}s" \
             "$REPO_DIR/integrations/docker/images/stage-2/chip-build-cirque/run.sh" \
             --volume /tmp:/tmp \
             --volume "$REPO_DIR:$REPO_DIR" \
@@ -326,7 +340,17 @@ function __cirquetest_generate_coverage_report() {
             "${extra_args[@]}" || echo "Warning: Coverage report generation failed"
         sudo chown -R "$(id -u):$(id -g)" "$cov_dir" 2>/dev/null || true
     else
-        python3 "$TEST_DIR/helper/coverage_report.py" \
+        local -a cov_env=()
+        if [[ -n "$ndk_root" ]]; then
+            cov_env+=(ANDROID_NDK_ROOT="$ndk_root")
+            local ndk_bin="$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            if [[ -d "$ndk_bin" ]]; then
+                cov_env+=(PATH="$ndk_bin:$PATH")
+            fi
+        fi
+        env "${cov_env[@]}" \
+            timeout --kill-after=30s "${cov_timeout}s" \
+            python3 "$TEST_DIR/helper/coverage_report.py" \
             --out-dir "$out_dir" \
             --output-dir "$cov_dir" \
             --chip-root "$REPO_DIR" \
@@ -334,12 +358,29 @@ function __cirquetest_generate_coverage_report() {
     fi
 }
 
+function __cirquetest_collect_profile_files() {
+    local search_root="$1"
+    local dest_root="$2"
+    rm -rf "$dest_root"
+    mkdir -p "$dest_root"
+    [[ -d "$search_root" ]] || return 0
+    local src rel dest_dir
+    while IFS= read -r -d '' src; do
+        rel="${src#"$search_root"/}"
+        dest_dir="$dest_root/$(dirname "$rel")"
+        mkdir -p "$dest_dir"
+        cp -f "$src" "$dest_dir/" 2>/dev/null || true
+    done < <(find "$search_root" -type f \( -name "*.profraw" -o -name "*.ec" \) -print0 2>/dev/null)
+}
+
 function __cirquetest_sanitize_logs_for_ci_upload() {
     local target_dir="${1:-$LOG_DIR}"
     [[ -d "$target_dir" ]] || return 0
     # Keep the uploaded zip under Chrome's 50 MB SafeBrowsing ZipAnalyzer limit.
     find "$target_dir" -type f -name 'lcov_raw.info' -delete 2>/dev/null || true
-    rm -rf "$target_dir/coverage_report/html" "$target_dir/coverage_report/lcov.info" 2>/dev/null || true
+    rm -rf "$target_dir/coverage_report/html" "$target_dir/coverage_report/lcov.info" \
+        "$target_dir/aggregated_coverage/html" 2>/dev/null || true
+    find "$target_dir/aggregated_coverage" -maxdepth 1 -type f -name '*.profdata' -delete 2>/dev/null || true
     while IFS= read -r -d '' f; do
         mv -f "$f" "${f}.txt" 2>/dev/null || true
     done < <(find "$target_dir" -type f \( -iname '*.py' -o -iname '*.sh' \) -print0 2>/dev/null)
@@ -349,9 +390,8 @@ function cirquetest_coverage_report() {
     local out_dir="${1:-"$REPO_DIR/out/debug"}"
     local cov_dir="${2:-"$REPO_DIR/out/coverage"}"
     echo "Generating coverage report from $out_dir to $cov_dir..."
-    mkdir -p "$out_dir/profraw"
-    find "${LOG_DIR:-/tmp}" \( -name "*.profraw" -o -name "*.ec" \) -exec cp {} "$out_dir/profraw/" \; 2>/dev/null || true
-    find "$out_dir" \( -name "*.gcda" -o -name "*.profraw" \) -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
+    __cirquetest_collect_profile_files "${LOG_DIR:-/tmp}" "$out_dir/profraw"
+    find "$out_dir" \( -name "*.gcda" -o -name "*.profraw" -o -name "*.ec" \) -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
     chmod -R a+rX "$out_dir" 2>/dev/null || true
     __cirquetest_generate_coverage_report "$out_dir" "$cov_dir"
     if [[ -f "$cov_dir/coverage_summary.md" ]]; then
@@ -450,6 +490,10 @@ function cirquetest_run_test() {
     mkdir -p "$DEVICE_LOG_DIR"
     FLASK_PID=""
     FLASK_CLEANED=0
+    if [[ "${CIRQUE_COVERAGE:-0}" = "1" && "${CIRQUE_IN_RUN_ALL_TESTS:-0}" != "1" ]]; then
+        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" -o -name "*.ec" \) -delete 2>/dev/null || true
+        rm -rf "$REPO_DIR/out/debug/profraw" 2>/dev/null || true
+    fi
     trap '__cirquetest_on_interrupt INT' INT
     trap '__cirquetest_on_interrupt TERM' TERM
     trap '__cirquetest_clean_flask 0' EXIT
@@ -478,6 +522,7 @@ function cirquetest_run_test() {
 
     # Generate interactive cross-layer flow visualizer HTML & JSON trace
     if PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}" \
+        timeout --kill-after=15s "${CIRQUE_FLOW_VISUALIZER_TIMEOUT:-120}s" \
         python3 -m cirque.pcap.flow_visualizer --pcap-dir "$DEVICE_LOG_DIR" \
         --output "$DEVICE_LOG_DIR/cirque_flow_visualization.html" \
         --json-output "$DEVICE_LOG_DIR/cirque_flow_trace.json" \
@@ -504,9 +549,8 @@ function cirquetest_run_test() {
         local out_dir="$REPO_DIR/out/debug"
         local cov_dir="$LOG_DIR/$CURRENT_TEST/coverage"
         echo "Generating coverage report for $CURRENT_TEST at $cov_dir..."
-        mkdir -p "$out_dir/profraw"
-        find "$DEVICE_LOG_DIR" \( -name "*.profraw" -o -name "*.ec" \) -exec cp {} "$out_dir/profraw/" \; 2>/dev/null || true
-        find "$out_dir" \( -name "*.gcda" -o -name "*.profraw" \) -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
+        __cirquetest_collect_profile_files "$DEVICE_LOG_DIR" "$out_dir/profraw"
+        find "$out_dir" \( -name "*.gcda" -o -name "*.profraw" -o -name "*.ec" \) -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
         chmod -R a+rX "$out_dir" 2>/dev/null || true
         __cirquetest_generate_coverage_report "$out_dir" "$cov_dir"
         if [[ -f "$cov_dir/coverage_summary.md" ]]; then
@@ -525,8 +569,9 @@ function __cirquetest_run_tests() {
     mkdir -p "$LOG_DIR"
     if [[ "${CIRQUE_COVERAGE:-0}" = "1" ]]; then
         echo "Zeroing coverage counters for aggregated test suite..."
-        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" \) -delete 2>/dev/null || true
-        chmod -R a+rwX "$REPO_DIR/out/debug" 2>/dev/null || true
+        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" -o -name "*.ec" \) -delete 2>/dev/null || true
+        rm -rf "$REPO_DIR/out/debug/profraw" 2>/dev/null || true
+        chmod -R a+rX "$REPO_DIR/out/debug" 2>/dev/null || true
     fi
     export CIRQUE_IN_RUN_ALL_TESTS=1
     local test_log
