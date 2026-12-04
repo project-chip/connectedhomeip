@@ -2,9 +2,10 @@
 
 ## Reclaiming BLE memory after commissioning
 
-When using non-concurrent commissioning with `CONFIG_USE_BLE_ONLY_FOR_COMMISSIONING`
-enabled, wait for `DeviceEventType::kCommissioningComplete` before deinitializing
-BLE or reclaiming its memory. The commissioning fail-safe may need to restore BLE
+When using non-concurrent commissioning with
+`CONFIG_USE_BLE_ONLY_FOR_COMMISSIONING` enabled, wait for
+`DeviceEventType::kCommissioningComplete` before deinitializing BLE or
+reclaiming its memory. The commissioning fail-safe may need to restore BLE
 advertising after a failed commissioning attempt.
 
 ## Nimble: scan response
