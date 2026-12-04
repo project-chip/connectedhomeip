@@ -43,7 +43,10 @@ class CoverageReceiver : BroadcastReceiver() {
       if (tmpFile.renameTo(outFile)) {
         Log.i("CoverageReceiver", "JaCoCo coverage dumped to " + outFile.absolutePath)
       } else {
-        Log.e("CoverageReceiver", "Failed to rename JaCoCo coverage file to " + outFile.absolutePath)
+        Log.e(
+          "CoverageReceiver",
+          "Failed to rename JaCoCo coverage file to " + outFile.absolutePath
+        )
         tmpFile.delete()
       }
     } catch (e: Throwable) {
