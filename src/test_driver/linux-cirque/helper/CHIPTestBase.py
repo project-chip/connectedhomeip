@@ -622,12 +622,18 @@ class CHIPVirtualHome:
                 for remote_name in ("coverage.ec", "coverage.profraw"):
                     out_path = os.path.join(log_dir, f"{device_id[:8]}_{pkg}_{remote_name}")
                     cmd = (
-                        f"adb exec-out run-as {shlex.quote(pkg)} cat files/{remote_name} "
-                        f"> {shlex.quote(out_path)} 2>/dev/null || rm -f {shlex.quote(out_path)}"
+                        f"adb shell run-as {shlex.quote(pkg)} test -s files/{remote_name} "
+                        f"&& adb exec-out run-as {shlex.quote(pkg)} cat files/{remote_name} | base64"
                     )
-                    self.execute_device_cmd(device_id, f"sh -c {shlex.quote(cmd)}")
-                    if os.path.exists(out_path) and os.path.getsize(out_path) == 0:
-                        os.remove(out_path)
+                    res = self.execute_device_cmd(device_id, f"sh -c {shlex.quote(cmd)}")
+                    raw_b64 = (res.get("output") or "").strip()
+                    if str(res.get("return_code", "1")) == "0" and raw_b64:
+                        import base64
+
+                        data = base64.b64decode(raw_b64)
+                        if data:
+                            with open(out_path, "wb") as f:
+                                f.write(data)
             except Exception as exc:
                 if self.logger is not None:
                     self.logger.warning("Android coverage collection failed for %s: %s", pkg, exc)

@@ -821,7 +821,7 @@ jobs:
                     -- sh -c " \
                       git config --global --add safe.directory '*' \
                       && python3 src/test_driver/linux-cirque/helper/coverage_report.py \
-                        --merge-lcov ${tracefiles[*]} \
+                        --merge-tracefiles ${tracefiles[*]} \
                         --output-dir out/coverage_final \
                         --chip-root \"\$PWD\" \
                       && chown -R $(id -u):$(id -g) out/coverage_final \

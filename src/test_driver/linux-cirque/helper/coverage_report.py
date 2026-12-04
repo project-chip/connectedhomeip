@@ -17,6 +17,7 @@ limitations under the License.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import mmap
@@ -88,25 +89,17 @@ def parse_lcov_info(info_content: str) -> dict[str, dict[str, int]]:
                 except ValueError:
                     pass
         elif line.startswith("LF:"):
-            try:
+            with contextlib.suppress(ValueError):
                 lines_found = int(line[3:])
-            except ValueError:
-                pass
         elif line.startswith("LH:"):
-            try:
+            with contextlib.suppress(ValueError):
                 lines_hit = int(line[3:])
-            except ValueError:
-                pass
         elif line.startswith("FNF:"):
-            try:
+            with contextlib.suppress(ValueError):
                 functions_found = int(line[4:])
-            except ValueError:
-                pass
         elif line.startswith("FNH:"):
-            try:
+            with contextlib.suppress(ValueError):
                 functions_hit = int(line[4:])
-            except ValueError:
-                pass
         elif line == "end_of_record":
             if current_file:
                 files_stats[current_file] = {
@@ -120,7 +113,7 @@ def parse_lcov_info(info_content: str) -> dict[str, dict[str, int]]:
     return files_stats
 
 
-def compute_metrics(files_stats: dict[str, dict[str, int]], chip_root: Path | None = None) -> Dict:
+def compute_metrics(files_stats: dict[str, dict[str, int]], chip_root: Path | None = None) -> dict:
     """
     Aggregates file stats into overall and per-subsystem metrics.
     """
@@ -190,7 +183,7 @@ def compute_metrics(files_stats: dict[str, dict[str, int]], chip_root: Path | No
     }
 
 
-def generate_markdown_summary(summary_data: Dict, title: str = "Matter Virtual-Home Coverage Summary") -> str:
+def generate_markdown_summary(summary_data: dict, title: str = "Matter Virtual-Home Coverage Summary") -> str:
     overall = summary_data["overall"]
     subsystems = summary_data["subsystems"]
 
@@ -231,7 +224,7 @@ def run_command(
     timeout: int | None = None
 ) -> subprocess.CompletedProcess:
     logger.info("Executing: %s", " ".join(cmd))
-    res = subprocess.run(
+    return subprocess.run(
         cmd,
         check=check,
         stdout=subprocess.PIPE if capture_output else None,
@@ -239,7 +232,6 @@ def run_command(
         text=True,
         timeout=timeout,
     )
-    return res
 
 
 # lcov and genhtml exit before doing any work when --ignore-errors names a

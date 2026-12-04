@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import logging
+import os
 import re
 import shlex
 import sys

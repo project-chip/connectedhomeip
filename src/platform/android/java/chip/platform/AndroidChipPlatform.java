@@ -22,7 +22,7 @@ public final class AndroidChipPlatform {
 
   public static void flushCoverageProfile(android.content.Context context) {
     try {
-      String[] libs = { "CHIPController", "TvCastingApp", "TvApp" };
+      String[] libs = {"CHIPController", "TvCastingApp", "TvApp"};
       for (String lib : libs) {
         try {
           System.loadLibrary(lib);
