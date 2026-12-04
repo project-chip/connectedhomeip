@@ -20,7 +20,7 @@
 import asyncio
 import unittest
 from types import MethodType, SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, Mock, call, patch
 
 from matter.ChipDeviceCtrl import BareChipDeviceController, CallbackContext, ChipDeviceControllerBase, DeviceProxyWrapper
 from matter.exceptions import ChipStackError
@@ -223,7 +223,8 @@ class TestPASESessionDefaults(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_defaults_do_not_replace_valid_configuration(self):
         self.controller.SetDefaultThreadMeshCoPConfig(BORDER_AGENT, DATASET)
-        for agent, dataset in [(BORDER_AGENT, None), (BORDER_AGENT, b""), (("", 49154), DATASET),
+        for agent, dataset in [(BORDER_AGENT, None), (BORDER_AGENT, b""), (BORDER_AGENT, bytearray()),
+                               (BORDER_AGENT, 16), (BORDER_AGENT, DATASET.hex()), (("", 49154), DATASET),
                                (("::1", 0), DATASET), (("::1", 65536), DATASET), ((" ", 49154), DATASET),
                                ((None, 49154), DATASET), (("::1", True), DATASET), (("::1", 49154.0), DATASET)]:
             with self.subTest(agent=agent, dataset=dataset), self.assertRaises(ValueError):
@@ -423,6 +424,7 @@ class TestPASESessionFrameworkConfig(unittest.IsolatedAsyncioTestCase):
 
         await composition.setup_class_helper()
 
+        self.controller._dmLib.pychip_GetDeviceBeingCommissioned.assert_called_once_with(None, NODE_ID, ANY)
         self.controller.GetConnectedDevice.assert_not_awaited()
         self.controller._dmLib.pychip_DeviceController_EstablishPASESessionThreadMeshcop.assert_not_called()
         self.controller.Read.assert_awaited_once_with(NODE_ID, [()])

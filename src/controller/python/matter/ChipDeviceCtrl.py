@@ -1628,7 +1628,7 @@ class ChipDeviceControllerBase:
         Args:
             threadMeshCoPConfig: Border Agent host and port, or None to clear the defaults.
             threadOperationalDataset: Dataset containing the PSKc for the Border Agent.
-                Required when configuring defaults. Applied when a new PASE session uses them.
+                Required as non-empty bytes or bytearray when configuring defaults.
 
         Explicit threadMeshCoPConfig arguments to FindOrEstablishPASESession take precedence
         and continue to use the dataset set by the caller.
@@ -1641,8 +1641,8 @@ class ChipDeviceControllerBase:
         host, port = threadMeshCoPConfig
         if not isinstance(host, str) or not host.strip() or isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError("Thread MeshCoP requires a border agent host and a port in the range 1..65535")
-        if not threadOperationalDataset:
-            raise ValueError("Thread MeshCoP requires a Thread operational dataset")
+        if not isinstance(threadOperationalDataset, (bytes, bytearray)) or not threadOperationalDataset:
+            raise ValueError("Thread MeshCoP requires a Thread operational dataset as non-empty bytes or bytearray")
 
         self._defaultThreadMeshCoPConfig = ((host.strip(), port), bytes(threadOperationalDataset))
 
