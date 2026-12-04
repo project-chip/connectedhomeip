@@ -899,7 +899,7 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
             }
 
             // Let subclasses react to a successfully onboarded commissionee; default implementation is a no-op.
-            jfaManager->OnCommissioneeOnboarded(ScopedNodeId(jfaManager->mNodeId, jfaManager->jfFabricIndex));
+            jfaManager->OnCommissioneeOnboarded(ScopedNodeId(jfaManager->mNodeId, jfaManager->mNewNodeFabricIndex));
             // If this JFA-B is operating inside the Joint Fabric (post node-migration), the device
             // was commissioned into Fabric A, so it must also be registered in the anchor JFA-A's
             // authoritative datastore NodeList, not only in this JFA-B's local datastore. Release
