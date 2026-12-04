@@ -374,8 +374,8 @@ public:
         // that is an accepted, handled outcome, not a harness defect. The
         // delegate counters record what actually happened.
         CHIP_ERROR establishErr = pairingCommissioner.EstablishSession(
-            sessionManager, &mCommissionerFabrics, ScopedNodeId{ kFlowNode01_01, mCommissionerFabricIndex },
-            contextCommissioner, resumptionStorage, nullptr, &delegateCommissioner, initiatorMrpConfig);
+            sessionManager, &mCommissionerFabrics, ScopedNodeId{ kFlowNode01_01, mCommissionerFabricIndex }, contextCommissioner,
+            resumptionStorage, nullptr, &delegateCommissioner, initiatorMrpConfig);
         (void) establishErr;
         DrainAndServiceIO();
 
@@ -384,7 +384,8 @@ public:
         // nothing keeps failing while pending work completes.
         loopback.mMessageSendError = CHIP_NO_ERROR;
         ServiceEvents();
-        CHIP_ERROR unregisterErr = GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1);
+        CHIP_ERROR unregisterErr =
+            GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1);
         (void) unregisterErr;
     }
 
@@ -400,8 +401,8 @@ public:
 
         if (resumeAfter != 0)
         {
-            RunEstablishmentAttempt(sessionManager, deviceNumIpks, /* failAtMessage = */ UINT32_MAX,
-                                    &mResumptionStorage, Optional<ReliableMessageProtocolConfig>::Missing());
+            RunEstablishmentAttempt(sessionManager, deviceNumIpks, /* failAtMessage = */ UINT32_MAX, &mResumptionStorage,
+                                    Optional<ReliableMessageProtocolConfig>::Missing());
         }
     }
 
@@ -411,9 +412,9 @@ public:
     void RunHandshakeFuzzedMRP(uint32_t idleRetransMs, uint32_t activeRetransMs, uint32_t activeThresholdMs)
     {
         TemporarySessionManager sessionManager(*this);
-        ReliableMessageProtocolConfig initiatorMrpConfig{System::Clock::Milliseconds32(idleRetransMs),
-                                                         System::Clock::Milliseconds32(activeRetransMs),
-                                                         System::Clock::Milliseconds16(activeThresholdMs)};
+        ReliableMessageProtocolConfig initiatorMrpConfig{ System::Clock::Milliseconds32(idleRetransMs),
+                                                          System::Clock::Milliseconds32(activeRetransMs),
+                                                          System::Clock::Milliseconds16(activeThresholdMs) };
         RunEstablishmentAttempt(sessionManager, /* deviceNumIpks = */ 1, /* failAtMessage = */ UINT32_MAX,
                                 /* resumptionStorage = */ nullptr, MakeOptional(initiatorMrpConfig));
     }
@@ -440,8 +441,7 @@ private:
 
 // Fuzz the establishment flow: responder IPK count, mid-flow halt state, loopback
 // send-failure injection point, and whether a resumption re-attempt follows.
-void EstablishSession_FuzzedFlow(const uint32_t & deviceNumIpks, const uint32_t & failAtMessage,
-                                 const uint32_t & resumeAfter)
+void EstablishSession_FuzzedFlow(const uint32_t & deviceNumIpks, const uint32_t & failAtMessage, const uint32_t & resumeAfter)
 {
     TestCASEFlow ctx;
     ctx.RunHandshakeFlow(deviceNumIpks, failAtMessage, resumeAfter);
@@ -462,8 +462,7 @@ void EstablishSession_FuzzedMRP(const uint32_t & idleRetransMs, const uint32_t &
     TestCASEFlow ctx;
     ctx.RunHandshakeFuzzedMRP(idleRetransMs, activeRetransMs, activeThresholdMs);
 }
-FUZZ_TEST(CASEFlow, EstablishSession_FuzzedMRP)
-    .WithDomains(Arbitrary<uint32_t>(), Arbitrary<uint32_t>(), Arbitrary<uint32_t>());
+FUZZ_TEST(CASEFlow, EstablishSession_FuzzedMRP).WithDomains(Arbitrary<uint32_t>(), Arbitrary<uint32_t>(), Arbitrary<uint32_t>());
 
 } // namespace Testing
 } // namespace chip
