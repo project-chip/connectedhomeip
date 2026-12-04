@@ -19,7 +19,7 @@ import logging
 import shlex
 import sys
 
-from helper.CHIPTestBase import CHIPVirtualHome
+from helper.CHIPTestBase import CHIPVirtualHome, gdb_prefix
 from helper.paths import (CHIP_ALL_CLUSTERS_APP_ESC, CHIP_ALL_CLUSTERS_APP_FRAGMENT, CHIP_REPO_STR,
                           CONTROLLER_TEST_SCRIPTS_DIR_PATH, MATTER_CONTROLLER_INSTALL_WHEELS, MATTER_DEVELOPMENT_PAA_ROOT_CERTS_ESC)
 
@@ -93,8 +93,8 @@ class TestSubscriptionResumption(CHIPVirtualHome):
         self.execute_device_cmd(server_device_id, "service ssh start")
         self.execute_device_cmd(
             server_device_id,
-            'CHIPCirqueDaemon.py -- run gdb -batch -return-child-result -q -ex "set pagination off" -ex run '
-            f'-ex "thread apply all bt" --args {CHIP_ALL_CLUSTERS_APP_ESC} --thread --discriminator {TEST_DISCRIMINATOR}')
+            'CHIPCirqueDaemon.py -- run ' + gdb_prefix('gdb -batch -return-child-result -q -ex "set pagination off" -ex run -ex "thread apply all bt" --args')
+            + f'{CHIP_ALL_CLUSTERS_APP_ESC} --thread --discriminator {TEST_DISCRIMINATOR}')
 
         self.reset_thread_devices(server_ids)
 

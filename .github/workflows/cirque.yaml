@@ -78,11 +78,16 @@ jobs:
             - name: Build Linux Cirque target
               env:
                 GITHUB_ACTION_RUN: '1'
+                CIRQUE_COVERAGE: '1'
                 CCACHE_MAXSIZE: '2G'
                 BUILD_NAME: ${{ matrix.name }}
                 BUILD_FLAG: ${{ matrix.flag }}
               run: |
                 scripts/build/gn_gen_cirque.sh "$BUILD_FLAG"
+                gcno_files=()
+                while IFS= read -r -d '' f; do
+                  gcno_files+=("$f")
+                done < <(find out/debug -name '*.gcno' -print0 2>/dev/null || true)
                 case "$BUILD_NAME" in
                   debug)
                     tar -cf "cirque-linux-${BUILD_NAME}.tar" \
@@ -92,15 +97,18 @@ jobs:
                       out/debug/linux_x64_gcc/chip-im-responder \
                       out/debug/lit_icd/lit-icd-app \
                       out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl \
-                      out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl
+                      out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl \
+                      "${gcno_files[@]}"
                     ;;
                   tv-app)
                     tar -cf "cirque-linux-${BUILD_NAME}.tar" \
-                      out/debug/tv-app/chip-tv-app
+                      out/debug/tv-app/chip-tv-app \
+                      "${gcno_files[@]}"
                     ;;
                   tv-casting-app)
                     tar -cf "cirque-linux-${BUILD_NAME}.tar" \
-                      out/debug/tv-casting-app/chip-tv-casting-app
+                      out/debug/tv-casting-app/chip-tv-casting-app \
+                      "${gcno_files[@]}"
                     ;;
                   *)
                     echo "Unknown build target: $BUILD_NAME" >&2
@@ -175,11 +183,17 @@ jobs:
             - name: Build Linux all-clusters-app
               env:
                 GITHUB_ACTION_RUN: '1'
+                CIRQUE_COVERAGE: '1'
                 CCACHE_MAXSIZE: '2G'
               run: |
                 scripts/build/gn_gen_cirque.sh --all-clusters-only
+                gcno_files=()
+                while IFS= read -r -d '' f; do
+                  gcno_files+=("$f")
+                done < <(find out/debug -name '*.gcno' -print0 2>/dev/null || true)
                 tar -cf "cirque-linux-all-clusters.tar" \
-                  out/debug/standalone/chip-all-clusters-app
+                  out/debug/standalone/chip-all-clusters-app \
+                  "${gcno_files[@]}"
                 ls -lh "cirque-linux-all-clusters.tar"
                 rm -rf out
             - name: Evict stale ccache entries
@@ -336,6 +350,8 @@ jobs:
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
                      --env CIRQUE_SHARD="$CIRQUE_SHARD" \
+                     --env CIRQUE_COVERAGE=1 \
+                     --env CIRQUE_SKIP_GENHTML=1 \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
@@ -343,6 +359,31 @@ jobs:
                        git config --global --add safe.directory '*' \
                        && scripts/tests/cirque_tests.sh run_all_tests --shard \"\$CIRQUE_SHARD/3\" \
                       "
+
+            - name: Prepare shard coverage tracefile
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  if [ -s /tmp/cirque_test_output/aggregated_coverage/lcov.info ]; then
+                    cp -f /tmp/cirque_test_output/aggregated_coverage/lcov.info \
+                      /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
+                    chmod 0644 /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
+                  fi
+
+            - name: Upload shard coverage tracefile
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ always() && !env.ACT }}
+              with:
+                  name: cirque-coverage-shard-${{ matrix.shard }}
+                  path: /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
+                  if-no-files-found: warn
+                  retention-days: 3
+
+            - name: Prune raw coverage files before log upload
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  sudo find /tmp/cirque_test_output -type f -name 'lcov_raw.info' -delete 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
 
             - name: Uploading Binaries
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -413,6 +454,7 @@ jobs:
             - name: Build Android x64 APK
               env:
                 ANDROID_TARGET: ${{ matrix.target }}
+                CIRQUE_COVERAGE: '1'
               run: |
                   for attempt in 1 2 3; do
                     if third_party/java_deps/set_up_java_deps.sh; then
@@ -443,19 +485,26 @@ jobs:
                     ./scripts/run_in_build_env.sh \
                       "./scripts/build/build_examples.py --target $ANDROID_TARGET build"
                   fi
+                  cov_files=()
+                  while IFS= read -r -d '' f; do
+                    cov_files+=("$f")
+                  done < <(find "out/$ANDROID_TARGET" \( -path '*/lib/jni/*/*.so' -o -path '*/classes/*' -o -path '*/kotlin-classes/*' \) ! -path '*/instrumented/*' -type f -print0 2>/dev/null || true)
                   case "$ANDROID_TARGET" in
                     android-x64-chip-tool)
                       tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
+                        out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk \
+                        "${cov_files[@]}"
                       ;;
                     android-x64-tv-server)
                       tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
                         out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk \
-                        out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
+                        out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk \
+                        "${cov_files[@]}"
                       ;;
                     android-x64-tv-casting-app)
                       tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                        out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk \
+                        "${cov_files[@]}"
                       ;;
                     *)
                       echo "Unknown Android target: $ANDROID_TARGET" >&2
@@ -678,6 +727,8 @@ jobs:
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
+                     --env CIRQUE_COVERAGE=1 \
+                     --env CIRQUE_SKIP_GENHTML=1 \
                      --env ANDROID_HOME="$ANDROID_HOME" \
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
@@ -691,6 +742,31 @@ jobs:
                        && scripts/tests/cirque_tests.sh run_android_tests \
                       "
 
+            - name: Prepare Android coverage tracefile
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  if [ -s /tmp/cirque_test_output/aggregated_coverage/lcov.info ]; then
+                    cp -f /tmp/cirque_test_output/aggregated_coverage/lcov.info \
+                      /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                    chmod 0644 /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                  fi
+
+            - name: Upload Android coverage tracefile
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ always() && !env.ACT }}
+              with:
+                  name: cirque-coverage-android
+                  path: /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                  if-no-files-found: warn
+                  retention-days: 3
+
+            - name: Prune raw coverage files before log upload
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  sudo find /tmp/cirque_test_output -type f -name 'lcov_raw.info' -delete 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
+
             - name: Uploading Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ always() && !env.ACT }}
@@ -702,3 +778,64 @@ jobs:
               uses: ./.github/actions/notify-slack-failure
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    cirque_coverage:
+        name: Cirque Coverage Report
+        needs:
+            - cirque
+            - cirque_android
+        if: ${{ !cancelled() }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Artifact suffix
+              id: outsuffix
+              uses: haya14busa/action-cond@94f77f7a80cd666cb3155084e428254fea4281fd # v1
+              with:
+                  cond: ${{ github.event.pull_request.number == '' }}
+                  if_true: "${{ github.sha }}"
+                  if_false: "pull-${{ github.event.pull_request.number }}"
+            - name: Download shard coverage tracefiles
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              with:
+                  pattern: cirque-coverage-*
+                  merge-multiple: true
+                  path: coverage-tracefiles
+            - name: Merge coverage tracefiles and generate report
+              run: |
+                  tracefiles=()
+                  while IFS= read -r -d '' tf; do
+                    if [ -s "$tf" ]; then
+                      tracefiles+=("$tf")
+                    fi
+                  done < <(find coverage-tracefiles -type f -name 'lcov-*.info' -print0 2>/dev/null || true)
+                  if [ "${#tracefiles[@]}" -eq 0 ]; then
+                    echo "::warning::No non-empty shard coverage tracefiles found to merge."
+                    exit 0
+                  fi
+                  mkdir -p out/coverage_final
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    --volume "$PWD:$PWD" \
+                    -- sh -c " \
+                      git config --global --add safe.directory '*' \
+                      && python3 src/test_driver/linux-cirque/helper/coverage_report.py \
+                        --merge-lcov ${tracefiles[*]} \
+                        --output-dir out/coverage_final \
+                        --chip-root \"\$PWD\" \
+                      && chown -R $(id -u):$(id -g) out/coverage_final \
+                    "
+                  sudo chown -R "$(id -u):$(id -g)" out/coverage_final || true
+                  sudo chmod -R a+rX out/coverage_final || true
+                  test -s out/coverage_final/html/index.html
+                  test -s out/coverage_final/coverage_summary.md
+                  cat out/coverage_final/coverage_summary.md >> "$GITHUB_STEP_SUMMARY"
+            - name: Upload merged coverage report
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ always() }}
+              with:
+                  name: cirque_coverage-${{ steps.outsuffix.outputs.value }}
+                  path: out/coverage_final/
+                  if-no-files-found: warn
+                  retention-days: 7

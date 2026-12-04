@@ -43,6 +43,11 @@ CLEANUP_TOTAL_TIMEOUT_SEC = 25
 DESTROY_HOME_TIMEOUT_SEC = 10
 
 
+def gdb_prefix(gdb_cmd: str) -> str:
+    """Returns gdb_cmd with a trailing space unless CIRQUE_COVERAGE=1."""
+    return "" if os.environ.get("CIRQUE_COVERAGE") == "1" else f"{gdb_cmd} "
+
+
 class _RequestDeadlineExceeded(requests.exceptions.Timeout):
     """Raised when an HTTP request exceeds its wall-clock deadline."""
 
@@ -535,11 +540,122 @@ class CHIPVirtualHome:
         self.ap_devices = [device for device in self.device_config.values()
                            if device['type'] == 'wifi_ap']
 
+    def _save_thread_network_keys(self, log_dir):
+        out_dir = os.environ.get("CIRQUE_PCAP_DIR") or log_dir
+        if not out_dir or not os.path.isdir(out_dir):
+            return
+        candidates = list(getattr(self, "thread_devices", []) or [])
+        seen_ids = {d.get("id") for d in candidates if isinstance(d, dict)}
+        for dev in getattr(self, "non_ap_devices", []) or []:
+            if isinstance(dev, dict) and dev.get("id") not in seen_ids:
+                if dev.get("type") == "ThreadBorderRouter" or "Thread" in str(
+                    dev.get("capability", "")
+                ):
+                    candidates.append(dev)
+                    seen_ids.add(dev.get("id"))
+        if not candidates:
+            return
+        try:
+            from cirque.pcap.thread_keys import (
+                DEFAULT_OT_DATASET_TLVS_HEX,
+                DEFAULT_OT_NETWORK_KEY,
+                THREAD_KEY_FILE,
+                parse_ot_ctl_output,
+                write_thread_key_files,
+            )
+        except ImportError:
+            return
+
+        parsed = {}
+        for dev in candidates:
+            dev_id = dev.get("id") if isinstance(dev, dict) else None
+            if not dev_id:
+                continue
+            try:
+                res = self.execute_device_cmd(
+                    dev_id,
+                    'sh -c "ot-ctl dataset active -x 2>/dev/null; '
+                    'ot-ctl dataset active 2>/dev/null; '
+                    'ot-ctl networkkey 2>/dev/null"',
+                )
+                raw_out = res.get("output", "") if isinstance(res, dict) else ""
+                info = parse_ot_ctl_output(raw_out)
+                if info.get("network_key"):
+                    parsed = info
+                    break
+            except Exception:
+                continue
+
+        try:
+            if parsed.get("network_key"):
+                write_thread_key_files(
+                    out_dir,
+                    network_key=parsed["network_key"],
+                    pan_id=parsed.get("pan_id"),
+                    ext_pan_id=parsed.get("ext_pan_id", ""),
+                    channel=parsed.get("channel"),
+                    dataset_tlvs_hex=parsed.get("dataset_tlvs_hex", ""),
+                )
+            elif not os.path.exists(os.path.join(out_dir, THREAD_KEY_FILE)):
+                write_thread_key_files(
+                    out_dir,
+                    network_key=DEFAULT_OT_NETWORK_KEY,
+                    dataset_tlvs_hex=DEFAULT_OT_DATASET_TLVS_HEX,
+                )
+        except (OSError, ValueError) as exc:
+            if self.logger is not None:
+                self.logger.warning("Failed to save Thread network keys: %s", exc)
+
+    def collect_android_coverage(self, device_id: str, packages: tuple[str, ...] | list[str]) -> None:
+        """Broadcasts DUMP_COVERAGE and pulls .ec/.profraw files when CIRQUE_COVERAGE=1."""
+        if os.environ.get("CIRQUE_COVERAGE") != "1":
+            return
+        log_dir = os.environ.get("DEVICE_LOG_DIR")
+        if not log_dir:
+            return
+        os.makedirs(log_dir, exist_ok=True)
+        for pkg in packages:
+            try:
+                pm_res = self.execute_device_cmd(device_id, f"adb shell pm path {shlex.quote(pkg)}")
+                if not (pm_res.get("output") or "").strip():
+                    continue
+                self.execute_device_cmd(
+                    device_id,
+                    f"adb shell am broadcast -a {shlex.quote(pkg)}.DUMP_COVERAGE -p {shlex.quote(pkg)}",
+                )
+                time.sleep(1.0)
+                for remote_name in ("coverage.ec", "coverage.profraw"):
+                    out_path = os.path.join(log_dir, f"{device_id[:8]}_{pkg}_{remote_name}")
+                    cmd = (
+                        f"adb exec-out run-as {shlex.quote(pkg)} cat files/{remote_name} "
+                        f"> {shlex.quote(out_path)} 2>/dev/null || rm -f {shlex.quote(out_path)}"
+                    )
+                    self.execute_device_cmd(device_id, f"sh -c {shlex.quote(cmd)}")
+                    if os.path.exists(out_path) and os.path.getsize(out_path) == 0:
+                        os.remove(out_path)
+            except Exception as exc:
+                if self.logger is not None:
+                    self.logger.warning("Android coverage collection failed for %s: %s", pkg, exc)
+
     def save_device_logs(self, timeout=REQUEST_TIMEOUT_SEC, deadline=None):
         timestamp = int(time.time())
         log_dir = os.environ.get("DEVICE_LOG_DIR")
         if log_dir is not None and not os.path.exists(log_dir):
             os.makedirs("logs")
+        if log_dir is not None:
+            self._save_thread_network_keys(log_dir)
+            if os.environ.get("CIRQUE_COVERAGE") == "1":
+                for device in self.non_ap_devices:
+                    if device.get("type") == "android_emulator":
+                        self.collect_android_coverage(
+                            device["id"],
+                            (
+                                "com.google.chip.chiptool",
+                                "com.matter.tv.server",
+                                "com.example.contentapp",
+                                "com.chip.casting",
+                            ),
+                        )
 
         for device in self.non_ap_devices:
             if deadline is not None and time.monotonic() >= deadline:

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="com.google.chip.chiptool.CoverageReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.chip.chiptool.DUMP_COVERAGE" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
