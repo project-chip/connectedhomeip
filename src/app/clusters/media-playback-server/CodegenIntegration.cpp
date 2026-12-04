@@ -51,7 +51,12 @@ using PlaybackResponder = CommandResponseHelper<Commands::PlaybackResponse::Type
 class IntegrationDelegateWrapper final : public MediaPlayback::Delegate
 {
 public:
-    void SetWrapped(MediaPlayback::Delegate * wrapped) { mWrapped = wrapped; }
+    /// Records `endpointId` so that a later SetCluster for the same endpoint keeps `wrapped`.
+    void SetWrapped(EndpointId endpointId, MediaPlayback::Delegate * wrapped)
+    {
+        mEndpointId = endpointId;
+        mWrapped    = wrapped;
+    }
 
     void SetCluster(EndpointId endpointId, uint32_t defaultFeatureMap)
     {
@@ -340,7 +345,7 @@ public:
         // The slot can now be reused by another dynamic endpoint.
         if (mShutdownType == MatterClusterShutdownType::kPermanentRemove)
         {
-            gClusters[clusterInstanceIndex].integrationDelegateWrapper.SetWrapped(nullptr);
+            gClusters[clusterInstanceIndex].integrationDelegateWrapper.SetWrapped(kInvalidEndpointId, nullptr);
         }
     }
 
@@ -400,7 +405,7 @@ void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate)
         return;
     }
 
-    gClusters[index].integrationDelegateWrapper.SetWrapped(delegate);
+    gClusters[index].integrationDelegateWrapper.SetWrapped(endpoint, delegate);
 }
 
 MediaPlaybackCluster * FindClusterOnEndpoint(EndpointId endpoint)
