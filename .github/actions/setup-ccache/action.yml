@@ -15,7 +15,7 @@ inputs:
   use-cache-volume:
     required: false
     default: 'false'
-    description: 'Back .ccache with the Namespace cache volume attached to the runner instead of actions/cache. The volume identity comes from the runs-on label, not from here.'
+    description: 'Linux only. Back .ccache with the Namespace cache volume attached to the runner instead of actions/cache. The volume identity comes from the runs-on label, not from here.'
 outputs:
   cache-primary-key:
     description: "The primary key used for the cache"
@@ -74,6 +74,12 @@ runs:
 
         CCACHE_RESTORE_KEY="ccache-${{ runner.os }}-${{ inputs.build-variant }}-"
         echo "CCACHE_RESTORE_KEY=${CCACHE_RESTORE_KEY}" >> "$GITHUB_ENV"
+    - name: Reject the cache volume on non-Linux runners
+      if: ${{ inputs.disable != 'true' && inputs.use-cache-volume == 'true' && runner.os != 'Linux' }}
+      shell: bash
+      run: |
+        echo "::error::use-cache-volume supports Linux runners only"
+        exit 1
     # spacectl shells out to `sudo chown`/`sudo mkdir` around the mount even when
     # already root, and chip-build ships no sudo -- precisely because it runs as
     # root -- so the mount fails on a missing binary rather than on permissions.
@@ -97,14 +103,19 @@ runs:
     # would only stop this job's two dozen apps reusing each other's compiles --
     # 61% hits on an empty volume rather than 0%.
 
-    # The directory always exists -- mkdir above, and Docker creates a missing
-    # bind-mount source -- so check the bind, not the path. Otherwise an unmounted
-    # volume is silent: the build is simply cold.
+    # Both paths always exist: Docker creates a missing bind-mount source, and
+    # spacectl creates a missing NSC_CACHE_PATH. Check that each one is a mount,
+    # otherwise an unmounted volume only shows up as a cold build.
     - name: Verify the cache volume is mounted
       if: ${{ inputs.disable != 'true' && inputs.use-cache-volume == 'true' }}
       shell: bash
       run: |
-        if ! awk -v d="${CCACHE_DIR}" '$5 == d { found = 1 } END { exit !found }' /proc/self/mountinfo; then
+        is_mount() { awk -v d="$1" '$5 == d { found = 1 } END { exit !found }' /proc/self/mountinfo; }
+        if ! is_mount "${NSC_CACHE_PATH%/}"; then
+          echo "::error::NSC_CACHE_PATH (${NSC_CACHE_PATH}) is not a mount point; a container job must mount /cache:/cache"
+          exit 1
+        fi
+        if ! is_mount "${CCACHE_DIR}"; then
           echo "::error::${CCACHE_DIR} is not a mount point, so it is not on the cache volume"
           exit 1
         fi
