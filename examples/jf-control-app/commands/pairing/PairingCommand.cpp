@@ -599,17 +599,22 @@ struct RequestOptionsContext
 std::mutex responseMutex;
 std::condition_variable responseCv;
 bool responseReceived                                  = false;
+// Id of the RPC call the current wait belongs to. Each send gets a new id and its completion
+// callback carries that id, so a late completion of an earlier (timed-out) call is ignored.
+uint32_t responseCallId                                = 0;
 CHIP_ERROR responseError                               = CHIP_NO_ERROR;
 CredentialIssuerCommands * pkiProviderCredentialIssuer = nullptr;
 
 // Clear the completion state before an RPC is sent. This must happen before the call is started:
 // the completion can arrive on the RPC client thread before WaitForResponse() takes the lock, and
 // clearing the state there would discard it and cause a false timeout.
-static void ResetResponseState()
+// Returns the id of the new call; pass it to MakeTransferDoneCallback() for that call.
+static uint32_t ResetResponseState()
 {
     std::lock_guard<std::mutex> lock(responseMutex);
     responseReceived = false;
     responseError    = CHIP_NO_ERROR;
+    return ++responseCallId;
 }
 
 // By passing the `call` parameter into WaitForResponse we are explicitly trying to insure the caller takes into consideration that
@@ -631,9 +636,17 @@ CHIP_ERROR WaitForResponse(CallType & call)
 }
 
 // Callback function to be called when the RPC response is received
-void OnRPCTransferDone(const _pw_protobuf_Empty & response, ::pw::Status status)
+void OnRPCTransferDone(uint32_t callId, ::pw::Status status)
 {
     std::lock_guard<std::mutex> lock(responseMutex);
+    if (callId != responseCallId)
+    {
+        // Completion of an earlier call whose wait already timed out: it must not satisfy the
+        // wait of the call that is in flight now.
+        ChipLogError(JointFabric, "OnRPCTransferDone: ignoring late completion of call %u (current %u), status %d",
+                     static_cast<unsigned>(callId), static_cast<unsigned>(responseCallId), status.code());
+        return;
+    }
     responseReceived = true;
     // Keep Unavailable distinct: JFA-B returns it for an ownership transfer while another
     // finalization or a device migration holds its reservation, and the caller reports it as busy.
@@ -661,6 +674,12 @@ void OnRPCTransferDone(const _pw_protobuf_Empty & response, ::pw::Status status)
     }
 }
 
+// Completion callback bound to one call id (see ResetResponseState()).
+static auto MakeTransferDoneCallback(uint32_t callId)
+{
+    return [callId](const _pw_protobuf_Empty &, ::pw::Status status) { OnRPCTransferDone(callId, status); };
+}
+
 static void GenerateReplyWork(intptr_t arg)
 {
     CHIP_ERROR err = CHIP_ERROR_INTERNAL;
@@ -675,9 +694,10 @@ static void GenerateReplyWork(intptr_t arg)
     // callback is still in flight. That trips the pw_rpc "a callback attempted to destroy its own
     // call object" deadlock guard (pw_rpc/call.cc:136) -> chipDie -> abort.
     //
-    // Give the call static storage so it is never destroyed at scope exit. WaitForResponse() already
-    // serializes these RPCs (only one is ever in flight), so the next transaction simply reassigns
-    // this inactive object via a clean MoveFrom instead of destroying it mid-callback.
+    // Give the call static storage so it is never destroyed at scope exit; the next transaction
+    // reassigns it via MoveFrom instead of destroying it mid-callback. A call whose wait timed out
+    // may still complete later: its callback carries its own call id, so it cannot satisfy the
+    // wait of a later call (see ResetResponseState()).
     static ::pw::rpc::NanopbUnaryReceiver<::pw_protobuf_Empty> call;
 
 
@@ -782,8 +802,11 @@ static void GenerateReplyWork(intptr_t arg)
         }
     }
 
-    ResetResponseState();
-    call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
+    {
+        const uint32_t callId = ResetResponseState();
+        call                  = rpcClient.ResponseStream(rsp, MakeTransferDoneCallback(callId));
+    }
+
     VerifyOrExit(call.active(), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
     VerifyOrExit(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
 
@@ -848,8 +871,10 @@ static void InstallJFMaterialsWork(intptr_t arg)
     rsp.response_bytes.size     = 1;
     rsp.request_id              = (ctx != nullptr) ? ctx->mRequestId : 0;
 
-    ResetResponseState();
-    call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
+    {
+        const uint32_t callId = ResetResponseState();
+        call                  = rpcClient.ResponseStream(rsp, MakeTransferDoneCallback(callId));
+    }
     VerifyOrExit(call.active(), ChipLogError(JointFabric, "InstallJFMaterialsWork: stream error"));
     VerifyOrExit(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "InstallJFMaterialsWork: stream error"));
 
@@ -897,8 +922,10 @@ static void ClearJFMaterialsWork(intptr_t arg)
     rsp.response_bytes.size     = 1;
     rsp.request_id              = requestId;
 
-    ResetResponseState();
-    call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
+    {
+        const uint32_t callId = ResetResponseState();
+        call                  = rpcClient.ResponseStream(rsp, MakeTransferDoneCallback(callId));
+    }
     VerifyOrReturn(call.active(), ChipLogError(JointFabric, "ClearJFMaterialsWork: stream error"));
     VerifyOrReturn(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "ClearJFMaterialsWork: stream error"));
 }
@@ -1077,10 +1104,10 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
 
             // Static storage so the call object is not destroyed at scope exit while its own
             // OnRPCTransferDone callback is still executing (same pw_rpc call.cc:136 deadlock-guard
-            // crash as in GenerateReplyWork). WaitForResponse() serializes the single in-flight call.
+            // crash as in GenerateReplyWork). The call id binds the completion to this call.
             static ::pw::rpc::NanopbUnaryReceiver<::pw_protobuf_Empty> call;
-            ResetResponseState();
-            call = rpcClient.TransferOwnership(request, OnRPCTransferDone);
+            const uint32_t callId = ResetResponseState();
+            call                  = rpcClient.TransferOwnership(request, MakeTransferDoneCallback(callId));
             if (!call.active())
             {
 
