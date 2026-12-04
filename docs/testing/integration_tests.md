@@ -84,8 +84,6 @@ scripts/tests/run_test_suite.py run --help-paths
   kind: app
 - key: all-devices
   kind: app
-- key: air-purifier
-  kind: app
 - key: bridge
   kind: app
 - key: camera

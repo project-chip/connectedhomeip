@@ -69,8 +69,6 @@ set(SRC_DIRS_LIST
     "${CMAKE_CURRENT_LIST_DIR}"
     "${CHIP_ROOT}/examples/providers"
     "${CHIP_ROOT}/examples/platform/esp32/shell_extension"
-    "${CHIP_ROOT}/src/data-model-providers/codedriven"
-    "${CHIP_ROOT}/src/data-model-providers/codedriven/endpoint"
     "${CHIP_ROOT}/src/app/server"
     "${CHIP_ROOT}/src/app/persistence"
     "${CHIP_ROOT}/src/app/server-cluster"

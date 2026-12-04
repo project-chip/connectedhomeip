@@ -18,8 +18,11 @@
 
 #include "webrtc-abstract.h"
 #include <Options.h>
+#include <algorithm>
 #include <arpa/inet.h>
+#include <chrono>
 #include <lib/support/logging/CHIPLogging.h>
+#include <optional>
 #include <rtc/rtc.hpp>
 
 namespace {
@@ -240,7 +243,14 @@ public:
         // Feed RAW H.264 access unit. Packetizer does NAL split, FU-A/STAP-A, RTP headers, marker bit, SR/NACK.
         rtc::binary frame(data.size());
         std::memcpy(frame.data(), data.data(), data.size());
-        rtc::FrameInfo info(timestamp);
+
+        if (!mFirstTimestampMs.has_value())
+        {
+            mFirstTimestampMs = timestamp;
+        }
+        const int64_t elapsedMs = std::max<int64_t>(0, timestamp - *mFirstTimestampMs);
+        // Pass a duration so libdatachannel scales timestamps by the track RTP clock rate (90 kHz video, 48 kHz audio).
+        rtc::FrameInfo info(std::chrono::duration<double, std::milli>(static_cast<double>(elapsedMs)));
         mTrack->sendFrame(std::move(frame), info);
     }
 
@@ -260,6 +270,7 @@ private:
     // Lazy-init state
     bool mAudioInitDone = false;
     bool mVideoInitDone = false;
+    std::optional<int64_t> mFirstTimestampMs;
 
     std::shared_ptr<rtc::Track> mTrack;
     int mPayloadType;
@@ -362,6 +373,7 @@ public:
         {
             mPeerConnection->close();
         }
+        mHeldRemoteCandidates.clear();
     }
 
     void CreateOffer() override { mPeerConnection->setLocalDescription(); }
@@ -372,7 +384,28 @@ public:
     {
         rtc::Description::Type rtcType = SDPTypeToRtcType(type);
         mPeerConnection->setRemoteDescription(rtc::Description(sdp, rtcType));
+
+        std::vector<rtc::Candidate> heldCandidates;
+        heldCandidates.swap(mHeldRemoteCandidates);
+        if (heldCandidates.empty())
+        {
+            return;
+        }
+        if (!HasRemoteDescription())
+        {
+            ChipLogError(Camera, "No remote description (peer connection closed); dropping %zu held remote candidate(s)",
+                         heldCandidates.size());
+            return;
+        }
+        ChipLogProgress(Camera, "Applying %zu remote candidate(s) held until the remote description was set",
+                        heldCandidates.size());
+        for (auto & candidate : heldCandidates)
+        {
+            mPeerConnection->addRemoteCandidate(std::move(candidate));
+        }
     }
+
+    bool HasRemoteDescription() override { return mPeerConnection->remoteDescription().has_value(); }
 
     int GetPayloadType(const std::string & sdp, SDPType type, const std::string & codec) override
     {
@@ -422,14 +455,13 @@ public:
 
     void AddRemoteCandidate(const std::string & candidate, const std::string & mid) override
     {
-        if (mid.empty())
+        rtc::Candidate remoteCandidate = mid.empty() ? rtc::Candidate(candidate) : rtc::Candidate(candidate, mid);
+        if (!HasRemoteDescription())
         {
-            mPeerConnection->addRemoteCandidate(rtc::Candidate(candidate));
+            mHeldRemoteCandidates.push_back(std::move(remoteCandidate));
+            return;
         }
-        else
-        {
-            mPeerConnection->addRemoteCandidate(rtc::Candidate(candidate, mid));
-        }
+        mPeerConnection->addRemoteCandidate(std::move(remoteCandidate));
     }
 
     std::shared_ptr<WebRTCTrack> AddTrack(MediaType mediaType, const std::string & mid, int payloadType) override
@@ -460,6 +492,9 @@ public:
 
 private:
     std::shared_ptr<rtc::PeerConnection> mPeerConnection;
+
+    // libdatachannel rejects a remote candidate while no remote description is set.
+    std::vector<rtc::Candidate> mHeldRemoteCandidates;
 };
 
 } // namespace
