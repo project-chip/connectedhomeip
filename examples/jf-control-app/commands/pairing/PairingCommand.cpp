@@ -602,14 +602,23 @@ bool responseReceived                                  = false;
 CHIP_ERROR responseError                               = CHIP_NO_ERROR;
 CredentialIssuerCommands * pkiProviderCredentialIssuer = nullptr;
 
+// Clear the completion state before an RPC is sent. This must happen before the call is started:
+// the completion can arrive on the RPC client thread before WaitForResponse() takes the lock, and
+// clearing the state there would discard it and cause a false timeout.
+static void ResetResponseState()
+{
+    std::lock_guard<std::mutex> lock(responseMutex);
+    responseReceived = false;
+    responseError    = CHIP_NO_ERROR;
+}
+
 // By passing the `call` parameter into WaitForResponse we are explicitly trying to insure the caller takes into consideration that
 // the lifetime of the `call` object when calling WaitForResponse
+// The caller must call ResetResponseState() before starting the call.
 template <typename CallType>
 CHIP_ERROR WaitForResponse(CallType & call)
 {
     std::unique_lock<std::mutex> lock(responseMutex);
-    responseReceived = false;
-    responseError    = CHIP_NO_ERROR;
 
     if (responseCv.wait_for(lock, std::chrono::milliseconds(kRpcTimeoutMs), [] { return responseReceived; }))
     {
@@ -773,6 +782,7 @@ static void GenerateReplyWork(intptr_t arg)
         }
     }
 
+    ResetResponseState();
     call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
     VerifyOrExit(call.active(), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
     VerifyOrExit(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
@@ -838,6 +848,7 @@ static void InstallJFMaterialsWork(intptr_t arg)
     rsp.response_bytes.size     = 1;
     rsp.request_id              = (ctx != nullptr) ? ctx->mRequestId : 0;
 
+    ResetResponseState();
     call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
     VerifyOrExit(call.active(), ChipLogError(JointFabric, "InstallJFMaterialsWork: stream error"));
     VerifyOrExit(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "InstallJFMaterialsWork: stream error"));
@@ -886,6 +897,7 @@ static void ClearJFMaterialsWork(intptr_t arg)
     rsp.response_bytes.size     = 1;
     rsp.request_id              = requestId;
 
+    ResetResponseState();
     call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
     VerifyOrReturn(call.active(), ChipLogError(JointFabric, "ClearJFMaterialsWork: stream error"));
     VerifyOrReturn(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "ClearJFMaterialsWork: stream error"));
@@ -1067,6 +1079,7 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             // OnRPCTransferDone callback is still executing (same pw_rpc call.cc:136 deadlock-guard
             // crash as in GenerateReplyWork). WaitForResponse() serializes the single in-flight call.
             static ::pw::rpc::NanopbUnaryReceiver<::pw_protobuf_Empty> call;
+            ResetResponseState();
             call = rpcClient.TransferOwnership(request, OnRPCTransferDone);
             if (!call.active())
             {
