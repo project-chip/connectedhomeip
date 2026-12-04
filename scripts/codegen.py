@@ -76,7 +76,10 @@ def download_file_with_retry(
                 headers = getattr(response, "headers", None)
                 content_length = headers.get("Content-Length") if headers is not None else None
                 if content_length is not None:
-                    expected_length = int(content_length)
+                    try:
+                        expected_length = int(content_length)
+                    except ValueError as exc:
+                        raise http.client.HTTPException(f"Invalid Content-Length header: {content_length!r}") from exc
                     actual_length = out_file.tell()
                     if actual_length < expected_length:
                         raise urllib.error.ContentTooShortError(
@@ -89,6 +92,8 @@ def download_file_with_retry(
             if attempt == max_attempts:
                 log.error("Failed to download '%s' after %d attempts: %s", url, max_attempts, exc)
                 raise
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
             delay = initial_delay * (2 ** (attempt - 1))
             log.warning(
                 "Download of '%s' failed (attempt %d/%d): %s; retrying in %.1fs",

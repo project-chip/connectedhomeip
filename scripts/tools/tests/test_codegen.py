@@ -69,7 +69,7 @@ class _FakeSocket:
         return io.BytesIO(self._raw_response)
 
 
-def _make_http_response(body: bytes, content_length: int) -> http.client.HTTPResponse:
+def _make_http_response(body: bytes, content_length: int | str) -> http.client.HTTPResponse:
     raw = (
         b"HTTP/1.1 200 OK\r\n"
         + f"Content-Length: {content_length}\r\n".encode("ascii")
@@ -205,6 +205,76 @@ class TestDownloadFileWithRetry(unittest.TestCase):
 
         self.assertEqual(sleeps, [1.0])
         self.assertFalse(self.dest.exists())
+
+    def test_retries_malformed_content_length_header(self) -> None:
+        sleeps: list[float] = []
+        responses = [
+            _make_http_response(b"partial", content_length="10, 20"),
+            _make_http_response(b"complete-jar", content_length=len(b"complete-jar")),
+        ]
+
+        with mock.patch.object(codegen.urllib.request, "urlopen", side_effect=responses):
+            result = codegen.download_file_with_retry(
+                "https://example.invalid/ktfmt.jar",
+                self.dest,
+                max_attempts=2,
+                initial_delay=1.0,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertEqual(result, self.dest)
+        self.assertEqual(self.dest.read_bytes(), b"complete-jar")
+        self.assertEqual(sleeps, [1.0])
+
+    def test_raises_http_exception_on_persistent_malformed_content_length(self) -> None:
+        sleeps: list[float] = []
+
+        def fake_urlopen(request, timeout):
+            return _make_http_response(b"data", content_length="invalid")
+
+        with (
+            mock.patch.object(codegen.urllib.request, "urlopen", side_effect=fake_urlopen),
+            self.assertRaises(http.client.HTTPException),
+        ):
+            codegen.download_file_with_retry(
+                "https://example.invalid/ktfmt.jar",
+                self.dest,
+                max_attempts=2,
+                initial_delay=1.0,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertEqual(sleeps, [1.0])
+        self.assertFalse(self.dest.exists())
+
+    def test_closes_http_error_before_retry_sleep_only(self) -> None:
+        fp1 = io.BytesIO(b"first error")
+        fp2 = io.BytesIO(b"second error")
+        err1 = urllib.error.HTTPError("https://example.invalid/ktfmt.jar", 503, "Unavailable", hdrs=None, fp=fp1)
+        err2 = urllib.error.HTTPError("https://example.invalid/ktfmt.jar", 503, "Unavailable", hdrs=None, fp=fp2)
+        closed_before_sleep: list[bool] = []
+
+        def record_sleep(_delay: float) -> None:
+            closed_before_sleep.append(fp1.closed)
+
+        try:
+            with (
+                mock.patch.object(codegen.urllib.request, "urlopen", side_effect=[err1, err2]),
+                self.assertRaises(urllib.error.HTTPError),
+            ):
+                codegen.download_file_with_retry(
+                    "https://example.invalid/ktfmt.jar",
+                    self.dest,
+                    max_attempts=2,
+                    initial_delay=1.0,
+                    sleep_fn=record_sleep,
+                )
+
+            self.assertEqual(closed_before_sleep, [True])
+            self.assertTrue(fp1.closed)
+            self.assertFalse(fp2.closed)
+        finally:
+            err2.close()
 
     def test_rejects_non_positive_max_attempts(self) -> None:
         with self.assertRaises(ValueError):
