@@ -1714,8 +1714,8 @@ CHIP_ERROR JointFabricDatastore::SetNode(NodeId nodeId, Clusters::JointFabricDat
     System::Clock::Microseconds64 utcTime;
     uint32_t chipEpochSeconds = 0;
     if (System::SystemClock().GetClock_RealTime(utcTime) == CHIP_NO_ERROR &&
-        UnixEpochToChipEpochTime(
-            static_cast<uint32_t>(std::chrono::duration_cast<System::Clock::Seconds32>(utcTime).count()), chipEpochSeconds))
+        UnixEpochToChipEpochTime(static_cast<uint32_t>(std::chrono::duration_cast<System::Clock::Seconds32>(utcTime).count()),
+                                 chipEpochSeconds))
     {
         status.updateTimestamp = chipEpochSeconds;
     }
