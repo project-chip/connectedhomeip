@@ -22,7 +22,7 @@ outputs:
     value: ${{ steps.cache-vars.outputs.cache_key }}
   cache-hit:
     description: "A boolean value to indicate an exact match was found for the primary key"
-    value: ${{ steps.ccache-restore.outputs.cache-hit }}
+    value: ${{ steps.ccache-restore.outputs.cache-hit || steps.ccache-volume.outputs.cache-hit }}
   using-volume:
     description: "True when .ccache is backed by a Namespace cache volume rather than actions/cache"
     value: ${{ inputs.disable != 'true' && inputs.use-cache-volume == 'true' }}
@@ -93,15 +93,14 @@ runs:
         fi
     # Must run after checkout: checkout wipes the workspace and would remove the link.
     - name: Link .ccache onto the attached cache volume
+      id: ccache-volume
       if: ${{ inputs.disable != 'true' && inputs.use-cache-volume == 'true' }}
       uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
       with:
         path: ${{ github.workspace }}/.ccache
-    # The actions/cache path below gates its save step to master; that gate does not
-    # port here. The mount is copy-on-write, so nothing a run writes persists unless
-    # the profile's Protected branches setting lists its ref, and CCACHE_READONLY
-    # would only stop this job's two dozen apps reusing each other's compiles --
-    # 61% hits on an empty volume rather than 0%.
+    # The mount is copy-on-write, so writes persist only on refs listed in the
+    # runner profile's Protected branches setting. Leave ccache writable so
+    # multiple targets within a single job can reuse each other's compiles.
 
     # Both paths always exist: Docker creates a missing bind-mount source, and
     # spacectl creates a missing NSC_CACHE_PATH. Check that each one is a mount,
