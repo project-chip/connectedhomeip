@@ -670,9 +670,13 @@ class TestRestartFlagWriter(unittest.TestCase):
 class TestFactoryResetRemoval(unittest.TestCase):
 
     def setUp(self):
-        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The parent of the patched /tmp belongs to the test too, so a reset removing too much stays inside it.
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.tmp = base / "tmp"
+        self.elsewhere = base / "elsewhere"
+        self.tmp.mkdir()
+        self.elsewhere.mkdir()
         self.enterContext(mock.patch.object(run_python_test, "FACTORY_RESET_TMP_DIR", str(self.tmp)))
-        self.elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_removes_files_and_directories(self):
         state_dir = self.tmp / "chip-app-state"
@@ -706,6 +710,15 @@ class TestFactoryResetRemoval(unittest.TestCase):
                 "", f"--storage-path {storage}", run_python_test.FactoryResetType.AppAndController)
 
         self.assertTrue((storage / "admin.json").exists())
+
+    def test_keeps_tmp_and_its_parent(self):
+        (self.tmp / "chip_kvs").write_text("")
+        for path in (f"{self.tmp}/", f"{self.tmp}/.", f"{self.tmp}/.."):
+            with self.subTest(path=path), self.assertRaises(OSError):
+                run_python_test.factory_reset_config_removal(
+                    "", f"--storage-path {path}", run_python_test.FactoryResetType.AppAndController)
+            (self.tmp / "chip_kvs").touch()
+        self.assertTrue(self.elsewhere.is_dir())
 
 if __name__ == "__main__":
     unittest.main()
