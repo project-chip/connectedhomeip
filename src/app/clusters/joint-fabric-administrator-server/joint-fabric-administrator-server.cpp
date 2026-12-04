@@ -267,9 +267,31 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
     const NodeId peerJFANodeId =
         (subjectDescriptor.authMode == Access::AuthMode::kCase) ? subjectDescriptor.subject : kUndefinedNodeId;
 
-    // A JCM attempt owned by another fabric is still in progress (its fail-safe has not expired and
-    // it has not completed). Reject this one before touching any shared JCM state, so it cannot take
-    // over the owner and leave the other attempt's materials behind when its fail-safe expires.
+    // A JCM attempt owned by another fabric is in progress while its Announce verification is running
+    // or a fail-safe is armed on its fabric; that fail-safe's expiry or CommissioningComplete releases
+    // it. Reject this one before touching any shared JCM state, so it cannot take over the owner and
+    // leave the other attempt's materials behind when its fail-safe expires.
+    // An owner with neither is stale: its fabric never armed a fail-safe after Announce (for example
+    // JFA-A went away), so no JF materials were installed and nothing else would release it. Release
+    // it and clear the peer state its Announce recorded, so it cannot block other fabrics forever.
+    if (!mJCMOwner.CanBeginFor(accessingFabricIndex))
+    {
+        const FabricIndex staleOwner       = mJCMOwner.GetOwner().value_or(kUndefinedFabricIndex);
+        const bool ownerFailSafeArmed      = Server::GetInstance().GetFailSafeContext().IsFailSafeArmed(staleOwner);
+        const bool ownerVerificationActive = mActiveCommissionee.has_value() || mActiveCommandHandle.has_value();
+        if (mJCMOwner.ReleaseIfStale(ownerFailSafeArmed, ownerVerificationActive))
+        {
+            ChipLogProgress(JointFabric,
+                            "AnnounceJointFabricAdministrator: releasing stale JCM attempt of fabric index %u (no fail-safe armed)",
+                            static_cast<unsigned>(staleOwner));
+            Server::GetInstance().GetJointFabricAdministrator().SetPeerJFAdminClusterEndpointId(kInvalidEndpointId);
+            auto * staleDelegate = Server::GetInstance().GetJointFabricAdministrator().GetDelegate();
+            if (staleDelegate != nullptr)
+            {
+                staleDelegate->ClearPeerJFANodeId();
+            }
+        }
+    }
     if (!mJCMOwner.CanBeginFor(accessingFabricIndex))
     {
         ChipLogError(JointFabric, "AnnounceJointFabricAdministrator rejected: a JCM attempt from another fabric is in progress");

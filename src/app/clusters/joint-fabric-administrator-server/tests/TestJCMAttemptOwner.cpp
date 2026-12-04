@@ -132,6 +132,48 @@ TEST(TestJCMAttemptOwner, FailedRepeatAnnounceKeepsOwnerForExpiryCleanup)
     EXPECT_FALSE(owner.IsActive());
 }
 
+TEST(TestJCMAttemptOwner, OwnerWithoutFailSafeIsStaleAndCanBeTakenOver)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    // Announce succeeded, but the owning fabric never armed a fail-safe.
+    EXPECT_TRUE(owner.IsStale(false, false));
+    EXPECT_FALSE(owner.CanBeginFor(kOtherFabric));
+    EXPECT_TRUE(owner.ReleaseIfStale(false, false));
+    EXPECT_TRUE(owner.CanBeginFor(kOtherFabric));
+    owner.Begin(kOtherFabric);
+    EXPECT_TRUE(owner.IsOwnedBy(kOtherFabric));
+    // The old owner's later expiry must not clean up the new attempt.
+    EXPECT_FALSE(owner.ConsumeFailSafeExpiry(kJCMFabric));
+}
+
+TEST(TestJCMAttemptOwner, OwnerWithArmedFailSafeIsNotStale)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    // JF materials may be installed under the armed fail-safe; its expiry owns the rollback.
+    EXPECT_FALSE(owner.IsStale(true, false));
+    EXPECT_FALSE(owner.ReleaseIfStale(true, false));
+    EXPECT_TRUE(owner.IsOwnedBy(kJCMFabric));
+    EXPECT_FALSE(owner.CanBeginFor(kOtherFabric));
+}
+
+TEST(TestJCMAttemptOwner, OwnerWithVerificationRunningIsNotStale)
+{
+    JCMAttemptOwner owner;
+    owner.Begin(kJCMFabric);
+    EXPECT_FALSE(owner.IsStale(false, true));
+    EXPECT_FALSE(owner.ReleaseIfStale(false, true));
+    EXPECT_TRUE(owner.IsOwnedBy(kJCMFabric));
+}
+
+TEST(TestJCMAttemptOwner, NoOwnerIsNeverStale)
+{
+    JCMAttemptOwner owner;
+    EXPECT_FALSE(owner.IsStale(false, false));
+    EXPECT_FALSE(owner.ReleaseIfStale(false, false));
+}
+
 TEST(TestJCMAttemptOwner, FailedVerificationFromNonOwnerIsIgnored)
 {
     JCMAttemptOwner owner;

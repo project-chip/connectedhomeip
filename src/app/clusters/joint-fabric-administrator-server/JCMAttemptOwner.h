@@ -42,6 +42,10 @@ namespace JointFabricAdministrator {
  *   fail-safe is armed on the owning fabric; otherwise the armed fail-safe keeps the rollback.
  * - While an owner is active, an attempt from another fabric must be rejected (see
  *   CanBeginFor()), so it cannot take over the owner of an attempt that is still in progress.
+ * - An owner with no armed fail-safe and no Announce verification running is stale (see
+ *   IsStale()): the owning fabric never armed a fail-safe, so no JF materials can have been
+ *   installed and nothing would ever release it. ReleaseIfStale() lets the next Announce take over,
+ *   so a peer that disappears after Announce cannot block other fabrics indefinitely.
  * - ConsumeFailSafeExpiry() returns true (and releases the owner) only when the expired fail-safe
  *   belongs to the owning fabric of an attempt that is still in progress. Expiries on other fabrics,
  *   or after the attempt has completed, are unrelated and must not clear the JCM state.
@@ -95,6 +99,26 @@ public:
         return true;
     }
 
+    // True if the active owner can be replaced: no fail-safe is armed on the owning fabric and no
+    // Announce verification is running for it. Both are observed by the caller.
+    bool IsStale(bool failSafeArmedOnOwner, bool verificationActive) const
+    {
+        return mOwner.has_value() && !failSafeArmedOnOwner && !verificationActive;
+    }
+
+    // Releases a stale owner so that an attempt from another fabric can start. Returns true if the
+    // owner was released.
+    bool ReleaseIfStale(bool failSafeArmedOnOwner, bool verificationActive)
+    {
+        if (!IsStale(failSafeArmedOnOwner, verificationActive))
+        {
+            return false;
+        }
+        mOwner.reset();
+        return true;
+    }
+
+    std::optional<FabricIndex> GetOwner() const { return mOwner; }
     bool IsActive() const { return mOwner.has_value(); }
     bool IsOwnedBy(FabricIndex fabricIndex) const { return mOwner.has_value() && mOwner.value() == fabricIndex; }
 
