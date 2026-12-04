@@ -140,6 +140,25 @@ Thread (set `DATASET` to the operational dataset in hexadecimal):
 ./chip-tool pairing ble-thread 1234 hex:${DATASET} 20202021 3840
 ```
 
+## Lighting
+
+The `on-off-light` and `dimmable-light` device types use the board LED. On
+boards with PWM or WS2812 support, the red channel is used. On other boards,
+the application LED indicates the on/off state without dimming.
+
+After commissioning a light (endpoint 1):
+
+```bash
+./chip-tool onoff on 1234 1
+./chip-tool onoff off 1234 1
+```
+
+For `dimmable-light`, set the level with on/off control:
+
+```bash
+./chip-tool levelcontrol move-to-level-with-on-off 127 0 0 0 1234 1
+```
+
 ## Quick test: Window Covering
 
 Select `window-covering` on a factory-reset device and commission it as above.

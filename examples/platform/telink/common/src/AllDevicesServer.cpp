@@ -17,6 +17,7 @@
  */
 
 #include "AllDevicesServer.h"
+#include "AllDevicesLight.h"
 #include "AppTaskCommon.h"
 #include "FabricTableDelegate.h"
 
@@ -183,6 +184,31 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
     VerifyOrReturnError(!gDeviceType.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
     auto & deviceFactory = NoHooksDeviceFactory::GetInstance();
+
+    if constexpr (ALL_DEVICES_ENABLE_ON_OFF_LIGHT)
+    {
+        deviceFactory.RegisterCreator("on-off-light", []() {
+            return NoHooksDeviceFactory::MakeDevice<TelinkOnOffLight>(TelinkOnOffLight::Context{
+                .groupDataProvider = gGroupDataProvider,
+                .fabricTable       = Server::GetInstance().GetFabricTable(),
+                .timerDelegate     = gTimerDelegate,
+                .identifyDelegate  = gIdentifyDelegate,
+            });
+        });
+    }
+    if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
+    {
+        deviceFactory.RegisterCreator("dimmable-light", []() {
+            return NoHooksDeviceFactory::MakeDevice<TelinkDimmableLight>(
+                TelinkDimmableLight::Context{
+                    .groupDataProvider = gGroupDataProvider,
+                    .fabricTable       = Server::GetInstance().GetFabricTable(),
+                    .timerDelegate     = gTimerDelegate,
+                    .identifyDelegate  = gIdentifyDelegate,
+                },
+                DimmableLoad::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+        });
+    }
 
     if (!deviceFactory.IsValidDevice(gDeviceType))
     {
