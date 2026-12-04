@@ -116,10 +116,11 @@ uint32_t jfMaterialsClearLastRequestId     = 0;
     }
 
     // Finalization handles one device at a time. A second transfer would overwrite the state of
-    // the running one, so reject it and let JFC retry later.
+    // the running one, so reject it with Unavailable. JFC reports it as busy and the user re-runs
+    // the pairing; the device's fail-safe rolls back the unfinalized commissioning.
     if (!JFAMgr().TryBeginFinalization())
     {
-        ChipLogError(JointFabric, "OwnershipTransfer rejected: another transfer is still being finalized");
+        ChipLogError(JointFabric, "OwnershipTransfer rejected: another finalization or device migration is in progress");
         return pw::Status::Unavailable();
     }
 
