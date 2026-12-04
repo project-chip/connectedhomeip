@@ -83,7 +83,7 @@ EndpointId NextRegisteredEndpoint(EndpointId previousEndpoint)
 void NotifyEndpointCompositionChanged(EndpointId endpoint, DataModel::EndpointChangeType type)
 {
     auto & provider = CodegenDataModelProvider::Instance();
-    provider.NotifyEndpointChanged(endpoint, type);
+    provider.NotifyEndpointChanged(endpoint, kOtaProviderDynamicEndpointId, type);
     provider.NotifyAttributeChanged({ kOtaProviderDynamicEndpointId, Descriptor::Id, Descriptor::Attributes::PartsList::Id },
                                     DataModel::AttributeChangeType::kReportable);
 }

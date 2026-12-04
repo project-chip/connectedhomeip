@@ -86,8 +86,9 @@ public:
         mAttributes.push_back(path);
     }
 
-    void OnEndpointChanged(EndpointId endpoint, EndpointChangeType type) override
+    void OnEndpointChanged(EndpointId endpoint, EndpointId parentEndpoint, EndpointChangeType type) override
     {
+        EXPECT_EQ(parentEndpoint, kOtaProviderDynamicEndpointId);
         EXPECT_EQ(emberAfFindEndpointType(endpoint) != nullptr, type == EndpointChangeType::kAdded);
         mEndpoints.emplace_back(endpoint, type);
     }
