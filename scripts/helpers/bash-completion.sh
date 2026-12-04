@@ -286,7 +286,6 @@ complete -F _chip_app chip-microwave-oven-app
 complete -F _chip_app chip-ota-provider-app
 complete -F _chip_app chip-ota-requestor-app
 complete -F _chip_app chip-refrigerator-app
-complete -F _chip_app chip-rvc-app
 complete -F _chip_app chip-tv-app
 complete -F _chip_app chip-tv-casting-app
 complete -F _chip_app matter-water-heater-app

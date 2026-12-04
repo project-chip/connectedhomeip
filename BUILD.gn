@@ -443,10 +443,6 @@ if (current_toolchain != "${dir_pw_toolchain}/default:default") {
     enable_linux_lit_icd_app_build =
         enable_default_builds && (host_os == "linux" || host_os == "mac")
 
-    # Build the Linux RVC app example.
-    enable_linux_rvc_app_build =
-        enable_default_builds && (host_os == "linux" || host_os == "mac")
-
     # Build the Linux OTA Provider app example.
     enable_linux_ota_provider_app_build =
         enable_default_builds && (host_os == "linux" || host_os == "mac")
@@ -787,14 +783,6 @@ if (current_toolchain != "${dir_pw_toolchain}/default:default") {
     }
 
     extra_build_deps += [ ":genio_shell_app" ]
-  }
-
-  if (enable_linux_rvc_app_build) {
-    group("linux_rvc_app") {
-      deps = [ "${chip_root}/examples/rvc-app/linux(${standalone_toolchain})" ]
-    }
-
-    extra_build_deps += [ ":linux_rvc_app" ]
   }
 
   if (enable_linux_ota_provider_app_build) {

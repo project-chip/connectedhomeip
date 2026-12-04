@@ -133,18 +133,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run13: # Tests against chip-rvc app
-#     app: ${CHIP_RVC_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
-#     script-args: >
-#       --storage-path admin_storage.json
-#       --manual-code 10054912339
-#       --PICS src/app/tests/suites/certification/ci-pics-values
-#       --trace-to json:${TRACE_TEST_JSON}.json
-#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
-#     factory-reset: true
-#     quiet: true
-#   run14: # Tests against network-management-app
+#   run13: # Tests against network-management-app
 #     app: ${NETWORK_MANAGEMENT_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
@@ -155,7 +144,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run15: # Tests against lighting-app-data-mode-no-unique-id
+#   run14: # Tests against lighting-app-data-mode-no-unique-id
 #     app: ${LIGHTING_APP_NO_UNIQUE_ID}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
@@ -166,7 +155,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run16: # Tests against all-devices-app - default (contactsensor)
+#   run15: # Tests against all-devices-app - default (contactsensor)
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -179,7 +168,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run17: # Tests against all-devices-app - on/off light
+#   run16: # Tests against all-devices-app - on/off light
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -194,7 +183,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run18: # Tests against all-devices-app - wildcard (all leaf devices)
+#   run17: # Tests against all-devices-app - wildcard (all leaf devices)
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -211,7 +200,7 @@
 #     quiet: true
 #     # Takes about 16 seconds.
 #     tags: [slow]
-#   run19: # Tests against all-devices-app - bridged wildcard (all leaf devices bridged)
+#   run18: # Tests against all-devices-app - bridged wildcard (all leaf devices bridged)
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -229,7 +218,7 @@
 #     quiet: true
 #     # Takes about 18 seconds.
 #     tags: [slow]
-#   run20: # Tests against electrical-protection-app
+#   run19: # Tests against electrical-protection-app
 #     app: ${ELECTRICAL_PROTECTION_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
@@ -240,7 +229,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run21: # Tests against camera-app
+#   run20: # Tests against camera-app
 #     app: ${CAMERA_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
