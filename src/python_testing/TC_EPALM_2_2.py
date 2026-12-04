@@ -147,9 +147,8 @@ class TC_EPALM_2_2(ElectricalProtectionAlarmTestBaseHelper):
         This test case verifies the alarm state machine of the Electrical Protection Alarm
         Cluster server: that inducing each supported fault condition via the General Diagnostics
         TestEventTrigger sets the correct AlarmBitmap bit in State, and that the inherited Alarm
-        Base Reset command is rejected because EPALM disallows the inherited RESET feature.
-        ModifyEnabledAlarms is optional in Alarm Base and is checked against whichever behavior
-        the DUT declares.
+        Base Reset command and the inherited ModifyEnabledAlarms command are both rejected,
+        because EPALM disallows the RESET feature and disallows ModifyEnabledAlarms.
         """
         endpoint = self.get_endpoint()
         attributes = cluster.Attributes
@@ -166,15 +165,10 @@ class TC_EPALM_2_2(ElectricalProtectionAlarmTestBaseHelper):
             endpoint=endpoint, cluster=cluster, attribute=attributes.FeatureMap)
         log.info('FeatureMap: 0x%08X', feature_map)
 
-        accepted_commands = await self.read_single_attribute_check_success(
-            endpoint=endpoint, cluster=cluster, attribute=attributes.AcceptedCommandList)
-        accepts_modify = cluster.Commands.ModifyEnabledAlarms.command_id in accepted_commands
-
         self.step(3, "TH establishes a subscription to the State attribute with MinIntervalFloor=0 "
                      "and MaxIntervalCeiling=30",
                   expectation="Subscription is established successfully; TH awaits subscription report of an initial "
                   "priming report carrying the current State value (in the no-fault baseline this is 0).")
-        original_mask: int | None = None
         sub = AttributeSubscriptionHandler(expected_cluster=cluster, expected_attribute=attributes.State)
         await sub.start(self.default_controller, self.dut_node_id, endpoint,
                         min_interval_sec=0, max_interval_sec=30)
@@ -268,57 +262,13 @@ class TC_EPALM_2_2(ElectricalProtectionAlarmTestBaseHelper):
             asserts.assert_equal(status, Status.UnsupportedCommand,
                                  'Reset must return UNSUPPORTED_COMMAND: EPALM disallows the RESET feature')
 
-            self.step(13, "If the DUT does not accept ModifyEnabledAlarms, TH sends it anyway",
-                      expectation="Verify that the DUT response contains UNSUPPORTED_COMMAND (0x81). If the DUT declares "
-                      "EPALM.S.C01.Rsp(ModifyEnabledAlarms), the step is skipped.")
-            if accepts_modify:
-                self.mark_current_step_skipped()
-            else:
-                status = await self._command_status(
-                    cluster.Commands.ModifyEnabledAlarms(mask=0), endpoint)
-                asserts.assert_equal(status, Status.UnsupportedCommand,
-                                     'ModifyEnabledAlarms must return UNSUPPORTED_COMMAND when the DUT '
-                                     'does not accept it')
-
-            self.step("13a", "If the DUT accepts ModifyEnabledAlarms, TH sends it",
-                      expectation="Verify DUT responds w/ status SUCCESS(0x00). The command is optional in Alarm Base, so a "
-                      "DUT that implements it SHALL accept it rather than reject it. If the DUT does not "
-                      "declare EPALM.S.C01.Rsp(ModifyEnabledAlarms), the step is skipped.")
-            if not accepts_modify:
-                self.mark_current_step_skipped()
-            else:
-                original_mask = int(await self.read_single_attribute_check_success(
-                    endpoint=endpoint, cluster=cluster, attribute=attributes.Mask))
-                status = await self._command_status(
-                    cluster.Commands.ModifyEnabledAlarms(mask=int(supported)), endpoint)
-                asserts.assert_equal(status, Status.Success,
-                                     'ModifyEnabledAlarms is optional in Alarm Base, so a DUT that '
-                                     'accepts it must succeed rather than reject')
-
-            self.step("13b", "TH sends the ModifyEnabledAlarms command with a mask that clears at least one "
-                             "bit set in Supported, then TH reads from the DUT the Mask attribute.",
-                      expectation="Value has to be the mask TH sent, with the cleared bit no longer set. If the "
-                      "DUT does not declare EPALM.S.C01.Rsp(ModifyEnabledAlarms), the step is skipped.")
-            if not accepts_modify or not int(supported):
-                self.mark_current_step_skipped()
-            else:
-                lowest_supported_bit = int(supported) & -int(supported)
-                reduced_mask = int(supported) & ~lowest_supported_bit
-                status = await self._command_status(
-                    cluster.Commands.ModifyEnabledAlarms(mask=reduced_mask), endpoint)
-                asserts.assert_equal(status, Status.Success,
-                                     'ModifyEnabledAlarms must succeed when the DUT accepts it')
-                mask = await self.read_single_attribute_check_success(
-                    endpoint=endpoint, cluster=cluster, attribute=attributes.Mask)
-                asserts.assert_equal(int(mask), reduced_mask,
-                                     'Mask must reflect the value sent to ModifyEnabledAlarms')
-                # Alarm Base SetMask clears any active State bit the new mask no longer covers, which is a
-                # State transition and therefore a report. Drain it, or step 14 dequeues it instead of the
-                # report from the clear-all trigger.
-                if current_state & lowest_supported_bit:
-                    dropped = int(sub.wait_next_report(timeout_sec=REPORT_TIMEOUT_SEC).value)
-                    log.info('State after masking off 0x%08X: 0x%08X', lowest_supported_bit, dropped)
-                    current_state = dropped
+            self.step(13, "TH sends the ModifyEnabledAlarms command (Alarm Base.ModifyEnabledAlarms) to the DUT",
+                      expectation="Verify that the DUT response contains UNSUPPORTED_COMMAND (0x81). Reason: EPALM "
+                      "disallows the inherited ModifyEnabledAlarms command, so it is not callable.")
+            status = await self._command_status(
+                cluster.Commands.ModifyEnabledAlarms(mask=0), endpoint)
+            asserts.assert_equal(status, Status.UnsupportedCommand,
+                                 'ModifyEnabledAlarms must return UNSUPPORTED_COMMAND: EPALM disallows it')
 
             self.step(14, "TH sends the TestEventTrigger that clears all alarms",
                       expectation="Verify DUT responds w/ status SUCCESS(0x00). TH awaits subscription report of a State "
@@ -332,15 +282,7 @@ class TC_EPALM_2_2(ElectricalProtectionAlarmTestBaseHelper):
             asserts.assert_equal(final_state, 0, 'State must be 0 after the clear-all trigger')
         finally:
             # Best effort: step 14 is the real assertion, but a failure anywhere above must not
-            # leave the DUT with alarms latched, its Mask altered, or the subscription registered.
-            if original_mask is not None:
-                try:
-                    restore = await self._command_status(
-                        cluster.Commands.ModifyEnabledAlarms(mask=original_mask), endpoint)
-                    if restore is not Status.Success:
-                        log.warning('Restoring Mask returned %s', restore)
-                except Exception:
-                    log.warning('Restoring Mask failed', exc_info=True)
+            # leave the DUT with alarms latched or the subscription registered.
             try:
                 await self.send_test_event_trigger_clear_all()
             except Exception:
