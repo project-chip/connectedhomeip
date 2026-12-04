@@ -62,37 +62,13 @@ PlatformManagerImpl PlatformManagerImpl::sInstance;
 #if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE && !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
 void PlatformManagerImpl::_DispatchEvent(const ChipDeviceEvent * event)
 {
-    using Base = Internal::GenericPlatformManagerImpl_FreeRTOS<PlatformManagerImpl>;
-    if (event->Type != DeviceEventType::kPlatformESP32BLEHandoff)
+    if (event->Type == DeviceEventType::kPlatformESP32BLEHandoff)
     {
-        Base::_DispatchEvent(event);
+        Internal::BLEMgrImpl().DispatchNetworkHandoffEvent();
         return;
     }
 
-    using HandoffState        = Internal::BLEManagerImpl::NetworkHandoffState;
-    auto & ble                = Internal::BLEMgrImpl();
-    ble.mNetworkHandoffPosted = false;
-    VerifyOrReturn(ble.mNetworkHandoff != HandoffState::kIdle);
-
-    if (ble.IsBleClosing())
-    {
-        const ChipDeviceEvent close{ .Type = DeviceEventType::kCloseAllBleConnections };
-        Base::_DispatchEvent(&close);
-    }
-
-    VerifyOrReturn(ble.DisconnectBleLinks());
-    const bool restoreBle = ble.mNetworkHandoff == HandoffState::kRestoringBle;
-    ble.ResetNetworkHandoff();
-    if (restoreBle)
-    {
-        VerifyOrReturn(ble.mServiceMode == ConnectivityManager::kCHIPoBLEServiceMode_Enabled);
-        LogErrorOnFailure(ble._IsAdvertisingEnabled() ? ble._SetAdvertisingEnabled(true) : ble.EnsureBleLayerInitialized());
-        return;
-    }
-
-    // Deliver readiness in this dispatch so a queued notification cannot outlive a cancelled handoff.
-    const ChipDeviceEvent ready{ .Type = DeviceEventType::kOperationalNetworkStarted };
-    Base::_DispatchEvent(&ready);
+    Internal::GenericPlatformManagerImpl_FreeRTOS<PlatformManagerImpl>::_DispatchEvent(event);
 }
 #endif
 

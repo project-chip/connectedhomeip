@@ -53,6 +53,37 @@ void BLEManagerImpl::CheckNonConcurrentBleClosing()
 
 #if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
 
+void BLEManagerImpl::DispatchNetworkHandoffEvent()
+{
+    mNetworkHandoffPosted = false;
+    VerifyOrReturn(mNetworkHandoff != NetworkHandoffState::kIdle);
+
+    if (IsBleClosing())
+    {
+        const ChipDeviceEvent close{ .Type = DeviceEventType::kCloseAllBleConnections };
+        PlatformMgr().DispatchEvent(&close);
+        if (IsBleClosing())
+        {
+            // Fail-safe expiry can remove the commissioning window's close-event handler.
+            BleLayer::Shutdown();
+        }
+    }
+
+    VerifyOrReturn(DisconnectBleLinks());
+    const bool restoreBle = mNetworkHandoff == NetworkHandoffState::kRestoringBle;
+    ResetNetworkHandoff();
+    if (restoreBle)
+    {
+        VerifyOrReturn(mServiceMode == ConnectivityManager::kCHIPoBLEServiceMode_Enabled);
+        LogErrorOnFailure(_IsAdvertisingEnabled() ? _SetAdvertisingEnabled(true) : EnsureBleLayerInitialized());
+        return;
+    }
+
+    // Deliver readiness in this dispatch so a queued notification cannot outlive a cancelled handoff.
+    const ChipDeviceEvent ready{ .Type = DeviceEventType::kOperationalNetworkStarted };
+    PlatformMgr().DispatchEvent(&ready);
+}
+
 bool BLEManagerImpl::HandleBleHandoffEvent(const ChipDeviceEvent & event)
 {
     switch (event.Type)

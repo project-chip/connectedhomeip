@@ -80,8 +80,6 @@ struct ble_gatt_char_context
 namespace chip {
 namespace DeviceLayer {
 
-class PlatformManagerImpl;
-
 namespace Internal {
 
 #ifdef CONFIG_ENABLE_ESP32_BLE_CONTROLLER
@@ -151,6 +149,10 @@ public:
 #ifdef CONFIG_BT_NIMBLE_ENABLED
     CHIP_ERROR ConfigureExtraServices(std::vector<struct ble_gatt_svc_def> & extGattSvcs, bool afterMatterSvc);
 #endif
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    // Handle a scheduled BLE handoff on the Matter event loop.
+    void DispatchNetworkHandoffEvent();
+#endif
 
 private:
     chip::Optional<chip::ByteSpan> mScanResponse;
@@ -216,7 +218,6 @@ private:
 
     friend BLEManager & BLEMgr(void);
     friend BLEManagerImpl & BLEMgrImpl(void);
-    friend class ::chip::DeviceLayer::PlatformManagerImpl;
 
     static BLEManagerImpl sInstance;
 
