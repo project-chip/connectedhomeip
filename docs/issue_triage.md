@@ -133,7 +133,6 @@ types or functionality) as well as individual examples.
 | `examples/pump-controller-app`                 |                              | UNMAINTAINED |
 | `examples/refrigerator-app`                    |                              | UNMAINTAINED |
 | `examples/resource-monitoring-app`             |                              | UNMAINTAINED |
-| `examples/rvc-app`                             |                              | UNMAINTAINED |
 | `examples/smoke-co-alarm-app`                  |                              | UNMAINTAINED |
 | `examples/temperature-measurement-app`         |                              | UNMAINTAINED |
 | `examples/terms-and-conditions-app`            | James Swan                   |              |

@@ -1,4 +1,4 @@
-# Copyright (c) 2020 Project CHIP Authors
+# Copyright (c) 2026 Project CHIP Authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,14 +12,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import("//build_overrides/build.gni")
 import("//build_overrides/chip.gni")
-import("${chip_root}/src/app/chip_data_model.gni")
+import("//build_overrides/pigweed.gni")
 
-config("config") {
-  include_dirs = [ "include" ]
-}
+import("${chip_root}/build/chip/chip_test_suite.gni")
 
-chip_data_model("rvc-common") {
-  zap_file = "rvc-app.zap"
-  is_server = true
+chip_test_suite("tests") {
+  output_name = "libTestMeterIdentificationCluster"
+
+  test_sources = [ "TestMeterIdentificationCluster.cpp" ]
+
+  sources = []
+
+  cflags = [ "-Wconversion" ]
+
+  public_deps = [
+    "${chip_root}/src/app/clusters/meter-identification-server",
+    "${chip_root}/src/app/server-cluster/testing",
+    "${chip_root}/src/lib/support",
+  ]
 }
