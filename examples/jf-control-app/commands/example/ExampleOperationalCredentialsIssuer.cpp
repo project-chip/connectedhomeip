@@ -215,8 +215,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
                             kOperationalCredentialsIssuerKeypairStorage);
             ReturnErrorOnFailure(mIssuer.Serialize(serializedKey));
             PERSISTENT_KEY_OP(mIndex, kOperationalCredentialsIssuerKeypairStorage, key,
-                              ReturnErrorOnFailure(storage.SyncSetKeyValue(
-                                  key, serializedKey.Bytes(), static_cast<uint16_t>(serializedKey.Length()))));
+                              ReturnErrorOnFailure(storage.SyncSetKeyValue(key, serializedKey.Bytes(),
+                                                                           static_cast<uint16_t>(serializedKey.Length()))));
         }
         else
         {
@@ -225,8 +225,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
             ReturnErrorOnFailure(mIssuer.Serialize(serializedKey));
 
             PERSISTENT_KEY_OP(mIndex, kOperationalCredentialsIssuerKeypairStorage, key,
-                              ReturnErrorOnFailure(storage.SyncSetKeyValue(
-                                  key, serializedKey.Bytes(), static_cast<uint16_t>(serializedKey.Length()))));
+                              ReturnErrorOnFailure(storage.SyncSetKeyValue(key, serializedKey.Bytes(),
+                                                                           static_cast<uint16_t>(serializedKey.Length()))));
         }
     }
     else
@@ -234,7 +234,6 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
         // Use the keypair from the storage
         ReturnErrorOnFailure(mIssuer.Deserialize(serializedKey));
     }
-
 
     {
         // Scope for keySize, because we use it as an in/out param.
@@ -258,8 +257,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
                             kOperationalCredentialsIntermediateIssuerKeypairStorage);
             ReturnErrorOnFailure(mIntermediateIssuer.Serialize(serializedKey));
             PERSISTENT_KEY_OP(mIndex, kOperationalCredentialsIntermediateIssuerKeypairStorage, key,
-                              ReturnErrorOnFailure(storage.SyncSetKeyValue(
-                                  key, serializedKey.Bytes(), static_cast<uint16_t>(serializedKey.Length()))));
+                              ReturnErrorOnFailure(storage.SyncSetKeyValue(key, serializedKey.Bytes(),
+                                                                           static_cast<uint16_t>(serializedKey.Length()))));
         }
         else
         {
@@ -268,8 +267,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
             ReturnErrorOnFailure(mIntermediateIssuer.Serialize(serializedKey));
 
             PERSISTENT_KEY_OP(mIndex, kOperationalCredentialsIntermediateIssuerKeypairStorage, key,
-                              ReturnErrorOnFailure(storage.SyncSetKeyValue(
-                                  key, serializedKey.Bytes(), static_cast<uint16_t>(serializedKey.Length()))));
+                              ReturnErrorOnFailure(storage.SyncSetKeyValue(key, serializedKey.Bytes(),
+                                                                           static_cast<uint16_t>(serializedKey.Length()))));
         }
     }
     else
@@ -277,7 +276,6 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
         // Use the keypair from the storage
         ReturnErrorOnFailure(mIntermediateIssuer.Deserialize(serializedKey));
     }
-
 
     {
         // Scope for keySize, because we use it as an in/out param.
@@ -303,8 +301,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
                             kOperationalCredentialsAnchorIntermediateIssuerKeypairStorage);
             ReturnErrorOnFailure(mAnchorIntermediateIssuer.Serialize(serializedKey));
             PERSISTENT_KEY_OP(mIndex, kOperationalCredentialsAnchorIntermediateIssuerKeypairStorage, key,
-                              ReturnErrorOnFailure(storage.SyncSetKeyValue(
-                                  key, serializedKey.Bytes(), static_cast<uint16_t>(serializedKey.Length()))));
+                              ReturnErrorOnFailure(storage.SyncSetKeyValue(key, serializedKey.Bytes(),
+                                                                           static_cast<uint16_t>(serializedKey.Length()))));
         }
         else
         {
@@ -313,8 +311,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
             ReturnErrorOnFailure(mAnchorIntermediateIssuer.Serialize(serializedKey));
 
             PERSISTENT_KEY_OP(mIndex, kOperationalCredentialsAnchorIntermediateIssuerKeypairStorage, key,
-                              ReturnErrorOnFailure(storage.SyncSetKeyValue(
-                                  key, serializedKey.Bytes(), static_cast<uint16_t>(serializedKey.Length()))));
+                              ReturnErrorOnFailure(storage.SyncSetKeyValue(key, serializedKey.Bytes(),
+                                                                           static_cast<uint16_t>(serializedKey.Length()))));
         }
     }
     else
@@ -330,7 +328,6 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::Initialize(PersistentStorageDele
 
     mStorage     = &storage;
     mInitialized = true;
-
 
     // Restore persisted JF materials if present.
     //
@@ -413,8 +410,7 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::GenerateNOCChainAfterValidation(
     // the anchor ICAC, and sign a NOC that carries the caller-provided CATs (Admin CAT) under that fabric.
     if (mHasJFMaterials)
     {
-        ChipLogProgress(Controller,
-                        "GenerateNOCChainAfterValidation: using JF materials from JFA-A (ICAC=%u, RCAC=%u bytes)",
+        ChipLogProgress(Controller, "GenerateNOCChainAfterValidation: using JF materials from JFA-A (ICAC=%u, RCAC=%u bytes)",
                         static_cast<unsigned>(mJFMaterialsICACLen), static_cast<unsigned>(mJFMaterialsRCACLen));
 
         {
@@ -440,12 +436,12 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::GenerateNOCChainAfterValidation(
         ReturnErrorOnFailure(jf_noc_dn.AddAttribute_MatterNodeId(nodeId));
         ReturnErrorOnFailure(jf_noc_dn.AddCATs(cats));
 
-        ChipLogProgress(Controller, "GenerateNOCChainAfterValidation: generating Fabric-A controller NOC (fabricId=0x" ChipLogFormatX64 ")",
+        ChipLogProgress(Controller,
+                        "GenerateNOCChainAfterValidation: generating Fabric-A controller NOC (fabricId=0x" ChipLogFormatX64 ")",
                         ChipLogValueX64(anchorFabricId));
         return IssueX509Cert(mNow, mValidity, anchor_icac_dn, jf_noc_dn, CertType::kNoc, mUseMaximallySizedCerts, pubkey,
                              mAnchorIntermediateIssuer, noc);
     }
-
 
     ChipDN rcac_dn;
 
@@ -736,8 +732,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SignICAC(const ByteSpan & icaCsr
     ChipDN rcac_dn;
     CHIP_ERROR err = CHIP_NO_ERROR;
 
-    ChipLogProgress(Controller, "SignICAC: anchorFabricId=0x%016" PRIx64 " csrSize=%u",
-                    anchorFabricId, static_cast<unsigned>(icaCsr.size()));
+    ChipLogProgress(Controller, "SignICAC: anchorFabricId=0x%016" PRIx64 " csrSize=%u", anchorFabricId,
+                    static_cast<unsigned>(icaCsr.size()));
 
     P256PublicKey pubkey;
     err = VerifyCertificateSigningRequest(icaCsr.data(), icaCsr.size(), pubkey);
@@ -835,8 +831,8 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SignNOC(const ByteSpan & icac, c
                          noc);
 }
 
-CHIP_ERROR ExampleOperationalCredentialsIssuer::SignDeviceNOC(const ByteSpan & nocCsr, FabricId anchorFabricId,
-                                                              NodeId deviceNodeId, MutableByteSpan & noc)
+CHIP_ERROR ExampleOperationalCredentialsIssuer::SignDeviceNOC(const ByteSpan & nocCsr, FabricId anchorFabricId, NodeId deviceNodeId,
+                                                              MutableByteSpan & noc)
 {
     VerifyOrReturnError(mInitialized, CHIP_ERROR_UNINITIALIZED);
     VerifyOrReturnError(mHasJFMaterials, CHIP_ERROR_INCORRECT_STATE);
@@ -888,11 +884,10 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SignDeviceNOC(const ByteSpan & n
 
 CHIP_ERROR ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk)
 {
-    VerifyOrReturnError(!icac.empty() && !rcac.empty() && ipk.size() == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES,
-                        CHIP_ERROR_INVALID_ARGUMENT,
-                        ChipLogError(Controller, "SetJFMaterials: incomplete materials (ICAC=%u, RCAC=%u, IPK=%u bytes)",
-                                     static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
-                                     static_cast<unsigned>(ipk.size())));
+    VerifyOrReturnError(
+        !icac.empty() && !rcac.empty() && ipk.size() == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES, CHIP_ERROR_INVALID_ARGUMENT,
+        ChipLogError(Controller, "SetJFMaterials: incomplete materials (ICAC=%u, RCAC=%u, IPK=%u bytes)",
+                     static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()), static_cast<unsigned>(ipk.size())));
     VerifyOrReturnError(icac.size() <= sizeof(mJFMaterialsICAC), CHIP_ERROR_BUFFER_TOO_SMALL,
                         ChipLogError(Controller, "SetJFMaterials: ICAC too large (%u bytes)", static_cast<unsigned>(icac.size())));
     VerifyOrReturnError(rcac.size() <= sizeof(mJFMaterialsRCAC), CHIP_ERROR_BUFFER_TOO_SMALL,
@@ -929,12 +924,11 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::SetJFMaterials(chip::ByteSpan ic
     memcpy(mJFMaterialsRCAC, rcac.data(), rcac.size());
     mJFMaterialsRCACLen = rcac.size();
     memcpy(mJFMaterialsIPK, ipk.data(), ipk.size());
-    mJFMaterialsIPKLen  = ipk.size();
-    mHasJFMaterials     = true;
+    mJFMaterialsIPKLen = ipk.size();
+    mHasJFMaterials    = true;
 
     ChipLogProgress(Controller, "SetJFMaterials: stored ICAC=%u bytes, RCAC=%u bytes, IPK=%u bytes",
-                    static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
-                    static_cast<unsigned>(ipk.size()));
+                    static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()), static_cast<unsigned>(ipk.size()));
     return CHIP_NO_ERROR;
 }
 
@@ -970,7 +964,7 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::ClearJFMaterials()
 }
 
 CHIP_ERROR ExampleOperationalCredentialsIssuer::EncodeJFMaterialsRecord(ByteSpan icac, ByteSpan rcac, ByteSpan ipk,
-                                                                         MutableByteSpan & out)
+                                                                        MutableByteSpan & out)
 {
     TLVWriter writer;
     writer.Init(out);
@@ -986,7 +980,7 @@ CHIP_ERROR ExampleOperationalCredentialsIssuer::EncodeJFMaterialsRecord(ByteSpan
 }
 
 CHIP_ERROR ExampleOperationalCredentialsIssuer::DecodeJFMaterialsRecord(ByteSpan record, ByteSpan & icac, ByteSpan & rcac,
-                                                                         ByteSpan & ipk)
+                                                                        ByteSpan & ipk)
 {
     TLVReader reader;
     reader.Init(record);

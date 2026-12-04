@@ -28,7 +28,6 @@
 #include <credentials/DeviceAttestationConstructor.h>
 #include <credentials/GroupDataProvider.h>
 
-
 #include "JFACaseSessionProvider.h"
 
 #if CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
@@ -38,7 +37,6 @@
 #include <controller/CHIPCluster.h>
 #include <controller/OperationalCredentialsDelegate.h>
 #include <lib/support/logging/CHIPLogging.h>
-
 
 using namespace chip;
 using namespace chip::app;
@@ -142,8 +140,7 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
         // Add the node as pending in the datastore before connecting.
         char friendlyNameBuf[32];
 
-        int written =
-            snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "node-0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
+        int written = snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "node-0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
         CharSpan friendlyName(friendlyNameBuf, static_cast<size_t>(written));
         CHIP_ERROR addErr = Server::GetInstance().GetJointFabricDatastore().AddPendingNode(nodeId, friendlyName);
         if (addErr == CHIP_NO_ERROR)
@@ -201,8 +198,9 @@ void JFAManagerBase::EndFinalization()
         CHIP_ERROR err = DeviceLayer::SystemLayer().ScheduleLambda([this] { RunPendingMigration(); });
         if (err != CHIP_NO_ERROR)
         {
-            ChipLogError(JointFabric, "EndFinalization: cannot schedule the pending migration: %" CHIP_ERROR_FORMAT
-                         ", retrying in %u s", err.Format(), static_cast<unsigned>(kMigrationPendingRetryInterval.count()));
+            ChipLogError(JointFabric,
+                         "EndFinalization: cannot schedule the pending migration: %" CHIP_ERROR_FORMAT ", retrying in %u s",
+                         err.Format(), static_cast<unsigned>(kMigrationPendingRetryInterval.count()));
             err = DeviceLayer::SystemLayer().StartTimer(kMigrationPendingRetryInterval, OnMigrationPendingRetryTimer, this);
             if (err != CHIP_NO_ERROR)
             {
@@ -353,12 +351,11 @@ void JFAManagerBase::HandleCommissioningCompleteEvent()
                             mIPKLen = CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES;
 
                             // Populate epochKey0 in the datastore entry.
-                            defaultGroupKeySetEntry.epochKey0.SetNonNull(
-                                ByteSpan(mIPKBuf, mIPKLen));
-                            defaultGroupKeySetEntry.epochStartTime0.SetNonNull(
-                                ipkKeyset.epoch_keys[0].start_time);
+                            defaultGroupKeySetEntry.epochKey0.SetNonNull(ByteSpan(mIPKBuf, mIPKLen));
+                            defaultGroupKeySetEntry.epochStartTime0.SetNonNull(ipkKeyset.epoch_keys[0].start_time);
 
-                            ChipLogProgress(JointFabric, "HandleCommissioningCompleteEvent: fetched IPK (%u bytes) for GroupKeySet 0",
+                            ChipLogProgress(JointFabric,
+                                            "HandleCommissioningCompleteEvent: fetched IPK (%u bytes) for GroupKeySet 0",
                                             static_cast<unsigned>(mIPKLen));
                         }
                         else
@@ -383,9 +380,9 @@ void JFAManagerBase::HandleCommissioningCompleteEvent()
                 addGroupCommandData.groupPermission =
                     Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kAdminister;
                 LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().ForceAddGroup(addGroupCommandData));
-                addGroupCommandData.friendlyName  = "Default JFA Group Anchor"_span;
-                addGroupCommandData.groupID  = 1;
-                addGroupCommandData.groupCAT = kAnchorCATIdentifier; // Use Anchor CAT for second default group
+                addGroupCommandData.friendlyName = "Default JFA Group Anchor"_span;
+                addGroupCommandData.groupID      = 1;
+                addGroupCommandData.groupCAT     = kAnchorCATIdentifier; // Use Anchor CAT for second default group
                 LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().ForceAddGroup(addGroupCommandData));
 
                 Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
@@ -744,7 +741,7 @@ void JFAManagerBase::OnSendICACSRRequestResponse(void * context, const Commands:
     {
         ChipLogError(JointFabric, "OnSendICACSRRequestResponse: cross-signing failed, aborting JCM: %" CHIP_ERROR_FORMAT,
                      err.Format());
-        jfaManagerCore->mPendingICACSRLen  = 0;
+        jfaManagerCore->mPendingICACSRLen   = 0;
         jfaManagerCore->mCrossSignedICACLen = 0;
         jfaManagerCore->AbortFinalization();
     }
@@ -799,15 +796,13 @@ CHIP_ERROR JFAManagerBase::SendAddICAC()
 
     request.ICACValue = ByteSpan(mCrossSignedICACBuf, mCrossSignedICACLen);
 
-    ChipLogProgress(JointFabric, "SendAddICAC: invoke cluster command (%u bytes)",
-                    static_cast<unsigned>(mCrossSignedICACLen));
+    ChipLogProgress(JointFabric, "SendAddICAC: invoke cluster command (%u bytes)", static_cast<unsigned>(mCrossSignedICACLen));
 
     Controller::ClusterBase cluster(*mExchangeMgr, mSessionHolder.Get().Value(), peerAdminJFAdminClusterEndpointId);
     return cluster.InvokeCommand(request, this, OnSendAddICACResponse, OnSendAddICACFailure);
 }
 
-void JFAManagerBase::OnSendAddICACResponse(void * context,
-                                       const Commands::ICACResponse::DecodableType & response)
+void JFAManagerBase::OnSendAddICACResponse(void * context, const Commands::ICACResponse::DecodableType & response)
 {
     JFAManagerBase * jfaManagerCore = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManagerCore != nullptr);
@@ -883,12 +878,11 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
         case kStandardCommissioningComplete: {
             ChipLogProgress(JointFabric, "Standard Commissioning (nodeId=%ld) success", jfaManager->mNodeId);
             {
-                CHIP_ERROR refreshErr =
-                    Server::GetInstance().GetJointFabricDatastore().RefreshNode(jfaManager->mNodeId);
+                CHIP_ERROR refreshErr = Server::GetInstance().GetJointFabricDatastore().RefreshNode(jfaManager->mNodeId);
                 if (refreshErr == CHIP_NO_ERROR)
                 {
-                    ChipLogProgress(JointFabric, "OnCommissioningCompleteResponse: node 0x" ChipLogFormatX64
-                                    " committed in NodeList",
+                    ChipLogProgress(JointFabric,
+                                    "OnCommissioningCompleteResponse: node 0x" ChipLogFormatX64 " committed in NodeList",
                                     ChipLogValueX64(jfaManager->mNodeId));
                 }
                 else
@@ -934,15 +928,16 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
                 newAdmin.icac     = ByteSpan(jfaManager->mCrossSignedICACBuf, jfaManager->mCrossSignedICACLen);
 
                 char friendlyNameBuf[32];
-                int written = snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "JFA-B-0x" ChipLogFormatX64,
-                                       ChipLogValueX64(jfaManager->mNodeId));
+                int written           = snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "JFA-B-0x" ChipLogFormatX64,
+                                                 ChipLogValueX64(jfaManager->mNodeId));
                 newAdmin.friendlyName = CharSpan(friendlyNameBuf, static_cast<size_t>(written));
 
                 CHIP_ERROR addErr = Server::GetInstance().GetJointFabricDatastore().AddAdmin(newAdmin);
                 if (addErr == CHIP_NO_ERROR)
                 {
-                    ChipLogProgress(JointFabric, "OnCommissioningCompleteResponse: added commissionee 0x" ChipLogFormatX64
-                                    " to AdminList", ChipLogValueX64(jfaManager->mNodeId));
+                    ChipLogProgress(JointFabric,
+                                    "OnCommissioningCompleteResponse: added commissionee 0x" ChipLogFormatX64 " to AdminList",
+                                    ChipLogValueX64(jfaManager->mNodeId));
                 }
                 else
                 {
@@ -986,10 +981,6 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
         default:
             break;
         }
-
-
-
-
     }
 
     jfaManager->AbortFinalization();
@@ -1063,8 +1054,7 @@ CHIP_ERROR JFAManagerBase::SendClearJFMaterials()
     else
     {
         // Write failure, no ack (for example the stream dropped) or a failed clear: stay pending.
-        ChipLogError(JointFabric, "ClearJFMaterials: not confirmed by JFC-B: %" CHIP_ERROR_FORMAT ", will retry",
-                     err.Format());
+        ChipLogError(JointFabric, "ClearJFMaterials: not confirmed by JFC-B: %" CHIP_ERROR_FORMAT ", will retry", err.Format());
     }
     return err;
 }
@@ -1116,7 +1106,6 @@ void JFAManagerBase::ClearPeerJFANodeId()
     mJFMaterialsActive  = false;
 }
 
-
 CHIP_ERROR JFAManagerBase::PushJFMaterials(ByteSpan icac, ByteSpan rcac, ByteSpan ipk)
 {
     // Forward the Fabric-A JF materials to the local commissioner (JFC-B) so it
@@ -1141,9 +1130,9 @@ CHIP_ERROR JFAManagerBase::PushJFMaterials(ByteSpan icac, ByteSpan rcac, ByteSpa
             mJFMaterialsClearPending = false;
             CancelClearJFMaterialsRetry();
         }
-        ChipLogProgress(JointFabric, "PushJFMaterials: JF materials forwarded to local commissioner (%u ICAC, %u RCAC, %u IPK bytes)",
-                        static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
-                        static_cast<unsigned>(ipk.size()));
+        ChipLogProgress(JointFabric,
+                        "PushJFMaterials: JF materials forwarded to local commissioner (%u ICAC, %u RCAC, %u IPK bytes)",
+                        static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()), static_cast<unsigned>(ipk.size()));
     }
     else
     {
@@ -1190,7 +1179,8 @@ void JFAManagerBase::StartDeviceMigration()
         }
     }
 
-    ChipLogProgress(JointFabric, "StartDeviceMigration: %u Fabric-B device(s) to migrate into Fabric A (anchorFabricId=0x" ChipLogFormatX64 ")",
+    ChipLogProgress(JointFabric,
+                    "StartDeviceMigration: %u Fabric-B device(s) to migrate into Fabric A (anchorFabricId=0x" ChipLogFormatX64 ")",
                     static_cast<unsigned>(mMigrationNodeList.size()), ChipLogValueX64(mAnchorFabricId));
 
     if (mAnchorFabricId == kUndefinedFabricId)
@@ -1221,7 +1211,6 @@ void JFAManagerBase::StartDeviceMigration()
     ScopedNodeId peerJFA(mPeerJFANodeId, mPeerJFAFabricIndex);
     ConnectToNode(peerJFA, kReadAdminCAT);
 }
-
 
 void JFAManagerBase::MigrateNextNode()
 {
@@ -1263,7 +1252,6 @@ void JFAManagerBase::MigrateNextNode()
 
     ScopedNodeId peerJFA(mPeerJFANodeId, mPeerJFAFabricIndex);
     ConnectToNode(peerJFA, kDatastoreAddPendingNode);
-
 }
 
 CHIP_ERROR JFAManagerBase::SendDatastoreAddPendingNode()
@@ -1278,11 +1266,13 @@ CHIP_ERROR JFAManagerBase::SendDatastoreAddPendingNode()
     request.nodeID = mMigratingNodeId;
 
     char friendlyNameBuf[32];
-    int written = snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "Migrated-0x" ChipLogFormatX64, ChipLogValueX64(mMigratingNodeId));
+    int written =
+        snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "Migrated-0x" ChipLogFormatX64, ChipLogValueX64(mMigratingNodeId));
     request.friendlyName = CharSpan(friendlyNameBuf, static_cast<size_t>(written));
 
     ChipLogProgress(JointFabric,
-                    "SendDatastoreAddPendingNode: add node 0x" ChipLogFormatX64 " as pending in JFA-A datastore (peer 0x" ChipLogFormatX64 ")",
+                    "SendDatastoreAddPendingNode: add node 0x" ChipLogFormatX64
+                    " as pending in JFA-A datastore (peer 0x" ChipLogFormatX64 ")",
                     ChipLogValueX64(mMigratingNodeId), ChipLogValueX64(mPeerJFANodeId));
 
     // The JointFabricDatastore cluster lives on the JFA admin endpoint of the peer JFA-A.
@@ -1295,7 +1285,8 @@ void JFAManagerBase::OnDatastoreAddPendingNodeResponse(void * context, const chi
     JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManager != nullptr);
 
-    ChipLogProgress(JointFabric, "OnDatastoreAddPendingNodeResponse: node 0x" ChipLogFormatX64 " added as pending in JFA-A datastore",
+    ChipLogProgress(JointFabric,
+                    "OnDatastoreAddPendingNodeResponse: node 0x" ChipLogFormatX64 " added as pending in JFA-A datastore",
                     ChipLogValueX64(jfaManager->mMigratingNodeId));
 
     // The fabric-wide Administrator CAT was already resolved once up front (kReadAdminCAT) before
@@ -1303,8 +1294,6 @@ void JFAManagerBase::OnDatastoreAddPendingNodeResponse(void * context, const chi
     // migration: release the JFA-A session and connect to the device to run the AddNOC flow.
     jfaManager->ContinueMigrationAfterGroupList();
 }
-
-
 
 // TODO: Make a partially migrated node retryable. If JFA-A accepted AddPendingNode and a later
 // device step failed (for example ArmFailSafe), JFA-A keeps the Pending entry while JFA-B keeps
@@ -1336,13 +1325,11 @@ CHIP_ERROR JFAManagerBase::SendRegisterNewNodeAddPendingNode()
     request.nodeID = mNewNodeId;
 
     char friendlyNameBuf[32];
-    int written =
-        snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "node-0x" ChipLogFormatX64, ChipLogValueX64(mNewNodeId));
+    int written = snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "node-0x" ChipLogFormatX64, ChipLogValueX64(mNewNodeId));
     request.friendlyName = CharSpan(friendlyNameBuf, static_cast<size_t>(written));
 
     ChipLogProgress(JointFabric,
-                    "SendRegisterNewNodeAddPendingNode: add node 0x" ChipLogFormatX64
-                    " as pending in anchor JFA-A datastore",
+                    "SendRegisterNewNodeAddPendingNode: add node 0x" ChipLogFormatX64 " as pending in anchor JFA-A datastore",
                     ChipLogValueX64(mNewNodeId));
 
     Controller::ClusterBase cluster(*mExchangeMgr, mSessionHolder.Get().Value(), kJointFabricAdminEndpointId);
@@ -1394,10 +1381,10 @@ CHIP_ERROR JFAManagerBase::ReadPeerGroupList()
     // DecodableType: the generated struct declares groupCAT as Nullable<uint16_t>, which rejects
     // the Administrator CAT value 0xFFFF (reserved null sentinel) with CONSTRAINT_ERROR.
     Controller::ClusterBase cluster(*mExchangeMgr, mSessionHolder.Get().Value(), kJointFabricAdminEndpointId);
-    return cluster.ReadAttribute<app::DataModel::DecodableList<JFAGroupInfoRaw>,
-                                 const app::DataModel::DecodableList<JFAGroupInfoRaw> &>(
-        this, Clusters::JointFabricDatastore::Id, Clusters::JointFabricDatastore::Attributes::GroupList::Id,
-        OnReadPeerGroupListSuccess, OnReadPeerGroupListFailure, true);
+    return cluster
+        .ReadAttribute<app::DataModel::DecodableList<JFAGroupInfoRaw>, const app::DataModel::DecodableList<JFAGroupInfoRaw> &>(
+            this, Clusters::JointFabricDatastore::Id, Clusters::JointFabricDatastore::Attributes::GroupList::Id,
+            OnReadPeerGroupListSuccess, OnReadPeerGroupListFailure, true);
 }
 
 void JFAManagerBase::OnReadPeerGroupListSuccess(void * context, const app::DataModel::DecodableList<JFAGroupInfoRaw> & groupList)
@@ -1431,8 +1418,7 @@ void JFAManagerBase::OnReadPeerGroupListSuccess(void * context, const app::DataM
         CASEAuthTag candidate = (static_cast<CASEAuthTag>(kAdminCATIdentifier) << 16) | static_cast<CASEAuthTag>(version);
         if (!IsValidCASEAuthTag(candidate))
         {
-            ChipLogDetail(JointFabric,
-                          "OnReadPeerGroupListSuccess: skipping Administrator-CAT entry with invalid version %u",
+            ChipLogDetail(JointFabric, "OnReadPeerGroupListSuccess: skipping Administrator-CAT entry with invalid version %u",
                           static_cast<unsigned>(version));
             continue;
         }
@@ -1449,8 +1435,8 @@ void JFAManagerBase::OnReadPeerGroupListSuccess(void * context, const app::DataM
     // success the JFA-A session is released and the per-device migration loop begins.
     if (it.GetStatus() != CHIP_NO_ERROR)
     {
-        ChipLogError(JointFabric, "OnReadPeerGroupListSuccess: GroupList decode error: %" CHIP_ERROR_FORMAT
-                     "; aborting migration", it.GetStatus().Format());
+        ChipLogError(JointFabric, "OnReadPeerGroupListSuccess: GroupList decode error: %" CHIP_ERROR_FORMAT "; aborting migration",
+                     it.GetStatus().Format());
         jfaManager->AbortFinalization();
         return;
     }
@@ -1485,8 +1471,6 @@ void JFAManagerBase::OnReadPeerGroupListFailure(void * context, CHIP_ERROR error
     jfaManager->AbortFinalization();
 }
 
-
-
 void JFAManagerBase::ContinueMigrationAfterGroupList()
 {
     // Done with the JFA-A session; now connect to the device itself and run the AddNOC flow.
@@ -1501,8 +1485,6 @@ void JFAManagerBase::ContinueMigrationAfterGroupList()
     ScopedNodeId scopedNodeId(mMigratingNodeId, jfFabricIndex);
     ConnectToNode(scopedNodeId, kDeviceMigration);
 }
-
-
 
 CHIP_ERROR JFAManagerBase::SendArmFailSafe()
 {
@@ -1524,7 +1506,7 @@ CHIP_ERROR JFAManagerBase::SendArmFailSafe()
 }
 
 void JFAManagerBase::OnArmFailSafeResponse(void * context,
-                                       const GeneralCommissioning::Commands::ArmFailSafeResponse::DecodableType & data)
+                                           const GeneralCommissioning::Commands::ArmFailSafeResponse::DecodableType & data)
 {
     JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManager != nullptr);
@@ -1587,8 +1569,8 @@ void JFAManagerBase::OnCSRResponse(void * context, const OperationalCredentials:
     ByteSpan vendorReserved1;
     ByteSpan vendorReserved2;
     ByteSpan vendorReserved3;
-    CHIP_ERROR err = Credentials::DeconstructNOCSRElements(nocsrElements, csr, csrNonce, vendorReserved1, vendorReserved2,
-                                                           vendorReserved3);
+    CHIP_ERROR err =
+        Credentials::DeconstructNOCSRElements(nocsrElements, csr, csrNonce, vendorReserved1, vendorReserved2, vendorReserved3);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(JointFabric, "OnCSRResponse: DeconstructNOCSRElements failed: %" CHIP_ERROR_FORMAT, err.Format());
@@ -1620,16 +1602,15 @@ void JFAManagerBase::OnCSRResponse(void * context, const OperationalCredentials:
         return;
     }
 
-    jfaManager->mDeviceNOCLen      = nocSpan.size();
+    jfaManager->mDeviceNOCLen       = nocSpan.size();
     jfaManager->mCrossSignedICACLen = icacSpan.size();
-    jfaManager->mDeviceRCACLen     = rcacSpan.size();
-    jfaManager->mIPKLen            = ipkSpan.size();
+    jfaManager->mDeviceRCACLen      = rcacSpan.size();
+    jfaManager->mIPKLen             = ipkSpan.size();
     ChipLogProgress(JointFabric,
                     "OnCSRResponse: obtained Fabric-A NOC (%u bytes), ICAC (%u bytes), RCAC (%u bytes), IPK (%u bytes), "
                     "proceeding to AddTrustedRootCertificate",
                     static_cast<unsigned>(jfaManager->mDeviceNOCLen), static_cast<unsigned>(jfaManager->mCrossSignedICACLen),
                     static_cast<unsigned>(jfaManager->mDeviceRCACLen), static_cast<unsigned>(jfaManager->mIPKLen));
-
 
     jfaManager->HandleMigrationStepResult(jfaManager->SendAddTrustedRootCertificate(), "SendAddTrustedRootCertificate");
 }
@@ -1697,9 +1678,8 @@ CHIP_ERROR JFAManagerBase::SendAddNOC()
 
     // Log the state of each required input up front so an early return is visible in the trace.
     // The caller (HandleMigrationStepResult) finishes the migration on any error returned here.
-    ChipLogProgress(JointFabric, "SendAddNOC: entry (NOC %u, ICAC %u, IPK %u bytes)",
-                    static_cast<unsigned>(mDeviceNOCLen), static_cast<unsigned>(mCrossSignedICACLen),
-                    static_cast<unsigned>(mIPKLen));
+    ChipLogProgress(JointFabric, "SendAddNOC: entry (NOC %u, ICAC %u, IPK %u bytes)", static_cast<unsigned>(mDeviceNOCLen),
+                    static_cast<unsigned>(mCrossSignedICACLen), static_cast<unsigned>(mIPKLen));
 
     if (mDeviceNOCLen == 0)
     {
@@ -1717,8 +1697,7 @@ CHIP_ERROR JFAManagerBase::SendAddNOC()
         return CHIP_ERROR_INCORRECT_STATE;
     }
 
-
-    request.NOCValue  = ByteSpan(mDeviceNOCBuf, mDeviceNOCLen);
+    request.NOCValue = ByteSpan(mDeviceNOCBuf, mDeviceNOCLen);
     request.ICACValue.SetValue(ByteSpan(mCrossSignedICACBuf, mCrossSignedICACLen));
     request.IPKValue = ByteSpan(mIPKBuf, mIPKLen);
 
@@ -1736,7 +1715,8 @@ CHIP_ERROR JFAManagerBase::SendAddNOC()
     }
     request.adminVendorId = adminVendorId;
 
-    ChipLogProgress(JointFabric, "SendAddNOC: invoke cluster command for nodeId=0x" ChipLogFormatX64 " (NOC %u, ICAC %u, IPK %u bytes)",
+    ChipLogProgress(JointFabric,
+                    "SendAddNOC: invoke cluster command for nodeId=0x" ChipLogFormatX64 " (NOC %u, ICAC %u, IPK %u bytes)",
                     ChipLogValueX64(mMigratingNodeId), static_cast<unsigned>(mDeviceNOCLen),
                     static_cast<unsigned>(mCrossSignedICACLen), static_cast<unsigned>(mIPKLen));
 
@@ -1794,10 +1774,8 @@ CHIP_ERROR JFAManagerBase::SendMigrationCommissioningComplete()
 
     GeneralCommissioning::Commands::CommissioningComplete::Type request;
     Controller::ClusterBase cluster(*mExchangeMgr, mSessionHolder.Get().Value(), kRootEndpointId);
-    return cluster.InvokeCommand(request, this, OnMigrationCommissioningCompleteResponse,
-                                 OnMigrationCommissioningCompleteFailure);
+    return cluster.InvokeCommand(request, this, OnMigrationCommissioningCompleteResponse, OnMigrationCommissioningCompleteFailure);
 }
-
 
 void JFAManagerBase::OnAddNOCFailure(void * context, CHIP_ERROR error)
 {
@@ -1857,10 +1835,10 @@ void JFAManagerBase::OnMigrationCommissioningCompleteFailure(void * context, CHI
 // Start committing nodeId in the peer JFA-A's datastore (RefreshNode, then wait for Committed).
 void JFAManagerBase::BeginDatastoreCommit(NodeId nodeId, bool isMigration)
 {
-    mCommitNodeId              = nodeId;
-    mCommitIsMigration         = isMigration;
-    mMigrationRefreshAttempts  = 0;
-    mMigrationCommitPolls      = 0;
+    mCommitNodeId             = nodeId;
+    mCommitIsMigration        = isMigration;
+    mMigrationRefreshAttempts = 0;
+    mMigrationCommitPolls     = 0;
     StartMigrationRefreshNode();
 }
 
@@ -1888,7 +1866,8 @@ void JFAManagerBase::FinishDatastoreCommit(CHIP_ERROR err)
     }
     else
     {
-        ChipLogError(JointFabric, "FinishDatastoreCommit: new node 0x" ChipLogFormatX64 " not committed in JFA-A: %" CHIP_ERROR_FORMAT,
+        ChipLogError(JointFabric,
+                     "FinishDatastoreCommit: new node 0x" ChipLogFormatX64 " not committed in JFA-A: %" CHIP_ERROR_FORMAT,
                      ChipLogValueX64(nodeId), err.Format());
     }
     // The new-node commit is the last step of the finalization flow.
@@ -1935,8 +1914,7 @@ void JFAManagerBase::OnMigrationRefreshNodeResponse(void * context, const chip::
     // asynchronously and may leave the node Pending if it fails. Do not remove the local entry yet;
     // first confirm through JFA-A's NodeList that the node reached Committed.
     ChipLogProgress(JointFabric,
-                    "OnMigrationRefreshNodeResponse: JFA-A started RefreshNode for node 0x" ChipLogFormatX64
-                    ", verifying commit",
+                    "OnMigrationRefreshNodeResponse: JFA-A started RefreshNode for node 0x" ChipLogFormatX64 ", verifying commit",
                     ChipLogValueX64(jfaManager->mCommitNodeId));
     jfaManager->mMigrationCommitPolls = 0;
     jfaManager->ReleaseSession();
@@ -2005,9 +1983,9 @@ void JFAManagerBase::OnMigrationNodeListRead(
     JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManager != nullptr);
 
-    bool found              = false;
+    bool found               = false;
     DatastoreStateEnum state = DatastoreStateEnum::kPending;
-    auto it                 = nodeList.begin();
+    auto it                  = nodeList.begin();
     while (it.Next())
     {
         const auto & entry = it.GetValue();
@@ -2080,8 +2058,8 @@ void JFAManagerBase::StartMigrationRefreshNode()
 
     mMigrationRefreshAttempts++;
     ChipLogProgress(JointFabric,
-                    "StartMigrationRefreshNode: committing node 0x" ChipLogFormatX64
-                    " in JFA-A datastore (peer 0x" ChipLogFormatX64 "), attempt %u/%u",
+                    "StartMigrationRefreshNode: committing node 0x" ChipLogFormatX64 " in JFA-A datastore (peer 0x" ChipLogFormatX64
+                    "), attempt %u/%u",
                     ChipLogValueX64(mCommitNodeId), ChipLogValueX64(mPeerJFANodeId),
                     static_cast<unsigned>(mMigrationRefreshAttempts), static_cast<unsigned>(kMigrationRefreshMaxAttempts));
     ConnectToNode(ScopedNodeId(mPeerJFANodeId, mPeerJFAFabricIndex), kMigrationRefreshNode);
@@ -2102,8 +2080,7 @@ void JFAManagerBase::HandleMigrationRefreshNodeFailure(CHIP_ERROR err)
         return;
     }
 
-    CHIP_ERROR timerErr =
-        DeviceLayer::SystemLayer().StartTimer(kMigrationRefreshRetryInterval, OnMigrationRefreshRetryTimer, this);
+    CHIP_ERROR timerErr = DeviceLayer::SystemLayer().StartTimer(kMigrationRefreshRetryInterval, OnMigrationRefreshRetryTimer, this);
     if (timerErr != CHIP_NO_ERROR)
     {
         ChipLogError(JointFabric, "HandleMigrationRefreshNodeFailure: cannot schedule retry: %" CHIP_ERROR_FORMAT,
@@ -2174,7 +2151,7 @@ void JFAManagerBase::FinishCurrentMigration(CHIP_ERROR err)
     }
     // A deferred commit belongs to the device being finished; never start it for the next device.
     mMigrationCommitDeferred = false;
-    mDeviceNOCLen = 0;
+    mDeviceNOCLen            = 0;
     memset(mDeviceNOCBuf, 0, sizeof(mDeviceNOCBuf));
     ReleaseSession();
 

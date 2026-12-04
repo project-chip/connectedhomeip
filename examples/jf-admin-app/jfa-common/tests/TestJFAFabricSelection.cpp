@@ -22,8 +22,8 @@
 // (SelectFinalizeFabricIndex). These tests drive both halves end to end, including the transition
 // scenarios where JFA-B state and JFC-B state can disagree.
 
-#include "JFAFabricSelection.h"
 #include "IssuedFabricRecord.h"
+#include "JFAFabricSelection.h"
 
 #include <pw_unit_test/framework.h>
 
@@ -32,11 +32,11 @@ using namespace chip::JointFabric;
 
 namespace {
 
-constexpr NodeId kNode                   = 0x1234;
-constexpr NodeId kOtherNode              = 0x5678;
-constexpr FabricIndex kLocalFabricIndex  = 1;
-constexpr FabricIndex kFabricAIndex      = 2;
-constexpr CompressedFabricId kLocalCfid  = 0x1111111111111111ULL;
+constexpr NodeId kNode                    = 0x1234;
+constexpr NodeId kOtherNode               = 0x5678;
+constexpr FabricIndex kLocalFabricIndex   = 1;
+constexpr FabricIndex kFabricAIndex       = 2;
+constexpr CompressedFabricId kLocalCfid   = 0x1111111111111111ULL;
 constexpr CompressedFabricId kFabricACfid = 0xAAAAAAAAAAAAAAAAULL;
 
 // Stand-in for JFA-B's fabric table lookup (FindFabricIndexByCompressedFabricId).

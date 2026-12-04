@@ -28,25 +28,25 @@ uint32_t icacCSRLastRequestId     = 0;
 
 std::mutex crossSignedICACMutex;
 std::condition_variable crossSignedICACCv;
-bool crossSignedICACReceived                              = false;
+bool crossSignedICACReceived = false;
 // Id of the CROSS_SIGNED_ICAC request GetCrossSignedICAC is waiting for (0 = none), and the result
 // reported by JFC-B for it. Guarded by crossSignedICACMutex.
-uint32_t crossSignedICACExpectedRequestId = 0;
-uint32_t crossSignedICACLastRequestId     = 0;
-CHIP_ERROR crossSignedICACStatus          = CHIP_NO_ERROR;
+uint32_t crossSignedICACExpectedRequestId                  = 0;
+uint32_t crossSignedICACLastRequestId                      = 0;
+CHIP_ERROR crossSignedICACStatus                           = CHIP_NO_ERROR;
 uint8_t crossSignedICACBuf[Credentials::kMaxDERCertLength] = { 0 };
 MutableByteSpan crossSignedICACSpan{ crossSignedICACBuf };
 
 std::mutex deviceNOCMutex;
 std::condition_variable deviceNOCCv;
-bool deviceNOCReceived                              = false;
+bool deviceNOCReceived = false;
 // Id of the DEVICE_NOC request GetNOCForDevice is currently waiting for (0 = none). A response is
 // accepted only if it carries this id, so a late reply to an earlier, timed-out request can never
 // be returned for a different device. Guarded by deviceNOCMutex.
 uint32_t deviceNOCExpectedRequestId = 0;
 uint32_t deviceNOCLastRequestId     = 0;
 // Result reported by JFC-B for the DEVICE_NOC request being waited for. Guarded by deviceNOCMutex.
-CHIP_ERROR deviceNOCStatus = CHIP_NO_ERROR;
+CHIP_ERROR deviceNOCStatus                           = CHIP_NO_ERROR;
 uint8_t deviceNOCBuf[Credentials::kMaxDERCertLength] = { 0 };
 MutableByteSpan deviceNOCSpan{ deviceNOCBuf };
 // JF materials returned by JFC-B alongside the device NOC (DEVICE_NOC transaction).
@@ -72,11 +72,10 @@ uint32_t jfMaterialsLastRequestId     = 0;
 // earlier, timed-out clear is never taken for the current one. Guarded by jfMaterialsClearMutex.
 std::mutex jfMaterialsClearMutex;
 std::condition_variable jfMaterialsClearCv;
-bool jfMaterialsClearAckReceived        = false;
-bool jfMaterialsCleared                 = false;
+bool jfMaterialsClearAckReceived           = false;
+bool jfMaterialsCleared                    = false;
 uint32_t jfMaterialsClearExpectedRequestId = 0;
 uint32_t jfMaterialsClearLastRequestId     = 0;
-
 
 ::pw::Status JointFabric::TransferOwnership(const ::OwnershipContext & request, ::pw_protobuf_Empty & response)
 {
@@ -163,8 +162,7 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         if (responseBytes.request_id == 0 || responseBytes.request_id != crossSignedICACExpectedRequestId)
         {
             ChipLogError(JointFabric, "ResponseStream: discarding CROSS_SIGNED_ICAC response for request %u (waiting for %u)",
-                         static_cast<unsigned>(responseBytes.request_id),
-                         static_cast<unsigned>(crossSignedICACExpectedRequestId));
+                         static_cast<unsigned>(responseBytes.request_id), static_cast<unsigned>(crossSignedICACExpectedRequestId));
             break;
         }
         // Reset the span to full buffer capacity before copying.
@@ -209,14 +207,14 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         // JFC-B also returns the JF materials it holds (cross-signed ICAC, Fabric-A RCAC, IPK)
         // so JFA-B can populate the AddTrustedRootCertificate / AddNOC commands.
         deviceICACSpan = MutableByteSpan(deviceICACBuf, sizeof(deviceICACBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
-            ByteSpan(responseBytes.icac_bytes.bytes, responseBytes.icac_bytes.size), deviceICACSpan);
+        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(ByteSpan(responseBytes.icac_bytes.bytes, responseBytes.icac_bytes.size),
+                                                       deviceICACSpan);
         deviceRCACSpan = MutableByteSpan(deviceRCACBuf, sizeof(deviceRCACBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
-            ByteSpan(responseBytes.rcac_bytes.bytes, responseBytes.rcac_bytes.size), deviceRCACSpan);
+        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(ByteSpan(responseBytes.rcac_bytes.bytes, responseBytes.rcac_bytes.size),
+                                                       deviceRCACSpan);
         deviceIPKSpan = MutableByteSpan(deviceIPKBuf, sizeof(deviceIPKBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
-            ByteSpan(responseBytes.ipk_bytes.bytes, responseBytes.ipk_bytes.size), deviceIPKSpan);
+        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(ByteSpan(responseBytes.ipk_bytes.bytes, responseBytes.ipk_bytes.size),
+                                                       deviceIPKSpan);
         deviceNOCReceived = true;
         deviceNOCCv.notify_one();
         break;
@@ -227,8 +225,7 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         if (responseBytes.request_id == 0 || responseBytes.request_id != jfMaterialsExpectedRequestId)
         {
             ChipLogError(JointFabric, "ResponseStream: discarding JF_MATERIALS ack for request %u (waiting for %u)",
-                         static_cast<unsigned>(responseBytes.request_id),
-                         static_cast<unsigned>(jfMaterialsExpectedRequestId));
+                         static_cast<unsigned>(responseBytes.request_id), static_cast<unsigned>(jfMaterialsExpectedRequestId));
             break;
         }
         jfMaterialsInstalled   = (responseBytes.response_bytes.size == 1) && (responseBytes.response_bytes.bytes[0] == 0);
@@ -241,11 +238,10 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         if (responseBytes.request_id == 0 || responseBytes.request_id != jfMaterialsClearExpectedRequestId)
         {
             ChipLogError(JointFabric, "ResponseStream: discarding CLEAR_JF_MATERIALS ack for request %u (waiting for %u)",
-                         static_cast<unsigned>(responseBytes.request_id),
-                         static_cast<unsigned>(jfMaterialsClearExpectedRequestId));
+                         static_cast<unsigned>(responseBytes.request_id), static_cast<unsigned>(jfMaterialsClearExpectedRequestId));
             break;
         }
-        jfMaterialsCleared = (responseBytes.response_bytes.size == 1) && (responseBytes.response_bytes.bytes[0] == 0);
+        jfMaterialsCleared          = (responseBytes.response_bytes.size == 1) && (responseBytes.response_bytes.bytes[0] == 0);
         jfMaterialsClearAckReceived = true;
         jfMaterialsClearCv.notify_one();
         break;
@@ -261,8 +257,8 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         }
         // Reset the span to full buffer capacity before copying.
         icacCSRSpan = MutableByteSpan(icacCSRBuf, sizeof(icacCSRBuf));
-        icacCSRCopyStatus = CopySpanToMutableSpan(
-            ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), icacCSRSpan);
+        icacCSRCopyStatus =
+            CopySpanToMutableSpan(ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), icacCSRSpan);
         if (icacCSRCopyStatus != CHIP_NO_ERROR)
         {
             ChipLogError(JointFabric, "ResponseStream: ICAC CSR of %u bytes does not fit: %" CHIP_ERROR_FORMAT,
@@ -307,8 +303,7 @@ CHIP_ERROR JointFabric::GetICACCSRForJF(MutableByteSpan & icacCSR)
     }
 
     // Wait for the ICAC CSR from JFC.
-    const bool received =
-        icacCSRCv.wait_for(lock, std::chrono::milliseconds(kRpcTimeoutMs), [&] { return icacCSRReceived; });
+    const bool received      = icacCSRCv.wait_for(lock, std::chrono::milliseconds(kRpcTimeoutMs), [&] { return icacCSRReceived; });
     icacCSRExpectedRequestId = 0;
     if (received)
     {
@@ -346,10 +341,10 @@ CHIP_ERROR JointFabric::GetCrossSignedICAC(chip::FabricId anchorFabricId, chip::
 
     // Send the commissionee CSR to the JFC for cross-signing.
     RequestOptions requestOptions{};
-    requestOptions.transaction_type    = TransactionType::TransactionType_CROSS_SIGNED_ICAC;
-    requestOptions.request_id          = crossSignedICACExpectedRequestId;
-    requestOptions.anchor_fabric_id    = anchorFabricId;
-    requestOptions.csr_bytes.size      = static_cast<uint16_t>(csr.size());
+    requestOptions.transaction_type = TransactionType::TransactionType_CROSS_SIGNED_ICAC;
+    requestOptions.request_id       = crossSignedICACExpectedRequestId;
+    requestOptions.anchor_fabric_id = anchorFabricId;
+    requestOptions.csr_bytes.size   = static_cast<uint16_t>(csr.size());
     memcpy(requestOptions.csr_bytes.bytes, csr.data(), csr.size());
     status = rpcGetStream.Write(requestOptions);
 
@@ -397,13 +392,13 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
     jfMaterialsExpectedRequestId = jfMaterialsLastRequestId;
 
     RequestOptions requestOptions{};
-    requestOptions.transaction_type   = TransactionType::TransactionType_JF_MATERIALS;
-    requestOptions.request_id         = jfMaterialsExpectedRequestId;
-    requestOptions.icac_bytes.size    = static_cast<uint16_t>(crossSignedICAC.size());
+    requestOptions.transaction_type = TransactionType::TransactionType_JF_MATERIALS;
+    requestOptions.request_id       = jfMaterialsExpectedRequestId;
+    requestOptions.icac_bytes.size  = static_cast<uint16_t>(crossSignedICAC.size());
     memcpy(requestOptions.icac_bytes.bytes, crossSignedICAC.data(), crossSignedICAC.size());
-    requestOptions.rcac_bytes.size    = static_cast<uint16_t>(anchorRCAC.size());
+    requestOptions.rcac_bytes.size = static_cast<uint16_t>(anchorRCAC.size());
     memcpy(requestOptions.rcac_bytes.bytes, anchorRCAC.data(), anchorRCAC.size());
-    requestOptions.ipk_bytes.size     = static_cast<uint16_t>(anchorIPK.size());
+    requestOptions.ipk_bytes.size = static_cast<uint16_t>(anchorIPK.size());
     memcpy(requestOptions.ipk_bytes.bytes, anchorIPK.data(), anchorIPK.size());
 
     ::pw::Status status = rpcGetStream.Write(requestOptions);
@@ -420,8 +415,8 @@ CHIP_ERROR JointFabric::PushJFMaterials(chip::ByteSpan crossSignedICAC, chip::By
 
     // Writing the request only queues it; report success only once JFC-B confirms the materials are
     // installed, so callers never treat them as active before JFC-B can actually issue Fabric-A NOCs.
-    const bool acked = jfMaterialsAckCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
-                                                 [] { return jfMaterialsAckReceived; });
+    const bool acked             = jfMaterialsAckCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
+                                                             [] { return jfMaterialsAckReceived; });
     jfMaterialsExpectedRequestId = 0;
     if (!acked)
     {
@@ -466,8 +461,8 @@ CHIP_ERROR JointFabric::ClearJFMaterials()
 
     // Writing the request only queues it. Report success only once JFC-B confirms the materials are
     // gone, so the caller keeps the clear pending (and retries) if the stream drops first.
-    const bool acked = jfMaterialsClearCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
-                                                   [] { return jfMaterialsClearAckReceived; });
+    const bool acked                  = jfMaterialsClearCv.wait_for(lock, std::chrono::milliseconds(kCrossSignedICACRpcTimeoutMs),
+                                                                    [] { return jfMaterialsClearAckReceived; });
     jfMaterialsClearExpectedRequestId = 0;
     if (!acked)
     {
@@ -553,6 +548,5 @@ void JointFabric::CloseStreams()
 {
     rpcGetStream.Finish();
 }
-
 
 } // namespace joint_fabric_service
