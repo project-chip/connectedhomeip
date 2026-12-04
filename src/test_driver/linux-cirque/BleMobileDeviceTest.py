@@ -155,7 +155,8 @@ class TestBleMobileDevice(CHIPVirtualHome):
         for server in server_ids:
             self.execute_device_cmd(
                 server,
-                f'CHIPCirqueDaemon.py -- run ' + gdb_prefix('gdb -batch -return-child-result -q -ex "set pagination off" -ex run -ex "thread apply all bt" --args')
+                'CHIPCirqueDaemon.py -- run ' +
+                gdb_prefix('gdb -batch -return-child-result -q -ex "set pagination off" -ex run -ex "thread apply all bt" --args')
                 + f'{CHIP_ALL_CLUSTERS_APP_ESC} {app_net_flag} '
                 f'--ble-controller {self.get_device_ble_adapter_id(server)} --discriminator {TEST_DISCRIMINATOR}')
             self.assertTrue(self.wait_for_device_output(server, "BLE advertisement started successfully", 30),

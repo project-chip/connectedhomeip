@@ -556,13 +556,8 @@ class CHIPVirtualHome:
         if not candidates:
             return
         try:
-            from cirque.pcap.thread_keys import (
-                DEFAULT_OT_DATASET_TLVS_HEX,
-                DEFAULT_OT_NETWORK_KEY,
-                THREAD_KEY_FILE,
-                parse_ot_ctl_output,
-                write_thread_key_files,
-            )
+            from cirque.pcap.thread_keys import (DEFAULT_OT_DATASET_TLVS_HEX, DEFAULT_OT_NETWORK_KEY, THREAD_KEY_FILE,
+                                                 parse_ot_ctl_output, write_thread_key_files)
         except ImportError:
             return
 

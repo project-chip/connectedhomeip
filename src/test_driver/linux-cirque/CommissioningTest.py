@@ -124,7 +124,8 @@ class TestCommissioner(CHIPVirtualHome):
         for server in servers:
             self.execute_device_cmd(
                 server['id'],
-                'CHIPCirqueDaemon.py -- run ' + gdb_prefix('gdb -return-child-result -q -ex "set pagination off" -ex run -ex "bt 25 --args')
+                'CHIPCirqueDaemon.py -- run ' +
+                gdb_prefix('gdb -return-child-result -q -ex "set pagination off" -ex run -ex "bt 25 --args')
                 + f'{CHIP_ALL_CLUSTERS_APP_ESC} --thread --discriminator {server["discriminator"]}')
 
         self.reset_thread_devices([server['id'] for server in servers])

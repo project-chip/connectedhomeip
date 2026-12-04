@@ -38,7 +38,7 @@ def read_ec(ec_file):
         nonlocal idx
         length = struct.unpack_from('>H', data, idx)[0]
         idx += 2
-        v = data[idx : idx + length].decode('utf-8')
+        v = data[idx: idx + length].decode('utf-8')
         idx += length
         return v
 
@@ -68,7 +68,7 @@ def read_ec(ec_file):
             name = read_utf()
             probes_count = read_var_int()
             bytes_len = (probes_count + 7) // 8
-            probes = data[idx : idx + bytes_len]
+            probes = data[idx: idx + bytes_len]
             if len(probes) < bytes_len:
                 print(f"Short probes! {len(probes)} < {bytes_len}")
                 break
@@ -109,7 +109,7 @@ class ClassFile:
 
     def read_utf(self):
         length = self.read_u2()
-        v = self.data[self.idx : self.idx + length].decode('utf-8', errors='ignore')
+        v = self.data[self.idx: self.idx + length].decode('utf-8', errors='ignore')
         self.idx += length
         return v
 
@@ -178,7 +178,7 @@ class ClassFile:
             for _ in range(attr_cnt):
                 attr_name_idx = self.read_u2()
                 attr_len = self.read_u4()
-                attr_data = self.data[self.idx : self.idx + attr_len]
+                attr_data = self.data[self.idx: self.idx + attr_len]
                 self.idx += attr_len
                 attrs.append((self.cp[attr_name_idx] if attr_name_idx < len(self.cp) else None, attr_data))
             name = self.cp[name_idx] if name_idx < len(self.cp) else None
@@ -244,7 +244,7 @@ def parse_class_coverage(class_data, probes):
         read_u2()
         read_u2()
         code_len = read_u4()
-        code = code_attr[idx : idx + code_len]
+        code = code_attr[idx: idx + code_len]
         idx += code_len
 
         exc_cnt = read_u2()
@@ -255,7 +255,7 @@ def parse_class_coverage(class_data, probes):
         for _ in range(attr_cnt):
             attr_name_idx = read_u2()
             attr_len = read_u4()
-            attr_data = code_attr[idx : idx + attr_len]
+            attr_data = code_attr[idx: idx + attr_len]
             idx += attr_len
 
             if cf.cp[attr_name_idx] == 'LineNumberTable':

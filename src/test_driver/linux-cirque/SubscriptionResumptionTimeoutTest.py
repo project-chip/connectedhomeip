@@ -90,7 +90,8 @@ class TestSubscriptionResumptionTimeout(CHIPVirtualHome):
         server_device_id = server_ids[0]
         self.execute_device_cmd(
             server_device_id,
-            'CHIPCirqueDaemon.py -- run ' + gdb_prefix('gdb -batch -return-child-result -q -ex "set pagination off" -ex run -ex "thread apply all bt" --args')
+            'CHIPCirqueDaemon.py -- run ' +
+            gdb_prefix('gdb -batch -return-child-result -q -ex "set pagination off" -ex run -ex "thread apply all bt" --args')
             + f'{CHIP_ALL_CLUSTERS_APP_ESC} --thread --discriminator {TEST_DISCRIMINATOR} '
             '--subscription-resumption-retry-interval 5')
 

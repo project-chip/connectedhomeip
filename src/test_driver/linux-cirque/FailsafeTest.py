@@ -82,7 +82,8 @@ class TestFailsafe(CHIPVirtualHome):
         for server in server_ids:
             self.execute_device_cmd(
                 server,
-                f'CHIPCirqueDaemon.py -- run ' + gdb_prefix('gdb -return-child-result -q -ex "set pagination off" -ex run -ex "bt 25 --args')
+                'CHIPCirqueDaemon.py -- run ' +
+                gdb_prefix('gdb -return-child-result -q -ex "set pagination off" -ex run -ex "bt 25 --args')
                 + f'{CHIP_ALL_CLUSTERS_APP_ESC} --thread --discriminator {TEST_DISCRIMINATOR}')
 
         self.reset_thread_devices(server_ids)

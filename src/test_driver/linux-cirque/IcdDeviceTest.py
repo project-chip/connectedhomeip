@@ -88,7 +88,8 @@ class TestCommissioner(CHIPVirtualHome):
         for server in server_ids:
             self.execute_device_cmd(
                 server,
-                f'CHIPCirqueDaemon.py -- run ' + gdb_prefix('gdb -batch -return-child-result -q -ex "set pagination off" -ex run -ex "thread apply all bt" --args')
+                'CHIPCirqueDaemon.py -- run ' +
+                gdb_prefix('gdb -batch -return-child-result -q -ex "set pagination off" -ex run -ex "thread apply all bt" --args')
                 + f'{LIT_ICD_APP_ESC} --thread --discriminator {TEST_DISCRIMINATOR} '
                 f'--enable-key {TEST_EVENT_KEY_HEX}')
 

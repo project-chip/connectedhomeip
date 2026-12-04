@@ -40,7 +40,7 @@ SUBSYSTEMS = [
     ("src/platform/Linux", "src/platform/Linux/"),
     ("src/platform/android", "src/platform/android/"),
     ("src/controller", "src/controller/"),
-        ("examples/android", "examples/android/"),
+    ("examples/android", "examples/android/"),
     ("examples/tv-casting-app/android", "examples/tv-casting-app/android/"),
     ("examples/tv-app/android", "examples/tv-app/android/"),
     ("examples", "examples/"),
@@ -54,7 +54,6 @@ EXCLUDE_PATTERNS = [
     "*/tests/*",
     "*/testing/*",
 ]
-
 
 
 def parse_lcov_info(info_content: str) -> dict[str, dict[str, int]]:
@@ -540,15 +539,16 @@ def has_llvm_coverage_mapping(binary: Path) -> bool:
         return False
 
 
-
 def append_llvm_profraw_coverage(out_dir, output_dir, chip_root, raw_info):
     llvm_profdata = chip_root / ".environment/cipd/packages/pigweed/bin/llvm-profdata"
     if not os.access(str(llvm_profdata), os.X_OK):
-        llvm_profdata = shutil.which("llvm-profdata") or shutil.which("llvm-profdata-18") or shutil.which("llvm-profdata-14") or shutil.which("llvm-profdata-13") or chip_root / "third_party/pigweed/repo/pw_env_setup/py/pw_env_setup/cipd_setup/clang/bin/llvm-profdata"
+        llvm_profdata = shutil.which("llvm-profdata") or shutil.which("llvm-profdata-18") or shutil.which("llvm-profdata-14") or shutil.which(
+            "llvm-profdata-13") or chip_root / "third_party/pigweed/repo/pw_env_setup/py/pw_env_setup/cipd_setup/clang/bin/llvm-profdata"
 
     llvm_cov = chip_root / ".environment/cipd/packages/pigweed/bin/llvm-cov"
     if not os.access(str(llvm_cov), os.X_OK):
-        llvm_cov = shutil.which("llvm-cov") or shutil.which("llvm-cov-18") or shutil.which("llvm-cov-14") or shutil.which("llvm-cov-13") or chip_root / "third_party/pigweed/repo/pw_env_setup/py/pw_env_setup/cipd_setup/clang/bin/llvm-cov"
+        llvm_cov = shutil.which("llvm-cov") or shutil.which("llvm-cov-18") or shutil.which("llvm-cov-14") or shutil.which(
+            "llvm-cov-13") or chip_root / "third_party/pigweed/repo/pw_env_setup/py/pw_env_setup/cipd_setup/clang/bin/llvm-cov"
 
     profraw_files = sorted((out_dir / "profraw").rglob("*.profraw"))
     if not profraw_files:
@@ -568,18 +568,21 @@ def append_llvm_profraw_coverage(out_dir, output_dir, chip_root, raw_info):
     t_merge = time.monotonic()
     # Try batch merge
     try:
-        subprocess.run([str(llvm_profdata), "merge", "-sparse", *map(str, profraw_files), "-o", str(profdata)], check=True, capture_output=True)
+        subprocess.run([str(llvm_profdata), "merge", "-sparse", *map(str, profraw_files),
+                       "-o", str(profdata)], check=True, capture_output=True)
     except subprocess.CalledProcessError:
         # Fallback to individual
         valid_files = []
         for f in profraw_files:
             try:
-                subprocess.run([str(llvm_profdata), "merge", "-sparse", str(f), "-o", str(output_dir / "tmp.profdata")], check=True, capture_output=True)
+                subprocess.run([str(llvm_profdata), "merge", "-sparse", str(f), "-o",
+                               str(output_dir / "tmp.profdata")], check=True, capture_output=True)
                 valid_files.append(f)
             except subprocess.SubprocessError:
                 pass
         if valid_files:
-            subprocess.run([str(llvm_profdata), "merge", "-sparse", *map(str, valid_files), "-o", str(profdata)], check=True, capture_output=True)
+            subprocess.run([str(llvm_profdata), "merge", "-sparse", *map(str, valid_files),
+                           "-o", str(profdata)], check=True, capture_output=True)
         else:
             return False
     logger.info(
@@ -683,9 +686,8 @@ def append_jacoco_ec_coverage(out_dir, output_dir, chip_root, raw_info):
                         "--source-dirs", ",".join(source_dirs),
                         "--output", str(output_dir / "jacoco.info"),
                         "--chip-root", str(chip_root)], check=True)
-        with open(str(output_dir / "jacoco.info"), "r") as f_in:
-            with open(raw_info, "a") as f_out:
-                f_out.write("\n" + f_in.read())
+        with open(str(output_dir / "jacoco.info")) as f_in, open(raw_info, "a") as f_out:
+            f_out.write("\n" + f_in.read())
         logger.info(
             "CIRQUE_COVERAGE_TIMINGS: jacoco=%.2fs",
             time.monotonic() - t_jacoco,
