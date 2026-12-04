@@ -1699,8 +1699,16 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
     MTRDevice * device = [self deviceWithNodeID:peerNodeID controller:controller usesThread:YES];
     MTRAttributeRequestPath * readPath = [self descriptorPartsListPath];
     // The claim is that the read is sent while the command waits, so wait for the send itself, not for the
-    // read's response, whose round trip is what sanitizer builds slow down.
-    [MTRBaseDevice unitTestResetReadSendCount];
+    // read's response, whose round trip is what sanitizer builds slow down.  Only a read sent to this test's peer
+    // fulfils it, and the handler is cleared before the test ends, so a late read from another test cannot.
+    XCTestExpectation * readSent = [self expectationWithDescription:@"the read sent on its session while the command waits on DNS-SD"];
+    readSent.assertForOverFulfill = NO;
+    uint64_t expectedNodeID = peerNodeID.unsignedLongLongValue;
+    [MTRBaseDevice unitTestSetReadSentHandler:^(uint64_t nodeID) {
+        if (nodeID == expectedNodeID) {
+            [readSent fulfill];
+        }
+    }];
 
     // Both get to the Matter queue in one turn: the read first, then the command beside it.
     dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
@@ -1720,7 +1728,8 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
                                   queue:dispatch_get_main_queue()
                              completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {}];
     dispatch_semaphore_signal(matterQueueBlocker);
-    XCTAssertTrue([self waitUntil:^{ return (BOOL) ([MTRBaseDevice unitTestReadSendCount] > 0); } timeout:kPromptSeconds description:@"the read sent on its session while the command waits on DNS-SD"]);
+    [self waitForExpectations:@[ readSent ] timeout:kPromptSeconds];
+    [MTRBaseDevice unitTestSetReadSentHandler:nil];
     [self waitForMonitorWaitToEndWithMonitorCount:countBefore];
 #else
     XCTSkip(@"Requires DEBUG test hooks");
