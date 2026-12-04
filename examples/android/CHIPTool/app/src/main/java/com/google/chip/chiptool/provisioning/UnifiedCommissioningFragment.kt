@@ -723,13 +723,16 @@ class UnifiedCommissioningFragment : Fragment(), BarcodeFragment.Callback {
             appContext,
           )
 
-          if (!isAdded) return@post
+          val act = activity
+          if (!isAdded || view == null || act == null || act.isFinishing || act.isDestroyed) {
+            return@post
+          }
           updateProgress(getString(R.string.stage_done))
 
           postCommissioningDialog?.dismiss()
           postCommissioningDialog =
             PostCommissioningDialogHelper.showPostCommissioningDialog(
-              requireActivity(),
+              act,
               resolvedNodeId,
               registry,
               deviceInfo,
@@ -740,7 +743,10 @@ class UnifiedCommissioningFragment : Fragment(), BarcodeFragment.Callback {
               }
             }
         } else {
-          if (!isAdded) return@post
+          val act = activity
+          if (!isAdded || view == null || act == null || act.isFinishing || act.isDestroyed) {
+            return@post
+          }
           onCommissioningFailed(getString(R.string.commissioning_failed, errorCode))
         }
       }

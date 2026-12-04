@@ -620,6 +620,22 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             return True
         return any(isinstance(getattr(exc, attr, None), timeout_types) for attr in ('__context__', '__cause__'))
 
+    def _probe_rest_commissioning_marker(self, req_device_id: str) -> None:
+        if not callable(getattr(self, 'execute_device_cmd', None)):
+            return
+        try:
+            probe_res = self.execute_device_cmd(req_device_id, COMMISSION_LOGCAT_POLL_CMD)
+        except Exception as exc:
+            if getattr(self, 'logger', None) is not None:
+                self.logger.debug('Post-REST commissioning logcat probe failed: %s', exc)
+            return
+        rc = probe_res.get('return_code') if isinstance(probe_res, dict) else None
+        if rc is not None and str(rc) != '0':
+            return
+        out = self._cmd_output_str(probe_res)
+        if find_nonzero_commissioning_error(out) is None and has_commissioning_complete_marker(out):
+            self._commissioning_marker_observed = True
+
     def _try_rest_commission_chiptool(
         self, req_device_id: str, video_name: str, params: dict
     ) -> tuple[bool, bool]:
@@ -639,6 +655,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
                 self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
                 commissioned = True
+                self._probe_rest_commissioning_marker(req_device_id)
             else:
                 self.logger.error('REST commission_chiptool failed: %s', comm_res)
         except Exception as exc:
