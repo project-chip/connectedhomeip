@@ -22,7 +22,6 @@ import os
 import shlex
 import socket
 import struct
-import subprocess
 import sys
 import tempfile
 import threading
@@ -33,7 +32,6 @@ from dataclasses import dataclass
 from unittest import mock
 
 import requests
-import urllib3
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
