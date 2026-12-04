@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <lib/support/CodeUtils.h>
 #include <lib/support/attribute-storage-null-handling.h>
 #include <optional>
 #include <type_traits>
@@ -60,7 +61,7 @@ struct Nullable : protected std::optional<T>
     constexpr bool IsNull() const { return !std::optional<T>::has_value(); }
 
     template <class... Args>
-    constexpr T & SetNonNull(Args &&... args)
+    constexpr T & SetNonNull(Args &&... args) CHIP_LIFETIME_BOUND
     {
         return std::optional<T>::emplace(std::forward<Args>(args)...);
     }
@@ -71,8 +72,8 @@ struct Nullable : protected std::optional<T>
         return std::optional<T>::value_or(std::forward<Args>(args)...);
     }
 
-    inline constexpr const T & Value() const { return std::optional<T>::value(); }
-    inline T & Value() { return std::optional<T>::value(); }
+    inline constexpr const T & Value() const CHIP_LIFETIME_BOUND { return std::optional<T>::value(); }
+    inline T & Value() CHIP_LIFETIME_BOUND { return std::optional<T>::value(); }
 
     // For integer types, being nullable involves a range restriction.
     template <

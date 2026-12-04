@@ -331,6 +331,7 @@ config("strict_warnings") {
       "-Wheader-hygiene",
       "-Wshorten-64-to-32",
       "-Wformat-type-confusion",
+      "-Wlifetime-safety-permissive",
     ]
 
     configs += [ "$dir_pw_build:clang_thread_safety_warnings" ]

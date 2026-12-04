@@ -636,6 +636,28 @@ inline void chipDie(void)
 #define FALLTHROUGH (void) 0
 #endif
 
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#if __has_cpp_attribute(clang::lifetimebound)
+#define CHIP_LIFETIME_BOUND [[clang::lifetimebound]]
+#endif
+#if __has_cpp_attribute(gsl::Owner)
+#define CHIP_LIFETIME_OWNER [[gsl::Owner]]
+#endif
+#if __has_cpp_attribute(gsl::Pointer)
+#define CHIP_LIFETIME_VIEW [[gsl::Pointer]]
+#endif
+#endif
+
+#ifndef CHIP_LIFETIME_BOUND
+#define CHIP_LIFETIME_BOUND
+#endif
+#ifndef CHIP_LIFETIME_OWNER
+#define CHIP_LIFETIME_OWNER
+#endif
+#ifndef CHIP_LIFETIME_VIEW
+#define CHIP_LIFETIME_VIEW
+#endif
+
 /**
  * @def MATTER_ARRAY_SIZE(aArray)
  *
@@ -666,7 +688,7 @@ inline void chipDie(void)
  * @param default_str_value - replacement value if `str` is nullptr
  * @return `str` if not null, otherwise `default_str_value`
  */
-inline const char * DefaultStringWhenNull(const char * str, const char * default_str_value)
+inline const char * DefaultStringWhenNull(const char * str CHIP_LIFETIME_BOUND, const char * default_str_value CHIP_LIFETIME_BOUND)
 {
     return (str != nullptr) ? str : default_str_value;
 }
@@ -677,7 +699,7 @@ inline const char * DefaultStringWhenNull(const char * str, const char * default
  * @param str - null-terminated string pointer or nullptr
  * @return `str` if not null, otherwise literal "(null)"
  */
-inline const char * StringOrNullMarker(const char * str)
+inline const char * StringOrNullMarker(const char * str CHIP_LIFETIME_BOUND)
 {
     return DefaultStringWhenNull(str, "(null)");
 }
