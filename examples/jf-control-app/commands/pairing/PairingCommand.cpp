@@ -566,7 +566,8 @@ struct RequestOptionsContext
 
     RequestOptionsContext(uint64_t fabricId, TransactionType transactionType, const uint8_t * csrData, size_t csrLen,
                           uint64_t nodeId = chip::kUndefinedNodeId) :
-        mAnchorFabricId(fabricId), mTransactionType(transactionType), mNodeId(nodeId), mCsrLen(csrLen)
+        mAnchorFabricId(fabricId),
+        mTransactionType(transactionType), mNodeId(nodeId), mCsrLen(csrLen)
     {
         memset(mCsrBytes, 0, sizeof(mCsrBytes));
         if (csrData && csrLen > 0 && csrLen <= sizeof(mCsrBytes))
@@ -593,12 +594,11 @@ struct RequestOptionsContext
     size_t mCsrLen;
 };
 
-
 ::pw_rpc::nanopb::JointFabric::Client rpcClient(chip::rpc::client::GetDefaultRpcClient(), kDefaultChannelId);
 
 std::mutex responseMutex;
 std::condition_variable responseCv;
-bool responseReceived                                  = false;
+bool responseReceived = false;
 // Id of the RPC call the current wait belongs to. Each send gets a new id and its completion
 // callback carries that id, so a late completion of an earlier (timed-out) call is ignored.
 uint32_t responseCallId                                = 0;
@@ -700,7 +700,6 @@ static void GenerateReplyWork(intptr_t arg)
     // wait of a later call (see ResetResponseState()).
     static ::pw::rpc::NanopbUnaryReceiver<::pw_protobuf_Empty> call;
 
-
     RequestOptionsContext * request = reinterpret_cast<RequestOptionsContext *>(arg);
     VerifyOrExit(request, ChipLogError(JointFabric, "GenerateReplyWork: invalid request"));
     VerifyOrExit(pkiProviderCredentialIssuer, ChipLogError(JointFabric, "GenerateReplyWork: no PKI provider"));
@@ -768,8 +767,7 @@ static void GenerateReplyWork(intptr_t arg)
     // saved when the JF materials were pushed. JFA-B uses these to populate AddNOC/AddTrustedRoot.
     if (err == CHIP_NO_ERROR && request->mTransactionType == TransactionType::TransactionType_DEVICE_NOC)
     {
-        ExampleCredentialIssuerCommands * issuer =
-            static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer);
+        ExampleCredentialIssuerCommands * issuer = static_cast<ExampleCredentialIssuerCommands *>(pkiProviderCredentialIssuer);
         if (issuer->HasJFMaterials())
         {
             chip::ByteSpan icac = issuer->GetJFMaterialsICAC();
@@ -791,8 +789,7 @@ static void GenerateReplyWork(intptr_t arg)
                 memcpy(rsp.ipk_bytes.bytes, ipk.data(), ipk.size());
                 rsp.ipk_bytes.size = (short unsigned int) ipk.size();
             }
-            ChipLogProgress(JointFabric,
-                            "GenerateReplyWork: DEVICE_NOC returning ICAC=%u, RCAC=%u, IPK=%u bytes",
+            ChipLogProgress(JointFabric, "GenerateReplyWork: DEVICE_NOC returning ICAC=%u, RCAC=%u, IPK=%u bytes",
                             static_cast<unsigned>(icac.size()), static_cast<unsigned>(rcac.size()),
                             static_cast<unsigned>(ipk.size()));
         }
@@ -938,7 +935,6 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
 
     RequestOptionsContext * options = nullptr;
 
-
     if (requestOptions.transaction_type == TransactionType_JF_MATERIALS)
     {
         // Install the JF materials on the platform thread and acknowledge the result to JFA-B,
@@ -965,15 +961,15 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
         // Discard any JF materials stored in the credential issuer so stale credentials
         // cannot be used after a commissioning attempt that was aborted or failed its fail-safe,
         // then acknowledge the clear to JFA-B.
-        TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(
-            ClearJFMaterialsWork, static_cast<intptr_t>(requestOptions.request_id));
+        TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(ClearJFMaterialsWork,
+                                                                         static_cast<intptr_t>(requestOptions.request_id));
         return;
     }
 
     if (requestOptions.transaction_type == TransactionType_CROSS_SIGNED_ICAC && requestOptions.csr_bytes.size > 0)
     {
         options = Platform::New<RequestOptionsContext>(requestOptions.anchor_fabric_id, requestOptions.transaction_type,
-                                                      requestOptions.csr_bytes.bytes, requestOptions.csr_bytes.size);
+                                                       requestOptions.csr_bytes.bytes, requestOptions.csr_bytes.size);
         if (options != nullptr)
         {
             options->mRequestId = requestOptions.request_id;
@@ -982,8 +978,8 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
     else if (requestOptions.transaction_type == TransactionType_DEVICE_NOC && requestOptions.csr_bytes.size > 0)
     {
         options = Platform::New<RequestOptionsContext>(requestOptions.anchor_fabric_id, requestOptions.transaction_type,
-                                                      requestOptions.csr_bytes.bytes, requestOptions.csr_bytes.size,
-                                                      requestOptions.node_id);
+                                                       requestOptions.csr_bytes.bytes, requestOptions.csr_bytes.size,
+                                                       requestOptions.node_id);
         if (options != nullptr)
         {
             options->mRequestId = requestOptions.request_id;
@@ -998,7 +994,6 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
             options->mRequestId = requestOptions.request_id;
         }
     }
-
 
     if (options)
     {
@@ -1094,8 +1089,7 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             }
             if (cfidErr != CHIP_NO_ERROR)
             {
-                ChipLogError(JointFabric,
-                             "RPC: OwnershipTransfer aborted, no issued-fabric record for node 0x" ChipLogFormatX64,
+                ChipLogError(JointFabric, "RPC: OwnershipTransfer aborted, no issued-fabric record for node 0x" ChipLogFormatX64,
                              ChipLogValueX64(nodeId));
                 SetCommandExitStatus(CHIP_ERROR_INCORRECT_STATE);
                 return;
@@ -1135,8 +1129,10 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             }
             else if (err != CHIP_NO_ERROR)
             {
-                ChipLogError(JointFabric, "Joint Commissioning Method (nodeId=%ld) failed: JFA-B rejected the OwnershipTransfer: %"
-                             CHIP_ERROR_FORMAT, nodeId, err.Format());
+                ChipLogError(
+                    JointFabric,
+                    "Joint Commissioning Method (nodeId=%ld) failed: JFA-B rejected the OwnershipTransfer: %" CHIP_ERROR_FORMAT,
+                    nodeId, err.Format());
             }
         }
     }

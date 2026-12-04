@@ -94,7 +94,6 @@ public:
         return mOpCredsIssuer.SignDeviceNOC(nocCsr, anchorFabricId, deviceNodeId, noc);
     }
 
-
     CHIP_ERROR AddAdditionalCDVerifyingCerts(const std::vector<std::vector<uint8_t>> & additionalCdCerts) override
     {
         VerifyOrReturnError(mDacVerifier != nullptr, CHIP_ERROR_INCORRECT_STATE);

@@ -113,13 +113,13 @@ The service is defined in
     `request_id` that the reply echoes, so a late reply to a request that timed
     out is never taken for a newer one. Transaction types:
 
-| Transaction          | Sent by JFA to its JFC to...                                        |
-| -------------------- | ------------------------------------------------------------------- |
-| `ICAC_CSR`           | get the ICAC CSR that JFA-B returns in ICACCSRResponse              |
-| `CROSS_SIGNED_ICAC`  | have JFC-A sign the ICAC CSR of JFA-B under Fabric A                |
-| `JF_MATERIALS`       | install the cross-signed ICAC, Fabric-A RCAC and IPK on JFC-B       |
-| `CLEAR_JF_MATERIALS` | discard the JF materials on JFC-B when a JCM attempt is aborted     |
-| `DEVICE_NOC`         | have JFC-B issue a Fabric-A NOC from the CSR of a migrated device   |
+| Transaction          | Sent by JFA to its JFC to...                                      |
+| -------------------- | ----------------------------------------------------------------- |
+| `ICAC_CSR`           | get the ICAC CSR that JFA-B returns in ICACCSRResponse            |
+| `CROSS_SIGNED_ICAC`  | have JFC-A sign the ICAC CSR of JFA-B under Fabric A              |
+| `JF_MATERIALS`       | install the cross-signed ICAC, Fabric-A RCAC and IPK on JFC-B     |
+| `CLEAR_JF_MATERIALS` | discard the JF materials on JFC-B when a JCM attempt is aborted   |
+| `DEVICE_NOC`         | have JFC-B issue a Fabric-A NOC from the CSR of a migrated device |
 
 ### JCM Sequence
 
@@ -132,8 +132,8 @@ section.
 2. JFC-A commissions JFA-B into Fabric A with `pairing code ... --jcm true`.
    During commissioning, JFC-A verifies the administrator of Ecosystem B (JCM
    trust verification) and extracts the public key of its ICAC.
-3. JFC-A transfers ownership of the new node to JFA-A (`TransferOwnership`
-   with `jcm = true`).
+3. JFC-A transfers ownership of the new node to JFA-A (`TransferOwnership` with
+   `jcm = true`).
 4. JFA-A connects to JFA-B on Fabric A and runs the JCM exchange:
     - `AnnounceJointFabricAdministrator`: JFA-B verifies trust against the
       commissioning administrator and records JFA-A as its peer.
@@ -156,9 +156,9 @@ if it expires, JFA-B rolls the attempt back (see
 After JCM, JFA-B migrates each of its Fabric-B devices into Fabric A:
 
 1. Connect to the device on Fabric B and arm a fail-safe.
-2. `CSRRequest`, then get a Fabric-A NOC for the CSR from JFC-B
-   (`DEVICE_NOC`). JFC-B signs it with the cross-signed ICAC and returns the
-   Fabric-A RCAC and IPK with it.
+2. `CSRRequest`, then get a Fabric-A NOC for the CSR from JFC-B (`DEVICE_NOC`).
+   JFC-B signs it with the cross-signed ICAC and returns the Fabric-A RCAC and
+   IPK with it.
 3. `AddTrustedRootCertificate` (Fabric-A RCAC) and `AddNOC`.
 4. Register the device in the datastore of the anchor JFA-A, send
    `CommissioningComplete`, then refresh the node and confirm it in the anchor
@@ -182,9 +182,9 @@ commissioned into.
     `CLEAR_JF_MATERIALS` to JFC-B. The clear is retried until JFC-B confirms
     that the persisted materials are gone.
 -   **Busy ownership transfer.** A `TransferOwnership` received while JFA is
-    finalizing another node or migrating devices is rejected with
-    `Unavailable`. JFC reports it as busy and the pairing has to be run again;
-    the fail-safe of the device rolls the unfinalized commissioning back.
+    finalizing another node or migrating devices is rejected with `Unavailable`.
+    JFC reports it as busy and the pairing has to be run again; the fail-safe of
+    the device rolls the unfinalized commissioning back.
 
 ## Bootstrap Joint Fabric Demo on Linux
 
