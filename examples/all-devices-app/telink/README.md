@@ -42,6 +42,36 @@ west flash --erase
 Erasing flash removes previously stored device configuration and commissioning
 information.
 
+## Build for a specific device type
+
+To build an application with a smaller set of device types, use a device-specific
+build target. For example:
+
+```bash
+./scripts/build/build_examples.py --target telink-tlsr9118bdk40d-all-devices-window-covering build
+./scripts/build/build_examples.py --target telink-tlsr9518adk80d-all-devices-on-off-light build
+```
+
+If the build enables a single device key that matches a registered device type,
+the application starts with that type on the first boot. Otherwise select a type
+using the shell. A stored device type takes precedence on subsequent boots.
+
+When building directly with west, `ALL_DEVICES_ENABLED_DEVICES` selects a
+semicolon-separated list of device keys. `ALL_DEVICES_DEFAULT_DEVICE` can be used
+to select a particular registered type, including a variant of an enabled device.
+For example, from the SDK root in the activated Telink Zephyr environment:
+
+```bash
+west build -b tlsr9118bdk40d -d out/window-covering-curtain \
+    examples/all-devices-app/telink -- \
+    -DALL_DEVICES_ENABLED_DEVICES=window-covering \
+    -DALL_DEVICES_DEFAULT_DEVICE=window-covering-curtain
+```
+
+An invalid default is reported at startup and the application waits for shell
+selection. Erase the application storage before flashing a build with a different
+device configuration.
+
 ## Device selection
 
 Open the serial shell, for example:
@@ -50,8 +80,8 @@ Open the serial shell, for example:
 screen /dev/ttyUSB0 115200
 ```
 
-On the first boot, the application waits for a device type to be selected.
-List the device types included in the running firmware:
+Without a build-time default or a stored selection, the application waits for a
+device type to be selected. List the device types included in the running firmware:
 
 ```text
 devtype list
@@ -74,8 +104,9 @@ information):
 matter device factoryreset
 ```
 
-After the device reboots, select the new type. If it does not reboot
-automatically, use `telink reboot`.
+After the device reboots, select the new type if no build-time default is set.
+If it does not reboot automatically, use `telink reboot`. To change the default,
+rebuild and flash the application.
 
 ## Example device types
 

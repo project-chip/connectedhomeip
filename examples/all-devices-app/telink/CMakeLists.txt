@@ -29,6 +29,16 @@ add_compile_definitions(IDENTIFY_CLUSTER_DISABLED=1)
 
 project(chip-telink-all-devices-app-example)
 
+set(ALL_DEVICES_DEFAULT_DEVICE "" CACHE STRING "Device type to start on first boot")
+if(ALL_DEVICES_DEFAULT_DEVICE)
+  target_compile_definitions(app PRIVATE ALL_DEVICES_DEFAULT_DEVICE="${ALL_DEVICES_DEFAULT_DEVICE}")
+else()
+  list(LENGTH ALL_DEVICES_ENABLED_DEVICES _device_count)
+  if(_device_count EQUAL 1)
+    target_compile_definitions(app PRIVATE ALL_DEVICES_DEFAULT_DEVICE="${ALL_DEVICES_ENABLED_DEVICES}")
+  endif()
+endif()
+
 target_include_directories(app PRIVATE
                            include
                            ${GEN_DIR}/app-common

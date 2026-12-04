@@ -265,6 +265,14 @@ CHIP_ERROR InitAllDevicesServer(CommonCaseDeviceServerInitParams & initParams)
         return DoStartAllDevicesServer(deviceType, false /* persistDeviceType */);
     }
 
+#ifdef ALL_DEVICES_DEFAULT_DEVICE
+    if (NoHooksDeviceFactory::GetInstance().IsValidDevice(ALL_DEVICES_DEFAULT_DEVICE))
+    {
+        ChipLogProgress(AppServer, "Starting default device type '%s'", ALL_DEVICES_DEFAULT_DEVICE);
+        return DoStartAllDevicesServer(ALL_DEVICES_DEFAULT_DEVICE, true /* persistDeviceType */);
+    }
+    ChipLogError(AppServer, "Default device type '%s' is not available", ALL_DEVICES_DEFAULT_DEVICE);
+#endif
     ChipLogProgress(AppServer, "No stored device type found; use 'devtype set <device-type>' to select one");
 
     return CHIP_NO_ERROR;
