@@ -189,6 +189,9 @@ public:
     const WiFiNetwork & GetWantedNetwork() const { return mWantedNetwork; }
     CHIP_ERROR GetNetworkStatistics(NetworkStatistics & stats) const;
     void AbortConnectionRecovery();
+    // Drop mWantedNetwork, stop recovery timers, and block further auto-recovery attempts.
+    void ResetConnectionTarget();
+    void SetConnectionRecoveryAllowed(bool allowed) { mConnectionRecoveryAllowed = allowed; }
     CHIP_ERROR SetLowPowerMode(bool onoff);
     void SetLastDisconnectReason(uint16_t reason);
     uint16_t GetLastDisconnectReason();
@@ -241,8 +244,9 @@ private:
 
     // Connection Recovery feature
     // Re-scan and re-connect to mWantedNetwork after SSID-not-found, connect/join failure (not wrong
-    // password), unexpected disconnect while associated, or a provisioned reboot connect. Attempts
-    // use an increasing interval.
+    // password), unexpected disconnect while associated, or a provisioned reboot connect.
+    // Auto-recovery runs only when mConnectionRecoveryAllowed is set (committed credentials via
+    // ZephyrWifiDriver). Attempts use an increasing interval.
     // The connection recovery interval starts from kConnectionRecoveryMinIntervalMs and is doubled
     // with each occurrence until reaching kConnectionRecoveryMaxIntervalMs.
     // When the connection recovery interval reaches the maximum value the randomized kConnectionRecoveryJitterMs
@@ -274,6 +278,10 @@ private:
     bool mApplicationDisconnectRequested{ false };
     // Set by Disconnect(); cleared by Connect(). Survives deferred ConnectHandler work after app disconnect.
     bool mJoinFailureRecoverySuppressed{ false };
+    // True while a commissioner-driven scan owns mScanResultCallback / mScanDoneCallback.
+    bool mExternalScanInProgress{ false };
+    // Auto-recovery applies only to committed credentials (see ZephyrWifiDriver).
+    bool mConnectionRecoveryAllowed{ false };
     uint16_t mLastDisconnectedReason;
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     OnConnectStartedCallback mOnConnectStartedCallback{ nullptr };

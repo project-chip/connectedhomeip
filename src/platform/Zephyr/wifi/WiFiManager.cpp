@@ -23,6 +23,7 @@
 #include "WiFiManager.h"
 
 #include <crypto/RandUtils.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/DiagnosticDataProvider.h>
@@ -229,6 +230,10 @@ CHIP_ERROR WiFiManager::Scan(const ByteSpan & ssid, ScanResultCallback resultCal
     mCachedWiFiState    = mWiFiState;
     mWiFiState          = WIFI_STATE_SCANNING;
     mSsidFound          = false;
+    if (!internalScan)
+    {
+        mExternalScanInProgress = true;
+    }
     if (internalScan)
     {
         ReturnErrorOnFailure(ClearStationProvisioningData());
@@ -254,6 +259,11 @@ CHIP_ERROR WiFiManager::Scan(const ByteSpan & ssid, ScanResultCallback resultCal
     if (0 != net_mgmt(NET_REQUEST_WIFI_SCAN, mNetIf, scanParams, scanParamsSize))
     {
         ChipLogError(DeviceLayer, "Scan request failed");
+        if (!internalScan)
+        {
+            mExternalScanInProgress = false;
+        }
+        mInternalScan = false;
         return CHIP_ERROR_INTERNAL;
     }
 
@@ -274,7 +284,8 @@ CHIP_ERROR WiFiManager::Connect(const ByteSpan & ssid, const ByteSpan & credenti
     ChipLogDetail(DeviceLayer, "Connecting to WiFi network: %s", NullTerminated(ssid).c_str());
 
     AbortConnectionRecovery();
-    mJoinFailureRecoverySuppressed = false;
+    mJoinFailureRecoverySuppressed  = false;
+    mApplicationDisconnectRequested = false;
 
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     // Notify the Wi-Fi PAF layer that a station join is starting, before the internal scan
@@ -318,14 +329,14 @@ CHIP_ERROR WiFiManager::Disconnect()
 
     if (status)
     {
-        mApplicationDisconnectRequested = false;
-        mJoinFailureRecoverySuppressed  = false;
         if (status == -EALREADY)
         {
             ChipLogDetail(DeviceLayer, "Already disconnected");
         }
         else
         {
+            mApplicationDisconnectRequested = false;
+            mJoinFailureRecoverySuppressed  = false;
             ChipLogDetail(DeviceLayer, "Disconnect request failed");
             return CHIP_ERROR_INTERNAL;
         }
@@ -455,6 +466,7 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
 
         if (Instance().mScanDoneCallback && !Instance().mInternalScan)
         {
+            Instance().mExternalScanInProgress = false;
             Instance().mScanDoneCallback(scanDoneStatus);
             // Restore the pre-scan state only if disconnect did not invalidate the cache.
             if (Instance().mWiFiState == WIFI_STATE_SCANNING)
@@ -467,6 +479,19 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
         // Internal scan is supposed to be followed by a connection request if the SSID has been found
         if (Instance().mInternalScan)
         {
+            Instance().mInternalScan = false;
+
+            if (Instance().mJoinFailureRecoverySuppressed || Instance().mApplicationDisconnectRequested)
+            {
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+                if (Instance().mOnConnectFailedCallback != nullptr)
+                {
+                    Instance().mOnConnectFailedCallback();
+                }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+                Instance().mWiFiState = WIFI_STATE_DISCONNECTED;
+                return;
+            }
 
             if (!Instance().mSsidFound)
             {
@@ -479,6 +504,7 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
                     Instance().mOnConnectFailedCallback();
                 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+                Instance().mWiFiState = WIFI_STATE_DISCONNECTED;
                 Instance().ScheduleConnectionRecovery();
                 return;
             }
@@ -516,7 +542,6 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
                             Instance().mWiFiParams.mParams.ssid, Instance().mWiFiParams.mRssi);
             // Wi-Fi PAF: the channel is already held (kConnecting) since the start of this join,
             // set before the internal scan by the OnConnectStarted hook. Nothing to do here.
-            Instance().mInternalScan = false;
         }
     });
 
@@ -786,12 +811,12 @@ void WiFiManager::Recover(System::Layer *, void *)
     }
 
     // Defer recovery while a commissioner-driven scan is in progress.
-    if (Instance().mWiFiState == WIFI_STATE_SCANNING && !Instance().mInternalScan)
+    if (Instance().mExternalScanInProgress)
     {
-        auto currentTimeout = Instance().CalculateNextRecoveryTime();
         ChipLogProgress(DeviceLayer, "Deferring connection recover until external scan completes (next attempt in %d ms)",
-                        currentTimeout.count());
-        DeviceLayer::SystemLayer().StartTimer(currentTimeout, Recover, nullptr);
+                        kConnectionRecoveryMinIntervalMs);
+        LogErrorOnFailure(DeviceLayer::SystemLayer().StartTimer(
+            System::Clock::Milliseconds32(kConnectionRecoveryMinIntervalMs), Recover, nullptr));
         return;
     }
 
@@ -821,19 +846,29 @@ void WiFiManager::Recover(System::Layer *, void *)
             Instance().mOnConnectFailedCallback();
         }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+        Instance().ScheduleConnectionRecovery();
     }
 }
 
 void WiFiManager::ScheduleConnectionRecovery()
 {
-    if (!mWantedNetwork.IsConfigured())
+    if (!mWantedNetwork.IsConfigured() || mJoinFailureRecoverySuppressed || !mConnectionRecoveryAllowed ||
+        mApplicationDisconnectRequested)
     {
         return;
     }
 
     auto currentTimeout = CalculateNextRecoveryTime();
     ChipLogProgress(DeviceLayer, "Starting connection recover: re-scanning... (next attempt in %d ms)", currentTimeout.count());
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(currentTimeout, Recover, nullptr);
+    LogErrorOnFailure(DeviceLayer::SystemLayer().StartTimer(currentTimeout, Recover, nullptr));
+}
+
+void WiFiManager::ResetConnectionTarget()
+{
+    AbortConnectionRecovery();
+    mWantedNetwork.Erase();
+    mJoinFailureRecoverySuppressed = true;
+    mConnectionRecoveryAllowed     = false;
 }
 
 void WiFiManager::ResetRecoveryTime()
@@ -853,7 +888,8 @@ System::Clock::Milliseconds32 WiFiManager::CalculateNextRecoveryTime()
     if (mConnectionRecoveryTimeMs > kConnectionRecoveryMaxIntervalMs)
     {
         // Find the new random jitter value in range [-jitter, +jitter].
-        int32_t jitter            = chip::Crypto::GetRandU32() % (2 * jitter + 1) - jitter;
+        const int32_t jitter = static_cast<int32_t>(
+            chip::Crypto::GetRandU32() % (2 * kConnectionRecoveryJitterMs + 1) - kConnectionRecoveryJitterMs);
         mConnectionRecoveryTimeMs = kConnectionRecoveryMaxIntervalMs + jitter;
         return System::Clock::Milliseconds32(mConnectionRecoveryTimeMs);
     }
