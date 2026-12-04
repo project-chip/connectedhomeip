@@ -209,6 +209,8 @@ public:
      * @brief Triggers an update to report a new countdown time from application.
      *        This method should be called whenever the application needs to update the countdown time.
      *
+     * A change is reportable only when it is to/from null, to/from zero, or an increase.
+     *
      * @param[in] countdownTime - Updated countdown time to be reported.
      *
      * @return CHIP_NO_ERROR if the countdown time is set successfully.

@@ -34,6 +34,7 @@
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
 #include <device/types/bridged-node/BridgedNode.h>
 #include <device/types/chime/Chime.h>
+#include <device/types/closure-controller/ClosureController.h>
 #include <device/types/closure/impl/ClosureVariants.h>
 #include <device/types/closure/impl/SimulatedClosure.h>
 #include <device/types/color-temperature-light/impl/LoggingColorTemperatureLight.h>
@@ -43,13 +44,16 @@
 #include <device/types/dimmable-plug-in-unit/impl/LoggingDimmablePlugInUnit.h>
 #include <device/types/dishwasher/impl/EmulatedDishwasher.h>
 #include <device/types/doorbell/Doorbell.h>
+#include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
 #include <device/types/electrical-sensor/impl/SimulatedElectricalSensor.h>
+#include <device/types/electrical-surge-protector/impl/SimulatedElectricalSurgeProtector.h>
 #include <device/types/extended-color-light/impl/LoggingExtendedColorLight.h>
 #include <device/types/extractor-hood/impl/LoggingExtractorHood.h>
 #include <device/types/fan/impl/LoggingFan.h>
 #include <device/types/flow-sensor/FlowSensor.h>
 #include <device/types/flow-sensor/impl/IncreasingFlowSensor.h>
 #include <device/types/generic-switch/GenericSwitch.h>
+#include <device/types/heat-pump/impl/SimulatedHeatPump.h>
 #include <device/types/humidity-conditioner/impl/LoggingHumidityConditioner.h>
 #include <device/types/humidity-sensor/HumiditySensor.h>
 #include <device/types/humidity-sensor/impl/IncreasingHumiditySensor.h>
@@ -68,6 +72,7 @@
 #include <device/types/on-off-light/impl/LoggingOnOffLight.h>
 #include <device/types/on-off-plug-in-unit/impl/LoggingOnOffPlugInUnit.h>
 #include <device/types/on-off-plug-in-unit/impl/OnOffPlugWithSensors.h>
+#include <device/types/on-off-sensor/OnOffSensor.h>
 #include <device/types/oven/impl/LoggingOven.h>
 #include <device/types/power-source/BatteryPowerSource.h>
 #include <device/types/power-source/impl/DecreasingBatteryPowerSource.h>
@@ -82,6 +87,7 @@
 #include <device/types/smoke-co-alarm/impl/LoggingOnlySmokeCoAlarm.h>
 #include <device/types/soil-sensor/SoilSensor.h>
 #include <device/types/soil-sensor/impl/IncreasingMoistureSoilSensor.h>
+#include <device/types/solar-power/impl/SolarPowerVariants.h>
 #include <device/types/speaker/impl/LoggingSpeaker.h>
 #include <device/types/temperature-sensor/TemperatureSensor.h>
 #include <device/types/temperature-sensor/impl/IncreasingTemperatureSensor.h>
@@ -89,6 +95,7 @@
 #include <device/types/thread-border-router/impl/SimulatedThreadBorderRouter.h>
 #include <device/types/water-heater/impl/SimulatedWaterHeater.h>
 #include <device/types/water-valve/impl/LoggingWaterValve.h>
+#include <device/types/window-covering-controller/WindowCoveringController.h>
 #include <device/types/window-covering/WindowCoveringVariants.h>
 #include <device/types/window-covering/impl/SimulatedWindowCovering.h>
 #include <devices/Types.h>
@@ -96,6 +103,7 @@
 #include <lib/core/CHIPPersistentStorageDelegate.h>
 #include <lib/core/Optional.h>
 #include <platform/DefaultTimerDelegate.h>
+#include <platform/DeviceInfoProvider.h>
 #include <platform/DiagnosticDataProvider.h>
 #include <platform/PlatformManager.h>
 
@@ -313,6 +321,7 @@ public:
         BindingHandler & bindingHandler;
         TestEventTriggerDelegate & testEventTriggerDelegate;
         Clusters::IdentifyDelegate & identifyDelegate;
+        DeviceLayer::DeviceInfoProvider & deviceInfoProvider;
     };
 
     static DeviceFactory & GetInstance()
@@ -546,6 +555,20 @@ private:
             RegisterAlias("closure", "closure-simulated");
             RegisterAlias("closure-no-ps-no-sp", "closure-no-ps-no-sp-simulated");
         }
+        if constexpr (ALL_DEVICES_ENABLE_CLOSURE_CONTROLLER)
+        {
+            RegisterCreator("closure-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<ClosureController>(ClosureController::Config{
+                    .bindingTable               = mContext->bindingTable,
+                    .bindingManager             = mContext->bindingManager,
+                    .platformManager            = mContext->platformManager,
+                    .bindingHandler             = mContext->bindingHandler,
+                    .withIdentifyClient         = true,
+                    .withClosureDimensionClient = true,
+                });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_WATER_LEAK_DETECTOR)
         {
             RegisterCreator("water-leak-detector", [this]() {
@@ -591,7 +614,10 @@ private:
         {
             RegisterCreator("device-energy-management", [this]() {
                 VerifyOrDie(mContext.has_value());
-                return MakeDevice<EnergyManagement>(mContext->timerDelegate);
+                return MakeDevice<EnergyManagement>(EnergyManagement::Context{
+                    .timerDelegate            = mContext->timerDelegate,
+                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
@@ -765,6 +791,21 @@ private:
                 });
             });
         }
+        if constexpr (ALL_DEVICES_ENABLE_ON_OFF_SENSOR)
+        {
+            RegisterCreator("on-off-sensor", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<OnOffSensor>(
+                    OnOffSensor::Context{
+                        .timerDelegate   = mContext->timerDelegate,
+                        .platformManager = mContext->platformManager,
+                        .bindingTable    = mContext->bindingTable,
+                        .bindingManager  = mContext->bindingManager,
+                        .bindingHandler  = mContext->bindingHandler,
+                    },
+                    mContext->identifyDelegate);
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_ROOM_AIR_CONDITIONER)
         {
             RegisterCreator("room-air-conditioner", [this]() {
@@ -904,6 +945,23 @@ private:
                                                                         kDefaultSoilTemperatureConfig);
             });
         }
+        if constexpr (ALL_DEVICES_ENABLE_SOLAR_POWER)
+        {
+            for (const auto & variant : SolarPowerVariants())
+            {
+                RegisterCreator(variant.name, [this, makeConfig = variant.makeConfig]() {
+                    VerifyOrDie(mContext.has_value());
+                    return MakeDevice<SimulatedSolarPower>(
+                        SimulatedSolarPower::Context{
+                            .timerDelegate            = mContext->timerDelegate,
+                            .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                            .fabricTable              = mContext->fabricTable,
+                            .deviceInfoProvider       = mContext->deviceInfoProvider,
+                        },
+                        makeConfig());
+                });
+            }
+        }
         if constexpr (ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
         {
             static const Clusters::TemperatureMeasurementCluster::StartupConfiguration kDefaultTemperatureConfig = {
@@ -966,6 +1024,13 @@ private:
             });
             RegisterAlias("thread-border-router", "thread-border-router-simulated");
         }
+        if constexpr (ALL_DEVICES_ENABLE_ELECTRICAL_ENERGY_TARIFF)
+        {
+            RegisterCreator("electrical-energy-tariff", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedElectricalEnergyTariff>();
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_ELECTRICAL_SENSOR)
         {
             RegisterCreator("electrical-sensor-simulated", [this]() {
@@ -980,6 +1045,19 @@ private:
                                                              Span(&kElectricalSensorTag, 1));
             });
             RegisterAlias("electrical-sensor", "electrical-sensor-simulated");
+        }
+        if constexpr (ALL_DEVICES_ENABLE_ELECTRICAL_SURGE_PROTECTOR)
+        {
+            RegisterCreator("electrical-surge-protector", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedElectricalSurgeProtector>(SimulatedElectricalSurgeProtector::Context{
+                    .timerDelegate            = mContext->timerDelegate,
+                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    .identifyDelegate         = mContext->identifyDelegate,
+                    .fabricTable              = mContext->fabricTable,
+                    .deviceInfoProvider       = mContext->deviceInfoProvider,
+                });
+            });
         }
         if constexpr (ALL_DEVICES_ENABLE_EXTRACTOR_HOOD)
         {
@@ -1052,6 +1130,8 @@ private:
         }
         if constexpr (ALL_DEVICES_ENABLE_POWER_SOURCE)
         {
+            // Note: PositionTag::kMiddle is reserved below for smoke-co-alarm's sibling BatteryPowerSource
+            // so all top-level Power Source endpoints remain distinct under wildcard allocation (*).
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kPowerSourceTag = {
                 .mfgCode     = DataModel::NullNullable,
                 .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
@@ -1075,6 +1155,14 @@ private:
         }
         if constexpr (ALL_DEVICES_ENABLE_SMOKE_CO_ALARM)
         {
+            // Disambiguates the sibling BatteryPowerSource endpoint from power-source (kTop) and
+            // power-source-simulated (kBottom) above under wildcard allocation (*).
+            static const Clusters::Globals::Structs::SemanticTagStruct::Type kSmokeCoPowerSourceTag = {
+                .mfgCode     = DataModel::NullNullable,
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kMiddle),
+            };
+
             RegisterCreator("smoke-co-alarm", [this]() {
                 VerifyOrDie(mContext.has_value());
                 // Combined smoke + CO alarm exposing every optional attribute and both concentration measurement clusters,
@@ -1108,7 +1196,7 @@ private:
                         .medium = Clusters::ConcentrationMeasurement::MeasurementMediumEnum::kAir,
                         .unit   = Clusters::ConcentrationMeasurement::MeasurementUnitEnum::kPcft,
                     });
-                return MakeDevice<LoggingOnlySmokeCoAlarm>(mContext->timerDelegate, config);
+                return MakeDevice<LoggingOnlySmokeCoAlarm>(mContext->timerDelegate, config, Span(&kSmokeCoPowerSourceTag, 1));
             });
         }
 
@@ -1141,6 +1229,44 @@ private:
             RegisterCreator("water-valve", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingWaterValve>(mContext->timerDelegate);
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_HEAT_PUMP)
+        {
+            // Tagged with distinct Position tags to disambiguate the two variants under wildcard allocation (*).
+            static const EndpointComposition::SemanticTag kHeatPumpTag = {
+                .mfgCode     = DataModel::NullNullable,
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
+            };
+            static const EndpointComposition::SemanticTag kHeatPumpThermostatClientTag = {
+                .mfgCode     = DataModel::NullNullable,
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
+            };
+            auto makeHeatPump = [this](SimulatedHeatPump::ThermostatControl thermostatControl,
+                                       const EndpointComposition::SemanticTag & tag) {
+                VerifyOrDie(mContext.has_value());
+                return MakeDeviceWithTags<SimulatedHeatPump>(Span(&tag, 1),
+                                                             SimulatedHeatPump::Context{
+                                                                 .timerDelegate            = mContext->timerDelegate,
+                                                                 .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                                                                 .identifyDelegate         = mContext->identifyDelegate,
+                                                                 .fabricTable              = mContext->fabricTable,
+                                                                 .deviceInfoProvider       = mContext->deviceInfoProvider,
+                                                                 .groupDataProvider        = mContext->groupDataProvider,
+                                                                 .platformManager          = mContext->platformManager,
+                                                                 .bindingTable             = mContext->bindingTable,
+                                                                 .bindingManager           = mContext->bindingManager,
+                                                                 .bindingHandler           = mContext->bindingHandler,
+                                                             },
+                                                             thermostatControl);
+            };
+            RegisterCreator("heat-pump", [makeHeatPump]() {
+                return makeHeatPump(SimulatedHeatPump::ThermostatControl::kThermostatEndpoint, kHeatPumpTag);
+            });
+            RegisterCreator("heat-pump-thermostat-client", [makeHeatPump]() {
+                return makeHeatPump(SimulatedHeatPump::ThermostatControl::kThermostatClient, kHeatPumpThermostatClientTag);
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_HUMIDITY_CONDITIONER)
@@ -1344,6 +1470,22 @@ private:
                 });
             }
             RegisterAlias("window-covering-simulated", "window-covering");
+        }
+
+        if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING_CONTROLLER)
+        {
+            RegisterCreator("window-covering-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<WindowCoveringController>(WindowCoveringController::Config{
+                    .bindingTable       = mContext->bindingTable,
+                    .bindingManager     = mContext->bindingManager,
+                    .platformManager    = mContext->platformManager,
+                    .bindingHandler     = mContext->bindingHandler,
+                    .timerDelegate      = mContext->timerDelegate,
+                    .withIdentifyServer = true,
+                    .withIdentifyClient = true,
+                });
+            });
         }
 
         // at least one device type MUST be enabled

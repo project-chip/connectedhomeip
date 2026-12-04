@@ -55,6 +55,7 @@ NetworkCommissioning::WiFiScanResponse ToScanResponse(const wifi_scan_result * r
 
     if (result != nullptr)
     {
+        VerifyOrReturnValue(sizeof(response.ssid) >= result->ssid_length, response);
         // TODO: Distinguish WPA versions
         response.security.Set(result->security == WIFI_SECURITY_TYPE_PSK ? NetworkCommissioning::WiFiSecurity::kWpaPersonal
                                                                          : NetworkCommissioning::WiFiSecurity::kUnencrypted);
@@ -376,6 +377,7 @@ void WiFiManager::ScanResultHandler(Platform::UniquePtr<uint8_t> data, size_t le
 
     if (Instance().mScanResultCallback && !Instance().mInternalScan)
     {
+        VerifyOrReturn(scanResult->ssid_length <= sizeof(NetworkCommissioning::WiFiScanResponse::ssid));
         Instance().mScanResultCallback(ToScanResponse(scanResult));
     }
 }
