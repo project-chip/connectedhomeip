@@ -11,7 +11,7 @@ inputs:
   cache-suffix:
     required: false
     default: ''
-    description: 'Optional suffix appended to the cache key to force rotation (e.g., a short hash).'
+    description: 'Optional suffix appended to the cache key to force rotation (e.g., a short hash). Has no effect with use-cache-volume.'
   use-cache-volume:
     required: false
     default: 'false'
