@@ -18,6 +18,5 @@ TARGET_SOURCES(
   PRIVATE
     "${CLUSTER_DIR}/CodegenIntegration.cpp"
     "${CLUSTER_DIR}/CodegenIntegration.h"
-    "${CLUSTER_DIR}/content-launch-delegate.h"
     "${CLUSTER_DIR}/content-launch-server.h"
 )

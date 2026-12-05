@@ -104,12 +104,6 @@ void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate)
     }
 }
 
-bool Delegate::HasFeature(chip::EndpointId endpoint, Feature feature)
-{
-    uint32_t featureMap = GetFeatureMap(endpoint);
-    return (featureMap & chip::to_underlying(feature));
-}
-
 } // namespace ContentLauncher
 } // namespace Clusters
 } // namespace app
