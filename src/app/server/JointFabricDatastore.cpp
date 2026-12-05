@@ -836,7 +836,21 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
         }
 
         const NodeId refreshingNodeId = mRefreshingNodeId;
-        CHIP_ERROR bindingSyncErr     = mDelegate->SyncNode(
+
+        // Nothing to add and nothing to remove: skip the Binding write. The node may not even
+        // implement the Binding cluster, and an unneeded write would leave the node Pending.
+        const bool hasBindingRemovals =
+            std::any_of(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(),
+                        [this, refreshingNodeId](const auto & entry) {
+                            return entry.nodeID == refreshingNodeId && HasRemovalIntent(entry);
+                        });
+        if (mRefreshingBindingEntries.empty() && !hasBindingRemovals)
+        {
+            mRefreshState = kFetchingGroupKeySetList;
+            return ContinueRefresh();
+        }
+
+        CHIP_ERROR bindingSyncErr = mDelegate->SyncNode(
             mRefreshingNodeId, mRefreshingBindingEntries,
             [this, refreshingNodeId, generation = mSyncGeneration](CHIP_ERROR syncErr) {
                 VerifyOrReturn(generation == mSyncGeneration);
