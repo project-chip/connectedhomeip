@@ -263,6 +263,12 @@ CHIP_ERROR MTROTAImageTransferHandler::OnTransferSessionBegin(const TransferSess
 
                     CHIP_ERROR err = [MTRError errorToCHIPErrorCode:error];
                     LogErrorOnFailure(err);
+                    if (mTransfer.GetStartOffset() > 0) {
+                        // The delegate's error does not say whether the offset caused it, and a delegate written
+                        // before resume may fail any non-zero offset this way. START_OFFSET_NOT_SUPPORTED tells the
+                        // requestor it can download from offset 0 instead of treating the transfer as failed.
+                        LogErrorOnFailure(mTransfer.AbortTransfer(bdx::StatusCode::kStartOffsetNotSupported));
+                    }
                     NotifyEventHandled(eventType, err);
                     return;
                 }

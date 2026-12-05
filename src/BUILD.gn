@@ -251,6 +251,12 @@ if (chip_build_tests) {
           [ "${chip_root}/examples/camera-controller/webrtc-manager/tests" ]
     }
 
+    # The OTA provider example's tests write the image they serve to /tmp.
+    if (chip_device_platform == "darwin" || chip_device_platform == "linux") {
+      tests +=
+          [ "${chip_root}/examples/ota-provider-app/ota-provider-common/tests" ]
+    }
+
     if (current_os != "zephyr") {
       tests += [ "${chip_root}/src/lib/dnssd/wire/records/tests" ]
     }
@@ -360,9 +366,6 @@ if (chip_build_tests) {
         chip_device_platform != "nxp" && current_os != "android") {
       tests += [ "${chip_root}/examples/evse-app/evse-common/tests" ]
     }
-
-    tests +=
-        [ "${chip_root}/examples/ota-provider-app/ota-provider-common/tests" ]
 
     # tv-app Media File Management delegate test. Excluded on embedded targets
     # where the example's filesystem-backed delegate has no /tmp to write to.
