@@ -670,7 +670,7 @@ TEST_F(TestPASESession, PASEMessageArrivingOverTcpIsRejected)
 
 <<<<<<< HEAD
 =======
-TEST_F(TestPASESession, SecurePairingHandshakeTCPParamsTest)
+    TEST_F(TestPASESession, SecurePairingHandshakeTCPParamsTest)
 {
     TemporarySessionManager sessionManager(*this);
 
