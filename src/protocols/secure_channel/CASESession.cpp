@@ -1084,21 +1084,14 @@ CASESession::NextStep CASESession::HandleSigma1(System::PacketBufferHandle && ms
     // A Sigma1 without the session parameters struct leaves the remote session parameters at their defaults,
     // not at the values of a previous handshake.
     SetRemoteSessionParameters(parsedSigma1.initiatorSessionParams);
-<<<<<<< HEAD
-    if (parsedSigma1.initiatorSessionParamStructPresent)
-    {
-        mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(
-            GetRemoteSessionParameters());
-    }
-=======
 
     auto applyInitiatorSessionParams = [this, &parsedSigma1]() {
         if (parsedSigma1.initiatorSessionParamStructPresent)
         {
-            mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(GetRemoteSessionParameters());
+            mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(
+                GetRemoteSessionParameters());
         }
     };
->>>>>>> 52c2021 (Prevent rejected CASE Sigma1 from changing MRP retransmission settings (#74960))
 
     if (parsedSigma1.sessionResumptionRequested &&
         parsedSigma1.resumptionId.size() == SessionResumptionStorage::kResumptionIdSize &&

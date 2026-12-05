@@ -227,7 +227,7 @@ public:
     PayloadHeader mBusyPayloadHeader;
 };
 
-class CheckResponderMRPConfigOnSigma2Messages : public Testing::LoopbackTransportDelegate
+class CheckResponderMRPConfigOnSigma2Messages : public Test::LoopbackTransportDelegate
 {
 public:
     CheckResponderMRPConfigOnSigma2Messages(ExchangeManager & exchangeManager,
@@ -2160,7 +2160,7 @@ TEST_F(TestCASESession, RejectedSigma1WithLargeMRPIntervalsUsesDefaultConfig)
     const auto largeIntervalMRPConfig =
         ReliableMessageProtocolConfig(System::Clock::Milliseconds32(UINT32_MAX), System::Clock::Milliseconds32(UINT32_MAX),
                                       defaultMRPConfig.mActiveThresholdTime);
-    encodeParams.initiatorSessionParams.SetMRPConfig(largeIntervalMRPConfig);
+    encodeParams.initiatorMrpConfig = &largeIntervalMRPConfig;
 
     System::PacketBufferHandle data;
     ASSERT_SUCCESS(CASESessionAccess::EncodeSigma1(data, encodeParams));
