@@ -22,7 +22,10 @@ chip_test_suite("tests") {
 
   sources = [ "../JCMCommissionee.cpp" ]
 
-  test_sources = [ "TestJCMCommissionee.cpp" ]
+  test_sources = [
+    "TestJCMAttemptOwner.cpp",
+    "TestJCMCommissionee.cpp",
+  ]
 
   public_deps = [
     "${chip_root}/src/app/server",

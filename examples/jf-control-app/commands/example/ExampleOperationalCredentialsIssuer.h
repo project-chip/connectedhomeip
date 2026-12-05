@@ -29,6 +29,7 @@
 
 #pragma once
 
+#include "IssuedFabricRecord.h"
 #include <controller/OperationalCredentialsDelegate.h>
 #include <crypto/CHIPCryptoPAL.h>
 #include <lib/core/CASEAuthTag.h>
@@ -63,7 +64,43 @@ public:
 
     CHIP_ERROR SignNOC(const ByteSpan & icac, const ByteSpan & nocCsr, MutableByteSpan & noc);
 
+    // Issue a Fabric-A NOC for a device being migrated from Fabric B into Fabric A (JCM device
+    // onboarding / AddNOC step). The NOC is signed with the anchor intermediate key whose public key
+    // is embedded in the cross-signed JF-materials ICAC, embeds the given deviceNodeId, carries no
+    // CATs (it does not inherit the CATs of the last pairing), and is returned in CHIP TLV form.
+    CHIP_ERROR SignDeviceNOC(const ByteSpan & nocCsr, FabricId anchorFabricId, NodeId deviceNodeId, MutableByteSpan & noc);
+
     CHIP_ERROR ObtainICACSR(MutableByteSpan & icaCsr);
+
+    // Store the cross-signed anchor ICAC and Fabric-A RCAC received from JFA-A.
+    // After this call, the next GenerateNOCChain invocation will produce a NOC
+    // signed by the anchor ICAC key (mAnchorIntermediateIssuer) and return the
+    // Fabric-A RCAC, enabling devices originally on Fabric B to join Fabric A.
+    // The tuple is persisted as one storage record before it is installed in memory. Returns
+    // CHIP_NO_ERROR only once both succeeded; on a persistence failure the error is returned and the
+    // previous tuple (in memory and in storage) is kept. The result is reported back to JFA-B as
+    // the JF_MATERIALS installation acknowledgment.
+    CHIP_ERROR SetJFMaterials(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk);
+    bool HasJFMaterials() const { return mHasJFMaterials; }
+    // Discard the JF materials in memory and delete the persisted record. Returns CHIP_NO_ERROR
+    // when the record is gone (including when there was none); otherwise the storage error, in
+    // which case the record may be restored on the next start. The result is reported back to
+    // JFA-B as the CLEAR_JF_MATERIALS acknowledgment.
+    CHIP_ERROR ClearJFMaterials();
+
+    // Accessors for the JF materials, so the RPC layer can return them to JFA-B alongside the
+    // device NOC during Fabric-B device migration (DEVICE_NOC transaction).
+    chip::ByteSpan GetJFMaterialsICAC() const { return chip::ByteSpan(mJFMaterialsICAC, mJFMaterialsICACLen); }
+    chip::ByteSpan GetJFMaterialsRCAC() const { return chip::ByteSpan(mJFMaterialsRCAC, mJFMaterialsRCACLen); }
+    chip::ByteSpan GetJFMaterialsIPK() const { return chip::ByteSpan(mJFMaterialsIPK, mJFMaterialsIPKLen); }
+
+    // Compressed fabric id of the fabric under which GenerateNOCChain issued the NOC for nodeId
+    // (Fabric A when JF materials were in use at issue time, otherwise the local fabric). Returns
+    // kUndefinedCompressedFabricId if no NOC was issued for that node by this issuer instance.
+    // This captures the fabric decision at NOC issue time, which is what determines where the
+    // device's operational identity actually lives.
+    CompressedFabricId GetIssuedCompressedFabricId(NodeId nodeId) const { return mIssuedFabric.Get(nodeId); }
+    const JointFabric::IssuedFabricRecord & GetIssuedFabricRecord() const { return mIssuedFabric; }
 
     void SetNodeIdForNextNOCRequest(NodeId nodeId) override
     {
@@ -120,8 +157,16 @@ private:
     Crypto::P256Keypair mIssuer;
     Crypto::P256Keypair mIntermediateIssuer;
     Crypto::P256Keypair mAnchorIntermediateIssuer;
-    bool mInitialized                    = false;
-    uint32_t mIssuerId                   = 1;
+    bool mInitialized = false;
+    // Set once the three issuer keypairs (mIssuer / mIntermediateIssuer / mAnchorIntermediateIssuer)
+    // have been loaded or generated at least once in this process. Used so that a subsequent
+    // Initialize() under a different per-identity storage namespace reuses the already-loaded keys
+    // (and writes them through to that storage) instead of regenerating fresh keys. This keeps the
+    // anchor intermediate key stable across identities, which is required post-JCM because the
+    // cross-signed ICAC embeds that key and the Fabric-A controller NOC must be signed with it.
+    bool mKeypairsInitialized = false;
+    uint32_t mIssuerId        = 1;
+
     uint32_t mIntermediateIssuerId       = 2;
     uint32_t mAnchorIntermediateIssuerId = 3;
     uint32_t mNow                        = 0;
@@ -139,6 +184,23 @@ private:
     NodeId mNextCaseAdminSubject = kUndefinedNodeId;
     bool mNodeIdRequested        = false;
     uint64_t mIndex              = 0;
+
+    // JF materials received from JFA-A for Fabric-B device migration.
+    bool mHasJFMaterials = false;
+    uint8_t mJFMaterialsICAC[Credentials::kMaxDERCertLength];
+    size_t mJFMaterialsICACLen = 0;
+    uint8_t mJFMaterialsRCAC[Credentials::kMaxDERCertLength];
+    size_t mJFMaterialsRCACLen = 0;
+    uint8_t mJFMaterialsIPK[chip::Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES];
+    size_t mJFMaterialsIPKLen = 0;
+
+    // Single-record (TLV) persistence of the JF materials tuple.
+    CHIP_ERROR EncodeJFMaterialsRecord(chip::ByteSpan icac, chip::ByteSpan rcac, chip::ByteSpan ipk, chip::MutableByteSpan & out);
+    CHIP_ERROR DecodeJFMaterialsRecord(chip::ByteSpan record, chip::ByteSpan & icac, chip::ByteSpan & rcac, chip::ByteSpan & ipk);
+    void DeleteLegacyJFMaterialsKeys();
+
+    // Fabric recorded for the most recent NOC issued by GenerateNOCChain (one commissioning at a time).
+    JointFabric::IssuedFabricRecord mIssuedFabric;
 };
 
 } // namespace CustomCredentialsIssuer
