@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2020-2021 Project CHIP Authors
+ *    Copyright (c) 2020-2026 Project CHIP Authors
  *    Copyright (c) 2013-2017 Nest Labs, Inc.
  *    All rights reserved.
  *
@@ -153,6 +153,18 @@ public:
      */
     virtual void PromptCommissioningFailed(const char * commissioneeName, CHIP_ERROR error) = 0;
 
+    /**
+     * @brief
+     *   Called to notify the user that Fixed Passcode Commissioning has been disabled after
+     *   repeated authentication failures.
+     *
+     * The default implementation does nothing.
+     *
+     *  @param[in]    commissioneeName   The commissioneeName in the DNS-SD advertisement of the requesting commissionee.
+     *
+     */
+    virtual void PromptFixedPasscodeCommissioningLockout(const char * commissioneeName) {}
+
     virtual ~UserPrompter() = default;
 };
 
@@ -162,9 +174,86 @@ struct PasscodeInfo
     uint8_t displayLength;
 };
 
+class DLL_EXPORT FixedPasscodeCommissioningStorageDelegate
+{
+public:
+    /**
+     * @brief
+     *   Called to retrieve the configured Fixed Passcode Commissioning passcode.
+     *
+     * Platform implementations should store this credential using storage with
+     * protection appropriate for setup passcodes. This method is called on the
+     * main CHIP thread and must not block.
+     *
+     *  @param[out]    passcode          The configured passcode.
+     *
+     */
+    virtual CHIP_ERROR GetPasscode(uint32_t & passcode) = 0;
+
+    /**
+     * @brief
+     *   Called to store the configured Fixed Passcode Commissioning passcode.
+     *
+     * Platform implementations should store this credential using storage with
+     * protection appropriate for setup passcodes. This method is called on the
+     * main CHIP thread and must not block.
+     *
+     *  @param[in]    passcode           The passcode to store.
+     *
+     */
+    virtual CHIP_ERROR SetPasscode(uint32_t passcode) = 0;
+
+    /**
+     * @brief
+     *   Called to retrieve whether Fixed Passcode Commissioning is enabled.
+     *
+     *  @param[out]    enabled           The stored enabled state.
+     *
+     */
+    virtual CHIP_ERROR GetEnabled(bool & enabled) = 0;
+
+    /**
+     * @brief
+     *   Called to store whether Fixed Passcode Commissioning is enabled.
+     *
+     *  @param[in]     enabled           The enabled state to store.
+     *
+     */
+    virtual CHIP_ERROR SetEnabled(bool enabled) = 0;
+
+    /**
+     * @brief
+     *   Called to retrieve the consecutive Fixed Passcode Commissioning
+     *   authentication failure count.
+     *
+     *  @param[out]    failureCount      The stored failure count.
+     *
+     */
+    virtual CHIP_ERROR GetAuthenticationFailureCount(uint8_t & failureCount) = 0;
+
+    /**
+     * @brief
+     *   Called to store the consecutive Fixed Passcode Commissioning
+     *   authentication failure count.
+     *
+     *  @param[in]    failureCount       The failure count to store.
+     *
+     */
+    virtual CHIP_ERROR SetAuthenticationFailureCount(uint8_t failureCount) = 0;
+
+    virtual ~FixedPasscodeCommissioningStorageDelegate() = default;
+};
+
 class DLL_EXPORT PasscodeService
 {
 public:
+    static constexpr uint8_t kMaxFixedPasscodeCommissioningFailures = 20;
+
+    PasscodeService() = default;
+    explicit PasscodeService(FixedPasscodeCommissioningStorageDelegate & fixedPasscodeStorage) :
+        mFixedPasscodeStorage(&fixedPasscodeStorage)
+    {}
+
     /**
      * @brief
      *   Called to determine if the given target app is available to the commissionee with the given
@@ -197,6 +286,56 @@ public:
 
     /**
      * @brief
+     *   Returns the passcode to use for Fixed Passcode Commissioning.
+     *
+     * This method is called on the main CHIP thread and must not block. It
+     * returns 0 when the feature is disabled, no storage delegate is
+     * configured, no passcode is available, or the consecutive authentication
+     * failure limit has been reached.
+     */
+    uint32_t GetFixedPasscodeCommissioningPasscode();
+
+    /**
+     * @brief
+     *   Stores the passcode to use for Fixed Passcode Commissioning and resets
+     *   the consecutive authentication failure count.
+     *
+     *  @param[in]     passcode               The passcode to store.
+     *
+     */
+    CHIP_ERROR SetFixedPasscodeCommissioningPasscode(uint32_t passcode);
+
+    /**
+     * @brief
+     *   Enables or disables Fixed Passcode Commissioning. Enabling the feature
+     *   after it was disabled resets the consecutive authentication failure
+     *   count.
+     *
+     *  @param[in]     enabled               The enabled state to store.
+     *  @param[out]    stateChanged          Set to true when the stored state changed.
+     *
+     */
+    CHIP_ERROR SetFixedPasscodeCommissioningEnabled(bool enabled, bool & stateChanged);
+
+    /**
+     * @brief
+     *   Records a Fixed Passcode Commissioning authentication failure.
+     *
+     *  @param[out]    failureLimitReached    Set to true when this call reaches
+     *                                        the failure limit.
+     */
+    CHIP_ERROR RecordFixedPasscodeCommissioningAuthenticationFailure(bool & failureLimitReached);
+
+    /**
+     * @brief
+     *   Resets the consecutive Fixed Passcode Commissioning authentication failure count.
+     *
+     * This method is called on the main CHIP thread and must not block.
+     */
+    CHIP_ERROR ResetFixedPasscodeCommissioningAuthenticationFailures();
+
+    /**
+     * @brief
      *   Called to get the setup passcode from the content app corresponding to the given vendorId/productId.
      *
      * This will be called by the main chip thread so any blocking work should be moved to a separate thread.
@@ -211,6 +350,12 @@ public:
     virtual void FetchCommissionPasscodeFromContentApp(uint16_t vendorId, uint16_t productId, chip::CharSpan rotatingId) = 0;
 
     virtual ~PasscodeService() = default;
+
+private:
+    bool IsFixedPasscodeCommissioningEnabled();
+
+    FixedPasscodeCommissioningStorageDelegate * mFixedPasscodeStorage = nullptr;
+    bool mFixedPasscodeCommissioningLocked                            = false;
 };
 
 class DLL_EXPORT AppInstallationService
@@ -322,6 +467,11 @@ public:
     void OnCommissionerPasscodeReady(UDCClientState state) override;
 
     /**
+     * UserConfirmationProvider callback for FixedPasscodeCommissioningReady.
+     */
+    void OnFixedPasscodeCommissioningReady(UDCClientState state) override;
+
+    /**
      * This method should be called after the user has given consent for commissioning of the client
      * indicated in the UserPrompter's PromptForCommissionOKPermission callback
      */
@@ -367,6 +517,11 @@ public:
      */
     void CommissionWithPasscode(uint32_t passcode);
     void InternalCommissionWithPasscode();
+
+    /**
+     * This method should be called when PASE succeeds for the current commissioning attempt.
+     */
+    void CommissioningPASESucceeded();
 
     /**
      * This method should be called by the commissioner to indicate that commissioning succeeded.
@@ -458,10 +613,11 @@ protected:
     bool mReady          = true; // ready to start commissioning
     bool mPendingConsent = false;
     char mCurrentInstance[chip::Dnssd::Commission::kInstanceNameMaxLength + 1];
-    uint16_t mVendorId  = 0;
-    uint16_t mProductId = 0;
-    NodeId mNodeId      = 0;
-    uint32_t mPasscode  = 0;
+    uint16_t mVendorId                           = 0;
+    uint16_t mProductId                          = 0;
+    NodeId mNodeId                               = 0;
+    uint32_t mPasscode                           = 0;
+    uint32_t mFixedPasscodeCommissioningPasscode = 0;
     std::string mRotatingId;
 
     UserDirectedCommissioningServer * mUdcServer           = nullptr;

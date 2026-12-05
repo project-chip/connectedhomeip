@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2020-2022 Project CHIP Authors
+ *    Copyright (c) 2020-2026 Project CHIP Authors
  *    Copyright (c) 2019 Google LLC.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -240,6 +240,9 @@ bool FormatCHIPError(char * buf, uint16_t bufSize, CHIP_ERROR err)
         break;
     case CHIP_ERROR_INVALID_PASE_PARAMETER.AsInteger():
         desc = "Invalid PASE parameter";
+        break;
+    case CHIP_ERROR_PASE_AUTHENTICATION_FAILED.AsInteger():
+        desc = "PASE authentication failed";
         break;
     case CHIP_ERROR_INVALID_USE_OF_SESSION_KEY.AsInteger():
         desc = "Invalid use of session key";
