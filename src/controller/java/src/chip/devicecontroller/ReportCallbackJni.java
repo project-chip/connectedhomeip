@@ -20,25 +20,101 @@ package chip.devicecontroller;
 import chip.devicecontroller.model.ChipAttributePath;
 import chip.devicecontroller.model.ChipEventPath;
 import chip.devicecontroller.model.NodeState;
+import java.util.ArrayDeque;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 
 /** JNI wrapper callback class for {@link ReportCallback}. */
 public class ReportCallbackJni {
+  private static final ExecutorService CALLBACK_EXECUTOR =
+      Executors.newCachedThreadPool(
+          new ThreadFactory() {
+            private final AtomicInteger threadNumber = new AtomicInteger(1);
+
+            @Override
+            public Thread newThread(Runnable runnable) {
+              Thread thread =
+                  new Thread(runnable, "MatterReportCallback-" + threadNumber.getAndIncrement());
+              thread.setDaemon(true);
+              return thread;
+            }
+          });
+
+  private static final class SerialExecutor implements Executor {
+    private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
+    private final Executor executor;
+    @Nullable private Runnable active;
+
+    SerialExecutor(Executor executor) {
+      this.executor = executor;
+    }
+
+    @Override
+    public synchronized void execute(Runnable command) {
+      tasks.offer(() -> {
+        try {
+          command.run();
+        } finally {
+          scheduleNext();
+        }
+      });
+      if (active == null) {
+        scheduleNext();
+      }
+    }
+
+    private synchronized void scheduleNext() {
+      active = tasks.poll();
+      if (active != null) {
+        boolean submitted = false;
+        try {
+          executor.execute(active);
+          submitted = true;
+        } finally {
+          if (!submitted) {
+            active = null;
+          }
+        }
+      }
+    }
+  }
+
   @Nullable private SubscriptionEstablishedCallback wrappedSubscriptionEstablishedCallback;
   @Nullable private ResubscriptionAttemptCallback wrappedResubscriptionAttemptCallback;
   private ReportCallback wrappedReportCallback;
+  private final Executor callbackExecutor;
   private long callbackHandle;
   @Nullable private NodeState nodeState;
 
   public ReportCallbackJni(
       @Nullable SubscriptionEstablishedCallback subscriptionEstablishedCallback,
       ReportCallback reportCallback,
-      ResubscriptionAttemptCallback resubscriptionAttemptCallback) {
+      @Nullable ResubscriptionAttemptCallback resubscriptionAttemptCallback) {
+    this(
+        subscriptionEstablishedCallback,
+        reportCallback,
+        resubscriptionAttemptCallback,
+        /* initNative= */ true);
+  }
+
+  // Package-private constructor for JVM unit tests without loading libCHIPController.so.
+  ReportCallbackJni(
+      @Nullable SubscriptionEstablishedCallback subscriptionEstablishedCallback,
+      ReportCallback reportCallback,
+      @Nullable ResubscriptionAttemptCallback resubscriptionAttemptCallback,
+      boolean initNative) {
     this.wrappedSubscriptionEstablishedCallback = subscriptionEstablishedCallback;
     this.wrappedReportCallback = reportCallback;
     this.wrappedResubscriptionAttemptCallback = resubscriptionAttemptCallback;
+    this.callbackExecutor = new SerialExecutor(CALLBACK_EXECUTOR);
     this.callbackHandle =
-        newCallback(subscriptionEstablishedCallback, resubscriptionAttemptCallback);
+        initNative
+            ? newCallback(subscriptionEstablishedCallback, resubscriptionAttemptCallback)
+            : 0;
   }
 
   long getCallbackHandle() {
@@ -57,14 +133,30 @@ public class ReportCallbackJni {
   }
 
   private void onReportEnd() {
-    if (nodeState != null) {
-      wrappedReportCallback.onReport(nodeState);
-    }
+    NodeState completedNodeState = nodeState;
     nodeState = null;
+    if (completedNodeState != null) {
+      callbackExecutor.execute(() -> wrappedReportCallback.onReport(completedNodeState));
+    }
   }
 
   private NodeState getNodeState() {
     return nodeState;
+  }
+
+  private void onSubscriptionEstablished(long subscriptionId) {
+    SubscriptionEstablishedCallback callback = wrappedSubscriptionEstablishedCallback;
+    if (callback != null) {
+      callbackExecutor.execute(() -> callback.onSubscriptionEstablished(subscriptionId));
+    }
+  }
+
+  private void onResubscriptionAttempt(long terminationCause, long nextResubscribeIntervalMsec) {
+    ResubscriptionAttemptCallback callback = wrappedResubscriptionAttemptCallback;
+    if (callback != null) {
+      callbackExecutor.execute(
+          () -> callback.onResubscriptionAttempt(terminationCause, nextResubscribeIntervalMsec));
+    }
   }
 
   private void onError(
@@ -77,16 +169,17 @@ public class ReportCallbackJni {
       long eventClusterId,
       long eventId,
       Exception e) {
-    wrappedReportCallback.onError(
+    ChipAttributePath attributePath =
         isAttributePath
             ? ChipAttributePath.newInstance(attributeEndpointId, attributeClusterId, attributeId)
-            : null,
-        isEventPath ? ChipEventPath.newInstance(eventEndpointId, eventClusterId, eventId) : null,
-        e);
+            : null;
+    ChipEventPath eventPath =
+        isEventPath ? ChipEventPath.newInstance(eventEndpointId, eventClusterId, eventId) : null;
+    callbackExecutor.execute(() -> wrappedReportCallback.onError(attributePath, eventPath, e));
   }
 
   private void onDone() {
-    wrappedReportCallback.onDone();
+    callbackExecutor.execute(() -> wrappedReportCallback.onDone());
   }
 
   // TODO(#8578): Replace finalizer with PhantomReference.
