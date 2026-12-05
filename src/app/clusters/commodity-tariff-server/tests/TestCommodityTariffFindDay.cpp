@@ -22,17 +22,6 @@
 
 using namespace chip::app::Clusters::CommodityTariff;
 
-// Stub for the real implementation in src/platform/LockTracker.cpp, which this test does not
-// link: commodity-tariff-server.cpp's other (untested) methods reference it, but FindDay()
-// and DayIsValid() do not call into the lock tracker at all.
-namespace chip {
-namespace Platform {
-namespace Internal {
-void AssertChipStackLockedByCurrentThread(const char *, int) {}
-} // namespace Internal
-} // namespace Platform
-} // namespace chip
-
 // Utils::FindDay() and Utils::DayIsValid() have external linkage but no header
 // declaration, since they are implementation details of commodity-tariff-server.cpp.
 // Declare them here to link against the real definitions for white-box testing.
