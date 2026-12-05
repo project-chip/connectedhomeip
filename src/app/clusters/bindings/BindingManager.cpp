@@ -20,6 +20,7 @@
 #include <credentials/FabricTable.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/Scoped.h>
 
 namespace chip {
 namespace app {
@@ -28,6 +29,32 @@ namespace Binding {
 
 Manager Manager::sBindingManager;
 
+Manager::~Manager()
+{
+    Shutdown();
+}
+
+void Manager::Shutdown()
+{
+    VerifyOrReturn(!mIsShuttingDown);
+    mIsShuttingDown = true;
+    if (mInitParams.mFabricTable != nullptr)
+    {
+        mInitParams.mFabricTable->RemoveFabricDelegate(this);
+    }
+    while (!mConnectionCallbacks.Empty())
+    {
+        auto * callback = &*mConnectionCallbacks.begin();
+        mConnectionCallbacks.Remove(callback);
+        Platform::Delete(callback);
+    }
+    mPendingNotificationMap.Shutdown();
+    mPendingNotificationMap.RegisterPendingNotificationContextReleaseHandler(nullptr);
+    mBoundDeviceChangedHandler = nullptr;
+    mBindingTable.SetPersistentStorage(nullptr);
+    mInitParams = {};
+}
+
 CHIP_ERROR Manager::UnicastBindingCreated(uint8_t fabricIndex, NodeId nodeId)
 {
     return EstablishConnection(ScopedNodeId(nodeId, fabricIndex));
@@ -35,12 +62,15 @@ CHIP_ERROR Manager::UnicastBindingCreated(uint8_t fabricIndex, NodeId nodeId)
 
 CHIP_ERROR Manager::UnicastBindingRemoved(uint8_t bindingEntryId)
 {
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
+    ScopedChange removing(mRemovingBindings, true);
     mPendingNotificationMap.RemoveEntry(bindingEntryId);
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR Manager::Init(const ManagerInitParams & params)
 {
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(params.mCASESessionManager != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(params.mFabricTable != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(params.mStorage != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
@@ -77,72 +107,86 @@ CHIP_ERROR Manager::Init(const ManagerInitParams & params)
 
 CHIP_ERROR Manager::EstablishConnection(const ScopedNodeId & nodeId)
 {
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(mInitParams.mCASESessionManager != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
-    mLastSessionEstablishmentError = CHIP_NO_ERROR;
-    auto * connectionCallback      = Platform::New<ConnectionCallback>(*this);
-    VerifyOrReturnError(connectionCallback != nullptr, CHIP_ERROR_NO_MEMORY);
-
-    mInitParams.mCASESessionManager->FindOrEstablishSession(nodeId, connectionCallback->GetOnDeviceConnected(),
-                                                            connectionCallback->GetOnDeviceConnectionFailure());
-    if (mLastSessionEstablishmentError == CHIP_ERROR_NO_MEMORY)
+    CHIP_ERROR error = StartSessionEstablishment(nodeId);
+    if (error == CHIP_ERROR_NO_MEMORY)
     {
-        // Release the least recently used entry
         ScopedNodeId peerToRemove;
         if (mPendingNotificationMap.FindLRUConnectPeer(peerToRemove) == CHIP_NO_ERROR)
         {
             mPendingNotificationMap.RemoveAllEntriesForNode(peerToRemove);
-
-            // Now retry
-            mLastSessionEstablishmentError = CHIP_NO_ERROR;
-            // At this point connectionCallback is null since it deletes itself when the callback is called.
-            connectionCallback = Platform::New<ConnectionCallback>(*this);
-            VerifyOrReturnError(connectionCallback != nullptr, CHIP_ERROR_NO_MEMORY);
-            mInitParams.mCASESessionManager->FindOrEstablishSession(nodeId, connectionCallback->GetOnDeviceConnected(),
-                                                                    connectionCallback->GetOnDeviceConnectionFailure());
+            error = StartSessionEstablishment(nodeId);
         }
     }
-    return mLastSessionEstablishmentError;
+    if (error != CHIP_NO_ERROR)
+    {
+        HandleDeviceConnectionFailure(nodeId, error);
+    }
+    return error;
+}
+
+CHIP_ERROR Manager::StartSessionEstablishment(const ScopedNodeId & nodeId)
+{
+    std::optional<CHIP_ERROR> synchronousResult;
+    auto * connectionCallback = Platform::New<ConnectionCallback>(*this, nodeId, synchronousResult);
+    VerifyOrReturnError(connectionCallback != nullptr, CHIP_ERROR_NO_MEMORY);
+    mInitParams.mCASESessionManager->FindOrEstablishSession(nodeId, connectionCallback->GetOnDeviceConnected(),
+                                                            connectionCallback->GetOnDeviceConnectionFailure());
+    if (!synchronousResult.has_value())
+    {
+        connectionCallback->SetAsynchronous();
+    }
+    return synchronousResult.value_or(CHIP_NO_ERROR);
 }
 
 void Manager::HandleDeviceConnected(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle)
 {
-    FabricIndex fabricToRemove = kUndefinedFabricIndex;
-    NodeId nodeToRemove        = kUndefinedNodeId;
-
-    // Note: not using a const ref here, because the mPendingNotificationMap
-    // iterator returns things by value anyway.
-    for (PendingNotificationEntry pendingNotification : mPendingNotificationMap)
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end(); ++it)
     {
-        TableEntry entry = mBindingTable.GetAt(pendingNotification.mBindingEntryId);
-
-        if (sessionHandle->GetPeer() == ScopedNodeId(entry.nodeId, entry.fabricIndex))
+        if (it->type != MATTER_UNICAST_BINDING || sessionHandle->GetPeer() != ScopedNodeId(it->nodeId, it->fabricIndex))
         {
-            fabricToRemove = entry.fabricIndex;
-            nodeToRemove   = entry.nodeId;
-            OperationalDeviceProxy device(&exchangeMgr, sessionHandle);
-            mBoundDeviceChangedHandler(entry, &device, pendingNotification.mContext->GetContext());
+            continue;
+        }
+        for (PendingNotificationEntry pending : mPendingNotificationMap)
+        {
+            if (pending.mBindingEntryId == it.GetIndex())
+            {
+                const TableEntry entry = *it;
+                auto * context         = pending.mContext;
+                context->IncrementConsumersNumber();
+                mPendingNotificationMap.RemoveEntry(pending.mBindingEntryId, CHIP_NO_ERROR);
+                OperationalDeviceProxy device(&exchangeMgr, sessionHandle);
+                mBoundDeviceChangedHandler(entry, &device, context->GetContext());
+                context->DecrementConsumersNumber();
+                break;
+            }
         }
     }
-
-    mPendingNotificationMap.RemoveAllEntriesForNode(ScopedNodeId(nodeToRemove, fabricToRemove));
 }
 
 void Manager::HandleDeviceConnectionFailure(const ScopedNodeId & peerId, CHIP_ERROR error)
 {
-    // Simply release the entry, the connection will be re-established as needed.
     ChipLogError(AppServer, "Failed to establish connection to node 0x" ChipLogFormatX64, ChipLogValueX64(peerId.GetNodeId()));
-    mLastSessionEstablishmentError = error;
-    // We don't release the entry when connection fails, because inside
-    // BindingManager::EstablishConnection we may try again the connection.
-    // TODO(#22173): The logic in there doesn't actually make any sense with how
-    // mPendingNotificationMap and CASESessionManager are implemented today.
+    for (auto it = mConnectionCallbacks.begin(); it != mConnectionCallbacks.end();)
+    {
+        auto * callback = &*it++;
+        if (callback->GetPeer() == peerId)
+        {
+            mConnectionCallbacks.Remove(callback);
+            Platform::Delete(callback);
+        }
+    }
+    mPendingNotificationMap.FailCommandsForNode(peerId, error);
 }
 
 void Manager::FabricRemoved(FabricIndex fabricIndex)
 {
+    VerifyOrReturn(!mIsShuttingDown);
     VerifyOrDie(mInitParams.mCASESessionManager != nullptr);
 
+    ScopedChange removing(mRemovingBindings, true);
     mPendingNotificationMap.RemoveAllEntriesForFabric(fabricIndex);
 
     // TODO(#18436): NOC cluster should handle fabric removal without needing binding manager
@@ -153,7 +197,17 @@ void Manager::FabricRemoved(FabricIndex fabricIndex)
 CHIP_ERROR Manager::NotifyBoundClusterChanged(EndpointId endpoint, ClusterId cluster, void * context)
 {
     VerifyOrReturnError(mInitParams.mFabricTable != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!mIsShuttingDown && !mRemovingBindings && !mPendingNotificationMap.IsShuttingDown(),
+                        CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(mBoundDeviceChangedHandler != nullptr, CHIP_ERROR_HANDLER_NOT_SET);
+
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end(); ++it)
+    {
+        if (it->local == endpoint && it->clusterId.value_or(cluster) == cluster && it->type == MATTER_UNICAST_BINDING)
+        {
+            VerifyOrReturnError(!mPendingNotificationMap.HasPendingCommand(it.GetIndex()), CHIP_ERROR_BUSY);
+        }
+    }
 
     auto * bindingContext = mPendingNotificationMap.NewPendingNotificationContext(context);
     VerifyOrReturnError(bindingContext != nullptr, CHIP_ERROR_NO_MEMORY);
@@ -193,8 +247,60 @@ CHIP_ERROR Manager::NotifyBoundClusterChanged(EndpointId endpoint, ClusterId clu
     return CHIP_NO_ERROR;
 }
 
+CHIP_ERROR Manager::DispatchCommand(EndpointId endpoint, ClusterId cluster, void * context,
+                                    PendingCommandFailureHandler failureHandler)
+{
+    VerifyOrReturnError(mInitParams.mFabricTable != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!mIsShuttingDown && !mRemovingBindings && !mPendingNotificationMap.IsShuttingDown(),
+                        CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mBoundDeviceChangedHandler != nullptr, CHIP_ERROR_HANDLER_NOT_SET);
+    VerifyOrReturnError(failureHandler != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end(); ++it)
+    {
+        if (it->local == endpoint && it->clusterId.value_or(cluster) == cluster && it->type == MATTER_UNICAST_BINDING)
+        {
+            VerifyOrReturnError(!mPendingNotificationMap.HasPendingNotification(it.GetIndex()), CHIP_ERROR_BUSY);
+        }
+    }
+    auto * pending = mPendingNotificationMap.NewPendingNotificationContext(context, failureHandler);
+    VerifyOrReturnError(pending != nullptr, CHIP_ERROR_NO_MEMORY);
+    pending->IncrementConsumersNumber();
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end(); ++it)
+    {
+        if (it->local == endpoint && it->clusterId.value_or(cluster) == cluster && it->type == MATTER_UNICAST_BINDING)
+        {
+            VerifyOrDie(mPendingNotificationMap.AddPendingNotification(it.GetIndex(), pending) == CHIP_NO_ERROR);
+        }
+    }
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end(); ++it)
+    {
+        if (it->local != endpoint || it->clusterId.value_or(cluster) != cluster)
+        {
+            continue;
+        }
+        if (it->type == MATTER_MULTICAST_BINDING)
+        {
+            mBoundDeviceChangedHandler(*it, nullptr, context);
+        }
+        else if (it->type == MATTER_UNICAST_BINDING)
+        {
+            for (PendingNotificationEntry entry : mPendingNotificationMap)
+            {
+                if (entry.mBindingEntryId == it.GetIndex() && entry.mContext == pending)
+                {
+                    (void) EstablishConnection(ScopedNodeId(it->nodeId, it->fabricIndex));
+                    break;
+                }
+            }
+        }
+    }
+    pending->DecrementConsumersNumber();
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR Manager::AddBindingEntry(const Binding::TableEntry & entry)
 {
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     CHIP_ERROR err = mBindingTable.Add(entry);
     if (err == CHIP_ERROR_NO_MEMORY)
     {

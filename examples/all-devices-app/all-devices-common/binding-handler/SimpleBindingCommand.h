@@ -19,8 +19,10 @@
 #pragma once
 
 #include <binding-handler/BindingCommand.h>
+#include <binding-handler/BindingCommandResponse.h>
 #include <controller/InvokeInteraction.h>
 #include <lib/core/CHIPError.h>
+#include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 
@@ -35,11 +37,11 @@ namespace app {
  * Reusable BindingCommand for standard ZAP-generated cluster commands.
  *
  * Sends unicast targets an InvokeCommandRequest and group targets an InvokeGroupCommandRequest, and
- * logs the result.
+ * reports one completion per target through options.onComplete. Failures are also logged.
  *
  * Commands that require a timed invoke (CommandType::MustUseTimedInvoke()) are sent to unicast targets
  * with a kTimedInvokeTimeoutMs timeout. Group targets are skipped for these commands because group
- * invokes cannot be timed.
+ * invokes cannot be timed. Skipped targets complete with CHIP_ERROR_INVALID_ARGUMENT.
  *
  * @tparam CommandType Standard cluster command struct, e.g.:
  *         - Clusters::Chime::Commands::PlayChimeSound::Type
@@ -52,68 +54,72 @@ class SimpleBindingCommand : public BindingCommand
 public:
     static constexpr uint16_t kTimedInvokeTimeoutMs = 10000;
 
-    explicit SimpleBindingCommand(const CommandType & command) : mCommand(command) {}
-    explicit SimpleBindingCommand(CommandType && command) : mCommand(std::move(command)) {}
+    explicit SimpleBindingCommand(const CommandType & command, BindingCommandOptions options = {}) :
+        mCommand(command), mOptions(options)
+    {}
+    explicit SimpleBindingCommand(CommandType && command, BindingCommandOptions options = {}) :
+        mCommand(std::move(command)), mOptions(options)
+    {}
 
     ClusterId GetClusterId() const override { return CommandType::GetClusterId(); }
 
+    void Failed(const Clusters::Binding::TableEntry & target, CHIP_ERROR error) override
+    {
+        BindingCommand::Failed(target, error);
+        mOptions.onComplete(target, error);
+    }
+
     void Dispatch(const BindingTarget & target) override
     {
+        const auto callback = mOptions.onComplete;
         if (const auto * unicast = std::get_if<UnicastBindingTarget>(&target))
         {
-            auto onSuccess = [](const ConcreteCommandPath & commandPath, const StatusIB & status, const auto & dataResponse) {
-                (void) status;
-                (void) dataResponse;
-                ChipLogProgress(AppServer, "Binding command (0x%" PRIx32 ", 0x%" PRIx32 ") succeeded on endpoint %u",
-                                CommandType::GetClusterId(), CommandType::GetCommandId(), commandPath.mEndpointId);
-            };
-
-            auto onFailure = [](CHIP_ERROR error) {
-                ChipLogError(AppServer, "Binding command (0x%" PRIx32 ", 0x%" PRIx32 ") failed: %" CHIP_ERROR_FORMAT,
-                             CommandType::GetClusterId(), CommandType::GetCommandId(), error.Format());
-            };
-
-            CHIP_ERROR err;
+            VerifyOrReturn(!unicast->session->IsGroupSession(), Failed(unicast->binding, CHIP_ERROR_INVALID_ARGUMENT));
+            auto response = Platform::MakeUnique<BindingCommandResponse>(
+                *unicast, callback, BindingCommandResponse::DecodeResponse<typename CommandType::ResponseType>,
+                CommandType::MustUseTimedInvoke());
+            VerifyOrReturn(response != nullptr, Failed(unicast->binding, CHIP_ERROR_NO_MEMORY));
+            Optional<uint16_t> timedTimeout;
             if constexpr (CommandType::MustUseTimedInvoke())
             {
-                err = Controller::InvokeCommandRequest(&unicast->exchangeManager, unicast->session, unicast->endpoint, mCommand,
-                                                       onSuccess, onFailure, kTimedInvokeTimeoutMs);
+                timedTimeout.SetValue(kTimedInvokeTimeoutMs);
+            }
+            CommandPathParams path{ unicast->binding.remote, 0, CommandType::GetClusterId(), CommandType::GetCommandId(),
+                                    CommandPathFlags::kEndpointIdValid };
+            auto & sender    = response->GetCommandSender();
+            CHIP_ERROR error = sender.AddRequestData(path, mCommand, timedTimeout);
+            if (error == CHIP_NO_ERROR)
+            {
+                error = sender.SendCommandRequest(unicast->session, MakeOptional(mOptions.responseTimeout));
+            }
+            if (error != CHIP_NO_ERROR)
+            {
+                response->Complete(error);
             }
             else
             {
-                err = Controller::InvokeCommandRequest(&unicast->exchangeManager, unicast->session, unicast->endpoint, mCommand,
-                                                       onSuccess, onFailure);
-            }
-            if (err != CHIP_NO_ERROR)
-            {
-                ChipLogError(AppServer, "Failed to invoke binding command: %" CHIP_ERROR_FORMAT, err.Format());
+                response.release();
             }
         }
         else if (const auto * group = std::get_if<GroupBindingTarget>(&target))
         {
-            if constexpr (CommandType::MustUseTimedInvoke())
+            CHIP_ERROR error = CHIP_ERROR_INVALID_ARGUMENT;
+            if constexpr (!CommandType::MustUseTimedInvoke())
             {
-                ChipLogError(AppServer, "Timed binding command (0x%" PRIx32 ", 0x%" PRIx32 ") cannot be sent to group %u; skipped",
-                             CommandType::GetClusterId(), CommandType::GetCommandId(), group->groupId);
+                error = Controller::InvokeGroupCommandRequest(&group->exchangeManager, group->binding.fabricIndex,
+                                                              group->binding.groupId, mCommand);
             }
-            else
+            if (error != CHIP_NO_ERROR)
             {
-                CHIP_ERROR err =
-                    Controller::InvokeGroupCommandRequest(&group->exchangeManager, group->fabricIndex, group->groupId, mCommand);
-                if (err != CHIP_NO_ERROR)
-                {
-                    ChipLogError(AppServer, "Failed to invoke binding group command: %" CHIP_ERROR_FORMAT, err.Format());
-                }
-                else
-                {
-                    ChipLogProgress(AppServer, "Binding group command sent to group %u", group->groupId);
-                }
+                ChipLogError(AppServer, "Binding group command failed: %" CHIP_ERROR_FORMAT, error.Format());
             }
+            callback(group->binding, error);
         }
     }
 
 private:
     CommandType mCommand;
+    BindingCommandOptions mOptions;
 };
 
 } // namespace app
