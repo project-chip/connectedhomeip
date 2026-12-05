@@ -199,22 +199,36 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
             deviceNOCCv.notify_one();
             break;
         }
-        deviceNOCStatus = CHIP_NO_ERROR;
         // Reset the spans to full buffer capacity before copying.
-        deviceNOCSpan = MutableByteSpan(deviceNOCBuf, sizeof(deviceNOCBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(
-            ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), deviceNOCSpan);
-        // JFC-B also returns the JF materials it holds (cross-signed ICAC, Fabric-A RCAC, IPK)
-        // so JFA-B can populate the AddTrustedRootCertificate / AddNOC commands.
+        deviceNOCSpan  = MutableByteSpan(deviceNOCBuf, sizeof(deviceNOCBuf));
         deviceICACSpan = MutableByteSpan(deviceICACBuf, sizeof(deviceICACBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(ByteSpan(responseBytes.icac_bytes.bytes, responseBytes.icac_bytes.size),
-                                                       deviceICACSpan);
         deviceRCACSpan = MutableByteSpan(deviceRCACBuf, sizeof(deviceRCACBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(ByteSpan(responseBytes.rcac_bytes.bytes, responseBytes.rcac_bytes.size),
-                                                       deviceRCACSpan);
-        deviceIPKSpan = MutableByteSpan(deviceIPKBuf, sizeof(deviceIPKBuf));
-        TEMPORARY_RETURN_IGNORED CopySpanToMutableSpan(ByteSpan(responseBytes.ipk_bytes.bytes, responseBytes.ipk_bytes.size),
-                                                       deviceIPKSpan);
+        deviceIPKSpan  = MutableByteSpan(deviceIPKBuf, sizeof(deviceIPKBuf));
+        // JFC-B also returns the JF materials it holds (cross-signed ICAC, Fabric-A RCAC, IPK)
+        // so JFA-B can populate the AddTrustedRootCertificate / AddNOC commands. A copy that
+        // fails is reported to GetNOCForDevice so the migration stops before any device write.
+        deviceNOCStatus = CopySpanToMutableSpan(
+            ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), deviceNOCSpan);
+        if (deviceNOCStatus == CHIP_NO_ERROR)
+        {
+            deviceNOCStatus = CopySpanToMutableSpan(ByteSpan(responseBytes.icac_bytes.bytes, responseBytes.icac_bytes.size),
+                                                    deviceICACSpan);
+        }
+        if (deviceNOCStatus == CHIP_NO_ERROR)
+        {
+            deviceNOCStatus = CopySpanToMutableSpan(ByteSpan(responseBytes.rcac_bytes.bytes, responseBytes.rcac_bytes.size),
+                                                    deviceRCACSpan);
+        }
+        if (deviceNOCStatus == CHIP_NO_ERROR)
+        {
+            deviceNOCStatus = CopySpanToMutableSpan(ByteSpan(responseBytes.ipk_bytes.bytes, responseBytes.ipk_bytes.size),
+                                                    deviceIPKSpan);
+        }
+        if (deviceNOCStatus != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "ResponseStream: DEVICE_NOC reply does not fit: %" CHIP_ERROR_FORMAT,
+                         deviceNOCStatus.Format());
+        }
         deviceNOCReceived = true;
         deviceNOCCv.notify_one();
         break;
@@ -537,6 +551,18 @@ CHIP_ERROR JointFabric::GetNOCForDevice(chip::NodeId deviceNodeId, chip::ByteSpa
 
     // JFC-B answered with a signing error: end the wait with it instead of a timeout.
     ReturnErrorOnFailure(deviceNOCStatus);
+
+    // A success reply must carry the full tuple: the caller writes the RCAC to the device before
+    // it uses the ICAC and IPK, so an incomplete reply is rejected before any device write.
+    if (deviceNOCSpan.empty() || deviceICACSpan.empty() || deviceRCACSpan.empty() ||
+        deviceIPKSpan.size() != Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES)
+    {
+        ChipLogError(JointFabric, "GetNOCForDevice: incomplete reply (NOC %u, ICAC %u, RCAC %u, IPK %u bytes)",
+                     static_cast<unsigned>(deviceNOCSpan.size()), static_cast<unsigned>(deviceICACSpan.size()),
+                     static_cast<unsigned>(deviceRCACSpan.size()), static_cast<unsigned>(deviceIPKSpan.size()));
+        return CHIP_ERROR_INVALID_MESSAGE_LENGTH;
+    }
+
     ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceNOCSpan.data(), deviceNOCSpan.size()), noc));
     ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceICACSpan.data(), deviceICACSpan.size()), icac));
     ReturnErrorOnFailure(CopySpanToMutableSpan(ByteSpan(deviceRCACSpan.data(), deviceRCACSpan.size()), rcac));
