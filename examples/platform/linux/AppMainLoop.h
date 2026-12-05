@@ -22,7 +22,8 @@ public:
     /**
      * Stop the above `RunMainLoop` function.
      *
-     * Generally should contain at least a
+     * Invoked on the Matter event loop thread (not from POSIX async-signal context)
+     * when a termination signal arrives. Generally should contain at least a
      *
      *    Server::GetInstance().GenerateShutDownEvent()
      *
