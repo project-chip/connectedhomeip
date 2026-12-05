@@ -112,4 +112,57 @@ TEST_F(TestCommodityTariffFindDay, SingleCalendarPeriodAppliesToEveryLaterDay)
     EXPECT_TRUE(Utils::DayIsValid(&oneYearLater));
 }
 
+// With two CalendarPeriods, the active one for a target day is the last whose StartDate is on
+// or before that day: the loop over GetCalendarPeriods() has to stop at the second period
+// instead of adopting it early for days that still belong to the first.
+TEST_F(TestCommodityTariffFindDay, SecondCalendarPeriodOnlyAppliesFromItsOwnStartDay)
+{
+    Delegate delegate;
+
+    constexpr uint32_t kT0 = 1000 * kSecondsPerDay + 10 * 3600;
+    CommitValue(delegate, Delegate::CommodityTariffAttrTypeEnum::kStartDate, chip::app::DataModel::MakeNullable(kT0));
+
+    const uint32_t firstPeriodDayEntryIds[]  = { 10, 20 };
+    const uint32_t secondPeriodDayEntryIds[] = { 30, 40 };
+    Structs::DayPatternStruct::Type dayPatterns[2];
+    dayPatterns[0].dayPatternID = 1;
+    dayPatterns[0].daysOfWeek   = static_cast<chip::BitMask<DayPatternDayOfWeekBitmap>>(0x7F); // every day
+    dayPatterns[0].dayEntryIDs  = firstPeriodDayEntryIds;
+    dayPatterns[1].dayPatternID = 2;
+    dayPatterns[1].daysOfWeek   = static_cast<chip::BitMask<DayPatternDayOfWeekBitmap>>(0x7F); // every day
+    dayPatterns[1].dayEntryIDs  = secondPeriodDayEntryIds;
+    CommitValue(delegate, Delegate::CommodityTariffAttrTypeEnum::kDayPatterns,
+                chip::app::DataModel::MakeNullable(chip::app::DataModel::List<Structs::DayPatternStruct::Type>(dayPatterns)));
+
+    constexpr uint32_t kSecondPeriodStart = kT0 + 5 * kSecondsPerDay + 3600;
+    const uint32_t firstPeriodPatternIds[]  = { 1 };
+    const uint32_t secondPeriodPatternIds[] = { 2 };
+    Structs::CalendarPeriodStruct::Type calendarPeriods[2];
+    calendarPeriods[0].startDate.SetNonNull(kT0);
+    calendarPeriods[0].dayPatternIDs = firstPeriodPatternIds;
+    calendarPeriods[1].startDate.SetNonNull(kSecondPeriodStart);
+    calendarPeriods[1].dayPatternIDs = secondPeriodPatternIds;
+    CommitValue(
+        delegate, Delegate::CommodityTariffAttrTypeEnum::kCalendarPeriods,
+        chip::app::DataModel::MakeNullable(chip::app::DataModel::List<Structs::CalendarPeriodStruct::Type>(calendarPeriods)));
+
+    Instance::CurrentTariffAttrsCtx ctx;
+    ctx.mTariffProvider = &delegate;
+    ctx.mEndpointId     = 1;
+
+    const uint32_t secondPeriodDayStart = kSecondPeriodStart - (kSecondPeriodStart % kSecondsPerDay);
+
+    // Still the first period's day: must use its pattern, not adopt the second period early.
+    auto dayBeforeSecondPeriod = Utils::FindDay(ctx, secondPeriodDayStart - kSecondsPerDay + 1);
+    ASSERT_TRUE(Utils::DayIsValid(&dayBeforeSecondPeriod));
+    ASSERT_EQ(dayBeforeSecondPeriod.dayEntryIDs.size(), 2u);
+    EXPECT_EQ(dayBeforeSecondPeriod.dayEntryIDs[0], 10u);
+
+    // From the second period's own start day onward, its pattern applies.
+    auto onSecondPeriod = Utils::FindDay(ctx, secondPeriodDayStart + 1);
+    ASSERT_TRUE(Utils::DayIsValid(&onSecondPeriod));
+    ASSERT_EQ(onSecondPeriod.dayEntryIDs.size(), 2u);
+    EXPECT_EQ(onSecondPeriod.dayEntryIDs[0], 30u);
+}
+
 } // namespace
