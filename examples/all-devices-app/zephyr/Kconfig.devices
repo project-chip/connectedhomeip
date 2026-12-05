@@ -83,6 +83,9 @@ config ALL_DEVICES_DEVICE_ELECTRICAL_ENERGY_TARIFF
 config ALL_DEVICES_DEVICE_ELECTRICAL_SENSOR
 	bool "Electrical sensor"
 
+config ALL_DEVICES_DEVICE_ELECTRICAL_SURGE_PROTECTOR
+	bool "Electrical surge protector"
+
 config ALL_DEVICES_DEVICE_EXTENDED_COLOR_LIGHT
 	bool "Extended color light"
 

@@ -246,6 +246,13 @@ class TestCHIPTestBase(unittest.TestCase):
             home.query_api("non_json")
         self.assertIsInstance(ctx.exception, requests.exceptions.RequestException)
 
+    def test_query_api_404_raises_http_error_with_404_status(self):
+        home = self._make_home()
+        with self.assertRaises(requests.exceptions.HTTPError) as ctx:
+            home.query_api("missing_endpoint")
+        self.assertIsNotNone(ctx.exception.response)
+        self.assertEqual(ctx.exception.response.status_code, 404)
+
     def test_wait_for_device_output_stalled_headers(self):
         self.state["log_mode"] = "stalled_headers"
         home = self._make_home()

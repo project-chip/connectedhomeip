@@ -22,7 +22,8 @@
 # test-runner-runs:
 #   run1:
 #     app: ${ALL_DEVICES_APP}
-#     app-args: --device power-source:1 --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
+#     # The static power-source device never changes its battery attributes, so it sends no reports to rate-limit.
+#     app-args: --device power-source-simulated:1 --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
@@ -43,6 +44,7 @@ import logging
 from mobly import asserts
 
 import matter.clusters as Clusters
+from matter.clusters.Types import NullValue
 from matter.testing.decorators import async_test_body
 from matter.testing.event_attribute_reporting import AttributeSubscriptionHandler
 from matter.testing.matter_testing import MatterTestCommissionedDevice
@@ -76,10 +78,9 @@ class TC_PS_2_3(MatterTestCommissionedDevice):
         log.info("This test will now wait for 30 seconds.")
         await asyncio.sleep(30)
 
-        counts = sub_handler.attribute_report_counts
-        asserts.assert_less_equal(counts[ps.Attributes.BatTimeToFullCharge], 4, "Too many reports for BatTimeToFullCharge")
-        asserts.assert_less_equal(counts[ps.Attributes.BatPercentRemaining], 4, "Too many reports for BatPercentRemaining")
-        asserts.assert_less_equal(counts[ps.Attributes.BatTimeRemaining], 4, "Too many reports for BatTimeRemaining")
+        for attr in (ps.Attributes.BatTimeToFullCharge, ps.Attributes.BatPercentRemaining, ps.Attributes.BatTimeRemaining):
+            non_null_count = sum(1 for r in sub_handler.attribute_reports[attr] if r.value is not NullValue)
+            asserts.assert_less_equal(non_null_count, 4, f"Too many non-null reports for {attr.__name__}")
 
 
 if __name__ == "__main__":

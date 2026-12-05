@@ -72,7 +72,7 @@ public:
 
     CHIP_ERROR WiFiPAFMessageReceived(WiFiPAFSession & RxInfo, System::PacketBufferHandle && msg) override { return mRxError; }
     CHIP_ERROR WiFiPAFMessageSend(WiFiPAFSession & TxInfo, System::PacketBufferHandle && msg) override { return CHIP_NO_ERROR; }
-    CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo) override { return CHIP_NO_ERROR; }
+    CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo) override { return mCloseSessionError; }
     bool WiFiPAFResourceAvailable() override { return mResourceAvailable; }
     static constexpr size_t kTestPacketLength     = 100;
     static constexpr size_t kTestPacketLengthLong = 500;
@@ -83,8 +83,9 @@ public:
     CHIP_ERROR EpDoSendStandAloneAck() { return mEndPoint->DoSendStandAloneAck(); }
     void EpSetRxNextSeqNum(SequenceNumber_t seq) { mEndPoint->mPafTP.mRxNextSeqNum = seq; }
     WiFiPAFTP::State_t EpGetTxState() { return mEndPoint->mPafTP.mTxState; }
-    bool mResourceAvailable = true;
-    CHIP_ERROR mRxError     = CHIP_NO_ERROR;
+    bool mResourceAvailable       = true;
+    CHIP_ERROR mRxError           = CHIP_NO_ERROR;
+    CHIP_ERROR mCloseSessionError = CHIP_NO_ERROR;
     uint8_t EpGetItemsInReorderQueue() { return mEndPoint->ItemsInReorderQueue; }
     void EpSetItemsInReorderQueue(uint8_t count) { mEndPoint->ItemsInReorderQueue = count; }
     bool isSendQueueNull() { return mEndPoint->mSendQueue.IsNull(); }
@@ -134,6 +135,58 @@ TEST_F(TestWiFiPAFLayer, FinalizeCloseIsIdempotentAcrossDoubleClose)
     EpDoClose(kWiFiPAFCloseFlag_AbortTransmission, CHIP_ERROR_INTERNAL);
     EpDoClose(kWiFiPAFCloseFlag_AbortTransmission, CHIP_ERROR_INTERNAL);
     SUCCEED();
+}
+
+// A closed publisher session whose publish was cancelled is reported once, with its publish id, so that a
+// device that is still commissionable can publish again.
+TEST_F(TestWiFiPAFLayer, ClosedPublisherSessionIsReportedOnce)
+{
+    struct Reports
+    {
+        int count          = 0;
+        uint32_t publishId = 0;
+    } reports;
+    SetPublisherSessionClosedHandler(
+        [](void * appState, uint32_t publishId) {
+            auto * r = static_cast<Reports *>(appState);
+            r->count++;
+            r->publishId = publishId;
+        },
+        &reports);
+
+    auto openAndCloseTwice = [this](WiFiPafRole role, uint32_t id) {
+        WiFiPAFSession sessionInfo = {
+            .role          = role,
+            .id            = id,
+            .peer_id       = 1,
+            .peer_addr     = { 0xd0, 0x17, 0x69, 0xee, 0x7f, 0x3c },
+            .nodeId        = 1,
+            .discriminator = 0xF00,
+        };
+        WiFiPAFEndPoint * ep = nullptr;
+        ASSERT_EQ(NewEndPoint(&ep, sessionInfo, role), CHIP_NO_ERROR);
+        ASSERT_NE(ep, nullptr);
+        SetEndPoint(ep);
+        ep->mState = WiFiPAFEndPoint::kState_Connected;
+        EpDoClose(kWiFiPAFCloseFlag_AbortTransmission, WIFIPAF_ERROR_APP_CLOSED_CONNECTION);
+        EpDoClose(kWiFiPAFCloseFlag_AbortTransmission, WIFIPAF_ERROR_APP_CLOSED_CONNECTION);
+    };
+
+    openAndCloseTwice(kWiFiPafRole_Subscriber, 3);
+    EXPECT_EQ(reports.count, 0);
+
+    openAndCloseTwice(kWiFiPafRole_Publisher, 7);
+    EXPECT_EQ(reports.count, 1);
+    EXPECT_EQ(reports.publishId, 7u);
+
+    // A publisher session whose publish could not be cancelled is not reported.
+    mCloseSessionError = CHIP_ERROR_INTERNAL;
+    openAndCloseTwice(kWiFiPafRole_Publisher, 8);
+    EXPECT_EQ(reports.count, 1);
+    EXPECT_EQ(reports.publishId, 7u);
+    mCloseSessionError = CHIP_NO_ERROR;
+
+    SetPublisherSessionClosedHandler(nullptr, nullptr);
 }
 
 TEST_F(TestWiFiPAFLayer, CheckWiFiPAFTransportCapabilitiesRequestMessage)
@@ -623,6 +676,9 @@ TEST_F(TestWiFiPAFLayer, ReceiveConnectionTimerTimeout)
 
 TEST_F(TestWiFiPAFLayer, ShutdownClosesStalledEndpoints)
 {
+    int closedReports = 0;
+    SetPublisherSessionClosedHandler([](void * appState, uint32_t) { (*static_cast<int *>(appState))++; }, &closedReports);
+
     WiFiPAFSession sessionInfo = {
         .role          = kWiFiPafRole_Publisher,
         .id            = 1,
@@ -641,6 +697,9 @@ TEST_F(TestWiFiPAFLayer, ShutdownClosesStalledEndpoints)
 
     // Verify the endpoint is closed and dissociated from the layer
     EXPECT_EQ(EpGetWiFiPafLayer(), nullptr);
+    EXPECT_EQ(closedReports, 0);
+
+    SetPublisherSessionClosedHandler(nullptr, nullptr);
 }
 
 // kSystemLayer_NumPacketBufs counts every PacketBuffer only for the CHIP heap and pool backends.

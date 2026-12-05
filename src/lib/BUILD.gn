@@ -21,8 +21,10 @@ source_set("without-logging") {
     # keep-sorted: start
     "${chip_root}/src/app",
     "${chip_root}/src/app/clusters:clusters",
+    "${chip_root}/src/app/persistence:default",
     "${chip_root}/src/ble",
     "${chip_root}/src/crypto",
+    "${chip_root}/src/data-model-providers/codedriven",
     "${chip_root}/src/inet",
     "${chip_root}/src/lib/asn1",
     "${chip_root}/src/lib/core",
