@@ -16,11 +16,9 @@
  *    limitations under the License.
  */
 
-// Stub for the real implementation in src/platform/LockTracker.cpp, which this test suite
-// does not link: CommodityTariffAttrsDataMgmt.cpp and commodity-tariff-server.cpp reference
-// it through CHIP's lock-tracking macros, but none of the tests in this suite exercise
-// cross-thread locking. Listed in `sources`, not `test_sources`, so it is shared by every
-// per-test executable instead of being defined again in each test file.
+// Stub for src/platform/LockTracker.cpp, which this test suite does not link but which
+// CHIP's lock-tracking macros reference. Listed in `sources`, not `test_sources`, so it is
+// shared by every per-test executable instead of being defined again in each test file.
 namespace chip {
 namespace Platform {
 namespace Internal {
