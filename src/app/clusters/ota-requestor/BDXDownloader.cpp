@@ -394,8 +394,8 @@ void BDXDownloader::PollTransferSession()
 void BDXDownloader::CleanupOnError(OTAChangeReasonEnum reason)
 {
     // A restart is not an error of this attempt: the provider cannot continue the partial image, so the same image is downloaded
-    // again from offset 0 instead of reporting a failure and waiting for the next query. Only the delegate can start it, so the
-    // attempt ends as failed unless the delegate says it will.
+    // again from offset 0 instead of reporting a failure and waiting for the next query. Only the delegate can start the new
+    // download, so the attempt ends as failed unless the delegate says it will do that.
     const bool restart = mRestartFromStart;
     mRestartFromStart  = false;
 
