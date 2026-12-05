@@ -302,6 +302,15 @@ public:
     // when client init DefaultICDClientStorage, this table needs to be loaded.
     static StorageKeyName ICDFabricList() { return StorageKeyName::FromConst("g/icdfl"); }
 
+    // JointFabricDatastoreNodeList and JointFabricDatastoreNodeEntry are only used by JointFabricDatastore.
+    // The node list holds the ID of the first node. Each node entry holds the ID of the next node.
+    static StorageKeyName JointFabricDatastoreNodeList() { return StorageKeyName::FromConst("g/jfds/nl"); }
+    static StorageKeyName JointFabricDatastoreNodeEntry(NodeId nodeId)
+    {
+        return StorageKeyName::Formatted("g/jfds/n/%08" PRIX32 "%08" PRIX32, static_cast<uint32_t>(nodeId >> 32),
+                                         static_cast<uint32_t>(nodeId));
+    }
+
     // Terms and Conditions Acceptance Key
     // Stores the terms and conditions acceptance including terms and conditions revision, TLV encoded
     static StorageKeyName TermsAndConditionsAcceptance() { return StorageKeyName::FromConst("g/tc"); }
