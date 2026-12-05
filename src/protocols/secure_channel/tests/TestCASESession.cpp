@@ -200,7 +200,7 @@ public:
     uint32_t mNumInvalidParamResponse = 0;
 };
 
-class RecordBusyStatusReport : public Testing::LoopbackTransportDelegate
+class RecordBusyStatusReport : public Test::LoopbackTransportDelegate
 {
 public:
     void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
