@@ -137,13 +137,10 @@ if (current_os == "linux" && chip_minmdns_default_policy == "libnl") {
 static_library("minimal_mdns") {
   sources = [
     "Logging.h",
-<<<<<<< HEAD
+    "PacketSourceFilter.h",
     "Parser.cpp",
     "Parser.h",
     "Query.h",
-=======
-    "PacketSourceFilter.h",
->>>>>>> d49f0f1 (mdns minimal Implementing local link checking (#75365))
     "QueryBuilder.h",
     "QueryReplyFilter.h",
     "RecordData.cpp",
