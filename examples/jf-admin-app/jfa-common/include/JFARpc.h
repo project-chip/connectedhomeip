@@ -28,7 +28,7 @@ class JFARpc
 public:
     virtual ~JFARpc() {}
     virtual CHIP_ERROR GetICACCSRForJF(MutableByteSpan & icacCSR) = 0;
-    // Cross-sign the JFA-A CSR using the Fabric A Root CA.
+    // Cross-sign the JFC-B ICAC CSR using the Fabric A Root CA.
     // On success, icac contains the cross-signed ICAC certificate in CHIP TLV format (JFC-B converts
     // the issued X.509 certificate before replying), ready to be sent as AddICAC.ICACValue.
     virtual CHIP_ERROR GetCrossSignedICAC(FabricId anchorFabricId, ByteSpan csr, MutableByteSpan & icac) = 0;
