@@ -15,7 +15,7 @@
  *    limitations under the License.
  */
 
-#include <app/clusters/content-launch-server/ContentLaunchCluster.h>
+#include <app/clusters/content-launch-server/CodegenIntegration.h>
 #include <app/clusters/content-launch-server/content-launch-delegate.h>
 
 #include <app-common/zap-generated/attributes/Accessors.h>

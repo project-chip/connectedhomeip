@@ -17,4 +17,4 @@
 
 #pragma once
 
-#include <app/clusters/content-launch-server/ContentLaunchCluster.h>
+#include <app/clusters/content-launch-server/CodegenIntegration.h>
