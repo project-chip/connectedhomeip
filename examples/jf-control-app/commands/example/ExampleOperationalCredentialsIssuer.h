@@ -66,8 +66,8 @@ public:
 
     // Issue a Fabric-A NOC for a device being migrated from Fabric B into Fabric A (JCM device
     // onboarding / AddNOC step). The NOC is signed with the anchor intermediate key whose public key
-    // is embedded in the cross-signed JF-materials ICAC, embeds the given deviceNodeId and the
-    // Administrator CAT, and is returned in CHIP TLV form.
+    // is embedded in the cross-signed JF-materials ICAC, embeds the given deviceNodeId, carries no
+    // CATs (it does not inherit the CATs of the last pairing), and is returned in CHIP TLV form.
     CHIP_ERROR SignDeviceNOC(const ByteSpan & nocCsr, FabricId anchorFabricId, NodeId deviceNodeId, MutableByteSpan & noc);
 
     CHIP_ERROR ObtainICACSR(MutableByteSpan & icaCsr);
