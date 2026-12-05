@@ -14390,7 +14390,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
   public Integer supportedRangingRoles;
   public Integer RDRCapability;
   public Boolean periodicRangingSupport;
-  public Optional<Integer> maxConcurrentSessions;
+  public Integer maxConcurrentSessions;
   private static final long TECHNOLOGY_ID = 0L;
   private static final long FREQUENCY_BAND_ID = 1L;
   private static final long BANDWIDTH_ID = 2L;
@@ -14406,7 +14406,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     Integer supportedRangingRoles,
     Integer RDRCapability,
     Boolean periodicRangingSupport,
-    Optional<Integer> maxConcurrentSessions
+    Integer maxConcurrentSessions
   ) {
     this.technology = technology;
     this.frequencyBand = frequencyBand;
@@ -14425,7 +14425,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     values.add(new StructElement(SUPPORTED_RANGING_ROLES_ID, new UIntType(supportedRangingRoles)));
     values.add(new StructElement(RDR_CAPABILITY_ID, new UIntType(RDRCapability)));
     values.add(new StructElement(PERIODIC_RANGING_SUPPORT_ID, new BooleanType(periodicRangingSupport)));
-    values.add(new StructElement(MAX_CONCURRENT_SESSIONS_ID, maxConcurrentSessions.<BaseTLVType>map((nonOptionalmaxConcurrentSessions) -> new UIntType(nonOptionalmaxConcurrentSessions)).orElse(new EmptyType())));
+    values.add(new StructElement(MAX_CONCURRENT_SESSIONS_ID, new UIntType(maxConcurrentSessions)));
 
     return new StructType(values);
   }
@@ -14440,7 +14440,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     Integer supportedRangingRoles = null;
     Integer RDRCapability = null;
     Boolean periodicRangingSupport = null;
-    Optional<Integer> maxConcurrentSessions = Optional.empty();
+    Integer maxConcurrentSessions = null;
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == TECHNOLOGY_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -14475,7 +14475,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
       } else if (element.contextTagNum() == MAX_CONCURRENT_SESSIONS_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
-          maxConcurrentSessions = Optional.of(castingValue.value(Integer.class));
+          maxConcurrentSessions = castingValue.value(Integer.class);
         }
       }
     }

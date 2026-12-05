@@ -169,7 +169,7 @@ Alchemy: v1.7.16
     <item fieldId="3" name="SupportedRangingRoles" type="RangingRoleSupportBitmap" min="1"/>
     <item fieldId="4" name="RDRCapability" type="RDRCapabilityEnum" max="0x02"/>
     <item fieldId="5" name="PeriodicRangingSupport" type="boolean"/>
-    <item fieldId="6" name="MaxConcurrentSessions" type="int8u" optional="true" min="1"/>
+    <item fieldId="6" name="MaxConcurrentSessions" type="int8u" min="1"/>
   </struct>
 
   <struct name="RangingConstraintStruct" apiMaturity="provisional">
