@@ -739,7 +739,6 @@ TEST_F(TestPASESession, PBKDFParamRequestWithoutSessionParametersUsesDefaults)
         TestSecurePairingDelegate delegateCommissioner;
         PASESession pairingCommissioner;
 
-
         ReliableMessageProtocolConfig commissionerMrpConfig(5000_ms32, 300_ms32, 4000_ms16);
 
         ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
