@@ -852,7 +852,6 @@ TEST_F(TestCASESession, Sigma1WithoutSessionParametersUsesDefaults)
         CASESession pairingCommissioner;
         pairingCommissioner.SetGroupDataProvider(&gCommissionerGroupDataProvider);
 
-
         ReliableMessageProtocolConfig commissionerMrpConfig(System::Clock::Milliseconds32(5000), System::Clock::Milliseconds32(300),
                                                             System::Clock::Milliseconds16(4000));
 
