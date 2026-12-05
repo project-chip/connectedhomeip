@@ -58,6 +58,8 @@ source_set("ip_address_sorter") {
   sources = [
     "IPAddressSorter.cpp",
     "IPAddressSorter.h",
+    "RFC6724IPAddressScorer.cpp",
+    "RFC6724IPAddressScorer.h",
   ]
   public_deps = [
     "${chip_root}/src/inet",
