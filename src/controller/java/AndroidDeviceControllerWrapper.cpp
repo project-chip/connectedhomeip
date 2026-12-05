@@ -720,7 +720,7 @@ CHIP_ERROR AndroidDeviceControllerWrapper::UpdateAttestationTrustStoreBridge(job
             VerifyOrReturnError(!env->ExceptionCheck(), CHIP_ERROR_NO_MEMORY);
             jobject jTrustKey = nullptr;
             ReturnErrorOnFailure(JniReferences::GetInstance().GetListItem(cdTrustKeys, i, jTrustKey));
-
+            VerifyOrReturnError(jTrustKey != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
             JniByteArray jniTrustKey(env, static_cast<jbyteArray>(jTrustKey));
             ReturnErrorOnFailure(cdTrustStore->AddTrustedKey(jniTrustKey.byteSpan()));
         }

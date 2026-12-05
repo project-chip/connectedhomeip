@@ -808,6 +808,18 @@ TEST(TestCertificationDeclaration, TestCD_TrustStoreSkipsPai)
     EXPECT_EQ(trustStore.AddTrustedKey(keys[kCdKeySlots].Kid(), keys[kCdKeySlots].PublicKey()), CHIP_ERROR_NO_MEMORY);
 }
 
+// A CD signing certificate whose signature does not verify fails the load, even though it has the PAI format: it carries the
+// CSA vendor ID and names the CSA CD root as its issuer, so it is not taken for a vendor PAI.
+TEST(TestCertificationDeclaration, TestCD_TrustStoreRefusesCorruptCdSigningCert)
+{
+    uint8_t corruptCert[sizeof(gCdSigningCert001)];
+    memcpy(corruptCert, gCdSigningCert001, sizeof(corruptCert));
+    corruptCert[sizeof(corruptCert) - 1] ^= 0x01;
+
+    CsaCdKeysTrustStore trustStore;
+    EXPECT_EQ(trustStore.AddTrustedKey(ByteSpan(corruptCert)), CHIP_ERROR_INVALID_ARGUMENT);
+}
+
 // A certificate that is neither a CD signing certificate nor a PAI is refused: here a PAA, which is a root.
 TEST(TestCertificationDeclaration, TestCD_TrustStoreRefusesPaa)
 {

@@ -34,6 +34,10 @@ public:
     virtual ~CsaCdKeysTrustStore() = default;
 
     CHIP_ERROR AddTrustedKey(const ByteSpan & kid, const Crypto::P256PublicKey & pubKey) override;
+    /**
+     * A certificate that does not chain to the CSA CD root fails with CHIP_ERROR_INVALID_ARGUMENT, except a vendor PAI,
+     * which DCL lists beside the CD signing certificates: it is skipped, adds no key, and returns CHIP_NO_ERROR.
+     */
     CHIP_ERROR AddTrustedKey(const ByteSpan & derCertBytes) override;
     CHIP_ERROR LookupVerifyingKey(const ByteSpan & kid, Crypto::P256PublicKey & outPubKey) const override;
     bool IsCdTestKey(const ByteSpan & kid) const override;

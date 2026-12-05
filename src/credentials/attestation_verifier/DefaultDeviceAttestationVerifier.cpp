@@ -275,9 +275,27 @@ bool IsCsaCdRootCert(const ByteSpan & derCertBytes)
     return derCertBytes.data_equal(ByteSpan(gCdRootCert));
 }
 
-bool HasPaiFormat(const ByteSpan & derCertBytes)
+constexpr VendorId kCsaVendorId = static_cast<VendorId>(0xC5A0);
+
+// DCL lists vendor PAIs beside the CSA CD signing certificates, and both have the PAI format. A CD signing certificate
+// carries the CSA vendor ID and is issued by the CSA CD root, so a certificate with either is never taken for a vendor PAI.
+bool IsVendorPai(const ByteSpan & derCertBytes)
 {
-    return VerifyAttestationCertificateFormat(derCertBytes, AttestationCertType::kPAI) == CHIP_NO_ERROR;
+    VerifyOrReturnValue(VerifyAttestationCertificateFormat(derCertBytes, AttestationCertType::kPAI) == CHIP_NO_ERROR, false);
+
+    AttestationCertVidPid vidPid;
+    VerifyOrReturnValue(ExtractVIDPIDFromX509Cert(derCertBytes, vidPid) == CHIP_NO_ERROR, false);
+    VerifyOrReturnValue(vidPid.mVendorId.HasValue() && vidPid.mVendorId.Value() != kCsaVendorId, false);
+
+    uint8_t issuerKidBuf[kAuthorityKeyIdentifierLength];
+    MutableByteSpan issuerKid{ issuerKidBuf };
+    VerifyOrReturnValue(ExtractAKIDFromX509Cert(derCertBytes, issuerKid) == CHIP_NO_ERROR, false);
+
+    uint8_t csaCdRootKidBuf[kSubjectKeyIdentifierLength];
+    MutableByteSpan csaCdRootKid{ csaCdRootKidBuf };
+    VerifyOrReturnValue(ExtractSKIDFromX509Cert(ByteSpan(gCdRootCert), csaCdRootKid) == CHIP_NO_ERROR, false);
+
+    return !issuerKid.data_equal(csaCdRootKid);
 }
 
 struct TestAttestationTrustStore final : public ArrayAttestationTrustStore
@@ -924,7 +942,11 @@ CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & kid, const Crypto
     P256PublicKey heldKey;
     if (LookupVerifyingKey(kid, heldKey) == CHIP_NO_ERROR)
     {
-        VerifyOrReturnError(heldKey.Matches(pubKey), CHIP_ERROR_INVALID_ARGUMENT);
+        if (!heldKey.Matches(pubKey))
+        {
+            ChipLogError(NotSpecified, "A different CD signing key is already held for this key identifier");
+            return CHIP_ERROR_INVALID_ARGUMENT;
+        }
         return CHIP_NO_ERROR;
     }
 
@@ -957,11 +979,12 @@ CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & derCertBytes)
                                                   derCertBytes.size(), chainValidationResult);
         if (err != CHIP_NO_ERROR || chainValidationResult != CertificateChainValidationResult::kSuccess)
         {
-            if (HasPaiFormat(derCertBytes))
+            if (IsVendorPai(derCertBytes))
             {
-                ChipLogProgress(SecureChannel, "Skipping a PAI given as a CD signing certificate");
+                ChipLogProgress(NotSpecified, "Skipping a vendor PAI given as a CD signing certificate");
                 return CHIP_NO_ERROR;
             }
+            ChipLogError(NotSpecified, "A CD signing certificate does not chain to the CSA CD root");
             return CHIP_ERROR_INVALID_ARGUMENT;
         }
     }
