@@ -369,6 +369,11 @@ private:
      */
     bool IsSupportedOverallTargetStatePositioning(TargetPositionEnum positioning) const;
 
+    static bool TargetPositionMatchesCurrent(TargetPositionEnum target, CurrentPositionEnum current);
+    static bool MoveToFieldsMatchCurrentState(const Optional<TargetPositionEnum> & position, const Optional<bool> & latch,
+                                              const Optional<Globals::ThreeLevelAutoEnum> & speed,
+                                              const GenericOverallCurrentState & currentState);
+
     /**
      * @brief Updates the countdown time based on the Quiet reporting conditions of the attribute.
      *
