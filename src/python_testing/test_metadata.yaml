@@ -110,12 +110,6 @@ not_automated:
       reason:
           There are CI issues for the test cases that implements manually
           controlling sensor device for the occupancy state ON/OFF change
-    - name: TestCommissioningTimeSync.py
-      reason: Code/Test not being used or not shared code for any other tests
-    - name: TestConformanceSupport.py
-      reason: Unit test - does not run against an app
-    - name: TestChoiceConformanceSupport.py
-      reason: Unit test - does not run against an app
     - name: TC_DEMTestBase.py
       reason: Shared code for TC_DEM, not a standalone test
     - name: TC_EGCTestBase.py
@@ -128,36 +122,6 @@ not_automated:
       reason: Shared code for TC_COMMTR, not a standalone test
     - name: TC_MTRIDTestBase.py
       reason: Shared code for TC_MTRID, not a standalone test
-    - name: TestConformanceTest.py
-      reason:
-          Unit test of the conformance test (TC_DeviceConformance) - does not
-          run against an app
-    - name: TestDefaultWarnings.py
-      reason: Unit test - does not run against an app
-    - name: TestIdChecks.py
-      reason: Unit test - does not run against an app
-    - name: TestCreateNewController.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingDataType.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingDeviceType.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingNamespace.py
-      reason: Unit test - does not run against an app
-    - name: TestConformanceTest.py
-      reason: Unit test - does not run against an app
-    - name: TestPics.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingSelection.py
-      reason: Unit test - does not run against an app
-    - name: TestMatterTestingSupport.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingSupport.py
-      reason: Unit test - does not run against an app
-    - name: TestTimeSyncTrustedTimeSource.py
-      reason:
-          Unit test and shared code for
-          scripts/tests/TestTimeSyncTrustedTimeSourceRunner.py
     - name: TC_AttributeBoundarySweep.py
       reason:
           Diagnostic sweep, not a certification test. It writes in-range values
@@ -170,8 +134,6 @@ not_automated:
       reason:
           Python code that runs all the python tests from src/python_testing
           (This code itself run via tests.yaml)
-    - name: fake_device_builder.py
-      reason: Unit test helper code, not a standalone test
     - name: hello_external_runner.py
       reason: Code/Test not being used or not shared code for any other tests
     - name: hello_test.py
