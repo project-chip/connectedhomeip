@@ -118,8 +118,7 @@ public:
     bool IsSupportedAreasChangeAllowed() override;
     bool IsSupportedMapChangeAllowed() override;
 
-    // Named-pipe simulation entry points ported from examples/rvc-app/rvc-common/src/rvc-device.cpp.
-    // These remain available so tests can drive transitions manually; the timer above drives the
+    // Named-pipe simulation entry points. Tests use these to drive transitions manually; the timer above drives the
     // same transitions automatically after the simulated duration elapses.
     void HandleCharged() override;
     void HandleCharging() override;
