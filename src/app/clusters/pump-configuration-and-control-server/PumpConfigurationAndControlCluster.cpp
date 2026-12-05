@@ -684,14 +684,19 @@ CHIP_ERROR PumpConfigurationAndControlCluster::SetEffectiveControlMode(ControlMo
 {
     VerifyOrReturnError(IsControlModeSupported(mFeatures, controlMode), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     VerifyOrReturnError(CanApplicationOwnEffectiveControlMode(mActiveRemoteSensor), CHIP_IM_GLOBAL_STATUS(InvalidInState));
+    bool persistedControlMode = true;
     if (!IsControlModeEnabled() && mEffectiveOperationMode == OperationModeEnum::kNormal &&
-        mActiveRemoteSensor == RemoteSensorType::kNoSensor && mControlMode != controlMode)
+        mActiveRemoteSensor == RemoteSensorType::kNoSensor &&
+        (mControlMode != controlMode || mStoredEffectiveControlMode != ControlModeEnum::kUnknownEnumValue))
     {
-        mControlMode = controlMode;
-        StoreAttribute(ControlMode::Id, to_underlying(mControlMode));
+        mControlMode         = controlMode;
+        persistedControlMode = StoreAttribute(ControlMode::Id, to_underlying(mControlMode));
     }
     const bool changed = SetAttributeValue(mEffectiveControlMode, controlMode, EffectiveControlMode::Id);
-    SyncStoredEffectiveControlMode();
+    if (persistedControlMode)
+    {
+        SyncStoredEffectiveControlMode();
+    }
     if (changed)
     {
         mDelegate.OnAttributeChanged(mPath.mEndpointId, EffectiveControlMode::Id);

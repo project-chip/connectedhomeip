@@ -60,6 +60,8 @@ public:
         mApplicationDelegate = delegate;
     }
 
+    EndpointId GetEndpointId() const { return mEndpointId; }
+
     void BindEndpoint(EndpointId endpointId)
     {
         // A dynamic endpoint slot may be reused by a different endpoint, which must not inherit the previous delegate.
@@ -217,6 +219,7 @@ private:
 };
 
 /// Resolves fixed endpoints from StaticApplicationConfig so SetApplicationDelegate works before emberAfEndpointConfigure().
+/// Falls back to bound dynamic slots in gDelegates so a delegate can be updated or cleared while a dynamic endpoint is disabled.
 uint16_t FindClusterInstanceIndex(EndpointId endpointId)
 {
     if constexpr (kPumpConfigurationAndControlFixedClusterCount > 0)
@@ -229,8 +232,29 @@ uint16_t FindClusterInstanceIndex(EndpointId endpointId)
             }
         }
     }
-    return emberAfGetClusterServerEndpointIndex(endpointId, PumpConfigurationAndControl::Id,
-                                                kPumpConfigurationAndControlFixedClusterCount);
+
+    const uint16_t index = emberAfGetClusterServerEndpointIndex(endpointId, PumpConfigurationAndControl::Id,
+                                                                kPumpConfigurationAndControlFixedClusterCount);
+    if (index < kPumpConfigurationAndControlMaxClusterCount)
+    {
+        return index;
+    }
+
+    if constexpr (kPumpConfigurationAndControlMaxClusterCount > kPumpConfigurationAndControlFixedClusterCount)
+    {
+        if (endpointId != kInvalidEndpointId)
+        {
+            for (size_t i = kPumpConfigurationAndControlFixedClusterCount; i < kPumpConfigurationAndControlMaxClusterCount; ++i)
+            {
+                if (gDelegates[i].GetEndpointId() == endpointId)
+                {
+                    return static_cast<uint16_t>(i);
+                }
+            }
+        }
+    }
+
+    return kEmberInvalidEndpointIndex;
 }
 
 } // namespace

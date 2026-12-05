@@ -1890,6 +1890,62 @@ TEST_F(TestPumpConfigurationAndControlCluster, StartupKeepsOverrideWhenControlMo
     EXPECT_EQ(storedControlMode, ControlModeEnum::kConstantFlow);
 }
 
+TEST_F(TestPumpConfigurationAndControlCluster, SetEffectiveControlModeKeepsOverrideWhenControlModeStoreFails)
+{
+    PumpConfigurationAndControlCluster::Config config =
+        ConfigWithFeatures(BitFlags<Feature>(Feature::kConstantSpeed, Feature::kConstantPressure, Feature::kConstantFlow));
+
+    TestServerClusterContext testContext;
+    FailingWritePersistenceProvider attributeStorage(testContext.AttributePersistenceProvider());
+    ServerClusterContext context = ContextWithAttributeStorage(testContext, attributeStorage);
+
+    const uint8_t storedOverride = to_underlying(ControlModeEnum::kConstantFlow);
+    ASSERT_SUCCESS(attributeStorage.WriteValue({ kTestEndpointId, PumpConfigurationAndControl::Id, EffectiveControlMode::Id },
+                                               ByteSpan(&storedOverride, sizeof(storedOverride))));
+
+    attributeStorage.mFailedAttributeId = ControlMode::Id;
+    {
+        PumpConfigurationAndControlCluster cluster(kTestEndpointId, config);
+        ASSERT_SUCCESS(cluster.Startup(context));
+        ASSERT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        // Both a no-op update and a change fail to write ControlMode::Id, so the persisted override must stay.
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantFlow));
+        EXPECT_SUCCESS(cluster.SetEffectiveControlMode(ControlModeEnum::kConstantPressure));
+        EXPECT_EQ(cluster.GetEffectiveControlMode(), ControlModeEnum::kConstantPressure);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    // With ControlMode::Id writes still failing, restart restores the last persisted override instead of the default.
+    {
+        PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+        ASSERT_SUCCESS(restarted.Startup(context));
+        EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantFlow);
+
+        // Once writes succeed, updating EffectiveControlMode persists ControlMode::Id and clears the override.
+        attributeStorage.mFailedAttributeId = kInvalidAttributeId;
+        EXPECT_SUCCESS(restarted.SetEffectiveControlMode(ControlModeEnum::kConstantPressure));
+        restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    ControlModeEnum storedControlMode = ControlModeEnum::kUnknownEnumValue;
+    ControlModeEnum storedEffective   = ControlModeEnum::kUnknownEnumValue;
+    AttributePersistence persistence(attributeStorage);
+    EXPECT_TRUE(persistence.LoadNativeEndianValue({ kTestEndpointId, PumpConfigurationAndControl::Id, ControlMode::Id },
+                                                  storedControlMode, ControlModeEnum::kUnknownEnumValue));
+    EXPECT_EQ(storedControlMode, ControlModeEnum::kConstantPressure);
+    EXPECT_TRUE(persistence.LoadNativeEndianValue({ kTestEndpointId, PumpConfigurationAndControl::Id, EffectiveControlMode::Id },
+                                                  storedEffective, ControlModeEnum::kUnknownEnumValue));
+    EXPECT_EQ(storedEffective, ControlModeEnum::kUnknownEnumValue);
+
+    {
+        PumpConfigurationAndControlCluster restarted(kTestEndpointId, config);
+        ASSERT_SUCCESS(restarted.Startup(context));
+        EXPECT_EQ(restarted.GetEffectiveControlMode(), ControlModeEnum::kConstantPressure);
+        restarted.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
 TEST_F(TestPumpConfigurationAndControlCluster, LocalSettingsOverridePersistsWhenOperationModeBecomesLocal)
 {
     PumpConfigurationAndControlCluster::Config config =
