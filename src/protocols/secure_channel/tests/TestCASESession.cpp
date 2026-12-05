@@ -2363,7 +2363,7 @@ TEST_F(TestCASESession, RejectedSigma1WithLargeMRPIntervalsUsesDefaultConfig)
     const auto largeIntervalMRPConfig =
         ReliableMessageProtocolConfig(System::Clock::Milliseconds32(UINT32_MAX), System::Clock::Milliseconds32(UINT32_MAX),
                                       defaultMRPConfig.mActiveThresholdTime);
-    encodeParams.initiatorSessionParams.SetMRPConfig(largeIntervalMRPConfig);
+    encodeParams.initiatorMrpConfig = &largeIntervalMRPConfig;
 
     System::PacketBufferHandle data;
     ASSERT_SUCCESS(CASESessionAccess::EncodeSigma1(data, encodeParams));
