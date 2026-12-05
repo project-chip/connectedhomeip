@@ -836,7 +836,8 @@ TEST_F(TestOOBAccessors, AddBridgedDeviceOOBAccessor)
 
         // skip encoding a endpoint id at tag 1.
         EXPECT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outer), CHIP_NO_ERROR);
-        EXPECT_EQ(writer.PutString(TLV::ContextTag(2), "test-device-type"), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(2), "test-device-id"), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(3), "test-device-type"), CHIP_NO_ERROR);
         EXPECT_EQ(writer.EndContainer(outer), CHIP_NO_ERROR);
         EXPECT_EQ(writer.Finalize(), CHIP_NO_ERROR);
 
@@ -849,6 +850,43 @@ TEST_F(TestOOBAccessors, AddBridgedDeviceOOBAccessor)
         provider.UnregisterAttributeChangeListener(listener);
     }
 
+    // A duplicate active ID is rejected without registering endpoints.
+    {
+        Testing::TestAttributeChangeListener listener;
+        provider.RegisterAttributeChangeListener(listener);
+
+        uint8_t buffer[64];
+        TLV::TLVWriter writer;
+        writer.Init(buffer);
+        TLV::TLVType outer;
+        EXPECT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outer), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(2), "test-device-id"), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(3), "test-device-type"), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.EndContainer(outer), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.Finalize(), CHIP_NO_ERROR);
+
+        EXPECT_EQ(registry.HandleAction("AddBridgedDevice"_span, ByteSpan(buffer, writer.GetLengthWritten())),
+                  CHIP_ERROR_INCORRECT_STATE);
+        EXPECT_EQ(listener.ChangedEndpoints().size(), 0u);
+        provider.UnregisterAttributeChangeListener(listener);
+    }
+
+    // An empty ID is invalid.
+    {
+        uint8_t buffer[64];
+        TLV::TLVWriter writer;
+        writer.Init(buffer);
+        TLV::TLVType outer;
+        EXPECT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outer), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(2), ""), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(3), "test-device-type"), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.EndContainer(outer), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.Finalize(), CHIP_NO_ERROR);
+
+        EXPECT_EQ(registry.HandleAction("AddBridgedDevice"_span, ByteSpan(buffer, writer.GetLengthWritten())),
+                  CHIP_ERROR_INVALID_ARGUMENT);
+    }
+
     // Device creation failed
     {
         Testing::TestAttributeChangeListener listener;
@@ -859,7 +897,8 @@ TEST_F(TestOOBAccessors, AddBridgedDeviceOOBAccessor)
         writer.Init(buffer);
         TLV::TLVType outer;
         EXPECT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outer), CHIP_NO_ERROR);
-        EXPECT_EQ(writer.PutString(TLV::ContextTag(2), "fail-device-type"), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(2), "failed-device-id"), CHIP_NO_ERROR);
+        EXPECT_EQ(writer.PutString(TLV::ContextTag(3), "fail-device-type"), CHIP_NO_ERROR);
         EXPECT_EQ(writer.EndContainer(outer), CHIP_NO_ERROR);
         EXPECT_EQ(writer.Finalize(), CHIP_NO_ERROR);
 
@@ -881,7 +920,7 @@ TEST_F(TestOOBAccessors, RemoveBridgedDeviceOOBAccessor)
     InMemoryOOBAccessorRegistry registry;
     EXPECT_EQ(registry.Register(std::make_unique<RemoveBridgedDeviceOOBAccessor>(deviceManager)), CHIP_NO_ERROR);
 
-    auto id = deviceManager.AddBridgedDevice("test-device-type");
+    auto id = deviceManager.AddBridgedDevice("test-device-id", "test-device-type");
     ASSERT_TRUE(id.has_value());
 
     Testing::TestAttributeChangeListener listener;
@@ -892,7 +931,7 @@ TEST_F(TestOOBAccessors, RemoveBridgedDeviceOOBAccessor)
     writer.Init(buffer);
     TLV::TLVType outer;
     EXPECT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outer), CHIP_NO_ERROR);
-    EXPECT_EQ(writer.Put(TLV::ContextTag(1), static_cast<uint16_t>(id.value())), CHIP_NO_ERROR);
+    EXPECT_EQ(writer.PutString(TLV::ContextTag(1), CharSpan(id->data(), id->size())), CHIP_NO_ERROR);
     EXPECT_EQ(writer.EndContainer(outer), CHIP_NO_ERROR);
     EXPECT_EQ(writer.Finalize(), CHIP_NO_ERROR);
 
@@ -906,6 +945,11 @@ TEST_F(TestOOBAccessors, RemoveBridgedDeviceOOBAccessor)
     // There will be an aggregator lazily created and registered which will be removed only in the destructor so it will not appear
     // here in the cound.
     EXPECT_EQ(listener.ChangedEndpoints().size(), 2u);
+
+    EXPECT_EQ(deviceManager.GetDevice("test-device-id"), nullptr);
+    auto reusedId = deviceManager.AddBridgedDevice("test-device-id", "test-device-type");
+    ASSERT_TRUE(reusedId.has_value());
+    EXPECT_NE(deviceManager.GetDevice(reusedId.value()), nullptr);
 }
 
 TEST_F(TestOOBAccessors, NoopRegistryLifecycle)
