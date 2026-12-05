@@ -67,6 +67,16 @@ MTR_TESTABLE_DIRECT_MEMBERS
                                     maxIntervalCeiling:(uint16_t)requestedMaxInterval;
 @end
 
+#ifdef DEBUG
+@interface MTRDeviceControllerFactory (TestDebug)
+// Delivers a result to the operational browser as if mDNSResponder had reported it.  Call off the
+// Matter queue, while a controller is running.  flags are DNSServiceFlags.
+- (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
+// How many times the operational browser has reported an instance for nodeID.  Call off the Matter queue.
+- (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID;
+@end
+#endif
+
 @interface MTRDevice (Test)
 - (BOOL)_attributeReadNeedsReadThroughForPath:(MTRAttributePath *)attributePath params:(MTRReadParams * _Nullable)params;
 - (NSMutableArray<NSNumber *> *)arrayOfNumbersFromAttributeValue:(MTRDeviceDataValueDictionary)dataDictionary;
