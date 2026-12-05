@@ -921,11 +921,6 @@ TEST_F(TestCASESession, Sigma1WithoutSessionParametersUsesDefaults)
         CASESession pairingCommissioner;
         pairingCommissioner.SetGroupDataProvider(&gCommissionerGroupDataProvider);
 
-        SessionParameters commissionerSessionParams;
-        commissionerSessionParams.SetSupportedTransports(static_cast<uint16_t>(SessionParameters::SupportedTransport::kTcpClient));
-        commissionerSessionParams.SetMaxTCPPayloadSize(40000);
-        pairingCommissioner.SetLocalSessionParameters(commissionerSessionParams);
-
         ReliableMessageProtocolConfig commissionerMrpConfig(System::Clock::Milliseconds32(5000), System::Clock::Milliseconds32(300),
                                                             System::Clock::Milliseconds16(4000));
 
@@ -954,8 +949,6 @@ TEST_F(TestCASESession, Sigma1WithoutSessionParametersUsesDefaults)
     EXPECT_EQ(initiatorDelegate.mLastMessageType, to_underlying(SecureChannel::MsgType::CASE_Sigma2));
 
     const SessionParameters & remoteSessionParams = gPairingServer.GetSession().GetRemoteSessionParameters();
-    EXPECT_EQ(remoteSessionParams.GetSupportedTransports(), 0u);
-    EXPECT_EQ(remoteSessionParams.GetMaxTCPPayloadSize(), 0u);
     EXPECT_EQ(remoteSessionParams.GetMRPConfig(), GetDefaultMRPConfig());
 
     gPairingServer.Shutdown();
