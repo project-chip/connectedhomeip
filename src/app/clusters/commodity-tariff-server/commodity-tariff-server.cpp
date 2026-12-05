@@ -687,10 +687,9 @@ Structs::DayStruct::Type FindDay(CurrentTariffAttrsCtx & aCtx, uint32_t timestam
 
     if (!aCtx.mTariffProvider->GetCalendarPeriods().IsNull())
     {
-        // CalendarPeriodStructs are kept in increasing StartDate order (only the first may have a
-        // null StartDate, meaning it starts at the tariff's own StartDate). Each period applies from
-        // its StartDate up to the next period's StartDate, so the active one for the target day is
-        // the last whose StartDate is on or before that day.
+        // CalendarPeriodStructs are kept in increasing StartDate order (only the first may be null,
+        // meaning the tariff's own StartDate). The active period for the target day is the last one
+        // whose StartDate is on or before that day.
         const Structs::CalendarPeriodStruct::Type * period = nullptr;
 
         for (const auto & entry : aCtx.mTariffProvider->GetCalendarPeriods().Value())

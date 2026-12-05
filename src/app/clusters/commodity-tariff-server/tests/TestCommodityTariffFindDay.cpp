@@ -19,6 +19,9 @@
 #include "pw_unit_test/framework.h"
 
 #include "../commodity-tariff-server.h"
+#include <lib/support/TimeUtils.h>
+
+using chip::kSecondsPerDay;
 
 using namespace chip::app::Clusters::CommodityTariff;
 
@@ -39,8 +42,6 @@ bool DayIsValid(Structs::DayStruct::Type * aDay);
 } // namespace chip
 
 namespace {
-
-constexpr uint32_t kSecondsPerDay = 86400;
 
 class TestCommodityTariffFindDay : public ::testing::Test
 {
