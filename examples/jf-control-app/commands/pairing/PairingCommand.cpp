@@ -966,7 +966,16 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
         ctx->mIPKLen = requestOptions.ipk_bytes.size;
         memcpy(ctx->mIPK, requestOptions.ipk_bytes.bytes, ctx->mIPKLen);
         ctx->mRequestId = requestOptions.request_id;
-        TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(InstallJFMaterialsWork, reinterpret_cast<intptr_t>(ctx));
+        // On success the worker owns ctx. If the work is not scheduled, no acknowledgment is sent and
+        // JFA-B ends its wait with a timeout, so only the context has to be freed here.
+        CHIP_ERROR scheduleErr =
+            DeviceLayer::PlatformMgr().ScheduleWork(InstallJFMaterialsWork, reinterpret_cast<intptr_t>(ctx));
+        if (scheduleErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "OnGetStreamOnNext: scheduling JF materials installation failed: %" CHIP_ERROR_FORMAT,
+                         scheduleErr.Format());
+            Platform::Delete(ctx);
+        }
         return;
     }
 
@@ -1011,7 +1020,14 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
 
     if (options)
     {
-        TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(GenerateReplyWork, reinterpret_cast<intptr_t>(options));
+        // On success the worker owns options; otherwise free it here.
+        CHIP_ERROR scheduleErr =
+            DeviceLayer::PlatformMgr().ScheduleWork(GenerateReplyWork, reinterpret_cast<intptr_t>(options));
+        if (scheduleErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "OnGetStreamOnNext: scheduling the reply failed: %" CHIP_ERROR_FORMAT, scheduleErr.Format());
+            Platform::Delete(options);
+        }
     }
 }
 
