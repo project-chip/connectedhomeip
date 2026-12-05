@@ -43,6 +43,11 @@ CLEANUP_TOTAL_TIMEOUT_SEC = 25
 DESTROY_HOME_TIMEOUT_SEC = 10
 
 
+def gdb_prefix(gdb_cmd: str) -> str:
+    """Returns gdb_cmd with a trailing space unless CIRQUE_COVERAGE=1."""
+    return "" if os.environ.get("CIRQUE_COVERAGE") == "1" else f"{gdb_cmd} "
+
+
 class _RequestDeadlineExceeded(requests.exceptions.Timeout):
     """Raised when an HTTP request exceeds its wall-clock deadline."""
 
@@ -229,16 +234,36 @@ class CHIPVirtualHome:
             raise requests.exceptions.JSONDecodeError(exc.msg, exc.doc, exc.pos) from exc
 
     def execute_device_cmd(self, device_id: str, cmd: str, stream: bool = False, *, check: bool = False,
-                           check_description: str | None = None) -> dict | requests.Response:
+                           check_description: str | None = None, log_output: bool = True,
+                           timeout: float | None = None) -> dict | requests.Response:
         """Execute a device command, optionally requiring a successful exit status."""
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
+        if (
+            os.environ.get("CIRQUE_COVERAGE") == "1"
+            and os.environ.get("GITHUB_ACTION_RUN") == "1"
+            and "GCOV_PREFIX=" not in cmd
+        ):
+            repo_dir = os.environ.get("REPO_DIR") or os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "../../../..")
+            )
+            if not repo_dir.startswith("/__w/") and os.path.isdir(os.path.join(repo_dir, "out/debug")):
+                gcov_env = f"env GCOV_PREFIX={shlex.quote(repo_dir)} GCOV_PREFIX_STRIP=3 "
+                if "CHIPCirqueDaemon.py -- run " in cmd:
+                    cmd = cmd.replace(
+                        "CHIPCirqueDaemon.py -- run ",
+                        f"CHIPCirqueDaemon.py -- run {gcov_env}",
+                        1,
+                    )
+                elif any(tok in cmd for tok in (repo_dir, "out/debug", "python3", "chip-")):
+                    cmd = f"{gcov_env}{cmd}"
         self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
+        req_timeout = REQUEST_TIMEOUT_SEC if timeout is None else timeout
         ret = requests.get(self._build_request_url('device_cmd', [self.home_id, device_id, cmd]),
                            params={'stream': stream},
                            stream=stream,
                            # A streamed response is read by the caller for as long as it needs.
-                           timeout=(REQUEST_TIMEOUT_SEC, None) if stream else REQUEST_TIMEOUT_SEC)
+                           timeout=(req_timeout, None) if stream else req_timeout)
         if stream:
             return ret
 
@@ -254,7 +279,10 @@ class CHIPVirtualHome:
             # could be empty string
             self.logger.error("cannot get command output")
             raise Exception("cannot get command output")
-        self.logger.info("command output: \n%s", ret_struct.get('output', ''))
+        if log_output:
+            self.logger.info("command output: \n%s", command_output)
+        else:
+            self.logger.info("command output: <%d bytes omitted>", len(command_output))
         if check:
             label = check_description if check_description is not None else f"Command {cmd!r}"
             self.assertEqual(
@@ -535,11 +563,150 @@ class CHIPVirtualHome:
         self.ap_devices = [device for device in self.device_config.values()
                            if device['type'] == 'wifi_ap']
 
+    def _save_thread_network_keys(self, log_dir):
+        out_dir = os.environ.get("CIRQUE_PCAP_DIR") or log_dir
+        if not out_dir or not os.path.isdir(out_dir):
+            return
+        candidates = list(getattr(self, "thread_devices", []) or [])
+        seen_ids = {d.get("id") for d in candidates if isinstance(d, dict)}
+        for dev in getattr(self, "non_ap_devices", []) or []:
+            if isinstance(dev, dict) and dev.get("id") not in seen_ids:
+                if dev.get("type") == "ThreadBorderRouter" or "Thread" in str(
+                    dev.get("capability", "")
+                ):
+                    candidates.append(dev)
+                    seen_ids.add(dev.get("id"))
+        if not candidates:
+            return
+        try:
+            from cirque.pcap.thread_keys import (DEFAULT_OT_DATASET_TLVS_HEX, DEFAULT_OT_NETWORK_KEY, THREAD_KEY_FILE,
+                                                 parse_ot_ctl_output, write_thread_key_files)
+        except ImportError:
+            return
+
+        parsed = {}
+        for dev in candidates:
+            dev_id = dev.get("id") if isinstance(dev, dict) else None
+            if not dev_id:
+                continue
+            try:
+                res = self.execute_device_cmd(
+                    dev_id,
+                    'sh -c "ot-ctl dataset active -x 2>/dev/null; '
+                    'ot-ctl dataset active 2>/dev/null; '
+                    'ot-ctl networkkey 2>/dev/null"',
+                )
+                raw_out = res.get("output", "") if isinstance(res, dict) else ""
+                info = parse_ot_ctl_output(raw_out)
+                if info.get("network_key"):
+                    parsed = info
+                    break
+            except Exception:
+                continue
+
+        try:
+            if parsed.get("network_key"):
+                write_thread_key_files(
+                    out_dir,
+                    network_key=parsed["network_key"],
+                    pan_id=parsed.get("pan_id"),
+                    ext_pan_id=parsed.get("ext_pan_id", ""),
+                    channel=parsed.get("channel"),
+                    dataset_tlvs_hex=parsed.get("dataset_tlvs_hex", ""),
+                )
+            elif not os.path.exists(os.path.join(out_dir, THREAD_KEY_FILE)):
+                write_thread_key_files(
+                    out_dir,
+                    network_key=DEFAULT_OT_NETWORK_KEY,
+                    dataset_tlvs_hex=DEFAULT_OT_DATASET_TLVS_HEX,
+                )
+        except (OSError, ValueError) as exc:
+            if self.logger is not None:
+                self.logger.warning("Failed to save Thread network keys: %s", exc)
+
+    def collect_android_coverage(self, device_id: str, packages: tuple[str, ...] | list[str],
+                                 deadline: float | None = None) -> None:
+        """Broadcasts DUMP_COVERAGE and pulls .ec/.profraw files when CIRQUE_COVERAGE=1."""
+        if os.environ.get("CIRQUE_COVERAGE") != "1":
+            return
+        log_dir = os.environ.get("DEVICE_LOG_DIR")
+        if not log_dir:
+            return
+        os.makedirs(log_dir, exist_ok=True)
+        for pkg in packages:
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            try:
+                req_timeout = (
+                    max(0.1, deadline - time.monotonic()) if deadline is not None else None
+                )
+                pm_res = self.execute_device_cmd(
+                    device_id, f"adb shell pm path {shlex.quote(pkg)}", timeout=req_timeout
+                )
+                if not (pm_res.get("output") or "").strip():
+                    continue
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
+                req_timeout = (
+                    max(0.1, deadline - time.monotonic()) if deadline is not None else None
+                )
+                self.execute_device_cmd(
+                    device_id,
+                    f"adb shell am broadcast -a {shlex.quote(pkg)}.DUMP_COVERAGE -p {shlex.quote(pkg)}",
+                    timeout=req_timeout,
+                )
+                if deadline is not None:
+                    sleep_time = min(1.0, max(0.0, deadline - time.monotonic()))
+                    if sleep_time > 0:
+                        time.sleep(sleep_time)
+                else:
+                    time.sleep(1.0)
+                for remote_name in ("coverage.ec", "coverage.profraw"):
+                    if deadline is not None and time.monotonic() >= deadline:
+                        break
+                    req_timeout = (
+                        max(0.1, deadline - time.monotonic()) if deadline is not None else None
+                    )
+                    out_path = os.path.join(log_dir, f"{device_id[:8]}_{pkg}_{remote_name}")
+                    cmd = (
+                        f"adb shell run-as {shlex.quote(pkg)} test -s files/{remote_name} "
+                        f"&& adb exec-out run-as {shlex.quote(pkg)} cat files/{remote_name} | base64"
+                    )
+                    res = self.execute_device_cmd(
+                        device_id,
+                        f"sh -c {shlex.quote(cmd)}",
+                        log_output=False,
+                        timeout=req_timeout,
+                    )
+                    raw_b64 = (res.get("output") or "").strip()
+                    if str(res.get("return_code", "1")) == "0" and raw_b64:
+                        data = base64.b64decode(raw_b64)
+                        if data:
+                            with open(out_path, "wb") as f:
+                                f.write(data)
+            except Exception as exc:
+                if self.logger is not None:
+                    self.logger.warning("Android coverage collection failed for %s: %s", pkg, exc)
+
     def save_device_logs(self, timeout=REQUEST_TIMEOUT_SEC, deadline=None):
         timestamp = int(time.time())
         log_dir = os.environ.get("DEVICE_LOG_DIR")
         if log_dir is not None and not os.path.exists(log_dir):
-            os.makedirs("logs")
+            os.makedirs(log_dir, exist_ok=True)
+        if log_dir is not None and deadline is None:
+            self._save_thread_network_keys(log_dir)
+            if os.environ.get("CIRQUE_COVERAGE") == "1":
+                for device in self.non_ap_devices:
+                    if device.get("type") == "android_emulator":
+                        self.collect_android_coverage(
+                            device["id"],
+                            (
+                                "com.google.chip.chiptool",
+                                "com.matter.tv.server",
+                                "com.example.contentapp",
+                                "com.chip.casting",
+                            ),
+                        )
 
         for device in self.non_ap_devices:
             if deadline is not None and time.monotonic() >= deadline:

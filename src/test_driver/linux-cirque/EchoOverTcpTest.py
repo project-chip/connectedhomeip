@@ -18,7 +18,7 @@ limitations under the License.
 import logging
 import sys
 
-from helper.CHIPTestBase import CHIPVirtualHome
+from helper.CHIPTestBase import CHIPVirtualHome, gdb_prefix
 from helper.paths import CHIP_ECHO_REQUESTER_ESC, CHIP_ECHO_RESPONDER_ESC, CHIP_REPO_STR
 
 logger = logging.getLogger('CHIPEchoOverTcpTest')
@@ -81,7 +81,7 @@ class TestEchoOverTCP(CHIPVirtualHome):
         for _id in resp_ids:
             self.execute_device_cmd(
                 _id,
-                f"CHIPCirqueDaemon.py -- run gdb -batch -return-child-result -q -ex run -ex bt --args {CHIP_ECHO_RESPONDER_ESC} --tcp")
+                f"CHIPCirqueDaemon.py -- run {gdb_prefix('gdb -batch -return-child-result -q -ex run -ex bt --args')}{CHIP_ECHO_RESPONDER_ESC} --tcp")
 
         command = f"gdb -return-child-result -q -ex run -ex bt --args {CHIP_ECHO_REQUESTER_ESC} {{}} --tcp"
 

@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import logging
+import os
 import re
 import shlex
 import sys
@@ -182,6 +183,8 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             'gdb -batch -return-child-result -q -ex "set pagination off"'
             ' -ex run -ex "thread apply all bt" --args'
         )
+        if os.environ.get('CIRQUE_COVERAGE') == '1':
+            gdb_wrapper = ''
         for device in server_devices:
             server_id = device['id']
             ble_adapt_id = self._extract_hci_index(device, default_index=1)

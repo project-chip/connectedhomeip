@@ -532,6 +532,80 @@ class TestCHIPTestBase(unittest.TestCase):
                 mock.call("dev-00000000-xxxx", "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True),
             )
 
+    def test_execute_device_cmd_injects_gcov_prefix_for_daemon_and_foreground(self):
+        home = self._make_home()
+        self.state["device_cmd_response"] = {"return_code": 0, "output": "ok\n"}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo_dir = Path(tmpdir) / "repo"
+            (repo_dir / "out" / "debug").mkdir(parents=True)
+            env = {
+                "CIRQUE_COVERAGE": "1",
+                "GITHUB_ACTION_RUN": "1",
+                "REPO_DIR": str(repo_dir),
+            }
+            with mock.patch.dict(os.environ, env):
+                home.execute_device_cmd(
+                    "dev-00000000-xxxx",
+                    f"CHIPCirqueDaemon.py -- run {repo_dir}/out/debug/standalone/chip-lighting-app",
+                )
+                home.execute_device_cmd(
+                    "dev-00000000-xxxx",
+                    f"{repo_dir}/out/debug/standalone/chip-tool onoff on 1 1",
+                )
+                home.execute_device_cmd("dev-00000000-xxxx", "ot-ctl state")
+
+        cmd_reqs = [p for p in self.state["requests"] if p.startswith("/device_cmd/")]
+        self.assertEqual(len(cmd_reqs), 3)
+        self.assertIn("CHIPCirqueDaemon.py%20--%20run%20env%20GCOV_PREFIX=", cmd_reqs[0])
+        self.assertIn("GCOV_PREFIX_STRIP=3", cmd_reqs[0])
+        self.assertIn("/env%20GCOV_PREFIX=", cmd_reqs[1])
+        self.assertIn("GCOV_PREFIX_STRIP=3", cmd_reqs[1])
+        self.assertNotIn("GCOV_PREFIX=", cmd_reqs[2])
+
+    def test_collect_android_coverage_suppresses_base64_log_output(self):
+        import base64
+
+        home = self._make_home()
+        payload = base64.b64encode(b"FAKE_COVERAGE_PAYLOAD").decode("ascii")
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_COVERAGE": "1", "DEVICE_LOG_DIR": tmpdir}), \
+                mock.patch.object(self.mod.time, "sleep"):
+            responses = [
+                {"return_code": 0, "output": "package:/data/app/pkg.apk\n"},
+                {"return_code": 0, "output": "Broadcast completed\n"},
+                {"return_code": 0, "output": payload + "\n"},
+                {"return_code": 1, "output": ""},
+            ]
+            call_kwargs = []
+
+            def _fake_exec(device_id, cmd, **kwargs):
+                call_kwargs.append((cmd, kwargs))
+                return responses.pop(0)
+
+            with mock.patch.object(home, "execute_device_cmd", side_effect=_fake_exec):
+                home.collect_android_coverage("dev-00000000-xxxx", ("com.google.chip.chiptool",))
+
+            pull_calls = [(c, kw) for c, kw in call_kwargs if "base64" in c]
+            self.assertEqual(len(pull_calls), 2)
+            self.assertTrue(all(kw.get("log_output") is False for _, kw in pull_calls))
+            out_file = Path(tmpdir) / "dev-0000_com.google.chip.chiptool_coverage.ec"
+            self.assertEqual(out_file.read_bytes(), b"FAKE_COVERAGE_PAYLOAD")
+
+    def test_save_device_logs_skips_optional_collection_under_deadline(self):
+        home = self._make_home()
+        home.non_ap_devices = [{"id": "dev-00000000-xxxx", "type": "android_emulator"}]
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_COVERAGE": "1", "DEVICE_LOG_DIR": tmpdir}), \
+                mock.patch.object(home, "_save_thread_network_keys") as keys_mock, \
+                mock.patch.object(home, "collect_android_coverage") as cov_mock:
+            home.save_device_logs(deadline=time.monotonic() + 5.0)
+            keys_mock.assert_not_called()
+            cov_mock.assert_not_called()
+
+            home.save_device_logs(deadline=None)
+            keys_mock.assert_called_once_with(tmpdir)
+            cov_mock.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

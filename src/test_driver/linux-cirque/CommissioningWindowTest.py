@@ -19,7 +19,7 @@ import logging
 import shlex
 import sys
 
-from helper.CHIPTestBase import CHIPVirtualHome
+from helper.CHIPTestBase import CHIPVirtualHome, gdb_prefix
 from helper.paths import (CHIP_ALL_CLUSTERS_APP_ESC, CHIP_REPO_STR, CONTROLLER_TEST_SCRIPTS_DIR_PATH,
                           MATTER_CONTROLLER_INSTALL_WHEELS, MATTER_DEVELOPMENT_PAA_ROOT_CERTS_ESC)
 
@@ -88,8 +88,9 @@ class TestCommissioningWindow(CHIPVirtualHome):
         for server in servers:
             self.execute_device_cmd(
                 server['id'],
-                'CHIPCirqueDaemon.py -- run gdb -return-child-result -q -ex "set pagination off" -ex run -ex "bt 25" '
-                f'--args {CHIP_ALL_CLUSTERS_APP_ESC} --thread --discriminator {server["discriminator"]}')
+                'CHIPCirqueDaemon.py -- run ' +
+                gdb_prefix('gdb -return-child-result -q -ex "set pagination off" -ex run -ex "bt 25" --args ')
+                + f'{CHIP_ALL_CLUSTERS_APP_ESC} --thread --discriminator {server["discriminator"]}')
 
         self.reset_thread_devices([server['id'] for server in servers])
 
