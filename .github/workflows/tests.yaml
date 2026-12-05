@@ -62,8 +62,12 @@ jobs:
 
         container:
             image: ghcr.io/project-chip/chip-build:215
+            # Linux KVS calls fdatasync() on /tmp/chip_kvs on every NVM write,
+            # which stalls timed cluster transitions on disk-backed overlayfs.
             options: >-
-                --privileged --sysctl "net.ipv6.conf.all.disable_ipv6=0
+                --privileged
+                --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777
+                --sysctl "net.ipv6.conf.all.disable_ipv6=0
                 net.ipv4.conf.all.forwarding=1 net.ipv6.conf.all.forwarding=1"
 
         steps:
