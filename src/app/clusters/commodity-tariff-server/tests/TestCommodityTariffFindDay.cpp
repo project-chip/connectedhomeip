@@ -134,7 +134,7 @@ TEST_F(TestCommodityTariffFindDay, SecondCalendarPeriodOnlyAppliesFromItsOwnStar
     CommitValue(delegate, Delegate::CommodityTariffAttrTypeEnum::kDayPatterns,
                 chip::app::DataModel::MakeNullable(chip::app::DataModel::List<Structs::DayPatternStruct::Type>(dayPatterns)));
 
-    constexpr uint32_t kSecondPeriodStart = kT0 + 5 * kSecondsPerDay + 3600;
+    constexpr uint32_t kSecondPeriodStart   = kT0 + 5 * kSecondsPerDay + 3600;
     const uint32_t firstPeriodPatternIds[]  = { 1 };
     const uint32_t secondPeriodPatternIds[] = { 2 };
     Structs::CalendarPeriodStruct::Type calendarPeriods[2];
