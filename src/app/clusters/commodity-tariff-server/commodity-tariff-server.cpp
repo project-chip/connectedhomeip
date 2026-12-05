@@ -695,8 +695,9 @@ Structs::DayStruct::Type FindDay(CurrentTariffAttrsCtx & aCtx, uint32_t timestam
 
         for (const auto & entry : aCtx.mTariffProvider->GetCalendarPeriods().Value())
         {
-            uint32_t entryStart = entry.startDate.IsNull() ? 0 : entry.startDate.Value();
-            if (entryStart > DayStartTS)
+            uint32_t entryStart    = entry.startDate.IsNull() ? 0 : entry.startDate.Value();
+            uint32_t entryDayStart = entryStart - (entryStart % kSecondsPerDay);
+            if (entryDayStart > DayStartTS)
             {
                 break;
             }
