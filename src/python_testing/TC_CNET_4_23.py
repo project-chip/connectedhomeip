@@ -45,7 +45,7 @@ import logging
 import socket
 
 from mobly import asserts
-from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
+from zeroconf import IPVersion, ServiceBrowser, ServiceListener, Zeroconf
 
 import matter.clusters as Clusters
 from matter.commissioning import ROOT_ENDPOINT_ID
@@ -84,7 +84,7 @@ class MatterServiceListener(ServiceListener):
             service_info = zc.get_service_info(type_, name)
             if service_info:
                 addresses = []
-                for addr in service_info.addresses:
+                for addr in service_info.addresses_by_version(IPVersion.All):
                     if len(addr) == 4:  # IPv4
                         addresses.append(socket.inet_ntoa(addr))
                     elif len(addr) == 16:  # IPv6
@@ -143,7 +143,11 @@ async def find_matter_devices_mdns(target_device_id: int = None) -> list:
         zc = None
         try:
             found_event = asyncio.Event()
-            zc = Zeroconf()
+            # IPv6 is mandatory for Matter devices while IPv4 is optional; zeroconf browses IPv4 only by default.
+            try:
+                zc = Zeroconf(ip_version=IPVersion.All)
+            except OSError:
+                zc = Zeroconf(ip_version=IPVersion.V4Only)
             listener = MatterServiceListener(target_device_id, found_event)
             browsers = [ServiceBrowser(zc, stype, listener) for stype in service_types]
 
