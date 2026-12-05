@@ -24,9 +24,13 @@ chip_test_suite("tests") {
   test_sources = [
     "TestCommodityTariffBaseDataClass.cpp",
     "TestCommodityTariffContainers.cpp",
+    "TestCommodityTariffFindDay.cpp",
   ]
 
-  sources = []
+  sources = [
+    "../commodity-tariff-server.cpp",
+    "../commodity-tariff-server.h",
+  ]
 
   cflags = [ "-Wconversion" ]
 
