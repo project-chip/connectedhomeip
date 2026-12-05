@@ -98,8 +98,15 @@ CHIP_ERROR PairingCommand::RunCommand()
 
     NodeId anchorNodeId = GetAnchorNodeId();
 
+    // After JCM, commands run on the jf-fabric-a identity, whose storage has no AnchorNodeId: the
+    // stored value is a node of the original fabric. Installed JF materials mean this controller
+    // has joined an anchored Fabric A, so the anchor counts as commissioned.
+    const bool jfMaterialsPresent =
+        static_cast<ExampleCredentialIssuerCommands *>(mCredIssuerCmds)->HasJFMaterials();
+    const bool anchorCommissioned = (anchorNodeId != chip::kUndefinedNodeId) || jfMaterialsPresent;
+
     // Check if the Anchor Administrator is not already commissioned.
-    if (anchorNodeId == chip::kUndefinedNodeId)
+    if (!anchorCommissioned)
     {
         // The Anchor Administrator is not already commissioned, check if the mAnchor option is set.
         // If the --anchor option is not set, we cannot proceed unless we commission the Anchor Administrator first.
@@ -118,8 +125,15 @@ CHIP_ERROR PairingCommand::RunCommand()
     {
         // The Anchor Administrator is already commissioned, but the --anchor option is set.  This is an error, as we cannot
         // proceed with commissioning another Anchor Administrator.
-        ChipLogError(JointFabric, "Anchor Administrator already commissioned as Node ID: " ChipLogFormatX64,
-                     ChipLogValueX64(anchorNodeId));
+        if (anchorNodeId != chip::kUndefinedNodeId)
+        {
+            ChipLogError(JointFabric, "Anchor Administrator already commissioned as Node ID: " ChipLogFormatX64,
+                         ChipLogValueX64(anchorNodeId));
+        }
+        else
+        {
+            ChipLogError(JointFabric, "Anchor Administrator already present: this controller has joined the Joint Fabric");
+        }
         return CHIP_ERROR_BAD_REQUEST;
     }
     else if (!mRegularDevice.ValueOr(false))
