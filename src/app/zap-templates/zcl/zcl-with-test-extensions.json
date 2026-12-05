@@ -412,6 +412,17 @@
             "ClusterRevision",
             "FeatureMap"
         ],
+        "Content Launcher": [
+            "AcceptHeader",
+            "SupportedStreamingProtocols",
+            "Movable",
+            "Presets",
+            "ClusterRevision",
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            }
+        ],
         "Descriptor": [
             "ClusterRevision",
             {
