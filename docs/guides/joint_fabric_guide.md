@@ -319,7 +319,7 @@ The jf-admin-app should respond with data similar to the following:
 [1796374144.653] [2721:2723] [TOO]       NodeID: 2
 [1796374144.653] [2721:2723] [TOO]       FriendlyName: node-0x0000000000000002
 [1796374144.653] [2721:2723] [TOO]       CommissioningStatusEntry: {
-[1796374144.653] [2721:2723] [TOO]         State: 0
+[1796374144.653] [2721:2723] [TOO]         State: 1
 [1796374144.653] [2721:2723] [TOO]         UpdateTimestamp: 0
 [1796374144.653] [2721:2723] [TOO]         FailureCode: 0
 [1796374144.653] [2721:2723] [TOO]        }
@@ -466,7 +466,7 @@ should be found.
 [TOO]       NodeID: 22
 [TOO]       FriendlyName: node-0x0000000000000016
 [TOO]       CommissioningStatusEntry: {
-[TOO]         State: 0
+[TOO]         State: 1
 [TOO]         UpdateTimestamp: 0
 [TOO]         FailureCode: 0
 [TOO]        }
@@ -559,7 +559,7 @@ Both lighting-apps are now listed. The migrated device is reported with a
 [TOO]       NodeID: 2
 [TOO]       FriendlyName: node-0x0000000000000002
 [TOO]       CommissioningStatusEntry: {
-[TOO]         State: 0
+[TOO]         State: 1
 [TOO]         UpdateTimestamp: 0
 [TOO]         FailureCode: 0
 [TOO]        }
@@ -568,7 +568,7 @@ Both lighting-apps are now listed. The migrated device is reported with a
 [TOO]       NodeID: 22
 [TOO]       FriendlyName: Migrated-0x0000000000000016
 [TOO]       CommissioningStatusEntry: {
-[TOO]         State: 0
+[TOO]         State: 1
 [TOO]         UpdateTimestamp: 0
 [TOO]         FailureCode: 0
 [TOO]        }
