@@ -230,8 +230,8 @@ TEST_F(TestBdxOtaSenderStartOffset, ServesARestartArrivingRightAfterTheRejection
     EXPECT_EQ(NextOutgoingMessage().EventType, TransferSession::OutputEventType::kInitReceived);
 }
 
-// A sender armed again for a restarting requestor does not keep other requestors from their own QueryImage.
-TEST_F(TestBdxOtaSenderStartOffset, ArmedAgainSenderIsTakenOverByAnotherRequestor)
+// A sender waiting for a requestor's restart does not keep other requestors from their own QueryImage.
+TEST_F(TestBdxOtaSenderStartOffset, SenderWaitingForRestartIsTakenOverByAnotherRequestor)
 {
     ASSERT_SUCCESS(DeliverReceiveInit(kImageSize));
     mSender->PollForOutput();

@@ -209,6 +209,7 @@ def cmd_run(context, darwin_framework_tool, ota_requestor_app, ota_data_file, ot
             # in its header. The requestor ends the download as failed and discards the image instead of asking to apply it.
             # Before discarding it, it keeps a copy at <destination>.skipped, which shows the bytes the provider served.
             requestor_app.waitForMessage(f"OTA image {ota_destination_file} failed its checks")
+            # The image is discarded right after that message, so this loop ends within a poll or two; 10 s is only a cap.
             deadline = time.monotonic() + 10
             while Path(ota_destination_file).exists() and time.monotonic() < deadline:
                 time.sleep(0.1)

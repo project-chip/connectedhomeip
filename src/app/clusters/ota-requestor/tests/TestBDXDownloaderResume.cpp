@@ -32,6 +32,11 @@
 #include <transport/raw/MessageHeader.h>
 #include <vector>
 
+namespace chip {
+// The downloader's stall check, defined in BDXDownloader.cpp. The tests call it the way its timer does.
+void TransferTimeoutCheckHandler(System::Layer * systemLayer, void * appState);
+} // namespace chip
+
 using namespace chip;
 using namespace chip::bdx;
 using chip::app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum;
@@ -175,13 +180,18 @@ public:
         mCompleteCount += (state == OTADownloader::State::kComplete) ? 1 : 0;
     }
     void OnUpdateProgressChanged(app::DataModel::Nullable<uint8_t> percent) override {}
-    void OnDownloadRestartRequested() override { mRestartCount++; }
+    bool OnDownloadRestartRequested() override
+    {
+        mRestartCount++;
+        return mWillRestart;
+    }
 
     OTADownloader::State mState = OTADownloader::State::kIdle;
     OTAChangeReasonEnum mReason = OTAChangeReasonEnum::kUnknown;
     uint32_t mIdleCount         = 0;
     uint32_t mCompleteCount     = 0;
     uint32_t mRestartCount      = 0;
+    bool mWillRestart           = true;
 };
 
 class TestBDXDownloaderResume : public ::testing::Test
@@ -648,6 +658,20 @@ TEST_F(TestBDXDownloaderResume, RejectedStartOffsetRestartsFromZeroWithoutFailin
     ExpectFileIsServedImage();
 }
 
+// A delegate that does not restart the download gets the failure it would get without the restart request, so it does not wait
+// in the downloading state for a download nobody starts.
+TEST_F(TestBDXDownloaderResume, RejectedStartOffsetFailsWhenTheDelegateDoesNotRestart)
+{
+    InterruptAfter(5);
+    mRejectStartOffset          = true;
+    mStateDelegate.mWillRestart = false;
+    StartDownload(kUnlimited);
+
+    EXPECT_EQ(mStateDelegate.mRestartCount, 1u);
+    EXPECT_EQ(mStateDelegate.mState, OTADownloader::State::kIdle);
+    EXPECT_EQ(mStateDelegate.mReason, OTAChangeReasonEnum::kFailure);
+}
+
 TEST_F(TestBDXDownloaderResume, RejectedOffsetZeroFailsInsteadOfRestarting)
 {
     StartDownload(kUnlimited);
@@ -681,6 +705,26 @@ TEST_F(TestBDXDownloaderResume, CompletedImageDownloadsAgainFromStart)
     ASSERT_EQ(mRequestedOffsets.size(), 3u);
     EXPECT_EQ(mRequestedOffsets[2], 0u);
     ExpectFileIsServedImage();
+}
+
+// A prepare can outlast the stall timeout, e.g. while a large partial image is checked. A stall check during the prepare finds no
+// download in progress, so stall detection has to start once the prepare completes, or a provider that stops serving afterwards
+// is never detected.
+TEST_F(TestBDXDownloaderResume, StallDetectionStartsWhenThePrepareCompletes)
+{
+    mProvider.Reset();
+    ASSERT_EQ(mProvider.WaitForTransfer(TransferRole::kSender, TransferControlFlags::kReceiverDrive, kBlockSize, kTimeout),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mDownloader.SetBDXParams(MakeInit(), kTimeout), CHIP_NO_ERROR);
+    ASSERT_EQ(mDownloader.BeginPrepareDownload(), CHIP_NO_ERROR);
+
+    // The stall check fires while the prepare is still running.
+    TransferTimeoutCheckHandler(&DeviceLayer::SystemLayer(), &mDownloader);
+    EXPECT_FALSE(DeviceLayer::SystemLayer().IsTimerActive(TransferTimeoutCheckHandler, &mDownloader));
+
+    mProcessor.RunQueuedWork();
+    ASSERT_EQ(mDownloader.OnPreparedForDownload(mProcessor.mPrepareStatus), CHIP_NO_ERROR);
+    EXPECT_TRUE(DeviceLayer::SystemLayer().IsTimerActive(TransferTimeoutCheckHandler, &mDownloader));
 }
 
 // The prepare is still queued with the processor when the download ends, so the abort queued after it removes the file the

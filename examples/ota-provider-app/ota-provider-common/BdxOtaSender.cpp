@@ -38,9 +38,9 @@ BdxOtaSender::BdxOtaSender()
 
 CHIP_ERROR BdxOtaSender::InitializeTransfer(chip::FabricIndex fabricIndex, chip::NodeId nodeId)
 {
-    if (mInitialized && mRearmed)
+    if (mInitialized && mWaitingForRestart)
     {
-        // Nothing has used the transfer armed for a requestor restarting its download, so it is stale.
+        // Nothing has used the transfer prepared for a requestor restarting its download, so it is stale.
         Reset();
     }
     if (mInitialized)
@@ -93,16 +93,16 @@ CHIP_ERROR BdxOtaSender::OnMessageReceived(chip::Messaging::ExchangeContext * ec
     const auto & session = ec->GetSessionHandle();
     VerifyOrReturnError(session->IsSecureSession(), CHIP_ERROR_INVALID_DESTINATION_NODE_ID);
 
-    // Serve only the requester the transfer was armed for by its QueryImage. The exchange already
+    // Serve only the requester the transfer was prepared for by its QueryImage. The exchange already
     // driving the transfer passes this by construction, so it is never rejected here.
     VerifyOrReturnError(session->GetFabricIndex() == mFabricIndex.Value() && session->GetPeer().GetNodeId() == mNodeId.Value(),
                         CHIP_ERROR_INVALID_DESTINATION_NODE_ID);
 
-    mRearmed             = false;
+    mWaitingForRestart   = false;
     const CHIP_ERROR err = chip::bdx::TransferFacilitator::OnMessageReceived(ec, payloadHeader, std::move(payload));
     if (payloadHeader.HasMessageType(chip::Protocols::SecureChannel::MsgType::StatusReport))
     {
-        // Handle the requestor's StatusReport now, so that the transfer is armed again before a restarted download arrives.
+        // Handle the requestor's StatusReport now, so that the transfer is prepared again before a restarted download arrives.
         ScheduleImmediatePoll();
     }
     return err;
@@ -139,11 +139,11 @@ void BdxOtaSender::HandleTransferSessionOutput(TransferSession::OutputEvent & ev
             {
                 // After sending the StatusReport, exchange context gets closed so, set mExchangeCtx to null
                 mExchangeCtx = nullptr;
-                if (mRearmAfterStatusReport)
+                if (mWaitForRestartAfterStatusReport)
                 {
-                    // The requestor restarts from offset 0 as soon as it has this StatusReport, so arm again now rather than on
-                    // a later poll, which the restarted ReceiveInit could beat.
-                    Reset(/* rearm = */ true);
+                    // The requestor restarts from offset 0 as soon as it has this StatusReport, so prepare again now rather
+                    // than on a later poll, which the restarted ReceiveInit could beat.
+                    ResetAndWaitForRestart();
                 }
             }
         }
@@ -198,7 +198,7 @@ void BdxOtaSender::HandleTransferSessionOutput(TransferSession::OutputEvent & ev
                 VerifyOrReturn(mTransfer.AbortTransfer(StatusCode::kStartOffsetNotSupported) == CHIP_NO_ERROR,
                                ChipLogError(BDX, "AbortTransfer failed"));
                 // The requestor restarts from offset 0 on a new exchange, see kMsgToSend.
-                mRearmAfterStatusReport = true;
+                mWaitForRestartAfterStatusReport = true;
                 return;
             }
         }
@@ -291,7 +291,14 @@ void BdxOtaSender::HandleTransferSessionOutput(TransferSession::OutputEvent & ev
         ChipLogError(BDX, "Got StatusReport %x", static_cast<uint16_t>(event.statusData.statusCode));
         // The requestor ends a transfer with kBadMessageContents when the data does not start at the requested offset, and
         // restarts from 0.
-        Reset(/* rearm = */ event.statusData.statusCode == StatusCode::kBadMessageContents);
+        if (event.statusData.statusCode == StatusCode::kBadMessageContents)
+        {
+            ResetAndWaitForRestart();
+        }
+        else
+        {
+            Reset();
+        }
         break;
     case TransferSession::OutputEventType::kInternalError:
         ChipLogError(BDX, "InternalError");
@@ -314,12 +321,8 @@ void BdxOtaSender::HandleTransferSessionOutput(TransferSession::OutputEvent & ev
  * will call HandleTransferSessionOutput() with event TransferSession::OutputEventType::kNone.
  * Since we are ignoring kNone events so, it is okay HandleTransferSessionOutput() being called with event kNone
  */
-void BdxOtaSender::Reset(bool rearm)
+void BdxOtaSender::Reset()
 {
-    const chip::Optional<chip::FabricIndex> fabricIndex = mFabricIndex;
-    const chip::Optional<chip::NodeId> nodeId           = mNodeId;
-    const TransferParams params                         = mParams;
-
     mFabricIndex.ClearValue();
     mNodeId.ClearValue();
     ResetTransfer();
@@ -329,25 +332,30 @@ void BdxOtaSender::Reset(bool rearm)
         mExchangeCtx = nullptr;
     }
 
-    mInitialized            = false;
-    mRearmed                = false;
-    mRearmAfterStatusReport = false;
-    mNumBytesSent           = 0;
+    mInitialized                     = false;
+    mWaitingForRestart               = false;
+    mWaitForRestartAfterStatusReport = false;
+    mNumBytesSent                    = 0;
     memset(mFileDesignator, 0, chip::bdx::kMaxFileDesignatorLen);
+}
+
+void BdxOtaSender::ResetAndWaitForRestart()
+{
+    const chip::Optional<chip::FabricIndex> fabricIndex = mFabricIndex;
+    const chip::Optional<chip::NodeId> nodeId           = mNodeId;
+    const TransferParams params                         = mParams;
+
+    Reset();
 
     // A requestor that cannot continue a partial image, or that found the data not starting at its offset, downloads again from 0
-    // on a new exchange without a new QueryImage. Stay armed for it alone: OnMessageReceived() still serves only this node.
-    if (rearm && params.layer != nullptr && fabricIndex.HasValue() && nodeId.HasValue())
-    {
-        if (PrepareForTransfer(params.layer, params.role, params.controlOpts, params.maxBlockSize, params.timeout,
-                               params.pollFreq) == CHIP_NO_ERROR)
-        {
-            mFabricIndex = fabricIndex;
-            mNodeId      = nodeId;
-            mInitialized = true;
-            mRearmed     = true;
-        }
-    }
+    // on a new exchange without a new QueryImage. Wait for it alone: OnMessageReceived() still serves only this node.
+    VerifyOrReturn(params.layer != nullptr && fabricIndex.HasValue() && nodeId.HasValue());
+    VerifyOrReturn(PrepareForTransfer(params.layer, params.role, params.controlOpts, params.maxBlockSize, params.timeout,
+                                      params.pollFreq) == CHIP_NO_ERROR);
+    mFabricIndex       = fabricIndex;
+    mNodeId            = nodeId;
+    mInitialized       = true;
+    mWaitingForRestart = true;
 }
 
 void BdxOtaSender::AbortTransfer()

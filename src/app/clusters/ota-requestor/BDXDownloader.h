@@ -58,11 +58,11 @@ public:
         virtual void OnDownloadStateChanged(State state, app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum reason) = 0;
         // Handle update progress change
         virtual void OnUpdateProgressChanged(app::DataModel::Nullable<uint8_t> percent) = 0;
-        // Called after the downloader went idle without an error because the provider could not continue the partial image: it
-        // rejected the requested start offset, or it serves the image from its start. The partial image is gone, so starting the
-        // download of the same image again, now from offset 0, within the current update attempt avoids waiting for the next
-        // query.
-        virtual void OnDownloadRestartRequested() {}
+        // Called when the provider could not continue the partial image: it rejected the requested start offset, or it serves
+        // the image from its start. The partial image is discarded. Return true if the delegate will start the download of the
+        // same image again from offset 0 after this call returns; the downloader then reports going idle with kSuccess instead
+        // of as a failure.
+        virtual bool OnDownloadRestartRequested() { return false; }
         virtual ~StateDelegate() = default;
     };
 

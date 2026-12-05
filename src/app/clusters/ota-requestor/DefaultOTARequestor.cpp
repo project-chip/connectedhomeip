@@ -659,15 +659,17 @@ void DefaultOTARequestor::OnUpdateProgressChanged(Nullable<uint8_t> percent)
     TEMPORARY_RETURN_IGNORED mAttributes->SetUpdateStateProgress(percent);
 }
 
-void DefaultOTARequestor::OnDownloadRestartRequested()
+bool DefaultOTARequestor::OnDownloadRestartRequested()
 {
     // The provider could not continue a partial image. Connect again and download from offset 0 within this update attempt, once
     // the BDX event that triggered the restart has unwound.
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this] {
+    CHIP_ERROR err = DeviceLayer::SystemLayer().ScheduleLambda([this] {
         VerifyOrReturn(GetCurrentUpdateState() == OTAUpdateStateEnum::kDownloading && mProviderLocation.HasValue());
         ChipLogProgress(SoftwareUpdate, "Restarting the download from offset 0");
         ConnectToProvider(kDownload);
     });
+    LogErrorOnFailure(err);
+    return err == CHIP_NO_ERROR;
 }
 
 IdleStateReason DefaultOTARequestor::MapErrorToIdleStateReason(CHIP_ERROR error)

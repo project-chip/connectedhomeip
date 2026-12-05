@@ -166,7 +166,7 @@ std::optional<BDXDownloader::ImageIdentity> BDXDownloader::ComputeImageIdentity(
     VerifyOrReturnValue(writer.Fit(), std::nullopt);
 
     ImageIdentity identity{};
-    MutableByteSpan identitySpan(identity.data(), identity.size());
+    MutableByteSpan identitySpan(identity);
     Crypto::Hash_SHA256_stream hash;
     VerifyOrReturnValue(hash.Begin() == CHIP_NO_ERROR, std::nullopt);
     VerifyOrReturnValue(hash.AddData(ByteSpan(fields, writer.Needed())) == CHIP_NO_ERROR, std::nullopt);
@@ -210,10 +210,6 @@ CHIP_ERROR BDXDownloader::BeginPrepareDownload()
 
     mPrevBlockCounter = 0;
 
-    // Note that due to the nature of this timer function, the actual time taken to detect a stalled BDX connection might be
-    // anywhere in the range of [mTimeout, 2*mTimeout)
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(mTimeout, TransferTimeoutCheckHandler, this);
-
     // The processor keeps its partial image only when told to continue it from the offset requested from the provider, so the
     // two cannot disagree even when an earlier SuspendDownload() or Abort() has not completed yet.
     ReturnErrorOnFailure(mImageProcessor->PrepareDownloadFrom(mRequestedOffset));
@@ -229,6 +225,12 @@ CHIP_ERROR BDXDownloader::OnPreparedForDownload(CHIP_ERROR status)
 
     if (status == CHIP_NO_ERROR)
     {
+        // Started here rather than when the prepare begins: a prepare can outlast mTimeout, e.g. while a resumed partial image is
+        // checked, and a check during it finds no transfer to time out and does not run again. Due to the nature of this timer
+        // function, the actual time taken to detect a stalled BDX connection might be anywhere in the range of
+        // [mTimeout, 2*mTimeout)
+        TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(mTimeout, TransferTimeoutCheckHandler, this);
+
         SetState(State::kInProgress, OTAChangeReasonEnum::kSuccess);
 
         // Must call here because StartTransfer() should have prepared a ReceiveInit message, and now we should send it.
@@ -392,20 +394,18 @@ void BDXDownloader::PollTransferSession()
 void BDXDownloader::CleanupOnError(OTAChangeReasonEnum reason)
 {
     // A restart is not an error of this attempt: the provider cannot continue the partial image, so the same image is downloaded
-    // again from offset 0 instead of reporting a failure and waiting for the next query.
+    // again from offset 0 instead of reporting a failure and waiting for the next query. Only the delegate can start it, so the
+    // attempt ends as failed unless the delegate says it will.
     const bool restart = mRestartFromStart;
     mRestartFromStart  = false;
 
     Reset();
     mBdxTransfer.Reset();
-    SetState(State::kIdle, restart ? OTAChangeReasonEnum::kSuccess : reason);
+    const bool restarting = restart && mStateDelegate != nullptr && mStateDelegate->OnDownloadRestartRequested();
+    SetState(State::kIdle, restarting ? OTAChangeReasonEnum::kSuccess : reason);
     if (mImageProcessor)
     {
         TEMPORARY_RETURN_IGNORED mImageProcessor->Abort();
-    }
-    if (restart && mStateDelegate != nullptr)
-    {
-        mStateDelegate->OnDownloadRestartRequested();
     }
 }
 

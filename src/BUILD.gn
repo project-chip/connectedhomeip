@@ -250,6 +250,12 @@ if (chip_build_tests) {
           [ "${chip_root}/examples/camera-controller/webrtc-manager/tests" ]
     }
 
+    # The OTA provider example's tests write the image they serve to /tmp.
+    if (chip_device_platform == "darwin" || chip_device_platform == "linux") {
+      tests +=
+          [ "${chip_root}/examples/ota-provider-app/ota-provider-common/tests" ]
+    }
+
     if (current_os != "zephyr") {
       tests += [ "${chip_root}/src/lib/dnssd/wire/records/tests" ]
     }

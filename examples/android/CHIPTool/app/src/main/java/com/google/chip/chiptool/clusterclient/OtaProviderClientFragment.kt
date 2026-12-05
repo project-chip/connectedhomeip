@@ -1437,9 +1437,9 @@ class OtaProviderClientFragment : Fragment() {
       offset: Long,
     ) {
       Log.d(TAG, "handleBDXTransferSessionBegin, $nodeId, $fileDesignator, $offset")
-      if (offset < 0 || (offset > 0 && fileSize > 0 && offset >= fileSize)) {
+      if (offset < 0 || (offset > 0 && (fileSize <= 0 || offset >= fileSize))) {
         // Throwing rejects the transfer with START_OFFSET_NOT_SUPPORTED, so the requestor downloads
-        // from offset 0 instead of being sent an empty image.
+        // from offset 0. A non-zero offset is honored only when the image size is known.
         throw IllegalArgumentException("Cannot serve the image from offset $offset")
       }
       onTransferSessionStarted(nodeId)

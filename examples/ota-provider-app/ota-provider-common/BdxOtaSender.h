@@ -34,8 +34,8 @@ public:
 
     void AbortTransfer();
 
-    // Same as Responder::PrepareForTransfer(), and remembers the arguments so that a transfer the requestor ends can be armed again
-    // for the same requestor, see Reset().
+    // Same as Responder::PrepareForTransfer(), and remembers the arguments so that a transfer the requestor ends can be prepared
+    // again for the same requestor, see ResetAndWaitForRestart().
     CHIP_ERROR PrepareForTransfer(chip::System::Layer * layer, chip::bdx::TransferRole role,
                                   chip::BitFlags<chip::bdx::TransferControlFlags> xferControlOpts, uint16_t maxBlockSize,
                                   chip::System::Clock::Timeout timeout, chip::System::Clock::Timeout pollFreq);
@@ -54,9 +54,11 @@ private:
     // Inherited from bdx::TransferFacilitator
     void HandleTransferSessionOutput(chip::bdx::TransferSession::OutputEvent & event) override;
 
-    // Ends the transfer. When rearm is set, the sender stays armed for the same requestor, so that a requestor that restarts a
-    // rejected or aborted download from offset 0 right away is served without another QueryImage.
-    void Reset(bool rearm = false);
+    // Ends the transfer.
+    void Reset();
+    // Ends the transfer and prepares a new one for the same requestor, so that a requestor that restarts a rejected or
+    // aborted download from offset 0 right away is served without another QueryImage.
+    void ResetAndWaitForRestart();
 
     // Null-terminated string representing file designator
     char mFileDesignator[chip::bdx::kMaxFileDesignatorLen];
@@ -64,11 +66,12 @@ private:
     uint32_t mNumBytesSent = 0;
 
     bool mInitialized = false;
-    // Armed again by Reset() for a requestor that may restart its download, and not yet used by it. A QueryImage from any
-    // requestor takes over a sender in this state.
-    bool mRearmed = false;
-    // Set when the StatusReport about to be sent rejects the requested start offset; the sender arms again once it is sent.
-    bool mRearmAfterStatusReport = false;
+    // The transfer was prepared by ResetAndWaitForRestart(), not by a QueryImage, and the requestor has not used it yet.
+    // A QueryImage from any requestor replaces a transfer in this state.
+    bool mWaitingForRestart = false;
+    // Set when the StatusReport about to be sent rejects the requested start offset; ResetAndWaitForRestart() runs once
+    // it is sent.
+    bool mWaitForRestartAfterStatusReport = false;
 
     chip::Optional<chip::FabricIndex> mFabricIndex;
 

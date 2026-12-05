@@ -195,7 +195,7 @@ class PairOnNetworkLongOtaOverBdxCommand(
       logger.log(Level.INFO, "handleBDXTransferSessionBegin, $nodeId, $fileDesignator, $offset")
       try {
         val file = File(uri + fileName)
-        // The image is served from the requested offset. Throwing rejects the transfer with
+        // If the offset is invalid, throw: that rejects the transfer with
         // START_OFFSET_NOT_SUPPORTED, so the requestor downloads from offset 0.
         if (offset < 0 || (offset > 0 && offset >= file.length())) {
           throw IllegalArgumentException("Cannot serve $fileName from offset $offset")
