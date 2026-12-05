@@ -189,6 +189,9 @@ public:
     const WiFiNetwork & GetWantedNetwork() const { return mWantedNetwork; }
     CHIP_ERROR GetNetworkStatistics(NetworkStatistics & stats) const;
     void AbortConnectionRecovery();
+    // Drop mWantedNetwork, stop recovery timers, and block further auto-recovery attempts.
+    void ResetConnectionTarget();
+    void SetConnectionRecoveryAllowed(bool allowed) { mConnectionRecoveryAllowed = allowed; }
     CHIP_ERROR SetLowPowerMode(bool onoff);
     void SetLastDisconnectReason(uint16_t reason);
     uint16_t GetLastDisconnectReason();
@@ -240,8 +243,10 @@ private:
     static void UpdateIpv6InternetConnectivityState();
 
     // Connection Recovery feature
-    // This feature allows re-scanning and re-connecting the connection to the known network after
-    // a reboot or when a connection is lost. The following attempts will occur with increasing interval.
+    // Re-scan and re-connect to mWantedNetwork after SSID-not-found, connect/join failure (not wrong
+    // password), unexpected disconnect while associated, or a provisioned reboot connect.
+    // Auto-recovery runs only when mConnectionRecoveryAllowed is set (committed credentials via
+    // ZephyrWifiDriver). Attempts use an increasing interval.
     // The connection recovery interval starts from kConnectionRecoveryMinIntervalMs and is doubled
     // with each occurrence until reaching kConnectionRecoveryMaxIntervalMs.
     // When the connection recovery interval reaches the maximum value the randomized kConnectionRecoveryJitterMs
@@ -249,6 +254,7 @@ private:
     // To avoid frequent recovery attempts when the signal to an access point is poor quality
     // The connection recovery interval will be cleared after the defined delay in kConnectionRecoveryDelayToReset.
     static void Recover(System::Layer * layer, void * param);
+    void ScheduleConnectionRecovery();
     void ResetRecoveryTime();
     System::Clock::Milliseconds32 CalculateNextRecoveryTime();
 
@@ -270,6 +276,12 @@ private:
     uint32_t mConnectionRecoveryCounter{ 0 };
     uint32_t mConnectionRecoveryTimeMs{ kConnectionRecoveryMinIntervalMs };
     bool mApplicationDisconnectRequested{ false };
+    // Set by Disconnect(); cleared by Connect(). Survives deferred ConnectHandler work after app disconnect.
+    bool mJoinFailureRecoverySuppressed{ false };
+    // True while a commissioner-driven scan owns mScanResultCallback / mScanDoneCallback.
+    bool mExternalScanInProgress{ false };
+    // Auto-recovery applies only to committed credentials (see ZephyrWifiDriver).
+    bool mConnectionRecoveryAllowed{ false };
     uint16_t mLastDisconnectedReason;
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     OnConnectStartedCallback mOnConnectStartedCallback{ nullptr };
