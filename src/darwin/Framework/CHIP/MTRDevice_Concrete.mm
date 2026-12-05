@@ -232,6 +232,13 @@ private:
 
 #pragma mark - MTRDevice
 
+typedef NS_ENUM(NSUInteger, MTRSubscriptionWorkState) {
+    MTRSubscriptionWorkStateIdle = 0,
+    MTRSubscriptionWorkStateWaiting,
+    MTRSubscriptionWorkStateQueued,
+    MTRSubscriptionWorkStateRunning,
+};
+
 // Utility methods for working with MTRInternalDeviceState, located near the
 // enum so it's easier to notice that they need to stay in sync.
 namespace {
@@ -263,6 +270,22 @@ NSString * InternalDeviceStateString(MTRInternalDeviceState state)
         return @"Resubscribing";
     case MTRInternalDeviceStateLaterSubscriptionEstablished:
         return @"LaterSubscriptionEstablished";
+    default:
+        return @"Unknown";
+    }
+}
+
+NSString * SubscriptionWorkStateString(MTRSubscriptionWorkState state)
+{
+    switch (state) {
+    case MTRSubscriptionWorkStateIdle:
+        return @"Idle";
+    case MTRSubscriptionWorkStateWaiting:
+        return @"Waiting";
+    case MTRSubscriptionWorkStateQueued:
+        return @"Queued";
+    case MTRSubscriptionWorkStateRunning:
+        return @"Running";
     default:
         return @"Unknown";
     }
@@ -386,13 +409,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 #define MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS (3600)
 @property (nonatomic) uint32_t lastSubscriptionAttemptWait;
 
-/**
- * If reattemptingSubscription is true, that means that we have failed to get a
- * CASE session for the publisher and are now waiting to try again.  In this
- * state we never have subscriptionActive true or a non-null currentReadClient.
- */
-@property (nonatomic) BOOL reattemptingSubscription;
-
 // Expected value cache is attributePath => NSArray of [NSDate of expiration time, NSDictionary of value, expected value ID]
 //   - See MTRDeviceExpectedValueFieldIndex for the definitions of indices into this array.
 // See MTRDeviceResponseHandler definition for value dictionary details.
@@ -457,6 +473,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (NSNumber *)unitTestTimeSynchronizationLossDetectionCadenceOverride:(MTRDevice *)device;
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionReattemptDispatchedForDevice:(MTRDevice *)device;
+- (NSNumber *)unitTestActiveCommunicationThresholdOverride:(MTRDevice *)device;
+// Called instead of delivering the CASE completion of a subscription setup.  deliver must be called on the
+// Matter queue; a non-nil error is delivered instead of the real result.
+- (void)unitTestHoldCASECompletionForDevice:(MTRDevice *)device deliver:(void (^)(NSError * _Nullable error))deliver;
 @end
 #endif
 
@@ -487,8 +507,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // _setupSubscriptionWithReason or via the auto-resubscribe behavior
     // of the ReadClient).  Nil if we have had no such failures.
     NSDate * _Nullable _lastSubscriptionFailureTime;
-    // Bumped each time a reattempt is scheduled; a timer whose captured value no longer matches was superseded.
-    NSUInteger _subscriptionReattemptGeneration;
     MTRDeviceConnectivityMonitor * _connectivityMonitor;
 
     // This boolean keeps track of any device configuration changes received in an attribute report.
@@ -505,17 +523,39 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // lazily, so only the count after a prune says how much budget is left.
     NSMutableArray<NSDate *> * _Nullable _timeSynchronizationRepairTimes;
 
-    // The completion block is set when the subscription / resubscription work is enqueued, and called / cleared when any of the following happen:
-    //   1. Subscription establishes
-    //   2. OnResubscriptionNeeded is called
-    //   3. Subscription reset (including when getSessionForNode fails)
-    // Stale resubscription work releases the slot only if it still holds it;
-    // every other path releases whatever slot is held.
+    // Subscription work: a device has at most one work item, which decides when
+    // it runs what the subscription needs (resubscribe the ReadClient, set up a
+    // new subscription, or nothing).  All of this is protected by _lock.
+    //
+    //   Idle:    no item.
+    //   Waiting: waiting for _subscriptionWorkDeadline, on a timer on our queue.
+    //   Queued:  waiting for a slot in the controller's subscription pool
+    //            (Thread devices only).
+    //   Running: started; on its way to the Matter queue, or an attempt it
+    //            started is in flight.  It holds a slot, stored in
+    //            _subscriptionPoolWorkCompletionBlock, only if it went through
+    //            the pool.
+    //
+    // _subscriptionWorkID changes whenever the item does (created, finished,
+    // cancelled, or its deadline moved earlier), and every change releases the
+    // slot held under the old ID.  Timers, pool items, Matter queue steps and
+    // CASE completions capture the ID and do nothing once it has changed, so a
+    // stale one never has a slot to release.
+    //
+    // Requests are made on the Matter queue, so they are ordered with teardowns.
+    // invalidate is the exception: it cancels synchronously and sets
+    // _subscriptionWorkInvalidated, after which requests do nothing.
+    MTRSubscriptionWorkState _subscriptionWorkState;
+    uint64_t _subscriptionWorkID;
+    dispatch_time_t _subscriptionWorkDeadline;
     MTRAsyncWorkCompletionBlock _subscriptionPoolWorkCompletionBlock;
+    BOOL _subscriptionWorkInvalidated;
 
-    // Increased whenever the ReadClient is torn down, so resubscription work
-    // meant for an older ReadClient does nothing and releases its slot.
-    uint64_t _readClientGeneration;
+    // What the current item was requested for.  _subscriptionWorkReasons is
+    // only used for logging.
+    NSMutableOrderedSet<NSString *> * _Nullable _subscriptionWorkReasons;
+    BOOL _subscriptionWorkForDeviceMayBeReachable;
+    BOOL _subscriptionWorkForResetRetry;
 
     // Tracking of initial subscribe latency.  When _initialSubscribeStart is
     // nil, we are not tracking the latency.
@@ -1128,71 +1168,53 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     return self.suspended == NO && ![_deviceController isKindOfClass:MTRDeviceControllerOverXPC.class];
 }
 
+- (BOOL)_subscriptionWanted
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    return !_subscriptionWorkInvalidated && [self _delegateExists] && [self _subscriptionsAllowed];
+}
+
+- (BOOL)_shouldBeSubscribed
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    if (![self _subscriptionWanted]) {
+        return NO;
+    }
+
+    // For unit testing only. If this ever changes to not being for unit testing purposes,
+    // we would need to move the code outside of where we acquire the lock above.
+#ifdef DEBUG
+    __block BOOL testDelegateAllowsSubscription = YES;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestShouldSetUpSubscriptionForDevice:)]) {
+            testDelegateAllowsSubscription = [testDelegate unitTestShouldSetUpSubscriptionForDevice:self];
+        }
+    }];
+    if (!testDelegateAllowsSubscription) {
+        return NO;
+    }
+#endif
+
+    return YES;
+}
+
 - (void)_delegateAdded:(id<MTRDeviceDelegate>)delegate
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
     [super _delegateAdded:delegate];
 
-    [self _ensureSubscriptionForExistingDelegates:@"delegate is set"];
-}
+    mtr_weakify(self);
+    [_deviceController asyncDispatchToMatterQueue:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("_delegateAdded asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-- (void)_ensureSubscriptionForExistingDelegates:(NSString *)reason
-{
-    os_unfair_lock_assert_owner(&self->_lock);
-
-    __block BOOL shouldSetUpSubscription = [self _subscriptionsAllowed];
-
-    // For unit testing only. If this ever changes to not being for unit testing purposes,
-    // we would need to move the code outside of where we acquire the lock above.
-#ifdef DEBUG
-    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
-        if ([testDelegate respondsToSelector:@selector(unitTestShouldSetUpSubscriptionForDevice:)]) {
-            shouldSetUpSubscription = [testDelegate unitTestShouldSetUpSubscriptionForDevice:self];
-        }
-    }];
-#endif
-
-    if (shouldSetUpSubscription) {
-        MTR_LOG("%@ - starting subscription setup", self);
-        // Record the time of first addDelegate call that triggers initial subscribe, and do not reset this value on subsequent addDelegate calls
-        if (!_initialSubscribeStart) {
-            _initialSubscribeStart = [NSDate now];
-        }
-        mtr_weakify(self);
-        if ([self _deviceUsesThread]) {
-            MTR_LOG(" => %@ - device is a thread device, scheduling in pool", self);
-            NSString * description = [NSString stringWithFormat:@"MTRDevice setDelegate first subscription / controller resume (%p)", self];
-            [self _scheduleSubscriptionPoolWork:^(MTRAsyncWorkCompletionBlock poolWorkCompletion) {
-                mtr_strongify(self);
-                VerifyOrReturn(self, MTR_LOG_DEBUG("_ensureSubscriptionForExistingDelegates _scheduleSubscriptionPoolWork called back with nil MTRDevice"));
-
-                [self->_deviceController asyncDispatchToMatterQueue:^{
-                    mtr_strongify(self);
-                    VerifyOrReturn(self, MTR_LOG_DEBUG("_ensureSubscriptionForExistingDelegates asyncDispatchToMatterQueue called back with nil MTRDevice"));
-
-                    std::lock_guard lock(self->_lock);
-                    [self _setupSubscriptionWithReason:[NSString stringWithFormat:@"%@ and scheduled subscription is happening", reason]];
-                } errorHandler:^(NSError * _Nonnull error) {
-                    mtr_strongify(self);
-                    VerifyOrReturn(self, MTR_LOG_DEBUG("_ensureSubscriptionForExistingDelegates asyncDispatchToMatterQueue errored with nil MTRDevice"));
-
-                    // If controller is not running, clear work item from the subscription queue
-                    MTR_LOG_ERROR("%@ could not dispatch to matter queue for resubscription - error %@", self, error);
-                    std::lock_guard lock(self->_lock);
-                    [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
-                }];
-            } skipIfResetSince:nil inNanoseconds:0 description:description];
-        } else {
-            [_deviceController asyncDispatchToMatterQueue:^{
-                mtr_strongify(self);
-                VerifyOrReturn(self, MTR_LOG_DEBUG("_ensureSubscriptionForExistingDelegates asyncDispatchToMatterQueue called back with nil MTRDevice"));
-
-                std::lock_guard lock(self->_lock);
-                [self _setupSubscriptionWithReason:[NSString stringWithFormat:@"%@ and subscription is allowed", reason]];
-            } errorHandler:nil];
-        }
+        std::lock_guard lock(self->_lock);
+        [self _requestSubscriptionWorkToEnsureSubscribedWithReason:@"delegate is set" forDeviceMayBeReachable:NO];
     }
+                                     errorHandler:nil];
 }
 
 - (void)invalidate
@@ -1210,15 +1232,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     _state = MTRDeviceStateUnknown;
 
-    // Make sure we don't try to resubscribe if we have a pending resubscribe
-    // attempt, since we now have no delegate.
-    _reattemptingSubscription = NO;
-
-    _readClientGeneration++;
-
-    // Clear subscription pool work item if it's in progress, to avoid forever
-    // taking up a slot in the controller's work queue.
-    [self _clearSubscriptionPoolWork];
+    // Cancel here rather than in the teardown below, so a slot is released even
+    // if the Matter queue never runs it, and so nothing pending can start in
+    // the meantime.
+    _subscriptionWorkInvalidated = YES;
+    [self _cancelSubscriptionWorkWithReason:@"device invalidated"];
 
     mtr_weakify(self);
     [_deviceController asyncDispatchToMatterQueue:^{
@@ -1249,71 +1267,106 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     MTR_LOG("%@ saw new operational advertisement", self);
 
-    [self _triggerResubscribeWithReason:@"operational advertisement seen"
-                    nodeLikelyReachable:YES
-                     poolWorkCompletion:nil];
+    // Through the pool: browsing reports an advertisement for every device when
+    // it starts, and one per interface and domain, so these arrive in bursts.
+    [self _accelerateSubscriptionWorkWithReason:@"operational advertisement seen"
+                            nodeLikelyReachable:YES
+                                        usePool:YES];
 }
 
-// Trigger a resubscribe as needed.  nodeLikelyReachable should be YES if we
-// have reason to suspect the node is now reachable, NO if we have no idea
-// whether it might be.
-- (void)_triggerResubscribeWithReason:(NSString *)reason nodeLikelyReachable:(BOOL)nodeLikelyReachable poolWorkCompletion:(MTRAsyncWorkCompletionBlock _Nullable)poolWorkCompletion
+- (void)_accelerateSubscriptionWorkWithReason:(NSString *)reason nodeLikelyReachable:(BOOL)nodeLikelyReachable usePool:(BOOL)usePool
 {
-    MTR_LOG("%@ _triggerResubscribeWithReason called with reason %@, nodeLikelyReachable: %@", self, reason, MTR_YES_NO(nodeLikelyReachable));
     assertChipStackLockedByCurrentThread();
 
-    // We might want to trigger a resubscribe on our existing ReadClient.  Do
-    // that outside the scope of our lock, so we're not calling arbitrary code
-    // we don't control with the lock held.  This is safe, because we are
-    // running on he Matter queue and the ReadClient can't get destroyed while
-    // we are on that queue.
-    ReadClient * readClientToResubscribe = nullptr;
-    SubscriptionCallback * subscriptionCallback = nullptr;
+    // nodeLikelyReachable is YES if we have reason to suspect the node is now
+    // reachable, NO if we have no idea whether it might be.  This never creates
+    // work: it only speeds up work that is already Waiting or Queued.
 
-    os_unfair_lock_lock(&self->_lock);
+    MTR_LOG("%@ _accelerateSubscriptionWorkWithReason called with reason %@, nodeLikelyReachable: %@, usePool: %@", self, reason, MTR_YES_NO(nodeLikelyReachable), MTR_YES_NO(usePool));
 
-    // Don't change state to MTRDeviceStateReachable, since the device might not
-    // in fact be reachable yet; we won't know until we have managed to
-    // establish a CASE session.  And at that point, our subscription will
-    // trigger the state change as needed.
-    BOOL shouldReattemptSubscription = NO;
-    if (self.reattemptingSubscription) {
-        shouldReattemptSubscription = YES;
-    } else {
-        readClientToResubscribe = self.matterCPPObjectsHolder.readClient;
-        subscriptionCallback = self.matterCPPObjectsHolder.subscriptionCallback;
+    SubscriptionCallback * subscriptionCallbackToResetBackoff = nullptr;
+    BOOL shouldReleaseCASESession = NO;
+    BOOL shouldRunWorkNow = NO;
+    uint64_t workIDToRun = 0;
+    {
+        std::lock_guard lock(_lock);
+
+        // Don't change state to MTRDeviceStateReachable, since the device might not
+        // in fact be reachable yet; we won't know until we have managed to
+        // establish a CASE session.  And at that point, our subscription will
+        // trigger the state change as needed.
+        BOOL resetRetryPending = _subscriptionWorkForResetRetry
+            && (_subscriptionWorkState == MTRSubscriptionWorkStateWaiting || _subscriptionWorkState == MTRSubscriptionWorkStateQueued);
+        if (self.matterCPPObjectsHolder.readClient != nullptr) {
+            if (nodeLikelyReachable) {
+                subscriptionCallbackToResetBackoff = self.matterCPPObjectsHolder.subscriptionCallback;
+            }
+        } else if (nodeLikelyReachable && ((_internalDeviceState == MTRInternalDeviceStateSubscribing && !self.doingCASEAttemptForDeviceMayBeReachable) || resetRetryPending)) {
+            // If we have reason to suspect that the node is now reachable and we haven't established a
+            // CASE session yet, let's consider it to be stalled and invalidate the pairing session.
+
+            // Reset back off for framework resubscription
+            [self _setLastSubscriptionAttemptWait:0];
+            shouldReleaseCASESession = YES;
+        }
+
+        // Only speed up the work these triggers have always sped up: a resubscribe
+        // of the existing ReadClient, or a retry after a reset.  Work waiting to
+        // set up a subscription because a delegate was added, the controller
+        // resumed or _deviceMayBeReachable was called is left alone; otherwise
+        // the operational advertisements seen at startup would pull every Thread
+        // device's setup out of the subscription pool.
+        BOOL workCanBeAccelerated = self.matterCPPObjectsHolder.readClient != nullptr || _subscriptionWorkForResetRetry;
+
+        // This deliberately ignores a "busy, retry later" delay from the device:
+        // an accelerating trigger can mean the device rebooted, which clears
+        // whatever made it busy.
+        if (workCanBeAccelerated) {
+            switch (_subscriptionWorkState) {
+            case MTRSubscriptionWorkStateWaiting:
+                if (usePool) {
+                    [self _addSubscriptionWorkReason:reason];
+                    [self _scheduleSubscriptionWorkAtDeadline:dispatch_time(DISPATCH_TIME_NOW, 0)];
+                } else {
+                    shouldRunWorkNow = YES;
+                }
+                break;
+            case MTRSubscriptionWorkStateQueued:
+                shouldRunWorkNow = !usePool;
+                break;
+            case MTRSubscriptionWorkStateIdle:
+            case MTRSubscriptionWorkStateRunning:
+                break;
+            }
+        }
+
+        if (shouldRunWorkNow) {
+            // The new ID makes the pending timer or pool item a no-op; neither holds a slot.
+            _subscriptionWorkID++;
+            _subscriptionWorkState = MTRSubscriptionWorkStateRunning;
+            [self _addSubscriptionWorkReason:reason];
+            workIDToRun = _subscriptionWorkID;
+            MTR_LOG("%@ running subscription work %llu now, without a subscription pool slot", self, workIDToRun);
+        }
     }
-    os_unfair_lock_unlock(&self->_lock);
 
-    if (readClientToResubscribe) {
-        if (nodeLikelyReachable) {
-            // If we have reason to suspect the node is now reachable, reset the
-            // backoff timer, so that if this attempt fails we'll try again
-            // quickly; it's possible we'll just catch the node at a bad time
-            // here (e.g. still booting up), but should try again reasonably quickly.
-            subscriptionCallback->ResetResubscriptionBackoff();
-        }
+    // Outside the lock, so we're not calling arbitrary code we don't control
+    // with the lock held.  This is safe, because we are running on the Matter
+    // queue and the SubscriptionCallback can't get destroyed while we are on
+    // that queue.
+    if (subscriptionCallbackToResetBackoff) {
+        // If we have reason to suspect the node is now reachable, reset the
+        // backoff timer, so that if this attempt fails we'll try again
+        // quickly; it's possible we'll just catch the node at a bad time
+        // here (e.g. still booting up), but should try again reasonably quickly.
+        subscriptionCallbackToResetBackoff->ResetResubscriptionBackoff();
+    }
 
-        BOOL resubscribeScheduled = readClientToResubscribe->TriggerResubscribeIfScheduled(reason.UTF8String);
-
-        // In the case no resubscribe was actually scheduled, remove this device from the subscription pool
-        if (!resubscribeScheduled) {
-            std::lock_guard lock(_lock);
-            [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
-        }
-    } else if (((_internalDeviceState == MTRInternalDeviceStateSubscribing && !self.doingCASEAttemptForDeviceMayBeReachable) || shouldReattemptSubscription) && nodeLikelyReachable) {
-        // If we have reason to suspect that the node is now reachable and we haven't established a
-        // CASE session yet, let's consider it to be stalled and invalidate the pairing session.
-
-        // Reset back off for framework resubscription
-        os_unfair_lock_lock(&self->_lock);
-        [self _setLastSubscriptionAttemptWait:0];
-        os_unfair_lock_unlock(&self->_lock);
-
+    if (shouldReleaseCASESession) {
         mtr_weakify(self);
         [self._concreteController asyncGetCommissionerOnMatterQueue:^(Controller::DeviceCommissioner * commissioner) {
             mtr_strongify(self);
-            VerifyOrReturn(self, MTR_LOG_DEBUG("_triggerResubscribeWithReason asyncGetCommissionerOnMatterQueue called back with nil MTRDevice"));
+            VerifyOrReturn(self, MTR_LOG_DEBUG("_accelerateSubscriptionWorkWithReason asyncGetCommissionerOnMatterQueue called back with nil MTRDevice"));
 
             auto caseSessionMgr = commissioner->CASESessionMgr();
             VerifyOrDie(caseSessionMgr != nullptr);
@@ -1321,11 +1374,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         } errorHandler:nil /* not much we can do */];
     }
 
-    // The subscription reattempt here eventually asyncs onto the matter queue for session,
-    // and should be called after the above ReleaseSession call, to avoid churn.
-    if (shouldReattemptSubscription) {
-        std::lock_guard lock(_lock);
-        [self _reattemptSubscriptionNowIfNeededWithReason:reason];
+    // On the Matter queue's next turn, not here: a ReadClient calls some of these
+    // triggers from inside its own callbacks, and the step can trigger that
+    // ReadClient's resubscribe, which can end in OnDone and destroy it while its
+    // callback is still running.  It also runs after the ReleaseSession call
+    // above, avoiding churn.
+    if (shouldRunWorkNow) {
+        [self _dispatchSubscriptionWorkStepForID:workIDToRun];
     }
 }
 
@@ -1398,7 +1453,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         mtr_strongify(self);
         VerifyOrReturn(self, MTR_LOG_DEBUG("_readThroughSkipped asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-        [self _triggerResubscribeWithReason:@"read-through skipped while not subscribed" nodeLikelyReachable:NO poolWorkCompletion:nil];
+        // Through the pool: a client reading many devices skips read-through on each.
+        [self _accelerateSubscriptionWorkWithReason:@"read-through skipped while not subscribed" nodeLikelyReachable:NO usePool:YES];
     }
                                      errorHandler:nil];
 }
@@ -1509,9 +1565,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         os_unfair_lock_unlock(&self->_lock);
         return;
     }
-
-    // We have completed the subscription work - remove from the subscription pool.
-    [self _clearSubscriptionPoolWork];
 
     // No need to monitor connectivity after subscription establishment
     [self _stopConnectivityMonitoring];
@@ -1643,89 +1696,301 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     }
 }
 
-- (void)_clearSubscriptionPoolWorkIfOwnedBy:(MTRAsyncWorkCompletionBlock _Nullable)poolWorkCompletion
+- (void)_addSubscriptionWorkReason:(NSString *)reason
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
-    // Each pool work item gets its own completion block, so a match means the caller still holds the slot.
-    if (poolWorkCompletion && poolWorkCompletion == _subscriptionPoolWorkCompletionBlock) {
-        [self _clearSubscriptionPoolWork];
+    if (!_subscriptionWorkReasons) {
+        _subscriptionWorkReasons = [NSMutableOrderedSet orderedSet];
+    }
+    [_subscriptionWorkReasons addObject:reason];
+}
+
+- (NSString *)_subscriptionWorkReasonsDescription
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    return [_subscriptionWorkReasons.array componentsJoinedByString:@", "] ?: @"none";
+}
+
+- (void)_endSubscriptionWorkWithReason:(NSString *)reason
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    if (_subscriptionWorkState != MTRSubscriptionWorkStateIdle) {
+        MTR_LOG("%@ ending subscription work %llu in state %@ (%@), requested for: %@", self, _subscriptionWorkID,
+            SubscriptionWorkStateString(_subscriptionWorkState), reason, [self _subscriptionWorkReasonsDescription]);
+    }
+
+    _subscriptionWorkID++;
+    _subscriptionWorkState = MTRSubscriptionWorkStateIdle;
+    _subscriptionWorkReasons = nil;
+    _subscriptionWorkForDeviceMayBeReachable = NO;
+    _subscriptionWorkForResetRetry = NO;
+
+    // Any slot was taken under the old ID, and nothing holding that ID can release it any more.
+    [self _clearSubscriptionPoolWork];
+}
+
+- (void)_finishRunningSubscriptionWorkWithReason:(NSString *)reason
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    if (_subscriptionWorkState == MTRSubscriptionWorkStateRunning) {
+        [self _endSubscriptionWorkWithReason:reason];
     }
 }
 
-- (void)_scheduleSubscriptionPoolWork:(void (^)(MTRAsyncWorkCompletionBlock poolWorkCompletion))workBlock skipIfResetSince:(NSNumber * _Nullable)readClientGeneration inNanoseconds:(int64_t)inNanoseconds description:(NSString *)description
+- (void)_cancelSubscriptionWorkWithReason:(NSString *)reason
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
-    // Sanity check we are not scheduling for this device multiple times in the pool
-    if (_subscriptionPoolWorkCompletionBlock) {
-        MTR_LOG("%@ already scheduled in subscription pool for this device - ignoring: %@", self, description);
+    // Bump the ID even when Idle, so that a CASE attempt in flight is ignored
+    // whatever state we are in.
+    [self _endSubscriptionWorkWithReason:reason];
+}
+
+- (void)_scheduleSubscriptionWorkAtDeadline:(dispatch_time_t)deadline
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+    NSAssert(_subscriptionWorkState == MTRSubscriptionWorkStateIdle || _subscriptionWorkState == MTRSubscriptionWorkStateWaiting,
+        @"Can't schedule subscription work in state %@", SubscriptionWorkStateString(_subscriptionWorkState));
+
+    if (_subscriptionWorkState == MTRSubscriptionWorkStateWaiting && _subscriptionWorkDeadline <= deadline) {
+        MTR_LOG("%@ subscription work %llu keeps its earlier deadline", self, _subscriptionWorkID);
         return;
     }
 
+    // The old timer, if any, sees the new ID and does nothing.
+    _subscriptionWorkID++;
+    _subscriptionWorkState = MTRSubscriptionWorkStateWaiting;
+    _subscriptionWorkDeadline = deadline;
+
+    uint64_t workID = _subscriptionWorkID;
+    int64_t delayNs = static_cast<int64_t>(deadline) - static_cast<int64_t>(dispatch_time(DISPATCH_TIME_NOW, 0));
+    MTR_LOG("%@ subscription work %llu waiting %lld ms, requested for: %@", self, workID, delayNs > 0 ? delayNs / static_cast<int64_t>(NSEC_PER_MSEC) : 0, [self _subscriptionWorkReasonsDescription]);
+
     mtr_weakify(self);
-    dispatch_block_t workBlockToQueue = ^{
+    dispatch_after(deadline, self.queue, ^{
         mtr_strongify(self);
-        // This block may be delayed by a specified number of nanoseconds, potentially running after the device is deallocated.
-        // If so, MTRAsyncWorkItem::initWithQueue will assert on a nil queue, which will cause a crash.
-        VerifyOrReturn(self, MTR_LOG_DEBUG("_scheduleSubscriptionPoolWork workBlockToQueue called with nil MTRDevice"));
+        VerifyOrReturn(self, MTR_LOG_DEBUG("_scheduleSubscriptionWorkAtDeadline timer fired with nil MTRDevice"));
 
-        // In the case where a resubscription triggering event happened and already established, running the work block should result in a no-op
-        MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
-        [workItem setReadyHandler:^(id _Nonnull context, NSInteger retryCount, MTRAsyncWorkCompletionBlock _Nonnull completion) {
-            mtr_strongify(self);
-            if (self == nil) {
-                MTR_LOG_DEBUG("_scheduleSubscriptionPoolWork readyHandler called with nil MTRDevice, nothing to do");
-                completion(MTRAsyncWorkComplete);
-                return;
-            }
+        [self _subscriptionWorkDeadlineReachedForID:workID];
+    });
+}
 
-            MTR_LOG("%@ - work item is ready to attempt pooled subscription", self);
-            os_unfair_lock_lock(&self->_lock);
-#ifdef DEBUG
-            [self _callDelegatesWithBlock:^(id testDelegate) {
-                mtr_strongify(self);
-                if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionPoolDequeue:)]) {
-                    [testDelegate unitTestSubscriptionPoolDequeue:self];
-                }
-            }];
-#endif
-            if (self->_subscriptionPoolWorkCompletionBlock) {
-                // This means a resubscription triggering event happened and is now in-progress
-                MTR_LOG("%@ timer fired but already running in subscription pool - ignoring: %@", self, description);
-                os_unfair_lock_unlock(&self->_lock);
+- (void)_subscriptionWorkDeadlineReachedForID:(uint64_t)workID
+{
+    {
+        std::lock_guard lock(_lock);
 
-                // call completion as complete to remove from queue
-                completion(MTRAsyncWorkComplete);
-                return;
-            }
+        if (workID != _subscriptionWorkID) {
+            return;
+        }
 
-            // Don't hold the slot for a ReadClient that is gone; that would block new subscription work.
-            if (readClientGeneration && readClientGeneration.unsignedLongLongValue != self->_readClientGeneration) {
-                MTR_LOG("%@ ReadClient was torn down before this work got its pool slot - skipping: %@", self, description);
-                os_unfair_lock_unlock(&self->_lock);
+        // Decide on the pool now rather than when the work was requested: the
+        // answer can change once the priming report arrives, and computing it
+        // can read cluster data from storage, which is better kept off the
+        // Matter queue.
+        if ([self _deviceUsesThread]) {
+            _subscriptionWorkState = MTRSubscriptionWorkStateQueued;
+            [self _enqueueSubscriptionWorkInPoolForID:workID];
+            return;
+        }
 
-                completion(MTRAsyncWorkComplete);
-                return;
-            }
-
-            // Otherwise, save the completion block
-            self->_subscriptionPoolWorkCompletionBlock = completion;
-            os_unfair_lock_unlock(&self->_lock);
-
-            workBlock(completion);
-        }];
-        [self._concreteController.concurrentSubscriptionPool enqueueWorkItem:workItem description:description];
-        MTR_LOG("%@ - enqueued in the subscription pool", self);
-    };
-
-    if (inNanoseconds > 0) {
-        // Wait the required amount of time, then put it in the subscription pool to wait additionally for a spot
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, inNanoseconds), self.queue, workBlockToQueue);
-    } else {
-        // Put in subscription pool directly if there is no wait time
-        workBlockToQueue();
+        _subscriptionWorkState = MTRSubscriptionWorkStateRunning;
     }
+
+    [self _dispatchSubscriptionWorkStepForID:workID];
+}
+
+- (void)_enqueueSubscriptionWorkInPoolForID:(uint64_t)workID
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    // Only a Running item holds a slot, and there is only one item.
+    NSAssert(_subscriptionPoolWorkCompletionBlock == nil, @"Subscription pool slot already held when queueing subscription work");
+
+    MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
+    mtr_weakify(self);
+    [workItem setReadyHandler:^(id _Nonnull context, NSInteger retryCount, MTRAsyncWorkCompletionBlock _Nonnull completion) {
+        mtr_strongify(self);
+        if (self == nil) {
+            MTR_LOG_DEBUG("_enqueueSubscriptionWorkInPoolForID readyHandler called with nil MTRDevice, nothing to do");
+            completion(MTRAsyncWorkComplete);
+            return;
+        }
+
+        BOOL tookSlot = NO;
+        {
+            std::lock_guard lock(self->_lock);
+            if (workID == self->_subscriptionWorkID) {
+                MTR_LOG("%@ subscription work %llu got a subscription pool slot", self, workID);
+                tookSlot = YES;
+                self->_subscriptionPoolWorkCompletionBlock = completion;
+                self->_subscriptionWorkState = MTRSubscriptionWorkStateRunning;
+#ifdef DEBUG
+                [self _callDelegatesWithBlock:^(id testDelegate) {
+                    mtr_strongify(self);
+                    if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionPoolDequeue:)]) {
+                        [testDelegate unitTestSubscriptionPoolDequeue:self];
+                    }
+                }];
+#endif
+            } else {
+                MTR_LOG("%@ subscription pool item for stale subscription work %llu (current %llu) - releasing it", self, workID, self->_subscriptionWorkID);
+            }
+        }
+
+        if (!tookSlot) {
+            completion(MTRAsyncWorkComplete);
+            return;
+        }
+        [self _dispatchSubscriptionWorkStepForID:workID];
+    }];
+    [self._concreteController.concurrentSubscriptionPool enqueueWorkItem:workItem
+                                                             description:[NSString stringWithFormat:@"MTRDevice subscription work (%p)", self]];
+    MTR_LOG("%@ subscription work %llu enqueued in the subscription pool", self, workID);
+}
+
+- (void)_dispatchSubscriptionWorkStepForID:(uint64_t)workID
+{
+    mtr_weakify(self);
+    [_deviceController asyncDispatchToMatterQueue:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("_dispatchSubscriptionWorkStepForID asyncDispatchToMatterQueue called back with nil MTRDevice"));
+
+        [self _runSubscriptionWorkStepForID:workID];
+    } errorHandler:^(NSError * _Nonnull error) {
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("_dispatchSubscriptionWorkStepForID asyncDispatchToMatterQueue errored with nil MTRDevice"));
+
+        MTR_LOG_ERROR("%@ could not dispatch to matter queue for subscription work - error %@", self, error);
+        std::lock_guard lock(self->_lock);
+        if (workID == self->_subscriptionWorkID) {
+            [self _endSubscriptionWorkWithReason:@"could not dispatch to the Matter queue"];
+        }
+    }];
+
+#ifdef DEBUG
+    BOOL forResetRetry;
+    {
+        std::lock_guard lock(_lock);
+        forResetRetry = (workID == _subscriptionWorkID) && _subscriptionWorkForResetRetry;
+    }
+    if (forResetRetry) {
+        [self _lockAndCallDelegatesWithBlock:^(id testDelegate) {
+            if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionReattemptDispatchedForDevice:)]) {
+                [testDelegate unitTestSubscriptionReattemptDispatchedForDevice:self];
+            }
+        }];
+    }
+#endif
+}
+
+- (void)_runSubscriptionWorkStepForID:(uint64_t)workID
+{
+    assertChipStackLockedByCurrentThread();
+
+    ReadClient * readClient = nullptr;
+    NSString * reasons;
+    {
+        std::lock_guard lock(_lock);
+        if (workID != _subscriptionWorkID) {
+            MTR_LOG("%@ subscription work %llu is stale (current %llu) - nothing to do", self, workID, _subscriptionWorkID);
+            return;
+        }
+        readClient = self.matterCPPObjectsHolder.readClient;
+        reasons = [self _subscriptionWorkReasonsDescription];
+    }
+
+    // Call into the ReadClient outside the lock, because it can call back into
+    // us synchronously.  It can't be destroyed meanwhile, since we are on the
+    // Matter queue.
+    //
+    // This deliberately doesn't check _shouldBeSubscribed, so a subscription
+    // whose last delegate went away without invalidate keeps resubscribing.
+    // Stopping it there would need a debounce, so a delegate removed and
+    // re-added right away doesn't drop the subscription.
+    if (readClient != nullptr && readClient->TriggerResubscribeIfScheduled(reasons.UTF8String)) {
+        // The work stays Running until this resubscribe attempt ends.
+        return;
+    }
+
+    std::lock_guard lock(_lock);
+    if (workID != _subscriptionWorkID) {
+        return;
+    }
+
+    // Not _shouldBeSubscribed: the unit-test override only gates requests to ensure a
+    // subscription, and a retry after a failed attempt goes ahead regardless.
+    if (self.matterCPPObjectsHolder.readClient == nullptr && NeedToStartSubscriptionSetup(_internalDeviceState) && [self _subscriptionWanted]) {
+        // The work stays Running until this attempt ends.
+        [self _setupSubscriptionWithReason:reasons workID:workID];
+        return;
+    }
+
+    [self _endSubscriptionWorkWithReason:[NSString stringWithFormat:@"nothing to do in internal state %@", InternalDeviceStateString(_internalDeviceState)]];
+}
+
+- (void)_requestSubscriptionWorkToEnsureSubscribedWithReason:(NSString *)reason forDeviceMayBeReachable:(BOOL)forDeviceMayBeReachable
+{
+    assertChipStackLockedByCurrentThread();
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    if (![self _shouldBeSubscribed]) {
+        MTR_LOG("%@ not setting up subscription (%@): subscription not wanted", self, reason);
+        return;
+    }
+
+    MTR_LOG("%@ - starting subscription setup (%@)", self, reason);
+    // Record the time of the first request that triggers initial subscribe, and do not reset this value on subsequent requests
+    if (!_initialSubscribeStart) {
+        _initialSubscribeStart = [NSDate now];
+    }
+
+    if (!NeedToStartSubscriptionSetup(_internalDeviceState)) {
+        MTR_LOG("%@ no need to set up subscription due to internal state %@ (%@)", self, InternalDeviceStateString(_internalDeviceState), reason);
+        return;
+    }
+
+    switch (_subscriptionWorkState) {
+    case MTRSubscriptionWorkStateIdle:
+    case MTRSubscriptionWorkStateWaiting:
+        [self _addSubscriptionWorkReason:reason];
+        _subscriptionWorkForDeviceMayBeReachable = _subscriptionWorkForDeviceMayBeReachable || forDeviceMayBeReachable;
+        // Through a timer rather than directly, so that whether to use the pool is decided on our queue.
+        [self _scheduleSubscriptionWorkAtDeadline:dispatch_time(DISPATCH_TIME_NOW, 0)];
+        break;
+    case MTRSubscriptionWorkStateQueued:
+    case MTRSubscriptionWorkStateRunning:
+        MTR_LOG("%@ subscription work %llu already %@ (%@)", self, _subscriptionWorkID, SubscriptionWorkStateString(_subscriptionWorkState), reason);
+        break;
+    }
+}
+
+- (void)_requestSubscriptionWorkAfterAttemptInNanoseconds:(int64_t)delayNs reason:(NSString *)reason forResetRetry:(BOOL)forResetRetry
+{
+    assertChipStackLockedByCurrentThread();
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    if (_subscriptionWorkInvalidated) {
+        return;
+    }
+
+    [self _finishRunningSubscriptionWorkWithReason:reason];
+
+    // Record this even when the item is already Queued, so that accelerating
+    // triggers still treat it as a reset retry.
+    [self _addSubscriptionWorkReason:reason];
+    _subscriptionWorkForResetRetry = _subscriptionWorkForResetRetry || forResetRetry;
+
+    if (_subscriptionWorkState == MTRSubscriptionWorkStateQueued) {
+        MTR_LOG("%@ subscription work %llu already queued (%@)", self, _subscriptionWorkID, reason);
+        return;
+    }
+
+    [self _scheduleSubscriptionWorkAtDeadline:dispatch_time(DISPATCH_TIME_NOW, delayNs)];
 }
 
 - (void)_handleResubscriptionNeededWithDelay:(NSNumber *)resubscriptionDelayMs
@@ -1734,7 +1999,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     std::lock_guard lock(_lock);
 
-    // Change our state before going async.
     [self _changeState:MTRDeviceStateUnknown];
 
     // If we have never had a subscription established, stay in the Subscribing
@@ -1743,33 +2007,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     if (HadSubscriptionEstablishedOnce(self->_internalDeviceState)) {
         [self _changeInternalState:MTRInternalDeviceStateResubscribing];
     }
-
-    uint64_t readClientGeneration = _readClientGeneration;
-
-    mtr_weakify(self);
-    dispatch_async(self.queue, ^{
-        mtr_strongify(self);
-        VerifyOrReturn(self, MTR_LOG_DEBUG("_handleResubscriptionNeededWithDelay async to self.queue with nil MTRDevice"));
-
-        [self _handleResubscriptionNeededWithDelayOnDeviceQueue:resubscriptionDelayMs readClientGeneration:readClientGeneration];
-    });
-}
-
-#ifdef DEBUG
-- (void)_handleResubscriptionNeededWithDelayOnDeviceQueue:(NSNumber *)resubscriptionDelayMs
-{
-    uint64_t readClientGeneration;
-    {
-        std::lock_guard lock(_lock);
-        readClientGeneration = _readClientGeneration;
-    }
-    [self _handleResubscriptionNeededWithDelayOnDeviceQueue:resubscriptionDelayMs readClientGeneration:readClientGeneration];
-}
-#endif
-
-- (void)_handleResubscriptionNeededWithDelayOnDeviceQueue:(NSNumber *)resubscriptionDelayMs readClientGeneration:(uint64_t)readClientGeneration
-{
-    os_unfair_lock_lock(&self->_lock);
 
     // If we are here, then the ReadClient either just detected a subscription
     // drop or just tried again and failed.  Either way, count it as "tried and
@@ -1781,61 +2018,76 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         std::lock_guard lock(_descriptionLock);
         _lastSubscriptionFailureTimeForDescription = _lastSubscriptionFailureTime;
     }
-    BOOL deviceUsesThread = [self _deviceUsesThread];
 
-    // If a previous resubscription failed, remove the item from the subscription pool.
-    [self _clearSubscriptionPoolWork];
-
-    os_unfair_lock_unlock(&self->_lock);
-
-    // Use the existing _triggerResubscribeWithReason mechanism, which does the right checks when
-    // this block is run -- if other triggering events had happened, this would become a no-op.
-    mtr_weakify(self);
-    auto resubscriptionBlock = ^(MTRAsyncWorkCompletionBlock _Nullable poolWorkCompletion) {
-        mtr_strongify(self);
-        VerifyOrReturn(self, MTR_LOG_DEBUG("_handleResubscriptionNeededWithDelayOnDeviceQueue resubscriptionBlock called with nil MTRDevice"));
-
-        [self->_deviceController asyncDispatchToMatterQueue:^{
-            mtr_strongify(self);
-            VerifyOrReturn(self, MTR_LOG_DEBUG("_handleResubscriptionNeededWithDelayOnDeviceQueue resubscriptionBlock asyncDispatchToMatterQueue called back with nil MTRDevice"));
-
-            {
-                std::lock_guard lock(self->_lock);
-                if (self->_readClientGeneration != readClientGeneration) {
-                    MTR_LOG("%@ ReadClient was torn down since this resubscription work was scheduled - skipping", self);
-                    [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
-                    return;
-                }
-            }
-
-            [self _triggerResubscribeWithReason:@"ResubscriptionNeeded timer fired" nodeLikelyReachable:NO poolWorkCompletion:poolWorkCompletion];
-        } errorHandler:^(NSError * _Nonnull error) {
-            mtr_strongify(self);
-            VerifyOrReturn(self, MTR_LOG_DEBUG("_handleResubscriptionNeededWithDelayOnDeviceQueue resubscriptionBlock asyncDispatchToMatterQueue errored with nil MTRDevice"));
-
-            // If controller is not running, clear work item from the subscription queue
-            MTR_LOG_ERROR("%@ could not dispatch to matter queue for resubscription - error %@", self, error);
-            std::lock_guard lock(self->_lock);
-            [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
-        }];
-    };
-
+    // No suspended or delegate checks here, unlike the reset path: the
+    // ReadClient's own resubscribe timer is effectively infinite, so it waits
+    // for this work to trigger it.
     int64_t resubscriptionDelayNs = static_cast<int64_t>(resubscriptionDelayMs.unsignedIntValue * NSEC_PER_MSEC);
-    if (deviceUsesThread) {
-        std::lock_guard lock(_lock);
-        // For Thread-enabled devices, schedule the _triggerResubscribeWithReason call to run in the subscription pool
-        NSString * description = [NSString stringWithFormat:@"ReadClient resubscription (%p)", self];
-        [self _scheduleSubscriptionPoolWork:resubscriptionBlock skipIfResetSince:@(readClientGeneration) inNanoseconds:resubscriptionDelayNs description:description];
-    } else {
-        // For non-Thread-enabled devices, just call the resubscription block after the specified time
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, resubscriptionDelayNs), self.queue, ^{
-            resubscriptionBlock(nil);
-        });
-    }
+    [self _requestSubscriptionWorkAfterAttemptInNanoseconds:resubscriptionDelayNs reason:@"ReadClient resubscription needed" forResetRetry:NO];
 
     // Set up connectivity monitoring in case network routability changes for the positive, to accelerate resubscription
     [self _setupConnectivityMonitoring];
 }
+
+#ifdef DEBUG
+- (void)unitTestRequestSubscriptionWorkAfterAttemptWithDelay:(NSNumber *)delayMs
+{
+    mtr_weakify(self);
+    [_deviceController asyncDispatchToMatterQueue:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("unitTestRequestSubscriptionWorkAfterAttemptWithDelay asyncDispatchToMatterQueue called back with nil MTRDevice"));
+
+        std::lock_guard lock(self->_lock);
+        int64_t delayNs = static_cast<int64_t>(delayMs.unsignedIntValue * NSEC_PER_MSEC);
+        [self _requestSubscriptionWorkAfterAttemptInNanoseconds:delayNs reason:@"unit test request" forResetRetry:NO];
+    }
+                                     errorHandler:nil];
+}
+
+- (void)unitTestCancelSubscriptionWork
+{
+    assertChipStackLockedByCurrentThread();
+
+    std::lock_guard lock(_lock);
+    [self _cancelSubscriptionWorkWithReason:@"unit test cancel"];
+}
+
+- (NSString *)unitTestSubscriptionWorkStateName
+{
+    std::lock_guard lock(_lock);
+    return SubscriptionWorkStateString(_subscriptionWorkState);
+}
+
+- (uint64_t)unitTestSubscriptionWorkID
+{
+    std::lock_guard lock(_lock);
+    return _subscriptionWorkID;
+}
+
+- (BOOL)unitTestHoldsSubscriptionPoolSlot
+{
+    std::lock_guard lock(_lock);
+    return _subscriptionPoolWorkCompletionBlock != nil;
+}
+
+- (uint32_t)unitTestLastSubscriptionAttemptWait
+{
+    std::lock_guard lock(_lock);
+    return _lastSubscriptionAttemptWait;
+}
+
+- (void)unitTestSetLastSubscriptionFailureTime:(NSDate *)date
+{
+    std::lock_guard lock(_lock);
+    _lastSubscriptionFailureTime = date;
+}
+
+- (BOOL)unitTestHasReadClient
+{
+    assertChipStackLockedByCurrentThread();
+    return self.matterCPPObjectsHolder.readClient != nullptr;
+}
+#endif
 
 - (void)_handleSubscriptionReset:(NSNumber * _Nullable)retryDelay
 {
@@ -1864,9 +2116,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     os_unfair_lock_assert_owner(&_lock);
 
+    [self _finishRunningSubscriptionWorkWithReason:@"subscription reset"];
+
     if (self.suspended) {
         MTR_LOG("%@ ignoring expected subscription reset on controller suspend", self);
-        [self _clearSubscriptionPoolWork];
         return;
     }
 
@@ -1884,135 +2137,52 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     if (![self _delegateExists]) {
         // NOTE: Do not log anything here: we have been invalidated, and the
         // Matter stack might already be torn down.
-        [self _clearSubscriptionPoolWork];
         return;
     }
 
-    // don't schedule multiple retries
-    if (self.reattemptingSubscription) {
-        return;
-    }
-
-    self.reattemptingSubscription = YES;
-    NSUInteger reattemptGeneration = ++_subscriptionReattemptGeneration;
+    // Don't advance the backoff for a retry that is already pending.
+    BOOL retryAlreadyPending = _subscriptionWorkState == MTRSubscriptionWorkStateWaiting || _subscriptionWorkState == MTRSubscriptionWorkStateQueued;
 
     NSTimeInterval secondsToWait;
     if (_lastSubscriptionAttemptWait < MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS) {
-        _lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
-        secondsToWait = _lastSubscriptionAttemptWait;
+        if (!retryAlreadyPending) {
+            _lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
+        }
+        secondsToWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
     } else if (retryDelay != nil) {
         // The device responded but is currently busy. Reset our backoff
         // counter, so that we don't end up waiting for a long time if the next
         // attempt fails for some reason, and retry after whatever time period
         // the device told us to use.
-        [self _setLastSubscriptionAttemptWait:0];
+        if (!retryAlreadyPending) {
+            [self _setLastSubscriptionAttemptWait:0];
+            MTR_LOG("%@ resetting resubscribe attempt counter", self);
+        }
         secondsToWait = retryDelay.doubleValue;
-        MTR_LOG("%@ resetting resubscribe attempt counter, and delaying by the server-provided delay: %f",
-            self, secondsToWait);
+        MTR_LOG("%@ delaying by the server-provided delay: %f", self, secondsToWait);
     } else {
         auto lastSubscriptionAttemptWait = _lastSubscriptionAttemptWait * 2;
         if (lastSubscriptionAttemptWait > MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS) {
             lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS;
         }
-        [self _setLastSubscriptionAttemptWait:lastSubscriptionAttemptWait];
+        if (!retryAlreadyPending) {
+            [self _setLastSubscriptionAttemptWait:lastSubscriptionAttemptWait];
+        }
         secondsToWait = lastSubscriptionAttemptWait;
     }
 
     MTR_LOG("%@ scheduling to reattempt subscription in %f seconds", self, secondsToWait);
 
-    // If we started subscription or session establishment but failed, remove item from the subscription pool so we can re-queue.
-    [self _clearSubscriptionPoolWork];
-
-    // Call _reattemptSubscriptionNowIfNeededWithReason when timer fires - if subscription is
-    // in a better state at that time this will be a no-op.
-    BOOL deviceUsesThread = [self _deviceUsesThread];
-    mtr_weakify(self);
-    auto resubscriptionBlock = ^(MTRAsyncWorkCompletionBlock _Nullable poolWorkCompletion) {
-        mtr_strongify(self);
-        VerifyOrReturn(self, MTR_LOG_DEBUG("_doHandleSubscriptionReset resubscriptionBlock called with nil MTRDevice"));
-
-        {
-            std::lock_guard lock(self->_lock);
-            if (self->_subscriptionReattemptGeneration != reattemptGeneration) {
-                MTR_LOG("%@ ignoring superseded subscription reattempt timer before dispatch", self);
-                if (deviceUsesThread) {
-                    // The pool ready handler calls this block right after taking the slot on the device
-                    // queue, so the slot is ours or already cleared.
-                    [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
-                }
-                return;
-            }
-        }
-
-        [self->_deviceController asyncDispatchToMatterQueue:^{
-            mtr_strongify(self);
-            VerifyOrReturn(self, MTR_LOG_DEBUG("_doHandleSubscriptionReset resubscriptionBlock asyncDispatchToMatterQueue called back with nil MTRDevice"));
-
-            std::lock_guard lock(self->_lock);
-            if (self->_subscriptionReattemptGeneration != reattemptGeneration) {
-                MTR_LOG("%@ ignoring superseded subscription reattempt timer on the Matter queue", self);
-                // Note: we claim the subscription pool work slot right before resubscriptionBlock, is called.
-                // We already checked the generation during the initial call to resubscriptionBlock, so if it's
-                // changed since then, whatever changed the generation also cleared our subscription pool
-                // work and we don't need to do that here.
-                return;
-            }
-            [self _reattemptSubscriptionNowIfNeededWithReason:@"got subscription reset"];
-        }
-            errorHandler:^(NSError * _Nonnull error) {
-                mtr_strongify(self);
-                VerifyOrReturn(self, MTR_LOG_DEBUG("_doHandleSubscriptionReset resubscriptionBlock asyncDispatchToMatterQueue errored with nil MTRDevice"));
-
-                // If controller is not running, clear work item from the subscription queue
-                MTR_LOG_ERROR("%@ could not dispatch to matter queue for resubscription - error %@", self, error);
-                std::lock_guard lock(self->_lock);
-                [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
-            }];
-
-#ifdef DEBUG
-        [self _lockAndCallDelegatesWithBlock:^(id testDelegate) {
-            if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionReattemptDispatchedForDevice:)]) {
-                [testDelegate unitTestSubscriptionReattemptDispatchedForDevice:self];
-            }
-        }];
-#endif
-    };
-
     int64_t resubscriptionDelayNs = static_cast<int64_t>(secondsToWait * NSEC_PER_SEC);
-    if (deviceUsesThread) {
-        // For Thread-enabled devices, schedule the _reattemptSubscriptionNowIfNeededWithReason call to run in the subscription pool
-        NSString * description = [NSString stringWithFormat:@"MTRDevice resubscription (%p)", self];
-        [self _scheduleSubscriptionPoolWork:resubscriptionBlock skipIfResetSince:nil inNanoseconds:resubscriptionDelayNs description:description];
-    } else {
-        // For non-Thread-enabled devices, just call the resubscription block after the specified time
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, resubscriptionDelayNs), self.queue, ^{
-            resubscriptionBlock(nil);
-        });
-    }
+    [self _requestSubscriptionWorkAfterAttemptInNanoseconds:resubscriptionDelayNs reason:@"got subscription reset" forResetRetry:YES];
     [self _notifyDelegateOfPrivateInternalPropertiesChanges];
-}
-
-- (BOOL)_reattemptSubscriptionNowIfNeededWithReason:(NSString *)reason
-{
-    assertChipStackLockedByCurrentThread();
-
-    os_unfair_lock_assert_owner(&self->_lock);
-    if (!self.reattemptingSubscription) {
-        [self _clearSubscriptionPoolWork];
-        return NO;
-    }
-
-    MTR_LOG("%@ reattempting subscription with reason %@", self, reason);
-    [self _setupSubscriptionWithReason:reason];
-
-    return YES;
 }
 
 - (void)_handleUnsolicitedMessageFromPublisher
 {
     assertChipStackLockedByCurrentThread();
 
-    std::lock_guard lock(_lock);
+    os_unfair_lock_lock(&self->_lock);
 
     [self _changeState:MTRDeviceStateReachable];
 
@@ -2040,12 +2210,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         self.throttlingDeviceBecameActiveCallbacks = YES;
     }
 
-    // in case this is called during exponential back off of subscription
-    // reestablishment, this starts the attempt right away
-    // TODO: This doesn't really make sense.  If we _don't_ have a live
-    // ReadClient how did we get this notification and if we _do_ have an active
-    // ReadClient, this call or _setupSubscriptionWithReason would be no-ops.
-    [self _reattemptSubscriptionNowIfNeededWithReason:@"got unsolicited message from publisher"];
+    os_unfair_lock_unlock(&self->_lock);
+
+    // Bypass the pool: right after this callback the ReadClient triggers its own
+    // scheduled resubscribe, outside the pool, so pool work could only take a
+    // slot later to find nothing to do.  This never creates work or releases a
+    // slot, so it can't disturb a setup in progress.
+    [self _accelerateSubscriptionWorkWithReason:@"got unsolicited message from publisher" nodeLikelyReachable:NO usePool:NO];
 }
 
 - (void)_markDeviceAsUnreachableIfNeverSubscribed
@@ -3142,12 +3313,20 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             [self->_deviceController asyncDispatchToMatterQueue:^{
                 mtr_strongify(self);
                 VerifyOrReturn(self, MTR_LOG_DEBUG("_setupConnectivityMonitoring asyncDispatchToMatterQueue called back with nil MTRDevice"));
-                [self _triggerResubscribeWithReason:@"device connectivity changed" nodeLikelyReachable:YES poolWorkCompletion:nil];
+                [self _handleConnectivityChange];
             }
                                                    errorHandler:nil];
         } queue:self.queue];
     });
 #endif
+}
+
+- (void)_handleConnectivityChange
+{
+    assertChipStackLockedByCurrentThread();
+
+    // Through the pool: a network coming back changes connectivity for every device on it.
+    [self _accelerateSubscriptionWorkWithReason:@"device connectivity changed" nodeLikelyReachable:YES usePool:YES];
 }
 
 - (void)_stopConnectivityMonitoring
@@ -3188,7 +3367,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     os_unfair_lock_assert_owner(&_lock);
 
     [self.matterCPPObjectsHolder clearReadClientAndDeleteSubscriptionCallback];
-    _readClientGeneration++;
+    [self _cancelSubscriptionWorkWithReason:@"subscription torn down"];
 
     [self _doHandleSubscriptionError:nil];
 
@@ -3225,19 +3404,15 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 #endif
 
 // assume lock is held
-- (void)_setupSubscriptionWithReason:(NSString *)reason
+- (void)_setupSubscriptionWithReason:(NSString *)reason workID:(uint64_t)workID
 {
     assertChipStackLockedByCurrentThread();
 
     os_unfair_lock_assert_owner(&self->_lock);
 
-    // If we have a pending subscription reattempt, make sure it does not
-    // actually happen, since we are trying to do a subscription now.
-    self.reattemptingSubscription = NO;
-
     if (![self _subscriptionsAllowed]) {
         MTR_LOG("%@ _setupSubscription: Subscriptions not allowed. Do not set up subscription (reason: %@)", self, reason);
-        [self _clearSubscriptionPoolWork];
+        [self _endSubscriptionWorkWithReason:@"subscriptions not allowed"];
         return;
     }
 
@@ -3257,7 +3432,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // for now just subscribe once
     if (!NeedToStartSubscriptionSetup(_internalDeviceState)) {
         MTR_LOG("%@ setupSubscription: No need to subscribe due to internal state %@ (reason: %@)", self, InternalDeviceStateString(_internalDeviceState), reason);
-        [self _clearSubscriptionPoolWork];
+        [self _endSubscriptionWorkWithReason:@"no need to subscribe"];
         return;
     }
 
@@ -3271,9 +3446,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         }
     }];
 #endif
-    if ([reason hasPrefix:sDeviceMayBeReachableReason]) {
-        self.doingCASEAttemptForDeviceMayBeReachable = YES;
-    }
+    // Assign rather than only set, because a CASE completion that is ignored
+    // below as stale no longer clears this.
+    self.doingCASEAttemptForDeviceMayBeReachable = _subscriptionWorkForDeviceMayBeReachable;
 
     __block bool markUnreachableAfterWait = true;
 #ifdef DEBUG
@@ -3305,274 +3480,328 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     auto matterCPPObjectsHolder = self.matterCPPObjectsHolder;
     // Call directlyGetSessionForNode because the subscription setup already goes through the subscription pool queue
     mtr_weakify(self);
-    [self._concreteController
-        directlyGetSessionForNode:_nodeID.unsignedLongLongValue
-                       completion:^(chip::Messaging::ExchangeManager * _Nullable exchangeManager,
-                           const chip::Optional<chip::SessionHandle> & session, NSError * _Nullable error,
-                           NSNumber * _Nullable retryDelay) {
-                           mtr_strongify(self);
-                           VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason directlyGetSessionForNode called back with nil MTRDevice"));
+    MTRInternalDeviceConnectionCallback caseCompletion = ^(chip::Messaging::ExchangeManager * _Nullable exchangeManager,
+        const chip::Optional<chip::SessionHandle> & session, NSError * _Nullable error,
+        NSNumber * _Nullable retryDelay) {
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason directlyGetSessionForNode called back with nil MTRDevice"));
 
-                           self.doingCASEAttemptForDeviceMayBeReachable = NO;
+        if (error != nil) {
+            MTR_LOG_ERROR("%@ getSessionForNode error %@", self, error);
+            // Check for a teardown only once on the Matter queue: this
+            // completion can run synchronously with _lock held.
+            [self->_deviceController asyncDispatchToMatterQueue:^{
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-                           if (error != nil) {
-                               MTR_LOG_ERROR("%@ getSessionForNode error %@", self, error);
-                               [self->_deviceController asyncDispatchToMatterQueue:^{
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason asyncDispatchToMatterQueue called back with nil MTRDevice"));
+                std::lock_guard lock(self->_lock);
+                if (workID != self->_subscriptionWorkID) {
+                    MTR_LOG("%@ ignoring getSessionForNode error for a subscription attempt that was torn down", self);
+                    return;
+                }
 
-                                   [self _handleSubscriptionError:error];
-                                   [self _handleSubscriptionReset:retryDelay];
-                               } errorHandler:nil];
-                               return;
-                           }
+                self.doingCASEAttemptForDeviceMayBeReachable = NO;
+                [self _doHandleSubscriptionError:error];
+                [self _doHandleSubscriptionReset:retryDelay];
+            } errorHandler:nil];
+            return;
+        }
 
-                           [self _handleCASESessionEstablished:session.Value()];
+        {
+            std::lock_guard lock(self->_lock);
+            if (workID != self->_subscriptionWorkID) {
+                MTR_LOG("%@ ignoring CASE session for a subscription attempt that was torn down", self);
+                return;
+            }
+            // A suspend cancels this attempt only when its teardown runs
+            // on the Matter queue, which can be after this; don't
+            // subscribe in the meantime.  That teardown resets our state.
+            if (![self _subscriptionsAllowed]) {
+                MTR_LOG("%@ ignoring CASE session because subscriptions are not allowed", self);
+                return;
+            }
+            self.doingCASEAttemptForDeviceMayBeReachable = NO;
+        }
 
-                           auto callback = std::make_unique<SubscriptionCallback>(
-                               ^(NSArray * value) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription attribute report called back with nil MTRDevice"));
-                                   {
-                                       std::lock_guard lock(self->_lock);
-                                       self.lastSubscriptionActiveTime = [NSDate now];
-                                   }
+        [self _handleCASESessionEstablished:session.Value()];
 
-                                   // _getAttributesToReportWithReportedValues logs each attribute.
-                                   MTR_LOG("node 0x%016llX got attribute report (%p) with %lu attributes", self->_nodeID.unsignedLongLongValue, value, static_cast<unsigned long>(value.count));
-                                   dispatch_async(self.queue, ^{
-                                       mtr_strongify(self);
-                                       VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription attribute report async to device queue called back with nil MTRDevice"));
+        auto callback = std::make_unique<SubscriptionCallback>(
+            ^(NSArray * value) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription attribute report called back with nil MTRDevice"));
+                {
+                    std::lock_guard lock(self->_lock);
+                    self.lastSubscriptionActiveTime = [NSDate now];
+                }
 
-                                       // OnAttributeData
-                                       [self _handleAttributeReport:value fromSubscription:YES];
+                // _getAttributesToReportWithReportedValues logs each attribute.
+                MTR_LOG("node 0x%016llX got attribute report (%p) with %lu attributes", self->_nodeID.unsignedLongLongValue, value, static_cast<unsigned long>(value.count));
+                dispatch_async(self.queue, ^{
+                    mtr_strongify(self);
+                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription attribute report async to device queue called back with nil MTRDevice"));
+
+                    // OnAttributeData
+                    [self _handleAttributeReport:value fromSubscription:YES];
 #ifdef DEBUG
-                                       std::lock_guard lock(self->_lock);
-                                       self->_unitTestAttributesReportedSinceLastCheck += value.count;
+                    std::lock_guard lock(self->_lock);
+                    self->_unitTestAttributesReportedSinceLastCheck += value.count;
 #endif
-                                   });
-                               },
-                               ^(NSArray * value) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription event report called back with nil MTRDevice"));
-                                   {
-                                       std::lock_guard lock(self->_lock);
-                                       self.lastSubscriptionActiveTime = [NSDate now];
-                                   }
+                });
+            },
+            ^(NSArray * value) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription event report called back with nil MTRDevice"));
+                {
+                    std::lock_guard lock(self->_lock);
+                    self.lastSubscriptionActiveTime = [NSDate now];
+                }
 
-                                   // _handleEventReport logs each event.
-                                   MTR_LOG("node 0x%016llX got event report (%p) with %lu events", self->_nodeID.unsignedLongLongValue, value, static_cast<unsigned long>(value.count));
-                                   dispatch_async(self.queue, ^{
-                                       mtr_strongify(self);
-                                       VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription event report async to device queue called back with nil MTRDevice"));
+                // _handleEventReport logs each event.
+                MTR_LOG("node 0x%016llX got event report (%p) with %lu events", self->_nodeID.unsignedLongLongValue, value, static_cast<unsigned long>(value.count));
+                dispatch_async(self.queue, ^{
+                    mtr_strongify(self);
+                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription event report async to device queue called back with nil MTRDevice"));
 
-                                       // OnEventReport
-                                       [self _handleEventReport:value];
+                    // OnEventReport
+                    [self _handleEventReport:value];
 #ifdef DEBUG
-                                       std::lock_guard lock(self->_lock);
-                                       self->_unitTestEventsReportedSinceLastCheck += value.count;
+                    std::lock_guard lock(self->_lock);
+                    self->_unitTestEventsReportedSinceLastCheck += value.count;
 #endif
-                                   });
-                               },
-                               ^(NSError * error) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription error called back with nil MTRDevice"));
+                });
+            },
+            ^(NSError * error) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription error called back with nil MTRDevice"));
 
-                                   MTR_LOG_ERROR("%@ got subscription error %@", self, error);
-                                   // OnError
-                                   [self _handleSubscriptionError:error];
-                               },
-                               ^(NSError * error, NSNumber * resubscriptionDelayMs) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription resubscription needed called back with nil MTRDevice"));
+                MTR_LOG_ERROR("%@ got subscription error %@", self, error);
+                // OnError
+                [self _handleSubscriptionError:error];
+            },
+            ^(NSError * error, NSNumber * resubscriptionDelayMs) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription resubscription needed called back with nil MTRDevice"));
 
-                                   MTR_LOG_ERROR("%@ got resubscription error %@ delay %@", self, error, resubscriptionDelayMs);
-                                   // OnResubscriptionNeeded
-                                   [self _handleResubscriptionNeededWithDelay:resubscriptionDelayMs];
-                               },
-                               ^(void) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription established called back with nil MTRDevice"));
+                MTR_LOG_ERROR("%@ got resubscription error %@ delay %@", self, error, resubscriptionDelayMs);
+                // OnResubscriptionNeeded
+                [self _handleResubscriptionNeededWithDelay:resubscriptionDelayMs];
+            },
+            ^(void) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription established called back with nil MTRDevice"));
 
-                                   MTR_LOG("%@ got subscription established", self);
-                                   std::lock_guard lock(self->_lock);
-                                   self.lastSubscriptionActiveTime = [NSDate now];
+                MTR_LOG("%@ got subscription established", self);
+                std::lock_guard lock(self->_lock);
+                self.lastSubscriptionActiveTime = [NSDate now];
 
-                                   // First synchronously change state
-                                   if (HadSubscriptionEstablishedOnce(self->_internalDeviceState)) {
-                                       [self _changeInternalState:MTRInternalDeviceStateLaterSubscriptionEstablished];
-                                   } else {
-                                       MATTER_LOG_METRIC_END(kMetricMTRDeviceInitialSubscriptionSetup, CHIP_NO_ERROR);
-                                       [self _changeInternalState:MTRInternalDeviceStateInitialSubscriptionEstablished];
-                                   }
+                // First synchronously change state
+                if (HadSubscriptionEstablishedOnce(self->_internalDeviceState)) {
+                    [self _changeInternalState:MTRInternalDeviceStateLaterSubscriptionEstablished];
+                } else {
+                    MATTER_LOG_METRIC_END(kMetricMTRDeviceInitialSubscriptionSetup, CHIP_NO_ERROR);
+                    [self _changeInternalState:MTRInternalDeviceStateInitialSubscriptionEstablished];
+                }
 
-                                   [self _changeState:MTRDeviceStateReachable];
+                [self _changeState:MTRDeviceStateReachable];
 
-                                   // Then async work that shouldn't be performed on the matter queue
-                                   dispatch_async(self.queue, ^{
-                                       mtr_strongify(self);
-                                       VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription established async to device queue called back with nil MTRDevice"));
+                // This also cancels work that is still Waiting or Queued, e.g. when the
+                // ReadClient resubscribed on its own after an ICD check-in.
+                [self _cancelSubscriptionWorkWithReason:@"subscription established"];
 
-                                       // OnSubscriptionEstablished
-                                       [self _handleSubscriptionEstablished];
-                                   });
-                               },
-                               ^(void) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription done called back with nil MTRDevice"));
+                // Then async work that shouldn't be performed on the matter queue
+                dispatch_async(self.queue, ^{
+                    mtr_strongify(self);
+                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription established async to device queue called back with nil MTRDevice"));
 
-                                   MTR_LOG("%@ got subscription done", self);
-                                   // Drop our pointer to the ReadClient immediately, since
-                                   // it's about to be destroyed and we don't want to be
-                                   // holding a dangling pointer.
-                                   [matterCPPObjectsHolder setReadClient:nullptr subscriptionCallback:nullptr];
+                    // OnSubscriptionEstablished
+                    [self _handleSubscriptionEstablished];
+                });
+            },
+            ^(void) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription done called back with nil MTRDevice"));
 
-                                   // OnDone
-                                   std::lock_guard lock(self->_lock);
-                                   self->_readClientGeneration++;
+                MTR_LOG("%@ got subscription done", self);
+                // Drop our pointer to the ReadClient immediately, since
+                // it's about to be destroyed and we don't want to be
+                // holding a dangling pointer.
+                [matterCPPObjectsHolder setReadClient:nullptr subscriptionCallback:nullptr];
 
-                                   [self _doHandleSubscriptionReset:nil];
-                               },
-                               ^(void) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription unsolicited message called back with nil MTRDevice"));
+                // OnDone
+                std::lock_guard lock(self->_lock);
+                [self _doHandleSubscriptionReset:nil];
+            },
+            ^(void) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription unsolicited message called back with nil MTRDevice"));
 
-                                   MTR_LOG("%@ got unsolicited message from publisher", self);
-                                   // OnUnsolicitedMessageFromPublisher
-                                   [self _handleUnsolicitedMessageFromPublisher];
-                               },
-                               ^(void) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report begin called back with nil MTRDevice"));
-                                   {
-                                       std::lock_guard lock(self->_lock);
-                                       self.lastSubscriptionActiveTime = [NSDate now];
-                                   }
+                MTR_LOG("%@ got unsolicited message from publisher", self);
+                // OnUnsolicitedMessageFromPublisher
+                [self _handleUnsolicitedMessageFromPublisher];
+            },
+            ^(void) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report begin called back with nil MTRDevice"));
+                {
+                    std::lock_guard lock(self->_lock);
+                    self.lastSubscriptionActiveTime = [NSDate now];
+                }
 
-                                   MTR_LOG("%@ got report begin", self);
-                                   [self _handleReportBegin];
-                               },
-                               ^(void) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report end called back with nil MTRDevice"));
+                MTR_LOG("%@ got report begin", self);
+                [self _handleReportBegin];
+            },
+            ^(void) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report end called back with nil MTRDevice"));
 
-                                   MTR_LOG("%@ got report end", self);
-                                   dispatch_async(self.queue, ^{
-                                       mtr_strongify(self);
-                                       VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report end async to device queue called back with nil MTRDevice"));
+                MTR_LOG("%@ got report end", self);
+                dispatch_async(self.queue, ^{
+                    mtr_strongify(self);
+                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report end async to device queue called back with nil MTRDevice"));
 
-                                       [self _handleReportEnd];
-                                   });
-                               },
-                               ^(const SessionHandle & session) {
-                                   mtr_strongify(self);
-                                   VerifyOrReturn(self, MTR_LOG_DEBUG("CASE session established callback called back with nil MTRDevice"));
+                    [self _handleReportEnd];
+                });
+            },
+            ^(const SessionHandle & session) {
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("CASE session established callback called back with nil MTRDevice"));
 
-                                   MTR_LOG("%@ got CASE session established", self);
-                                   [self _handleCASESessionEstablished:session];
-                               });
+                MTR_LOG("%@ got CASE session established", self);
+                [self _handleCASESessionEstablished:session];
+            });
 
-                           // Set up a cluster state cache.  We just want this for the logic it has for
-                           // tracking data versions and event numbers so we minimize the amount of data we
-                           // request on resubscribes, so tell it not to store data.
-                           Optional<EventNumber> highestObservedEventNumber;
-                           {
-                               std::lock_guard lock(self->_lock);
-                               if (self.highestObservedEventNumber) {
-                                   highestObservedEventNumber = MakeOptional(self.highestObservedEventNumber.unsignedLongLongValue);
-                               }
-                           }
-                           auto clusterStateCache = std::make_unique<ClusterStateCache>(*callback.get(),
-                               highestObservedEventNumber,
-                               /* cacheData = */ false);
-                           auto readClient = std::make_unique<ReadClient>(InteractionModelEngine::GetInstance(), exchangeManager,
-                               clusterStateCache->GetBufferedCallback(), ReadClient::InteractionType::Subscribe);
+        // Set up a cluster state cache.  We just want this for the logic it has for
+        // tracking data versions and event numbers so we minimize the amount of data we
+        // request on resubscribes, so tell it not to store data.
+        Optional<EventNumber> highestObservedEventNumber;
+        {
+            std::lock_guard lock(self->_lock);
+            if (self.highestObservedEventNumber) {
+                highestObservedEventNumber = MakeOptional(self.highestObservedEventNumber.unsignedLongLongValue);
+            }
+        }
+        auto clusterStateCache = std::make_unique<ClusterStateCache>(*callback.get(),
+            highestObservedEventNumber,
+            /* cacheData = */ false);
+        auto readClient = std::make_unique<ReadClient>(InteractionModelEngine::GetInstance(), exchangeManager,
+            clusterStateCache->GetBufferedCallback(), ReadClient::InteractionType::Subscribe);
 
-                           // Wildcard endpoint, cluster, attribute, event.
-                           auto attributePath = std::make_unique<AttributePathParams>();
-                           auto eventPath = std::make_unique<EventPathParams>();
-                           // We want to get event reports at the minInterval, not the maxInterval.
-                           eventPath->mIsUrgentEvent = true;
-                           ReadPrepareParams readParams(session.Value());
+        // Wildcard endpoint, cluster, attribute, event.
+        auto attributePath = std::make_unique<AttributePathParams>();
+        auto eventPath = std::make_unique<EventPathParams>();
+        // We want to get event reports at the minInterval, not the maxInterval.
+        eventPath->mIsUrgentEvent = true;
+        ReadPrepareParams readParams(session.Value());
 
-                           readParams.mMinIntervalFloorSeconds = 0;
-                           // Select a max interval based on the device's claimed idle sleep interval.
-                           auto idleSleepInterval = std::chrono::duration_cast<System::Clock::Seconds32>(
-                               session.Value()->GetRemoteMRPConfig().mIdleRetransTimeout);
+        readParams.mMinIntervalFloorSeconds = 0;
+        // Select a max interval based on the device's claimed idle sleep interval.
+        auto idleSleepInterval = std::chrono::duration_cast<System::Clock::Seconds32>(
+            session.Value()->GetRemoteMRPConfig().mIdleRetransTimeout);
 
-                           auto maxIntervalCeilingMin = System::Clock::Seconds32(MTR_DEVICE_SUBSCRIPTION_MAX_INTERVAL_MIN);
-                           if (idleSleepInterval < maxIntervalCeilingMin) {
-                               idleSleepInterval = maxIntervalCeilingMin;
-                           }
+        auto maxIntervalCeilingMin = System::Clock::Seconds32(MTR_DEVICE_SUBSCRIPTION_MAX_INTERVAL_MIN);
+        if (idleSleepInterval < maxIntervalCeilingMin) {
+            idleSleepInterval = maxIntervalCeilingMin;
+        }
 
-                           auto maxIntervalCeilingMax = System::Clock::Seconds32(MTR_DEVICE_SUBSCRIPTION_MAX_INTERVAL_MAX);
-                           if (idleSleepInterval > maxIntervalCeilingMax) {
-                               idleSleepInterval = maxIntervalCeilingMax;
-                           }
+        auto maxIntervalCeilingMax = System::Clock::Seconds32(MTR_DEVICE_SUBSCRIPTION_MAX_INTERVAL_MAX);
+        if (idleSleepInterval > maxIntervalCeilingMax) {
+            idleSleepInterval = maxIntervalCeilingMax;
+        }
 #ifdef DEBUG
-                           if (maxIntervalOverride.HasValue()) {
-                               idleSleepInterval = maxIntervalOverride.Value();
-                           }
+        if (maxIntervalOverride.HasValue()) {
+            idleSleepInterval = maxIntervalOverride.Value();
+        }
 #endif
-                           readParams.mMaxIntervalCeilingSeconds = static_cast<uint16_t>(idleSleepInterval.count());
+        readParams.mMaxIntervalCeilingSeconds = static_cast<uint16_t>(idleSleepInterval.count());
 
-                           readParams.mpAttributePathParamsList = attributePath.get();
-                           readParams.mAttributePathParamsListSize = 1;
-                           readParams.mpEventPathParamsList = eventPath.get();
-                           readParams.mEventPathParamsListSize = 1;
-                           readParams.mKeepSubscriptions = true;
-                           readParams.mIsFabricFiltered = false;
+        readParams.mpAttributePathParamsList = attributePath.get();
+        readParams.mAttributePathParamsListSize = 1;
+        readParams.mpEventPathParamsList = eventPath.get();
+        readParams.mEventPathParamsListSize = 1;
+        readParams.mKeepSubscriptions = true;
+        readParams.mIsFabricFiltered = false;
 
-                           // Subscribe with data version filter list from our cache.
-                           size_t dataVersionFilterListSize = 0;
-                           DataVersionFilter * dataVersionFilterList;
-                           [self _createDataVersionFilterListFromDictionary:[self _getCachedDataVersions] dataVersionFilterList:&dataVersionFilterList count:&dataVersionFilterListSize];
+        // Subscribe with data version filter list from our cache.
+        size_t dataVersionFilterListSize = 0;
+        DataVersionFilter * dataVersionFilterList;
+        [self _createDataVersionFilterListFromDictionary:[self _getCachedDataVersions] dataVersionFilterList:&dataVersionFilterList count:&dataVersionFilterListSize];
 
-                           readParams.mDataVersionFilterListSize = dataVersionFilterListSize;
-                           readParams.mpDataVersionFilterList = dataVersionFilterList;
-                           attributePath.release();
-                           eventPath.release();
+        readParams.mDataVersionFilterListSize = dataVersionFilterListSize;
+        readParams.mpDataVersionFilterList = dataVersionFilterList;
+        attributePath.release();
+        eventPath.release();
 
-                           // NOTE: We don't set the event number field in readParams, and just let
-                           // the ReadClient get the min event number information from the cluster
-                           // state cache.
+        // NOTE: We don't set the event number field in readParams, and just let
+        // the ReadClient get the min event number information from the cluster
+        // state cache.
 
-                           // TODO: Change from local filter list generation to rehydrating ClusterStateCache to take advantage of existing filter list sorting algorithm
+        // TODO: Change from local filter list generation to rehydrating ClusterStateCache to take advantage of existing filter list sorting algorithm
 
-                           // SendAutoResubscribeRequest cleans up the params, even on failure.
-                           CHIP_ERROR err = readClient->SendAutoResubscribeRequest(std::move(readParams));
-                           if (err != CHIP_NO_ERROR) {
-                               NSError * error = [MTRError errorForCHIPErrorCode:err logContext:self];
-                               MTR_LOG_ERROR("%@ SendAutoResubscribeRequest error %@", self, error);
-                               [self _handleSubscriptionError:error];
-                               [self _handleSubscriptionReset:nil];
+        // SendAutoResubscribeRequest cleans up the params, even on failure.
+        CHIP_ERROR err = readClient->SendAutoResubscribeRequest(std::move(readParams));
+        if (err != CHIP_NO_ERROR) {
+            NSError * error = [MTRError errorForCHIPErrorCode:err logContext:self];
+            MTR_LOG_ERROR("%@ SendAutoResubscribeRequest error %@", self, error);
+            [self _handleSubscriptionError:error];
+            [self _handleSubscriptionReset:nil];
 
-                               return;
-                           }
+            return;
+        }
 
-                           MTR_LOG("%@ Subscribe with data version list size %lu", self, static_cast<unsigned long>(dataVersionFilterListSize));
+        MTR_LOG("%@ Subscribe with data version list size %lu", self, static_cast<unsigned long>(dataVersionFilterListSize));
 
-                           // Callback and ClusterStateCache and ReadClient will be deleted
-                           // when OnDone is called.
-                           [matterCPPObjectsHolder setReadClient:readClient.get() subscriptionCallback:callback.get()];
-                           callback->AdoptReadClient(std::move(readClient));
-                           callback->AdoptClusterStateCache(std::move(clusterStateCache));
-                           callback.release();
+        // Callback and ClusterStateCache and ReadClient will be deleted
+        // when OnDone is called.
+        [matterCPPObjectsHolder setReadClient:readClient.get() subscriptionCallback:callback.get()];
+        callback->AdoptReadClient(std::move(readClient));
+        callback->AdoptClusterStateCache(std::move(clusterStateCache));
+        callback.release();
 
 #ifdef DEBUG
-                           dispatch_async(self.queue, ^{
-                               mtr_strongify(self);
-                               VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason ReadClient created hook called back with nil MTRDevice"));
+        dispatch_async(self.queue, ^{
+            mtr_strongify(self);
+            VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason ReadClient created hook called back with nil MTRDevice"));
 
-                               std::lock_guard lock(self->_lock);
-                               [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
-                                   if ([testDelegate respondsToSelector:@selector(unitTestReadClientCreatedForDevice:)]) {
-                                       [testDelegate unitTestReadClientCreatedForDevice:self];
-                                   }
-                               }];
-                           });
+            std::lock_guard lock(self->_lock);
+            [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+                if ([testDelegate respondsToSelector:@selector(unitTestReadClientCreatedForDevice:)]) {
+                    [testDelegate unitTestReadClientCreatedForDevice:self];
+                }
+            }];
+        });
 #endif
-                       }];
+    };
+#ifdef DEBUG
+    __block id caseCompletionHolder = nil;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestHoldCASECompletionForDevice:deliver:)]) {
+            caseCompletionHolder = testDelegate;
+        }
+    }];
+    if (caseCompletionHolder != nil) {
+        MTRInternalDeviceConnectionCallback deliverCompletion = caseCompletion;
+        caseCompletion = ^(chip::Messaging::ExchangeManager * _Nullable exchangeManager,
+            const chip::Optional<chip::SessionHandle> & session, NSError * _Nullable error,
+            NSNumber * _Nullable retryDelay) {
+            auto heldSession = std::make_shared<chip::SessionHolder>();
+            if (session.HasValue()) {
+                heldSession->Grab(session.Value());
+            }
+            [caseCompletionHolder unitTestHoldCASECompletionForDevice:self deliver:^(NSError * _Nullable injectedError) {
+                assertChipStackLockedByCurrentThread();
+                if (injectedError != nil || !heldSession->Get().HasValue()) {
+                    deliverCompletion(nullptr, chip::NullOptional, injectedError ?: [MTRError errorForCHIPErrorCode:CHIP_ERROR_CANCELLED], nil);
+                } else {
+                    deliverCompletion(exchangeManager, heldSession->Get(), error, retryDelay);
+                }
+                // Here, on the Matter queue: a held session may only be released there, and this block
+                // can be freed on any thread.
+                heldSession->Release();
+            }];
+        };
+    }
+#endif
+    [self._concreteController directlyGetSessionForNode:_nodeID.unsignedLongLongValue completion:caseCompletion];
 
     // Set up connectivity monitoring in case network becomes routable after any part of the subscription process goes into backoff retries.
     [self _setupConnectivityMonitoring];
@@ -5503,10 +5732,6 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
     std::lock_guard lock(self->_lock);
     self.suspended = YES;
     [self _resetSubscriptionWithReasonString:@"Controller suspended"];
-
-    // Ensure that any pre-existing resubscribe attempts we control don't try to
-    // do anything.
-    _reattemptingSubscription = NO;
 }
 
 - (void)controllerResumed
@@ -5516,14 +5741,23 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
     std::lock_guard lock(self->_lock);
     self.suspended = NO;
 
-    if (![self _delegateExists]) {
-        MTR_LOG("%@ ignoring controller resume: no delegates", self);
-        return;
-    }
+    // Decide on the Matter queue, after the teardown that suspend queued there:
+    // if that has not run yet, the state here still shows the subscription that
+    // is about to be torn down.
+    mtr_weakify(self);
+    [_deviceController asyncDispatchToMatterQueue:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("controllerResumed asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-    // Use _ensureSubscriptionForExistingDelegates so that the subscriptions
-    // will go through the pool as needed, not necessarily happen immediately.
-    [self _ensureSubscriptionForExistingDelegates:@"Controller resumed"];
+        std::lock_guard lock(self->_lock);
+        if (![self _delegateExists]) {
+            MTR_LOG("%@ ignoring controller resume: no delegates", self);
+            return;
+        }
+
+        [self _requestSubscriptionWorkToEnsureSubscribedWithReason:@"Controller resumed" forDeviceMayBeReachable:NO];
+    }
+                                     errorHandler:nil];
 }
 
 - (nullable MTRDeviceController_Concrete *)_concreteController
@@ -5561,9 +5795,20 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
     // Ignore this call if actively receiving communication from this device
     {
         std::lock_guard lock(self->_lock);
+        __block NSTimeInterval activeCommunicationThreshold = MTRDEVICE_ACTIVE_COMMUNICATION_THRESHOLD_SECONDS;
+#ifdef DEBUG
+        [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+            if ([testDelegate respondsToSelector:@selector(unitTestActiveCommunicationThresholdOverride:)]) {
+                NSNumber * override = [testDelegate unitTestActiveCommunicationThresholdOverride:self];
+                if (override != nil) {
+                    activeCommunicationThreshold = override.doubleValue;
+                }
+            }
+        }];
+#endif
         if (self.lastSubscriptionActiveTime) {
             NSTimeInterval intervalSinceDeviceLastActive = -[self.lastSubscriptionActiveTime timeIntervalSinceNow];
-            if (intervalSinceDeviceLastActive < MTRDEVICE_ACTIVE_COMMUNICATION_THRESHOLD_SECONDS) {
+            if (intervalSinceDeviceLastActive < activeCommunicationThreshold) {
                 MTR_LOG("%@ _deviceMayBeReachable called and ignored, because last received communication from device %.6lf seconds ago", self, intervalSinceDeviceLastActive);
                 return;
             }
@@ -5587,7 +5832,6 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
         // into two separate locked sections...
         {
             std::lock_guard lock(self->_lock);
-            [self _clearSubscriptionPoolWork];
             [self _resetSubscription];
         }
 
@@ -5615,9 +5859,7 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
         });
 
         std::lock_guard lock(self->_lock);
-        // Use _ensureSubscriptionForExistingDelegates so that the subscriptions
-        // will go through the pool as needed, not necessarily happen immediately.
-        [self _ensureSubscriptionForExistingDelegates:sDeviceMayBeReachableReason];
+        [self _requestSubscriptionWorkToEnsureSubscribedWithReason:sDeviceMayBeReachableReason forDeviceMayBeReachable:YES];
     } errorHandler:nil];
 }
 

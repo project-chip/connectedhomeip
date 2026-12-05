@@ -84,8 +84,12 @@ MTR_TESTABLE_DIRECT_MEMBERS
           expectedValueID:(uint64_t *)expectedValueID;
 - (void)removeExpectedValuesForAttributePaths:(NSArray<MTRAttributePath *> *)attributePaths expectedValueID:(uint64_t)expectedValueID;
 - (void)_handleSubscriptionReset:(NSNumber * _Nullable)retryDelay;
-
-@property (nonatomic) BOOL reattemptingSubscription;
+// Must be called on the Matter queue.
+- (void)_handleUnsolicitedMessageFromPublisher;
+- (BOOL)_deviceHasActiveSubscription;
+// Must be called on the Matter queue.
+- (void)_handleConnectivityChange;
+- (void)_readThroughSkipped;
 
 @property (nonatomic, readonly, nullable) NSNumber * highestObservedEventNumber;
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDevice *> * asyncWorkQueue;
@@ -114,7 +118,6 @@ MTR_TESTABLE_DIRECT_MEMBERS
 @end
 
 @interface MTRDevice (TestDebug)
-- (void)_handleResubscriptionNeededWithDelayOnDeviceQueue:(NSNumber *)resubscriptionDelayMs;
 - (void)unitTestInjectEventReport:(NSArray<NSDictionary<NSString *, id> *> *)eventReport;
 - (void)unitTestInjectAttributeReport:(NSArray<NSDictionary<NSString *, id> *> *)attributeReport fromSubscription:(BOOL)isFromSubscription;
 - (void)unitTestNoteTimeSynchronizationRepairScheduledAt:(NSDate *)date;
@@ -134,6 +137,20 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestSetMostRecentReportTimes:(NSMutableArray<NSDate *> *)mostRecentReportTimes;
 - (NSUInteger)unitTestNonnullDelegateCount;
 - (void)unitTestResetSubscription;
+// Requests subscription work as if an attempt had ended and asked to retry after delayMs.
+- (void)unitTestRequestSubscriptionWorkAfterAttemptWithDelay:(NSNumber *)delayMs;
+// Must be called on the Matter queue. Ends the current subscription work item, as if it had run and its attempt had ended.
+- (void)unitTestCancelSubscriptionWork;
+// The subscription work item's state: Idle, Waiting, Queued or Running.
+- (NSString *)unitTestSubscriptionWorkStateName;
+// Changes whenever the subscription work item does.
+- (uint64_t)unitTestSubscriptionWorkID;
+- (BOOL)unitTestHoldsSubscriptionPoolSlot;
+// The reset path's backoff, in seconds; 0 until a reset retry has been scheduled.
+- (uint32_t)unitTestLastSubscriptionAttemptWait;
+- (void)unitTestSetLastSubscriptionFailureTime:(NSDate *)date;
+// Must be called on the Matter queue.
+- (BOOL)unitTestHasReadClient;
 // Must be called on the Matter queue, with a subscription set up.
 - (void)unitTestEndSubscriptionAsReadClientGivingUp;
 - (MTRDeviceClusterData *)unitTestGetClusterDataForPath:(MTRClusterPath *)path;
