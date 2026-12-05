@@ -18,10 +18,15 @@
 
 #pragma once
 
-#include <app-common/zap-generated/cluster-objects.h>
-
 #include <app/AttributeValueEncoder.h>
 #include <app/CommandResponseHelper.h>
+#include <clusters/MediaPlayback/Commands.h>
+#include <clusters/MediaPlayback/Enums.h>
+#include <clusters/MediaPlayback/Metadata.h>
+#include <clusters/MediaPlayback/Structs.h>
+#include <lib/core/DataModelTypes.h>
+#include <lib/core/Optional.h>
+#include <lib/support/Span.h>
 
 namespace chip {
 namespace app {
@@ -32,6 +37,11 @@ using TrackStruct = chip::app::Clusters::MediaPlayback::Structs::TrackStruct::Ty
 
 /** @brief
  *    Defines methods for implementing application-specific logic for the Media Playback Cluster.
+ *
+ * Each attribute read calls the matching `HandleGet*` method. The cluster does not report value changes.
+ * `HandleGet*` methods that take an encoder must encode a value, or null for nullable attributes.
+ * Command handlers must answer through `helper`; if they don't, the cluster returns `Failure`.
+ * The track handlers return false to get an `InvalidInState` status.
  */
 class Delegate
 {
@@ -48,7 +58,7 @@ public:
     virtual CHIP_ERROR HandleGetActiveTextTrack(app::AttributeValueEncoder & aEncoder)      = 0;
     virtual CHIP_ERROR HandleGetAvailableTextTracks(app::AttributeValueEncoder & aEncoder)  = 0;
     virtual CHIP_ERROR HandleGetAvailableCommands(app::AttributeValueEncoder & aEncoder) { return aEncoder.EncodeEmptyList(); }
-    virtual CHIP_ERROR HandleGetContentInfo(app::AttributeValueEncoder & aEncoder) { return CHIP_NO_ERROR; }
+    virtual CHIP_ERROR HandleGetContentInfo(app::AttributeValueEncoder & aEncoder) { return aEncoder.EncodeNull(); }
 
     virtual void HandlePlay(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)               = 0;
     virtual void HandlePause(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)              = 0;
@@ -70,8 +80,12 @@ public:
     virtual bool HandleActivateTextTrack(const chip::CharSpan & trackId)                                    = 0;
     virtual bool HandleDeactivateTextTrack()                                                                = 0;
 
-    virtual uint32_t GetFeatureMap(chip::EndpointId endpoint)      = 0;
-    virtual uint16_t GetClusterRevision(chip::EndpointId endpoint) = 0;
+    /// Returns the FeatureMap for `endpoint`. Do not read this cluster's FeatureMap through the data
+    /// model here: that read calls this method again.
+    virtual uint32_t GetFeatureMap(chip::EndpointId endpoint) = 0;
+
+    /// Unused: ClusterRevision is always `MediaPlayback::kRevision`. Kept so existing overrides compile.
+    virtual uint16_t GetClusterRevision(chip::EndpointId endpoint) { return static_cast<uint16_t>(kRevision); }
 
     virtual ~Delegate() = default;
 };

@@ -932,6 +932,11 @@
         ],
         "Channel": ["Lineup", "CurrentChannel"],
         "Media Playback": [
+            "ClusterRevision",
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            },
             "SampledPosition",
             "ActiveAudioTrack",
             "ActiveTextTrack",

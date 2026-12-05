@@ -4504,8 +4504,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0x001F;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 0x001F;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;
@@ -4747,8 +4747,8 @@ endpoint 3 {
     callback attribute availableTextTracks;
     callback attribute availableCommands;
     callback attribute contentInfo;
-    ram      attribute featureMap default = 0x001F;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 0x001F;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;

@@ -1,6 +1,5 @@
-/**
- *
- *    Copyright (c) 2021 Project CHIP Authors
+/*
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -15,711 +14,227 @@
  *    limitations under the License.
  */
 
-/****************************************************************************
- * @file
- * @brief Routines for the Media Playback plugin, the
- *server implementation of the Media Playback cluster.
- *******************************************************************************
- ******************************************************************************/
+#include <app/clusters/media-playback-server/MediaPlaybackCluster.h>
 
-#include <app/clusters/media-playback-server/CodegenIntegration.h>
-#include <app/clusters/media-playback-server/media-playback-delegate.h>
+#include <app/CommandResponseHelper.h>
+#include <app/data-model/Decode.h>
+#include <app/server-cluster/AttributeListBuilder.h>
+#include <clusters/MediaPlayback/Attributes.h>
+#include <clusters/MediaPlayback/Commands.h>
+#include <clusters/MediaPlayback/Ids.h>
+#include <clusters/MediaPlayback/Metadata.h>
+#include <lib/support/logging/CHIPLogging.h>
 
-#include <app-common/zap-generated/attributes/Accessors.h>
-#include <app/AttributeAccessInterface.h>
-#include <app/AttributeAccessInterfaceRegistry.h>
-#include <app/CommandHandler.h>
-#include <app/ConcreteCommandPath.h>
-#include <app/EventLogging.h>
-#include <app/data-model/Encode.h>
-#include <app/util/attribute-storage.h>
-#include <app/util/config.h>
-#include <platform/CHIPDeviceConfig.h>
+namespace chip::app::Clusters {
 
-#if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-#include <app/app-platform/ContentAppPlatform.h> // nogncheck
-
-#endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-
-using namespace chip;
-using namespace chip::app::Clusters;
-using namespace chip::app::Clusters::MediaPlayback;
-#if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-using namespace chip::AppPlatform;
-#endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-using chip::Protocols::InteractionModel::Status;
-using StateChangedEvent = chip::app::Clusters::MediaPlayback::Events::StateChanged::Type;
-using chip::app::LogEvent;
-
-static constexpr size_t kMediaPlaybackDelegateTableSize =
-    MATTER_DM_MEDIA_PLAYBACK_CLUSTER_SERVER_ENDPOINT_COUNT + CHIP_DEVICE_CONFIG_DYNAMIC_ENDPOINT_COUNT;
-static_assert(kMediaPlaybackDelegateTableSize <= kEmberInvalidEndpointIndex, "kMediaPlayback Delegate table size error");
-
-// -----------------------------------------------------------------------------
-// Delegate Implementation
-
-using chip::app::Clusters::MediaPlayback::Delegate;
+using namespace MediaPlayback;
+using Protocols::InteractionModel::Status;
 
 namespace {
 
-Delegate * gDelegateTable[kMediaPlaybackDelegateTableSize] = { nullptr };
+using PlaybackResponder = CommandResponseHelper<Commands::PlaybackResponse::Type>;
 
-Delegate * GetDelegate(EndpointId endpoint)
+std::optional<DataModel::ActionReturnStatus> PlaybackCommandResult(const PlaybackResponder & responder,
+                                                                   const ConcreteCommandPath & path)
 {
-#if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-    ContentApp * app = ContentAppPlatform::GetInstance().GetContentApp(endpoint);
-    if (app != nullptr)
+    if (responder.HasSentResponse())
     {
-        ChipLogError(Zcl, "MediaPlayback returning ContentApp delegate for endpoint:%u", endpoint);
-        return app->GetMediaPlaybackDelegate();
+        return std::nullopt;
     }
-#endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-    ChipLogError(Zcl, "MediaPlayback NOT returning ContentApp delegate for endpoint:%u", endpoint);
-
-    uint16_t ep =
-        emberAfGetClusterServerEndpointIndex(endpoint, MediaPlayback::Id, MATTER_DM_MEDIA_PLAYBACK_CLUSTER_SERVER_ENDPOINT_COUNT);
-    return (ep >= kMediaPlaybackDelegateTableSize ? nullptr : gDelegateTable[ep]);
+    ChipLogError(Zcl, "MediaPlayback: command " ChipLogFormatMEI " on endpoint %u was not answered by the delegate",
+                 ChipLogValueMEI(path.mCommandId), static_cast<unsigned>(path.mEndpointId));
+    return Status::Failure;
 }
 
-bool isDelegateNull(Delegate * delegate, EndpointId endpoint)
+DataModel::ActionReturnStatus TrackCommandResult(bool accepted)
 {
-    if (delegate == nullptr)
-    {
-        ChipLogError(Zcl, "Media Playback has no delegate set for endpoint:%u", endpoint);
-        return true;
-    }
-    return false;
+    return accepted ? Status::Success : Status::InvalidInState;
 }
+
 } // namespace
 
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace MediaPlayback {
+MediaPlaybackCluster::MediaPlaybackCluster(EndpointId endpointId, MediaPlayback::Delegate & delegate,
+                                           OptionalAttributeSet optionalAttributes, OptionalCommandSet optionalCommands) :
+    DefaultServerCluster({ endpointId, MediaPlayback::Id }),
+    mDelegate(delegate), mOptionalAttributes(optionalAttributes), mOptionalCommands(optionalCommands)
+{}
 
-void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate)
+DataModel::ActionReturnStatus MediaPlaybackCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
+                                                                  AttributeValueEncoder & encoder)
 {
-    uint16_t ep =
-        emberAfGetClusterServerEndpointIndex(endpoint, MediaPlayback::Id, MATTER_DM_MEDIA_PLAYBACK_CLUSTER_SERVER_ENDPOINT_COUNT);
-    // if endpoint is found
-    if (ep < kMediaPlaybackDelegateTableSize)
+    using namespace MediaPlayback::Attributes;
+
+    switch (request.path.mAttributeId)
     {
-        gDelegateTable[ep] = delegate;
-    }
-    else
-    {
+    case ClusterRevision::Id:
+        return encoder.Encode(MediaPlayback::kRevision);
+    case FeatureMap::Id:
+        return encoder.Encode(mDelegate.GetFeatureMap(mPath.mEndpointId));
+    case CurrentState::Id:
+        return encoder.Encode(mDelegate.HandleGetCurrentState());
+    case StartTime::Id:
+        return encoder.Encode(mDelegate.HandleGetStartTime());
+    case Duration::Id:
+        return encoder.Encode(mDelegate.HandleGetDuration());
+    case SampledPosition::Id:
+        return mDelegate.HandleGetSampledPosition(encoder);
+    case PlaybackSpeed::Id:
+        return encoder.Encode(mDelegate.HandleGetPlaybackSpeed());
+    case SeekRangeEnd::Id:
+        return encoder.Encode(mDelegate.HandleGetSeekRangeEnd());
+    case SeekRangeStart::Id:
+        return encoder.Encode(mDelegate.HandleGetSeekRangeStart());
+    case ActiveAudioTrack::Id:
+        return mDelegate.HandleGetActiveAudioTrack(encoder);
+    case AvailableAudioTracks::Id:
+        return mDelegate.HandleGetAvailableAudioTracks(encoder);
+    case ActiveTextTrack::Id:
+        return mDelegate.HandleGetActiveTextTrack(encoder);
+    case AvailableTextTracks::Id:
+        return mDelegate.HandleGetAvailableTextTracks(encoder);
+    case AvailableCommands::Id:
+        return mDelegate.HandleGetAvailableCommands(encoder);
+    case ContentInfo::Id:
+        return mDelegate.HandleGetContentInfo(encoder);
+    default:
+        return Status::UnsupportedAttribute;
     }
 }
 
-} // namespace MediaPlayback
-} // namespace Clusters
-} // namespace app
-} // namespace chip
-
-// -----------------------------------------------------------------------------
-// Attribute Accessor Implementation
-
-namespace {
-
-class MediaPlaybackAttrAccess : public app::AttributeAccessInterface
+std::optional<DataModel::ActionReturnStatus> MediaPlaybackCluster::InvokeCommand(const DataModel::InvokeRequest & request,
+                                                                                 TLV::TLVReader & input_arguments,
+                                                                                 CommandHandler * handler)
 {
-public:
-    MediaPlaybackAttrAccess() : app::AttributeAccessInterface(Optional<EndpointId>::Missing(), MediaPlayback::Id) {}
+    using namespace MediaPlayback::Commands;
 
-    CHIP_ERROR Read(const app::ConcreteReadAttributePath & aPath, app::AttributeValueEncoder & aEncoder) override;
+    PlaybackResponder responder(handler, request.path);
 
-private:
-    CHIP_ERROR ReadCurrentStateAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadStartTimeAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadDurationAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadSampledPositionAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadPlaybackSpeedAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadSeekRangeStartAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadSeekRangeEndAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadActiveAudioTrackAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadAvailableAudioTracksAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadActiveTextTrackAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadAvailableTextTracksAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadFeatureFlagAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadRevisionAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-};
-
-MediaPlaybackAttrAccess gMediaPlaybackAttrAccess;
-
-CHIP_ERROR MediaPlaybackAttrAccess::Read(const app::ConcreteReadAttributePath & aPath, app::AttributeValueEncoder & aEncoder)
-{
-    EndpointId endpoint = aPath.mEndpointId;
-    Delegate * delegate = GetDelegate(endpoint);
-
-    // TODO: Add hasFeature condition
-
-    if (isDelegateNull(delegate, endpoint))
+    switch (request.path.mCommandId)
     {
-        switch (aPath.mAttributeId)
-        {
-        case app::Clusters::MediaPlayback::Attributes::AvailableAudioTracks::Id: {
-            return aEncoder.EncodeEmptyList();
-        }
-        case app::Clusters::MediaPlayback::Attributes::AvailableTextTracks::Id: {
-            return aEncoder.EncodeEmptyList();
-        }
-        case app::Clusters::MediaPlayback::Attributes::AvailableCommands::Id: {
-            return aEncoder.EncodeEmptyList();
-        }
-        default: {
-            return CHIP_NO_ERROR;
-            break;
-        }
-        }
+    case Play::Id:
+        mDelegate.HandlePlay(responder);
+        return PlaybackCommandResult(responder, request.path);
+    case Pause::Id:
+        mDelegate.HandlePause(responder);
+        return PlaybackCommandResult(responder, request.path);
+    case Stop::Id:
+        mDelegate.HandleStop(responder);
+        return PlaybackCommandResult(responder, request.path);
+    case StartOver::Id:
+        mDelegate.HandleStartOver(responder);
+        return PlaybackCommandResult(responder, request.path);
+    case Previous::Id:
+        mDelegate.HandlePrevious(responder);
+        return PlaybackCommandResult(responder, request.path);
+    case Next::Id:
+        mDelegate.HandleNext(responder);
+        return PlaybackCommandResult(responder, request.path);
+    case Rewind::Id: {
+        Rewind::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        mDelegate.HandleRewind(responder, data.audioAdvanceUnmuted);
+        return PlaybackCommandResult(responder, request.path);
     }
-
-    switch (aPath.mAttributeId)
-    {
-    case app::Clusters::MediaPlayback::Attributes::CurrentState::Id:
-        return ReadCurrentStateAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::StartTime::Id:
-        return ReadStartTimeAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::Duration::Id:
-        return ReadDurationAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::SampledPosition::Id:
-        return ReadSampledPositionAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::PlaybackSpeed::Id:
-        return ReadPlaybackSpeedAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::SeekRangeStart::Id:
-        return ReadSeekRangeStartAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::SeekRangeEnd::Id:
-        return ReadSeekRangeEndAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::ActiveAudioTrack::Id:
-        return ReadActiveAudioTrackAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::AvailableAudioTracks::Id:
-        return ReadAvailableAudioTracksAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::ActiveTextTrack::Id:
-        return ReadActiveTextTrackAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::AvailableTextTracks::Id:
-        return ReadAvailableTextTracksAttribute(aEncoder, delegate);
-    case app::Clusters::MediaPlayback::Attributes::AvailableCommands::Id:
-        return delegate->HandleGetAvailableCommands(aEncoder);
-    case app::Clusters::MediaPlayback::Attributes::ContentInfo::Id:
-        return delegate->HandleGetContentInfo(aEncoder);
-    case app::Clusters::ContentLauncher::Attributes::FeatureMap::Id:
-        return ReadFeatureFlagAttribute(endpoint, aEncoder, delegate);
-    case app::Clusters::AccountLogin::Attributes::ClusterRevision::Id:
-        return ReadRevisionAttribute(endpoint, aEncoder, delegate);
+    case FastForward::Id: {
+        FastForward::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        mDelegate.HandleFastForward(responder, data.audioAdvanceUnmuted);
+        return PlaybackCommandResult(responder, request.path);
+    }
+    case SkipForward::Id: {
+        SkipForward::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        mDelegate.HandleSkipForward(responder, data.deltaPositionMilliseconds);
+        return PlaybackCommandResult(responder, request.path);
+    }
+    case SkipBackward::Id: {
+        SkipBackward::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        mDelegate.HandleSkipBackward(responder, data.deltaPositionMilliseconds);
+        return PlaybackCommandResult(responder, request.path);
+    }
+    case Seek::Id: {
+        Seek::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        mDelegate.HandleSeek(responder, data.position);
+        return PlaybackCommandResult(responder, request.path);
+    }
+    case ActivateAudioTrack::Id: {
+        ActivateAudioTrack::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        return TrackCommandResult(mDelegate.HandleActivateAudioTrack(data.trackID, data.audioOutputIndex));
+    }
+    case ActivateTextTrack::Id: {
+        ActivateTextTrack::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        return TrackCommandResult(mDelegate.HandleActivateTextTrack(data.trackID));
+    }
+    case DeactivateTextTrack::Id:
+        return TrackCommandResult(mDelegate.HandleDeactivateTextTrack());
     default:
-        break;
+        return Status::UnsupportedCommand;
     }
+}
 
+CHIP_ERROR MediaPlaybackCluster::Attributes(const ConcreteClusterPath & path,
+                                            ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder)
+{
+    using namespace MediaPlayback::Attributes;
+
+    static constexpr DataModel::AttributeEntry kMandatoryAttributes[] = { CurrentState::kMetadataEntry };
+    static constexpr DataModel::AttributeEntry kOptionalAttributes[]  = {
+        StartTime::kMetadataEntry,         Duration::kMetadataEntry,
+        SampledPosition::kMetadataEntry,   PlaybackSpeed::kMetadataEntry,
+        SeekRangeEnd::kMetadataEntry,      SeekRangeStart::kMetadataEntry,
+        ActiveAudioTrack::kMetadataEntry,  AvailableAudioTracks::kMetadataEntry,
+        ActiveTextTrack::kMetadataEntry,   AvailableTextTracks::kMetadataEntry,
+        AvailableCommands::kMetadataEntry, ContentInfo::kMetadataEntry,
+    };
+
+    AttributeListBuilder listBuilder(builder);
+    return listBuilder.Append(Span(kMandatoryAttributes), Span(kOptionalAttributes), mOptionalAttributes);
+}
+
+CHIP_ERROR MediaPlaybackCluster::AcceptedCommands(const ConcreteClusterPath & path,
+                                                  ReadOnlyBufferBuilder<DataModel::AcceptedCommandEntry> & builder)
+{
+    using namespace MediaPlayback::Commands;
+
+    static constexpr DataModel::AcceptedCommandEntry kMandatoryCommands[] = {
+        Play::kMetadataEntry,
+        Pause::kMetadataEntry,
+        Stop::kMetadataEntry,
+    };
+    static constexpr DataModel::AcceptedCommandEntry kOptionalCommands[] = {
+        StartOver::kMetadataEntry,
+        Previous::kMetadataEntry,
+        Next::kMetadataEntry,
+        Rewind::kMetadataEntry,
+        FastForward::kMetadataEntry,
+        SkipForward::kMetadataEntry,
+        SkipBackward::kMetadataEntry,
+        Seek::kMetadataEntry,
+        ActivateAudioTrack::kMetadataEntry,
+        ActivateTextTrack::kMetadataEntry,
+        DeactivateTextTrack::kMetadataEntry,
+    };
+
+    ReturnErrorOnFailure(builder.EnsureAppendCapacity(std::size(kMandatoryCommands) + std::size(kOptionalCommands)));
+    ReturnErrorOnFailure(builder.AppendElements(kMandatoryCommands));
+    for (const auto & entry : kOptionalCommands)
+    {
+        if (mOptionalCommands.IsSet(entry.commandId))
+        {
+            ReturnErrorOnFailure(builder.Append(entry));
+        }
+    }
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR MediaPlaybackAttrAccess::ReadFeatureFlagAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder,
-                                                             Delegate * delegate)
+CHIP_ERROR MediaPlaybackCluster::GeneratedCommands(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<CommandId> & builder)
 {
-    uint32_t featureFlag = delegate->GetFeatureMap(endpoint);
-    return aEncoder.Encode(featureFlag);
+    static constexpr CommandId kCommands[] = { Commands::PlaybackResponse::Id };
+    return builder.ReferenceExisting(Span(kCommands));
 }
 
-CHIP_ERROR MediaPlaybackAttrAccess::ReadRevisionAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder,
-                                                          Delegate * delegate)
-{
-    uint16_t clusterRevision = delegate->GetClusterRevision(endpoint);
-    return aEncoder.Encode(clusterRevision);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadCurrentStateAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    MediaPlayback::PlaybackStateEnum currentState = delegate->HandleGetCurrentState();
-    return aEncoder.Encode(currentState);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadStartTimeAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    uint64_t startTime = delegate->HandleGetStartTime();
-    return aEncoder.Encode(startTime);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadDurationAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    uint64_t duration = delegate->HandleGetDuration();
-    return aEncoder.Encode(duration);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadSampledPositionAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetSampledPosition(aEncoder);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadPlaybackSpeedAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    float playbackSpeed = delegate->HandleGetPlaybackSpeed();
-    return aEncoder.Encode(playbackSpeed);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadSeekRangeStartAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    uint64_t seekRangeStart = delegate->HandleGetSeekRangeStart();
-    return aEncoder.Encode(seekRangeStart);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadSeekRangeEndAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    uint64_t seekRangeEnd = delegate->HandleGetSeekRangeEnd();
-    return aEncoder.Encode(seekRangeEnd);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadActiveAudioTrackAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetActiveAudioTrack(aEncoder);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadAvailableAudioTracksAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetAvailableAudioTracks(aEncoder);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadActiveTextTrackAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetActiveTextTrack(aEncoder);
-}
-
-CHIP_ERROR MediaPlaybackAttrAccess::ReadAvailableTextTracksAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetAvailableTextTracks(aEncoder);
-}
-
-} // anonymous namespace
-
-// -----------------------------------------------------------------------------
-// Matter Framework Callbacks Implementation
-
-bool emberAfMediaPlaybackClusterPlayCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                             const Commands::Play::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandlePlay(responder);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterPlayCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterPauseCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                              const Commands::Pause::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandlePause(responder);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterPauseCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterStopCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                             const Commands::Stop::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleStop(responder);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterStopCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterFastForwardCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                                    const Commands::FastForward::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    auto & audioAdvanceUnmuted = commandData.audioAdvanceUnmuted;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleFastForward(responder, audioAdvanceUnmuted);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterFastForwardCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterPreviousCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                                 const Commands::Previous::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandlePrevious(responder);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterPreviousCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterRewindCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                               const Commands::Rewind::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    auto & audioAdvanceUnmuted = commandData.audioAdvanceUnmuted;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleRewind(responder, audioAdvanceUnmuted);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterRewindCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterSkipBackwardCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                                     const Commands::SkipBackward::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    auto & deltaPositionMilliseconds = commandData.deltaPositionMilliseconds;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleSkipBackward(responder, deltaPositionMilliseconds);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterSkipBackwardCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterSkipForwardCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                                    const Commands::SkipForward::DecodableType & commandData)
-{
-    CHIP_ERROR err                   = CHIP_NO_ERROR;
-    EndpointId endpoint              = commandPath.mEndpointId;
-    auto & deltaPositionMilliseconds = commandData.deltaPositionMilliseconds;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleSkipForward(responder, deltaPositionMilliseconds);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterSkipForwardCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterSeekCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                             const Commands::Seek::DecodableType & commandData)
-{
-    CHIP_ERROR err              = CHIP_NO_ERROR;
-    EndpointId endpoint         = commandPath.mEndpointId;
-    auto & positionMilliseconds = commandData.position;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleSeek(responder, positionMilliseconds);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterSeekCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterNextCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                             const Commands::Next::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleNext(responder);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterNextCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfMediaPlaybackClusterStartOverCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                                  const Commands::StartOver::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    app::CommandResponseHelper<Commands::PlaybackResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    {
-        delegate->HandleStartOver(responder);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterStartOverCallback error: %s", err.AsString());
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-/**
- * @brief Media Playback Cluster ActivateAudioTrack Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterActivateAudioTrackCallback(
-    chip::app::CommandHandler * command, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::ActivateAudioTrack::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    Status status       = Status::Success;
-
-    auto & trackId          = commandData.trackID;
-    auto & audioOutputIndex = commandData.audioOutputIndex;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-    {
-        if (!delegate->HandleActivateAudioTrack(trackId, audioOutputIndex))
-        {
-            status = Status::InvalidInState;
-        }
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterActivateAudioTrackCallback error: %s", err.AsString());
-        status = Status::Failure;
-    }
-
-    command->AddStatus(commandPath, status);
-    return true;
-}
-
-/**
- * @brief Media Playback Cluster ActivateTextTrack Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterActivateTextTrackCallback(
-    chip::app::CommandHandler * command, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::ActivateTextTrack::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    Status status       = Status::Success;
-
-    auto & trackId = commandData.trackID;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-    {
-        if (!delegate->HandleActivateTextTrack(trackId))
-        {
-            status = Status::InvalidInState;
-        }
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterActivateTextTrackCallback error: %s", err.AsString());
-        status = Status::Failure;
-    }
-
-    command->AddStatus(commandPath, status);
-    return true;
-}
-
-/**
- * @brief Media Playback Cluster DeactivateTextTrack Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterDeactivateTextTrackCallback(
-    chip::app::CommandHandler * command, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::DeactivateTextTrack::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    Status status       = Status::Success;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-    {
-        delegate->HandleDeactivateTextTrack();
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfMediaPlaybackClusterDeactivateTextTrackCallback error: %s", err.AsString());
-        status = Status::Failure;
-    }
-
-    command->AddStatus(commandPath, status);
-    return true;
-}
-
-/** @brief Media Playback Cluster Server Attribute Changed
- *
- * Server Attribute Changed
- *
- * @param attributePath Concrete attribute path that changed
- */
-void MatterMediaPlaybackClusterServerAttributeChangedCallback(const chip::app::ConcreteAttributePath & attributePath)
-{
-    ChipLogProgress(Zcl, "Media Playback Server Cluster Attribute changed [EP:%d, ID:0x%x]", attributePath.mEndpointId,
-                    (unsigned int) attributePath.mAttributeId);
-
-    // TODO: Check if event feature is supported and only then continue
-    switch (attributePath.mAttributeId)
-    {
-    case app::Clusters::MediaPlayback::Attributes::CurrentState::Id:
-    case app::Clusters::MediaPlayback::Attributes::StartTime::Id:
-    case app::Clusters::MediaPlayback::Attributes::Duration::Id:
-    case app::Clusters::MediaPlayback::Attributes::SampledPosition::Id:
-    case app::Clusters::MediaPlayback::Attributes::PlaybackSpeed::Id:
-    case app::Clusters::MediaPlayback::Attributes::SeekRangeStart::Id:
-    case app::Clusters::MediaPlayback::Attributes::SeekRangeEnd::Id: {
-        EventNumber eventNumber;
-
-        // TODO: Update values
-        PlaybackStateEnum currentState = static_cast<PlaybackStateEnum>(0);
-        uint64_t startTime             = static_cast<uint64_t>(0);
-        uint64_t duration              = static_cast<uint64_t>(0);
-        Structs::PlaybackPositionStruct::Type sampledPosition;
-        float playbackSpeed      = static_cast<float>(0);
-        uint64_t seekRangeEnd    = static_cast<uint64_t>(0);
-        uint64_t seekRangeStart  = static_cast<uint64_t>(0);
-        chip::ByteSpan data      = ByteSpan();
-        bool audioAdvanceUnmuted = false;
-
-        StateChangedEvent event{ currentState, startTime,      duration,           sampledPosition,    playbackSpeed,
-                                 seekRangeEnd, seekRangeStart, MakeOptional(data), audioAdvanceUnmuted };
-
-        // TODO: Add endpoint variable instead of 0
-        CHIP_ERROR logEventError = LogEvent(event, 0, eventNumber);
-
-        if (CHIP_NO_ERROR != logEventError)
-        {
-            // TODO: Add endpoint variable instead of 0
-            ChipLogError(Zcl, "[Notify] Unable to send notify event: %s [endpointId=%d]", logEventError.AsString(), 0);
-        }
-        break;
-    }
-
-    default: {
-        ChipLogProgress(Zcl, "Media Playback Server: unhandled attribute ID");
-        break;
-    }
-    }
-}
-
-void MatterMediaPlaybackPluginServerInitCallback()
-{
-    app::AttributeAccessInterfaceRegistry::Instance().Register(&gMediaPlaybackAttrAccess);
-}
-
-void MatterMediaPlaybackPluginServerShutdownCallback()
-{
-    app::AttributeAccessInterfaceRegistry::Instance().Unregister(&gMediaPlaybackAttrAccess);
-}
+} // namespace chip::app::Clusters
