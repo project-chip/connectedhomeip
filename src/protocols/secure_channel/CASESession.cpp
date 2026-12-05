@@ -1086,13 +1086,8 @@ CASESession::NextStep CASESession::HandleSigma1(System::PacketBufferHandle && ms
     SetRemoteSessionParameters(parsedSigma1.initiatorSessionParams);
     if (parsedSigma1.initiatorSessionParamStructPresent)
     {
-<<<<<<< HEAD
-        SetRemoteSessionParameters(parsedSigma1.initiatorSessionParams);
         mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(
             GetRemoteSessionParameters());
-=======
-        mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(GetRemoteSessionParameters());
->>>>>>> c2e79d2 ([SecureChannel] Fix stale peer session parameters on reused CASE/PASE responders (#75017))
     }
 
     if (parsedSigma1.sessionResumptionRequested &&

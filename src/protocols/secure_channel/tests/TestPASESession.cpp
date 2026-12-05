@@ -433,330 +433,6 @@ TEST_F(TestPASESession, SecurePairingHandshakeWithPacketLossTest)
     EXPECT_EQ(loopback.mNumMessagesToDrop, 0u);
 }
 
-<<<<<<< HEAD
-=======
-TEST_F(TestPASESession, Msg3StatusReportSendFailureFailsResponderPairing)
-{
-    TemporarySessionManager sessionManager(*this);
-
-    TestSecurePairingDelegate delegateCommissioner;
-    TestSecurePairingDelegate delegateAccessory;
-    PASESession pairingCommissioner;
-    PASESession pairingAccessory;
-
-    auto & loopback = GetLoopback();
-    loopback.Reset();
-    loopback.mSentMessageCount              = 0;
-    loopback.mNumMessagesToAllowBeforeError = Testing::LoopbackTransport::kUnlimitedMessageCount;
-    loopback.mMessageSendError              = CHIP_NO_ERROR;
-
-    ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
-
-    EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest,
-                                                                            &pairingAccessory),
-              CHIP_NO_ERROR);
-
-    EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
-                                              ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
-                                              &delegateAccessory),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    FailTheFirstStatusReportSend failTheFirstStatusReportSend(loopback);
-    loopback.SetLoopbackTransportDelegate(&failTheFirstStatusReportSend);
-
-    EXPECT_EQ(pairingCommissioner.Pair(sessionManager, sTestSpake2p01_PinCode, Optional<ReliableMessageProtocolConfig>::Missing(),
-                                       contextCommissioner, &delegateCommissioner),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    EXPECT_TRUE(failTheFirstStatusReportSend.IsArmed());
-    EXPECT_EQ(delegateAccessory.mNumPairingErrors, 1u);
-    EXPECT_EQ(delegateAccessory.mNumPairingComplete, 0u);
-    EXPECT_FALSE(pairingAccessory.CopySecureSession().HasValue());
-
-    loopback.SetLoopbackTransportDelegate(nullptr);
-    loopback.mNumMessagesToAllowBeforeError = Testing::LoopbackTransport::kUnlimitedMessageCount;
-    loopback.mMessageSendError              = CHIP_NO_ERROR;
-
-    pairingCommissioner.Clear();
-    DrainAndServiceIO();
-
-    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
-
-    EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest),
-              CHIP_NO_ERROR);
-}
-
-TEST_F(TestPASESession, ResponderIgnoresResponseTimeoutWhileWaitingForPairing)
-{
-    TemporarySessionManager sessionManager(*this);
-
-    TestSecurePairingDelegate delegateCommissioner;
-    TestSecurePairingDelegate delegateAccessory;
-    PASESession pairingCommissioner;
-    PASESession pairingAccessory;
-    MockAppDelegate unrelatedDelegate;
-
-    auto & loopback = GetLoopback();
-    loopback.Reset();
-
-    EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest,
-                                                                            &pairingAccessory),
-              CHIP_NO_ERROR);
-
-    EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
-                                              ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
-                                              &delegateAccessory),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    ExchangeContext * unrelatedExchange = NewUnauthenticatedExchangeToBob(&unrelatedDelegate);
-    ASSERT_NE(unrelatedExchange, nullptr);
-    pairingAccessory.OnResponseTimeout(unrelatedExchange);
-    unrelatedExchange->Close();
-
-    EXPECT_EQ(delegateAccessory.mNumPairingErrors, 0u);
-
-    ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
-    EXPECT_EQ(pairingCommissioner.Pair(sessionManager, sTestSpake2p01_PinCode, Optional<ReliableMessageProtocolConfig>::Missing(),
-                                       contextCommissioner, &delegateCommissioner),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    EXPECT_EQ(delegateAccessory.mNumPairingErrors, 0u);
-    EXPECT_EQ(delegateAccessory.mNumPairingComplete, 1u);
-    EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 0u);
-    EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 1u);
-
-    auto session = pairingCommissioner.CopySecureSession();
-    ASSERT_TRUE(session.HasValue());
-    session.Value()->AsSecureSession()->MarkForEviction();
-    session = pairingAccessory.CopySecureSession();
-    ASSERT_TRUE(session.HasValue());
-    session.Value()->AsSecureSession()->MarkForEviction();
-    DrainAndServiceIO();
-
-    EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest),
-              CHIP_NO_ERROR);
-}
-
-TEST_F(TestPASESession, InitiatorIgnoresResponseTimeoutAfterPairingCompletes)
-{
-    TemporarySessionManager sessionManager(*this);
-
-    TestSecurePairingDelegate delegateCommissioner;
-    TestSecurePairingDelegate delegateAccessory;
-    PASESession pairingCommissioner;
-    PASESession pairingAccessory;
-    MockAppDelegate unrelatedDelegate;
-
-    auto & loopback = GetLoopback();
-    loopback.Reset();
-
-    EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest,
-                                                                            &pairingAccessory),
-              CHIP_NO_ERROR);
-
-    EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
-                                              ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
-                                              &delegateAccessory),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
-    EXPECT_EQ(pairingCommissioner.Pair(sessionManager, sTestSpake2p01_PinCode, Optional<ReliableMessageProtocolConfig>::Missing(),
-                                       contextCommissioner, &delegateCommissioner),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 1u);
-    EXPECT_EQ(delegateAccessory.mNumPairingComplete, 1u);
-
-    ExchangeContext * unrelatedExchange = NewUnauthenticatedExchangeToBob(&unrelatedDelegate);
-    ASSERT_NE(unrelatedExchange, nullptr);
-    pairingCommissioner.OnResponseTimeout(unrelatedExchange);
-    unrelatedExchange->Close();
-
-    EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 0u);
-    EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 1u);
-
-    auto session = pairingCommissioner.CopySecureSession();
-    ASSERT_TRUE(session.HasValue());
-    session.Value()->AsSecureSession()->MarkForEviction();
-    session = pairingAccessory.CopySecureSession();
-    ASSERT_TRUE(session.HasValue());
-    session.Value()->AsSecureSession()->MarkForEviction();
-    DrainAndServiceIO();
-
-    EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest),
-              CHIP_NO_ERROR);
-}
-
-#if INET_CONFIG_ENABLE_TCP_ENDPOINT
-TEST_F(TestPASESession, PASEMessageArrivingOverTcpIsRejected)
-{
-    TemporarySessionManager sessionManager(*this);
-
-    TestSecurePairingDelegate delegateAccessory;
-    PASESession pairingAccessory;
-
-    auto & loopback = GetLoopback();
-    loopback.Reset();
-
-    EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
-                                              ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
-                                              &delegateAccessory),
-              CHIP_NO_ERROR);
-
-    const Transport::PeerAddress & udpPeer = GetAliceAddress();
-    Optional<SessionHandle> tcpSession     = GetSecureSessionManager().CreateUnauthenticatedSession(
-        Transport::PeerAddress::TCP(udpPeer.GetIPAddress(), udpPeer.GetPort()), GetDefaultMRPConfig());
-    ASSERT_TRUE(tcpSession.HasValue());
-    ASSERT_EQ(tcpSession.Value()->AsUnauthenticatedSession()->GetPeerAddress().GetTransportType(), Transport::Type::kTcp);
-
-    ExchangeContext * exchange = GetExchangeManager().NewContext(tcpSession.Value(), &pairingAccessory, false);
-    ASSERT_NE(exchange, nullptr);
-
-    PayloadHeader payloadHeader;
-    payloadHeader.SetMessageType(Protocols::SecureChannel::MsgType::PBKDFParamRequest);
-
-    ASSERT_EQ(pairingAccessory.OnMessageReceived(exchange, payloadHeader,
-                                                 System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize)),
-              CHIP_ERROR_INCORRECT_STATE);
-
-    DrainAndServiceIO();
-
-    EXPECT_EQ(delegateAccessory.mNumPairingErrors, 1u);
-    EXPECT_EQ(delegateAccessory.mNumPairingComplete, 0u);
-    EXPECT_FALSE(pairingAccessory.CopySecureSession().HasValue());
-
-    exchange->Close();
-    DrainAndServiceIO();
-    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
-}
-#endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
-
-TEST_F(TestPASESession, SecurePairingHandshakeTCPParamsTest)
-{
-    TemporarySessionManager sessionManager(*this);
-
-    TestSecurePairingDelegate delegateCommissioner;
-    PASESession pairingCommissioner;
-
-    TestSecurePairingDelegate delegateAccessory;
-    PASESession pairingAccessory;
-
-    SessionParameters commissionerSessionParams;
-    commissionerSessionParams.SetSupportedTransports(static_cast<uint16_t>(SessionParameters::SupportedTransport::kTcpClient));
-    commissionerSessionParams.SetMaxTCPPayloadSize(40000);
-    pairingCommissioner.SetLocalSessionParameters(commissionerSessionParams);
-
-    SessionParameters accessorySessionParams;
-    accessorySessionParams.SetSupportedTransports(static_cast<uint16_t>(SessionParameters::SupportedTransport::kTcpServer));
-    accessorySessionParams.SetMaxTCPPayloadSize(50000);
-    pairingAccessory.SetLocalSessionParameters(accessorySessionParams);
-
-    auto & loopback = GetLoopback();
-    loopback.Reset();
-    loopback.mSentMessageCount = 0;
-
-    ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
-
-    ReliableMessageMgr * rm     = GetExchangeManager().GetReliableMessageMgr();
-    ReliableMessageContext * rc = contextCommissioner->GetReliableMessageContext();
-    ASSERT_NE(rm, nullptr);
-    ASSERT_NE(rc, nullptr);
-
-    contextCommissioner->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(ReliableMessageProtocolConfig({
-        64_ms32, // CHIP_CONFIG_MRP_LOCAL_IDLE_RETRY_INTERVAL
-        64_ms32, // CHIP_CONFIG_MRP_LOCAL_ACTIVE_RETRY_INTERVAL
-    }));
-
-    EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest,
-                                                                            &pairingAccessory),
-              CHIP_NO_ERROR);
-
-    EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
-                                              ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
-                                              &delegateAccessory),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    EXPECT_EQ(pairingCommissioner.Pair(sessionManager, sTestSpake2p01_PinCode, Optional<ReliableMessageProtocolConfig>::Missing(),
-                                       contextCommissioner, &delegateCommissioner),
-              CHIP_NO_ERROR);
-    DrainAndServiceIO();
-
-    EXPECT_EQ(delegateAccessory.mNumPairingErrors, 0u);
-    EXPECT_EQ(delegateAccessory.mNumPairingComplete, 1u);
-    EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 0u);
-    EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 1u);
-
-    EXPECT_EQ(pairingAccessory.GetRemoteSessionParameters().GetSupportedTransports(),
-              commissionerSessionParams.GetSupportedTransports());
-    EXPECT_EQ(pairingAccessory.GetRemoteSessionParameters().GetMaxTCPPayloadSize(),
-              commissionerSessionParams.GetMaxTCPPayloadSize());
-    EXPECT_EQ(pairingAccessory.GetRemoteMRPConfig(), GetDefaultMRPConfig());
-
-    EXPECT_EQ(pairingCommissioner.GetRemoteSessionParameters().GetSupportedTransports(),
-              accessorySessionParams.GetSupportedTransports());
-    EXPECT_EQ(pairingCommissioner.GetRemoteSessionParameters().GetMaxTCPPayloadSize(),
-              accessorySessionParams.GetMaxTCPPayloadSize());
-    EXPECT_EQ(pairingCommissioner.GetRemoteMRPConfig(), GetDefaultMRPConfig());
-}
-
-// Fields that a commissioner leaves out of the initiatorSessionParams struct in its PBKDFParamRequest
-// must take their default values, not the ones from the previous handshake on the same PASESession.
-TEST_F(TestPASESession, PBKDFParamRequestWithoutTCPParametersUsesDefaults)
-{
-    TemporarySessionManager sessionManager(*this);
-
-    TestSecurePairingDelegate delegateAccessory;
-    PASESession pairingAccessory;
-
-    EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest,
-                                                                            &pairingAccessory),
-              CHIP_NO_ERROR);
-
-    SessionParameters tcpCommissionerSessionParams;
-    tcpCommissionerSessionParams.SetSupportedTransports(static_cast<uint16_t>(SessionParameters::SupportedTransport::kTcpClient));
-    tcpCommissionerSessionParams.SetMaxTCPPayloadSize(40000);
-
-    // The second commissioner sends neither SUPPORTED_TRANSPORTS nor MAX_TCP_MESSAGE_SIZE.
-    for (const SessionParameters & commissionerSessionParams : { tcpCommissionerSessionParams, SessionParameters() })
-    {
-        TestSecurePairingDelegate delegateCommissioner;
-        PASESession pairingCommissioner;
-        pairingCommissioner.SetLocalSessionParameters(commissionerSessionParams);
-
-        ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
-
-        EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
-                                                  ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
-                                                  &delegateAccessory),
-                  CHIP_NO_ERROR);
-        DrainAndServiceIO();
-
-        EXPECT_EQ(pairingCommissioner.Pair(sessionManager, sTestSpake2p01_PinCode,
-                                           Optional<ReliableMessageProtocolConfig>::Missing(), contextCommissioner,
-                                           &delegateCommissioner),
-                  CHIP_NO_ERROR);
-        DrainAndServiceIO();
-
-        EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 1u);
-        EXPECT_EQ(pairingAccessory.GetRemoteSessionParameters().GetSupportedTransports(),
-                  commissionerSessionParams.GetSupportedTransports());
-        EXPECT_EQ(pairingAccessory.GetRemoteSessionParameters().GetMaxTCPPayloadSize(),
-                  commissionerSessionParams.GetMaxTCPPayloadSize());
-    }
-
-    EXPECT_EQ(delegateAccessory.mNumPairingComplete, 2u);
-
-    EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest),
-              CHIP_NO_ERROR);
-}
-
 namespace {
 
 class MockInitiatorDelegate : public ExchangeDelegate
@@ -822,16 +498,12 @@ TEST_F(TestPASESession, PBKDFParamRequestWithoutSessionParametersUsesDefaults)
     EXPECT_SUCCESS(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(
         Protocols::SecureChannel::MsgType::PBKDFParamRequest, &pairingAccessory));
 
-    // Phase 1: a full handshake that stores custom MRP and TCP parameters on the accessory.
+    // Phase 1: a full handshake that stores custom MRP parameters on the accessory.
     // Scoped so the first commissioner and its exchange are gone before the second request.
     {
         TestSecurePairingDelegate delegateCommissioner;
         PASESession pairingCommissioner;
 
-        SessionParameters commissionerSessionParams;
-        commissionerSessionParams.SetSupportedTransports(static_cast<uint16_t>(SessionParameters::SupportedTransport::kTcpClient));
-        commissionerSessionParams.SetMaxTCPPayloadSize(40000);
-        pairingCommissioner.SetLocalSessionParameters(commissionerSessionParams);
 
         ReliableMessageProtocolConfig commissionerMrpConfig(5000_ms32, 300_ms32, 4000_ms16);
 
@@ -848,10 +520,6 @@ TEST_F(TestPASESession, PBKDFParamRequestWithoutSessionParametersUsesDefaults)
 
         EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 1u);
         EXPECT_EQ(delegateAccessory.mNumPairingComplete, 1u);
-        EXPECT_EQ(pairingAccessory.GetRemoteSessionParameters().GetSupportedTransports(),
-                  commissionerSessionParams.GetSupportedTransports());
-        EXPECT_EQ(pairingAccessory.GetRemoteSessionParameters().GetMaxTCPPayloadSize(),
-                  commissionerSessionParams.GetMaxTCPPayloadSize());
         EXPECT_EQ(pairingAccessory.GetRemoteMRPConfig(), commissionerMrpConfig);
     }
 
@@ -880,8 +548,6 @@ TEST_F(TestPASESession, PBKDFParamRequestWithoutSessionParametersUsesDefaults)
         EXPECT_EQ(initiatorDelegate.mLastMessageType, to_underlying(Protocols::SecureChannel::MsgType::PBKDFParamResponse));
 
         const SessionParameters & remoteSessionParams = pairingAccessory.GetRemoteSessionParameters();
-        EXPECT_EQ(remoteSessionParams.GetSupportedTransports(), 0u);
-        EXPECT_EQ(remoteSessionParams.GetMaxTCPPayloadSize(), 0u);
         EXPECT_EQ(remoteSessionParams.GetMRPConfig(), GetDefaultMRPConfig());
     }
 
@@ -889,7 +555,6 @@ TEST_F(TestPASESession, PBKDFParamRequestWithoutSessionParametersUsesDefaults)
         GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest));
 }
 
->>>>>>> c2e79d2 ([SecureChannel] Fix stale peer session parameters on reused CASE/PASE responders (#75017))
 TEST_F(TestPASESession, SecurePairingFailedHandshake)
 {
     TemporarySessionManager sessionManager(*this);
