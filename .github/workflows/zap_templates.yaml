@@ -67,6 +67,8 @@ jobs:
               run: |
                   rm -rf zzz_generated/app-common/clusters
                   git checkout -f zzz_generated/app-common/clusters/shared/BUILD.gn
+            - name: Test codegen script
+              run: ./scripts/run_in_build_env.sh "python3 -m unittest -v scripts/tools/tests/test_codegen.py"
             - name: Generate all
               run: ./scripts/run_in_build_env.sh scripts/tools/zap_regen_all.py
             - name: Generate script-maintained items (ERROR_CODES.md)
