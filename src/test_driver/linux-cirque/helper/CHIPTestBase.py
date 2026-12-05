@@ -180,6 +180,40 @@ class CHIPVirtualHome:
                 return CHIPVirtualHome._read_response_chunk_fallback(raw)
         return CHIPVirtualHome._read_response_chunk_fallback(raw)
 
+    def _read_stream_with_deadline(
+        self,
+        ret: requests.Response,
+        url: str,
+        effective_deadline: float,
+        max_bytes: int | None = None,
+    ) -> bytes:
+        chunks = []
+        total_bytes = 0
+        while max_bytes is None or total_bytes < max_bytes:
+            left = effective_deadline - time.monotonic()
+            if left <= 0:
+                raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
+            self._set_stream_socket_timeout(ret, max(0.001, left))
+            try:
+                chunk = self._read_response_chunk(ret.raw)
+            except (urllib3.exceptions.ReadTimeoutError, TimeoutError) as exc:
+                raise _RequestDeadlineExceeded(str(exc)) from exc
+            except urllib3.exceptions.ProtocolError as exc:
+                raise requests.exceptions.ChunkedEncodingError(exc) from exc
+            if not chunk:
+                break
+            if max_bytes is not None:
+                chunk = chunk[: max_bytes - total_bytes]
+            chunks.append(chunk)
+            total_bytes += len(chunk)
+            if getattr(ret.raw, "closed", False) or (
+                hasattr(ret.raw, "isclosed") and ret.raw.isclosed()
+            ):
+                break
+            if time.monotonic() >= effective_deadline:
+                raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
+        return b"".join(chunks)
+
     def query_api(self, end_point, args=[], binary=False, timeout=REQUEST_TIMEOUT_SEC, deadline=None, params=None):
         url = self._build_request_url(end_point, args)
         now = time.monotonic()
@@ -190,37 +224,22 @@ class CHIPVirtualHome:
         if remaining <= 0:
             raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
 
-        chunks = []
         try:
             with requests.get(url, params=params, timeout=remaining, stream=True) as ret:
                 if getattr(ret, "status_code", None) == 404:
+                    # Read bounded error body before exiting `with` closes the stream so callers
+                    # can distinguish missing routes from JSON/domain 404s like "home not found".
+                    ret._content = self._read_stream_with_deadline(
+                        ret, url, effective_deadline, max_bytes=65536
+                    )
+                    ret._content_consumed = True
                     ret.raise_for_status()
-                while True:
-                    left = effective_deadline - time.monotonic()
-                    if left <= 0:
-                        raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
-                    self._set_stream_socket_timeout(ret, max(0.001, left))
-                    try:
-                        chunk = self._read_response_chunk(ret.raw)
-                    except (urllib3.exceptions.ReadTimeoutError, TimeoutError) as exc:
-                        raise _RequestDeadlineExceeded(str(exc)) from exc
-                    except urllib3.exceptions.ProtocolError as exc:
-                        raise requests.exceptions.ChunkedEncodingError(exc) from exc
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    if getattr(ret.raw, "closed", False) or (
-                        hasattr(ret.raw, "isclosed") and ret.raw.isclosed()
-                    ):
-                        break
-                    if time.monotonic() >= effective_deadline:
-                        raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
+                content = self._read_stream_with_deadline(ret, url, effective_deadline)
         except requests.exceptions.ConnectionError as exc:
             if self._is_read_timeout_connection_error(exc):
                 raise _RequestDeadlineExceeded(str(exc)) from exc
             raise
 
-        content = b"".join(chunks)
         if binary:
             return content
         try:

@@ -268,6 +268,7 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             commissioned=comm_ok,
             toggled=toggle_read.toggle_ok,
             read_verified=toggle_read.read_ok,
+            commissioning_marker_observed=getattr(self, '_commissioning_marker_observed', False),
         )
 
     def _assert_ble_wifi_device_logs(self, server_ids):

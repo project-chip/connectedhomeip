@@ -83,9 +83,15 @@ class CHIPToolActivity :
   private var networkType: ProvisionNetworkType? = null
   private var deviceInfo: CHIPDeviceInfo? = null
   private var isAutomatedCommissioningIntent: Boolean = false
+  private var pendingSessionShowDialogExtra: Boolean? = null
+  private var activeSessionShowDialogExtra: Boolean? = null
   private var pendingNewIntent: Intent? = null
   private var pendingCommissioningNavigation: PendingCommissioningNavigation? = null
   private var activeCommissioningSessionId: Long = 0L
+  private var postCommissioningDialog: AlertDialog? = null
+  private var activePostCommissioningDialogNav:
+    PendingCommissioningNavigation.PostCommissioningDialog? =
+    null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -96,6 +102,9 @@ class CHIPToolActivity :
       // commissioning request (and its credentials) that way.
       val launchedFromHistory =
         ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+      if (!launchedFromHistory && shouldCaptureInitialShowDialogExtra(intent?.action)) {
+        pendingSessionShowDialogExtra = readShowDialogExtra(intent)
+      }
       if (launchedFromHistory || !handleAutomatedCommissioningIntent(intent)) {
         val fragment =
           if (safeGetBooleanExtra(intent, EXTRA_OPEN_SCAN, false)) {
@@ -121,6 +130,10 @@ class CHIPToolActivity :
       deviceInfo = savedInstanceState.getParcelable(ARG_DEVICE_INFO)
       isAutomatedCommissioningIntent =
         savedInstanceState.getBoolean(ARG_IS_AUTOMATED_COMMISSIONING_INTENT, false)
+      pendingSessionShowDialogExtra =
+        decodeNullableBoolean(savedInstanceState.getInt(ARG_PENDING_SESSION_SHOW_DIALOG_EXTRA, -1))
+      activeSessionShowDialogExtra =
+        decodeNullableBoolean(savedInstanceState.getInt(ARG_ACTIVE_SESSION_SHOW_DIALOG_EXTRA, -1))
       @Suppress("DEPRECATION")
       pendingNewIntent =
         persistablePendingIntent(savedInstanceState.getParcelable(ARG_PENDING_NEW_INTENT))
@@ -183,23 +196,28 @@ class CHIPToolActivity :
         // Validate before touching activity state so a rejected intent cannot disturb an
         // in-progress interactive session.
         if (handleAutomatedCommissioningIntent(intent)) {
+          dismissPostCommissioningDialog()
           pendingCommissioningNavigation = null
           setIntent(intent)
         }
       }
       NewIntentRoute.OPEN_SCAN -> {
+        dismissPostCommissioningDialog()
         pendingCommissioningNavigation = null
         setIntent(intent)
         isAutomatedCommissioningIntent = false
+        pendingSessionShowDialogExtra = readShowDialogExtra(intent)
         networkType = null
         teardownActiveProvisioningSession()
         clearBackStackIfSafe()
         showFragment(BarcodeFragment.newInstance(), false)
       }
       NewIntentRoute.RESET_TO_HOME -> {
+        dismissPostCommissioningDialog()
         pendingCommissioningNavigation = null
         setIntent(intent)
         isAutomatedCommissioningIntent = false
+        pendingSessionShowDialogExtra = readShowDialogExtra(intent)
         networkType = null
         teardownActiveProvisioningSession()
         clearBackStackIfSafe()
@@ -219,6 +237,18 @@ class CHIPToolActivity :
   private fun isDebuggableBuild(): Boolean =
     (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
+  private fun readShowDialogExtra(candidate: Intent?): Boolean? {
+    if (!isDebuggableBuild() || candidate == null) return null
+    if (!safeHasExtra(candidate, EXTRA_SHOW_POST_COMMISSIONING_DIALOG)) return null
+    return safeGetBooleanExtra(candidate, EXTRA_SHOW_POST_COMMISSIONING_DIALOG, true)
+  }
+
+  private fun dismissPostCommissioningDialog() {
+    postCommissioningDialog?.dismiss()
+    postCommissioningDialog = null
+    activePostCommissioningDialogNav = null
+  }
+
   private fun getSkipPostCommissioningDialogSetting(): Int {
     if (!isDebuggableBuild()) return 0
     return try {
@@ -230,8 +260,10 @@ class CHIPToolActivity :
   }
 
   private fun teardownActiveProvisioningSession() {
+    dismissPostCommissioningDialog()
     // Invalidate any already-queued runOnUiThread completion runnables for the prior session.
     activeCommissioningSessionId += 1
+    activeSessionShowDialogExtra = null
     if (!canCommitFragments()) return
     if (supportFragmentManager.backStackEntryCount > 0) {
       supportFragmentManager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
@@ -300,6 +332,8 @@ class CHIPToolActivity :
     // Every new session sets the flag, so an abandoned automated session cannot make a later
     // interactive session skip the post-commissioning dialog.
     isAutomatedCommissioningIntent = automated
+    activeSessionShowDialogExtra = pendingSessionShowDialogExtra
+    pendingSessionShowDialogExtra = null
     pendingCommissioningNavigation = null
     activeCommissioningSessionId += 1L
     showFragment(
@@ -322,6 +356,7 @@ class CHIPToolActivity :
   private fun onValidatedExternalDeviceIntent(intent: Intent) {
     setIntent(intent)
     isAutomatedCommissioningIntent = false
+    pendingSessionShowDialogExtra = null
     pendingCommissioningNavigation = null
     networkType = null
     teardownActiveProvisioningSession()
@@ -479,11 +514,22 @@ class CHIPToolActivity :
     outState.putString(ARG_PROVISION_NETWORK_TYPE, networkType?.name)
     outState.putParcelable(ARG_DEVICE_INFO, deviceInfo)
     outState.putBoolean(ARG_IS_AUTOMATED_COMMISSIONING_INTENT, isAutomatedCommissioningIntent)
+    outState.putInt(
+      ARG_PENDING_SESSION_SHOW_DIALOG_EXTRA,
+      encodeNullableBoolean(pendingSessionShowDialogExtra),
+    )
+    outState.putInt(
+      ARG_ACTIVE_SESSION_SHOW_DIALOG_EXTRA,
+      encodeNullableBoolean(activeSessionShowDialogExtra),
+    )
     // Automated commissioning intents carry Wi-Fi passphrases / Thread network keys. Keep them out
     // of the persisted saved state so they are never replayed after process recreation.
     outState.putParcelable(ARG_PENDING_NEW_INTENT, persistablePendingIntent(pendingNewIntent))
     outState.putLong(ARG_ACTIVE_COMMISSIONING_SESSION_ID, activeCommissioningSessionId)
-    savePendingNavigation(outState, pendingCommissioningNavigation)
+    savePendingNavigation(
+      outState,
+      pendingCommissioningNavigation ?: activePostCommissioningDialogNav,
+    )
 
     super.onSaveInstanceState(outState)
   }
@@ -531,23 +577,33 @@ class CHIPToolActivity :
       }
       return
     }
+    dismissPostCommissioningDialog()
+    // Replace the completed provisioning fragment before showing the dialog so Activity recreation
+    // cannot restore a completed DeviceProvisioningFragment with a stale sessionId.
+    clearBackStackIfSafe()
+    showFragment(SelectActionFragment.newInstance(), false)
     showCompletionToastIfActive(code)
     // The dialog outlives fragment transactions; only navigate if no newer session (automated
     // intent, reset, NFC/VIEW payload) started while it was showing.
     val dialogSessionId = activeCommissioningSessionId
-    PostCommissioningDialogHelper.showPostCommissioningDialog(
-      activity = this,
-      nodeId = nodeId,
-      registry = registry,
-      deviceInfo = deviceInfo,
-      onComplete = {
-        if (activeCommissioningSessionId == dialogSessionId) {
-          openDeviceCenterIfActive()
-        } else {
-          Log.d(TAG, "Skipping DeviceCenter navigation: a newer commissioning session started")
-        }
-      },
-    )
+    activePostCommissioningDialogNav =
+      PendingCommissioningNavigation.PostCommissioningDialog(code, nodeId)
+    postCommissioningDialog =
+      PostCommissioningDialogHelper.showPostCommissioningDialog(
+        activity = this,
+        nodeId = nodeId,
+        registry = registry,
+        deviceInfo = deviceInfo,
+        onComplete = {
+          postCommissioningDialog = null
+          activePostCommissioningDialogNav = null
+          if (activeCommissioningSessionId == dialogSessionId) {
+            openDeviceCenterIfActive()
+          } else {
+            Log.d(TAG, "Skipping DeviceCenter navigation: a newer commissioning session started")
+          }
+        },
+      )
   }
 
   override fun onCommissioningComplete(code: Long, nodeId: Long, sessionId: Long) {
@@ -564,21 +620,19 @@ class CHIPToolActivity :
       ChipClient.getDeviceController(this).close()
       val wasAutomatedIntent = isAutomatedCommissioningIntent
       isAutomatedCommissioningIntent = false
+      val sessionShowDialogExtra = activeSessionShowDialogExtra
+      activeSessionShowDialogExtra = null
 
       if (code == 0L && nodeId > 0L) {
         DeviceIdUtil.setCommissionedNodeId(this, nodeId)
         val registry = CenterConnectionManager.registry(this)
         PostCommissioningDialogHelper.autoRegisterNode(registry, nodeId, deviceInfo, this)
-        // UI automation that drives interactive commissioning can opt out of the dialog via intent
-        // extra or, in debuggable builds only, the global setting.
-        val intentShowDialogExtra =
-          intent
-            ?.takeIf { safeHasExtra(it, EXTRA_SHOW_POST_COMMISSIONING_DIALOG) }
-            ?.let { safeGetBooleanExtra(it, EXTRA_SHOW_POST_COMMISSIONING_DIALOG, true) }
+        // UI automation that drives interactive commissioning can opt out of the dialog via a
+        // per-session intent extra or the global setting in debuggable builds only.
         val shouldShowDialog =
           shouldShowPostCommissioningDialog(
             wasAutomatedIntent = wasAutomatedIntent,
-            intentShowDialogExtra = intentShowDialogExtra,
+            intentShowDialogExtra = sessionShowDialogExtra,
             isDebuggable = isDebuggableBuild(),
             skipDialogSettingValue = getSkipPostCommissioningDialogSetting(),
           )
@@ -778,12 +832,20 @@ class CHIPToolActivity :
     super.onPause()
   }
 
+  override fun onDestroy() {
+    postCommissioningDialog?.dismiss()
+    postCommissioningDialog = null
+    super.onDestroy()
+  }
+
   companion object {
     private const val TAG = "CHIPToolActivity"
     private const val ADDRESS_COMMISSIONING_FRAGMENT_TAG = "address_commissioning_fragment"
     private const val ARG_PROVISION_NETWORK_TYPE = "provision_network_type"
     private const val ARG_DEVICE_INFO = "device_info"
     private const val ARG_IS_AUTOMATED_COMMISSIONING_INTENT = "is_automated_commissioning_intent"
+    private const val ARG_PENDING_SESSION_SHOW_DIALOG_EXTRA = "pending_session_show_dialog_extra"
+    private const val ARG_ACTIVE_SESSION_SHOW_DIALOG_EXTRA = "active_session_show_dialog_extra"
     private const val ARG_PENDING_NEW_INTENT = "pending_new_intent"
     private const val ARG_ACTIVE_COMMISSIONING_SESSION_ID = "active_commissioning_session_id"
     private const val ARG_PENDING_NAV_TYPE = "pending_commissioning_nav_type"
@@ -797,6 +859,12 @@ class CHIPToolActivity :
     internal const val SETTING_SKIP_POST_COMMISSIONING_DIALOG =
       "chiptool_skip_post_commissioning_dialog"
 
+    internal fun shouldCaptureInitialShowDialogExtra(action: String?): Boolean =
+      action != ACTION_COMMISSION_BLE_WIFI &&
+        action != ACTION_COMMISSION_BLE_THREAD &&
+        action != NfcAdapter.ACTION_NDEF_DISCOVERED &&
+        action != Intent.ACTION_VIEW
+
     internal fun shouldShowPostCommissioningDialog(
       wasAutomatedIntent: Boolean,
       intentShowDialogExtra: Boolean?,
@@ -804,7 +872,7 @@ class CHIPToolActivity :
       skipDialogSettingValue: Int,
     ): Boolean {
       if (wasAutomatedIntent) return false
-      if (intentShowDialogExtra != null) return intentShowDialogExtra
+      if (isDebuggable && intentShowDialogExtra != null) return intentShowDialogExtra
       return !(isDebuggable && skipDialogSettingValue != 0)
     }
 
@@ -815,13 +883,27 @@ class CHIPToolActivity :
     ): NewIntentRoute =
       when {
         action == ACTION_COMMISSION_BLE_WIFI || action == ACTION_COMMISSION_BLE_THREAD ->
-          NewIntentRoute.AUTOMATED_COMMISSIONING
+          if (isDebuggable) NewIntentRoute.AUTOMATED_COMMISSIONING else NewIntentRoute.IGNORE
         action == ACTION_RESET_TO_HOME ->
           if (isDebuggable) NewIntentRoute.RESET_TO_HOME else NewIntentRoute.IGNORE
         openScanExtra -> NewIntentRoute.OPEN_SCAN
         action == NfcAdapter.ACTION_NDEF_DISCOVERED -> NewIntentRoute.NFC
         action == Intent.ACTION_VIEW -> NewIntentRoute.RETURN_VIEW
         else -> NewIntentRoute.IGNORE
+      }
+
+    private fun encodeNullableBoolean(value: Boolean?): Int =
+      when (value) {
+        null -> -1
+        false -> 0
+        true -> 1
+      }
+
+    private fun decodeNullableBoolean(encoded: Int): Boolean? =
+      when (encoded) {
+        0 -> false
+        1 -> true
+        else -> null
       }
 
     /**
