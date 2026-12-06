@@ -191,7 +191,7 @@ namespace CommodityTariff {
  * @return Pointer to the matching entry, or nullptr if the list is null or has no matching entry.
  */
 template <typename T>
-const T * FindListEntryById(const DataModel::Nullable<DataModel::List<T>> & aList, uint32_t T::* aIdMember, uint32_t aId)
+const T * FindListEntryById(const DataModel::Nullable<DataModel::List<T>> & aList, uint32_t T::*aIdMember, uint32_t aId)
 {
     if (aList.IsNull())
     {
