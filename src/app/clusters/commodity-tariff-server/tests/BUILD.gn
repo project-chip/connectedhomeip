@@ -26,7 +26,7 @@ chip_test_suite("tests") {
     "TestCommodityTariffContainers.cpp",
   ]
 
-  sources = [ "CommodityTariffLockTrackerStub.cpp" ]
+  sources = []
 
   cflags = [ "-Wconversion" ]
 
@@ -34,6 +34,7 @@ chip_test_suite("tests") {
     "${chip_root}/src/app/clusters/commodity-tariff-server",
     "${chip_root}/src/app/server-cluster/testing",
     "${chip_root}/src/lib/support",
+    "${chip_root}/src/platform",
   ]
 
   # TestCommodityTariffFindDay.cpp drives commodity-tariff-server.cpp's
