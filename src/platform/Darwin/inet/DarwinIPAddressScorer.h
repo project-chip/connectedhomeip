@@ -1,7 +1,5 @@
 /*
- *
- *    Copyright (c) 2023 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -15,29 +13,18 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-
 #pragma once
 
-#include <stdbool.h>
-#include <stdint.h>
+namespace chip {
+namespace DeviceLayer {
+namespace Internal {
 
-#include <lega_rtos_api.h>
-#include <platform/CHIPDeviceLayer.h>
+/**
+ * Installs the Darwin IP address scorer with Dnssd::IPAddressSorter::SetIPAddressScorer. Only the
+ * first call has an effect, and the scorer stays installed for the life of the process.
+ */
+void InstallDarwinIPAddressScorer();
 
-class AppTask
-{
-
-public:
-    CHIP_ERROR StartAppTask();
-    static void AppTaskMain(void * pvParameter);
-
-private:
-    friend AppTask & GetAppTask(void);
-
-    static AppTask sAppTask;
-};
-
-inline AppTask & GetAppTask(void)
-{
-    return AppTask::sAppTask;
-}
+} // namespace Internal
+} // namespace DeviceLayer
+} // namespace chip

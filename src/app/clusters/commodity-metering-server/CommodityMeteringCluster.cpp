@@ -15,7 +15,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-#include "commodity-metering-server.h"
+#include "CommodityMeteringCluster.h"
 
 #include <cstdint>
 #include <protocols/interaction_model/StatusCode.h>
