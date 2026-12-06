@@ -87,6 +87,10 @@ protected:
     CommissioningParameters mParams = CommissioningParameters();
 
 private:
+    // This reflects what the device returns through BasicCommissioningInfo's IsCommissioningWithoutPower attribute in the initial
+    // phase of commissioning.
+    bool IsCommissioningWithoutPower() const { return mDeviceCommissioningInfo.general.isCommissioningWithoutPower; }
+
     DeviceProxy * GetDeviceProxyForStep(CommissioningStage nextStage);
 
     // Adjust the failsafe timer if CommissioningDelegate GetCASEFailsafeTimerSeconds is set

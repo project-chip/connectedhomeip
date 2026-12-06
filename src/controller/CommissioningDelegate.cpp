@@ -115,6 +115,12 @@ const char * StageToString(CommissioningStage stage)
     case kThreadNetworkEnable:
         return "ThreadNetworkEnable";
 
+    case kInitialPhaseComplete:
+        return "InitialPhaseComplete";
+
+    case kSetupPhaseStart:
+        return "SetupPhaseStart";
+
     case kEvictPreviousCaseSessions:
         return "EvictPreviousCaseSessions";
 
@@ -156,9 +162,6 @@ const char * StageToString(CommissioningStage stage)
 
     case kPDCGetNetworkIdentity:
         return "PDCGetNetworkIdentity";
-
-    case kUnpoweredPhaseComplete:
-        return "UnpoweredPhaseComplete";
 
     case kCleanup:
         return "Cleanup";
@@ -262,6 +265,12 @@ const char * MetricKeyForCommissioningStage(CommissioningStage stage)
     case kThreadNetworkEnable:
         return "core_commissioning_stage_thread_network_enable";
 
+    case kInitialPhaseComplete:
+        return "core_commissioning_stage_initial_phase";
+
+    case kSetupPhaseStart:
+        return "core_commissioning_stage_setup_phase_start";
+
     case kEvictPreviousCaseSessions:
         return "core_commissioning_stage_evict_previous_case_sessions";
 
@@ -303,9 +312,6 @@ const char * MetricKeyForCommissioningStage(CommissioningStage stage)
 
     case kPDCGetNetworkIdentity:
         return "core_commissioning_stage_pdc_get_network_identity";
-
-    case kUnpoweredPhaseComplete:
-        return "core_commissioning_stage_unpowered_phase";
 
     case kCleanup:
         return "core_commissioning_stage_cleanup";
