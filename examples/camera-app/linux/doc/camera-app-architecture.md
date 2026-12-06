@@ -496,9 +496,15 @@ Audio capture and playback use dedicated pipelines (`CreateAudioPipeline`,
         `format_caps` (`video/x-raw, format=I420`) feeding `stream_tee`.
     -   **Error Handling & Lifecycle:** Started when the first video or snapshot
         branch attaches (`AttachStreamBranch`), monitored via a bus sync handler
-        for runtime device errors, and stopped automatically when the last
-        active branch detaches (`DetachStreamBranch` /
-        `StopCameraCapturePipeline`).
+        and per-branch sink chain flow-return wrappers (isolating fatal branch
+        flow returns so one failing branch cannot stop the shared source through
+        `stream_tee`), and stopped automatically when the last active branch
+        detaches (`DetachStreamBranch` / `StopCameraCapturePipeline`). After a
+        runtime error, each stopped allocated video stream is automatically
+        restarted once with its last start parameters so existing WebRTC and
+        PushAV sessions resume receiving frames; a repeated fault before the
+        next client-initiated start leaves the stream stopped to prevent restart
+        loops.
 
 -   **Video Stream Branch (`CreateVideoBranchBin`):**
 
@@ -536,7 +542,13 @@ Audio capture and playback use dedicated pipelines (`CreateAudioPipeline`,
         samples directly in memory.
     -   **Lifecycle:** Attached by `CameraDevice::StartSnapshotStream` (at
         allocation or on demand) and detached by
-        `CameraDevice::StopSnapshotStream`.
+        `CameraDevice::StopSnapshotStream`. Snapshot branches are intentionally
+        not auto-restarted after a runtime error; instead, each subsequent
+        `CaptureSnapshot` starts the branch on demand and stops it after pulling
+        the sample (when no other branch is attached, each on-demand capture
+        opens and closes the shared capture pipeline on the Matter thread: up to
+        5 s to reach `PLAYING`, 4 s for the pull, and 0.5 s for the detach
+        probe).
 
 -   **Audio Playback (`CreateAudioPlaybackPipeline`):**
     -   **Source:** `udpsrc` to receive RTP Opus packets from the network (e.g.,

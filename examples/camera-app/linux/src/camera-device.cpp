@@ -194,6 +194,8 @@ constexpr int kMaxSnapshotBranchFrameRate = 5;
 
 struct StreamBranchBusContext
 {
+    CameraDevice * device = nullptr;
+    GstElement * pipeline = nullptr;
     std::atomic<bool> faulted{ false };
     std::atomic<bool> faultScheduled{ false };
 };
@@ -217,6 +219,64 @@ GQuark GetStreamBranchQuark()
 {
     static const GQuark kQuark = g_quark_from_static_string("chip-camera-stream-branch");
     return kQuark;
+}
+
+// Sets `faulted` and schedules HandleBranchRuntimeError once per branch. Takes ownership of one reference on `branch`.
+void ScheduleBranchFault(StreamBranchBusContext & ctx, GstElement * branch)
+{
+    ctx.faulted.store(true, std::memory_order_release);
+    if (ctx.device == nullptr || ctx.pipeline == nullptr || ctx.faultScheduled.exchange(true, std::memory_order_acq_rel))
+    {
+        gst_object_unref(branch);
+        return;
+    }
+
+    CameraDevice * device        = ctx.device;
+    GstElement * faultedPipeline = static_cast<GstElement *>(gst_object_ref(ctx.pipeline));
+    const CHIP_ERROR scheduleErr = DeviceLayer::SystemLayer().ScheduleLambda([device, faultedPipeline, branch]() {
+        device->HandleBranchRuntimeError(faultedPipeline, branch);
+        gst_object_unref(branch);
+        gst_object_unref(faultedPipeline);
+    });
+    if (scheduleErr != CHIP_NO_ERROR)
+    {
+        ctx.faultScheduled.store(false, std::memory_order_release);
+        gst_object_unref(branch);
+        gst_object_unref(faultedPipeline);
+    }
+}
+
+// tee returns a fatal flow from any one branch to the shared source, which then stops every stream.
+// A fatal flow from a branch is handled as a fault of that branch only.
+GstFlowReturn HandleBranchChainResult(GstObject * branch, GstFlowReturn ret)
+{
+    if (ret >= GST_FLOW_OK || ret == GST_FLOW_NOT_LINKED)
+    {
+        return ret;
+    }
+    if (ret != GST_FLOW_FLUSHING && branch != nullptr)
+    {
+        const gchar * branchName = GST_OBJECT_NAME(branch);
+        ChipLogError(Camera, "Stream branch '%s' returned fatal flow %s (%d); isolating branch",
+                     branchName != nullptr ? branchName : "unknown", gst_flow_get_name(ret), static_cast<int>(ret));
+        auto * holder =
+            static_cast<std::shared_ptr<StreamBranchBusContext> *>(g_object_get_qdata(G_OBJECT(branch), GetStreamBranchQuark()));
+        if (holder != nullptr && *holder != nullptr)
+        {
+            ScheduleBranchFault(**holder, GST_ELEMENT_CAST(gst_object_ref(branch)));
+        }
+    }
+    return GST_FLOW_OK;
+}
+
+GstFlowReturn OnBranchSinkChain(GstPad * pad, GstObject * parent, GstBuffer * buffer)
+{
+    return HandleBranchChainResult(parent, gst_proxy_pad_chain_default(pad, parent, buffer));
+}
+
+GstFlowReturn OnBranchSinkChainList(GstPad * pad, GstObject * parent, GstBufferList * list)
+{
+    return HandleBranchChainResult(parent, gst_proxy_pad_chain_list_default(pad, parent, list));
 }
 
 void OnCaptureDecodebinPadAdded(GstElement * /* element */, GstPad * newPad, gpointer data)
@@ -350,27 +410,7 @@ GstBusSyncReply OnCapturePipelineBusSyncMessage(GstBus * bus, GstMessage * msg, 
 
             if (faultedBranch != nullptr && branchHolder != nullptr && *branchHolder != nullptr)
             {
-                (*branchHolder)->faulted.store(true, std::memory_order_release);
-                if (!(*branchHolder)->faultScheduled.exchange(true, std::memory_order_acq_rel))
-                {
-                    GstElement * faultedPipeline = static_cast<GstElement *>(gst_object_ref(pipeline));
-                    const CHIP_ERROR scheduleErr =
-                        DeviceLayer::SystemLayer().ScheduleLambda([device, faultedPipeline, faultedBranch]() {
-                            device->HandleBranchRuntimeError(faultedPipeline, faultedBranch);
-                            gst_object_unref(faultedBranch);
-                            gst_object_unref(faultedPipeline);
-                        });
-                    if (scheduleErr != CHIP_NO_ERROR)
-                    {
-                        (*branchHolder)->faultScheduled.store(false, std::memory_order_release);
-                        gst_object_unref(faultedBranch);
-                        gst_object_unref(faultedPipeline);
-                    }
-                }
-                else
-                {
-                    gst_object_unref(faultedBranch);
-                }
+                ScheduleBranchFault(**branchHolder, faultedBranch);
             }
             else if (fromSharedCapture && (*holder)->active.exchange(false, std::memory_order_acq_rel))
             {
@@ -645,13 +685,7 @@ CameraDevice::~CameraDevice()
 
 void CameraDevice::Init()
 {
-    CameraError initErr = InitializeCameraDevice();
-    if (initErr != CameraError::SUCCESS)
-    {
-        // Continue initializing logical stream tables so headless cluster tests without physical camera hardware still function.
-        ChipLogError(Camera, "Camera hardware initialization failed (err=%d); media capture will fail until a device is available",
-                     static_cast<int>(initErr));
-    }
+    InitializeCameraDevice();
     InitializeStreams();
     mWebRTCProviderManager.Init();
     mPushAVTransportManager.Init();
@@ -1066,9 +1100,33 @@ CameraError CameraDevice::StopCameraCapturePipeline(CameraError stopFailedError)
     return CameraError::SUCCESS;
 }
 
+void CameraDevice::RestartVideoStreamAfterFault(uint16_t streamID)
+{
+    constexpr uint8_t kMaxRestartsPerStart = 1;
+    auto stateIt                           = mVideoStreamRestartStates.find(streamID);
+    if (stateIt == mVideoStreamRestartStates.end())
+    {
+        return;
+    }
+    if (stateIt->second.restarts >= kMaxRestartsPerStart)
+    {
+        ChipLogError(Camera, "Video stream %u faulted again after an automatic restart; leaving it stopped", streamID);
+        return;
+    }
+    // Copy: the start below overwrites this entry.
+    const VideoStreamRestartState previous = stateIt->second;
+    if (StartVideoStream(previous.params) != CameraError::SUCCESS)
+    {
+        ChipLogError(Camera, "Failed to restart video stream %u after a runtime error", streamID);
+        return;
+    }
+    mVideoStreamRestartStates[streamID].restarts = static_cast<uint8_t>(previous.restarts + 1);
+}
+
 void CameraDevice::HandleCapturePipelineRuntimeError(GstElement * faultedPipeline)
 {
     bool stoppedAnyVideoStream = false;
+    std::vector<uint16_t> stoppedVideoStreamIDs;
     {
         std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
         if (faultedPipeline == nullptr || mCameraPipeline != faultedPipeline)
@@ -1083,6 +1141,10 @@ void CameraDevice::HandleCapturePipelineRuntimeError(GstElement * faultedPipelin
             {
                 StopVideoStream(stream.videoStreamParams.videoStreamID);
                 stoppedAnyVideoStream = true;
+                if (stream.isAllocated)
+                {
+                    stoppedVideoStreamIDs.push_back(stream.videoStreamParams.videoStreamID);
+                }
             }
         }
         for (auto & stream : mSnapshotStreams)
@@ -1093,6 +1155,11 @@ void CameraDevice::HandleCapturePipelineRuntimeError(GstElement * faultedPipelin
             }
         }
         StopCameraCapturePipeline();
+
+        for (uint16_t streamID : stoppedVideoStreamIDs)
+        {
+            RestartVideoStreamAfterFault(streamID);
+        }
     }
 
     if (stoppedAnyVideoStream)
@@ -1118,6 +1185,10 @@ void CameraDevice::HandleBranchRuntimeError(GstElement * faultedPipeline, GstEle
                 ChipLogError(Camera, "Stopping faulted video stream branch (id=%u) after runtime error",
                              stream.videoStreamParams.videoStreamID);
                 StopVideoStream(stream.videoStreamParams.videoStreamID);
+                if (stream.isAllocated)
+                {
+                    RestartVideoStreamAfterFault(stream.videoStreamParams.videoStreamID);
+                }
                 stoppedAnyVideoStream = true;
                 break;
             }
@@ -1175,7 +1246,9 @@ CameraError CameraDevice::AttachStreamBranch(GstElement * branchBin, CameraError
         }
     }
 
-    auto branchCtx = std::make_shared<StreamBranchBusContext>();
+    auto branchCtx      = std::make_shared<StreamBranchBusContext>();
+    branchCtx->device   = this;
+    branchCtx->pipeline = mCameraPipeline;
     g_object_set_qdata_full(G_OBJECT(branchBin), GetStreamBranchQuark(), new std::shared_ptr<StreamBranchBusContext>(branchCtx),
                             DestroyStreamBranchBusContextHolder);
 
@@ -1200,6 +1273,8 @@ CameraError CameraDevice::AttachStreamBranch(GstElement * branchBin, CameraError
     GstPad * branchSinkPad = gst_element_get_static_pad(branchBin, "sink");
     if (branchSinkPad != nullptr)
     {
+        gst_pad_set_chain_function(branchSinkPad, OnBranchSinkChain);
+        gst_pad_set_chain_list_function(branchSinkPad, OnBranchSinkChainList);
         gst_pad_add_probe(branchSinkPad, static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_BUFFER_LIST),
                           OnBranchSinkFaultDropProbe, new std::shared_ptr<StreamBranchBusContext>(branchCtx),
                           DestroyStreamBranchBusContextHolder);
@@ -1526,7 +1601,7 @@ bool CameraDevice::MatchClosestSnapshotParams(const VideoResolutionStruct & requ
 CameraError CameraDevice::CaptureSnapshot(const chip::app::DataModel::Nullable<uint16_t> streamID,
                                           const VideoResolutionStruct & resolution, ImageSnapshot & outImageSnapshot)
 {
-    std::unique_lock<std::recursive_mutex> lock(mPipelineMutex);
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
     VideoResolutionStruct matchedRes;
     ImageCodecEnum matchedCodec;
     uint16_t streamId               = 0;
@@ -1597,13 +1672,9 @@ CameraError CameraDevice::CaptureSnapshot(const chip::app::DataModel::Nullable<u
         return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
     }
 
-    auto stopOnDemandStream = [this, streamId, startedOnDemand, &lock]() {
+    auto stopOnDemandStream = [this, streamId, startedOnDemand]() {
         if (startedOnDemand)
         {
-            if (!lock.owns_lock())
-            {
-                lock.lock();
-            }
             ChipLogProgress(Camera, "Stopping snapshot stream that was started on demand");
             if (StopSnapshotStream(streamId) != CameraError::SUCCESS)
             {
@@ -1612,7 +1683,7 @@ CameraError CameraDevice::CaptureSnapshot(const chip::app::DataModel::Nullable<u
         }
     };
 
-    // Get the appsink (returns a new owned reference, safe to hold while mPipelineMutex is unlocked)
+    // Get the appsink (returns a new owned reference)
     GstElement * appsink = gst_bin_get_by_name(GST_BIN(snapshotPipeline), "sink");
     if (!appsink)
     {
@@ -1620,8 +1691,6 @@ CameraError CameraDevice::CaptureSnapshot(const chip::app::DataModel::Nullable<u
         stopOnDemandStream();
         return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
     }
-
-    lock.unlock();
 
     // Pull sample from appsink whose privacy mask generation is at least requiredGen so pre-update frames are never returned.
     ChipLogProgress(Camera, "Pulling sample from appsink...");
@@ -1791,6 +1860,7 @@ CameraError CameraDevice::StartVideoStream(const VideoStreamStruct & allocatedSt
 
     it->videoContext                       = videoBranchBin;
     mActiveVideoStreamFrameRates[streamID] = framerate;
+    mVideoStreamRestartStates[streamID]    = { allocatedStream, 0 };
     UpdateCurrentVideoFrameRate();
 
     ChipLogProgress(Camera, "Video is PLAYING …");

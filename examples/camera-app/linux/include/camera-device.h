@@ -418,6 +418,7 @@ private:
     bool HasActiveStreamBranches() const;
     CameraError StopCameraCapturePipeline(CameraError stopFailedError = CameraError::SUCCESS);
     void UpdateCurrentVideoFrameRate();
+    void RestartVideoStreamAfterFault(uint16_t streamID);
 
     GstElement * CreateAudioPipeline(const std::string & device, int channels, int sampleRate, int bitRate, CameraError & error);
     GstElement * CreateAudioPlaybackPipeline(CameraError & error);
@@ -443,6 +444,13 @@ private:
     chip::app::Clusters::Globals::Structs::ViewportStruct::Type mViewport = { 0, 0, 1920, 1080 };
     uint16_t mCurrentVideoFrameRate                                       = 0;
     std::map<uint16_t, uint16_t> mActiveVideoStreamFrameRates;
+    // Parameters of each video stream's last start, used to restart it once after a runtime error.
+    struct VideoStreamRestartState
+    {
+        VideoStreamStruct params;
+        uint8_t restarts = 0; // automatic restarts since the last client-initiated start
+    };
+    std::map<uint16_t, VideoStreamRestartState> mVideoStreamRestartStates;
     bool mHDREnabled        = false;
     bool mSpeakerMuted      = false;
     bool mMicrophoneMuted   = false;
