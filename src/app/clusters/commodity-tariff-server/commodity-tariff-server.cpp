@@ -613,48 +613,6 @@ namespace Utils {
 
 using CurrentTariffAttrsCtx = CommodityTariff::Instance::CurrentTariffAttrsCtx;
 
-static constexpr uint32_t kNotFoundPattern = UINT32_MAX;
-
-template <typename T>
-uint32_t GetIdFromEntry(const T & aEntry)
-{
-    return kNotFoundPattern;
-}
-
-template <>
-uint32_t GetIdFromEntry<Structs::DayEntryStruct::Type>(const Structs::DayEntryStruct::Type & aEntry)
-{
-    return aEntry.dayEntryID;
-}
-
-template <>
-uint32_t GetIdFromEntry<Structs::DayPatternStruct::Type>(const Structs::DayPatternStruct::Type & aEntry)
-{
-    return aEntry.dayPatternID;
-}
-
-template <>
-uint32_t GetIdFromEntry<Structs::TariffComponentStruct::Type>(const Structs::TariffComponentStruct::Type & aEntry)
-{
-    return aEntry.tariffComponentID;
-}
-
-template <typename T>
-const T * GetListEntryById(const DataModel::List<const T> & aList, uint32_t aId)
-{
-    for (size_t i = 0; i < aList.size(); ++i)
-    {
-        const T & item  = aList[i];
-        uint32_t itemId = GetIdFromEntry(item);
-
-        if (itemId == aId) // Replace 'id' with the actual field name
-        {
-            return &item;
-        }
-    }
-    return nullptr;
-}
-
 DayPatternDayOfWeekBitmap GetDayOfWeek(uint32_t matterTimestamp_s)
 {
     // Convert Matter time to Unix epoch
@@ -713,8 +671,8 @@ Structs::DayStruct::Type FindDay(CurrentTariffAttrsCtx & aCtx, uint32_t timestam
         {
             for (const auto & patternID : period->dayPatternIDs)
             {
-                auto * pattern =
-                    GetListEntryById<Structs::DayPatternStruct::Type>(aCtx.mTariffProvider->GetDayPatterns().Value(), patternID);
+                auto * pattern = FindListEntryById(aCtx.mTariffProvider->GetDayPatterns(),
+                                                   &Structs::DayPatternStruct::Type::dayPatternID, patternID);
                 if ((pattern != nullptr) && pattern->daysOfWeek.Has(GetDayOfWeek(timestamp)))
                 {
                     defaultDay.date        = DayStartTS;
@@ -748,8 +706,9 @@ FindDayEntry(CurrentTariffAttrsCtx & aCtx, const DataModel::List<const uint32_t>
 
     for (size_t i = 0; i < dayEntryIDs.size(); i++)
     {
-        nextPtr    = nullptr;
-        currentPtr = GetListEntryById<Structs::DayEntryStruct::Type>(aCtx.mTariffProvider->GetDayEntries().Value(), dayEntryIDs[i]);
+        nextPtr = nullptr;
+        currentPtr =
+            FindListEntryById(aCtx.mTariffProvider->GetDayEntries(), &Structs::DayEntryStruct::Type::dayEntryID, dayEntryIDs[i]);
         if (currentPtr == nullptr)
         {
             continue;
@@ -757,8 +716,8 @@ FindDayEntry(CurrentTariffAttrsCtx & aCtx, const DataModel::List<const uint32_t>
 
         if (i + 1 < dayEntryIDs.size())
         {
-            nextPtr =
-                GetListEntryById<Structs::DayEntryStruct::Type>(aCtx.mTariffProvider->GetDayEntries().Value(), dayEntryIDs[i + 1]);
+            nextPtr = FindListEntryById(aCtx.mTariffProvider->GetDayEntries(), &Structs::DayEntryStruct::Type::dayEntryID,
+                                        dayEntryIDs[i + 1]);
         }
         else
         {
@@ -799,7 +758,13 @@ FindDayEntry(CurrentTariffAttrsCtx & aCtx, const DataModel::List<const uint32_t>
 
 const Structs::TariffPeriodStruct::Type * FindTariffPeriodByDayEntryId(CurrentTariffAttrsCtx & aCtx, uint32_t dayEntryID)
 {
-    for (const auto & period : aCtx.mTariffProvider->GetTariffPeriods().Value())
+    const auto & tariffPeriods = aCtx.mTariffProvider->GetTariffPeriods();
+    if (tariffPeriods.IsNull())
+    {
+        return nullptr;
+    }
+
+    for (const auto & period : tariffPeriods.Value())
     {
         for (const auto & entryID : period.dayEntryIDs)
         {
@@ -817,10 +782,15 @@ template <size_t ReturnCapacity = CommodityTariffConsts::kTariffPeriodsAttrMaxLe
 CTC_UnorderedSet<const Structs::TariffPeriodStruct::Type *, ReturnCapacity>
 FindTariffPeriodsByTariffComponentId(CurrentTariffAttrsCtx & aCtx, uint32_t componentID)
 {
-    const auto & tariffPeriods = aCtx.mTariffProvider->GetTariffPeriods().Value();
+    const auto & tariffPeriods = aCtx.mTariffProvider->GetTariffPeriods();
     CTC_UnorderedSet<const Structs::TariffPeriodStruct::Type *, ReturnCapacity> matchingPeriods;
 
-    for (const auto & period : tariffPeriods)
+    if (tariffPeriods.IsNull())
+    {
+        return matchingPeriods;
+    }
+
+    for (const auto & period : tariffPeriods.Value())
     {
         if (std::find(period.tariffComponentIDs.begin(), period.tariffComponentIDs.end(), componentID) !=
             period.tariffComponentIDs.end())
@@ -857,8 +827,8 @@ CHIP_ERROR UpdateTariffComponentAttrsDayEntryById(Instance * aInstance, CurrentT
     for (size_t i = 0; i < componentIDs.size(); i++)
     {
         Structs::TariffComponentStruct::Type entry;
-        auto current = GetListEntryById<Structs::TariffComponentStruct::Type>(aCtx.mTariffProvider->GetTariffComponents().Value(),
-                                                                              componentIDs[i]);
+        auto current = FindListEntryById(aCtx.mTariffProvider->GetTariffComponents(),
+                                         &Structs::TariffComponentStruct::Type::tariffComponentID, componentIDs[i]);
         VerifyOrReturnError(current != nullptr, CHIP_ERROR_NOT_FOUND);
 
         entry = *current;
@@ -1099,7 +1069,8 @@ void Instance::DeinitCurrentAttrs()
 void Instance::HandleGetTariffComponent(HandlerContext & ctx, const Commands::GetTariffComponent::DecodableType & commandData)
 {
     Commands::GetTariffComponentResponse::Type response;
-    Status status = Status::Failure;
+    // The requested entry cannot exist while no tariff is loaded, so report NOT_FOUND in that case as well.
+    Status status = Status::NotFound;
 
     if (mServerTariffAttrsCtx.mTariffProvider == nullptr)
     {
@@ -1107,9 +1078,8 @@ void Instance::HandleGetTariffComponent(HandlerContext & ctx, const Commands::Ge
     }
     else
     {
-        status         = Status::NotFound;
-        auto component = Utils::GetListEntryById<Structs::TariffComponentStruct::Type>(
-            mServerTariffAttrsCtx.mTariffProvider->GetTariffComponents().Value(), commandData.tariffComponentID);
+        auto component = FindListEntryById(mServerTariffAttrsCtx.mTariffProvider->GetTariffComponents(),
+                                           &Structs::TariffComponentStruct::Type::tariffComponentID, commandData.tariffComponentID);
 
         if (component != nullptr)
         {
@@ -1212,7 +1182,8 @@ void Instance::HandleGetTariffComponent(HandlerContext & ctx, const Commands::Ge
 void Instance::HandleGetDayEntry(HandlerContext & ctx, const Commands::GetDayEntry::DecodableType & commandData)
 {
     Commands::GetDayEntryResponse::Type response;
-    Status status = Status::Failure;
+    // The requested entry cannot exist while no tariff is loaded, so report NOT_FOUND in that case as well.
+    Status status = Status::NotFound;
 
     if (mServerTariffAttrsCtx.mTariffProvider == nullptr)
     {
@@ -1220,9 +1191,8 @@ void Instance::HandleGetDayEntry(HandlerContext & ctx, const Commands::GetDayEnt
     }
     else
     {
-        status     = Status::NotFound;
-        auto entry = Utils::GetListEntryById<Structs::DayEntryStruct::Type>(
-            mServerTariffAttrsCtx.mTariffProvider->GetDayEntries().Value(), commandData.dayEntryID);
+        auto entry = FindListEntryById(mServerTariffAttrsCtx.mTariffProvider->GetDayEntries(),
+                                       &Structs::DayEntryStruct::Type::dayEntryID, commandData.dayEntryID);
 
         if (entry != nullptr)
         {

@@ -53,6 +53,59 @@ protected:
     void TearDown() override { Platform::MemoryShutdown(); }
 };
 
+TEST_F(TestCommodityTariffContainers, FindListEntryByIdReturnsNullForNullList)
+{
+    using CommodityTariff::FindListEntryById;
+    namespace Structs = CommodityTariff::Structs;
+
+    DataModel::Nullable<DataModel::List<Structs::DayEntryStruct::Type>> entries;
+    entries.SetNull();
+    EXPECT_EQ(FindListEntryById(entries, &Structs::DayEntryStruct::Type::dayEntryID, 1), nullptr);
+
+    DataModel::Nullable<DataModel::List<Structs::TariffComponentStruct::Type>> components;
+    components.SetNull();
+    EXPECT_EQ(FindListEntryById(components, &Structs::TariffComponentStruct::Type::tariffComponentID, 1), nullptr);
+
+    DataModel::Nullable<DataModel::List<Structs::DayPatternStruct::Type>> patterns;
+    patterns.SetNull();
+    EXPECT_EQ(FindListEntryById(patterns, &Structs::DayPatternStruct::Type::dayPatternID, 1), nullptr);
+}
+
+TEST_F(TestCommodityTariffContainers, FindListEntryByIdFindsMatchingEntry)
+{
+    using CommodityTariff::FindListEntryById;
+    namespace Structs = CommodityTariff::Structs;
+
+    std::array<Structs::DayEntryStruct::Type, 2> entries;
+    entries[0].dayEntryID = 1;
+    entries[1].dayEntryID = 3;
+    DataModel::Nullable<DataModel::List<Structs::DayEntryStruct::Type>> nullableEntries;
+    nullableEntries.SetNonNull(DataModel::List<Structs::DayEntryStruct::Type>(entries.data(), entries.size()));
+
+    EXPECT_EQ(FindListEntryById(nullableEntries, &Structs::DayEntryStruct::Type::dayEntryID, 1), &entries[0]);
+    EXPECT_EQ(FindListEntryById(nullableEntries, &Structs::DayEntryStruct::Type::dayEntryID, 3), &entries[1]);
+    EXPECT_EQ(FindListEntryById(nullableEntries, &Structs::DayEntryStruct::Type::dayEntryID, 2), nullptr);
+
+    std::array<Structs::TariffComponentStruct::Type, 1> components;
+    components[0].tariffComponentID = 1;
+    DataModel::Nullable<DataModel::List<Structs::TariffComponentStruct::Type>> nullableComponents;
+    nullableComponents.SetNonNull(DataModel::List<Structs::TariffComponentStruct::Type>(components.data(), components.size()));
+
+    EXPECT_EQ(FindListEntryById(nullableComponents, &Structs::TariffComponentStruct::Type::tariffComponentID, 1), &components[0]);
+    EXPECT_EQ(FindListEntryById(nullableComponents, &Structs::TariffComponentStruct::Type::tariffComponentID, 2), nullptr);
+}
+
+TEST_F(TestCommodityTariffContainers, FindListEntryByIdReturnsNullForEmptyList)
+{
+    using CommodityTariff::FindListEntryById;
+    namespace Structs = CommodityTariff::Structs;
+
+    DataModel::Nullable<DataModel::List<Structs::DayPatternStruct::Type>> patterns;
+    patterns.SetNonNull(DataModel::List<Structs::DayPatternStruct::Type>());
+
+    EXPECT_EQ(FindListEntryById(patterns, &Structs::DayPatternStruct::Type::dayPatternID, 0), nullptr);
+}
+
 TEST_F(TestCommodityTariffContainers, CreateEmptyInitAndDestroy)
 {
     {
