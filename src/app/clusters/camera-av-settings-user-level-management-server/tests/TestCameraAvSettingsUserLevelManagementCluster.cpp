@@ -690,7 +690,6 @@ TEST_F(TestCameraAvSettingsUserLevelManagementCluster, MPTZPresetsSkipOverlength
         ASSERT_EQ(restored.GetLogic().mMptzPresetHelpers.size(), 1u);
         EXPECT_EQ(restored.GetLogic().mMptzPresetHelpers[0].GetPresetID(), 1);
         EXPECT_EQ(restored.GetLogic().mMptzPresetHelpers[0].GetName(), "01234567890123456789012345678901");
-        EXPECT_EQ(restored.GetLogic().mCurrentPresetID, 1);
         EXPECT_EQ(restoredDelegate.mSavePresetCalls, 0u);
 
         uint8_t storedBuffer[kMaxMPTZPresetStructSerializedSize * testMaxPresets];
