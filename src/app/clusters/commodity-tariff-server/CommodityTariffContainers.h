@@ -182,39 +182,27 @@ public:
 namespace Clusters {
 namespace CommodityTariff {
 
-inline const Structs::DayEntryStruct::Type *
-FindDayEntryById(const DataModel::Nullable<DataModel::List<Structs::DayEntryStruct::Type>> & aEntries, uint32_t aId)
+/**
+ * @brief Finds the entry with the given ID in a nullable tariff list.
+ *
+ * @param aList     Nullable list to search.
+ * @param aIdMember Pointer to the struct member holding the entry ID (e.g. &DayEntryStruct::Type::dayEntryID).
+ * @param aId       ID to look for.
+ * @return Pointer to the matching entry, or nullptr if the list is null or has no matching entry.
+ */
+template <typename T>
+const T * FindListEntryById(const DataModel::Nullable<DataModel::List<T>> & aList, uint32_t T::* aIdMember, uint32_t aId)
 {
-    if (aEntries.IsNull())
+    if (aList.IsNull())
     {
         return nullptr;
     }
 
-    for (const auto & entry : aEntries.Value())
+    for (const auto & item : aList.Value())
     {
-        if (entry.dayEntryID == aId)
+        if (item.*aIdMember == aId)
         {
-            return &entry;
-        }
-    }
-
-    return nullptr;
-}
-
-inline const Structs::TariffComponentStruct::Type *
-FindTariffComponentById(const DataModel::Nullable<DataModel::List<Structs::TariffComponentStruct::Type>> & aComponents,
-                        uint32_t aId)
-{
-    if (aComponents.IsNull())
-    {
-        return nullptr;
-    }
-
-    for (const auto & component : aComponents.Value())
-    {
-        if (component.tariffComponentID == aId)
-        {
-            return &component;
+            return &item;
         }
     }
 
