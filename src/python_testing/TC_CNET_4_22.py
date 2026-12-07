@@ -49,7 +49,7 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
 
     def steps_TC_CNET_4_22(self):
         return [
-            TestStep('Precondition', 'TH is commissioned'),
+            TestStep('Precondition', 'TH is commissioned and arms the fail-safe on the DUT'),
             TestStep(1, 'TH sends ScanNetworks command to the DUT with the SSID field omitted and the Breadcrumb field set to 1'),
             TestStep(2, 'TH reads Breadcrumb attribute from the General Commissioning Cluster'),
             TestStep(3, 'TH sends ScanNetworks command to the DUT with the SSID field set to null and the Breadcrumb field set to 2'),
@@ -109,7 +109,8 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
     async def read_and_check_breadcrumb(self, expected_breadcrumb):
 
         # TH reads Breadcrumb attribute from the General Commissioning Cluster
-        breadcrumb = await self.read_single_attribute_check_success(cluster=Clusters.GeneralCommissioning, attribute=Clusters.GeneralCommissioning.Attributes.Breadcrumb)
+        breadcrumb = await self.read_single_attribute_check_success(
+            endpoint=0, cluster=Clusters.GeneralCommissioning, attribute=Clusters.GeneralCommissioning.Attributes.Breadcrumb)
 
         # Verify that the Breadcrumb attribute is set to 'expected_breadcrumb'
         asserts.assert_equal(breadcrumb, expected_breadcrumb,
@@ -120,8 +121,13 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
 
         enum = Clusters.NetworkCommissioning.Enums.NetworkCommissioningStatusEnum
 
-        # Commissioning is already done
         self.step('Precondition')
+        gen_comm = Clusters.GeneralCommissioning
+        info = await self.read_single_attribute_check_success(
+            endpoint=0, cluster=gen_comm, attribute=gen_comm.Attributes.BasicCommissioningInfo)
+        response = await self.send_single_cmd(
+            endpoint=0, cmd=gen_comm.Commands.ArmFailSafe(expiryLengthSeconds=info.failSafeExpiryLengthSeconds, breadcrumb=0))
+        asserts.assert_equal(response.errorCode, gen_comm.Enums.CommissioningErrorEnum.kOk, "Failed to arm the fail-safe")
 
         # TH sends ScanNetworks command to the DUT with the SSID field omitted and the Breadcrumb field set to 1
         self.step(1)
@@ -150,7 +156,7 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
 
         # TH reads Breadcrumb attribute from the General Commissioning Cluster
         self.step(2)
-        self.read_and_check_breadcrumb(expected_breadcrumb=1)
+        await self.read_and_check_breadcrumb(expected_breadcrumb=1)
 
         # TH sends ScanNetworks command to the DUT with the SSID field set to null and the Breadcrumb field set to 2
         self.step(3)
@@ -177,7 +183,7 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
 
         # TH reads Breadcrumb attribute from the General Commissioning Cluster
         self.step(4)
-        self.read_and_check_breadcrumb(expected_breadcrumb=2)
+        await self.read_and_check_breadcrumb(expected_breadcrumb=2)
 
         # TH sends ScanNetworks command to the DUT with the SSID field set to a random string of ASCII characters with a size of between 1 and 31 characters and the Breadcrumb field set to 3
         self.step(5)
@@ -206,7 +212,7 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
 
         # TH reads Breadcrumb attribute from the General Commissioning Cluster
         self.step(6)
-        self.read_and_check_breadcrumb(expected_breadcrumb=3)
+        await self.read_and_check_breadcrumb(expected_breadcrumb=3)
 
 
 if __name__ == "__main__":
