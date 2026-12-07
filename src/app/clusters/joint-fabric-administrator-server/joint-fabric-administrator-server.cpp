@@ -107,6 +107,11 @@ private:
     // Fabric that owns the current JCM attempt. See JCMAttemptOwner for the lifecycle: released on
     // successful CommissioningComplete (keeping JF materials) or on fail-safe expiry of the owner.
     JCMAttemptOwner mJCMOwner;
+
+    // Set once a JCM attempt completed successfully. Its JF materials and peer JFA-A identity stay
+    // installed, and this example supports a single JCM per JFA, so later Announce commands are
+    // rejected instead of taking over (and possibly clearing) that state.
+    bool mJCMCompleted = false;
 };
 
 JointFabricAdministratorGlobalInstance gJointFabricAdministratorGlobalInstance;
@@ -274,6 +279,13 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
     // An owner with neither is stale: its fabric never armed a fail-safe after Announce (for example
     // JFA-A went away), so no JF materials were installed and nothing else would release it. Release
     // it and clear the peer state its Announce recorded, so it cannot block other fabrics forever.
+    if (mJCMCompleted)
+    {
+        ChipLogError(JointFabric, "AnnounceJointFabricAdministrator rejected: a JCM already completed on this device");
+        ctx.mCommandHandler.AddStatus(cachedPath, Status::InvalidInState);
+        return;
+    }
+
     if (!mJCMOwner.CanBeginFor(accessingFabricIndex))
     {
         const FabricIndex staleOwner       = mJCMOwner.GetOwner().value_or(kUndefinedFabricIndex);
@@ -415,6 +427,7 @@ void JointFabricAdministratorGlobalInstance::OnCommissioningComplete(FabricIndex
     // the peer JFA-A identity, which remain valid after a successful JCM.
     if (mJCMOwner.OnCommissioningComplete(fabricIndex))
     {
+        mJCMCompleted = true;
         ChipLogProgress(JointFabric, "OnCommissioningComplete: JCM attempt on fabric index %u completed",
                         static_cast<unsigned>(fabricIndex));
     }
