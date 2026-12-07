@@ -45,7 +45,7 @@ plain send_single_cmd() path already covers in TC_WEBRTCP_2_*.
 import logging
 
 from mobly import asserts
-from TC_WEBRTCPTestBase import WEBRTCPTestBase
+from support_modules.webrtcp_testbase import WEBRTCPTestBase
 
 from matter.ChipDeviceCtrl import TransportPayloadCapability
 from matter.clusters import Objects, WebRTCTransportProvider
