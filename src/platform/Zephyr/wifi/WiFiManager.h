@@ -174,8 +174,9 @@ public:
     static constexpr uint16_t kMaxInitialRouterSolicitationDelayMs = 1000;
     static constexpr uint8_t kRouterSolicitationMaxCount           = 3;
     // Join-failure retry backoff: 1s, 2s, 4s, 8s, 16s, then capped at 32s.
-    static constexpr uint32_t kJoinRetryMinIntervalMs = 1000;
-    static constexpr uint32_t kJoinRetryMaxIntervalMs = 32000;
+    static constexpr uint32_t kConnectionRecoveryMinIntervalMs = 1000;
+    static constexpr uint32_t kConnectionRecoveryMaxIntervalMs = 32000;
+    static constexpr uint32_t kConnectionRecoveryMaxRetries    = 0; // 0 = retry indefinitely at the max interval
 
     CHIP_ERROR Init();
     CHIP_ERROR Scan(const ByteSpan & ssid, ScanResultCallback resultCallback, ScanDoneCallback doneCallback,
@@ -188,8 +189,6 @@ public:
     const WiFiNetwork & GetWantedNetwork() const { return mWantedNetwork; }
     CHIP_ERROR GetNetworkStatistics(NetworkStatistics & stats) const;
     void AbortConnectionRecovery();
-    // Drop mWantedNetwork and stop join retries (e.g. network removed / failsafe with no stored network).
-    void ResetConnectionTarget();
     CHIP_ERROR SetLowPowerMode(bool onoff);
     void SetLastDisconnectReason(uint16_t reason);
     uint16_t GetLastDisconnectReason();
@@ -240,23 +239,11 @@ private:
     static void IPv6AddressChangeHandler(const void * data);
     static void UpdateIpv6InternetConnectivityState();
 
-    enum class ScanState : uint8_t
-    {
-        kIdle,
-        kInternal,
-        kExternal,
-    };
-
     // On join failure, re-scan/re-connect mWantedNetwork with exponential backoff (1s..32s).
-    // Wrong password and Disconnect() stop retries. Success resets the backoff.
     static void Recover(System::Layer * layer, void * param);
-    // Returns true when a retry timer was armed.
-    bool ScheduleJoinRetry();
+    void ScheduleJoinRetry();
     void ResetRecoveryTime();
     System::Clock::Milliseconds32 CalculateNextRecoveryTime();
-    // Release PAF (when enabled) and mark the station disconnected after an aborted join attempt.
-    // If statusToReport is non-null, also invoke mHandling.mOnConnectionDone with that status.
-    void NotifyJoinAbandoned(const wifi_conn_status * statusToReport);
 
     net_if * mNetIf{ nullptr };
     ConnectionParams mWiFiParams{};
@@ -270,14 +257,12 @@ private:
     ScanResultCallback mScanResultCallback{ nullptr };
     ScanDoneCallback mScanDoneCallback{ nullptr };
     WiFiNetwork mWantedNetwork{};
-    ScanState mScanState{ ScanState::kIdle };
+    bool mInternalScan{ false };
     uint8_t mRouterSolicitationCounter = 0;
     bool mSsidFound{ false };
-    uint32_t mJoinRetryIntervalMs{ kJoinRetryMinIntervalMs };
-    // Set by Disconnect(); cleared by Connect(). Blocks join retries.
-    bool mJoinRetrySuppressed{ false };
-    // Set when Recover() runs during an external scan; cleared and resumed when that scan completes.
-    bool mRecoveryPending{ false };
+    uint32_t mConnectionRecoveryCounter{ 0 };
+    uint32_t mConnectionRecoveryTimeMs{ kConnectionRecoveryMinIntervalMs };
+    bool mApplicationDisconnectRequested{ false };
     uint16_t mLastDisconnectedReason;
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     OnConnectStartedCallback mOnConnectStartedCallback{ nullptr };

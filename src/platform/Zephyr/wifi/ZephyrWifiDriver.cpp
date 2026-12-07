@@ -165,31 +165,12 @@ CHIP_ERROR ZephyrWifiDriver::CommitConfiguration()
     ReturnErrorOnFailure(KeyValueStoreMgr().Put(kPassKey, mStagingNetwork.pass, mStagingNetwork.passLen));
     ReturnErrorOnFailure(KeyValueStoreMgr().Put(kSsidKey, mStagingNetwork.ssid, mStagingNetwork.ssidLen));
 
-    if (!mStagingNetwork.IsConfigured())
-    {
-        // RemoveNetwork was committed: do not keep retrying the deleted network.
-        WiFiManager::Instance().ResetConnectionTarget();
-    }
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR ZephyrWifiDriver::RevertConfiguration()
 {
     LoadFromStorage();
-
-    if (!mStagingNetwork.IsConfigured())
-    {
-        WiFiManager::Instance().ResetConnectionTarget();
-        // Drop an association that was established with uncommitted credentials, including a station
-        // that is still connecting (GetWiFiInfo() fails in that state).
-        LogErrorOnFailure(WiFiManager::Instance().Disconnect());
-        if (mpConnectCallback != nullptr)
-        {
-            mpConnectCallback->OnResult(Status::kUnknownError, CharSpan(), 0);
-            mpConnectCallback = nullptr;
-        }
-        return CHIP_NO_ERROR;
-    }
 
     if (WiFiManager::StationStatus::CONNECTING <= WiFiManager::Instance().GetStationStatus())
     {
@@ -203,11 +184,16 @@ CHIP_ERROR ZephyrWifiDriver::RevertConfiguration()
 
         TEMPORARY_RETURN_IGNORED WiFiManager::Instance().Disconnect();
     }
-    WiFiManager::ConnectionHandling handling{ [](const wifi_conn_status & connStatus) {
-                                                 Instance().OnNetworkConnStatusChanged(connStatus);
-                                             },
-                                              System::Clock::Seconds32{ kWiFiConnectNetworkTimeoutSeconds } };
-    ReturnErrorOnFailure(WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(), handling));
+
+    if (mStagingNetwork.IsConfigured())
+    {
+        WiFiManager::ConnectionHandling handling{ [](const wifi_conn_status & connStatus) {
+                                                     Instance().OnNetworkConnStatusChanged(connStatus);
+                                                 },
+                                                  System::Clock::Seconds32{ kWiFiConnectNetworkTimeoutSeconds } };
+        ReturnErrorOnFailure(
+            WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(), handling));
+    }
 
     return CHIP_NO_ERROR;
 }
