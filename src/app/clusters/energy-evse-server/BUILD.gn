@@ -20,6 +20,10 @@ source_set("energy-evse-server") {
     "EnergyEvseCluster.h",
     "EnergyEvseDelegate.h",
     "EnergyEvseTestEventTriggerHandler.h",
+    "EvseStorage.cpp",
+    "EvseStorage.h",
+    "MigrateEnergyEvseServerStorage.cpp",
+    "MigrateEnergyEvseServerStorage.h",
   ]
 
   public_deps = [

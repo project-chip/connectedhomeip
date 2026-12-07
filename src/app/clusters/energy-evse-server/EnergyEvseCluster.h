@@ -22,6 +22,7 @@
 #include <app/MessageDef/StatusIB.h>
 #include <app/clusters/energy-evse-server/Constants.h>
 #include <app/clusters/energy-evse-server/EnergyEvseDelegate.h>
+#include <app/clusters/energy-evse-server/EvseStorage.h>
 #include <app/server-cluster/DefaultServerCluster.h>
 #include <app/server-cluster/OptionalAttributeSet.h>
 #include <clusters/EnergyEvse/Attributes.h>
@@ -54,6 +55,8 @@ public:
 
     struct Config
     {
+        /// A custom store must outlive the cluster. Null selects context attribute storage.
+        EvseStorage * storage = nullptr;
         EndpointId endpointId;
         EnergyEvse::Delegate & delegate;
         BitMask<EnergyEvse::Feature> feature;
@@ -62,8 +65,8 @@ public:
 
         Config(EndpointId aEndpointId, EnergyEvse::Delegate & aDelegate, BitMask<EnergyEvse::Feature> aFeature,
                BitMask<EnergyEvse::OptionalAttributes> aOptionalAttrs, OptionalCommandSet aOptionalCmds) :
-            endpointId(aEndpointId),
-            delegate(aDelegate), feature(aFeature), optionalCmds(aOptionalCmds), optionalAttrs(aOptionalAttrs)
+            endpointId(aEndpointId), delegate(aDelegate), feature(aFeature), optionalCmds(aOptionalCmds),
+            optionalAttrs(aOptionalAttrs)
         {}
     };
     // We don't want to allow the default constructor as this cluster requires a delegate to be set
@@ -71,7 +74,8 @@ public:
 
     EnergyEvseCluster(const Config & config) :
         DefaultServerCluster({ config.endpointId, EnergyEvse::Id }), mDelegate(config.delegate), mFeatureFlags(config.feature),
-        mOptionalAttrs(config.optionalAttrs), mOptionalCmds(config.optionalCmds)
+        mOptionalAttrs(config.optionalAttrs), mOptionalCmds(config.optionalCmds),
+        mStorage(config.storage != nullptr ? *config.storage : mDefaultStorage)
     {
         mDelegate.SetEndpointId(config.endpointId);
     }
@@ -164,6 +168,9 @@ public:
     CHIP_ERROR LogFaultEvent(const Events::Fault::Type & event);
     CHIP_ERROR LogRfidEvent(const Events::Rfid::Type & event);
 
+    /// Available after Startup; command maxima stored here are raw command limits, not clamped attributes.
+    EvseStorage & Storage() { return mStorage; }
+
     CHIP_ERROR Startup(ServerClusterContext & context) override;
 
     DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
@@ -203,6 +210,9 @@ private:
     const BitFlags<EnergyEvse::Feature> mFeatureFlags;
     const BitFlags<EnergyEvse::OptionalAttributes> mOptionalAttrs;
     const OptionalCommandSet mOptionalCmds;
+
+    DefaultEvseStorage mDefaultStorage;
+    EvseStorage & mStorage;
 
     // Attribute storage
     StateEnum mState                                       = StateEnum::kNotPluggedIn;

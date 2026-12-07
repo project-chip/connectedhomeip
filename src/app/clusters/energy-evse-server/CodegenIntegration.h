@@ -27,6 +27,13 @@ namespace app {
 namespace Clusters {
 namespace EnergyEvse {
 
+class CodegenEnergyEvseCluster : public EnergyEvseCluster
+{
+public:
+    using EnergyEvseCluster::EnergyEvseCluster;
+    CHIP_ERROR Startup(ServerClusterContext & context) override;
+};
+
 class Instance
 {
 public:
@@ -114,7 +121,7 @@ public:
     const EnergyEvseCluster & GetCluster() const { return mCluster.Cluster(); }
 
 private:
-    RegisteredServerCluster<EnergyEvseCluster> mCluster;
+    RegisteredServerCluster<CodegenEnergyEvseCluster> mCluster;
 };
 
 } // namespace EnergyEvse

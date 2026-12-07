@@ -19,8 +19,7 @@
 #include <EnergyEvseDelegateImpl.h>
 #include <EnergyEvseManager.h>
 #include <app/ConcreteAttributePath.h>
-#include <app/DefaultSafeAttributePersistenceProvider.h>
-#include <app/SafeAttributePersistenceProvider.h>
+#include <app/clusters/energy-evse-server/EvseStorage.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <gtest/gtest.h>
 #include <lib/support/CHIPMem.h>
@@ -92,8 +91,8 @@ public:
 
     void SetUp() override
     {
-        ASSERT_EQ(mProvider.Init(&mStorage), CHIP_NO_ERROR);
-        SetSafeAttributePersistenceProvider(&mProvider);
+        ASSERT_SUCCESS(mClusterContext.AttributePersistenceProvider().Init(&mStorage));
+        mProvider.Init(mClusterContext.AttributePersistenceProvider(), kEndpointId);
 
         mDelegate.SetInstance(&mInstance);
         ASSERT_SUCCESS(mInstance.GetCluster().Startup(mClusterContext.Get()));
@@ -126,19 +125,19 @@ protected:
 
     std::string PoisonKey(AttributeId id)
     {
-        return DefaultStorageKeyAllocator::SafeAttributeValue(kEndpointId, EnergyEvse::Id, id).KeyName();
+        return DefaultStorageKeyAllocator::AttributeValue(kEndpointId, EnergyEvse::Id, id).KeyName();
     }
 
     template <typename T>
     CHIP_ERROR ReadPersisted(AttributeId id, T & value)
     {
-        return mProvider.ReadScalarValue(Path(id), value);
+        return mProvider.ReadScalarValue(id, value);
     }
 
     template <typename T>
     void WritePersisted(AttributeId id, T value)
     {
-        ASSERT_EQ(mProvider.WriteScalarValue(Path(id), value), CHIP_NO_ERROR);
+        ASSERT_EQ(mProvider.WriteScalarValue(id, value), CHIP_NO_ERROR);
     }
 
     // Plugs in an EV with demand and enables charging indefinitely, leaving the EVSE in kPluggedInCharging
@@ -150,7 +149,7 @@ protected:
     }
 
     TestPersistentStorageDelegate mStorage;
-    DefaultSafeAttributePersistenceProvider mProvider;
+    DefaultEvseStorage mProvider;
     Testing::TestServerClusterContext mClusterContext;
     std::vector<EventId> mTransferEvents;
     std::vector<StateEnum> mStateChanges; // declared before mDelegate so it outlives the registered callback
@@ -667,6 +666,7 @@ TEST_F(TestEnergyEvseDelegate, UserMaximumChargeCurrentWriteCancelsPendingDefaul
                       BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
                       EnergyEvseCluster::OptionalCommandSet());
     delegate.SetInstance(&instance);
+    ASSERT_SUCCESS(instance.GetCluster().Startup(mClusterContext.Get()));
 
     ASSERT_EQ(delegate.InitializeUserMaximumChargeCurrent(), CHIP_NO_ERROR);
     ASSERT_EQ(instance.SetUserMaximumChargeCurrent(16000), CHIP_NO_ERROR);
@@ -687,11 +687,13 @@ TEST_F(TestEnergyEvseDelegate, PendingDefaultAppliedWhenCircuitCapacityArrives)
                       BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
                       EnergyEvseCluster::OptionalCommandSet());
     delegate.SetInstance(&instance);
+    ASSERT_SUCCESS(instance.GetCluster().Startup(mClusterContext.Get()));
 
     ASSERT_EQ(delegate.InitializeUserMaximumChargeCurrent(), CHIP_NO_ERROR);
     ASSERT_EQ(delegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
     EXPECT_EQ(instance.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
 
+    instance.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     delegate.CancelActiveTimers();
     delegate.SetInstance(nullptr);
 }
@@ -867,11 +869,13 @@ TEST_F(TestEnergyEvseManagerLoad, IndefiniteChargingEnableSurvivesReload)
                               BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
                               EnergyEvseCluster::OptionalCommandSet());
     delegate.SetInstance(&manager);
+    ASSERT_SUCCESS(manager.GetCluster().Startup(mClusterContext.Get()));
 
     ASSERT_EQ(manager.LoadPersistentValues(), CHIP_NO_ERROR);
     EXPECT_EQ(manager.GetSupplyState(), SupplyStateEnum::kChargingEnabled);
     EXPECT_TRUE(manager.GetChargingEnabledUntil().IsNull());
 
+    manager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     delegate.CancelActiveTimers();
     delegate.SetInstance(nullptr);
 }
