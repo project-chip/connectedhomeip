@@ -8792,7 +8792,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTestExpectation * subscribedExpectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary<NSString *, id> * _Nullable bindings) {
         return [device _deviceHasActiveSubscription];
     }]
-                                                                                             object:nil];
+                                                                                              object:nil];
     [self waitForExpectations:@[ subscribedExpectation ] timeout:60];
 
     [sController removeDevice:device];
@@ -9794,7 +9794,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller removeDevice:device];
 }
 
-
 // One slot, held by a device whose setup waits on CASE to a node that doesn't exist; a second device's
 // reset retry is Queued behind it.
 - (MTRDeviceController *)_startFullPoolWithHolder:(MTRDevice * __strong *)holderOut
@@ -9887,8 +9886,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         [waiter nodeMayBeAdvertisingOperational];
         stateAfterAdvertisement = [waiter unitTestSubscriptionWorkStateName];
     } error:nil];
-    [waiter unitTestSyncRunOnDeviceQueue:^{
-    }];
+    [waiter unitTestSyncRunOnDeviceQueue:^ {}];
     [controller syncRunOnWorkQueue:^{
     } error:nil];
 
@@ -9986,8 +9984,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     } error:nil];
     [controller syncRunOnWorkQueue:^{
     } error:nil];
-    [waiter unitTestSyncRunOnDeviceQueue:^{
-    }];
+    [waiter unitTestSyncRunOnDeviceQueue:^ {}];
 
     XCTAssertEqualObjects(stateInsideCallback, @"Queued");
     XCTAssertEqualObjects([waiter unitTestSubscriptionWorkStateName], @"Queued");
