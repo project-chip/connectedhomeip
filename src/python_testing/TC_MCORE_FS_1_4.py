@@ -354,6 +354,11 @@ class TC_MCORE_FS_1_4(MatterTestCommissionedDevice):
                 f"If using FabricSync Admin, you may type:\n"
                 f">>> fabricsync add-bridge <desired_node_id> {params.setupPinCode} <th_host_ip> {self.th_fsa_bridge_port}")
         else:
+            dut_fsa_fabrics = await self.read_single_attribute_check_success(
+                cluster=Clusters.OperationalCredentials,
+                attribute=Clusters.OperationalCredentials.Attributes.CommissionedFabrics,
+                endpoint=0,
+            )
             if self.user_params.get("unified_fabric_sync_app"):
                 self.dut_fsa_stdin.write(
                     f"app add-bridge 10 {params.setupPinCode} {self.th_fsa_bridge_address} {self.th_fsa_bridge_port}\n")
@@ -361,8 +366,30 @@ class TC_MCORE_FS_1_4(MatterTestCommissionedDevice):
                 self.dut_fsa_stdin.write(
                     f"fabricsync add-bridge 10 {params.setupPinCode} {self.th_fsa_bridge_address} {self.th_fsa_bridge_port}\n")
             self.dut_fsa_stdin.flush()
-            # Wait for the commissioning to complete.
-            await asyncio.sleep(5)
+
+            # After add-bridge, TH_FSA commissions DUT_FSA in return through a window that DUT_FSA opens. That window
+            # must be closed before step 5: DUT_FSA finds TH_SERVER_NO_UID by a manual code, which carries only 4 bits
+            # of the discriminator, so it can match DUT_FSA's own window.
+            reverse_commissioning_done = False
+            get_reverse_commissioning_retries = 120
+            while not reverse_commissioning_done and get_reverse_commissioning_retries > 0:
+                await asyncio.sleep(0.5)
+                get_reverse_commissioning_retries -= 1
+                fabrics = await self.read_single_attribute_check_success(
+                    cluster=Clusters.OperationalCredentials,
+                    attribute=Clusters.OperationalCredentials.Attributes.CommissionedFabrics,
+                    endpoint=0,
+                )
+                window_status = await self.read_single_attribute_check_success(
+                    cluster=Clusters.AdministratorCommissioning,
+                    attribute=Clusters.AdministratorCommissioning.Attributes.WindowStatus,
+                    endpoint=0,
+                )
+                reverse_commissioning_done = (
+                    fabrics > dut_fsa_fabrics
+                    and window_status == Clusters.AdministratorCommissioning.Enums.CommissioningWindowStatusEnum.kWindowNotOpen)
+            asserts.assert_true(reverse_commissioning_done,
+                                "TH_FSA did not commission DUT_FSA in return after add-bridge, or DUT_FSA's window stayed open")
 
         self.step(5)
 
