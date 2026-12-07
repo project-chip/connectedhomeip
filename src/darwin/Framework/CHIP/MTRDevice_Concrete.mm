@@ -1242,23 +1242,20 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     MTR_LOG("%@ saw new operational advertisement", self);
 
-    [self _accelerateSubscriptionWorkWithReason:@"operational advertisement seen"
-                            nodeLikelyReachable:YES
-                                        usePool:NO];
+    // These come in bursts: one per device when browsing starts.
+    [self _accelerateSubscriptionWorkWithReason:@"operational advertisement seen" nodeLikelyReachable:YES];
 }
 
-- (void)_accelerateSubscriptionWorkWithReason:(NSString *)reason nodeLikelyReachable:(BOOL)nodeLikelyReachable usePool:(BOOL)usePool
+- (void)_accelerateSubscriptionWorkWithReason:(NSString *)reason nodeLikelyReachable:(BOOL)nodeLikelyReachable
 {
     assertChipStackLockedByCurrentThread();
 
-    // Never creates work; it only speeds up work that is Waiting or Queued.
+    // Never creates work; it only moves Waiting work to now.
 
-    MTR_LOG("%@ _accelerateSubscriptionWorkWithReason called with reason %@, nodeLikelyReachable: %@, usePool: %@", self, reason, MTR_YES_NO(nodeLikelyReachable), MTR_YES_NO(usePool));
+    MTR_LOG("%@ _accelerateSubscriptionWorkWithReason called with reason %@, nodeLikelyReachable: %@", self, reason, MTR_YES_NO(nodeLikelyReachable));
 
     SubscriptionCallback * subscriptionCallbackToResetBackoff = nullptr;
     BOOL shouldReleaseCASESession = NO;
-    BOOL shouldRunWorkNow = NO;
-    uint64_t workIDToRun = 0;
     {
         std::lock_guard lock(_lock);
 
@@ -1285,33 +1282,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         // device's setup out of the pool.
         BOOL workCanBeAccelerated = self.matterCPPObjectsHolder.readClient != nullptr || _subscriptionWorkForResetRetry;
 
-        // Ignores a device's "busy, retry later" delay on purpose: the trigger can mean the device rebooted.
-        if (workCanBeAccelerated) {
-            switch (_subscriptionWorkState) {
-            case MTRSubscriptionWorkStateWaiting:
-                if (usePool) {
-                    [self _addSubscriptionWorkReason:reason];
-                    [self _scheduleSubscriptionWorkAfterNanoseconds:0];
-                } else {
-                    shouldRunWorkNow = YES;
-                }
-                break;
-            case MTRSubscriptionWorkStateQueued:
-                shouldRunWorkNow = !usePool;
-                break;
-            case MTRSubscriptionWorkStateIdle:
-            case MTRSubscriptionWorkStateRunning:
-                break;
-            }
-        }
-
-        if (shouldRunWorkNow) {
-            // The new ID turns the pending timer or pool item into a no-op.
-            _subscriptionWorkID++;
-            _subscriptionWorkState = MTRSubscriptionWorkStateRunning;
+        // Through the pool, so a burst of these triggers waits for slots. A device's "busy, retry later" delay
+        // is ignored on purpose: the trigger can mean the device rebooted.
+        if (workCanBeAccelerated && _subscriptionWorkState == MTRSubscriptionWorkStateWaiting) {
             [self _addSubscriptionWorkReason:reason];
-            workIDToRun = _subscriptionWorkID;
-            MTR_LOG("%@ running subscription work %llu now, without a subscription pool slot", self, workIDToRun);
+            [self _scheduleSubscriptionWorkAfterNanoseconds:0];
         }
     }
 
@@ -1334,11 +1309,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             VerifyOrDie(caseSessionMgr != nullptr);
             caseSessionMgr->ReleaseSession(commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue));
         } errorHandler:nil /* not much we can do */];
-    }
-
-    // After the ReleaseSession above, so a CASE attempt this starts isn't released straight away.
-    if (shouldRunWorkNow) {
-        [self _runSubscriptionWorkStepForID:workIDToRun];
     }
 }
 
@@ -1411,7 +1381,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         mtr_strongify(self);
         VerifyOrReturn(self, MTR_LOG_DEBUG("_readThroughSkipped asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-        [self _accelerateSubscriptionWorkWithReason:@"read-through skipped while not subscribed" nodeLikelyReachable:NO usePool:NO];
+        [self _accelerateSubscriptionWorkWithReason:@"read-through skipped while not subscribed" nodeLikelyReachable:NO];
     }
                                      errorHandler:nil];
 }
@@ -3246,7 +3216,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     assertChipStackLockedByCurrentThread();
 
-    [self _accelerateSubscriptionWorkWithReason:@"device connectivity changed" nodeLikelyReachable:YES usePool:NO];
+    [self _accelerateSubscriptionWorkWithReason:@"device connectivity changed" nodeLikelyReachable:YES];
 }
 
 - (void)_stopConnectivityMonitoring
