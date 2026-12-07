@@ -32,36 +32,85 @@
 #include <sys/stat.h>
 #include <vector>
 
+namespace {
+
+bool IsManifestFile(const std::string & path)
+{
+    const std::filesystem::path extension = std::filesystem::path(path).extension();
+    return extension == ".mpd" || extension == ".upload";
+}
+
+bool IsPastDeadline(std::optional<std::chrono::steady_clock::time_point> deadline)
+{
+    return deadline.has_value() && std::chrono::steady_clock::now() >= *deadline;
+}
+
+/// curl progress callback. clientp points to the uploader's shutdown deadline. A non-zero return makes curl stop the transfer
+/// with CURLE_ABORTED_BY_CALLBACK.
+int AbortTransferAfterShutdownDeadline(void * clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+    const auto * shutdownDeadline = static_cast<const std::atomic<std::chrono::steady_clock::time_point> *>(clientp);
+    return std::chrono::steady_clock::now() >= shutdownDeadline->load() ? 1 : 0;
+}
+
+} // namespace
+
 PushAVUploader::PushAVUploader() : mIsRunning(false) {}
 
 PushAVUploader::~PushAVUploader()
 {
-    std::pair<std::string, std::string> lastUploadJob;
+    const auto deadline = std::chrono::steady_clock::now() + kDrainTimeout;
+    // Files upload in queue order, because a manifest describes the segments queued before it. A manifest queued last keeps
+    // kMinDrainTransferTime at the end of the drain, so a slow backlog drops segments rather than that manifest.
+    auto earlierFilesDeadline = deadline;
     {
         std::lock_guard<std::mutex> lock(mQueueMutex);
-        while (mAvData.size() > 1)
+        mAcceptingData = false;
+        if (!mAvData.empty() && IsManifestFile(mAvData.back().first))
         {
-            mAvData.pop();
-        }
-
-        if (!mAvData.empty())
-        {
-            lastUploadJob = std::move(mAvData.front());
-            mAvData.pop();
+            earlierFilesDeadline = deadline - kMinDrainTransferTime;
         }
     }
+    mShutdownDeadline = earlierFilesDeadline;
 
-    if (!lastUploadJob.first.empty() && !lastUploadJob.second.empty())
-    {
-        const std::filesystem::path filePath(lastUploadJob.first);
-
-        if (filePath.extension() == ".mpd" || filePath.extension() == ".upload")
-        {
-            UploadData(lastUploadJob);
-        }
-    }
-
+    // Join the worker first so that no other thread is in UploadData while the queue is drained here.
     Stop();
+
+    std::vector<std::pair<std::string, std::string>> uploadJobs;
+    {
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        while (!mAvData.empty())
+        {
+            uploadJobs.push_back(std::move(mAvData.front()));
+            mAvData.pop();
+        }
+    }
+
+    const bool hasTrailingManifest = !uploadJobs.empty() && IsManifestFile(uploadJobs.back().first);
+    const size_t earlierFileCount  = hasTrailingManifest ? uploadJobs.size() - 1 : uploadJobs.size();
+    for (size_t i = 0; i < earlierFileCount; ++i)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= earlierFilesDeadline)
+        {
+            ChipLogError(Camera, "Uploader drain deadline passed, dropping %zu queued files, first dropped: %s",
+                         earlierFileCount - i, uploadJobs[i].first.c_str());
+            break;
+        }
+        if (!uploadJobs[i].first.empty() && !uploadJobs[i].second.empty())
+        {
+            // Split the time left across the files left, so that one slow transfer cannot use the whole budget.
+            const auto filesLeft = static_cast<std::chrono::steady_clock::rep>(earlierFileCount - i);
+            const auto share     = std::max((earlierFilesDeadline - now) / filesLeft, kMinDrainTransferTime);
+            UploadData(std::move(uploadJobs[i]), std::min(earlierFilesDeadline, now + share));
+        }
+    }
+
+    if (hasTrailingManifest && !uploadJobs.back().second.empty())
+    {
+        mShutdownDeadline = deadline;
+        UploadData(std::move(uploadJobs.back()), deadline);
+    }
 }
 
 // Helper function to convert certificate from DER format to PEM format
@@ -235,6 +284,11 @@ void PushAVUploader::AddUploadData(const std::string & filename, const std::stri
 {
     ChipLogProgress(Camera, "Added file name %s to queue", filename.c_str());
     std::lock_guard<std::mutex> lock(mQueueMutex);
+    if (!mAcceptingData)
+    {
+        ChipLogError(Camera, "Uploader is shutting down, not queuing %s", filename.c_str());
+        return;
+    }
     auto data = std::make_pair(filename, url);
     mAvData.push(data);
 }
@@ -376,7 +430,25 @@ std::string ProcessM4SUploadPath(std::string path, const std::vector<std::string
     return result;
 }
 
-void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
+CURLcode PushAVUploader::PerformUpload(CURL * curl, std::optional<std::chrono::steady_clock::time_point> deadline)
+{
+    if (deadline.has_value())
+    {
+        const auto remainingMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now()).count();
+        if (remainingMs <= 0)
+        {
+            ChipLogError(Camera, "Uploader drain deadline passed, skipping upload attempt");
+            return CURLE_OPERATION_TIMEDOUT;
+        }
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(remainingMs));
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(remainingMs));
+    }
+    return curl_easy_perform(curl);
+}
+
+void PushAVUploader::UploadData(std::pair<std::string, std::string> data,
+                                std::optional<std::chrono::steady_clock::time_point> deadline)
 {
     CURL * curl = curl_easy_init();
     if (!curl)
@@ -389,6 +461,7 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     if (!file)
     {
         ChipLogError(Camera, "Failed to open file %s", data.first.c_str());
+        curl_easy_cleanup(curl);
         return;
     }
     file.seekg(0, std::ios::end);
@@ -399,18 +472,13 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     {
         ChipLogError(Camera, "Failed to read file into buffer");
         file.close();
+        curl_easy_cleanup(curl);
         return;
     }
     file.close();
 
     PushAvUploadInfo upload;
-    upload.mData = (char *) std::malloc(size);
-    if (!upload.mData)
-    {
-        ChipLogError(Camera, "Failed to allocate memory for upload data");
-        return;
-    }
-    memcpy(upload.mData, buffer.data(), size);
+    upload.mData                = buffer.data();
     upload.mSize                = static_cast<long>(size);
     upload.mBytesRead           = 0;
     struct curl_slist * headers = nullptr;
@@ -421,19 +489,16 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     // Extract file extension from full path using std::filesystem
     std::filesystem::path filePath(data.first);
     std::filesystem::path extension = filePath.extension();
-    // .upload files are modified MPD snapshots - treat as MPD and strip .upload for remote URL
+    // .upload files are MPD snapshots named <manifest>.<snapshot number>.upload, uploaded as <manifest>
     bool isUploadMpd    = (extension == ".upload");
     bool isMpdExtension = (extension == ".mpd");
     if (isUploadMpd)
     {
-        // Check if the base filename (without .upload) is an MPD file
-        std::string baseName = filePath.stem().string();
-        if (baseName.size() >= 4 && baseName.substr(baseName.size() - 4) == ".mpd")
+        const std::filesystem::path manifestPath = filePath.parent_path() / filePath.stem().stem();
+        if (manifestPath.extension() == ".mpd")
         {
             contentType = "application/dash+xml";
-            // Strip .upload suffix so remote URL uses .mpd extension
-            static constexpr size_t kUploadSuffixLen = 7; // strlen(".upload")
-            fullPath                                 = fullPath.substr(0, fullPath.size() - kUploadSuffixLen);
+            fullPath    = manifestPath.string();
         }
     }
     else if (isMpdExtension)
@@ -544,13 +609,23 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
     curl_easy_setopt(curl, CURLOPT_READFUNCTION, PushAvUploadCb);
     curl_easy_setopt(curl, CURLOPT_READDATA, &upload);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, AbortTransferAfterShutdownDeadline);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, static_cast<void *>(&mShutdownDeadline));
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 
-    res = curl_easy_perform(curl);
+    res = PerformUpload(curl, deadline);
 
-    if (res != CURLE_OK)
+    if (res != CURLE_OK && (IsPastDeadline(deadline) || IsPastShutdownDeadline()))
+    {
+        ChipLogError(Camera, "CURL upload failed [%s] %s, deadline passed, not retrying", data.first.c_str(),
+                     curl_easy_strerror(res));
+    }
+    else if (res != CURLE_OK)
     {
         ChipLogError(Camera, "CURL upload failed [%s] %s, retrying...", data.first.c_str(), curl_easy_strerror(res));
-        res = curl_easy_perform(curl);
+        // The failed attempt may have sent part of the file, so the retry starts again from the beginning.
+        upload.mBytesRead = 0;
+        res               = PerformUpload(curl, deadline);
 
         if (res != CURLE_OK)
         {
@@ -579,11 +654,6 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     }
 
 cleanup:
-    if (upload.mData)
-    {
-        std::free(upload.mData);
-        upload.mData = nullptr;
-    }
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
 }
