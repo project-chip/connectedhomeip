@@ -24,8 +24,11 @@
 #include <system/SystemConfig.h>
 #include <system/SystemError.h>
 
-#if !CHIP_SYSTEM_CONFIG_USE_SOCKETS
+#if !CHIP_SYSTEM_CONFIG_USE_LIBEV
 #include <sys/select.h>
+#endif
+
+#if !CHIP_SYSTEM_CONFIG_USE_SOCKETS
 #include <system/SystemLayerImplSelect.h>
 #endif
 
@@ -117,6 +120,9 @@ void OnPipeReadable(System::SocketEvents, intptr_t)
 
 CHIP_ERROR StartWatchingPipe()
 {
+#if !CHIP_SYSTEM_CONFIG_USE_LIBEV
+    VerifyOrReturnError(gState.readFd < FD_SETSIZE, CHIP_ERROR_INTERNAL);
+#endif
     auto & socketsLayer = SystemLayerSockets();
     gState.token        = socketsLayer.InvalidSocketWatchToken();
     ReturnErrorOnFailure(socketsLayer.StartWatchingSocket(gState.readFd, &gState.token));
@@ -291,7 +297,8 @@ CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
     {
         struct sigaction sa = {};
         sa.sa_handler       = OnPosixSignal;
-        sa.sa_flags         = static_cast<int>(SA_RESETHAND);
+        ::sigemptyset(&sa.sa_mask);
+        sa.sa_flags = static_cast<int>(SA_RESETHAND);
         if (::sigaction(sig, &sa, &gState.prevActions[gState.signalCount]) < 0)
         {
             err = CHIP_ERROR_POSIX(errno);

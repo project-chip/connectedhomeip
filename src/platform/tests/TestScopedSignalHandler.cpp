@@ -120,6 +120,9 @@ TEST_F(TestScopedSignalHandler, RejectsInvalidArguments)
     EXPECT_EQ(handler.Arm({ SIGUSR1, SIGUSR2, SIGINT, SIGTERM, SIGHUP }, NoopCallback), CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(handler.Arm({ 0 }, NoopCallback), CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(handler.Arm({ -1 }, NoopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(handler.Arm({ 256 }, NoopCallback), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_NE(handler.Arm({ SIGKILL }, NoopCallback), CHIP_NO_ERROR);
+    EXPECT_NE(handler.Arm({ SIGSTOP }, NoopCallback), CHIP_NO_ERROR);
 }
 
 TEST_F(TestScopedSignalHandler, RejectsDuplicateSignals)

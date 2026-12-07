@@ -232,6 +232,7 @@ TEST_F(TestSystemEventSource, SelfRemovingEventSource)
 
     SelfRemovingSource source1(impl);
     TestSource source2;
+    auto cleanup = ScopeExit([&]() { impl.EventSourceClear(); });
 
     impl.EventSourceAdd(&source1);
     impl.EventSourceAdd(&source2);
@@ -254,8 +255,6 @@ TEST_F(TestSystemEventSource, SelfRemovingEventSource)
 
     ASSERT_EQ(source1.handlerCalled, 1);
     ASSERT_EQ(source2.handlerCalled, 2);
-
-    impl.EventSourceClear();
 }
 
 TEST_F(TestSystemEventSource, MultipleEventSourcesOfDifferentTimeout)

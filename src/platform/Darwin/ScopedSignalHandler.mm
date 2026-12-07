@@ -26,6 +26,7 @@
 #include <platform/PlatformManager.h>
 
 #include <atomic>
+#include <csignal>
 #include <cstdint>
 
 namespace chip {
@@ -52,7 +53,7 @@ namespace DeviceLayer {
 
         for (size_t i = 0; i < signals.size(); ++i) {
             const int sig = signals[i];
-            VerifyOrReturnError(sig > 0 && sig <= UINT8_MAX, CHIP_ERROR_INVALID_ARGUMENT);
+            VerifyOrReturnError(sig > 0 && sig < NSIG && sig != SIGKILL && sig != SIGSTOP, CHIP_ERROR_INVALID_ARGUMENT);
             for (size_t j = 0; j < i; ++j) {
                 VerifyOrReturnError(signals[j] != sig, CHIP_ERROR_INVALID_ARGUMENT);
             }
