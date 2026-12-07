@@ -180,7 +180,7 @@ class CHIPVirtualHome:
                 return CHIPVirtualHome._read_response_chunk_fallback(raw)
         return CHIPVirtualHome._read_response_chunk_fallback(raw)
 
-    def query_api(self, end_point, args=[], binary=False, timeout=REQUEST_TIMEOUT_SEC, deadline=None):
+    def query_api(self, end_point, args=[], binary=False, timeout=REQUEST_TIMEOUT_SEC, deadline=None, params=None):
         url = self._build_request_url(end_point, args)
         now = time.monotonic()
         effective_deadline = now + timeout
@@ -192,7 +192,9 @@ class CHIPVirtualHome:
 
         chunks = []
         try:
-            with requests.get(url, timeout=remaining, stream=True) as ret:
+            with requests.get(url, params=params, timeout=remaining, stream=True) as ret:
+                if getattr(ret, "status_code", None) == 404:
+                    ret.raise_for_status()
                 while True:
                     left = effective_deadline - time.monotonic()
                     if left <= 0:
@@ -637,38 +639,6 @@ class CHIPVirtualHome:
         self.execute_device_cmd(
             device_id, "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True)
 
-    def configure_wifi_ap(self, ap_device_id: str, ssid: str, psk: str, subnet_prefix: str = "10.0.1") -> None:
-        """
-        Configure a wifi_ap container with the given SSID, WPA2 passphrase, and IPv4 subnet prefix.
-        By default Cirque starts every wifi_ap with a random SSID and hardcoded 10.0.1.x addresses.
-        """
-        ap_ip = str(ipaddress.IPv4Address(f"{subnet_prefix}.1"))
-        dhcp_range = f"{subnet_prefix}.50,{subnet_prefix}.200,255.255.255.0,12h"
-
-        self.logger.info(
-            "ap: %s: configuring ssid=%s ap_ip=%s",
-            self.get_device_pretty_id(ap_device_id), ssid, ap_ip)
-
-        self._stop_processes(ap_device_id, "hostapd", "dnsmasq")
-
-        commands = [
-            "ip addr flush dev wlan0",
-            f"ip addr add {ap_ip}/24 dev wlan0",
-            "ip link set dev wlan0 up",
-        ]
-        for key, value in (("ssid", ssid), ("wpa_passphrase", psk), ("rsn_pairwise", "CCMP TKIP")):
-            replacement = value.replace("\\", "\\\\").replace("&", r"\&").replace("|", r"\|")
-            expression = shlex.quote(f"s|^{key}=.*|{key}={replacement}|")
-            commands.append(f"sed -i {expression} /etc/hostapd/hostapd.conf")
-        commands.extend([
-            f"sed -i 's|^dhcp-option=3,.*|dhcp-option=3,{ap_ip}|' /etc/dnsmasq.conf",
-            f"sed -i 's|^dhcp-range=.*|dhcp-range={dhcp_range}|' /etc/dnsmasq.conf",
-            "/usr/sbin/hostapd -B /etc/hostapd/hostapd.conf",
-            "/usr/sbin/dnsmasq -C /etc/dnsmasq.conf",
-        ])
-        for cmd in commands:
-            self.execute_device_cmd(ap_device_id, cmd, check=True)
-
     def wait_for_wifi_network(self, device_id: str, ssid: str, timeout: float = 30) -> None:
         """Wait until the station is associated with the requested SSID."""
         self.logger.info(
@@ -683,23 +653,6 @@ class CHIPVirtualHome:
                     return
             time.sleep(1)
         self.assertTrue(False, f"Device {device_id} failed to connect to Wi-Fi SSID {ssid} within {timeout}s")
-
-    def connect_wifi_station(self, device_id: str, ssid: str, psk: str, timeout: float = 30) -> None:
-        """Configure a station's Wi-Fi association and start its DHCP client."""
-        self.logger.info(
-            "device: %s: associating station with ssid=%s",
-            self.get_device_pretty_id(device_id), ssid)
-        self.execute_device_cmd(device_id, "sysctl -w net.ipv6.conf.wlan0.disable_ipv6=0", check=True)
-        self.kill_existing_wpa_supplicant(device_id)
-        self.execute_device_cmd(
-            device_id,
-            "sh -c 'printf \"ctrl_interface=/run/wpa_supplicant\\nupdate_config=1\\n\" > /etc/wpa_supplicant/wpa_supplicant.conf'",
-            check=True)
-        self.write_psk_to_wpa_supplicant_config(device_id, ssid, psk)
-        self.execute_device_cmd(device_id, "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True)
-        self.start_wpa_supplicant(device_id)
-        self.wait_for_wifi_network(device_id, ssid, timeout=timeout)
-        self.execute_device_cmd(device_id, "dhcpcd -b -C wpa_supplicant wlan0", check=True)
 
     def isolate_wifi_network(self) -> None:
         """Disable every node's Docker Ethernet interface and verify it is down."""
