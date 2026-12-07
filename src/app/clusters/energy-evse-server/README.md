@@ -11,8 +11,8 @@ legacy SafeAttribute scalar keys into the selected store before attribute
 restoration. Migration preserves existing destination values and retains a source
 value when its destination write fails.
 Migration logs failures, attempts the remaining scalars, and allows cluster
-startup to continue. Malformed source values are retained for diagnosis or repair.
-Applications registering `EnergyEvseCluster` directly can invoke
+startup to continue. Malformed source values are retained for diagnosis or
+repair. Applications registering `EnergyEvseCluster` directly can invoke
 `MigrateEnergyEvseServerStorage` before startup when upgrading existing devices.
 
 The cluster restores settings and SessionID without invoking change callbacks or
@@ -22,11 +22,12 @@ configure initial memory values; stored values take precedence at startup.
 
 The example manager still restores enable deadlines and command limits and
 recomputes physical current limits. Missing or invalid command limits keep the
-affected charging or discharging direction disabled. The example command handlers
-use `cluster.Storage()` to retain their ordered writes: disable a deadline, store
-limits, then commit the enabled deadline. MaximumChargeCurrent and
-MaximumDischargeCurrent storage holds raw command limits, so changes to clamped
-reported currents must not overwrite those keys. This division keeps the scalar
-storage change separate from the later physical state and command migration.
+affected charging or discharging direction disabled. The example command
+handlers use `cluster.Storage()` to retain their ordered writes: disable a
+deadline, store limits, then commit the enabled deadline. MaximumChargeCurrent
+and MaximumDischargeCurrent storage holds raw command limits, so changes to
+clamped reported currents must not overwrite those keys. This division keeps the
+scalar storage change separate from the later physical state and command
+migration.
 
 Targets persistence remains unchanged in this step.
