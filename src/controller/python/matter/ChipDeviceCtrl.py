@@ -59,7 +59,7 @@ from .exceptions import ChipStackError
 from .interaction_model import SessionParameters, SessionParametersStruct
 from .native import PyChipError
 
-__all__ = ["ChipDeviceController", "CommissioningParameters",
+__all__ = ["ChipDeviceController", "CommissioningParameters", "CommissioningStage",
            "AttributeReadRequest", "AttributeReadRequestList", "SubscriptionTargetList"]
 
 # Type aliases for ReadAttribute method to improve type safety
@@ -81,6 +81,7 @@ SubscriptionTargetList: typing.TypeAlias = list[tuple[int, ClusterObjects.Cluste
 
 # Defined in $CHIP_ROOT/src/lib/core/CHIPError.h
 CHIP_ERROR_TIMEOUT: int = 50
+CHIP_ERROR_INCORRECT_STATE: int = 3
 
 _RCACCallbackType = CFUNCTYPE(None, POINTER(c_uint8), c_size_t)
 
@@ -148,6 +149,61 @@ class TransportPayloadCapability(ctypes.c_int):
     MRP_PAYLOAD = 0
     LARGE_PAYLOAD = 1
     MRP_OR_TCP_PAYLOAD = 2
+
+
+class CommissioningStage(enum.IntEnum):
+    '''Mirrors the C++ CommissioningStage enum in src/controller/CommissioningDelegate.h.
+
+    Keep the two in sync. Member names match the strings returned by StageToString(), and
+    src/python_testing/test_testing/TestCommissioningStage.py checks this mapping against
+    the native library.
+    '''
+    Error = 0
+    SecurePairing = enum.auto()
+    ReadCommissioningInfo = enum.auto()
+    ArmFailSafe = enum.auto()
+    ConfigRegulatory = enum.auto()
+    ConfigureUTCTime = enum.auto()
+    ConfigureTimeZone = enum.auto()
+    ConfigureDSTOffset = enum.auto()
+    ConfigureDefaultNTP = enum.auto()
+    SendPAICertificateRequest = enum.auto()
+    SendDACCertificateRequest = enum.auto()
+    SendAttestationRequest = enum.auto()
+    AttestationVerification = enum.auto()
+    AttestationRevocationCheck = enum.auto()
+    JCMTrustVerification = enum.auto()
+    SendOpCertSigningRequest = enum.auto()
+    ValidateCSR = enum.auto()
+    GenerateNOCChain = enum.auto()
+    SendTrustedRootCert = enum.auto()
+    SendNOC = enum.auto()
+    ConfigureTrustedTimeSource = enum.auto()
+    ICDGetRegistrationInfo = enum.auto()
+    ICDRegistration = enum.auto()
+    WiFiNetworkSetup = enum.auto()
+    PDCRegisterClientIdentity = enum.auto()
+    ThreadNetworkSetup = enum.auto()
+    FailsafeBeforeWiFiEnable = enum.auto()
+    FailsafeBeforeThreadEnable = enum.auto()
+    WiFiNetworkEnable = enum.auto()
+    ThreadNetworkEnable = enum.auto()
+    EvictPreviousCaseSessions = enum.auto()
+    FindOperationalForStayActive = enum.auto()
+    FindOperationalForCommissioningComplete = enum.auto()
+    SendComplete = enum.auto()
+    ICDSendStayActive = enum.auto()
+    ScanNetworks = enum.auto()
+    NeedsNetworkCreds = enum.auto()
+    PrimaryOperationalNetworkFailed = enum.auto()
+    RemoveWiFiNetworkConfig = enum.auto()
+    RemoveThreadNetworkConfig = enum.auto()
+    ConfigureTCAcknowledgments = enum.auto()
+    RequestWiFiCredentials = enum.auto()
+    RequestThreadCredentials = enum.auto()
+    PDCGetNetworkIdentity = enum.auto()
+    UnpoweredPhaseComplete = enum.auto()
+    Cleanup = enum.auto()
 
 
 @dataclass
@@ -509,6 +565,7 @@ class ChipDeviceControllerBase:
         self._ChipStack = builtins.chipStack  # type: ignore[attr-defined]
         self._dmLib: typing.Any = None
         self._isActive = False
+        self._defaultThreadMeshCoPConfig: tuple[tuple[str, int], bytes] | None = None
 
         self._InitLib()
 
@@ -1070,7 +1127,8 @@ class ChipDeviceControllerBase:
             nodeId
         )
 
-    async def EstablishPASESessionThreadMeshcop(self, baAddr: str, setupCode: str, nodeId: int, baPort: int) -> None:
+    async def EstablishPASESessionThreadMeshcop(self, baAddr: str, setupCode: str, nodeId: int, baPort: int,
+                                                *, threadOperationalDataset: bytes | bytearray | None = None) -> None:
         '''
         Establish a PASE session over Thread MeshCoP.
 
@@ -1082,13 +1140,17 @@ class ChipDeviceControllerBase:
             setupCode (str): The setup code of the device.
             nodeId (int): The node ID of the device.
             baPort (int): IP port of BorderAgent.
+            threadOperationalDataset: Dataset containing the Border Agent PSKc for this request.
+                If omitted, uses the dataset set by SetThreadOperationalDataset.
 
         Returns:
             None
         '''
+        dataset = None if threadOperationalDataset is None else bytes(threadOperationalDataset)
         await self._establishPASESession(
             lambda: self._dmLib.pychip_DeviceController_EstablishPASESessionThreadMeshcop(
-                self.devCtrl, baAddr.encode("utf-8"), baPort, setupCode.encode("utf-8"), nodeId),
+                self.devCtrl, baAddr.encode("utf-8"), baPort, setupCode.encode("utf-8"), nodeId,
+                dataset, 0 if dataset is None else len(dataset)),
             nodeId
         )
 
@@ -1132,8 +1194,8 @@ class ChipDeviceControllerBase:
 
         Args:
             stage (int): The commissioning stage where failure will be simulated.
-                         This corresponds to the enum `CommissioningStage` (e.g. kError, kSecurePairing, etc.). For full details
-                         ref https://github.com/project-chip/connectedhomeip/blob/master/src/controller/CommissioningDelegate.h
+                         Use the `CommissioningStage` enum from this module (e.g. CommissioningStage.SendComplete)
+                         rather than a literal number; stage numbers change as the C++ enum evolves.
 
         Returns:
             bool: True if the failure simulate success, False if not.
@@ -1147,8 +1209,8 @@ class ChipDeviceControllerBase:
 
         Args:
             stage (int): The commissioning stage where failure will be simulated.
-                         This corresponds to the enum `CommissioningStage` (e.g. kError, kSecurePairing, etc.). For full details
-                         ref https://github.com/project-chip/connectedhomeip/blob/master/src/controller/CommissioningDelegate.h
+                         Use the `CommissioningStage` enum from this module (e.g. CommissioningStage.SendComplete)
+                         rather than a literal number; stage numbers change as the C++ enum evolves.
 
         Returns:
             bool: True if the failure simulate success, False if not.
@@ -1162,8 +1224,8 @@ class ChipDeviceControllerBase:
 
         Args:
             stage (int): The commissioning stage after a premature completion is simulated.
-                         This corresponds to the enum `CommissioningStage` (e.g. kError, kSecurePairing, etc.). For full details
-                         ref https://github.com/project-chip/connectedhomeip/blob/master/src/controller/CommissioningDelegate.h
+                         Use the `CommissioningStage` enum from this module (e.g. CommissioningStage.SendComplete)
+                         rather than a literal number; stage numbers change as the C++ enum evolves.
 
         Returns:
             bool: True if the premature complete success, False if not.
@@ -1187,11 +1249,17 @@ class ChipDeviceControllerBase:
         Check the test commissioner stage success.
 
         Args:
-            stage (int): The commissioning to simulate.
+            stage (int): The commissioning stage to check.
+                         Use the `CommissioningStage` enum from this module (e.g. CommissioningStage.SendComplete)
+                         rather than a literal number; stage numbers change as the C++ enum evolves.
 
         Returns:
             bool: True if test commissioner stage success, False if not.
+
+        Raises:
+            ValueError: If `stage` is not a valid `CommissioningStage`.
         '''
+        stage = CommissioningStage(stage)
         return self._ChipStack.Call(
             lambda: self._dmLib.pychip_TestCommissioningStageSuccessful(stage)
         )
@@ -1536,7 +1604,66 @@ class ChipDeviceControllerBase:
 
         return self._Cluster
 
-    async def FindOrEstablishPASESession(self, setupCode: str, nodeId: int, timeoutMs: int | None = None, threadMeshCoPConfig: tuple[str, int] | None = None) -> DeviceProxyWrapper | None:
+    def SetThreadOperationalDataset(self, threadOperationalDataset: bytes) -> None:
+        '''
+        Set the Thread operational dataset for PASE over Thread MeshCoP and commissioning.
+
+        Args:
+            threadOperationalDataset (bytes): The Thread operational dataset for commissioning.
+
+        Raises:
+            ChipStackError: On failure.
+        '''
+        self.CheckIsActive()
+
+        self._ChipStack.Call(
+            lambda: self._dmLib.pychip_DeviceController_SetThreadOperationalDataset(
+                threadOperationalDataset, len(threadOperationalDataset))
+        ).raise_on_error()
+
+    def SetDefaultThreadMeshCoPConfig(self, threadMeshCoPConfig: tuple[str, int] | None,
+                                      threadOperationalDataset: bytes | bytearray | None = None) -> None:
+        """Set controller defaults for PASE establishment over Thread MeshCoP.
+
+        Args:
+            threadMeshCoPConfig: Border Agent host and port, or None to clear the defaults.
+            threadOperationalDataset: Dataset containing the PSKc for the Border Agent.
+                Required as non-empty bytes or bytearray when configuring defaults.
+
+        Explicit threadMeshCoPConfig arguments to FindOrEstablishPASESession take precedence
+        and continue to use the dataset set by the caller.
+        """
+        self.CheckIsActive()
+        if threadMeshCoPConfig is None:
+            self._defaultThreadMeshCoPConfig = None
+            return
+
+        host, port = threadMeshCoPConfig
+        if not isinstance(host, str) or not host.strip() or isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError("Thread MeshCoP requires a border agent host and a port in the range 1..65535")
+        if not isinstance(threadOperationalDataset, (bytes, bytearray)) or not threadOperationalDataset:
+            raise ValueError("Thread MeshCoP requires a Thread operational dataset as non-empty bytes or bytearray")
+
+        self._defaultThreadMeshCoPConfig = ((host.strip(), port), bytes(threadOperationalDataset))
+
+    @property
+    def hasDefaultThreadMeshCoPConfig(self) -> bool:
+        """Whether this controller has a default Border Agent and Thread dataset for PASE."""
+        return self._defaultThreadMeshCoPConfig is not None
+
+    async def FindPASESession(self, nodeId: int, timeoutMs: int | None = None) -> DeviceProxyWrapper | None:
+        """Look up the node's commissionee proxy without starting session establishment."""
+        self.CheckIsActive()
+        device = c_void_p(None)
+        result = await self._ChipStack.CallAsyncWithResult(lambda: self._dmLib.pychip_GetDeviceBeingCommissioned(
+            self.devCtrl, nodeId, byref(device)), timeoutMs)
+        if result.is_success:
+            return DeviceProxyWrapper(device, DeviceProxyWrapper.DeviceProxyType.COMMISSIONEE, self._dmLib)
+        return None
+
+    async def FindOrEstablishPASESession(self, setupCode: str, nodeId: int, timeoutMs: int | None = None,
+                                         threadMeshCoPConfig: tuple[str, int] | None = None,
+                                         *, useThreadMeshCoPDefaults: bool = True) -> DeviceProxyWrapper | None:
         '''
         Find or establish a PASE session.
 
@@ -1545,29 +1672,25 @@ class ChipDeviceControllerBase:
             nodeId (int): The node ID of the device.
             timeoutMs (Optional[int]): Optional timeout in milliseconds.
             threadMeshCoPConfig (Optional[tuple[str, int]]): Optional Border Agent host and port for Thread MeshCoP PASE.
+            useThreadMeshCoPDefaults: Whether to use the controller's MeshCoP defaults when no Border Agent is provided.
 
         Returns:
             DeviceProxyWrapper on success, if not is None.
         '''
-        self.CheckIsActive()
-        returnDevice = c_void_p(None)
-        res = await self._ChipStack.CallAsyncWithResult(lambda: self._dmLib.pychip_GetDeviceBeingCommissioned(
-            self.devCtrl, nodeId, byref(returnDevice)), timeoutMs)
-        if res.is_success:
-            return DeviceProxyWrapper(returnDevice, DeviceProxyWrapper.DeviceProxyType.COMMISSIONEE, self._dmLib)
+        session = await self.FindPASESession(nodeId, timeoutMs)
+        if session is not None:
+            return session
 
-        if threadMeshCoPConfig is None:
-            await self.EstablishPASESession(setupCode, nodeId)
+        if threadMeshCoPConfig is not None:
+            host, port = threadMeshCoPConfig
+            await self.EstablishPASESessionThreadMeshcop(host, setupCode, nodeId, port)
+        elif useThreadMeshCoPDefaults and self._defaultThreadMeshCoPConfig is not None:
+            (host, port), dataset = self._defaultThreadMeshCoPConfig
+            await self.EstablishPASESessionThreadMeshcop(host, setupCode, nodeId, port, threadOperationalDataset=dataset)
         else:
-            threadBorderAgentHost, threadBorderAgentPort = threadMeshCoPConfig
-            await self.EstablishPASESessionThreadMeshcop(threadBorderAgentHost, setupCode, nodeId, threadBorderAgentPort)
+            await self.EstablishPASESession(setupCode, nodeId)
 
-        res = await self._ChipStack.CallAsyncWithResult(lambda: self._dmLib.pychip_GetDeviceBeingCommissioned(
-            self.devCtrl, nodeId, byref(returnDevice)), timeoutMs)
-        if res.is_success:
-            return DeviceProxyWrapper(returnDevice, DeviceProxyWrapper.DeviceProxyType.COMMISSIONEE, self._dmLib)
-
-        return None
+        return await self.FindPASESession(nodeId, timeoutMs)
 
     def GetConnectedDeviceSync(self, nodeId: int, allowPASE=True, timeoutMs: int | None = None, payloadCapability: int = TransportPayloadCapability.MRP_PAYLOAD):
         '''
@@ -1655,15 +1778,13 @@ class ChipDeviceControllerBase:
         Returns:
             DeviceProxyWrapper on success.
         '''
-        self.CheckIsActive()
-
         if allowPASE:
-            returnDevice = c_void_p(None)
-            res = await self._ChipStack.CallAsyncWithResult(lambda: self._dmLib.pychip_GetDeviceBeingCommissioned(
-                self.devCtrl, nodeId, byref(returnDevice)), timeoutMs)
-            if res.is_success:
+            session = await self.FindPASESession(nodeId, timeoutMs)
+            if session is not None:
                 LOGGER.info('Using PASE connection')
-                return DeviceProxyWrapper(returnDevice, DeviceProxyWrapper.DeviceProxyType.COMMISSIONEE, self._dmLib)
+                return session
+        else:
+            self.CheckIsActive()
 
         eventLoop = asyncio.get_running_loop()
         future = eventLoop.create_future()
@@ -2846,7 +2967,7 @@ class ChipDeviceControllerBase:
             self._dmLib.pychip_DeviceController_EstablishPASESessionIP.restype = PyChipError
 
             self._dmLib.pychip_DeviceController_EstablishPASESessionThreadMeshcop.argtypes = [
-                c_void_p, c_char_p, c_uint16, c_char_p, c_uint64]
+                c_void_p, c_char_p, c_uint16, c_char_p, c_uint64, c_char_p, c_uint32]
             self._dmLib.pychip_DeviceController_EstablishPASESessionThreadMeshcop.restype = PyChipError
 
             self._dmLib.pychip_DeviceController_GetLastThreadMeshcopDiscoveryDiagnosticJson.argtypes = [
@@ -3285,23 +3406,6 @@ class ChipDeviceController(ChipDeviceControllerBase):
                 ssid.encode("utf-8"), credentials.encode("utf-8"))
         ).raise_on_error()
 
-    def SetThreadOperationalDataset(self, threadOperationalDataset):
-        '''
-        Set the Thread operational dataset to set during commissioning.
-
-        Args:
-            threadOperationalDataset (bytes): The Thread operational dataset for commissioning.
-
-        Raises:
-            ChipStackError: On failure.
-        '''
-        self.CheckIsActive()
-
-        self._ChipStack.Call(
-            lambda: self._dmLib.pychip_DeviceController_SetThreadOperationalDataset(
-                threadOperationalDataset, len(threadOperationalDataset))
-        ).raise_on_error()
-
     def ResetCommissioningParameters(self):
         '''
         Sets the commissioning parameters back to the default values.
@@ -3561,6 +3665,12 @@ class ChipDeviceController(ChipDeviceControllerBase):
 
         WiFi credentials must be set via SetWiFiCredentials() before calling
         this method (same pattern as CommissionOnNetwork).
+
+        The caller owns the proxy session. If the proxy relays a message that
+        does not conform to the Matter Message Format, or one for another
+        session, this method stops using the tunnel, and commissioning fails
+        when its timeout expires. The caller must then terminate the proxy
+        session with a ProxyDisconnectRequest.
 
         Args:
             proxyNodeId:    Node ID of the Commissioning Proxy (DUT).

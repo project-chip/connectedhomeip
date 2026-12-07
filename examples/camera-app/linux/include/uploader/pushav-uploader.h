@@ -59,13 +59,20 @@ public:
     void Start();
     void Stop();
     void AddUploadData(const std::string & filename, const std::string & url);
-    size_t GetUploadQueueSize()
+    /// True while uploads are queued or one is being sent. Callers that change the certificates must wait for false, so each
+    /// upload uses the certificates of the endpoint it was queued for.
+    bool HasPendingUploads()
     {
         std::lock_guard<std::mutex> lock(mQueueMutex);
-        return mAvData.size();
+        return !mAvData.empty() || mUploadInProgress;
     }
 
-    void setCertificateBuffer(const PushAVCertBuffer & certBuffer) { mCertBuffer = certBuffer; }
+    /// Safe to call while the uploader thread is running; uploads already in progress keep the previous certificates.
+    void setCertificateBuffer(const PushAVCertBuffer & certBuffer)
+    {
+        std::lock_guard<std::mutex> lock(mCertMutex);
+        mCertBuffer = certBuffer;
+    }
     void setCertificatePath(const PushAVCertPath & certPath) { mCertPath = certPath; }
     void setStreamIdNameMap(const std::vector<std::string> & streamIdNameMap) { mStreamIdNameMap = streamIdNameMap; }
 
@@ -73,9 +80,11 @@ private:
     void ProcessQueue();
     void UploadData(std::pair<std::string, std::string> data);
     PushAVCertPath mCertPath;
-    PushAVCertBuffer mCertBuffer;
+    PushAVCertBuffer mCertBuffer; // Guarded by mCertMutex.
+    std::mutex mCertMutex;
     std::queue<std::pair<std::string, std::string>> mAvData;
     std::mutex mQueueMutex;
+    bool mUploadInProgress = false; // Guarded by mQueueMutex.
     std::atomic<bool> mIsRunning;
     std::thread mUploaderThread;
     std::vector<std::string> mStreamIdNameMap;

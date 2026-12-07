@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-Copyright (C) Connectivity Standards Alliance (2025). All rights reserved.
+Copyright (C) Connectivity Standards Alliance (2026). All rights reserved.
 The information within this document is the property of the Connectivity
 Standards Alliance and its use and disclosure are restricted, except as
 expressly set forth herein.
@@ -82,10 +82,7 @@ Davis, CA 95616, USA
       </optionalConform>
     </feature>
     <feature bit="4" code="CIRC" name="ElectricalCircuit" summary="This endpoint provides information about downstream nodes on its circuit">
-      <otherwiseConform>
-        <provisionalConform/>
-        <optionalConform/>
-      </otherwiseConform>
+      <optionalConform/>
     </feature>
   </features>
   <dataTypes>
@@ -132,12 +129,9 @@ Davis, CA 95616, USA
       <entry type="CircuitNodeStruct"/>
       <access read="true" write="true" readPrivilege="view" writePrivilege="operate" fabricScoped="true"/>
       <quality persistence="nonVolatile"/>
-      <otherwiseConform>
-        <provisionalConform/>
-        <mandatoryConform>
-          <feature name="CIRC"/>
-        </mandatoryConform>
-      </otherwiseConform>
+      <mandatoryConform>
+        <feature name="CIRC"/>
+      </mandatoryConform>
       <constraint>
         <maxCount value="50"/>
       </constraint>

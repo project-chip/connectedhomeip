@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-Copyright (C) Connectivity Standards Alliance (2025). All rights reserved.
+Copyright (C) Connectivity Standards Alliance (2026). All rights reserved.
 The information within this document is the property of the Connectivity
 Standards Alliance and its use and disclosure are restricted, except as
 expressly set forth herein.
@@ -63,7 +63,7 @@ Davis, CA 95616, USA
     <revision revision="2" summary="Add constraint about changing cleaning modes while the RVC Run Mode cluster is in a non-Idle mode. ChangeToModeResponse command: StatusText must be provided for InvalidInMode status. Deprecate the OnMode attribute and the related feature map bit."/>
     <revision revision="3" summary="Remove constraint on changing cleaning modes while the RVC Run Mode cluster is in a non-Idle mode. Continue to allow InvalidInMode response for devices that do not support such mode changes."/>
     <revision revision="4" summary="Add Vacuum then Mop cleaning mode"/>
-    <revision revision="5" summary="DirectModeChange made non-provisional"/>
+    <revision revision="5" summary="Removed provisional status from DirectModeChange feature"/>
     <revision revision="6" summary="Adopt latest version of base cluster"/>
   </revisionHistory>
   <clusterIds>
@@ -71,7 +71,10 @@ Davis, CA 95616, USA
   </clusterIds>
   <classification hierarchy="derived" baseCluster="Mode Base" role="application" picsCode="RVCCLEANM" scope="Endpoint"/>
   <features>
-    <feature bit="0" code="DEPONOFF" name="OnOff" summary="Dependency with the OnOff cluster">
+    <feature bit="0" code="DEPONOFF" name="OnOff" summary="Dependency with the On/Off cluster">
+      <disallowConform/>
+    </feature>
+    <feature bit="1" code="COREMODES" name="CoreModes" summary="One or more core modes are supported">
       <disallowConform/>
     </feature>
     <feature bit="20" code="DIRECTMODECH" name="DirectModeChange" summary="Cluster supports changing clean modes from non-Idle states">
@@ -119,13 +122,22 @@ Davis, CA 95616, USA
     </struct>
   </dataTypes>
   <attributes>
-    <attribute id="0x0000" name="SupportedModes"/>
-    <attribute id="0x0001" name="CurrentMode"/>
+    <attribute id="0x0000" name="SupportedModes">
+      <mandatoryConform/>
+    </attribute>
+    <attribute id="0x0001" name="CurrentMode">
+      <mandatoryConform/>
+    </attribute>
     <attribute id="0x0002" name="StartUpMode">
       <disallowConform/>
     </attribute>
     <attribute id="0x0003" name="OnMode">
       <disallowConform/>
+    </attribute>
+    <attribute id="0x0004" name="CoreModeTags">
+      <mandatoryConform>
+        <feature name="COREMODES"/>
+      </mandatoryConform>
     </attribute>
   </attributes>
 </cluster>

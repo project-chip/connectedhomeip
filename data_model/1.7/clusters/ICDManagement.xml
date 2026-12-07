@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-Copyright (C) Connectivity Standards Alliance (2025). All rights reserved.
+Copyright (C) Connectivity Standards Alliance (2026). All rights reserved.
 The information within this document is the property of the Connectivity
 Standards Alliance and its use and disclosure are restricted, except as
 expressly set forth herein.
@@ -173,14 +173,6 @@ Davis, CA 95616, USA
         <access fabricSensitive="true"/>
         <quality persistence="nonVolatile"/>
         <mandatoryConform/>
-      </field>
-      <field id="3" name="Key" type="octstr">
-        <access fabricSensitive="true"/>
-        <quality persistence="nonVolatile"/>
-        <obsoleteConform/>
-        <constraint>
-          <allowed value="16"/>
-        </constraint>
       </field>
       <field id="4" name="ClientType" type="ClientTypeEnum" default="0">
         <access fabricSensitive="true"/>

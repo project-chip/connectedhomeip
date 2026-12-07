@@ -150,7 +150,8 @@ CHIP_ERROR SetUpCodePairer::Connect()
                              err.Format());
             }
         }
-        if (ShouldDiscoverUsing(RendezvousInformationFlag::kThread))
+#if CHIP_SUPPORT_THREAD_MESHCOP
+        if (mThreadMeshcopCommissionParams.HasValue() && ShouldDiscoverUsing(RendezvousInformationFlag::kThread))
         {
             CHIP_ERROR err = StartDiscoveryOverThreadMeshcop();
             if ((CHIP_ERROR_NOT_IMPLEMENTED == err) || (CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE == err))
@@ -164,6 +165,7 @@ CHIP_ERROR SetUpCodePairer::Connect()
                              err.Format());
             }
         }
+#endif // CHIP_SUPPORT_THREAD_MESHCOP
     }
 
     // We always want to search on network because any node that has already been commissioned will use on-network regardless of the
@@ -569,11 +571,16 @@ void SetUpCodePairer::OnDiscoveredDeviceOverBle(BLE_CONNECTION_OBJECT connObj, s
     mWaitingForDiscovery[kBLETransport] = false;
 
     // In order to not wait for all the possible addresses discovered over mdns to
-    // be tried before trying to connect over BLE, the discovered connection object is
-    // inserted at the beginning of the list.
+    // be tried before trying to connect over BLE, the discovered BLE option is
+    // inserted at the beginning of the list. It makes it the 'next' thing to try
+    // to connect to if there are already some discovered parameters in the list.
     //
-    // It makes it the 'next' thing to try to connect to if there are already some
-    // discovered parameters in the list.
+    // If a PASE attempt is already in progress, do not queue connObj for later.
+    // No BLEEndPoint has been created for it yet, and the BLE platform still owns
+    // the connection object. If the DUT disconnects before this queued entry is
+    // retried, that object may be invalidated by the platform. Queue
+    // reconnectable BLE parameters instead so the later retry starts a fresh BLE
+    // connection, then close the unused connection object.
     //
     // TODO: Consider implementing the SHOULD the spec has about commissioning things
     // in QR code order by waiting for a second or something before actually starting
@@ -581,7 +588,22 @@ void SetUpCodePairer::OnDiscoveredDeviceOverBle(BLE_CONNECTION_OBJECT connObj, s
     // results in setup payload order.  If we do this, we might want to restrict it to
     // cases when the different payloads have different vendor/product IDs, since if
     // they are all the same product presumably ordering really does not matter.
-    mDiscoveredParameters.emplace_front(connObj, matchedLongDiscriminator);
+    if (mWaitingForPASE)
+    {
+        SetUpCodePairerParameters params;
+        params.SetPeerAddress(Transport::PeerAddress::BLE());
+        params.mLongDiscriminator = matchedLongDiscriminator;
+        mDiscoveredParameters.emplace_front(std::move(params));
+        if (mBleLayer != nullptr)
+        {
+            LogErrorOnFailure(mBleLayer->CloseUnclaimedConnection(connObj));
+        }
+    }
+    else
+    {
+        mDiscoveredParameters.emplace_front(connObj, matchedLongDiscriminator);
+    }
+
     ConnectToDiscoveredDevice();
 }
 

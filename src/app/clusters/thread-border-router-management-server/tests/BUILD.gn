@@ -21,7 +21,11 @@ import("${chip_root}/build/chip/chip_test_suite.gni")
 chip_test_suite("tests") {
   output_name = "TestThreadBorderRouterManagementCluster"
 
-  test_sources = [ "TestThreadBorderRouterManagementCluster.cpp" ]
+  test_sources = [
+    "TestLegacyDelegateDriver.cpp",
+    "TestThreadBorderRouterManagementCluster.cpp",
+    "TestThreadBorderRouterManagementClusterNew.cpp",
+  ]
 
   sources = []
 

@@ -17,18 +17,28 @@
 
 #pragma once
 
+#include <optional>
+
+#include <app/FailSafeContext.h>
 #include <app/data-model/Nullable.h>
 #include <app/server/AppDelegate.h>
 #include <app/server/CommissioningModeProvider.h>
+#include <app/server/Dnssd.h>
+#if CONFIG_NETWORK_LAYER_BLE
+#include <ble/Ble.h>
+#endif
+#include <credentials/FabricTable.h>
 #include <crypto/CHIPCryptoPAL.h>
 #include <lib/core/CHIPVendorIdentifiers.hpp>
 #include <lib/core/ClusterEnums.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/dnssd/Advertiser.h>
 #include <messaging/ExchangeDelegate.h>
+#include <messaging/ExchangeMgr.h>
 #include <platform/CHIPDeviceConfig.h>
 #include <protocols/secure_channel/PASESession.h>
 #include <system/SystemClock.h>
+#include <transport/SessionManager.h>
 
 namespace chip {
 
@@ -43,8 +53,6 @@ enum class CommissioningWindowAdvertisement
     kDnssdOnly,
 };
 
-class Server;
-
 class CommissioningWindowManager : public Messaging::UnsolicitedMessageHandler,
                                    public SessionEstablishmentDelegate,
                                    public app::CommissioningModeProvider,
@@ -53,17 +61,21 @@ class CommissioningWindowManager : public Messaging::UnsolicitedMessageHandler,
     friend class Testing::CommissioningWindowManagerTestAccess;
 
 public:
+    struct Context
+    {
+        FabricTable & fabricTable;
+        SessionManager & sessionManager;
+        Messaging::ExchangeManager & exchangeManager;
+        app::FailSafeContext & failSafeContext;
+        app::DnssdServer & dnssdServer = app::DnssdServer::Instance();
+#if CONFIG_NETWORK_LAYER_BLE
+        Ble::BleLayer & bleLayer;
+#endif
+    };
+
     CommissioningWindowManager() : mPASESession(*this) {}
 
-    CHIP_ERROR Init(Server * server)
-    {
-        if (server == nullptr)
-        {
-            return CHIP_ERROR_INVALID_ARGUMENT;
-        }
-        mServer = server;
-        return CHIP_NO_ERROR;
-    }
+    void Init(const Context & context) { mContext.emplace(context); }
 
     System::Clock::Seconds32 MaxCommissioningTimeout() const;
 
@@ -167,6 +179,7 @@ private:
     void SetBLE(bool ble) { mIsBLE = ble; }
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     void SetWiFiPAF(bool paf) { mIsWiFiPAF = paf; }
+    static void OnWiFiPAFPublisherSessionClosed(void * appState, uint32_t publishId);
 #endif
 
     CHIP_ERROR SetTemporaryDiscriminator(uint16_t discriminator);
@@ -230,7 +243,7 @@ private:
     void UpdateOpenerFabricIndex(app::DataModel::Nullable<FabricIndex> aNewOpenerFabricIndex);
 
     AppDelegate * mAppDelegate = nullptr;
-    Server * mServer           = nullptr;
+    std::optional<Context> mContext;
 
     app::Clusters::AdministratorCommissioning::CommissioningWindowStatusEnum mWindowStatus =
         app::Clusters::AdministratorCommissioning::CommissioningWindowStatusEnum::kWindowNotOpen;
@@ -265,8 +278,10 @@ private:
     bool mListeningForPASE = false;
     // Boolean that tracks whether we have a live commissioning timeout timer.
     bool mCommissioningTimeoutTimerArmed = false;
-    uint32_t mECMIterations              = 0;
-    uint32_t mECMSaltLength              = 0;
+    // True from receipt of a PBKDFParamRequest until the PASE attempt succeeds, fails or is cancelled.
+    bool mPASEAttemptInProgress = false;
+    uint32_t mECMIterations     = 0;
+    uint32_t mECMSaltLength     = 0;
     uint8_t mECMSalt[Crypto::kSpake2p_Max_PBKDF_Salt_Length];
 
     // For tests only, so that we can test the commissioning window timeout

@@ -21,9 +21,10 @@
 #include <app/FailSafeContext.h>
 #include <app/clusters/thread-border-router-management-server/ThreadBorderRouterManagementCluster.h>
 #include <app/clusters/thread-border-router-management-server/thread-br-delegate.h>
-#include <app/server-cluster/ServerClusterInterfaceRegistry.h>
+#include <data-model-providers/codegen/ClusterIntegration.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
+#include <platform/ThreadBorderRouterDriver.h>
 
 namespace chip {
 namespace app {
@@ -33,13 +34,19 @@ namespace ThreadBorderRouterManagement {
 class ServerInstance
 {
 public:
-    ServerInstance(EndpointId endpointId, Delegate * delegate, FailSafeContext & failSafeContext);
-    ~ServerInstance();
+    ServerInstance(EndpointId endpointId, DeviceLayer::ThreadBorderRouterDriver & driver, FailSafeContext & failSafeContext);
 
-    CHIP_ERROR Init();
+    /**
+     * Uses a legacy delegate via its driver adapter.
+     *
+     * Deprecated: implement DeviceLayer::ThreadBorderRouterDriver and use the constructor above.
+     */
+    ServerInstance(EndpointId endpointId, Delegate * delegate, FailSafeContext & failSafeContext);
+
+    CHIP_ERROR Init() { return mCluster.Register(); }
 
 private:
-    chip::app::RegisteredServerCluster<ThreadBorderRouterManagementCluster> mCluster;
+    chip::app::CodegenRegisteredServerCluster<ThreadBorderRouterManagementCluster> mCluster;
 };
 
 } // namespace ThreadBorderRouterManagement

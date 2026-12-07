@@ -18,9 +18,11 @@ source_set("electrical-protection-alarm-server") {
   sources = [
     "ElectricalProtectionAlarmCluster.cpp",
     "ElectricalProtectionAlarmCluster.h",
+    "ElectricalProtectionAlarmTestEventTriggerHandler.h",
   ]
 
   public_deps = [
+    "${chip_root}/src/app/clusters/alarm-base-server",
     "${chip_root}/src/app/data-model-provider",
     "${chip_root}/src/app/server",
     "${chip_root}/src/app/server-cluster",
