@@ -511,4 +511,29 @@ class PostCommissioningSetupTest {
       CHIPToolActivity.shouldCaptureInitialShowDialogExtra(CHIPToolActivity.ACTION_RESET_TO_HOME)
     )
   }
+
+  @Test
+  fun testShouldCaptureInitialShowDialogExtraRespectsOpenScanExtra() {
+    assertTrue(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(Intent.ACTION_VIEW, openScanExtra = true)
+    )
+    assertTrue(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        NfcAdapter.ACTION_NDEF_DISCOVERED,
+        openScanExtra = true,
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI,
+        openScanExtra = true,
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_THREAD,
+        openScanExtra = true,
+      )
+    )
+  }
 }

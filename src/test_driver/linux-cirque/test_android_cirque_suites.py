@@ -393,7 +393,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                 suite.logger = logging.getLogger('test_rest_logcat_wrap')
                 events = []
 
-                def fake_exec(_dev_id, cmd, recorded=events):
+                def fake_exec(_dev_id, cmd, recorded=events, **_kw):
                     if cmd in (BASE_MOD.COMMISSION_LOGCAT_POLL_CMD, BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD):
                         recorded.append(cmd)
                     if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD:
@@ -442,7 +442,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                 wifi = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
                 wifi.logger = logging.getLogger('test_rest_logcat_wrap_negative')
                 wifi.query_api = make_rest_query()
-                wifi.execute_device_cmd = lambda _d, cmd, out=probe_output: {
+                wifi.execute_device_cmd = lambda _d, cmd, out=probe_output, **_kw: {
                     'return_code': '0',
                     'output': (
                         out
@@ -452,6 +452,10 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                 }
                 with mock.patch.object(BASE_MOD.time, 'sleep'):
                     res = wifi._commission_and_interact_chiptool('emu-1')
+                if expected_err is not None:
+                    self.assertFalse(res.succeeded)
+                else:
+                    self.assertTrue(res.succeeded)
                 self.assertFalse(res.commissioning_marker_observed)
                 self.assertEqual(res.commissioning_error_observed, expected_err)
                 with self.assertRaisesRegex(AssertionError, expected_regex):
@@ -466,7 +470,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                 wifi = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
                 wifi.logger = logging.getLogger('test_rest_logcat_probe_ignored')
                 wifi.query_api = make_rest_query()
-                wifi.execute_device_cmd = lambda _d, cmd, fn=probe_behavior: (
+                wifi.execute_device_cmd = lambda _d, cmd, fn=probe_behavior, **_kw: (
                     fn()
                     if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD
                     else {'return_code': '0', 'output': 'I OnOffClientFragment: Toggle command success\n'}
@@ -486,7 +490,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
             wifi_failed.query_api = lambda endpoint, *_a, **_kw: (
                 {'status': 'failed', 'error': 'timeout'} if endpoint == 'commission_chiptool' else {'started': False}
             )
-            wifi_failed.execute_device_cmd = lambda _d, cmd: seen_probe_cmds.append(cmd) or {'return_code': '0'}
+            wifi_failed.execute_device_cmd = lambda _d, cmd, **_kw: seen_probe_cmds.append(cmd) or {'return_code': '0'}
             commissioned, endpoint_available = wifi_failed._try_rest_commission_chiptool('emu-1', 'c.mp4', {})
             self.assertEqual((commissioned, endpoint_available), (False, True))
             self.assertEqual(seen_probe_cmds, [])
@@ -499,7 +503,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                 suite = factory()
                 suite.logger = logging.getLogger('test_rest_latched_probe_error')
                 suite.query_api = make_rest_query()
-                suite.execute_device_cmd = lambda _d, cmd: {
+                suite.execute_device_cmd = lambda _d, cmd, **_kw: {
                     'return_code': '0',
                     'output': (
                         success_marker + error_line
@@ -511,6 +515,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                     BASE_MOD.time, 'sleep'
                 ):
                     res_latched = invoke(suite)
+                self.assertFalse(res_latched.succeeded)
                 self.assertFalse(res_latched.commissioning_marker_observed)
                 self.assertEqual(res_latched.commissioning_error_observed, '11')
                 with self.assertRaisesRegex(AssertionError, probe_error_re):
@@ -520,7 +525,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
         wifi_err = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
         wifi_err.logger = logging.getLogger('test_rest_logcat_final_error')
         wifi_err.query_api = make_rest_query()
-        wifi_err.execute_device_cmd = lambda _d, cmd: {
+        wifi_err.execute_device_cmd = lambda _d, cmd, **_kw: {
             'return_code': '0',
             'output': (
                 success_marker
@@ -534,6 +539,90 @@ class LogcatAndOracleParserTest(unittest.TestCase):
         self.assertIsNone(res_err.commissioning_error_observed)
         with self.assertRaisesRegex(AssertionError, r'onCommissioningComplete returned a non-zero errorCode: 11\b'):
             wifi_err._assert_chiptool_logcat_oracles('emu-1', res_err)
+
+    def test_rest_commissioning_logcat_snapshot_and_probe_timeout(self):
+        success_marker = 'I CTL : Commissioning complete for node ID 0x1: success\n'
+        error_line = 'E DeviceProvisioningFragment: onCommissioningComplete errorCode=11\n'
+        probe_error_re = r'Commissioning logcat probe observed a non-zero errorCode: 11\b'
+        wrapped_onoff = (
+            'I OnOffClientFragment: Toggle command success\n'
+            'I OnOffClientFragment: On/Off attribute value: true\n'
+        )
+
+        def make_query(snapshot):
+            def fake_query(endpoint, _args=None, params=None, timeout=None):
+                del params, timeout
+                if endpoint == 'commission_chiptool':
+                    return {'status': 'success', 'logcat': snapshot}
+                if endpoint == 'toggle_chiptool':
+                    return {'status': 'success'}
+                if endpoint == 'read_chiptool':
+                    return {'status': 'success', 'value': 'true'}
+                return {'started': False}
+
+            return fake_query
+
+        with self.subTest(case='snapshot_success_marker_skips_probe'):
+            suite = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
+            suite.logger = logging.getLogger('test_rest_snapshot_success')
+            seen_cmds = []
+            suite.query_api = make_query(success_marker)
+            suite.execute_device_cmd = lambda _d, cmd, **_kw: (
+                seen_cmds.append(cmd),
+                {'return_code': '0', 'output': wrapped_onoff},
+            )[1]
+            with mock.patch.object(BASE_MOD.time, 'sleep'):
+                res = suite._commission_and_interact_chiptool('emu-1')
+            self.assertTrue(res.succeeded)
+            self.assertTrue(res.commissioning_marker_observed)
+            self.assertIsNone(res.commissioning_error_observed)
+            self.assertNotIn(BASE_MOD.COMMISSION_LOGCAT_POLL_CMD, seen_cmds)
+            suite._assert_chiptool_logcat_oracles('emu-1', res)
+
+        with self.subTest(case='snapshot_mixed_marker_and_error_skips_probe'):
+            suite = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
+            suite.logger = logging.getLogger('test_rest_snapshot_mixed_error')
+            seen_cmds = []
+            suite.query_api = make_query(success_marker + error_line)
+            suite.execute_device_cmd = lambda _d, cmd, **_kw: (
+                seen_cmds.append(cmd),
+                {'return_code': '0', 'output': success_marker},
+            )[1]
+            with mock.patch.object(BASE_MOD.time, 'sleep'):
+                res = suite._commission_and_interact_chiptool('emu-1')
+            self.assertFalse(res.succeeded)
+            self.assertFalse(res.commissioning_marker_observed)
+            self.assertEqual(res.commissioning_error_observed, '11')
+            self.assertNotIn(BASE_MOD.COMMISSION_LOGCAT_POLL_CMD, seen_cmds)
+            with self.assertRaisesRegex(AssertionError, probe_error_re):
+                suite._assert_chiptool_logcat_oracles('emu-1', res)
+
+        for label, snapshot in (
+            ('indecisive', 'I ChipTool: unrelated log line\n'),
+            ('empty', ''),
+            ('none', None),
+            ('non_str_list', [success_marker]),
+            ('non_str_int', 42),
+        ):
+            with self.subTest(case=f'snapshot_fallback_{label}'):
+                suite = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
+                suite.logger = logging.getLogger('test_rest_snapshot_fallback')
+                probe_timeouts = []
+                suite.query_api = make_query(snapshot)
+
+                def fake_exec(_d, cmd, timeout=None, recorded=probe_timeouts):
+                    if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD:
+                        recorded.append(timeout)
+                        return {'return_code': '0', 'output': success_marker}
+                    return {'return_code': '0', 'output': wrapped_onoff}
+
+                suite.execute_device_cmd = fake_exec
+                with mock.patch.object(BASE_MOD.time, 'sleep'):
+                    res = suite._commission_and_interact_chiptool('emu-1')
+                self.assertEqual(probe_timeouts, [BASE_MOD.REST_COMMISSION_LOGCAT_PROBE_TIMEOUT_SEC])
+                self.assertTrue(res.succeeded)
+                self.assertTrue(res.commissioning_marker_observed)
+                self.assertIsNone(res.commissioning_error_observed)
 
 
 class RestEndpointNotFoundClassificationTest(unittest.TestCase):
@@ -877,7 +966,7 @@ class AndroidBleThreadFixesTest(unittest.TestCase):
                 raise RuntimeError('read timeout')
             return {'started': False}
 
-        def fake_exec(_dev_id, cmd):
+        def fake_exec(_dev_id, cmd, **_kw):
             cmds.append(cmd)
             if 'uiautomator dump' in cmd:
                 return {'output': 'onOffClusterBtn'}
@@ -1118,7 +1207,7 @@ class AndroidBleWiFiFixesTest(unittest.TestCase):
                 return {'status': 'failed'}
             return {'started': False}
 
-        def fake_exec(_dev_id, cmd):
+        def fake_exec(_dev_id, cmd, **_kw):
             cmds.append(cmd)
             if 'uiautomator dump' in cmd:
                 return {'output': 'onOffClusterBtn'}

@@ -21,6 +21,8 @@ package com.google.chip.chiptool.provisioning
 import android.bluetooth.BluetoothGatt
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -45,7 +47,6 @@ import com.google.chip.chiptool.R
 import com.google.chip.chiptool.bluetooth.BluetoothManager
 import com.google.chip.chiptool.setuppayloadscanner.CHIPDeviceInfo
 import com.google.chip.chiptool.util.DeviceIdUtil
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -81,10 +82,7 @@ class DeviceProvisioningFragment : Fragment() {
 
   @Volatile private var isFragmentStarted: Boolean = false
 
-  private val sessionTornDownFlag = AtomicBoolean(false)
-
-  private val sessionTornDown: Boolean
-    get() = sessionTornDownFlag.get()
+  @Volatile private var sessionTornDown: Boolean = false
 
   private val instanceToken: Long = nextControllerOwnerToken.incrementAndGet()
 
@@ -184,14 +182,11 @@ class DeviceProvisioningFragment : Fragment() {
   }
 
   internal fun teardownCommissioningSession() {
+    if (sessionTornDown) return
+    sessionTornDown = true
     pendingAttestationDevicePtr = null
     dialog?.dismiss()
     dialog = null
-    teardownSessionResources()
-  }
-
-  private fun teardownSessionResources() {
-    if (!sessionTornDownFlag.compareAndSet(false, true)) return
     if (activeControllerOwnerToken == instanceToken) {
       activeControllerOwnerToken = 0L
       if (::deviceController.isInitialized) {
@@ -498,7 +493,7 @@ class DeviceProvisioningFragment : Fragment() {
       clearPendingAttestationDialog()
       val host = resolveCallbackHost()
       if (host == null) {
-        teardownSessionResources()
+        Handler(Looper.getMainLooper()).post { teardownCommissioningSession() }
         return
       }
       if (errorCode == STATUS_PAIRING_SUCCESS) {
@@ -523,7 +518,7 @@ class DeviceProvisioningFragment : Fragment() {
         if (host != null) {
           host.onCommissioningComplete(code, sessionId = commissioningSessionId)
         } else {
-          teardownSessionResources()
+          Handler(Looper.getMainLooper()).post { teardownCommissioningSession() }
         }
       }
     }

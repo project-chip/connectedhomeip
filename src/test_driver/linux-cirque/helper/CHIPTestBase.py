@@ -248,7 +248,8 @@ class CHIPVirtualHome:
             raise requests.exceptions.JSONDecodeError(exc.msg, exc.doc, exc.pos) from exc
 
     def execute_device_cmd(self, device_id: str, cmd: str, stream: bool = False, *, check: bool = False,
-                           check_description: str | None = None) -> dict | requests.Response:
+                           check_description: str | None = None,
+                           timeout: float = REQUEST_TIMEOUT_SEC) -> dict | requests.Response:
         """Execute a device command, optionally requiring a successful exit status."""
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
@@ -257,7 +258,7 @@ class CHIPVirtualHome:
                            params={'stream': stream},
                            stream=stream,
                            # A streamed response is read by the caller for as long as it needs.
-                           timeout=(REQUEST_TIMEOUT_SEC, None) if stream else REQUEST_TIMEOUT_SEC)
+                           timeout=(timeout, None) if stream else timeout)
         if stream:
             return ret
 

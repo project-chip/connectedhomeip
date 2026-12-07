@@ -476,6 +476,20 @@ class TestCHIPTestBase(unittest.TestCase):
             home.execute_device_cmd("dev-00000000-xxxx", "echo ok", stream=True, check=True)
         self.assertEqual(self.state["requests"], [])
 
+    def test_execute_device_cmd_forwards_custom_timeout(self):
+        home = self._make_home()
+        self.state["device_cmd_response"] = {"return_code": 0, "output": "ok\n"}
+        with mock.patch.object(self.mod.requests, "get", wraps=self.mod.requests.get) as get_mock:
+            ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok", timeout=20.0)
+            self.assertEqual(ret, {"return_code": 0, "output": "ok\n"})
+            self.assertEqual(get_mock.call_args.kwargs["timeout"], 20.0)
+            self.assertFalse(get_mock.call_args.kwargs["stream"])
+
+            with home.execute_device_cmd("dev-00000000-xxxx", "echo ok", stream=True, timeout=20.0) as stream_ret:
+                self.assertEqual(stream_ret.json(), {"return_code": 0, "output": "ok\n"})
+            self.assertEqual(get_mock.call_args.kwargs["timeout"], (20.0, None))
+            self.assertTrue(get_mock.call_args.kwargs["stream"])
+
     def test_run_checked_device_cmd_delegates_and_formats_description(self):
         home = self._make_home()
         self.state["device_cmd_response"] = {"return_code": 0, "output": "ok"}

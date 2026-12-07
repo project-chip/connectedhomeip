@@ -102,12 +102,15 @@ class CHIPToolActivity :
       // commissioning request (and its credentials) that way.
       val launchedFromHistory =
         ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-      if (!launchedFromHistory && shouldCaptureInitialShowDialogExtra(intent?.action)) {
+      val openScanExtra = safeGetBooleanExtra(intent, EXTRA_OPEN_SCAN, false)
+      if (
+        !launchedFromHistory && shouldCaptureInitialShowDialogExtra(intent?.action, openScanExtra)
+      ) {
         pendingSessionShowDialogExtra = readShowDialogExtra(intent)
       }
       if (launchedFromHistory || !handleAutomatedCommissioningIntent(intent)) {
         val fragment =
-          if (safeGetBooleanExtra(intent, EXTRA_OPEN_SCAN, false)) {
+          if (openScanExtra) {
             BarcodeFragment.newInstance()
           } else {
             SelectActionFragment.newInstance()
@@ -867,11 +870,16 @@ class CHIPToolActivity :
     internal const val SETTING_SKIP_POST_COMMISSIONING_DIALOG =
       "chiptool_skip_post_commissioning_dialog"
 
-    internal fun shouldCaptureInitialShowDialogExtra(action: String?): Boolean =
-      action != ACTION_COMMISSION_BLE_WIFI &&
-        action != ACTION_COMMISSION_BLE_THREAD &&
-        action != NfcAdapter.ACTION_NDEF_DISCOVERED &&
-        action != Intent.ACTION_VIEW
+    internal fun shouldCaptureInitialShowDialogExtra(
+      action: String?,
+      openScanExtra: Boolean = false,
+    ): Boolean =
+      if (action == ACTION_COMMISSION_BLE_WIFI || action == ACTION_COMMISSION_BLE_THREAD) {
+        false
+      } else {
+        openScanExtra ||
+          (action != NfcAdapter.ACTION_NDEF_DISCOVERED && action != Intent.ACTION_VIEW)
+      }
 
     internal fun shouldShowPostCommissioningDialog(
       wasAutomatedIntent: Boolean,

@@ -38,6 +38,7 @@ ANDROID_RUNNER_IMAGE = DEFAULT_ANDROID_RUNNER_IMAGE
 DEFAULT_BOOT_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_BOOT_TIMEOUT', '420'))
 DEFAULT_COMMISSION_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_COMMISSION_TIMEOUT', '180'))
 ANDROID_COMMISSION_TIMEOUT_SEC = DEFAULT_COMMISSION_TIMEOUT_SEC
+REST_COMMISSION_LOGCAT_PROBE_TIMEOUT_SEC = 20.0
 
 CHIPTOOL_LOGCAT_FILTER_CMD = (
     'timeout 15 adb shell "logcat -d | grep -E \'CTL|ChipTool|CHIP|DeviceProvisioningFragment|OnOffClientFragment|'
@@ -173,7 +174,12 @@ class CommissioningInteractionResult:
 
     @property
     def succeeded(self) -> bool:
-        return self.commissioned and self.toggled and self.read_verified
+        return (
+            self.commissioned
+            and self.toggled
+            and self.read_verified
+            and self.commissioning_error_observed is None
+        )
 
     def __iter__(self) -> Iterator[bool]:
         yield self.commissioned
@@ -629,11 +635,28 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             return True
         return any(isinstance(getattr(exc, attr, None), timeout_types) for attr in ('__context__', '__cause__'))
 
+    def _record_commissioning_logcat_evidence(self, out: str, source: str) -> bool:
+        err = find_nonzero_commissioning_error(out)
+        if err is not None:
+            if getattr(self, 'logger', None) is not None:
+                self.logger.warning('%s observed non-zero error: %s', source, err)
+            self._commissioning_error_observed = err
+            self._commissioning_marker_observed = False
+            return True
+        if getattr(self, '_commissioning_error_observed', None) is None and has_commissioning_complete_marker(out):
+            self._commissioning_marker_observed = True
+            return True
+        return False
+
     def _probe_rest_commissioning_marker(self, req_device_id: str) -> None:
         if not callable(getattr(self, 'execute_device_cmd', None)):
             return
         try:
-            probe_res = self.execute_device_cmd(req_device_id, COMMISSION_LOGCAT_POLL_CMD)
+            probe_res = self.execute_device_cmd(
+                req_device_id,
+                COMMISSION_LOGCAT_POLL_CMD,
+                timeout=REST_COMMISSION_LOGCAT_PROBE_TIMEOUT_SEC,
+            )
         except Exception as exc:
             if getattr(self, 'logger', None) is not None:
                 self.logger.debug('Post-REST commissioning logcat probe failed: %s', exc)
@@ -642,14 +665,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         if rc is not None and str(rc) != '0':
             return
         out = self._cmd_output_str(probe_res)
-        err = find_nonzero_commissioning_error(out)
-        if err is not None:
-            if getattr(self, 'logger', None) is not None:
-                self.logger.warning('Post-REST commissioning logcat probe observed non-zero error: %s', err)
-            self._commissioning_error_observed = err
-            return
-        if getattr(self, '_commissioning_error_observed', None) is None and has_commissioning_complete_marker(out):
-            self._commissioning_marker_observed = True
+        self._record_commissioning_logcat_evidence(out, 'Post-REST commissioning logcat probe')
 
     def _try_rest_commission_chiptool(
         self, req_device_id: str, video_name: str, params: dict
@@ -671,7 +687,12 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
                 self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
                 commissioned = True
-                self._probe_rest_commissioning_marker(req_device_id)
+                snapshot = comm_res.get('logcat')
+                if not (
+                    isinstance(snapshot, str)
+                    and self._record_commissioning_logcat_evidence(snapshot, 'REST commission_chiptool snapshot')
+                ):
+                    self._probe_rest_commissioning_marker(req_device_id)
             else:
                 self.logger.error('REST commission_chiptool failed: %s', comm_res)
         except Exception as exc:
