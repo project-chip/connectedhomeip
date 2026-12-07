@@ -5,7 +5,7 @@ outlives the cluster. The default uses `ServerClusterContext::attributeStorage`
 and scopes values to the cluster endpoint. Storage is available after `Startup`.
 Calls require the Matter stack lock.
 
-Scalar values use native endianness and `NumericAttributeTraits` null sentinels,
+Scalar values use native byte order and `NumericAttributeTraits` null sentinels,
 matching `AttributePersistence`. `CodegenEnergyEvseCluster` migrates the nine
 legacy SafeAttribute scalar keys before startup. Migration preserves existing
 destination values and retains a source value when its destination write fails.
