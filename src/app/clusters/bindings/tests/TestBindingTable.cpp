@@ -61,6 +61,49 @@ TEST(TestBindingTable, TestEmptyBindingTable)
     EXPECT_EQ(table.begin(), table.end());
 }
 
+TEST(TestBindingTable, MutationsRequireStorage)
+{
+    Binding::Table table;
+    EXPECT_EQ(table.Add(Binding::TableEntry::ForGroup(1, 1, 1, 6)), CHIP_ERROR_INCORRECT_STATE);
+    auto it = table.begin();
+    EXPECT_EQ(table.RemoveAt(it), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(it, table.end());
+    EXPECT_EQ(table.Size(), 0u);
+    EXPECT_EQ(table.begin(), table.end());
+}
+
+TEST(TestBindingTable, MissingStorageLeavesEntriesAndIteratorUnchanged)
+{
+    chip::TestPersistentStorageDelegate storage;
+    Binding::Table table;
+    table.SetPersistentStorage(&storage);
+    std::vector<Binding::TableEntry> expected = {
+        Binding::TableEntry::ForGroup(1, 1, 1, 6),
+        Binding::TableEntry::ForGroup(1, 2, 1, 6),
+        Binding::TableEntry::ForGroup(1, 3, 1, 6),
+    };
+    for (const auto & entry : expected)
+    {
+        ASSERT_SUCCESS(table.Add(entry));
+    }
+    table.SetPersistentStorage(nullptr);
+    for (auto it = table.begin(); it != table.end(); ++it)
+    {
+        auto removal = it;
+        EXPECT_EQ(table.RemoveAt(removal), CHIP_ERROR_INCORRECT_STATE);
+        EXPECT_EQ(removal, it);
+    }
+    const auto next = Binding::TableEntry::ForGroup(1, 4, 1, 6);
+    EXPECT_EQ(table.Add(next), CHIP_ERROR_INCORRECT_STATE);
+    VerifyTableSame(table, expected);
+    VerifyRestored(storage, expected);
+    table.SetPersistentStorage(&storage);
+    ASSERT_SUCCESS(table.Add(next));
+    expected.push_back(next);
+    VerifyTableSame(table, expected);
+    VerifyRestored(storage, expected);
+}
+
 TEST(TestBindingTable, TestAdd)
 {
     Binding::Table table;
