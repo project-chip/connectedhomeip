@@ -538,9 +538,20 @@ procedure to perform the ownership transfer to the jf-admin-app.
 
 ### Verify the Joint Fabric after JCM
 
-Once the JCM steps have completed, the device of Ecosystem B (node 22) has been
-migrated into the Joint Fabric and the jf-admin-app of Ecosystem B (node 10) is
-registered as an administrator.
+After JCM completes, the jf-admin-app of Ecosystem B (node 10) is registered as
+an administrator and starts migrating the devices of Ecosystem B into the Joint
+Fabric. The migration runs in the background, one device at a time. Before
+running the checks below, wait for the jf-admin-app of Ecosystem B to log, for
+the lighting-app (node 22):
+
+```
+FinishCurrentMigration: node 0x0000000000000016 migrated successfully
+```
+
+`MigrateNextNode: all Fabric-B devices migrated into Fabric A` is logged once
+every device has been handled. If a device could not be migrated, the log shows
+`FinishCurrentMigration: migration of node 0x... failed: <error>` instead, and
+that device is not listed in the Joint Fabric.
 
 On the Ecosystem A Joint Fabric Controller application
 
