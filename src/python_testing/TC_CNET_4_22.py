@@ -164,7 +164,8 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
             asserts.assert_equal(response.networkingStatus, cnet.Enums.NetworkCommissioningStatusEnum.kSuccess,
                                  "NetworkingStatus is not Success")
             if response.debugText:
-                asserts.assert_less_equal(len(response.debugText), 512, f"DebugText length {len(response.debugText)} was out of range")
+                asserts.assert_less_equal(len(response.debugText), 512,
+                                          f"DebugText length {len(response.debugText)} was out of range")
             asserts.assert_true(response.wiFiScanResults is None, "WiFi network was found and it was not supposed to be found")
             self.scan_network_response_thread_scan_results(response.threadScanResults)
 
