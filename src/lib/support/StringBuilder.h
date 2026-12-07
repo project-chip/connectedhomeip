@@ -95,6 +95,8 @@ public:
     }
 
     /// access the underlying value
+    // Annotated CHIP_LIFETIME_BOUND on the base class so chained calls on owning
+    // StringBuilder<N>() (where Add() returns StringBuilderBase &) flag dangling pointers.
     const char * c_str() const CHIP_LIFETIME_BOUND { return reinterpret_cast<const char *>(mWriter.Buffer()); }
 
 protected:
