@@ -168,6 +168,7 @@ class CommissioningInteractionResult:
     commissioned: bool
     toggled: bool
     read_verified: bool
+    commissioning_marker_observed: bool = False
 
     @property
     def succeeded(self) -> bool:
@@ -582,10 +583,30 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     def _is_rest_endpoint_not_found(exc: Exception) -> bool:
         response = getattr(exc, 'response', None)
         if response is not None:
-            return getattr(response, 'status_code', None) == 404
-        if getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404:
-            return True
-        return bool(re.search(r'\b404\b', str(exc)))
+            if getattr(response, 'status_code', None) != 404:
+                return False
+            headers = getattr(response, 'headers', None) or {}
+            content_type = ''
+            if hasattr(headers, 'get'):
+                content_type = str(headers.get('Content-Type') or headers.get('content-type') or '').lower()
+            if 'application/json' in content_type:
+                return False
+            json_fn = getattr(response, 'json', None)
+            if callable(json_fn):
+                try:
+                    payload = json_fn()
+                except (ValueError, TypeError):
+                    payload = None
+                if isinstance(payload, dict) and (
+                    payload.get('status') == 'failed' or 'home not found' in str(payload.get('error', '')).lower()
+                ):
+                    return False
+            try:
+                body_text = str(getattr(response, 'text', '') or '').lower()
+            except (ValueError, TypeError, requests.exceptions.RequestException):
+                body_text = ''
+            return 'home not found' not in body_text
+        return getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404
 
     @staticmethod
     def _is_read_timeout_conn_exc(exc: Exception) -> bool:
@@ -599,9 +620,26 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             return True
         return any(isinstance(getattr(exc, attr, None), timeout_types) for attr in ('__context__', '__cause__'))
 
+    def _probe_rest_commissioning_marker(self, req_device_id: str) -> None:
+        if not callable(getattr(self, 'execute_device_cmd', None)):
+            return
+        try:
+            probe_res = self.execute_device_cmd(req_device_id, COMMISSION_LOGCAT_POLL_CMD)
+        except Exception as exc:
+            if getattr(self, 'logger', None) is not None:
+                self.logger.debug('Post-REST commissioning logcat probe failed: %s', exc)
+            return
+        rc = probe_res.get('return_code') if isinstance(probe_res, dict) else None
+        if rc is not None and str(rc) != '0':
+            return
+        out = self._cmd_output_str(probe_res)
+        if find_nonzero_commissioning_error(out) is None and has_commissioning_complete_marker(out):
+            self._commissioning_marker_observed = True
+
     def _try_rest_commission_chiptool(
         self, req_device_id: str, video_name: str, params: dict
     ) -> tuple[bool, bool]:
+        self._commissioning_marker_observed = False
         commissioned = False
         endpoint_available = False
         comm_timeout = float(params.get('timeout', DEFAULT_COMMISSION_TIMEOUT_SEC))
@@ -617,6 +655,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
                 self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
                 commissioned = True
+                self._probe_rest_commissioning_marker(req_device_id)
             else:
                 self.logger.error('REST commission_chiptool failed: %s', comm_res)
         except Exception as exc:
@@ -839,12 +878,14 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     def _poll_commissioning_logcat(
         self, req_device_id: str, timeout_sec: float = ANDROID_COMMISSION_TIMEOUT_SEC
     ) -> bool:
+        self._commissioning_marker_observed = False
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
             out = self._cmd_output_str(self.execute_device_cmd(req_device_id, COMMISSION_LOGCAT_POLL_CMD))
             if find_nonzero_commissioning_error(out) is not None:
                 return False
             if has_commissioning_complete_marker(out):
+                self._commissioning_marker_observed = True
                 return True
             time.sleep(1.0)
         return False
@@ -1102,6 +1143,10 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.assertTrue(interaction.read_verified, 'Read command was not observed in logcat')
         nonzero_err = find_nonzero_commissioning_error(logcat_out)
         self.assertTrue(nonzero_err is None, f'onCommissioningComplete returned a non-zero errorCode: {nonzero_err}')
+        self.assertTrue(
+            interaction.commissioning_marker_observed or has_commissioning_complete_marker(logcat_out),
+            'CHIPTool logcat missing positive zero-code commissioning completion marker',
+        )
 
     def _assert_emulator_radio_path(self, req_device_id: str) -> None:
         ps_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, 'ps -ef'))
