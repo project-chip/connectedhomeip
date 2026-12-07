@@ -51,7 +51,7 @@
 		0382FA302992F40C00247BBB /* ComplexArgumentParser.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0382FA2F2992F40C00247BBB /* ComplexArgumentParser.cpp */; };
 		039145E12993102B00257B3E /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 039145E02993102B00257B3E /* main.mm */; };
 		039145E3299311FF00257B3E /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 039145E2299311FF00257B3E /* IOKit.framework */; platformFilters = (macos, ); };
-		039145E52993124800257B3E /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 039145E42993124800257B3E /* SystemConfiguration.framework */; platformFilters = (macos, ); };
+		039145E52993124800257B3E /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 039145E42993124800257B3E /* SystemConfiguration.framework */; };
 		039145E82993179300257B3E /* GetCommissionerNodeIdCommand.mm in Sources */ = {isa = PBXBuildFile; fileRef = 039145E62993179300257B3E /* GetCommissionerNodeIdCommand.mm */; };
 		039145E92993179300257B3E /* GetCommissionerNodeIdCommand.h in Headers */ = {isa = PBXBuildFile; fileRef = 039145E72993179300257B3E /* GetCommissionerNodeIdCommand.h */; };
 		039145EC29931ABF00257B3E /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 039145EA29931A4900257B3E /* Security.framework */; };

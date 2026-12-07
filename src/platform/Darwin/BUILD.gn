@@ -39,11 +39,11 @@ config("darwin_config") {
     "CoreBluetooth.framework",
     "Foundation.framework",
     "Network.framework",
+    "SystemConfiguration.framework",
   ]
 
   if (current_os == "mac") {
     frameworks += [
-      "SystemConfiguration.framework",
       "CoreWLAN.framework",
       "IOKit.framework",
     ]
