@@ -18,6 +18,7 @@
 
 #include "AllDevicesServer.h"
 #include "AllDevicesLight.h"
+#include "AllDevicesWindowCovering.h"
 #include "AppTaskCommon.h"
 #include "FabricTableDelegate.h"
 
@@ -208,6 +209,18 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
                 },
                 DimmableLoad::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
         });
+    }
+
+    if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING)
+    {
+        for (const auto & variant : WindowCoveringVariants())
+        {
+            deviceFactory.RegisterCreator(variant.name, [makeConfig = variant.makeConfig]() {
+                return NoHooksDeviceFactory::MakeDevice<TelinkWindowCovering>(
+                    WindowCovering::Context{ .timerDelegate = gTimerDelegate },
+                    SimulatedWindowCovering::Context{ .groupDataProvider = gGroupDataProvider }, makeConfig());
+            });
+        }
     }
 
     if (!deviceFactory.IsValidDevice(gDeviceType))
