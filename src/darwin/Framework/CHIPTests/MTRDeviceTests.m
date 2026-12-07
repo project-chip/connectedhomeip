@@ -6814,7 +6814,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
     delegate.pretendThreadEnabled = YES;
-    delegate.subscriptionMaxIntervalOverride = @(20); // larger than kTimeoutInSeconds so empty reports do not clear subscription pool sooner
 
     XCTestExpectation * subscriptionExpectation = [self expectationWithDescription:@"Subscription work completed"];
     delegate.onReportEnd = ^{
@@ -6839,7 +6838,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     // This has to happen on the delegate queue: _clearSubscriptionPoolWork notifies
     // delegates asynchronously, so the notification for the initial subscription is
     // still queued there and would otherwise run the handler we are installing.
-    XCTestExpectation * subscriptionPoolWorkCompleteForTriggerTestExpectation = [self expectationWithDescription:@"_triggerResubscribeWithReason work completed"];
+    XCTestExpectation * subscriptionPoolWorkCompleteForTriggerTestExpectation = [self expectationWithDescription:@"subscription work completed"];
     __weak __auto_type weakDelegate = delegate;
     dispatch_sync(queue, ^{
         delegate.onSubscriptionPoolWorkComplete = ^{
@@ -6849,8 +6848,8 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         };
     });
 
-    // Now that subscription is established and live, ReadClient->mIsResubscriptionScheduled should be false, and _handleResubscriptionNeededWithDelayOnDeviceQueue can simulate the code path that leads to ReadClient->TriggerResubscribeIfScheduled() returning false, and exercise the edge case
-    [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
+    // The live ReadClient has no resubscribe scheduled, so this makes TriggerResubscribeIfScheduled return false.
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
 
     [self waitForExpectations:@[ subscriptionPoolWorkCompleteForTriggerTestExpectation ] timeout:kTimeoutInSeconds];
 }
@@ -6902,7 +6901,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
     });
 
-    [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
     [device _deviceMayBeReachable];
 
     [self waitForExpectations:@[ subscriptionResetExpectation ] timeout:kTimeoutInSeconds];
@@ -6955,8 +6954,13 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
     });
 
-    [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
-    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 1);
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+    // The timer can't run on the blocked device queue, so the work stays Waiting.
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 
     // removeDevice invalidates the device. Our own reference keeps it alive, because deallocating it
     // would also release the slot.
@@ -7032,58 +7036,54 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
 - (void)test048e_MTRDeviceSubscriptionPoolSlotOfNewerWorkKeptWhenResubscriptionWorkRunsLate
 {
-    // The reachability check hands the slot to new subscription work before the old work finishes.
-    // The old work must not release the new work's slot.
-    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    // A stale step queued behind a reachability check must not free the slot of the new work that check starts.
     dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
-
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
     // Otherwise _deviceMayBeReachable is ignored right after a report.
     delegate.activeCommunicationThresholdOverride = @(0);
     delegate.pretendThreadEnabled = YES;
-
-    XCTestExpectation * subscriptionExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Initial subscription established" onEstablished:nil];
-
-    [device setDelegate:delegate queue:queue];
-
-    [self waitForExpectations:@[ subscriptionExpectation ] timeout:60];
-
-    [sController syncRunOnWorkQueue:^{
-        ;
-    } error:nil];
-    [device unitTestSyncRunOnDeviceQueue:^{
-        ;
-    }];
-    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
 
     NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
 
-    // Delegate callbacks arrive in order, so the release count seen by the reachable callback
-    // is the number of slots given back before the subscription was established.
-    XCTestExpectation * resubscriptionDequeuedExpectation = [self expectationWithDescription:@"ReadClient resubscription pool work dequeued"];
-    XCTestExpectation * resubscribedExpectation = [self expectationWithDescription:@"Device subscribed again after _deviceMayBeReachable"];
+    // Callbacks arrive in order, so this counts the slots freed before the new subscription is established.
+    XCTestExpectation * firstDequeueExpectation = [self expectationWithDescription:@"Resubscription work took its slot"];
+    dispatch_semaphore_t newWorkTookSlot = dispatch_semaphore_create(0);
+    __block NSUInteger poolDequeueCount = 0;
     __block NSUInteger poolSlotReleaseCount = 0;
     __block NSUInteger poolSlotReleaseCountWhenSubscribed = 0;
-    __weak __auto_type weakDelegate = delegate;
     dispatch_sync(queue, ^{
-        delegate.onReportEnd = nil;
         delegate.onSubscriptionPoolDequeue = ^{
-            __strong __auto_type strongDelegate = weakDelegate;
-            strongDelegate.onSubscriptionPoolDequeue = nil;
-            [resubscriptionDequeuedExpectation fulfill];
+            poolDequeueCount++;
+            if (poolDequeueCount == 1) {
+                [firstDequeueExpectation fulfill];
+            } else if (poolDequeueCount == 2) {
+                dispatch_semaphore_signal(newWorkTookSlot);
+            }
         };
         delegate.onSubscriptionPoolWorkComplete = ^{
             poolSlotReleaseCount++;
         };
-        delegate.onReachable = ^{
-            __strong __auto_type strongDelegate = weakDelegate;
-            strongDelegate.onReachable = nil;
-            poolSlotReleaseCountWhenSubscribed = poolSlotReleaseCount;
-            [resubscribedExpectation fulfill];
-        };
+    });
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after _deviceMayBeReachable" onEstablished:^{
+        poolSlotReleaseCountWhenSubscribed = poolSlotReleaseCount;
+    }];
+
+    // Block the device queue so the timer can't run until the Matter queue is blocked.
+    dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(deviceQueueBlocker);
+    }];
+    dispatch_async(device.queue, ^{
+        dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
     });
 
-    // Hold the Matter queue so the check runs before the resubscription work's step there.
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+
     dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
     [self addTeardownBlock:^{
         dispatch_semaphore_signal(matterQueueBlocker);
@@ -7092,31 +7092,33 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
     } errorHandler:nil];
 
+    // Queued on the Matter queue ahead of the work's step.
     [device _deviceMayBeReachable];
 
-    // Make sure the new subscription work holds the slot before the resubscription work's
-    // step runs on the Matter queue.
+    // Hold the Matter queue until the new work has its slot, so the stale step runs while that slot is held.
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(newWorkTookSlot);
+    }];
+    __block long newWorkSlotWaitResult = -1;
+    __block BOOL newWorkHeldSlot = NO;
     [sController asyncDispatchToMatterQueue:^{
-        [device unitTestSyncRunOnDeviceQueue:^{
-            ;
-        }];
+        newWorkSlotWaitResult = dispatch_semaphore_wait(newWorkTookSlot, dispatch_time(DISPATCH_TIME_NOW, kTimeoutInSeconds * NSEC_PER_SEC));
+        newWorkHeldSlot = [device unitTestHoldsSubscriptionPoolSlot];
     } errorHandler:nil];
 
-    [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
-
-    [self waitForExpectations:@[ resubscriptionDequeuedExpectation ] timeout:kTimeoutInSeconds];
-
-    [device unitTestSyncRunOnDeviceQueue:^{
-        ;
-    }];
-    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 1);
+    dispatch_semaphore_signal(deviceQueueBlocker);
+    [self waitForExpectations:@[ firstDequeueExpectation ] timeout:kTimeoutInSeconds];
+    XCTAssertTrue([device unitTestHoldsSubscriptionPoolSlot]);
 
     dispatch_semaphore_signal(matterQueueBlocker);
 
     [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
 
-    // The only release expected is the check taking the slot from the resubscription work.
+    XCTAssertEqual(newWorkSlotWaitResult, 0, @"the new work did not take its slot");
+    XCTAssertTrue(newWorkHeldSlot);
+    // The only release expected is the check cancelling the first work.
     XCTAssertEqual(poolSlotReleaseCountWhenSubscribed, 1, @"subscription pool slot of the new subscription work released before the subscription was established");
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
 }
 
 - (void)test048g_MTRDeviceSubscriptionPoolSlotReleasedAfterSuspendRacesResubscriptionNeeded
@@ -7145,15 +7147,13 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
 
-    XCTestExpectation * resubscriptionDequeuedExpectation = [self expectationWithDescription:@"ReadClient resubscription pool work dequeued"];
+    __block NSUInteger poolDequeueCount = 0;
     XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"Subscription reset by controller suspend"];
     __weak __auto_type weakDelegate = delegate;
     dispatch_sync(queue, ^{
         delegate.onReportEnd = nil;
         delegate.onSubscriptionPoolDequeue = ^{
-            __strong __auto_type strongDelegate = weakDelegate;
-            strongDelegate.onSubscriptionPoolDequeue = nil;
-            [resubscriptionDequeuedExpectation fulfill];
+            poolDequeueCount++;
         };
     });
     delegate.onSubscriptionReset = ^{
@@ -7162,7 +7162,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         [subscriptionResetExpectation fulfill];
     };
 
-    // Hold the device queue so the suspend lands before the resubscription work is scheduled.
+    // Hold the device queue so the suspend lands before the resubscription work can start.
     dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
     [self addTeardownBlock:^{
         dispatch_semaphore_signal(deviceQueueBlocker);
@@ -7188,16 +7188,13 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     dispatch_semaphore_signal(deviceQueueBlocker);
 
-    [self waitForExpectations:@[ resubscriptionDequeuedExpectation ] timeout:kTimeoutInSeconds];
-
-    [device unitTestSyncRunOnDeviceQueue:^{
-        ;
-    }];
-    [sController syncRunOnWorkQueue:^{
-        ;
-    } error:nil];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
     XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Idle");
     XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+    dispatch_sync(queue, ^{
+        XCTAssertEqual(poolDequeueCount, 0, @"resubscription work cancelled by the suspend took a slot");
+    });
 
     XCTestExpectation * resubscribedExpectation = [self expectationWithDescription:@"Device subscribed again after resume"];
     delegate.onReachable = ^{
@@ -7245,8 +7242,13 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
     });
 
-    [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
-    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 1);
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+    // The timer can't run on the blocked device queue, so the work stays Waiting.
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 
     [sController asyncDispatchToMatterQueue:^{
         dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
@@ -7301,7 +7303,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     // Hold the Matter queue so the resubscribe request queued next runs after the invalidate but
     // before the ReadClient teardown.
     dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
-    dispatch_semaphore_t resubscriptionDequeued = dispatch_semaphore_create(0);
     [self addTeardownBlock:^{
         dispatch_semaphore_signal(matterQueueBlocker);
     }];
@@ -7309,15 +7310,11 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
     } errorHandler:nil];
 
-    // Keep the Matter queue busy until the resubscription work has its slot, so it gets the slot
-    // before the ReadClient teardown.
-    __block long resubscriptionDequeueWaitResult = -1;
+    // The ReadClient asks to resubscribe after invalidate but before the teardown; that must create no work.
+    __block NSString * stateAfterResubscriptionNeeded = nil;
     [sController asyncDispatchToMatterQueue:^{
         [device _handleResubscriptionNeededWithDelay:@(0)];
-        resubscriptionDequeueWaitResult = dispatch_semaphore_wait(resubscriptionDequeued, dispatch_time(DISPATCH_TIME_NOW, kTimeoutInSeconds * NSEC_PER_SEC));
-        [device unitTestSyncRunOnDeviceQueue:^{
-            ;
-        }];
+        stateAfterResubscriptionNeeded = [device unitTestSubscriptionWorkStateName];
     } errorHandler:nil];
 
     // removeDevice invalidates the device. Our own reference keeps it alive, because deallocating it
@@ -7329,8 +7326,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     __auto_type * invalidatedDelegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
     invalidatedDelegate.pretendThreadEnabled = YES;
     invalidatedDelegate.skipSetupSubscription = YES;
+    __block NSUInteger poolDequeueCount = 0;
     invalidatedDelegate.onSubscriptionPoolDequeue = ^{
-        dispatch_semaphore_signal(resubscriptionDequeued);
+        poolDequeueCount++;
     };
     [device setDelegate:invalidatedDelegate queue:queue];
     XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
@@ -7344,7 +7342,13 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [sController syncRunOnWorkQueue:^{
         ;
     } error:nil];
-    XCTAssertEqual(resubscriptionDequeueWaitResult, 0, @"ReadClient resubscription work did not take its slot before the ReadClient teardown");
+    [device unitTestSyncRunOnDeviceQueue:^{
+        ;
+    }];
+    XCTAssertEqualObjects(stateAfterResubscriptionNeeded, @"Idle", @"an invalidated device created subscription work");
+    dispatch_sync(queue, ^{
+        XCTAssertEqual(poolDequeueCount, 0);
+    });
     XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
     XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 }
@@ -7495,8 +7499,8 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
 - (void)test048k_MTRDeviceSubscriptionRetriedOnceWhenSubscriptionEndsBeforeResubscriptionWorkGetsSlot
 {
-    // The subscription ends (OnDone) while resubscription work still waits for its slot.
-    // The device must subscribe again exactly once and release every slot.
+    // The subscription ends while resubscription work still waits. The retry joins that work, so the device
+    // subscribes again exactly once.
     dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
     delegate.pretendThreadEnabled = YES;
@@ -7504,9 +7508,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
 
-    // Both the resubscription work and the retry go through the pool.
-    XCTestExpectation * poolWorkDequeuedExpectation = [self expectationWithDescription:@"Resubscription and retry pool work dequeued"];
-    poolWorkDequeuedExpectation.expectedFulfillmentCount = 2;
+    XCTestExpectation * poolWorkDequeuedExpectation = [self expectationWithDescription:@"Subscription work dequeued once"];
     __block NSUInteger subscriptionSetupCount = 0;
     dispatch_sync(queue, ^{
         delegate.onSubscriptionPoolDequeue = ^{
@@ -7528,8 +7530,13 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
     });
 
-    [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
-    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 1);
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+    // The timer can't run on the blocked device queue, so the work stays Waiting.
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 
     [sController asyncDispatchToMatterQueue:^{
         [device unitTestEndSubscriptionAsReadClientGivingUp];
@@ -7729,8 +7736,13 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
             dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
         });
 
-        [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
-        XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 1, @"cycle %d", cycle);
+        [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+        // The timer can't run on the blocked device queue, so the work stays Waiting.
+        [sController syncRunOnWorkQueue:^{
+            ;
+        } error:nil];
+        XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting", @"cycle %d", cycle);
+        XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount, @"cycle %d", cycle);
 
         [sController suspend];
 
@@ -7785,7 +7797,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
     });
 
-    [device _handleResubscriptionNeededWithDelayOnDeviceQueue:@(0)];
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
 
     [self addTeardownBlock:^{
         [sController resume];
@@ -7815,7 +7827,12 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     };
 
     [sController resume];
-    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 2, @"resume did not queue its subscription work behind the stale work");
+    // The resume's request replaces the stale work rather than queueing a second item behind it.
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount, @"resume queued a second work item");
 
     dispatch_semaphore_signal(deviceQueueBlocker);
 
@@ -7859,7 +7876,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     NSUInteger baselinePoolItemCount = controller.concurrentSubscriptionPool.itemCount;
 
     NSMutableArray<XCTestExpectation *> * subscriptionResetExpectations = [NSMutableArray array];
-    NSMutableArray<XCTestExpectation *> * resubscriptionDequeuedExpectations = [NSMutableArray array];
+    __block NSUInteger staleWorkDequeueCount = 0;
     for (NSUInteger i = 0; i < devices.count; i++) {
         MTRDeviceTestDelegate * delegate = delegates[i];
         __weak __auto_type weakDelegate = delegate;
@@ -7876,18 +7893,14 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
             continue;
         }
 
-        XCTestExpectation * resubscriptionDequeuedExpectation = [self expectationWithDescription:[NSString stringWithFormat:@"ReadClient resubscription pool work of device %lu dequeued", (unsigned long) i]];
-        [resubscriptionDequeuedExpectations addObject:resubscriptionDequeuedExpectation];
         dispatch_sync(queue, ^{
             delegate.onSubscriptionPoolDequeue = ^{
-                __strong __auto_type strongDelegate = weakDelegate;
-                strongDelegate.onSubscriptionPoolDequeue = nil;
-                [resubscriptionDequeuedExpectation fulfill];
+                staleWorkDequeueCount++;
             };
         });
 
         // The delay makes the suspend land before the work gets its slot.
-        [devices[i] _handleResubscriptionNeededWithDelayOnDeviceQueue:@(2000)];
+        [devices[i] unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(2000)];
     }
 
     [self addTeardownBlock:^{
@@ -7897,8 +7910,18 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     [self waitForExpectations:subscriptionResetExpectations timeout:kTimeoutInSeconds];
 
-    // The resubscription work only dequeues after its 2000 ms delay.
-    [self waitForExpectations:resubscriptionDequeuedExpectations timeout:(2 + kTimeoutInSeconds)];
+    // Wait past the 2000 ms delay: the suspend cancelled this work, so its timer must start nothing.
+    XCTestExpectation * delayElapsedExpectation = [self expectationWithDescription:@"Stale work's delay elapsed"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), queue, ^{
+        [delayElapsedExpectation fulfill];
+    });
+    [self waitForExpectations:@[ delayElapsedExpectation ] timeout:kTimeoutInSeconds];
+    dispatch_sync(queue, ^{
+        XCTAssertEqual(staleWorkDequeueCount, 0, @"work cancelled by the suspend took a slot");
+        for (MTRDeviceTestDelegate * delegate in delegates) {
+            delegate.onSubscriptionPoolDequeue = nil;
+        }
+    });
 
     for (MTRDevice * device in devices) {
         [self _waitForSubscriptionWorkOfDevice:device controller:controller];
@@ -7920,6 +7943,424 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
     }
     XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+}
+
+- (void)test048r_MTRDeviceSubscriptionPoolSlotKeptWhenUnsolicitedMessageArrivesDuringSetup
+{
+    // An unsolicited message, e.g. a keepalive for a subscription dropped at suspend, reaches a ReadClient
+    // still priming. It must not free the slot the resume's setup holds.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"Subscription reset by controller suspend"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onSubscriptionReset = ^{
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onSubscriptionReset = nil;
+        [subscriptionResetExpectation fulfill];
+    };
+
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    [sController suspend];
+
+    [self waitForExpectations:@[ subscriptionResetExpectation ] timeout:kTimeoutInSeconds];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+
+    // Delegate callbacks arrive in order, so the release count at establishment shows
+    // whether a slot was released early.
+    __block NSUInteger poolSlotReleaseCount = 0;
+    __block NSUInteger poolSlotReleaseCountWhenSubscribed = 0;
+    dispatch_sync(queue, ^{
+        delegate.onSubscriptionPoolWorkComplete = ^{
+            poolSlotReleaseCount++;
+        };
+    });
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after resume" onEstablished:^{
+        poolSlotReleaseCountWhenSubscribed = poolSlotReleaseCount;
+    }];
+
+    // This callback runs on the Matter queue under the device lock, so send the message in the next block,
+    // before the device's reply arrives.
+    __block NSUInteger subscriptionSetupCount = 0;
+    __block NSUInteger unsolicitedMessageCount = 0;
+    __block MTRInternalDeviceState internalStateWhenUnsolicitedMessageHandled = MTRInternalDeviceStateUnsubscribed;
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+        if (subscriptionSetupCount != 1) {
+            return;
+        }
+        [sController asyncDispatchToMatterQueue:^{
+            [device _handleUnsolicitedMessageFromPublisher];
+            internalStateWhenUnsolicitedMessageHandled = [device _getInternalState];
+            unsolicitedMessageCount++;
+        } errorHandler:nil];
+    };
+
+    [sController resume];
+
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    XCTAssertEqual(unsolicitedMessageCount, 1);
+    XCTAssertEqual(internalStateWhenUnsolicitedMessageHandled, MTRInternalDeviceStateSubscribing, @"unsolicited message was not handled while the subscription was being set up");
+    XCTAssertEqual(poolSlotReleaseCountWhenSubscribed, 0, @"subscription pool slot released before the subscription was established");
+    XCTAssertEqual(subscriptionSetupCount, 1);
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+}
+
+- (void)_assertNoSubscriptionWorkForDevice:(MTRDevice *)device controller:(MTRDeviceController *)controller baselinePoolItemCount:(NSUInteger)baselinePoolItemCount
+{
+    // Every subscription-work test ends here: no work item, no slot, and the pool back where it started.
+    [self _waitForSubscriptionWorkOfDevice:device controller:controller];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Idle");
+    XCTAssertFalse([device unitTestHoldsSubscriptionPoolSlot]);
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+}
+
+- (void)test048s_MTRDeviceSubscribesAfterSuspendResumeWhileResetRetryWaits
+{
+    // A reset retry is waiting across a suspend and resume. The device must subscribe exactly once and free the slot.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    // Hold the device queue so the reset retry stays Waiting across the suspend and resume.
+    dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(deviceQueueBlocker);
+    }];
+    dispatch_async(device.queue, ^{
+        dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
+    });
+
+    __block NSString * stateAfterReset = nil;
+    [sController syncRunOnWorkQueue:^{
+        [device _handleSubscriptionReset:nil];
+        stateAfterReset = [device unitTestSubscriptionWorkStateName];
+    } error:nil];
+    XCTAssertEqualObjects(stateAfterReset, @"Waiting");
+
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    [sController suspend];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+
+    __block NSUInteger subscriptionSetupCount = 0;
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+    };
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after resume" onEstablished:nil];
+
+    [sController resume];
+    dispatch_semaphore_signal(deviceQueueBlocker);
+
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+
+    XCTAssertEqual(subscriptionSetupCount, 1);
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+}
+
+- (void)test048t_MTRDeviceSubscribesWhenResumeRunsBeforeSuspendTeardown
+{
+    // Resume can run before suspend's teardown on the Matter queue. It must decide after the teardown, or it
+    // sees the old subscription and asks for nothing.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    __block NSUInteger subscriptionSetupCount = 0;
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+    };
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after resume" onEstablished:nil];
+
+    dispatch_semaphore_t matterQueueBlocked = dispatch_semaphore_create(0);
+    dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(matterQueueBlocker);
+    }];
+    [sController asyncDispatchToMatterQueue:^{
+        dispatch_semaphore_signal(matterQueueBlocked);
+        dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
+    } errorHandler:nil];
+    XCTAssertEqual(dispatch_semaphore_wait(matterQueueBlocked, dispatch_time(DISPATCH_TIME_NOW, kTimeoutInSeconds * NSEC_PER_SEC)), 0);
+
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    [sController suspend];
+    [sController resume];
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished, @"suspend's teardown ran before the Matter queue was released");
+
+    dispatch_semaphore_signal(matterQueueBlocker);
+
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+
+    XCTAssertEqual(subscriptionSetupCount, 1);
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+}
+
+- (void)test048u_MTRDeviceEnsureSubscribedMovesWaitingWorkToNow
+{
+    // Adding a delegate while a long retry waits must start the work now, not add a second item or wait.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    // Replace the reset's short retry with a 60 s wait, as a busy device would ask for.
+    __block NSString * stateAfterReset = nil;
+    __block uint64_t workIDAfterReset = 0;
+    [device unitTestResetSubscription];
+    [sController syncRunOnWorkQueue:^{
+        [device unitTestCancelSubscriptionWork];
+        [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(60 * 1000)];
+    } error:nil];
+    [sController syncRunOnWorkQueue:^{
+        stateAfterReset = [device unitTestSubscriptionWorkStateName];
+        workIDAfterReset = [device unitTestSubscriptionWorkID];
+    } error:nil];
+    XCTAssertEqualObjects(stateAfterReset, @"Waiting");
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+
+    __block NSUInteger subscriptionSetupCount = 0;
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+    };
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after a delegate was added" onEstablished:nil];
+
+    NSDate * delegateAddedTime = [NSDate now];
+    __auto_type * secondDelegate = [[MTRDeviceTestDelegate alloc] init];
+    // The setup-started hook goes to whichever delegate the device calls first.
+    secondDelegate.onSubscriptionSetupStarted = delegate.onSubscriptionSetupStarted;
+    [device addDelegate:secondDelegate queue:queue];
+    [self addTeardownBlock:^{
+        [device removeDelegate:secondDelegate];
+    }];
+
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:30];
+
+    XCTAssertLessThan([[NSDate now] timeIntervalSinceDate:delegateAddedTime], 30, @"the 60 s wait was not moved to now");
+    XCTAssertEqual(subscriptionSetupCount, 1);
+    XCTAssertNotEqual([device unitTestSubscriptionWorkID], workIDAfterReset);
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+}
+
+- (void)test048v_MTRDeviceAccelerateWithNothingPendingCreatesNoWork
+{
+    // With nothing pending, accelerating triggers must not create work, take a slot or subscribe.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    __block NSUInteger subscriptionSetupCount = 0;
+    __block NSUInteger poolDequeueCount = 0;
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+    };
+    dispatch_sync(queue, ^{
+        delegate.onSubscriptionPoolDequeue = ^{
+            poolDequeueCount++;
+        };
+    });
+
+    __block uint64_t workIDBefore = 0;
+    __block uint64_t workIDAfter = 0;
+    [sController syncRunOnWorkQueue:^{
+        workIDBefore = [device unitTestSubscriptionWorkID];
+        [device nodeMayBeAdvertisingOperational];
+        [device _handleUnsolicitedMessageFromPublisher];
+        workIDAfter = [device unitTestSubscriptionWorkID];
+    } error:nil];
+
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    XCTAssertEqual(workIDAfter, workIDBefore);
+    XCTAssertEqual(subscriptionSetupCount, 0);
+    dispatch_sync(queue, ^{
+        XCTAssertEqual(poolDequeueCount, 0);
+    });
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+}
+
+- (void)test048z_MTRDeviceUnsolicitedMessageLeavesWaitingWorkAlone
+{
+    // The ReadClient resubscribes on its own right after this callback, so work already waiting
+    // keeps its place and runs at its own time.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    __block NSUInteger poolDequeueCount = 0;
+    __block NSUInteger subscriptionSetupCount = 0;
+    XCTestExpectation * dequeuedExpectation = [self expectationWithDescription:@"Waiting work took its slot"];
+    dispatch_sync(queue, ^{
+        delegate.onSubscriptionPoolDequeue = ^{
+            if (poolDequeueCount++ == 0) {
+                [dequeuedExpectation fulfill];
+            }
+        };
+    });
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+    };
+
+    // Hold the device queue so the work stays Waiting.
+    dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(deviceQueueBlocker);
+    }];
+    dispatch_async(device.queue, ^{
+        dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
+    });
+
+    __block NSString * stateAfter = nil;
+    __block uint64_t workIDBefore = 0;
+    __block uint64_t workIDAfter = 0;
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+    [sController syncRunOnWorkQueue:^{
+        workIDBefore = [device unitTestSubscriptionWorkID];
+        [device _handleUnsolicitedMessageFromPublisher];
+        stateAfter = [device unitTestSubscriptionWorkStateName];
+        workIDAfter = [device unitTestSubscriptionWorkID];
+    } error:nil];
+    [sController syncRunOnWorkQueue:^{
+    } error:nil];
+    XCTAssertEqualObjects(stateAfter, @"Waiting");
+    XCTAssertEqual(workIDAfter, workIDBefore, @"an unsolicited message changed the waiting work");
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+
+    dispatch_semaphore_signal(deviceQueueBlocker);
+    [self waitForExpectations:@[ dequeuedExpectation ] timeout:kTimeoutInSeconds];
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    dispatch_sync(queue, ^{
+        XCTAssertEqual(poolDequeueCount, 1);
+    });
+    XCTAssertEqual(subscriptionSetupCount, 0);
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+}
+
+- (void)test048x_MTRDeviceOverlappingRequestsCreateOneSubscription
+{
+    // Teardowns and requests queued back to back must end in one subscription: stale work and stale CASE
+    // completions must not create ReadClients.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    delegate.activeCommunicationThresholdOverride = @(0);
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    __block NSUInteger readClientCreatedCount = 0;
+    delegate.onReadClientCreated = ^{
+        readClientCreatedCount++;
+    };
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again" onEstablished:nil];
+
+    // Queue everything behind one blocked Matter-queue turn, so it all lands before any CASE completes.
+    dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(matterQueueBlocker);
+    }];
+    [sController asyncDispatchToMatterQueue:^{
+        dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
+    } errorHandler:nil];
+
+    for (int i = 0; i < 3; i++) {
+        [device _deviceMayBeReachable];
+        [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+        [sController asyncDispatchToMatterQueue:^{
+            [device nodeMayBeAdvertisingOperational];
+        } errorHandler:nil];
+    }
+
+    dispatch_semaphore_signal(matterQueueBlocker);
+
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    XCTAssertEqual(readClientCreatedCount, 1);
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+}
+
+- (void)test048y_MTRDeviceSubscriptionWorkReleasesSlotWhenInvalidatedWhileRunning
+{
+    // invalidate during setup must free the slot at once and leave nothing pending.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"Subscription reset by controller suspend"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onSubscriptionReset = ^{
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onSubscriptionReset = nil;
+        [subscriptionResetExpectation fulfill];
+    };
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    [sController suspend];
+    [self waitForExpectations:@[ subscriptionResetExpectation ] timeout:kTimeoutInSeconds];
+
+    // This callback runs on the Matter queue under the device lock, so check the slot here and invalidate
+    // from another queue.
+    XCTestExpectation * invalidatedExpectation = [self expectationWithDescription:@"Device invalidated during setup"];
+    __block BOOL heldSlotDuringSetup = NO;
+    __block NSUInteger subscriptionSetupCount = 0;
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+        if (subscriptionSetupCount != 1) {
+            return;
+        }
+        heldSlotDuringSetup = (sController.concurrentSubscriptionPool.itemCount == baselinePoolItemCount + 1);
+        // removeDevice invalidates the device. Our own reference keeps it alive, because deallocating it
+        // would also release the slot.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            [sController removeDevice:device];
+            [invalidatedExpectation fulfill];
+        });
+    };
+
+    [sController resume];
+
+    [self waitForExpectations:@[ invalidatedExpectation ] timeout:60];
+
+    XCTAssertTrue(heldSlotDuringSetup, @"the resume's work did not hold a slot during setup");
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    XCTAssertEqual(subscriptionSetupCount, 1, @"invalidated device set up another subscription");
 }
 
 - (void)test049_CorrectTimeOnDevice
@@ -8812,7 +9253,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     // timer can't run its Matter-queue block before the queue is blocked.
     for (int i = 0; i < (supersedeWhileBlocked ? 0 : 3); i++) {
         [controller syncRunOnWorkQueue:^{
-            device.reattemptingSubscription = NO;
+            [device unitTestCancelSubscriptionWork];
             finalResetTime = [NSDate now];
             [device _handleSubscriptionReset:nil];
         } error:nil];
@@ -8820,14 +9261,14 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     if (blockSeconds > 0 || supersedeWhileBlocked) {
         [controller syncRunOnWorkQueue:^{
             if (supersedeWhileBlocked) {
-                device.reattemptingSubscription = NO;
+                [device unitTestCancelSubscriptionWork];
                 [device _handleSubscriptionReset:nil];
             }
             [NSThread sleepForTimeInterval:blockSeconds];
             if (supersedeWhileBlocked) {
                 // Supersede only once the timer has queued its Matter-queue block, so the on-queue check is what rejects it.
                 XCTAssertEqual(dispatch_semaphore_wait(reattemptDispatched, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)), 0);
-                device.reattemptingSubscription = NO;
+                [device unitTestCancelSubscriptionWork];
                 finalResetTime = [NSDate now];
                 [device _handleSubscriptionReset:nil];
             }
@@ -8898,7 +9339,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     for (int i = 0; i < 3; i++) {
         [controller syncRunOnWorkQueue:^{
-            device.reattemptingSubscription = NO;
+            [device unitTestCancelSubscriptionWork];
             [device _handleSubscriptionReset:nil];
         } error:nil];
     }
