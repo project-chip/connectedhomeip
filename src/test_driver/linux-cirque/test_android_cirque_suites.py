@@ -1997,6 +1997,8 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
             saved = sorted(os.listdir(log_dir))
         self.assertEqual(diag_calls, [])
         self.assertEqual(harness.query_api.call_count, 2)
+        cmds = [call.args[1][2] for call in harness.query_api.call_args_list]
+        self.assertIn('timeout 15 adb logcat -d -t 2000', cmds)
         self.assertTrue(any('logcat-tail.log' in name for name in saved))
         self.assertTrue(any('emulator.log' in name for name in saved))
 
@@ -2260,11 +2262,16 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
                 harness._boot_emulator_container_fallback.assert_not_called()
 
     def test_polling_commands_have_shell_timeout_guards(self):
+        bounded_adb_cmds = tuple(
+            cmd for cmd, _suffix in BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS if 'adb ' in cmd
+        )
+        self.assertTrue(bounded_adb_cmds)
         for cmd in (
             BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD,
             BASE_MOD.COMMISSION_LOGCAT_POLL_CMD,
             BASE_MOD.UI_DUMP_CMD,
             CASTING_MOD.CASTING_UI_DUMP_CMD,
+            *bounded_adb_cmds,
         ):
             self.assertRegex(cmd, r'^timeout\s+\d+\s+adb\b')
 
@@ -2593,7 +2600,7 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         )
         self.assertFalse(CASTING_MOD.tv_mdns_has_registered_matterd(unbound_renamed_unreg))
 
-    def test_casting_fail_fast_dialog_latch_route_dedup_and_parallel_boot(self):
+    def test_casting_fail_fast_dialog_latch_route_dedup_and_sequential_boot(self):
         # M40: fail-fast on CastingPlayer connection error and latch dialog_accepted=True.
         harness = CASTING_MOD.AndroidTvCastingTest({})
         harness.logger = logging.getLogger('test_casting_fail_fast')
@@ -2664,11 +2671,19 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         self.assertIn('ip rule show pref 91', wifi_cmds[0])
         self.assertIn('iptables -C INPUT', wifi_cmds[0])
 
-        # M41: _init_and_connect_casting_emulators reuses _try_rest_emulator_init + _assert_emulator_radio_path in parallel.
+        # M41: _init_and_connect_casting_emulators reuses _try_rest_emulator_init + _assert_emulator_radio_path sequentially.
         boot_calls = []
+        caller_thread = threading.current_thread()
+        boot_threads = []
         harness3 = CASTING_MOD.AndroidTvCastingTest({})
-        harness3.logger = logging.getLogger('test_parallel_boot')
-        harness3._try_rest_emulator_init = lambda dev_id, _t: boot_calls.append(('init', dev_id)) or True
+        harness3.logger = logging.getLogger('test_sequential_boot')
+        harness3._try_rest_emulator_init = (
+            lambda dev_id, _t: (
+                boot_threads.append(threading.current_thread()),
+                boot_calls.append(('init', dev_id)),
+            )
+            and True
+        )
         harness3._ensure_emulator_wifi_ready = (
             lambda dev_id, expected_ip=None: boot_calls.append(('wifi', dev_id, expected_ip)) or True
         )
@@ -2678,64 +2693,41 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
             {'id': 'cast-1', 'description': {'ipv4_addr': '10.0.1.12'}},
         ])
         self.assertEqual(
-            set(boot_calls),
-            {
+            boot_calls,
+            [
                 ('init', 'tv-1'),
                 ('wifi', 'tv-1', '10.0.1.11'),
                 ('radio', 'tv-1'),
                 ('init', 'cast-1'),
                 ('wifi', 'cast-1', '10.0.1.12'),
                 ('radio', 'cast-1'),
-            },
+            ],
         )
+        self.assertEqual(boot_threads, [caller_thread, caller_thread])
 
+        # Sequential boot stops immediately on first emulator failure without starting subsequent emulators.
         harness4 = CASTING_MOD.AndroidTvCastingTest({})
-        harness4.logger = logging.getLogger('test_parallel_boot_timeout')
-        release_event = threading.Event()
-        harness4._init_single_casting_emulator = lambda _dev: release_event.wait(timeout=2.0)
-        try:
-            with (
-                mock.patch.object(CASTING_MOD, 'ANDROID_BOOT_TIMEOUT_SEC', -59.95),
-                self.assertRaisesRegex(AssertionError, 'Timed out'),
-            ):
-                harness4._init_and_connect_casting_emulators([
-                    {'id': 'tv-1'},
-                    {'id': 'cast-1'},
-                ])
-        finally:
-            release_event.set()
+        harness4.logger = logging.getLogger('test_sequential_boot_fail_fast')
+        started = []
 
-        # M41: fast-fail when one emulator raises while the sibling is still booting (must not block on shutdown).
-        harness5 = CASTING_MOD.AndroidTvCastingTest({})
-        harness5.logger = logging.getLogger('test_parallel_boot_fail_fast')
-        sibling_event = threading.Event()
-
-        def fail_first_block_second(dev):
+        def fail_first_skip_second(dev):
+            started.append(dev['id'])
             if dev['id'] == 'tv-1':
                 raise AssertionError('tv-1 init failed')
-            sibling_event.wait(timeout=5.0)
 
-        harness5._init_single_casting_emulator = fail_first_block_second
-        try:
-            t0 = time.monotonic()
-            with self.assertRaisesRegex(AssertionError, 'tv-1 init failed'):
-                harness5._init_and_connect_casting_emulators([
-                    {'id': 'tv-1'},
-                    {'id': 'cast-1'},
-                ])
-            self.assertLess(time.monotonic() - t0, 1.0)
-        finally:
-            sibling_event.set()
+        harness4._init_single_casting_emulator = fail_first_skip_second
+        with self.assertRaisesRegex(AssertionError, 'tv-1 init failed'):
+            harness4._init_and_connect_casting_emulators([
+                {'id': 'tv-1'},
+                {'id': 'cast-1'},
+            ])
+        self.assertEqual(started, ['tv-1'])
 
-        # Init workers must be daemon threads so a stuck sibling cannot block interpreter exit.
-        harness6 = CASTING_MOD.AndroidTvCastingTest({})
-        harness6.logger = logging.getLogger('test_parallel_boot_daemon')
-        worker_daemon_flags = []
-        harness6._init_single_casting_emulator = lambda _dev: worker_daemon_flags.append(
-            threading.current_thread().daemon
-        )
-        harness6._init_and_connect_casting_emulators([{'id': 'tv-1'}, {'id': 'cast-1'}])
-        self.assertEqual(worker_daemon_flags, [True, True])
+        # Empty devices list is a no-op.
+        harness5 = CASTING_MOD.AndroidTvCastingTest({})
+        harness5._init_single_casting_emulator = mock.MagicMock()
+        harness5._init_and_connect_casting_emulators([])
+        harness5._init_single_casting_emulator.assert_not_called()
 
 
 if __name__ == '__main__':
