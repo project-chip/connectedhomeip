@@ -201,7 +201,7 @@ $ rm -rf /tmp/chip_*
 ```
 $ cd ~/connectedhomeip/examples/jf-admin-app/linux/out/debug
 $ rm -rf jfa_a_kvs && touch jfa_a_kvs
-$ ./jfa-app --capabilities 0x4 --passcode 11022033 --discriminator 3840  --secured-device-port 5533 --rpc-server-port 33033 --KVS jfa_a_kvs
+$ ./jfa-app --capabilities 0x4 --passcode 11022033 --discriminator 3840  --secured-device-port 5533 --secured-commissioner-port 5534 --rpc-server-port 33033 --KVS jfa_a_kvs
 ```
 
 -   Start jf-control-app
@@ -358,7 +358,7 @@ Only the jf-admin-app of Ecosystem A is listed at this point:
 ```
 $ cd ~/connectedhomeip/examples/jf-admin-app/linux/out/debug
 $ rm -rf jfa_b_kvs && touch jfa_b_kvs
-$ ./jfa-app --capabilities 0x4 --passcode 11022055 --discriminator 3841 --secured-device-port 5555 --rpc-server-port 33055 --KVS jfa_b_kvs
+$ ./jfa-app --capabilities 0x4 --passcode 11022055 --discriminator 3841 --secured-device-port 5555 --secured-commissioner-port 5556 --rpc-server-port 33055 --KVS jfa_b_kvs
 ```
 
 -   Start jf-control-app
