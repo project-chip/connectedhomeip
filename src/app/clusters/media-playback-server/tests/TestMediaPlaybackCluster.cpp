@@ -271,7 +271,8 @@ TEST_F(TestMediaPlaybackCluster, AcceptedCommandsWithSomeOptionalCommands)
     MediaPlaybackCluster cluster(
         kTestEndpointId, mDelegate,
         MediaPlaybackCluster::Config{
-            .optionalCommands = MediaPlaybackCluster::OptionalCommandSet().Set<Commands::Next::Id>().Set<Commands::DeactivateTextTrack::Id>(),
+            .optionalCommands =
+                MediaPlaybackCluster::OptionalCommandSet().Set<Commands::Next::Id>().Set<Commands::DeactivateTextTrack::Id>(),
         });
 
     EXPECT_TRUE(IsAcceptedCommandsListEqualTo(cluster,
