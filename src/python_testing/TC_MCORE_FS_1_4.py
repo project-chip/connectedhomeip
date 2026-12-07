@@ -388,18 +388,21 @@ class TC_MCORE_FS_1_4(MatterTestCommissionedDevice):
             else:
                 self.dut_fsa_stdin.write(f"fabricsync sync-device {th_fsa_bridge_th_server_endpoint}\n")
             self.dut_fsa_stdin.flush()
-            # Wait for the synchronization to complete.
-            await asyncio.sleep(5)
 
         self.step(6)
 
-        # Get the list of endpoints on the DUT_FSA_BRIDGE after synchronization
-        dut_fsa_bridge_endpoints_new = set(await self.read_single_attribute_check_success(
-            cluster=Clusters.Descriptor,
-            attribute=Clusters.Descriptor.Attributes.PartsList,
-            node_id=self.dut_node_id,
-            endpoint=0,
-        ))
+        # DUT_FSA adds the endpoint only after it has commissioned and read TH_SERVER_NO_UID.
+        get_dynamic_endpoint_retries = 60
+        dut_fsa_bridge_endpoints_new = set(dut_fsa_bridge_endpoints)
+        while dut_fsa_bridge_endpoints_new == dut_fsa_bridge_endpoints and get_dynamic_endpoint_retries > 0:
+            await asyncio.sleep(0.5)
+            get_dynamic_endpoint_retries -= 1
+            dut_fsa_bridge_endpoints_new = set(await self.read_single_attribute_check_success(
+                cluster=Clusters.Descriptor,
+                attribute=Clusters.Descriptor.Attributes.PartsList,
+                node_id=self.dut_node_id,
+                endpoint=0,
+            ))
 
         # Get the endpoint number for just synced TH_SERVER_NO_UID.
         log.info("Endpoints on DUT_FSA_BRIDGE: old=%s, new=%s", dut_fsa_bridge_endpoints, dut_fsa_bridge_endpoints_new)
