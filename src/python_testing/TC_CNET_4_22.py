@@ -123,11 +123,11 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
         gen_comm = Clusters.GeneralCommissioning
         info = await self.read_single_attribute_check_success(
             endpoint=0, cluster=gen_comm, attribute=gen_comm.Attributes.BasicCommissioningInfo)
-        response = await self.send_single_cmd(
-            endpoint=0, cmd=gen_comm.Commands.ArmFailSafe(expiryLengthSeconds=info.failSafeExpiryLengthSeconds, breadcrumb=0))
-        asserts.assert_equal(response.errorCode, gen_comm.Enums.CommissioningErrorEnum.kOk, "Failed to arm the fail-safe")
 
         try:
+            response = await self.send_single_cmd(
+                endpoint=0, cmd=gen_comm.Commands.ArmFailSafe(expiryLengthSeconds=info.failSafeExpiryLengthSeconds, breadcrumb=0))
+            asserts.assert_equal(response.errorCode, gen_comm.Enums.CommissioningErrorEnum.kOk, "Failed to arm the fail-safe")
             await self._verify_thread_scans()
         finally:
             response = await self.send_single_cmd(endpoint=0, cmd=gen_comm.Commands.ArmFailSafe(expiryLengthSeconds=0, breadcrumb=0))
