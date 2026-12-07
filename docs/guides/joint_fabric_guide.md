@@ -633,6 +633,45 @@ Ecosystem A, together with its cross-signed ICAC:
 [TOO]      }
 ```
 
+-   Check that the ICAC of the jf-admin-app of Ecosystem B is cross-signed by the
+    RCAC of Ecosystem A
+
+Read the RCAC of Ecosystem A from the anchor jf-admin-app (node 1):
+
+```
+>>> operationalcredentials read trusted-root-certificates 1 0
+[TOO]   TrustedRootCertificates: 1 entries
+[TOO]     [1]: rcac_a_bytes
+```
+
+Convert the Ecosystem A RCAC and the `Icac` of node 10 from the admin list above
+(icac_b_bytes) to PEM:
+
+```
+$ chip-cert convert-cert --x509-pem rcac_a_bytes rcac_a.pem
+$ chip-cert convert-cert --x509-pem icac_b_bytes icac_b.pem
+```
+
+The Issuer of the ICAC must be the Subject of the Ecosystem A RCAC, and the
+Authority Key Identifier of the ICAC must be the Subject Key Identifier of the
+RCAC:
+
+```
+$ openssl x509 -in rcac_a.pem -noout -subject -ext subjectKeyIdentifier
+$ openssl x509 -in icac_b.pem -noout -issuer -ext authorityKeyIdentifier
+```
+
+Finally, verify the signature of the ICAC with the Ecosystem A RCAC:
+
+```
+$ openssl verify -CAfile rcac_a.pem icac_b.pem
+icac_b.pem: OK
+```
+
+If the ICAC is not cross-signed by Ecosystem A (for example, it is still the
+original Ecosystem B ICAC), the Issuer differs from the RCAC Subject and
+`openssl verify` fails with `unable to get local issuer certificate`.
+
 On the Ecosystem B Joint Fabric Controller application, the same checks should
 also succeed. Once the JF materials are installed, jf-control-app of Ecosystem B
 runs every command on Fabric A, so use the anchor jf-admin-app (node 1) for the
