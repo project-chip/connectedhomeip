@@ -86,6 +86,10 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)_handleSubscriptionReset:(NSNumber * _Nullable)retryDelay;
 // Must be called on the Matter queue.
 - (void)_handleUnsolicitedMessageFromPublisher;
+- (BOOL)_deviceHasActiveSubscription;
+// Must be called on the Matter queue.
+- (void)_handleConnectivityChange;
+- (void)_readThroughSkipped;
 
 @property (nonatomic, readonly, nullable) NSNumber * highestObservedEventNumber;
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDevice *> * asyncWorkQueue;
@@ -142,6 +146,12 @@ MTR_TESTABLE_DIRECT_MEMBERS
 // Changes whenever the work item does.
 - (uint64_t)unitTestSubscriptionWorkID;
 - (BOOL)unitTestHoldsSubscriptionPoolSlot;
+// The reset path's backoff in seconds; 0 until a reset retry is scheduled.
+- (uint32_t)unitTestLastSubscriptionAttemptWait;
+- (void)unitTestSetLastSubscriptionFailureTime:(NSDate *)date;
+- (void)unitTestSetLastSubscriptionActiveTime:(NSDate *)date;
+// Must be called on the Matter queue.
+- (BOOL)unitTestHasReadClient;
 // Must be called on the Matter queue, with a subscription set up.
 - (void)unitTestEndSubscriptionAsReadClientGivingUp;
 - (MTRDeviceClusterData *)unitTestGetClusterDataForPath:(MTRClusterPath *)path;

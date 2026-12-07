@@ -8418,6 +8418,386 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(subscriptionSetupCount, 1, @"invalidated device set up another subscription");
 }
 
+- (void)test048za_MTRDeviceNonThreadAcceleratedWorkSkipsPool
+{
+    // Only Thread devices use the pool, so a non-Thread device's work moved to now must run without a slot.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = NO;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    __block NSUInteger poolDequeueCount = 0;
+    dispatch_sync(queue, ^{
+        delegate.onSubscriptionPoolDequeue = ^{
+            poolDequeueCount++;
+        };
+    });
+
+    __block NSString * stateBefore = nil;
+    __block uint64_t workIDBefore = 0;
+    __block uint64_t workIDAfter = 0;
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(60 * 1000)];
+    [sController syncRunOnWorkQueue:^{
+        stateBefore = [device unitTestSubscriptionWorkStateName];
+        workIDBefore = [device unitTestSubscriptionWorkID];
+        [device nodeMayBeAdvertisingOperational];
+        workIDAfter = [device unitTestSubscriptionWorkID];
+    } error:nil];
+    XCTAssertEqualObjects(stateBefore, @"Waiting");
+    XCTAssertNotEqual(workIDAfter, workIDBefore);
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    dispatch_sync(queue, ^{
+        XCTAssertEqual(poolDequeueCount, 0, @"a non-Thread device's work went through the subscription pool");
+    });
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+}
+
+- (void)test048zb_MTRDeviceRetryWithNoDelegatesSetsUpNothing
+{
+    // The last delegate goes away while a reset retry waits. When the retry runs it must not subscribe.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    // The teardown's reset schedules a retry after the minimum backoff.
+    [device unitTestResetSubscription];
+    [sController syncRunOnWorkQueue:^{
+    } error:nil];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+
+    [device removeDelegate:delegate];
+
+    // Wait past the minimum backoff, so the retry has had its turn.
+    XCTestExpectation * retryHadItsTurnExpectation = [self expectationWithDescription:@"Retry had its turn"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [retryHadItsTurnExpectation fulfill];
+    });
+    [self waitForExpectations:@[ retryHadItsTurnExpectation ] timeout:kTimeoutInSeconds];
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    // With no delegate, the setup-started hook can't fire, so ask the device directly.
+    __block BOOL hasReadClient = YES;
+    [sController syncRunOnWorkQueue:^{
+        hasReadClient = [device unitTestHasReadClient];
+    } error:nil];
+    XCTAssertFalse(hasReadClient, @"a retry with no delegates set up a subscription");
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+
+    // Leave the device subscribed for the tests that follow.
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Subscribed again with a delegate" onEstablished:nil];
+    [device setDelegate:delegate queue:queue];
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+}
+
+- (void)test048zc_MTRDeviceActiveSubscriptionReportedAfterDeviceMayBeReachable
+{
+    // Clients call _deviceMayBeReachable, then check _deviceHasActiveSubscription on each state callback.
+    // It must go NO after the teardown, then YES for the new subscription, and stay YES.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    delegate.activeCommunicationThresholdOverride = @(0);
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+    XCTAssertTrue([device _deviceHasActiveSubscription]);
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    __block NSMutableArray<NSNumber *> * activeSubscriptionReadings = [NSMutableArray array];
+    XCTestExpectation * activeAgainExpectation = [self expectationWithDescription:@"Active subscription reported again"];
+    __block BOOL sawInactive = NO;
+    __block BOOL fulfilled = NO;
+    dispatch_sync(queue, ^{
+        delegate.onInternalStateChanged = ^{
+            BOOL active = [device _deviceHasActiveSubscription];
+            [activeSubscriptionReadings addObject:@(active)];
+            sawInactive = sawInactive || !active;
+            if (sawInactive && active && !fulfilled) {
+                fulfilled = YES;
+                [activeAgainExpectation fulfill];
+            }
+        };
+    });
+
+    [device _deviceMayBeReachable];
+
+    [self waitForExpectations:@[ activeAgainExpectation ] timeout:60];
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    dispatch_sync(queue, ^{
+        delegate.onInternalStateChanged = nil;
+        NSUInteger firstActive = [activeSubscriptionReadings indexOfObject:@(YES)];
+        XCTAssertNotEqual(firstActive, NSNotFound);
+        for (NSUInteger i = firstActive; i < activeSubscriptionReadings.count; i++) {
+            XCTAssertTrue(activeSubscriptionReadings[i].boolValue, @"active subscription flapped after it was reported: %@", activeSubscriptionReadings);
+        }
+    });
+    XCTAssertTrue([device _deviceHasActiveSubscription]);
+}
+
+- (void)test048zd_MTRDeviceLaterDeadlineDoesNotPostponeWaitingWork
+{
+    // Waiting work keeps its earlier deadline when a later one is requested in the same turn.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    __block NSUInteger poolDequeueCount = 0;
+    XCTestExpectation * dequeuedExpectation = [self expectationWithDescription:@"Work took its slot"];
+    dispatch_sync(queue, ^{
+        delegate.onSubscriptionPoolDequeue = ^{
+            if (poolDequeueCount++ == 0) {
+                [dequeuedExpectation fulfill];
+            }
+        };
+    });
+
+    // Hold the device queue so the work stays Waiting while both requests are made.
+    dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(deviceQueueBlocker);
+    }];
+    dispatch_async(device.queue, ^{
+        dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
+    });
+
+    __block uint64_t workIDAfterFirst = 0;
+    __block uint64_t workIDAfterSecond = 0;
+    [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+    [sController syncRunOnWorkQueue:^{
+        workIDAfterFirst = [device unitTestSubscriptionWorkID];
+        [device unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(30 * 1000)];
+    } error:nil];
+    [sController syncRunOnWorkQueue:^{
+        workIDAfterSecond = [device unitTestSubscriptionWorkID];
+    } error:nil];
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
+    XCTAssertEqual(workIDAfterSecond, workIDAfterFirst, @"a later deadline replaced the earlier one");
+
+    NSDate * releasedTime = [NSDate now];
+    dispatch_semaphore_signal(deviceQueueBlocker);
+    [self waitForExpectations:@[ dequeuedExpectation ] timeout:10];
+    XCTAssertLessThan([[NSDate now] timeIntervalSinceDate:releasedTime], 10);
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    dispatch_sync(queue, ^{
+        XCTAssertEqual(poolDequeueCount, 1);
+    });
+}
+
+- (MTRDevice *)_deviceWithHeldCASECompletionAfterDeviceMayBeReachable:(MTRDeviceTestDelegateHoldingCASECompletion *)delegate
+                                                                queue:(dispatch_queue_t)queue
+                                                              deliver:(void (^__strong *)(NSError * _Nullable))deliverOut
+{
+    // Subscribes, then calls _deviceMayBeReachable and holds the new attempt's CASE completion.
+    delegate.pretendThreadEnabled = YES;
+    delegate.activeCommunicationThresholdOverride = @(0);
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    XCTestExpectation * heldExpectation = [self expectationWithDescription:@"CASE completion held"];
+    __block void (^heldDeliver)(NSError * _Nullable) = nil;
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onCASECompletionHeld = ^(void (^deliver)(NSError * _Nullable)) {
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onCASECompletionHeld = nil;
+        heldDeliver = deliver;
+        [heldExpectation fulfill];
+    };
+    [device _deviceMayBeReachable];
+    [self waitForExpectations:@[ heldExpectation ] timeout:60];
+
+    *deliverOut = heldDeliver;
+    return device;
+}
+
+- (void)test048ze_MTRDeviceLateCASESuccessAfterSuspendCreatesNoReadClient
+{
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegateHoldingCASECompletion alloc] init];
+    void (^deliver)(NSError * _Nullable) = nil;
+    MTRDevice * device = [self _deviceWithHeldCASECompletionAfterDeviceMayBeReachable:delegate queue:queue deliver:&deliver];
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount - ([device unitTestHoldsSubscriptionPoolSlot] ? 1 : 0);
+
+    __block NSUInteger readClientCreatedCount = 0;
+    delegate.onReadClientCreated = ^{
+        readClientCreatedCount++;
+    };
+
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    [sController suspend];
+    __block BOOL hasReadClient = YES;
+    [sController syncRunOnWorkQueue:^{
+        deliver(nil);
+    } error:nil];
+    [sController syncRunOnWorkQueue:^{
+        hasReadClient = [device unitTestHasReadClient];
+    } error:nil];
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    XCTAssertFalse(hasReadClient);
+    XCTAssertEqual(readClientCreatedCount, 0, @"a CASE session for a torn-down attempt created a ReadClient");
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Subscribed again after resume" onEstablished:nil];
+    [sController resume];
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    XCTAssertEqual(readClientCreatedCount, 1);
+}
+
+- (void)test048zf_MTRDeviceLateCASESuccessAfterInvalidateCreatesNoReadClient
+{
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegateHoldingCASECompletion alloc] init];
+    void (^deliver)(NSError * _Nullable) = nil;
+    MTRDevice * device = [self _deviceWithHeldCASECompletionAfterDeviceMayBeReachable:delegate queue:queue deliver:&deliver];
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount - ([device unitTestHoldsSubscriptionPoolSlot] ? 1 : 0);
+
+    __block NSUInteger readClientCreatedCount = 0;
+    delegate.onReadClientCreated = ^{
+        readClientCreatedCount++;
+    };
+
+    // removeDevice invalidates the device. Our own reference keeps it alive, because deallocating it
+    // would also release the slot.
+    [sController removeDevice:device];
+    // invalidate removes the delegates, so ask the device directly.
+    __block BOOL hasReadClient = YES;
+    [sController syncRunOnWorkQueue:^{
+        deliver(nil);
+    } error:nil];
+    [sController syncRunOnWorkQueue:^{
+        hasReadClient = [device unitTestHasReadClient];
+    } error:nil];
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    XCTAssertFalse(hasReadClient, @"a CASE session for an invalidated device created a ReadClient");
+}
+
+- (void)test048zg_MTRDeviceLateCASEErrorLeavesNewerAttemptAlone
+{
+    // A second _deviceMayBeReachable starts a newer attempt that holds the slot during CASE. A CASE error for
+    // the first attempt must not end that work, free its slot or schedule a retry.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegateHoldingCASECompletion alloc] init];
+    void (^staleDeliver)(NSError * _Nullable) = nil;
+    MTRDevice * device = [self _deviceWithHeldCASECompletionAfterDeviceMayBeReachable:delegate queue:queue deliver:&staleDeliver];
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount - ([device unitTestHoldsSubscriptionPoolSlot] ? 1 : 0);
+
+    XCTestExpectation * secondHeldExpectation = [self expectationWithDescription:@"Newer attempt's CASE completion held"];
+    __block void (^currentDeliver)(NSError * _Nullable) = nil;
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onCASECompletionHeld = ^(void (^deliver)(NSError * _Nullable)) {
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onCASECompletionHeld = nil;
+        currentDeliver = deliver;
+        [secondHeldExpectation fulfill];
+    };
+    [device _deviceMayBeReachable];
+    [self waitForExpectations:@[ secondHeldExpectation ] timeout:60];
+
+    __block uint64_t workIDBefore = 0;
+    __block NSString * stateBefore = nil;
+    [sController syncRunOnWorkQueue:^{
+        workIDBefore = [device unitTestSubscriptionWorkID];
+        stateBefore = [device unitTestSubscriptionWorkStateName];
+        staleDeliver([NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]);
+    } error:nil];
+    // The error is handled on a later Matter-queue turn.
+    [sController syncRunOnWorkQueue:^{
+    } error:nil];
+
+    XCTAssertEqualObjects(stateBefore, @"Running");
+    XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Running");
+    XCTAssertEqual([device unitTestSubscriptionWorkID], workIDBefore, @"a CASE error for a torn-down attempt ended the newer attempt's work");
+    XCTAssertTrue([device unitTestHoldsSubscriptionPoolSlot], @"a CASE error for a torn-down attempt released the newer attempt's slot");
+
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Newer attempt subscribed" onEstablished:nil];
+    [sController syncRunOnWorkQueue:^{
+        currentDeliver(nil);
+    } error:nil];
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+}
+
+- (void)test048zh_MTRDeviceCASESuccessWhileSuspendingCreatesNoReadClient
+{
+    // CASE completes after suspend starts but before its teardown runs, so the work is still current.
+    // It must not subscribe while suspended.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegateHoldingCASECompletion alloc] init];
+    void (^deliver)(NSError * _Nullable) = nil;
+    MTRDevice * device = [self _deviceWithHeldCASECompletionAfterDeviceMayBeReachable:delegate queue:queue deliver:&deliver];
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount - ([device unitTestHoldsSubscriptionPoolSlot] ? 1 : 0);
+
+    __block NSUInteger readClientCreatedCount = 0;
+    delegate.onReadClientCreated = ^{
+        readClientCreatedCount++;
+    };
+
+    // Deliver inside a Matter-queue turn queued before suspend's teardown.
+    dispatch_semaphore_t suspendCalled = dispatch_semaphore_create(0);
+    __block uint64_t workIDWhenDelivered = 0;
+    __block uint64_t workIDBeforeSuspend = [device unitTestSubscriptionWorkID];
+    [sController asyncDispatchToMatterQueue:^{
+        dispatch_semaphore_wait(suspendCalled, DISPATCH_TIME_FOREVER);
+        workIDWhenDelivered = [device unitTestSubscriptionWorkID];
+        deliver(nil);
+    } errorHandler:nil];
+
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    [sController suspend];
+    dispatch_semaphore_signal(suspendCalled);
+
+    [self _assertNoSubscriptionWorkForDevice:device controller:sController baselinePoolItemCount:baselinePoolItemCount];
+    XCTAssertEqual(workIDWhenDelivered, workIDBeforeSuspend, @"suspend's teardown ran before the CASE completion");
+    XCTAssertEqual(readClientCreatedCount, 0, @"a CASE session arriving while suspended created a ReadClient");
+
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Subscribed again after resume" onEstablished:nil];
+    [sController resume];
+    [self waitForExpectations:@[ resubscribedExpectation ] timeout:60];
+    XCTAssertEqual(readClientCreatedCount, 1);
+}
+
+- (void)test048zi_MTRDeviceMayBeReachableResubscribesWithoutDelegates
+{
+    // _deviceMayBeReachable has always set the subscription up again even when the device has no
+    // delegate, and callers wait on _deviceHasActiveSubscription for it.
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+    [device removeDelegate:delegate];
+
+    // Otherwise _deviceMayBeReachable is ignored right after a report.
+    [device unitTestSetLastSubscriptionActiveTime:[NSDate distantPast]];
+    [device _deviceMayBeReachable];
+    // Its teardown runs on the Matter queue.
+    [sController syncRunOnWorkQueue:^{
+    } error:nil];
+    [sController syncRunOnWorkQueue:^{
+    } error:nil];
+    XCTAssertFalse([device _deviceHasActiveSubscription], @"_deviceMayBeReachable did not tear the subscription down");
+
+    XCTestExpectation * subscribedExpectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary<NSString *, id> * _Nullable bindings) {
+        return [device _deviceHasActiveSubscription];
+    }]
+                                                                                             object:nil];
+    [self waitForExpectations:@[ subscribedExpectation ] timeout:60];
+
+    [sController removeDevice:device];
+}
+
 - (void)test049_CorrectTimeOnDevice
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
@@ -9519,6 +9899,396 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 2);
 
     [self _tearDownDevices:@[ waiter, holder ] delegates:@[ waiterDelegate, holderDelegate ] controller:controller];
+}
+
+- (void)test008_RequestsWhileQueuedAddNoSecondItem
+{
+    // A reset or a request while work waits in the pool must not queue a second item or replace the queued one.
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    uint64_t workIDQueued = [waiter unitTestSubscriptionWorkID];
+    [controller syncRunOnWorkQueue:^{
+        [waiter _handleSubscriptionReset:nil];
+    } error:nil];
+    [waiter unitTestRequestSubscriptionWorkAfterAttemptWithDelay:@(0)];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    [waiter unitTestSyncRunOnDeviceQueue:^ {}];
+
+    XCTAssertEqualObjects([waiter unitTestSubscriptionWorkStateName], @"Queued");
+    XCTAssertEqual([waiter unitTestSubscriptionWorkID], workIDQueued);
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 2);
+
+    [self _tearDownDevices:@[ waiter, holder ] delegates:@[ waiterDelegate, holderDelegate ] controller:controller];
+}
+
+- (void)test009_SetupWorkIsNotAccelerated
+{
+    // Setup work queued after a delegate was added is not a resubscribe or a retry, so no trigger may speed it
+    // up; otherwise the advertisements seen at startup would pull setup work out of the pool.
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    __auto_type * newcomer = [MTRDevice deviceWithNodeID:@(0x1234439B) controller:controller];
+    __auto_type * newcomerDelegate = [[MTRDeviceTestDelegate alloc] init];
+    newcomerDelegate.pretendThreadEnabled = YES;
+    __block NSUInteger newcomerSetupCount = 0;
+    newcomerDelegate.onSubscriptionSetupStarted = ^{
+        newcomerSetupCount++;
+    };
+    [newcomer setDelegate:newcomerDelegate queue:dispatch_queue_create("newcomer", DISPATCH_QUEUE_SERIAL)];
+    [self _waitForWorkOfDevice:newcomer inState:@"Queued"];
+
+    uint64_t workIDQueued = [newcomer unitTestSubscriptionWorkID];
+    [controller syncRunOnWorkQueue:^{
+        [newcomer nodeMayBeAdvertisingOperational];
+        [newcomer _handleUnsolicitedMessageFromPublisher];
+    } error:nil];
+    [newcomer unitTestSyncRunOnDeviceQueue:^ {}];
+
+    XCTAssertEqualObjects([newcomer unitTestSubscriptionWorkStateName], @"Queued");
+    XCTAssertEqual([newcomer unitTestSubscriptionWorkID], workIDQueued);
+    XCTAssertEqual(newcomerSetupCount, 0, @"setup work was started without a pool slot");
+
+    [self _tearDownDevices:@[ newcomer, waiter, holder ] delegates:@[ newcomerDelegate, waiterDelegate, holderDelegate ] controller:controller];
+}
+
+- (void)test010_UnsolicitedMessageLeavesQueuedWorkAlone
+{
+    // The ReadClient resubscribes on its own right after this callback, so queued work keeps its place,
+    // in the callback and after it.
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    __block NSUInteger waiterSetupCount = 0;
+    waiterDelegate.onSubscriptionSetupStarted = ^{
+        waiterSetupCount++;
+    };
+
+    uint64_t workIDQueued = [waiter unitTestSubscriptionWorkID];
+    __block NSString * stateInsideCallback = nil;
+    [controller syncRunOnWorkQueue:^{
+        [waiter _handleUnsolicitedMessageFromPublisher];
+        stateInsideCallback = [waiter unitTestSubscriptionWorkStateName];
+    } error:nil];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    [waiter unitTestSyncRunOnDeviceQueue:^{
+    }];
+
+    XCTAssertEqualObjects(stateInsideCallback, @"Queued");
+    XCTAssertEqualObjects([waiter unitTestSubscriptionWorkStateName], @"Queued");
+    XCTAssertEqual([waiter unitTestSubscriptionWorkID], workIDQueued);
+    XCTAssertEqual(waiterSetupCount, 0, @"an unsolicited message started subscription work");
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 2);
+
+    [self _tearDownDevices:@[ waiter, holder ] delegates:@[ waiterDelegate, holderDelegate ] controller:controller];
+}
+
+- (void)test011_InvalidateWhileQueuedLeavesNothingBehind
+{
+    // A device invalidated while its work waits in the pool must not run that work or keep a slot.
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    __block NSUInteger waiterSetupCount = 0;
+    waiterDelegate.onSubscriptionSetupStarted = ^{
+        waiterSetupCount++;
+    };
+
+    // removeDevice invalidates the device. Our own reference keeps it alive, because deallocating it
+    // would also release any slot.
+    [controller removeDevice:waiter];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    XCTAssertEqualObjects([waiter unitTestSubscriptionWorkStateName], @"Idle");
+
+    [self _tearDownDevices:@[ holder ] delegates:@[ holderDelegate ] controller:controller];
+    [waiter unitTestSyncRunOnDeviceQueue:^ {}];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+
+    XCTAssertEqual(waiterSetupCount, 0);
+    XCTAssertFalse([waiter unitTestHoldsSubscriptionPoolSlot]);
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+}
+
+- (void)test012_ResetWhileRetryPendingDoesNotAdvanceBackoff
+{
+    // A reset while a retry is pending isn't a new failed attempt, so it must not advance the backoff.
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344399) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_queue_create("backoff", DISPATCH_QUEUE_SERIAL)];
+
+    __block uint32_t waitAfterFirstReset = 0;
+    __block uint32_t waitAfterPendingReset = 0;
+    __block uint32_t waitAfterBusyPendingReset = 0;
+    __block uint32_t waitAfterSecondFailure = 0;
+    [controller syncRunOnWorkQueue:^{
+        [device unitTestCancelSubscriptionWork];
+        [device _handleSubscriptionReset:nil];
+        waitAfterFirstReset = [device unitTestLastSubscriptionAttemptWait];
+
+        [device _handleSubscriptionReset:nil];
+        waitAfterPendingReset = [device unitTestLastSubscriptionAttemptWait];
+        [device _handleSubscriptionReset:@(5)];
+        waitAfterBusyPendingReset = [device unitTestLastSubscriptionAttemptWait];
+
+        // As if the pending retry had run and failed.
+        [device unitTestCancelSubscriptionWork];
+        [device _handleSubscriptionReset:nil];
+        waitAfterSecondFailure = [device unitTestLastSubscriptionAttemptWait];
+    } error:nil];
+
+    XCTAssertGreaterThan(waitAfterFirstReset, 0U);
+    XCTAssertEqual(waitAfterPendingReset, waitAfterFirstReset);
+    XCTAssertEqual(waitAfterBusyPendingReset, waitAfterFirstReset);
+    XCTAssertEqual(waitAfterSecondFailure, 2 * waitAfterFirstReset);
+
+    [self _tearDownDevices:@[ device ] delegates:@[ delegate ] controller:controller];
+}
+
+- (void)test013_OnlyLikelyReachableTriggersResetPendingRetryBackoff
+{
+    // A trigger that suggests the node is reachable (an advertisement) resets a pending retry's backoff;
+    // an unsolicited message does not.
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344399) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_queue_create("backoff", DISPATCH_QUEUE_SERIAL)];
+
+    // Build the backoff up past its minimum, with a retry left pending.
+    __block uint32_t waitBefore = 0;
+    __block uint32_t waitAfterUnsolicited = 0;
+    __block uint32_t waitAfterAdvertisement = 0;
+    [controller syncRunOnWorkQueue:^{
+        for (int i = 0; i < 3; i++) {
+            [device unitTestCancelSubscriptionWork];
+            [device _handleSubscriptionReset:nil];
+        }
+        waitBefore = [device unitTestLastSubscriptionAttemptWait];
+    } error:nil];
+
+    [controller syncRunOnWorkQueue:^{
+        [device _handleUnsolicitedMessageFromPublisher];
+        waitAfterUnsolicited = [device unitTestLastSubscriptionAttemptWait];
+        [device unitTestCancelSubscriptionWork];
+        [device _handleSubscriptionReset:nil];
+        [device nodeMayBeAdvertisingOperational];
+        waitAfterAdvertisement = [device unitTestLastSubscriptionAttemptWait];
+    } error:nil];
+
+    XCTAssertGreaterThan(waitBefore, 1U);
+    XCTAssertEqual(waitAfterUnsolicited, waitBefore);
+    XCTAssertEqual(waitAfterAdvertisement, 0U);
+
+    [self _tearDownDevices:@[ device ] delegates:@[ delegate ] controller:controller];
+}
+
+- (void)test015_AdvertisementBurstQueuesBehindFullPool
+{
+    // Advertisements for several devices arrive together; each waiting retry must queue for a slot.
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    NSMutableArray<MTRDevice *> * devices = [NSMutableArray array];
+    NSMutableArray<MTRDeviceTestDelegate *> * delegates = [NSMutableArray array];
+    __block NSUInteger setupCount = 0;
+    for (NSNumber * nodeID in @[ @(0x1234439B), @(0x1234439C), @(0x1234439D) ]) {
+        __auto_type * device = [MTRDevice deviceWithNodeID:nodeID controller:controller];
+        __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+        delegate.skipSetupSubscription = YES;
+        delegate.pretendThreadEnabled = YES;
+        delegate.onSubscriptionSetupStarted = ^{
+            setupCount++;
+        };
+        [device setDelegate:delegate queue:dispatch_queue_create("burst", DISPATCH_QUEUE_SERIAL)];
+        [devices addObject:device];
+        [delegates addObject:delegate];
+    }
+
+    // Each gets a reset retry waiting out the 1 s minimum backoff; the advertisements move them to now.
+    [controller syncRunOnWorkQueue:^{
+        for (MTRDevice * device in devices) {
+            [device _handleSubscriptionReset:nil];
+        }
+        for (MTRDevice * device in devices) {
+            [device nodeMayBeAdvertisingOperational];
+        }
+    } error:nil];
+    for (MTRDevice * device in devices) {
+        [self _waitForWorkOfDevice:device inState:@"Queued"];
+    }
+
+    XCTAssertEqual(setupCount, 0, @"an advertisement started a subscription without a pool slot");
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 2 + devices.count);
+
+    [devices addObjectsFromArray:@[ waiter, holder ]];
+    [delegates addObjectsFromArray:@[ waiterDelegate, holderDelegate ]];
+    [self _tearDownDevices:devices delegates:delegates controller:controller];
+}
+
+- (void)test016_ConnectivityChangeAndSkippedReadThroughLeaveQueuedWorkQueued
+{
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    __block NSUInteger waiterSetupCount = 0;
+    waiterDelegate.onSubscriptionSetupStarted = ^{
+        waiterSetupCount++;
+    };
+    uint64_t workIDQueued = [waiter unitTestSubscriptionWorkID];
+
+    // A skipped read-through only acts long after the last failure.
+    [waiter unitTestSetLastSubscriptionFailureTime:[NSDate dateWithTimeIntervalSinceNow:-3600]];
+    [waiter _readThroughSkipped];
+    [controller syncRunOnWorkQueue:^{
+        [waiter _handleConnectivityChange];
+    } error:nil];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    [waiter unitTestSyncRunOnDeviceQueue:^ {}];
+
+    XCTAssertEqualObjects([waiter unitTestSubscriptionWorkStateName], @"Queued");
+    XCTAssertEqual([waiter unitTestSubscriptionWorkID], workIDQueued);
+    XCTAssertEqual(waiterSetupCount, 0);
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 2);
+
+    [self _tearDownDevices:@[ waiter, holder ] delegates:@[ waiterDelegate, holderDelegate ] controller:controller];
+}
+
+- (void)test017_ConnectivityChangeAndSkippedReadThroughMoveWaitingWorkIntoPool
+{
+    // Both triggers move a waiting retry into the pool. Only the connectivity change, which suggests the node
+    // is reachable, resets the backoff.
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    NSMutableArray<MTRDevice *> * devices = [NSMutableArray array];
+    NSMutableArray<MTRDeviceTestDelegate *> * delegates = [NSMutableArray array];
+    __block NSUInteger setupCount = 0;
+    for (NSNumber * nodeID in @[ @(0x1234439B), @(0x1234439C) ]) {
+        __auto_type * device = [MTRDevice deviceWithNodeID:nodeID controller:controller];
+        __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+        delegate.skipSetupSubscription = YES;
+        delegate.pretendThreadEnabled = YES;
+        delegate.onSubscriptionSetupStarted = ^{
+            setupCount++;
+        };
+        [device setDelegate:delegate queue:dispatch_queue_create("waiting", DISPATCH_QUEUE_SERIAL)];
+        [devices addObject:device];
+        [delegates addObject:delegate];
+    }
+    MTRDevice * readThroughDevice = devices[0];
+    MTRDevice * connectivityDevice = devices[1];
+
+    // Build each backoff past its minimum, leaving a retry Waiting.
+    [controller syncRunOnWorkQueue:^{
+        for (MTRDevice * device in devices) {
+            for (int i = 0; i < 3; i++) {
+                [device unitTestCancelSubscriptionWork];
+                [device _handleSubscriptionReset:nil];
+            }
+        }
+    } error:nil];
+    uint32_t readThroughWaitBefore = [readThroughDevice unitTestLastSubscriptionAttemptWait];
+    XCTAssertGreaterThan(readThroughWaitBefore, 1U);
+    XCTAssertEqualObjects([readThroughDevice unitTestSubscriptionWorkStateName], @"Waiting");
+    XCTAssertEqualObjects([connectivityDevice unitTestSubscriptionWorkStateName], @"Waiting");
+
+    [readThroughDevice unitTestSetLastSubscriptionFailureTime:[NSDate dateWithTimeIntervalSinceNow:-3600]];
+    [readThroughDevice _readThroughSkipped];
+    [controller syncRunOnWorkQueue:^{
+        [connectivityDevice _handleConnectivityChange];
+    } error:nil];
+    for (MTRDevice * device in devices) {
+        [self _waitForWorkOfDevice:device inState:@"Queued"];
+    }
+
+    XCTAssertEqual(setupCount, 0, @"a trigger started a subscription without a pool slot");
+    XCTAssertEqual([readThroughDevice unitTestLastSubscriptionAttemptWait], readThroughWaitBefore);
+    XCTAssertEqual([connectivityDevice unitTestLastSubscriptionAttemptWait], 0U);
+
+    [devices addObjectsFromArray:@[ waiter, holder ]];
+    [delegates addObjectsFromArray:@[ waiterDelegate, holderDelegate ]];
+    [self _tearDownDevices:devices delegates:delegates controller:controller];
+}
+
+- (void)test018_DeallocWhileQueuedLeavesNoPoolItemBehind
+{
+    // A device can go away, without invalidate, while its work is queued. Its pool item must then release
+    // without running.
+    MTRDevice * holder;
+    MTRDevice * waiter;
+    MTRDeviceTestDelegate * holderDelegate;
+    MTRDeviceTestDelegate * waiterDelegate;
+    NSUInteger baselinePoolItemCount = 0;
+    MTRDeviceController * controller = [self _startFullPoolWithHolder:&holder holderDelegate:&holderDelegate waiter:&waiter waiterDelegate:&waiterDelegate baseline:&baselinePoolItemCount];
+
+    __weak MTRDevice * weakDoomed = nil;
+    @autoreleasepool {
+        __auto_type * doomed = [MTRDevice deviceWithNodeID:@(0x1234439B) controller:controller];
+        weakDoomed = doomed;
+        __auto_type * doomedDelegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+        doomedDelegate.skipSetupSubscription = YES;
+        doomedDelegate.pretendThreadEnabled = YES;
+        [doomed setDelegate:doomedDelegate queue:dispatch_queue_create("doomed", DISPATCH_QUEUE_SERIAL)];
+        [controller syncRunOnWorkQueue:^{
+            [doomed _handleSubscriptionReset:nil];
+        } error:nil];
+        [self _waitForWorkOfDevice:doomed inState:@"Queued"];
+        [doomed removeDelegate:doomedDelegate];
+    }
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 3);
+
+    // Blocks the device queued for itself can keep it alive briefly.
+    XCTestExpectation * deallocatedExpectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary<NSString *, id> * _Nullable bindings) {
+        return weakDoomed == nil;
+    }]
+                                                                                               object:nil];
+    [self waitForExpectations:@[ deallocatedExpectation ] timeout:10];
+
+    // Free the holder's slot, so the waiter runs and the dead device's item reaches the head of the pool.
+    [self _tearDownDevices:@[ waiter, holder ] delegates:@[ waiterDelegate, holderDelegate ] controller:controller];
+    XCTestExpectation * poolDrainedExpectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary<NSString *, id> * _Nullable bindings) {
+        return controller.concurrentSubscriptionPool.itemCount == baselinePoolItemCount;
+    }]
+                                                                                               object:nil];
+    [self waitForExpectations:@[ poolDrainedExpectation ] timeout:10];
 }
 
 @end

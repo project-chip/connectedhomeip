@@ -62,4 +62,10 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 @property (atomic) BOOL skipSetupSubscription;
 @end
 
+// Holds the CASE completion of each subscription setup instead of letting it run.
+@interface MTRDeviceTestDelegateHoldingCASECompletion : MTRDeviceTestDelegate
+// Called on the Matter queue with each held completion; call deliver there later. When nil, completions run at once.
+@property (atomic, copy, nullable) void (^onCASECompletionHeld)(void (^deliver)(NSError * _Nullable error));
+@end
+
 NS_ASSUME_NONNULL_END
