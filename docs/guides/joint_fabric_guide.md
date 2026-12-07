@@ -550,8 +550,14 @@ FinishCurrentMigration: node 0x0000000000000016 migrated successfully
 
 `MigrateNextNode: all Fabric-B devices migrated into Fabric A` is logged once
 every device has been handled. If a device could not be migrated, the log shows
-`FinishCurrentMigration: migration of node 0x... failed: <error>` instead, and
-that device is not listed in the Joint Fabric.
+`FinishCurrentMigration: migration of node 0x... failed: <error>` instead. The
+device keeps its Fabric-B credentials. If the failure happened after JFA-A
+accepted `AddPendingNode` (for example the device rejected `ArmFailSafe`), the
+node stays in the JFA-A NodeList with `State: 0` (Pending), and a later
+migration of the same node is rejected by JFA-A as a duplicate node id. Remove
+the Pending entry from the JFA-A datastore before retrying, for example from the
+jf-control-app of Ecosystem A for node 22:
+`jointfabricdatastore remove-node 22 1 1`.
 
 The migration can also stop before any device is handled, for example when the
 jf-admin-app of Ecosystem B cannot reach the jf-admin-app of Ecosystem A or read
