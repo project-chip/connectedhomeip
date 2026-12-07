@@ -725,6 +725,51 @@ TEST_F(TestCameraAvSettingsUserLevelManagementCluster, ExecuteDPTZRelativeMoveCo
     }
 }
 
+TEST_F(TestCameraAvSettingsUserLevelManagementCluster, DPTZCommandsFailWhenViewportCannotBePersisted)
+{
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(1);
+    const uint16_t videoStreamID                         = 1;
+    const Globals::Structs::ViewportStruct::Type initial = { 0, 0, 1920, 1080 };
+    mServer.GetLogic().AddMoveCapableVideoStream(videoStreamID, initial);
+
+    auto & storage = mClusterTester.GetTestContext().StorageDelegate();
+    storage.SetRejectWrites(true);
+    mClusterTester.GetDirtyList().clear();
+
+    auto expectViewportUnchanged = [&]() {
+        Attributes::DPTZStreams::TypeInfo::DecodableType streams;
+        ASSERT_EQ(mClusterTester.ReadAttribute(Attributes::DPTZStreams::Id, streams), CHIP_NO_ERROR);
+        auto it = streams.begin();
+        ASSERT_TRUE(it.Next());
+        EXPECT_EQ(it.GetValue().viewport.x2, initial.x2);
+        EXPECT_EQ(it.GetValue().viewport.y2, initial.y2);
+        EXPECT_TRUE(mClusterTester.GetDirtyList().empty());
+    };
+
+    Commands::DPTZSetViewport::DecodableType setViewport;
+    setViewport.videoStreamID = videoStreamID;
+    setViewport.viewport      = { 0, 0, 1280, 720 };
+    auto response             = mServer.GetLogic().HandleDPTZSetViewport(
+        commandHandler, ConcreteCommandPath(1, CameraAvSettingsUserLevelManagement::Id, Commands::DPTZSetViewport::Id),
+        setViewport);
+    ASSERT_TRUE(response.has_value());
+    EXPECT_EQ(response.value().GetStatusCode().GetStatus(), Status::Failure);
+    expectViewportUnchanged();
+
+    Commands::DPTZRelativeMove::DecodableType relativeMove;
+    relativeMove.videoStreamID = videoStreamID;
+    relativeMove.deltaX.Emplace(static_cast<int16_t>(100));
+    response = mServer.GetLogic().HandleDPTZRelativeMove(
+        commandHandler, ConcreteCommandPath(1, CameraAvSettingsUserLevelManagement::Id, Commands::DPTZRelativeMove::Id),
+        relativeMove);
+    ASSERT_TRUE(response.has_value());
+    EXPECT_EQ(response.value().GetStatusCode().GetStatus(), Status::Failure);
+    expectViewportUnchanged();
+
+    storage.SetRejectWrites(false);
+}
+
 TEST_F(TestCameraAvSettingsUserLevelManagementCluster, ExecuteMPTZPositionPersistenceTest)
 {
     Testing::MockCommandHandler commandHandler;
