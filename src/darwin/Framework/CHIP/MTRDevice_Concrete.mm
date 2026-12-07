@@ -513,8 +513,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // every other path releases whatever slot is held.
     MTRAsyncWorkCompletionBlock _subscriptionPoolWorkCompletionBlock;
 
-    // Increased whenever the ReadClient is torn down, so resubscription work
-    // meant for an older ReadClient does nothing and releases its slot.
+    // Bumped when the ReadClient is torn down, so older resubscription work does nothing and a CASE
+    // completion for a torn-down attempt is ignored.
     uint64_t _readClientGeneration;
 
     // Tracking of initial subscribe latency.  When _initialSubscribeStart is
@@ -3271,9 +3271,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         }
     }];
 #endif
-    if ([reason hasPrefix:sDeviceMayBeReachableReason]) {
-        self.doingCASEAttemptForDeviceMayBeReachable = YES;
-    }
+    // Assign, not just set: a stale CASE completion is ignored below and no longer clears this.
+    self.doingCASEAttemptForDeviceMayBeReachable = [reason hasPrefix:sDeviceMayBeReachableReason];
 
     __block bool markUnreachableAfterWait = true;
 #ifdef DEBUG
@@ -3303,6 +3302,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     // Reference the object holder directly
     auto matterCPPObjectsHolder = self.matterCPPObjectsHolder;
+    uint64_t resetGeneration = _readClientGeneration;
     // Call directlyGetSessionForNode because the subscription setup already goes through the subscription pool queue
     mtr_weakify(self);
     [self._concreteController
@@ -3313,18 +3313,33 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                            mtr_strongify(self);
                            VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason directlyGetSessionForNode called back with nil MTRDevice"));
 
-                           self.doingCASEAttemptForDeviceMayBeReachable = NO;
-
                            if (error != nil) {
                                MTR_LOG_ERROR("%@ getSessionForNode error %@", self, error);
+                               // Check for a teardown on the Matter queue: this completion can run synchronously with _lock held.
                                [self->_deviceController asyncDispatchToMatterQueue:^{
                                    mtr_strongify(self);
                                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-                                   [self _handleSubscriptionError:error];
-                                   [self _handleSubscriptionReset:retryDelay];
+                                   std::lock_guard lock(self->_lock);
+                                   if (resetGeneration != self->_readClientGeneration) {
+                                       MTR_LOG("%@ ignoring getSessionForNode error for a subscription attempt that was torn down", self);
+                                       return;
+                                   }
+
+                                   self.doingCASEAttemptForDeviceMayBeReachable = NO;
+                                   [self _doHandleSubscriptionError:error];
+                                   [self _doHandleSubscriptionReset:retryDelay];
                                } errorHandler:nil];
                                return;
+                           }
+
+                           {
+                               std::lock_guard lock(self->_lock);
+                               if (resetGeneration != self->_readClientGeneration) {
+                                   MTR_LOG("%@ ignoring CASE session for a subscription attempt that was torn down", self);
+                                   return;
+                               }
+                               self.doingCASEAttemptForDeviceMayBeReachable = NO;
                            }
 
                            [self _handleCASESessionEstablished:session.Value()];
