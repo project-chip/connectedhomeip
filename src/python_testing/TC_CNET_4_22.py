@@ -119,8 +119,6 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
     @run_if_endpoint_matches(has_feature(Clusters.NetworkCommissioning, Clusters.NetworkCommissioning.Bitmaps.Feature.kThreadNetworkInterface))
     async def test_TC_CNET_4_22(self):
 
-        enum = Clusters.NetworkCommissioning.Enums.NetworkCommissioningStatusEnum
-
         self.step('Precondition')
         gen_comm = Clusters.GeneralCommissioning
         info = await self.read_single_attribute_check_success(
@@ -128,6 +126,15 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
         response = await self.send_single_cmd(
             endpoint=0, cmd=gen_comm.Commands.ArmFailSafe(expiryLengthSeconds=info.failSafeExpiryLengthSeconds, breadcrumb=0))
         asserts.assert_equal(response.errorCode, gen_comm.Enums.CommissioningErrorEnum.kOk, "Failed to arm the fail-safe")
+
+        try:
+            await self._verify_thread_scans()
+        finally:
+            response = await self.send_single_cmd(endpoint=0, cmd=gen_comm.Commands.ArmFailSafe(expiryLengthSeconds=0, breadcrumb=0))
+            asserts.assert_equal(response.errorCode, gen_comm.Enums.CommissioningErrorEnum.kOk, "Failed to expire the fail-safe")
+
+    async def _verify_thread_scans(self):
+        enum = Clusters.NetworkCommissioning.Enums.NetworkCommissioningStatusEnum
 
         # TH sends ScanNetworks command to the DUT with the SSID field omitted and the Breadcrumb field set to 1
         self.step(1)
