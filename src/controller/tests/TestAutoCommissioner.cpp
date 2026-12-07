@@ -465,6 +465,10 @@ const std::vector<StageTransition> kStagePairs = {
     { kThreadNetworkSetup, kFailsafeBeforeThreadEnable },
     { kFailsafeBeforeWiFiEnable, kWiFiNetworkEnable },
     { kFailsafeBeforeThreadEnable, kThreadNetworkEnable },
+    { kWiFiNetworkEnable, kInitialPhaseComplete },
+    { kThreadNetworkEnable, kInitialPhaseComplete },
+    { kInitialPhaseComplete, kEvictPreviousCaseSessions },
+    { kSetupPhaseStart, kEvictPreviousCaseSessions },
     { kEvictPreviousCaseSessions, kFindOperationalForStayActive },
     { kFindOperationalForStayActive, kICDSendStayActive },
     { kICDSendStayActive, kFindOperationalForCommissioningComplete },
@@ -482,6 +486,10 @@ TEST_F(AutoCommissionerTest, NextCommissioningStage)
     // Accessor class used due to private/protected members.
     AutoCommissionerTestAccess privateConfigCommissioner(&mCommissioner);
     CHIP_ERROR err = CHIP_NO_ERROR;
+
+    // kWiFiNetworkEnable and kThreadNetworkEnable extend the fail-safe when a CASE fail-safe timer is configured.
+    // Make sure none is configured, so those transitions have no side effects.
+    ASSERT_FALSE(mCommissioner.GetCommissioningParameters().GetCASEFailsafeTimerSeconds().HasValue());
 
     for (const auto & stagePair : kStagePairs)
     {

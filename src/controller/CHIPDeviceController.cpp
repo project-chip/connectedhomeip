@@ -1173,9 +1173,10 @@ CHIP_ERROR DeviceCommissioner::ContinueCommissioningAfterConnectNetworkRequest(N
 {
     MATTER_TRACE_SCOPE("continueCommissioningAfterConnectNetworkRequest", "DeviceCommissioner");
 
-    // Move to kEvictPreviousCaseSessions stage since the next stage will be to find the device
-    // on the operational network
-    mCommissioningStage = CommissioningStage::kEvictPreviousCaseSessions;
+    // Set mCommissioningStage to the stage prior to the one we want to perform (calling AutoCommissioner::StartCommissioning will
+    // get the next stage and perform it). Note that CommissioningStage::kSetupPhaseStart is never actually performed, but it's
+    // followed by CommissioningStage::kEvictPreviousCaseSessions, which we do want to perform next.
+    mCommissioningStage = CommissioningStage::kSetupPhaseStart;
 
     // Setup device being commissioned
     CommissioneeDeviceProxy * device = nullptr;
@@ -2264,6 +2265,7 @@ void DeviceCommissioner::CleanupCommissioning(DeviceProxy * proxy, NodeId nodeId
 {
     // At this point, proxy == mDeviceBeingCommissioned, nodeId == mDeviceBeingCommissioned->GetDeviceId()
 
+    mInitialPhaseIsUnpowered       = false;
     mCommissioningCompletionStatus = completionStatus;
     if (completionStatus.err == CHIP_NO_ERROR)
     {
@@ -2819,6 +2821,8 @@ void DeviceCommissioner::FinishReadingCommissioningInfo(const CommissioningParam
     AccumulateErrors(err, ParseFabrics(info));
     AccumulateErrors(err, ParseICDInfo(info));
     AccumulateErrors(err, ParseExtraCommissioningInfo(info, params));
+
+    mInitialPhaseIsUnpowered = info.general.isCommissioningWithoutPower;
 
     if (mPairingDelegate != nullptr && err == CHIP_NO_ERROR)
     {
@@ -4512,23 +4516,30 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
         // we don't need to worry about ExpireAllSessionsOnLogicalFabric.
         mSystemState->SessionMgr()->ExpireAllSessions(scopedPeerId);
 #if CHIP_CONFIG_ENABLE_ADDRESS_RESOLVE_FALLBACK
-        Transport::Type type = proxy->GetSecureSession().Value()->AsSecureSession()->GetPeerAddress().GetTransportType();
-        // cache address if we are connected over TCP or UDP
-        if (type == Transport::Type::kTcp || type == Transport::Type::kUdp)
+        // There might not be a secure session (for example at the start of the setup phase after an unpowered initial phase).
+        if (proxy->GetSecureSession().HasValue())
         {
-            // Store the address we are using for PASE as a fallback for operational discovery
-            ResolveResult result;
-            result.address         = proxy->GetSecureSession().Value()->AsSecureSession()->GetPeerAddress();
-            result.mrpRemoteConfig = proxy->GetSecureSession().Value()->GetRemoteMRPConfig();
-            // Note: supportsTcpClient and supportsTcpServer are device capabilities from DNS-SD TXT records,
-            // not derivable from the transport type. They remain false (default) here.
-            // TODO: Consider passing these through RendezvousParameters if available from SetUpCodePairer.
-            mFallbackOperationalResolveResult.SetValue(result);
+            Transport::Type type = proxy->GetSecureSession().Value()->AsSecureSession()->GetPeerAddress().GetTransportType();
+            // cache address if we are connected over TCP or UDP
+            if (type == Transport::Type::kTcp || type == Transport::Type::kUdp)
+            {
+                // Store the address we are using for PASE as a fallback for operational discovery
+                ResolveResult result;
+                result.address         = proxy->GetSecureSession().Value()->AsSecureSession()->GetPeerAddress();
+                result.mrpRemoteConfig = proxy->GetSecureSession().Value()->GetRemoteMRPConfig();
+                // Note: supportsTcpClient and supportsTcpServer are device capabilities from DNS-SD TXT records,
+                // not derivable from the transport type. They remain false (default) here.
+                // TODO: Consider passing these through RendezvousParameters if available from SetUpCodePairer.
+                mFallbackOperationalResolveResult.SetValue(result);
+            }
         }
 #endif // CHIP_CONFIG_ENABLE_ADDRESS_RESOLVE_FALLBACK
         CommissioningStageComplete(CHIP_NO_ERROR);
         return;
     }
+    case CommissioningStage::kInitialPhaseComplete:
+        CommissioningInitialPhaseComplete(proxy);
+        return;
     case CommissioningStage::kFindOperationalForStayActive:
     case CommissioningStage::kFindOperationalForCommissioningComplete: {
         // If there is an error, CommissioningStageComplete will be called from OnDeviceConnectionFailureFn.
@@ -4629,10 +4640,6 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
         }
     }
     break;
-    case CommissioningStage::kUnpoweredPhaseComplete:
-        ChipLogProgress(Controller, "Completed unpowered commissioning phase, marking commissioning as complete");
-        CommissioningStageComplete(CHIP_NO_ERROR);
-        break;
     case CommissioningStage::kCleanup:
         CleanupCommissioning(proxy, proxy->GetDeviceId(), params.GetCompletionStatus());
         break;
@@ -4640,6 +4647,9 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
         mCommissioningStage = CommissioningStage::kSecurePairing;
         break;
     case CommissioningStage::kSecurePairing:
+        break;
+    case CommissioningStage::kSetupPhaseStart:
+        // This stage shouldn't be performed.
         break;
     }
 }
@@ -4713,6 +4723,25 @@ bool DeviceCommissioner::HasValidCommissioningMode(const Dnssd::CommissionNodeDa
         return false;
     }
     return true;
+}
+
+void DeviceCommissioner::CommissioningInitialPhaseComplete(DeviceProxy * proxy)
+{
+    VerifyOrDie(mCommissioningStage == kInitialPhaseComplete);
+
+    ChipLogProgress(Controller, "Completed initial phase of commissioning");
+    if (mPairingDelegate != nullptr)
+    {
+        Transport::Type type = Transport::Type::kUndefined;
+        if (proxy->GetSecureSession().HasValue())
+        {
+            type = proxy->GetSecureSession().Value()->AsSecureSession()->GetPeerAddress().GetTransportType();
+        }
+        mPairingDelegate->OnInitialPhaseComplete(PeerId(GetCompressedFabricId(), proxy->GetDeviceId()), type,
+                                                 mInitialPhaseIsUnpowered);
+        VerifyOrReturn(mDeviceBeingCommissioned != nullptr);
+    }
+    CommissioningStageComplete(CHIP_NO_ERROR);
 }
 
 } // namespace Controller
