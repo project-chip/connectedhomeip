@@ -136,7 +136,7 @@ UI_DUMP_CMD = (
     ' && cat /data/local/tmp/ui.xml 2>/dev/null || true"'
 )
 BOUNDED_EMULATOR_DIAG_SPECS = (
-    ('adb logcat -d -t 2000', 'logcat-tail.log'),
+    ('timeout 15 adb logcat -d -t 2000', 'logcat-tail.log'),
     ('sh -c "cat /tmp/emulator.log 2>/dev/null || true"', 'emulator.log'),
 )
 
