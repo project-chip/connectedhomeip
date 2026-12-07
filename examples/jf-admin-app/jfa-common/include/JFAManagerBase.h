@@ -273,8 +273,15 @@ protected:
     // JFC-B yet (JFARpc missing or the stream write failed). While set, the clear is retried every
     // kJFMaterialsClearRetryInterval until it is delivered, or until a newer PushJFMaterials
     // replaces the materials on JFC-B. This keeps JFC-B from signing with an aborted attempt's set.
+    // Each attempt that times out blocks the Matter thread for the RPC ack timeout, so the delay
+    // doubles after every attempt (up to kJFMaterialsClearMaxRetryInterval) and retrying stops
+    // after kJFMaterialsClearMaxTimeouts timed-out attempts. The clear then stays pending.
     bool mJFMaterialsClearPending = false;
     static constexpr System::Clock::Seconds32 kJFMaterialsClearRetryInterval{ 2 };
+    static constexpr System::Clock::Seconds32 kJFMaterialsClearMaxRetryInterval{ 60 };
+    static constexpr uint8_t kJFMaterialsClearMaxTimeouts = 5;
+    System::Clock::Seconds32 mJFMaterialsClearRetryDelay  = kJFMaterialsClearRetryInterval;
+    uint8_t mJFMaterialsClearTimeouts                     = 0;
     CHIP_ERROR SendClearJFMaterials();
     void ScheduleClearJFMaterialsRetry();
     void CancelClearJFMaterialsRetry();

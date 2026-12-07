@@ -111,8 +111,8 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     JointFabric::FinalizeFabricSelectionInput selection;
     selection.reportedCompressedFabricId = commissionedCompressedFabricId;
     selection.reportedFabricIndex        = (commissionedCompressedFabricId != kUndefinedCompressedFabricId)
-               ? FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId)
-               : kUndefinedFabricIndex;
+        ? FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId)
+        : kUndefinedFabricIndex;
 
     FabricIndex finalizeFabricIndex = kUndefinedFabricIndex;
     CHIP_ERROR selectErr            = JointFabric::SelectFinalizeFabricIndex(selection, finalizeFabricIndex);
@@ -1025,8 +1025,11 @@ CHIP_ERROR JFAManagerBase::ClearJFMaterials()
 
     // Tell JFC-B to discard its copy. If the request cannot be delivered now, keep it pending and
     // retry, so JFC-B never keeps signing with the materials of an aborted attempt.
-    mJFMaterialsClearPending = true;
-    CHIP_ERROR err           = SendClearJFMaterials();
+    mJFMaterialsClearPending    = true;
+    mJFMaterialsClearRetryDelay = kJFMaterialsClearRetryInterval;
+    mJFMaterialsClearTimeouts   = 0;
+    CancelClearJFMaterialsRetry();
+    CHIP_ERROR err = SendClearJFMaterials();
     if (err != CHIP_NO_ERROR)
     {
         ScheduleClearJFMaterialsRetry();
@@ -1054,18 +1057,39 @@ CHIP_ERROR JFAManagerBase::SendClearJFMaterials()
     else
     {
         // Write failure, no ack (for example the stream dropped) or a failed clear: stay pending.
-        ChipLogError(JointFabric, "ClearJFMaterials: not confirmed by JFC-B: %" CHIP_ERROR_FORMAT ", will retry", err.Format());
+        // Only a timeout blocked the Matter thread, so only timeouts count toward the limit.
+        if (err == CHIP_ERROR_TIMEOUT && mJFMaterialsClearTimeouts < UINT8_MAX)
+        {
+            ++mJFMaterialsClearTimeouts;
+        }
+        ChipLogError(JointFabric, "ClearJFMaterials: not confirmed by JFC-B: %" CHIP_ERROR_FORMAT, err.Format());
     }
     return err;
 }
 
 void JFAManagerBase::ScheduleClearJFMaterialsRetry()
 {
-    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(kJFMaterialsClearRetryInterval, OnClearJFMaterialsRetryTimer, this);
+    if (mJFMaterialsClearTimeouts >= kJFMaterialsClearMaxTimeouts)
+    {
+        ChipLogError(JointFabric,
+                     "ClearJFMaterials: JFC-B did not ack %u attempts, giving up; the clear stays pending until the next "
+                     "JF materials push or clear",
+                     static_cast<unsigned>(mJFMaterialsClearTimeouts));
+        return;
+    }
+
+    ChipLogProgress(JointFabric, "ClearJFMaterials: retrying in %u s", static_cast<unsigned>(mJFMaterialsClearRetryDelay.count()));
+    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(mJFMaterialsClearRetryDelay, OnClearJFMaterialsRetryTimer, this);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(JointFabric, "ClearJFMaterials: failed to schedule retry: %" CHIP_ERROR_FORMAT, err.Format());
+        return;
     }
+
+    // Exponential backoff, capped.
+    mJFMaterialsClearRetryDelay = (mJFMaterialsClearRetryDelay.count() >= kJFMaterialsClearMaxRetryInterval.count() / 2)
+        ? kJFMaterialsClearMaxRetryInterval
+        : System::Clock::Seconds32(mJFMaterialsClearRetryDelay.count() * 2);
 }
 
 void JFAManagerBase::CancelClearJFMaterialsRetry()
