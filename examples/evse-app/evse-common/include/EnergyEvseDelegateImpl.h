@@ -27,6 +27,7 @@
 
 #include <app/util/config.h>
 #include <cstring>
+#include <optional>
 
 using chip::Protocols::InteractionModel::Status;
 
@@ -329,6 +330,8 @@ private:
     int64_t mNominalMainsVoltage                       = 230000; /* Assume a sensible default mains voltage (mV) */
     bool mUserMaximumChargeCurrentNeedsInitialization  = false;
 
+    std::optional<ChargingDischargingType> mPendingDemandDirection;
+
     StateEnum mHwState = StateEnum::kNotPluggedIn; /* Hardware state */
 
     /* Variables to hold State and SupplyState in case a fault is raised */
@@ -350,6 +353,7 @@ private:
     Status HandleEVNotDetectedEvent();
     Status HandleEVNoDemandEvent();
     Status HandleEVDemandEvent();
+    Status HandleEVDemandEvent(ChargingDischargingType requestedDirection);
     Status HandleChargingEnabledEvent();
     Status HandleDischargingEnabledEvent();
     Status HandleDisabledEvent();
@@ -374,9 +378,11 @@ private:
     };
 
     Status StartEnableDeadlineTimer(System::Clock::Timeout timeout);
+    Status ScheduleClockRevalidation();
 
     TimerDelegate & mTimerDelegate;
     EnableDeadlineTimerContext mEnableDeadlineTimerContext;
+    System::Clock::Timestamp mEnableDeadlineTimerDue = System::Clock::Milliseconds64(0);
 
     Instance * mInstance         = nullptr;
     EnergyEvseCluster * mCluster = nullptr;
