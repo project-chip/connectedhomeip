@@ -335,6 +335,15 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
     [[MTRDeviceControllerFactory sharedInstance] unitTestInjectOperationalBrowseResultWithFlags:flags interfaceIndex:interfaceIndex instanceName:instanceName domain:domain];
 }
 
+- (void)_injectBatch:(NSArray<NSArray *> *)results
+{
+    NSMutableArray * batch = [NSMutableArray array];
+    for (NSArray * r in results) {
+        [batch addObject:@{ @"flags" : r[0], @"interface" : r[1], @"instance" : r[2], @"domain" : r[3] }];
+    }
+    [[MTRDeviceControllerFactory sharedInstance] unitTestInjectOperationalBrowseResults:batch];
+}
+
 - (NSUInteger)_notificationCount
 {
     return [[MTRDeviceControllerFactory sharedInstance] unitTestOperationalInstanceAddedCountForNodeID:@(kInjectedNodeID)];
@@ -361,10 +370,11 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
     MTRDeviceController * controller = [self _startControllerForBrowseInjection];
     NSUInteger baseline = [self _notificationCount];
 
-    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:1 instance:kInjectedInstanceName domain:@"local."];
-    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:2 instance:kInjectedInstanceName domain:@"local."];
-    XCTAssertEqual([self _notificationCount], baseline, @"notified before the end of the batch");
-    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"default.service.arpa."];
+    [self _injectBatch:@[
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @1, kInjectedInstanceName, @"local." ],
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @2, kInjectedInstanceName, @"local." ],
+        @[ @(kDNSServiceFlagsAdd), @1, kInjectedInstanceName, @"default.service.arpa." ],
+    ]];
     XCTAssertEqual([self _notificationCount], baseline + 1);
 
     [controller shutdown];
@@ -387,17 +397,18 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
     [controller shutdown];
 }
 
-- (void)test005_InstanceStillAdvertisedElsewhereDoesNotNotifyAgain
+- (void)test005_AddAfterRemovalNotifiesAgainWhileListedElsewhere
 {
-    // Losing one interface while the instance is still advertised on another is not a new advertisement.
+    // An Add after a removal means the node may be back, even while another interface still lists it.
     MTRDeviceController * controller = [self _startControllerForBrowseInjection];
     NSUInteger baseline = [self _notificationCount];
 
     [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
     [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
     [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
     [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
-    XCTAssertEqual([self _notificationCount], baseline + 1);
+    XCTAssertEqual([self _notificationCount], baseline + 2, @"an Add after a removal was not reported");
 
     [controller shutdown];
 }
@@ -407,8 +418,10 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
     MTRDeviceController * controller = [self _startControllerForBrowseInjection];
     NSUInteger baseline = [self _notificationCount];
 
-    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:1 instance:kInjectedInstanceName domain:@"local."];
-    [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectBatch:@[
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @1, kInjectedInstanceName, @"local." ],
+        @[ @0, @1, kInjectedInstanceName, @"local." ],
+    ]];
     XCTAssertEqual([self _notificationCount], baseline);
 
     [controller shutdown];
@@ -416,12 +429,14 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
 
 - (void)test007_BatchEndingInARemovalStillNotifies
 {
-    // The last result of a batch is a removal of another instance; the Add earlier in the batch is still reported then.
+    // A batch that ends with a removal still reports the Add before it.
     MTRDeviceController * controller = [self _startControllerForBrowseInjection];
     NSUInteger baseline = [self _notificationCount];
 
-    [self _injectFlags:kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing interface:1 instance:kInjectedInstanceName domain:@"local."];
-    [self _injectFlags:0 interface:1 instance:kOtherInjectedInstanceName domain:@"local."];
+    [self _injectBatch:@[
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @1, kInjectedInstanceName, @"local." ],
+        @[ @0, @1, kOtherInjectedInstanceName, @"local." ],
+    ]];
     XCTAssertEqual([self _notificationCount], baseline + 1, @"the Add was not reported at the end of its batch");
 
     [controller shutdown];

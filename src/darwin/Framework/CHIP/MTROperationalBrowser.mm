@@ -87,6 +87,7 @@ void MTROperationalBrowser::EnsureBrowse()
 
     mAdvertisedInstances = [[NSMutableDictionary alloc] init];
     mInstancesToNotify = [[NSMutableSet alloc] init];
+    mInstancesRemovedSinceNotified = [[NSMutableSet alloc] init];
 
     mInitialized = true;
 
@@ -105,6 +106,7 @@ void MTROperationalBrowser::StopBrowse()
     if (mInitialized) {
         mAdvertisedInstances = nil;
         mInstancesToNotify = nil;
+        mInstancesRemovedSinceNotified = nil;
         DNSServiceRefDeallocate(mBrowseRef);
         mInitialized = false;
     }
@@ -136,18 +138,21 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
     NSMutableSet<NSString *> * advertisedOn = self->mAdvertisedInstances[instanceName];
     if (aFlags & kDNSServiceFlagsAdd) {
         MTR_LOG("Matter operational instance advertised: '%@' on %@", instanceName, advertisedWhere);
-        // We browse on every interface and in more than one domain, so one
-        // advertisement is reported once per interface and domain.  Only the
-        // first of those means the instance has started being advertised.
+        // One advertisement is reported once per interface and domain we browse. Only an Add with no earlier
+        // Add, or with a removal since the last notification, means the node may be back.
         if (advertisedOn == nil) {
             advertisedOn = [[NSMutableSet alloc] init];
             self->mAdvertisedInstances[instanceName] = advertisedOn;
             [self->mInstancesToNotify addObject:instanceName];
+        } else if ([self->mInstancesRemovedSinceNotified containsObject:instanceName]) {
+            [self->mInstancesToNotify addObject:instanceName];
         }
+        [self->mInstancesRemovedSinceNotified removeObject:instanceName];
         [advertisedOn addObject:advertisedWhere];
     } else {
         MTR_LOG("Matter operational instance advertisement removed: '%@' on %@", instanceName, advertisedWhere);
         [advertisedOn removeObject:advertisedWhere];
+        [self->mInstancesRemovedSinceNotified addObject:instanceName];
         if (advertisedOn.count == 0) {
             [self->mAdvertisedInstances removeObjectForKey:instanceName];
             // Make sure that we don't notify about things that appear and then disappear.

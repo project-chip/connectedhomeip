@@ -69,7 +69,9 @@ private:
     // no entry is advertised nowhere.
     NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> * mAdvertisedInstances = nil;
 
-    // Instances that went from advertised nowhere to advertised somewhere since
-    // the end of the last batch of browse results, to notify about.
+    // Instances to notify about when the current batch of browse results ends.
     NSMutableSet<NSString *> * mInstancesToNotify = nil;
+
+    // Instances with a removal reported since they were last notified about.
+    NSMutableSet<NSString *> * mInstancesRemovedSinceNotified = nil;
 };

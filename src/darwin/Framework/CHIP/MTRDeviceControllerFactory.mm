@@ -1465,6 +1465,7 @@ void MTRSetMessageReliabilityParameters(NSNumber * _Nullable idleRetransmitMs,
 @interface MTRDeviceControllerFactory (TestDebug)
 - (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
 - (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID;
+- (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results;
 @end
 
 @implementation MTRDeviceControllerFactory (TestDebug)
@@ -1472,6 +1473,16 @@ void MTRSetMessageReliabilityParameters(NSNumber * _Nullable idleRetransmitMs,
 {
     dispatch_sync(DeviceLayer::PlatformMgrImpl().GetWorkQueue(), ^{
         self.operationalBrowser->UnitTestInjectBrowseResult(flags, interfaceIndex, instanceName.UTF8String, domain.UTF8String);
+    });
+}
+
+- (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results
+{
+    dispatch_sync(DeviceLayer::PlatformMgrImpl().GetWorkQueue(), ^{
+        for (NSDictionary<NSString *, id> * result in results) {
+            self.operationalBrowser->UnitTestInjectBrowseResult([result[@"flags"] unsignedIntValue], [result[@"interface"] unsignedIntValue],
+                [result[@"instance"] UTF8String], [result[@"domain"] UTF8String]);
+        }
     });
 }
 

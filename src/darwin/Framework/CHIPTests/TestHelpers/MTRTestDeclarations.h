@@ -74,6 +74,9 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
 // How many times the operational browser has reported an instance for nodeID.  Call off the Matter queue.
 - (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID;
+// Like the single-result call, but delivers every result in one Matter-queue turn, so no real browse
+// result can land in the middle. Each result has "flags", "interface", "instance" and "domain".
+- (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results;
 @end
 #endif
 
