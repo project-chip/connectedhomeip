@@ -27,8 +27,9 @@ SCRIPT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_ROOT not in sys.path:
     sys.path.insert(0, SCRIPT_ROOT)
 
-from builders.builder import OutDirLock  # noqa: E402
+from builders.builder import BuilderOptions, OutDirLock  # noqa: E402
 from builders.esp32 import ESP32_GENERATE_LOCK_KEY, Esp32App, Esp32Board, Esp32Builder  # noqa: E402
+from builders.gn import GnBuilder  # noqa: E402
 from runner import PrintOnlyRunner  # noqa: E402
 
 
@@ -174,6 +175,23 @@ class TestBuilder(unittest.TestCase):
         self.assertNotIn(ESP32_GENERATE_LOCK_KEY, lock.locked_keys)
         self.assertIn(os.path.join(root, all_clusters.ExamplePath), lock.locked_keys)
         self.assertIn(os.path.join(root, ota_requestor.ExamplePath), lock.locked_keys)
+
+    def test_gn_args_appended_after_target_args(self):
+        root = '/TEST/BUILD/ROOT'
+        output = io.StringIO()
+        runner = PrintOnlyRunner(output, root=root)
+
+        class TestGnBuilder(GnBuilder):
+            def build_outputs(self):
+                return []
+
+        builder = TestGnBuilder(root=root, runner=runner, output_dir_lock=OutDirLock())
+        builder.identifier = 'gn-test'
+        builder.output_dir = '/OUTPUT/DIR/gn-test'
+        builder.options = BuilderOptions(pw_command_launcher='ccache', gn_args=('symbol_level=0', 'a=1 b=2'))
+        builder.generate()
+
+        self.assertIn("'--args=pw_command_launcher=\"ccache\" symbol_level=0 a=1 b=2'", output.getvalue())
 
 
 if __name__ == '__main__':
