@@ -720,5 +720,6 @@ class TestFactoryResetRemoval(unittest.TestCase):
             (self.tmp / "chip_kvs").touch()
         self.assertTrue(self.elsewhere.is_dir())
 
+
 if __name__ == "__main__":
     unittest.main()
