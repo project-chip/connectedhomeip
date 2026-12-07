@@ -31,3 +31,8 @@ scalar storage change separate from the later physical state and command
 migration.
 
 Targets persistence remains unchanged in this step.
+
+Finite saved commands are retained while real time is unavailable, but their
+effective current remains zero until the deadline is validated. Demand processing
+checks the deadline immediately, and the periodic check can resume pending demand
+after time becomes available. Commands without a deadline do not require a clock.

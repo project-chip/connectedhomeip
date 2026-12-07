@@ -259,6 +259,20 @@ static bool IsTimeExpired(const DataModel::Nullable<uint32_t> & timeValue, uint3
 {
     return !timeValue.IsNull() && (timeValue.Value() <= currentTime);
 }
+static bool IsEnabledUntilValid(const DataModel::Nullable<uint32_t> & enabledUntil)
+{
+    if (enabledUntil.IsNull())
+    {
+        return true;
+    }
+    if (enabledUntil.Value() == 0)
+    {
+        return false;
+    }
+    uint32_t matterEpochSeconds = 0;
+    return System::Clock::GetClock_MatterEpochS(matterEpochSeconds) == CHIP_NO_ERROR && enabledUntil.Value() > matterEpochSeconds;
+}
+
 /**
  * @brief    Helper function to handle timer expiration when in enabled state
  *
@@ -384,6 +398,9 @@ Status EnergyEvseDelegate::ScheduleCheckOnEnabledTimeout()
         return Status::Success;
     }
 
+    ComputeMaxChargeCurrentLimit();
+    ComputeMaxDischargeCurrentLimit();
+
     if (enabledUntilTime.IsNull())
     {
         ChipLogDetail(AppServer, "EVSE is enabled indefinitely, no timer needed");
@@ -393,18 +410,17 @@ Status EnergyEvseDelegate::ScheduleCheckOnEnabledTimeout()
 
     uint32_t matterEpochSeconds = 0;
     CHIP_ERROR err              = System::Clock::GetClock_MatterEpochS(matterEpochSeconds);
-    if (err == CHIP_ERROR_REAL_TIME_NOT_SYNCED)
+    if (err != CHIP_NO_ERROR)
     {
-        // Real time isn't sync'd - check again in 30 seconds
+        if (err != CHIP_ERROR_REAL_TIME_NOT_SYNCED)
+        {
+            ChipLogError(AppServer, "EVSE: unable to validate enable deadline: %" CHIP_ERROR_FORMAT, err.Format());
+        }
+        // Preserve the command with zero effective current until time can be validated.
         VerifyOrReturnValue(StartEnableDeadlineTimer(System::Clock::Seconds32(kPeriodicCheckIntervalRealTimeClockNotSynced_sec)) ==
                                 Status::Success,
                             Status::Failure, ChipLogError(AppServer, "Failed to start EVSE check timer"));
         return Status::Success;
-    }
-
-    if (err != CHIP_NO_ERROR)
-    {
-        return Status::Failure; // Can't get time, skip scheduling
     }
 
     if (enabledUntilTime.Value() > matterEpochSeconds)
@@ -469,7 +485,14 @@ Status EnergyEvseDelegate::StartEnableDeadlineTimer(System::Clock::Timeout timeo
 
 void EnergyEvseDelegate::EnableDeadlineTimerContext::TimerFired()
 {
-    mDelegate.ScheduleDeadlineCheckOrDisable();
+    if (mDelegate.ScheduleDeadlineCheckOrDisable() != Status::Success)
+    {
+        return;
+    }
+    if (mDelegate.GetState() == StateEnum::kPluggedInDemand && mDelegate.HandleEVDemandEvent() != Status::Success)
+    {
+        ChipLogError(AppServer, "EVSE: unable to resume demand after deadline validation");
+    }
 }
 
 /**
@@ -1140,8 +1163,18 @@ Status EnergyEvseDelegate::HandleEVDemandEvent()
 {
     VerifyOrReturnValue(mCluster != nullptr, Status::Failure);
 
-    /* Check to see if the supply is enabled for charging / discharging*/
+    const Status deadlineStatus = ScheduleDeadlineCheckOrDisable();
+    VerifyOrReturnValue(deadlineStatus == Status::Success, deadlineStatus);
+
     SupplyStateEnum currentSupplyState = GetSupplyState();
+    const bool chargingRequested =
+        currentSupplyState == SupplyStateEnum::kChargingEnabled || currentSupplyState == SupplyStateEnum::kEnabled;
+    const bool dischargingRequested = currentSupplyState == SupplyStateEnum::kDischargingEnabled;
+    if ((chargingRequested && !IsEnabledUntilValid(GetChargingEnabledUntil())) ||
+        (dischargingRequested && !IsEnabledUntilValid(GetDischargingEnabledUntil())))
+    {
+        return SetStateFromHardwareState(StateEnum::kPluggedInDemand);
+    }
     switch (currentSupplyState)
     {
     case SupplyStateEnum::kChargingEnabled: {
@@ -1282,9 +1315,12 @@ Status EnergyEvseDelegate::HandleChargingEnabledEvent()
     case StateEnum::kPluggedInNoDemand:
         break;
     case StateEnum::kPluggedInDemand:
-        ComputeMaxChargeCurrentLimit();
-        LogErrorOnFailure(mCluster->SetState(StateEnum::kPluggedInCharging));
-        SendEnergyTransferStartedEvent();
+        if (IsEnabledUntilValid(GetChargingEnabledUntil()))
+        {
+            ComputeMaxChargeCurrentLimit();
+            LogErrorOnFailure(mCluster->SetState(StateEnum::kPluggedInCharging));
+            SendEnergyTransferStartedEvent();
+        }
         break;
     case StateEnum::kPluggedInCharging:
     case StateEnum::kPluggedInDischarging:
@@ -1449,13 +1485,19 @@ Status EnergyEvseDelegate::HandleFaultCleared()
         switch (GetSupplyState())
         {
         case SupplyStateEnum::kChargingEnabled:
-            stateToRestore = StateEnum::kPluggedInCharging;
+            if (IsEnabledUntilValid(GetChargingEnabledUntil()))
+            {
+                stateToRestore = StateEnum::kPluggedInCharging;
+            }
             break;
         case SupplyStateEnum::kEnabled:
-            stateToRestore = wasDischarging ? StateEnum::kPluggedInDischarging : StateEnum::kPluggedInCharging;
+            if (IsEnabledUntilValid(wasDischarging ? GetDischargingEnabledUntil() : GetChargingEnabledUntil()))
+            {
+                stateToRestore = wasDischarging ? StateEnum::kPluggedInDischarging : StateEnum::kPluggedInCharging;
+            }
             break;
         case SupplyStateEnum::kDischargingEnabled:
-            if (wasDischarging)
+            if (wasDischarging && IsEnabledUntilValid(GetDischargingEnabledUntil()))
             {
                 stateToRestore = StateEnum::kPluggedInDischarging;
             }
@@ -1516,6 +1558,10 @@ Status EnergyEvseDelegate::ComputeMaxChargeCurrentLimit()
     mActualChargingCurrentLimit = std::min(mActualChargingCurrentLimit, mMaximumChargingCurrentLimitFromCommand);
     mActualChargingCurrentLimit = std::min(mActualChargingCurrentLimit, mCluster->GetUserMaximumChargeCurrent());
 
+    if (!IsEnabledUntilValid(GetChargingEnabledUntil()))
+    {
+        mActualChargingCurrentLimit = 0;
+    }
     int64_t newMaximumChargeCurrent = mActualChargingCurrentLimit;
 
     if (oldValue != newMaximumChargeCurrent)
@@ -1546,6 +1592,10 @@ Status EnergyEvseDelegate::ComputeMaxDischargeCurrentLimit()
     mActualDischargingCurrentLimit = std::min(mActualDischargingCurrentLimit, mCableAssemblyCurrentLimit);
     mActualDischargingCurrentLimit = std::min(mActualDischargingCurrentLimit, mMaximumDischargingCurrentLimitFromCommand);
 
+    if (!IsEnabledUntilValid(GetDischargingEnabledUntil()))
+    {
+        mActualDischargingCurrentLimit = 0;
+    }
     int64_t newMaximumDischargeCurrent = mActualDischargingCurrentLimit;
 
     if (oldValue != newMaximumDischargeCurrent)

@@ -22,3 +22,20 @@ void SetSafeAttributePersistenceProvider(SafeAttributePersistenceProvider * aPro
 
 } // namespace app
 } // namespace chip
+
+#if CHIP_CONFIG_TEST
+namespace chip::Testing {
+
+ScopedSafeAttributePersistenceProvider::ScopedSafeAttributePersistenceProvider(app::SafeAttributePersistenceProvider * provider) :
+    mPreviousProvider(app::gSafeAttributeSaver)
+{
+    app::gSafeAttributeSaver = provider;
+}
+
+ScopedSafeAttributePersistenceProvider::~ScopedSafeAttributePersistenceProvider()
+{
+    app::gSafeAttributeSaver = mPreviousProvider;
+}
+
+} // namespace chip::Testing
+#endif // CHIP_CONFIG_TEST

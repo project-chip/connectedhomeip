@@ -26,7 +26,8 @@ using namespace chip::app::Clusters::EnergyEvse;
 
 namespace {
 
-bool IsEnabledAtStartup(const chip::app::DataModel::Nullable<uint32_t> & enabledUntil)
+// Preserve commands while time is unavailable; finite deadlines still require validation before transfer.
+bool ShouldRestoreCommand(const chip::app::DataModel::Nullable<uint32_t> & enabledUntil)
 {
     if (enabledUntil.IsNull())
     {
@@ -113,10 +114,10 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
         ChipLogError(AppServer, "EVSE: Unable to restore persisted discharging command current limit");
     }
 
-    const bool chargingEnabled = chargingEnabledUntilStored && IsEnabledAtStartup(tempChargingEnabledUntil) &&
+    const bool chargingEnabled = chargingEnabledUntilStored && ShouldRestoreCommand(tempChargingEnabledUntil) &&
         minimumChargeCurrentStored && maximumChargeCurrentStored && tempMinimumChargeCurrent <= maximumChargingCurrent;
     const bool dischargingEnabled =
-        dischargingEnabledUntilStored && IsEnabledAtStartup(tempDischargingEnabledUntil) && maximumDischargeCurrentStored;
+        dischargingEnabledUntilStored && ShouldRestoreCommand(tempDischargingEnabledUntil) && maximumDischargeCurrentStored;
     SupplyStateEnum supplyState = SupplyStateEnum::kDisabled;
     if (chargingEnabled && dischargingEnabled)
     {

@@ -188,3 +188,26 @@ void SetSafeAttributePersistenceProvider(SafeAttributePersistenceProvider * aPro
 
 } // namespace app
 } // namespace chip
+
+#if CHIP_CONFIG_TEST
+namespace chip::Testing {
+
+/// Overrides the global provider for a test, including with nullptr, and restores the previous pointer on destruction.
+/// Callers must externally synchronize access and keep the replacement alive until this scope ends.
+class ScopedSafeAttributePersistenceProvider
+{
+public:
+    explicit ScopedSafeAttributePersistenceProvider(app::SafeAttributePersistenceProvider * provider);
+    ~ScopedSafeAttributePersistenceProvider();
+
+    ScopedSafeAttributePersistenceProvider(const ScopedSafeAttributePersistenceProvider &)             = delete;
+    ScopedSafeAttributePersistenceProvider & operator=(const ScopedSafeAttributePersistenceProvider &) = delete;
+    ScopedSafeAttributePersistenceProvider(ScopedSafeAttributePersistenceProvider &&)                  = delete;
+    ScopedSafeAttributePersistenceProvider & operator=(ScopedSafeAttributePersistenceProvider &&)      = delete;
+
+private:
+    app::SafeAttributePersistenceProvider * mPreviousProvider;
+};
+
+} // namespace chip::Testing
+#endif // CHIP_CONFIG_TEST
