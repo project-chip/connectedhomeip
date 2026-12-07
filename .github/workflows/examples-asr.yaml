@@ -70,7 +70,6 @@ jobs:
                       asr-asr582x-lock-no_logging
                       asr-asr582x-ota-requestor
                       asr-asr582x-bridge-factory
-                      asr-asr582x-temperature-measurement-rotating_id
                       asr-asr582x-thermostat-rio
                       asr-asr582x-dishwasher
                       asr-asr582x-refrigerator

@@ -48,7 +48,6 @@ class TelinkApp(Enum):
     PUMP_CONTROLLER = auto()
     SHELL = auto()
     SMOKE_CO_ALARM = auto()
-    TEMPERATURE_MEASUREMENT = auto()
     THERMOSTAT = auto()
 
     def ExampleName(self):
@@ -82,8 +81,6 @@ class TelinkApp(Enum):
             return 'shell'
         if self == TelinkApp.SMOKE_CO_ALARM:
             return 'smoke-co-alarm-app'
-        if self == TelinkApp.TEMPERATURE_MEASUREMENT:
-            return 'temperature-measurement-app'
         if self == TelinkApp.THERMOSTAT:
             return 'thermostat'
         raise Exception(f'Unknown app type: {self!r}')
@@ -121,8 +118,6 @@ class TelinkApp(Enum):
             return 'chip-telink-shell-example'
         if self == TelinkApp.SMOKE_CO_ALARM:
             return 'chip-telink-smoke-co-alarm-example'
-        if self == TelinkApp.TEMPERATURE_MEASUREMENT:
-            return 'chip-telink-temperature-measurement-example'
         if self == TelinkApp.THERMOSTAT:
             return 'chip-telink-thermostat-example'
         raise Exception(f'Unknown app type: {self!r}')

@@ -270,7 +270,6 @@
                 "esp32-devkitc-bridge",
                 "esp32-devkitc-lock",
                 "esp32-devkitc-shell",
-                "esp32-devkitc-temperature-measurement",
                 "esp32-m5stack-all-clusters",
                 "esp32-m5stack-all-clusters-ipv6only",
                 "infineon-psoc6-all-clusters",
@@ -317,7 +316,6 @@
                 "telink-tlsr9518adk80d-resource-monitoring-app",
                 "telink-tlsr9518adk80d-shell",
                 "telink-tlsr9518adk80d-smoke-co-alarm-app",
-                "telink-tlsr9518adk80d-temperature-measurement",
                 "telink-tlsr9518adk80d-thermostat",
                 "telink-tlsr9518adk80d-window-covering",
                 "tizen-arm-light"

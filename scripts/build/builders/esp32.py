@@ -51,7 +51,6 @@ class Esp32App(Enum):
     LOCK = auto()
     SHELL = auto()
     BRIDGE = auto()
-    TEMPERATURE_MEASUREMENT = auto()
     TESTS = auto()
     OTA_REQUESTOR = auto()
     OTA_PROVIDER = auto()
@@ -78,8 +77,6 @@ class Esp32App(Enum):
             return 'examples/shell'
         if self == Esp32App.BRIDGE:
             return 'examples/bridge-app'
-        if self == Esp32App.TEMPERATURE_MEASUREMENT:
-            return 'examples/temperature-measurement-app'
         if self == Esp32App.OTA_REQUESTOR:
             return 'examples/ota-requestor-app'
         if self == Esp32App.OTA_PROVIDER:
@@ -110,8 +107,6 @@ class Esp32App(Enum):
             return 'chip-shell'
         if self == Esp32App.BRIDGE:
             return 'chip-bridge-app'
-        if self == Esp32App.TEMPERATURE_MEASUREMENT:
-            return 'chip-temperature-measurement-app'
         if self == Esp32App.OTA_REQUESTOR:
             return 'chip-ota-requestor-app'
         if self == Esp32App.OTA_PROVIDER:
@@ -146,8 +141,7 @@ def DefaultsFileName(board: Esp32Board, app: Esp32App, enable_rpcs: bool):
                         Esp32App.ALL_CLUSTERS_MINIMAL,
                         Esp32App.LIGHT,
                         Esp32App.OTA_REQUESTOR,
-                        Esp32App.OTA_PROVIDER,
-                        Esp32App.TEMPERATURE_MEASUREMENT}
+                        Esp32App.OTA_PROVIDER}
     if app == Esp32App.TESTS:
         return 'sdkconfig_qemu.defaults'
 
