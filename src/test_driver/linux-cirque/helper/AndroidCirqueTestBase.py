@@ -169,6 +169,7 @@ class CommissioningInteractionResult:
     toggled: bool
     read_verified: bool
     commissioning_marker_observed: bool = False
+    commissioning_error_observed: str | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -593,8 +594,14 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                 return False
             json_fn = getattr(response, 'json', None)
             if callable(json_fn):
+                # Catch JSONDecodeError (which also subclasses RequestException) as non-JSON before
+                # failing closed on transport/stream errors such as StreamConsumedError (also a TypeError).
                 try:
                     payload = json_fn()
+                except requests.exceptions.JSONDecodeError:
+                    payload = None
+                except requests.exceptions.RequestException:
+                    return False
                 except (ValueError, TypeError):
                     payload = None
                 if isinstance(payload, dict) and (
@@ -603,7 +610,9 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                     return False
             try:
                 body_text = str(getattr(response, 'text', '') or '').lower()
-            except (ValueError, TypeError, requests.exceptions.RequestException):
+            except requests.exceptions.RequestException:
+                return False
+            except (ValueError, TypeError):
                 body_text = ''
             return 'home not found' not in body_text
         return getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404
@@ -633,13 +642,20 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         if rc is not None and str(rc) != '0':
             return
         out = self._cmd_output_str(probe_res)
-        if find_nonzero_commissioning_error(out) is None and has_commissioning_complete_marker(out):
+        err = find_nonzero_commissioning_error(out)
+        if err is not None:
+            if getattr(self, 'logger', None) is not None:
+                self.logger.warning('Post-REST commissioning logcat probe observed non-zero error: %s', err)
+            self._commissioning_error_observed = err
+            return
+        if getattr(self, '_commissioning_error_observed', None) is None and has_commissioning_complete_marker(out):
             self._commissioning_marker_observed = True
 
     def _try_rest_commission_chiptool(
         self, req_device_id: str, video_name: str, params: dict
     ) -> tuple[bool, bool]:
         self._commissioning_marker_observed = False
+        self._commissioning_error_observed = None
         commissioned = False
         endpoint_available = False
         comm_timeout = float(params.get('timeout', DEFAULT_COMMISSION_TIMEOUT_SEC))
@@ -879,10 +895,13 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self, req_device_id: str, timeout_sec: float = ANDROID_COMMISSION_TIMEOUT_SEC
     ) -> bool:
         self._commissioning_marker_observed = False
+        self._commissioning_error_observed = None
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
             out = self._cmd_output_str(self.execute_device_cmd(req_device_id, COMMISSION_LOGCAT_POLL_CMD))
-            if find_nonzero_commissioning_error(out) is not None:
+            err = find_nonzero_commissioning_error(out)
+            if err is not None:
+                self._commissioning_error_observed = err
                 return False
             if has_commissioning_complete_marker(out):
                 self._commissioning_marker_observed = True
@@ -1141,6 +1160,11 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.assertTrue(interaction.commissioned, 'Commissioning did not succeed')
         self.assertTrue(interaction.toggled, 'Toggle command was not observed in logcat')
         self.assertTrue(interaction.read_verified, 'Read command was not observed in logcat')
+        self.assertTrue(
+            interaction.commissioning_error_observed is None,
+            'Commissioning logcat probe observed a non-zero errorCode: '
+            f'{interaction.commissioning_error_observed}',
+        )
         nonzero_err = find_nonzero_commissioning_error(logcat_out)
         self.assertTrue(nonzero_err is None, f'onCommissioningComplete returned a non-zero errorCode: {nonzero_err}')
         self.assertTrue(

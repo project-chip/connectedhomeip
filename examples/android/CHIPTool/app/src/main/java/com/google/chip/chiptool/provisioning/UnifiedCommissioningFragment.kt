@@ -730,18 +730,22 @@ class UnifiedCommissioningFragment : Fragment(), BarcodeFragment.Callback {
           updateProgress(getString(R.string.stage_done))
 
           postCommissioningDialog?.dismiss()
-          postCommissioningDialog =
+          var shownDialog: AlertDialog? = null
+          shownDialog =
             PostCommissioningDialogHelper.showPostCommissioningDialog(
               act,
               resolvedNodeId,
               registry,
               deviceInfo,
             ) {
-              postCommissioningDialog = null
-              if (isAdded) {
-                parentFragmentManager.popBackStack()
+              if (postCommissioningDialog === shownDialog) {
+                postCommissioningDialog = null
+                if (isAdded && !parentFragmentManager.isStateSaved) {
+                  parentFragmentManager.popBackStack()
+                }
               }
             }
+          postCommissioningDialog = shownDialog
         } else {
           val act = activity
           if (!isAdded || view == null || act == null || act.isFinishing || act.isDestroyed) {

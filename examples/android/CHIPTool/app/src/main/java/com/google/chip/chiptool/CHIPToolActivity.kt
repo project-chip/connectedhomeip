@@ -588,22 +588,27 @@ class CHIPToolActivity :
     val dialogSessionId = activeCommissioningSessionId
     activePostCommissioningDialogNav =
       PendingCommissioningNavigation.PostCommissioningDialog(code, nodeId)
-    postCommissioningDialog =
+    var shownDialog: AlertDialog? = null
+    shownDialog =
       PostCommissioningDialogHelper.showPostCommissioningDialog(
         activity = this,
         nodeId = nodeId,
         registry = registry,
         deviceInfo = deviceInfo,
         onComplete = {
-          postCommissioningDialog = null
-          activePostCommissioningDialogNav = null
-          if (activeCommissioningSessionId == dialogSessionId) {
+          if (
+            postCommissioningDialog === shownDialog &&
+              activeCommissioningSessionId == dialogSessionId
+          ) {
+            postCommissioningDialog = null
+            activePostCommissioningDialogNav = null
             openDeviceCenterIfActive()
           } else {
             Log.d(TAG, "Skipping DeviceCenter navigation: a newer commissioning session started")
           }
         },
       )
+    postCommissioningDialog = shownDialog
   }
 
   override fun onCommissioningComplete(code: Long, nodeId: Long, sessionId: Long) {
@@ -617,6 +622,9 @@ class CHIPToolActivity :
       }
       // Consume this session ID immediately so duplicate completion callbacks cannot fire twice.
       activeCommissioningSessionId += 1
+      (supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+          as? DeviceProvisioningFragment)
+        ?.teardownCommissioningSession()
       ChipClient.getDeviceController(this).close()
       val wasAutomatedIntent = isAutomatedCommissioningIntent
       isAutomatedCommissioningIntent = false

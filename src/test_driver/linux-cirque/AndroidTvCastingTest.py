@@ -956,7 +956,7 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
             'timeout 15 adb shell "cmd wifi status; printf \'\\n__CIRQUE_CONN__\\n\'; '
             'dumpsys connectivity | grep -E '
             '\'NetworkAgentInfo|WIFI.*CONNECTED|WIFI.*state:[[:space:]]*CONNECTED'
-            '|Network Connectivity Log|ConnectivityService events|mEventLog|Historical\''
+            '|^[[:space:]]*(Network Connectivity Log|ConnectivityService events|mEventLog|Historical)\''
             ' | head -n 40 || true; '
             'printf \'\\n__CIRQUE_IP__\\n\'; ip -4 addr show dev wlan0"'
         )

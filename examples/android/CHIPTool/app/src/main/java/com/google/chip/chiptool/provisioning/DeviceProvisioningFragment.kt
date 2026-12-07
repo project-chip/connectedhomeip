@@ -45,6 +45,7 @@ import com.google.chip.chiptool.R
 import com.google.chip.chiptool.bluetooth.BluetoothManager
 import com.google.chip.chiptool.setuppayloadscanner.CHIPDeviceInfo
 import com.google.chip.chiptool.util.DeviceIdUtil
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -80,7 +81,10 @@ class DeviceProvisioningFragment : Fragment() {
 
   @Volatile private var isFragmentStarted: Boolean = false
 
-  @Volatile private var sessionTornDown: Boolean = false
+  private val sessionTornDownFlag = AtomicBoolean(false)
+
+  private val sessionTornDown: Boolean
+    get() = sessionTornDownFlag.get()
 
   private val instanceToken: Long = nextControllerOwnerToken.incrementAndGet()
 
@@ -180,11 +184,14 @@ class DeviceProvisioningFragment : Fragment() {
   }
 
   internal fun teardownCommissioningSession() {
-    if (sessionTornDown) return
-    sessionTornDown = true
     pendingAttestationDevicePtr = null
     dialog?.dismiss()
     dialog = null
+    teardownSessionResources()
+  }
+
+  private fun teardownSessionResources() {
+    if (!sessionTornDownFlag.compareAndSet(false, true)) return
     if (activeControllerOwnerToken == instanceToken) {
       activeControllerOwnerToken = 0L
       if (::deviceController.isInitialized) {
@@ -201,9 +208,11 @@ class DeviceProvisioningFragment : Fragment() {
         deviceController.setDeviceAttestationDelegate(0, EmptyAttestationDelegate())
       }
     }
-    closeBleConnection(gatt, bleConnectionId)
+    val targetGatt = gatt
+    val targetConnId = bleConnectionId
     gatt = null
     bleConnectionId = 0
+    closeBleConnection(targetGatt, targetConnId)
   }
 
   override fun onDestroy() {
@@ -487,7 +496,11 @@ class DeviceProvisioningFragment : Fragment() {
       }
       pairingInProgress = false
       clearPendingAttestationDialog()
-      val host = resolveCallbackHost() ?: return
+      val host = resolveCallbackHost()
+      if (host == null) {
+        teardownSessionResources()
+        return
+      }
       if (errorCode == STATUS_PAIRING_SUCCESS) {
         host.onCommissioningComplete(0L, nodeId, commissioningSessionId)
       } else {
@@ -506,7 +519,12 @@ class DeviceProvisioningFragment : Fragment() {
         pairingInProgress = false
         clearPendingAttestationDialog()
         showMessage(R.string.rendezvous_over_ble_pairing_failure_text)
-        resolveCallbackHost()?.onCommissioningComplete(code, sessionId = commissioningSessionId)
+        val host = resolveCallbackHost()
+        if (host != null) {
+          host.onCommissioningComplete(code, sessionId = commissioningSessionId)
+        } else {
+          teardownSessionResources()
+        }
       }
     }
 

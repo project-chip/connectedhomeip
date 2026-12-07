@@ -758,6 +758,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             toggled=toggle_read.toggle_ok,
             read_verified=toggle_read.read_ok,
             commissioning_marker_observed=getattr(self, '_commissioning_marker_observed', False),
+            commissioning_error_observed=getattr(self, '_commissioning_error_observed', None),
         )
 
     @staticmethod

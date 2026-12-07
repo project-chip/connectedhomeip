@@ -357,32 +357,47 @@ class LogcatAndOracleParserTest(unittest.TestCase):
     def test_rest_commissioning_success_followed_by_logcat_wrap(self):
         # REST commission_chiptool probes COMMISSION_LOGCAT_POLL_CMD once on status=='success' so a
         # subsequent logcat wrap during Toggle/Read still satisfies _assert_chiptool_logcat_oracles.
-        for suite, invoke in (
-            (WIFI_MOD.TestAndroidBleWiFiMobileDevice({}), lambda s: s._commission_and_interact_chiptool('emu-1')),
+        success_marker = 'I CTL : Commissioning complete for node ID 0x1: success\n'
+        error_line = 'E DeviceProvisioningFragment: onCommissioningComplete errorCode=11\n'
+        missing_marker_re = r'missing positive zero-code commissioning completion marker'
+        probe_error_re = r'Commissioning logcat probe observed a non-zero errorCode: 11\b'
+        suite_factories = (
             (
-                THREAD_MOD.TestAndroidBleThreadMobileDevice({}),
+                'TestAndroidBleWiFiMobileDevice',
+                lambda: WIFI_MOD.TestAndroidBleWiFiMobileDevice({}),
+                lambda s: s._commission_and_interact_chiptool('emu-1'),
+            ),
+            (
+                'TestAndroidBleThreadMobileDevice',
+                lambda: THREAD_MOD.TestAndroidBleThreadMobileDevice({}),
                 lambda s: s._commission_and_interact_chiptool('emu-1', tbr_dataset={'channel': 15}),
             ),
-        ):
-            with self.subTest(suite=type(suite).__name__):
-                suite.logger = logging.getLogger('test_rest_logcat_wrap')
-                seen_cmds = []
+        )
 
-                def fake_query(endpoint, _args=None, params=None, timeout=None):
-                    del params, timeout
-                    if endpoint in ('commission_chiptool', 'toggle_chiptool'):
-                        return {'status': 'success'}
+        def make_rest_query(events=None):
+            def fake_query(endpoint, _args=None, params=None, timeout=None):
+                del params, timeout
+                if endpoint in ('commission_chiptool', 'toggle_chiptool', 'read_chiptool'):
+                    if events is not None:
+                        events.append(endpoint)
                     if endpoint == 'read_chiptool':
                         return {'status': 'success', 'value': 'true'}
-                    return {'started': False}
+                    return {'status': 'success'}
+                return {'started': False}
 
-                def fake_exec(_dev_id, cmd):
-                    seen_cmds.append(cmd)
+            return fake_query
+
+        for name, factory, invoke in suite_factories:
+            with self.subTest(suite=name):
+                suite = factory()
+                suite.logger = logging.getLogger('test_rest_logcat_wrap')
+                events = []
+
+                def fake_exec(_dev_id, cmd, recorded=events):
+                    if cmd in (BASE_MOD.COMMISSION_LOGCAT_POLL_CMD, BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD):
+                        recorded.append(cmd)
                     if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD:
-                        return {
-                            'return_code': '0',
-                            'output': 'I CTL : Commissioning complete for node ID 0x1: success\n',
-                        }
+                        return {'return_code': '0', 'output': success_marker}
                     if 'uiautomator dump' in cmd:
                         return {'return_code': '0', 'output': '<hierarchy/>'}
                     if 'logcat -d' in cmd:
@@ -395,7 +410,7 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                         }
                     return {'return_code': '0', 'output': ''}
 
-                suite.query_api = fake_query
+                suite.query_api = make_rest_query(events)
                 suite.execute_device_cmd = fake_exec
                 with mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', 'ui'), mock.patch.object(
                     BASE_MOD.time, 'sleep'
@@ -403,26 +418,34 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                     res = invoke(suite)
                 self.assertTrue(res.succeeded)
                 self.assertTrue(res.commissioning_marker_observed)
-                self.assertEqual(seen_cmds.count(BASE_MOD.COMMISSION_LOGCAT_POLL_CMD), 1)
+                self.assertIsNone(res.commissioning_error_observed)
+                self.assertEqual(tuple(res), (True, True, True))
                 suite._assert_chiptool_logcat_oracles('emu-1', res)
+                self.assertEqual(
+                    events,
+                    [
+                        'commission_chiptool',
+                        BASE_MOD.COMMISSION_LOGCAT_POLL_CMD,
+                        'toggle_chiptool',
+                        'read_chiptool',
+                        BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD,
+                    ],
+                )
 
-        # If the post-REST probe saw no completion marker (or saw an error), logcat wrap still fails.
-        for probe_output in (
-            '',
-            'E DeviceProvisioningFragment: onCommissioningComplete errorCode=11\n',
+        # Missing marker, error-only, and mixed marker+error probe outputs must all fail after wrap.
+        for label, probe_output, expected_err, expected_regex in (
+            ('empty', '', None, missing_marker_re),
+            ('error_only', error_line, '11', probe_error_re),
+            ('mixed_marker_and_error', success_marker + error_line, '11', probe_error_re),
         ):
-            with self.subTest(probe_output=probe_output):
+            with self.subTest(case=label):
                 wifi = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
                 wifi.logger = logging.getLogger('test_rest_logcat_wrap_negative')
-                wifi.query_api = lambda endpoint, *_a, **_kw: (
-                    {'status': 'success', 'value': 'true'}
-                    if endpoint in ('commission_chiptool', 'toggle_chiptool', 'read_chiptool')
-                    else {'started': False}
-                )
-                wifi.execute_device_cmd = lambda _d, cmd: {
+                wifi.query_api = make_rest_query()
+                wifi.execute_device_cmd = lambda _d, cmd, out=probe_output: {
                     'return_code': '0',
                     'output': (
-                        probe_output
+                        out
                         if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD
                         else 'I OnOffClientFragment: Toggle command success\n'
                     ),
@@ -430,21 +453,77 @@ class LogcatAndOracleParserTest(unittest.TestCase):
                 with mock.patch.object(BASE_MOD.time, 'sleep'):
                     res = wifi._commission_and_interact_chiptool('emu-1')
                 self.assertFalse(res.commissioning_marker_observed)
-                with self.assertRaises(AssertionError):
+                self.assertEqual(res.commissioning_error_observed, expected_err)
+                with self.assertRaisesRegex(AssertionError, expected_regex):
                     wifi._assert_chiptool_logcat_oracles('emu-1', res)
+
+        # Non-zero probe return_code (even with valid marker) and probe exceptions do not latch success.
+        for label, probe_behavior in (
+            ('nonzero_rc', lambda: {'return_code': '1', 'output': success_marker}),
+            ('exception', lambda: (_ for _ in ()).throw(RuntimeError('adb probe failed'))),
+        ):
+            with self.subTest(case=label):
+                wifi = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
+                wifi.logger = logging.getLogger('test_rest_logcat_probe_ignored')
+                wifi.query_api = make_rest_query()
+                wifi.execute_device_cmd = lambda _d, cmd, fn=probe_behavior: (
+                    fn()
+                    if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD
+                    else {'return_code': '0', 'output': 'I OnOffClientFragment: Toggle command success\n'}
+                )
+                with mock.patch.object(BASE_MOD.time, 'sleep'):
+                    res = wifi._commission_and_interact_chiptool('emu-1')
+                self.assertFalse(res.commissioning_marker_observed)
+                self.assertIsNone(res.commissioning_error_observed)
+                with self.assertRaisesRegex(AssertionError, missing_marker_re):
+                    wifi._assert_chiptool_logcat_oracles('emu-1', res)
+
+        # status=='failed' skips the post-REST commissioning logcat probe altogether.
+        with self.subTest(case='failed_status_skips_probe'):
+            wifi_failed = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
+            wifi_failed.logger = logging.getLogger('test_rest_failed_skips_probe')
+            seen_probe_cmds = []
+            wifi_failed.query_api = lambda endpoint, *_a, **_kw: (
+                {'status': 'failed', 'error': 'timeout'} if endpoint == 'commission_chiptool' else {'started': False}
+            )
+            wifi_failed.execute_device_cmd = lambda _d, cmd: seen_probe_cmds.append(cmd) or {'return_code': '0'}
+            commissioned, endpoint_available = wifi_failed._try_rest_commission_chiptool('emu-1', 'c.mp4', {})
+            self.assertEqual((commissioned, endpoint_available), (False, True))
+            self.assertEqual(seen_probe_cmds, [])
+            self.assertFalse(wifi_failed._commissioning_marker_observed)
+            self.assertIsNone(wifi_failed._commissioning_error_observed)
+
+        # A latched probe error still fails even if logcat later wraps to marker-only output.
+        for name, factory, invoke in suite_factories:
+            with self.subTest(case='latched_probe_error_survives_wrap', suite=name):
+                suite = factory()
+                suite.logger = logging.getLogger('test_rest_latched_probe_error')
+                suite.query_api = make_rest_query()
+                suite.execute_device_cmd = lambda _d, cmd: {
+                    'return_code': '0',
+                    'output': (
+                        success_marker + error_line
+                        if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD
+                        else success_marker
+                    ),
+                }
+                with mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', 'ui'), mock.patch.object(
+                    BASE_MOD.time, 'sleep'
+                ):
+                    res_latched = invoke(suite)
+                self.assertFalse(res_latched.commissioning_marker_observed)
+                self.assertEqual(res_latched.commissioning_error_observed, '11')
+                with self.assertRaisesRegex(AssertionError, probe_error_re):
+                    suite._assert_chiptool_logcat_oracles('emu-1', res_latched)
 
         # Even when REST probe observed the marker, a non-zero error in final logcat still fails.
         wifi_err = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
         wifi_err.logger = logging.getLogger('test_rest_logcat_final_error')
-        wifi_err.query_api = lambda endpoint, *_a, **_kw: (
-            {'status': 'success', 'value': 'true'}
-            if endpoint in ('commission_chiptool', 'toggle_chiptool', 'read_chiptool')
-            else {'started': False}
-        )
+        wifi_err.query_api = make_rest_query()
         wifi_err.execute_device_cmd = lambda _d, cmd: {
             'return_code': '0',
             'output': (
-                'I CTL : Commissioning complete for node ID 0x1: success\n'
+                success_marker
                 if cmd == BASE_MOD.COMMISSION_LOGCAT_POLL_CMD
                 else 'E CHIPToolActivity: onCommissioningComplete errorCode=11\n'
             ),
@@ -452,7 +531,8 @@ class LogcatAndOracleParserTest(unittest.TestCase):
         with mock.patch.object(BASE_MOD.time, 'sleep'):
             res_err = wifi_err._commission_and_interact_chiptool('emu-1')
         self.assertTrue(res_err.commissioning_marker_observed)
-        with self.assertRaises(AssertionError):
+        self.assertIsNone(res_err.commissioning_error_observed)
+        with self.assertRaisesRegex(AssertionError, r'onCommissioningComplete returned a non-zero errorCode: 11\b'):
             wifi_err._assert_chiptool_logcat_oracles('emu-1', res_err)
 
 
@@ -485,6 +565,44 @@ class RestEndpointNotFoundClassificationTest(unittest.TestCase):
         resp.json.return_value = {'status': 'failed', 'error': 'home not found'}
         exc = requests.exceptions.HTTPError('404 Client Error', response=resp)
         self.assertFalse(BASE_MOD.AndroidCirqueTestBase._is_rest_endpoint_not_found(exc))
+
+    def test_request_exception_reading_headerless_404_fails_closed(self):
+        for json_exc in (
+            requests.exceptions.ChunkedEncodingError('truncated'),
+            requests.exceptions.StreamConsumedError('consumed'),
+        ):
+            with self.subTest(json_exc=type(json_exc).__name__):
+                resp_json_err = mock.MagicMock()
+                resp_json_err.status_code = 404
+                resp_json_err.headers = {}
+                resp_json_err.text = ''
+                resp_json_err.json.side_effect = json_exc
+                exc_json = requests.exceptions.HTTPError('404 Client Error', response=resp_json_err)
+                self.assertFalse(BASE_MOD.AndroidCirqueTestBase._is_rest_endpoint_not_found(exc_json))
+
+        class _UnreadableTextResponse:
+            status_code = 404
+            headers = {}
+
+            @staticmethod
+            def json():
+                raise ValueError('not json')
+
+            @property
+            def text(self):
+                raise requests.exceptions.StreamConsumedError('consumed')
+
+        exc_text = requests.exceptions.HTTPError('404 Client Error', response=_UnreadableTextResponse())
+        self.assertFalse(BASE_MOD.AndroidCirqueTestBase._is_rest_endpoint_not_found(exc_text))
+
+        # JSONDecodeError inherits from both ValueError and RequestException; plain non-JSON 404 stays True.
+        resp_non_json = mock.MagicMock()
+        resp_non_json.status_code = 404
+        resp_non_json.headers = {}
+        resp_non_json.json.side_effect = requests.exceptions.JSONDecodeError('Expecting value', 'not found', 0)
+        resp_non_json.text = '404 page not found'
+        exc_non_json = requests.exceptions.HTTPError('404 Client Error', response=resp_non_json)
+        self.assertTrue(BASE_MOD.AndroidCirqueTestBase._is_rest_endpoint_not_found(exc_non_json))
 
     def test_non_404_and_arbitrary_exception_strings_return_false(self):
         resp_500 = mock.MagicMock(status_code=500, headers={'Content-Type': 'text/html'}, text='error')
@@ -1163,6 +1281,44 @@ class TvCastingParsersAndLogcatTest(unittest.TestCase):
         self.assertEqual(len(dumpsys_cmds), 1)
         for header in ('Network Connectivity Log', 'ConnectivityService events', 'mEventLog', 'Historical'):
             self.assertIn(header, dumpsys_cmds[0])
+
+    def test_ensure_emulator_wifi_ready_anchors_historical_section_headers(self):
+        suite = CASTING_MOD.AndroidTvCastingTest()
+        suite.logger = logging.getLogger('test_tv_wifi_anchor')
+        captured_cmds = []
+
+        def fake_exec(_cid, cmd):
+            captured_cmds.append(cmd)
+            if 'dumpsys connectivity' in cmd:
+                return {
+                    'return_code': '0',
+                    'output': (
+                        'Wifi is connected to "CirqueAP"\n'
+                        '__CIRQUE_CONN__\n'
+                        'NetworkAgentInfo{network{100} [WIFI] state: CONNECTED}\n'
+                        '__CIRQUE_IP__\n'
+                        '    inet 10.0.1.5/24 scope global wlan0\n'
+                    ),
+                }
+            return {'return_code': '0', 'output': ''}
+
+        suite.execute_device_cmd = fake_exec
+        suite._apply_emulator_wifi_routes = mock.MagicMock()
+        self.assertTrue(suite._ensure_emulator_wifi_ready('tv-1', timeout_sec=5.0))
+        dumpsys_cmd = next(c for c in captured_cmds if 'dumpsys connectivity' in c)
+        outer_tokens = shlex.split(dumpsys_cmd)
+        inner_tokens = shlex.split(outer_tokens[-1])
+        grep_pattern = inner_tokens[inner_tokens.index('-E') + 1]
+        expected_anchor = (
+            '^[[:space:]]*(Network Connectivity Log|ConnectivityService events|mEventLog|Historical)'
+        )
+        self.assertIn(expected_anchor, grep_pattern)
+        py_re = re.compile(grep_pattern.replace('[[:space:]]', r'[ \t]'), re.MULTILINE)
+        for header in ('Network Connectivity Log', 'ConnectivityService events', 'mEventLog', 'Historical'):
+            self.assertIsNotNone(py_re.search(f'{header}:'))
+            self.assertIsNotNone(py_re.search(f'  {header}:'))
+            self.assertIsNone(py_re.search(f'  detail={header}'))
+        self.assertIsNotNone(py_re.search('NetworkAgentInfo{network{100} [WIFI] state: CONNECTED}'))
 
     def test_wait_for_logcat_omits_invalid_since_flag_and_supports_fail_fast(self):
         suite = CASTING_MOD.AndroidTvCastingTest()
@@ -2177,17 +2333,22 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
         harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
         harness.logger = logging.getLogger('test_filter_failures')
         passed = BASE_MOD.CommissioningInteractionResult(
-            commissioned=True, toggled=True, read_verified=True
+            commissioned=True,
+            toggled=True,
+            read_verified=True,
+            commissioning_marker_observed=True,
         )
-        for line in (
-            'E CustomStatusTag: onCommissioningStatusUpdate stage=kSendNOC errorCode=3',
-            'I Toast: Commissioning completed with result: 50',
-            'E CustomFailTag: Commissioning failed with error code: 11',
+        for line, expected_code in (
+            ('E CustomStatusTag: onCommissioningStatusUpdate stage=kSendNOC errorCode=3', '3'),
+            ('I Toast: Commissioning completed with result: 50', '50'),
+            ('E CustomFailTag: Commissioning failed with error code: 11', '11'),
         ):
             filtered = '\n'.join(ln for ln in line.splitlines() if filter_re.search(ln))
             self.assertEqual(filtered, line)
             harness.execute_device_cmd = lambda _dev, _cmd, out=filtered: {'return_code': '0', 'output': out}
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(
+                AssertionError, rf'non-zero errorCode:\s*{re.escape(expected_code)}\b'
+            ):
                 harness._assert_chiptool_logcat_oracles('emu1', passed)
 
     def test_post_commissioning_skip_case_insensitive_and_button3_fallback(self):
