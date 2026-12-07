@@ -13,8 +13,7 @@ application-specific behavior to a `MediaPlayback::Delegate`:
 | DeactivateTextTrack          | `HandleDeactivateTextTrack()`                         |
 
 The cluster has no attribute storage of its own. `ClusterRevision` is a constant
-(`MediaPlayback::kRevision`); `Delegate::GetClusterRevision` is no longer
-called.
+(`MediaPlayback::kRevision`); `Delegate::GetClusterRevision` has been removed.
 
 The attribute list and accepted command list are fixed when the cluster is
 created. `CurrentState` and the `Play`, `Pause` and `Stop` commands are always
@@ -85,7 +84,8 @@ configuration (or the dynamic endpoint declaration) when the cluster is created.
     -   Delegates that kept values such as `CurrentState` or `PlaybackSpeed` in
         ZAP RAM must keep them in their own members, and call
         `MatterReportingAttributeChangeCallback` when they change.
-    -   Overrides of `GetClusterRevision` can be removed.
+    -   Overrides of `GetClusterRevision` must be removed: the method no longer
+        exists, so an override marked `override` fails to compile.
 -   `HandleDeactivateTextTrack` returning `false` now results in an
     `InvalidInState` status, as for the other track commands. It was ignored
     before.

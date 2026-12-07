@@ -204,16 +204,19 @@ struct TestMediaPlaybackCluster : public ::testing::Test
     }
 
     MockMediaPlaybackDelegate mDelegate;
-    MediaPlaybackCluster mCluster{ kTestEndpointId, mDelegate,
-                                   MediaPlaybackCluster::OptionalAttributeSet(MediaPlaybackCluster::OptionalAttributeSet::All()),
-                                   MediaPlaybackCluster::OptionalCommandSet(MediaPlaybackCluster::OptionalCommandSet::All()) };
+    MediaPlaybackCluster mCluster{
+        kTestEndpointId, mDelegate,
+        MediaPlaybackCluster::Config{
+            .optionalAttributes = MediaPlaybackCluster::OptionalAttributeSet(MediaPlaybackCluster::OptionalAttributeSet::All()),
+            .optionalCommands   = MediaPlaybackCluster::OptionalCommandSet(MediaPlaybackCluster::OptionalCommandSet::All()),
+        }
+    };
     ClusterTester mClusterTester{ mCluster };
 };
 
 TEST_F(TestMediaPlaybackCluster, AttributeListWithoutOptionalAttributes)
 {
-    MediaPlaybackCluster cluster(kTestEndpointId, mDelegate, MediaPlaybackCluster::OptionalAttributeSet(),
-                                 MediaPlaybackCluster::OptionalCommandSet());
+    MediaPlaybackCluster cluster(kTestEndpointId, mDelegate);
 
     EXPECT_TRUE(IsAttributesListEqualTo(cluster, { Attributes::CurrentState::kMetadataEntry }));
 }
@@ -222,11 +225,12 @@ TEST_F(TestMediaPlaybackCluster, AttributeListWithoutOptionalAttributes)
 TEST_F(TestMediaPlaybackCluster, AttributeListWithSomeOptionalAttributes)
 {
     MediaPlaybackCluster cluster(kTestEndpointId, mDelegate,
-                                 MediaPlaybackCluster::OptionalAttributeSet()
-                                     .Set<Attributes::StartTime::Id>()
-                                     .Set<Attributes::AvailableTextTracks::Id>()
-                                     .Set<Attributes::ContentInfo::Id>(),
-                                 MediaPlaybackCluster::OptionalCommandSet());
+                                 MediaPlaybackCluster::Config{
+                                     .optionalAttributes = MediaPlaybackCluster::OptionalAttributeSet()
+                                                               .Set<Attributes::StartTime::Id>()
+                                                               .Set<Attributes::AvailableTextTracks::Id>()
+                                                               .Set<Attributes::ContentInfo::Id>(),
+                                 });
 
     EXPECT_TRUE(
         IsAttributesListEqualTo(cluster,
@@ -256,8 +260,7 @@ TEST_F(TestMediaPlaybackCluster, AttributeListWithAllOptionalAttributes)
 
 TEST_F(TestMediaPlaybackCluster, AcceptedCommandsWithoutOptionalCommands)
 {
-    MediaPlaybackCluster cluster(kTestEndpointId, mDelegate, MediaPlaybackCluster::OptionalAttributeSet(),
-                                 MediaPlaybackCluster::OptionalCommandSet());
+    MediaPlaybackCluster cluster(kTestEndpointId, mDelegate);
 
     EXPECT_TRUE(IsAcceptedCommandsListEqualTo(
         cluster, { Commands::Play::kMetadataEntry, Commands::Pause::kMetadataEntry, Commands::Stop::kMetadataEntry }));
@@ -266,8 +269,10 @@ TEST_F(TestMediaPlaybackCluster, AcceptedCommandsWithoutOptionalCommands)
 TEST_F(TestMediaPlaybackCluster, AcceptedCommandsWithSomeOptionalCommands)
 {
     MediaPlaybackCluster cluster(
-        kTestEndpointId, mDelegate, MediaPlaybackCluster::OptionalAttributeSet(),
-        MediaPlaybackCluster::OptionalCommandSet().Set<Commands::Next::Id>().Set<Commands::DeactivateTextTrack::Id>());
+        kTestEndpointId, mDelegate,
+        MediaPlaybackCluster::Config{
+            .optionalCommands = MediaPlaybackCluster::OptionalCommandSet().Set<Commands::Next::Id>().Set<Commands::DeactivateTextTrack::Id>(),
+        });
 
     EXPECT_TRUE(IsAcceptedCommandsListEqualTo(cluster,
                                               { Commands::Play::kMetadataEntry, Commands::Pause::kMetadataEntry,

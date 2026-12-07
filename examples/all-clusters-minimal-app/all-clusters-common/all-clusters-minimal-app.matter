@@ -7353,7 +7353,7 @@ endpoint 1 {
   }
 
   server cluster MediaPlayback {
-    ram      attribute currentState default = 0x00;
+    callback attribute currentState default = 0x00;
     callback attribute featureMap default = 0;
     callback attribute clusterRevision;
 

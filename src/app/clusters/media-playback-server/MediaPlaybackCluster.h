@@ -47,9 +47,14 @@ public:
                                   MediaPlayback::Commands::ActivateAudioTrack::Id, MediaPlayback::Commands::ActivateTextTrack::Id,
                                   MediaPlayback::Commands::DeactivateTextTrack::Id>;
 
+    struct Config
+    {
+        OptionalAttributeSet optionalAttributes;
+        OptionalCommandSet optionalCommands;
+    };
+
     /// The delegate must outlive this cluster instance.
-    MediaPlaybackCluster(EndpointId endpointId, MediaPlayback::Delegate & delegate, OptionalAttributeSet optionalAttributes,
-                         OptionalCommandSet optionalCommands);
+    MediaPlaybackCluster(EndpointId endpointId, MediaPlayback::Delegate & delegate, const Config & config = {});
 
     DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                 AttributeValueEncoder & encoder) override;
@@ -63,6 +68,9 @@ public:
                                 ReadOnlyBufferBuilder<DataModel::AcceptedCommandEntry> & builder) override;
 
     CHIP_ERROR GeneratedCommands(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<CommandId> & builder) override;
+
+    /// The delegate owns the attribute values, so the delegate (or the application) calls this when a value changes.
+    using DefaultServerCluster::NotifyAttributeChanged;
 
 private:
     MediaPlayback::Delegate & mDelegate;

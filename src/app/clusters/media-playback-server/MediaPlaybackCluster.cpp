@@ -53,10 +53,9 @@ DataModel::ActionReturnStatus TrackCommandResult(bool accepted)
 
 } // namespace
 
-MediaPlaybackCluster::MediaPlaybackCluster(EndpointId endpointId, MediaPlayback::Delegate & delegate,
-                                           OptionalAttributeSet optionalAttributes, OptionalCommandSet optionalCommands) :
-    DefaultServerCluster({ endpointId, MediaPlayback::Id }),
-    mDelegate(delegate), mOptionalAttributes(optionalAttributes), mOptionalCommands(optionalCommands)
+MediaPlaybackCluster::MediaPlaybackCluster(EndpointId endpointId, MediaPlayback::Delegate & delegate, const Config & config) :
+    DefaultServerCluster({ endpointId, MediaPlayback::Id }), mDelegate(delegate),
+    mOptionalAttributes(config.optionalAttributes), mOptionalCommands(config.optionalCommands)
 {}
 
 DataModel::ActionReturnStatus MediaPlaybackCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,

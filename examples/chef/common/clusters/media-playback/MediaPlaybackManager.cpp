@@ -16,6 +16,7 @@
  */
 
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/clusters/media-playback-server/CodegenIntegration.h>
 #include <app/reporting/reporting.h>
 #include <app/util/config.h>
 #include <map>
@@ -112,7 +113,10 @@ CHIP_ERROR MediaPlaybackManager::HandleSetCurrentState(PlaybackStateEnum current
     if (mCurrentState != currentState)
     {
         mCurrentState = currentState;
-        MatterReportingAttributeChangeCallback(mEndpoint, MediaPlayback::Id, Attributes::CurrentState::Id);
+        if (MediaPlaybackCluster * cluster = FindClusterOnEndpoint(mEndpoint))
+        {
+            cluster->NotifyAttributeChanged(Attributes::CurrentState::Id);
+        }
     }
     return CHIP_NO_ERROR;
 }
@@ -122,7 +126,10 @@ CHIP_ERROR MediaPlaybackManager::HandleSetPlaybackSpeed(float playbackSpeed)
     if (mPlaybackSpeed != playbackSpeed)
     {
         mPlaybackSpeed = playbackSpeed;
-        MatterReportingAttributeChangeCallback(mEndpoint, MediaPlayback::Id, Attributes::PlaybackSpeed::Id);
+        if (MediaPlaybackCluster * cluster = FindClusterOnEndpoint(mEndpoint))
+        {
+            cluster->NotifyAttributeChanged(Attributes::PlaybackSpeed::Id);
+        }
     }
     return CHIP_NO_ERROR;
 }

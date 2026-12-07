@@ -311,6 +311,10 @@ MediaPlaybackCluster::OptionalCommandSet LoadOptionalCommands(EndpointId endpoin
             {
                 enabledCommands |= 1u << *cmd;
             }
+            else
+            {
+                ChipLogError(Zcl, "MediaPlayback: ignoring command " ChipLogFormatMEI " (>= 32)", ChipLogValueMEI(*cmd));
+            }
         }
     }
     return MediaPlaybackCluster::OptionalCommandSet(enabledCommands);
@@ -329,7 +333,10 @@ public:
         ClusterWithDelegate & entry = gClusters[clusterInstanceIndex];
         entry.integrationDelegateWrapper.SetCluster(endpointId, featureMap);
         entry.server.Create(endpointId, entry.integrationDelegateWrapper,
-                            MediaPlaybackCluster::OptionalAttributeSet(optionalAttributeBits), LoadOptionalCommands(endpointId));
+                            MediaPlaybackCluster::Config{
+                                .optionalAttributes = MediaPlaybackCluster::OptionalAttributeSet(optionalAttributeBits),
+                                .optionalCommands   = LoadOptionalCommands(endpointId),
+                            });
         return entry.server.Registration();
     }
 

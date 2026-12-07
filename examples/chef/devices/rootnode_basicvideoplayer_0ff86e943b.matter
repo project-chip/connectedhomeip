@@ -2783,13 +2783,13 @@ endpoint 1 {
 
   server cluster MediaPlayback {
     emits event StateChanged;
-    persist  attribute currentState default = 0x00;
-    ram      attribute startTime default = 0x00;
-    ram      attribute duration default = 0;
+    callback attribute currentState default = 0x00;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed default = 1;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart;
+    callback attribute playbackSpeed default = 1;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;

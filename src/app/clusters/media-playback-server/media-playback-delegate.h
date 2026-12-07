@@ -84,9 +84,6 @@ public:
     /// model here: that read calls this method again.
     virtual uint32_t GetFeatureMap(chip::EndpointId endpoint) = 0;
 
-    /// Unused: ClusterRevision is always `MediaPlayback::kRevision`. Kept so existing overrides compile.
-    virtual uint16_t GetClusterRevision(chip::EndpointId endpoint) { return static_cast<uint16_t>(kRevision); }
-
     virtual ~Delegate() = default;
 };
 
