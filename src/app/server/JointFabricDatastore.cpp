@@ -841,7 +841,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
         // implement the Binding cluster, and an unneeded write would leave the node Pending.
         const bool hasBindingRemovals =
             std::any_of(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(),
-                        [this, refreshingNodeId](const auto & entry) {
+                        [refreshingNodeId](const auto & entry) {
                             return entry.nodeID == refreshingNodeId && HasRemovalIntent(entry);
                         });
         if (mRefreshingBindingEntries.empty() && !hasBindingRemovals)
