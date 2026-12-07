@@ -18,6 +18,9 @@
 #ifdef CONFIG_CHIP_OTA_REQUESTOR
 #include <app/clusters/ota-requestor/BDXDownloader.h>
 #include <app/clusters/ota-requestor/CodegenIntegration.h>
+#ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
+#include "AllDevicesOTA.h"
+#endif
 #include <app/clusters/ota-requestor/DefaultOTARequestor.h>
 #include <app/clusters/ota-requestor/DefaultOTARequestorDriver.h>
 #include <app/clusters/ota-requestor/DefaultOTARequestorStorage.h>
@@ -45,6 +48,9 @@ DefaultOTARequestorStorage sOTARequestorStorage;
 DefaultOTARequestorDriver sOTARequestorDriver;
 chip::BDXDownloader sBDXDownloader;
 chip::DefaultOTARequestor sOTARequestor;
+#ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
+OTARequestorAttributes sOTARequestorAttributes;
+#endif
 chip::DeviceLayer::OTAImageProcessorImpl sOTAImageProcessor;
 
 #ifdef CONFIG_TELINK_OTA_MULTI_IMAGE_TEST
@@ -93,9 +99,27 @@ TestExternalOTAImageHandler sExternalOTAImageHandler;
 #endif
 } // namespace
 
-void InitBasicOTARequestor()
+#ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
+chip::OTARequestorAttributes & chip::GetOTARequestorAttributes()
 {
+    return sOTARequestorAttributes;
+}
+
+chip::app::OtaFeature::Context chip::app::all_devices::GetOTARequestorContext()
+{
+    return { .otaCommands = sOTARequestor, .attributes = sOTARequestorAttributes };
+}
+
+CHIP_ERROR chip::app::all_devices::InitOTARequestor(Clusters::OTARequestorCluster & cluster)
+#else
+void InitBasicOTARequestor()
+#endif
+{
+#ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
+    VerifyOrReturnError(GetRequestorInstance() == nullptr, CHIP_NO_ERROR);
+#else
     VerifyOrReturn(GetRequestorInstance() == nullptr);
+#endif
 
 #ifdef CONFIG_TELINK_OTA_MULTI_IMAGE_TEST
     OTAImageProcessorImpl::SetExternalImageHandler(&sExternalOTAImageHandler);
@@ -103,10 +127,18 @@ void InitBasicOTARequestor()
     sOTAImageProcessor.SetOTADownloader(&sBDXDownloader);
     sBDXDownloader.SetImageProcessorDelegate(&sOTAImageProcessor);
     sOTARequestorStorage.Init(Server::GetInstance().GetPersistentStorage());
+#ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
+    ReturnErrorOnFailure(sOTARequestor.Init(Server::GetInstance(), sOTARequestorStorage, sOTARequestorDriver, sBDXDownloader,
+                                            sOTARequestorAttributes, cluster));
+#else
     LogErrorOnFailure(sOTARequestor.Init(Server::GetInstance(), sOTARequestorStorage, sOTARequestorDriver, sBDXDownloader,
                                          GetOTARequestorAttributes(), GetDefaultOTARequestorEventGenerator()));
+#endif
     chip::SetRequestorInstance(&sOTARequestor);
     sOTARequestorDriver.Init(&sOTARequestor, &sOTAImageProcessor);
+#ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
+    return CHIP_NO_ERROR;
+#endif
 }
 
 #endif

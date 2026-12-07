@@ -175,5 +175,16 @@ The lift command requests 50% of the travel range. Allow the simulated movement
 to complete before reading the position. The expected final value is 5000.
 This tests the Matter cluster behavior, not a physical motor or position sensor.
 
+## OTA
+
+To build the window covering example with Matter OTA, LZMA compression and
+factory data:
+
+```bash
+./scripts/build/build_examples.py --target telink-tl3228x-all-devices-window-covering-ota-compress-lzma-factory-data build
+```
+
+The OTA Requestor is registered on endpoint 0 when OTA is enabled.
+
 For more examples and testing instructions, see the
 [common testing guide](../docs/testing.md).
