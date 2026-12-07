@@ -1,5 +1,4 @@
 /*
- *
  *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -59,6 +58,7 @@ namespace DeviceLayer {
             }
         }
 
+        // Atomic because assertChipStackLockedByCurrentThread() passes on any thread while the work queue is suspended.
         VerifyOrReturnError(!gHandlerArmed.exchange(true), CHIP_ERROR_BUSY);
 
         const uint64_t generation = ++gNextArmGeneration;

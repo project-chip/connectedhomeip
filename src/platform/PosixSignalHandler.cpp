@@ -258,6 +258,7 @@ CHIP_ERROR ScopedSignalHandler::Arm(Span<const int> signals, Callback callback)
         }
     }
 
+    // Atomic because assertChipStackLockedByCurrentThread() passes on any thread while the event loop is stopped.
     VerifyOrReturnError(!gHandlerArmed.exchange(true), CHIP_ERROR_BUSY);
 
     gState.owner       = this;
