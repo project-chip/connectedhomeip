@@ -196,6 +196,11 @@
     return self.timeSynchronizationLossDetectionCadenceOverride;
 }
 
+- (NSNumber *)unitTestActiveCommunicationThresholdOverride:(MTRDevice *)device
+{
+    return self.activeCommunicationThresholdOverride;
+}
+
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device
 {
     if (self.onTimeSynchronizationLossDetected != nil) {
