@@ -34,10 +34,10 @@ CHIP_ERROR TypeInfo::DecodableType::Decode(TLV::TLVReader & reader, const Concre
     {
     case Attributes::SupportedModes::TypeInfo::GetAttributeId():
         return DataModel::Decode(reader, supportedModes, DataModel::DecodeContext::kRead);
-    case Attributes::Mode::TypeInfo::GetAttributeId():
-        return DataModel::Decode(reader, mode, DataModel::DecodeContext::kRead);
-    case Attributes::SystemState::TypeInfo::GetAttributeId():
-        return DataModel::Decode(reader, systemState, DataModel::DecodeContext::kRead);
+    case Attributes::HumidistatMode::TypeInfo::GetAttributeId():
+        return DataModel::Decode(reader, humidistatMode, DataModel::DecodeContext::kRead);
+    case Attributes::HumidistatSystemState::TypeInfo::GetAttributeId():
+        return DataModel::Decode(reader, humidistatSystemState, DataModel::DecodeContext::kRead);
     case Attributes::UserSetpoint::TypeInfo::GetAttributeId():
         return DataModel::Decode(reader, userSetpoint, DataModel::DecodeContext::kRead);
     case Attributes::MinSetpoint::TypeInfo::GetAttributeId():

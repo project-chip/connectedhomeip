@@ -23,6 +23,7 @@
 #include "AppKeys.h"
 #include "SilabsIdentifyDelegate.h"
 
+#include "delegates/SilabsColorLight.h"
 #include "delegates/SilabsDimmableLight.h"
 #include "delegates/SilabsHumiditySensor.h"
 #include "delegates/SilabsTemperatureSensor.h"
@@ -42,7 +43,6 @@
 #include <string>
 #include <string_view>
 
-#include <app/DefaultSafeAttributePersistenceProvider.h>
 #include <app/persistence/DefaultAttributePersistenceProvider.h>
 
 #include <app/EventManagement.h>
@@ -53,9 +53,11 @@
 #include <app/server/Dnssd.h>
 #include <app/server/Server.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <platform/DeviceInfoProvider.h>
 #include <setup_payload/OnboardingCodesUtil.h>
 
 #include <app_config/enabled_devices.h>
+#include <binding-handler/BindingHandler.h>
 #include <delegates/SilabsBatteryPowerSource.h>
 #include <device-factory/DeviceFactory.h>
 #include <device/api/allocator/ConsecutiveEndpointIdAllocator.h>
@@ -99,9 +101,9 @@ using namespace ::chip::DeviceLayer::Silabs;
 
 namespace {
 chip::app::DefaultAttributePersistenceProvider sAttributePersistenceProvider;
-chip::app::DefaultSafeAttributePersistenceProvider sSafeAttributePersistenceProvider;
 std::unique_ptr<chip::app::CodeDrivenDataModelProvider> sDataModelProvider;
 std::unique_ptr<chip::app::RootNode> sRootNode;
+chip::app::BindingHandler sBindingHandler;
 
 // Fixed-capacity storage for constructed devices. The maximum number of
 // devices this build can ever instantiate is known at compile time:
@@ -167,6 +169,15 @@ void AppTask::AppTaskMain(void * pvParameter)
 
 CHIP_ERROR AppTask::AppInit()
 {
+    {
+        // AppInit runs on the app task after the Matter event loop has started.
+        chip::DeviceLayer::StackLock lock;
+        auto & server = chip::Server::GetInstance();
+        LogErrorOnFailure(
+            sBindingHandler.Init(chip::app::Clusters::Binding::Manager::GetInstance(),
+                                 { &server.GetFabricTable(), server.GetCASESessionManager(), &server.GetPersistentStorage() },
+                                 server.GetExchangeManager()));
+    }
     chip::DeviceLayer::Silabs::GetPlatform().SetButtonsCb(&AppTask::ButtonEventHandler);
 #ifdef ENABLE_CHIP_SHELL
     chip::Shell::DeviceCommands::GetInstance().Register();
@@ -176,7 +187,7 @@ CHIP_ERROR AppTask::AppInit()
     sl_status_t si70xxStatus = Si70xxSensor::Init();
     if (si70xxStatus != SL_STATUS_OK)
     {
-        ChipLogError(AppServer, "Si70xxSensor::Init failed: %x", si70xxStatus);
+        ChipLogError(AppServer, "Si70xxSensor::Init failed: %lx", si70xxStatus);
     }
 #endif
     return CHIP_NO_ERROR;
@@ -217,17 +228,17 @@ CHIP_ERROR AppTask::InitCodeDrivenDataModel(chip::PersistentStorageDelegate & st
                                             chip::Crypto::SessionKeystore * sessionKeyStore)
 {
     ReturnErrorOnFailure(sAttributePersistenceProvider.Init(&storage));
-    ReturnErrorOnFailure(sSafeAttributePersistenceProvider.Init(&storage));
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
     VerifyOrReturnError(sessionKeyStore != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
 #endif
 
-    chip::app::SetSafeAttributePersistenceProvider(&sSafeAttributePersistenceProvider);
-
     sDataModelProvider = std::make_unique<chip::app::CodeDrivenDataModelProvider>(storage, sAttributePersistenceProvider);
     VerifyOrReturnError(sDataModelProvider != nullptr, CHIP_ERROR_NO_MEMORY);
 
-    chip::DeviceLayer::DeviceInstanceInfoProvider * deviceInfoProvider = chip::DeviceLayer::GetDeviceInstanceInfoProvider();
+    chip::DeviceLayer::DeviceInstanceInfoProvider * deviceInstanceInfoProvider = chip::DeviceLayer::GetDeviceInstanceInfoProvider();
+    VerifyOrReturnError(deviceInstanceInfoProvider != nullptr, CHIP_ERROR_INCORRECT_STATE);
+
+    chip::DeviceLayer::DeviceInfoProvider * deviceInfoProvider = chip::DeviceLayer::GetDeviceInfoProvider();
     VerifyOrReturnError(deviceInfoProvider != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     static chip::app::DefaultTimerDelegate sTimerDelegate;
@@ -242,7 +253,7 @@ CHIP_ERROR AppTask::InitCodeDrivenDataModel(chip::PersistentStorageDelegate & st
         .accessControl              = chip::Server::GetInstance().GetAccessControl(),
         .persistentStorage          = storage,
         .failSafeContext            = chip::Server::GetInstance().GetFailSafeContext(),
-        .deviceInstanceInfoProvider = *deviceInfoProvider,
+        .deviceInstanceInfoProvider = *deviceInstanceInfoProvider,
         .platformManager            = chip::DeviceLayer::PlatformMgr(),
         .groupDataProvider          = *groupDataProvider,
         .sessionManager             = chip::Server::GetInstance().GetSecureSessionManager(),
@@ -365,8 +376,10 @@ CHIP_ERROR AppTask::InitCodeDrivenDataModel(chip::PersistentStorageDelegate & st
         .breadcrumbTracker        = sRootNode->GeneralCommissioning(),
         .bindingTable             = chip::app::Clusters::Binding::Table::GetInstance(),
         .bindingManager           = chip::app::Clusters::Binding::Manager::GetInstance(),
+        .bindingHandler           = sBindingHandler,
         .testEventTriggerDelegate = sTestEventTriggerDelegate,
         .identifyDelegate         = sIdentifyDelegate,
+        .deviceInfoProvider       = *deviceInfoProvider,
     });
 
     auto & deviceFactory = chip::app::NoHooksDeviceFactory::GetInstance();
@@ -400,12 +413,31 @@ CHIP_ERROR AppTask::InitCodeDrivenDataModel(chip::PersistentStorageDelegate & st
         });
     }
 
+    if constexpr (ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT)
+    {
+        deviceFactory.RegisterCreator("extended-color-light", [groupDataProvider]() {
+            return chip::app::NoHooksDeviceFactory::MakeDevice<chip::app::SilabsColorLight>(
+                chip::app::SilabsColorLight::Context{
+                    .groupDataProvider = *groupDataProvider,
+                    .fabricTable       = chip::Server::GetInstance().GetFabricTable(),
+                    .timerDelegate     = sTimerDelegate,
+                },
+                sIdentifyDelegate
+#if SL_MATTER_DISPLAY_ENABLED
+                ,
+                BaseApplication::GetLCD()
+#endif
+            );
+        });
+    }
+
     if constexpr (ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
     {
         deviceFactory.RegisterCreator("temperature-sensor", []() {
-            return chip::app::NoHooksDeviceFactory::MakeDevice<chip::app::SilabsTemperatureSensor>(
+            return chip::app::NoHooksDeviceFactory::MakeDevice<chip::app::SilabsTemperatureSensor>(sTimerDelegate
 #if SL_MATTER_DISPLAY_ENABLED
-                BaseApplication::GetLCD()
+                                                                                                   ,
+                                                                                                   BaseApplication::GetLCD()
 #endif
             );
         });

@@ -22,9 +22,10 @@ chip_project_config_include = ""
 chip_system_project_config_include = ""
 chip_ble_project_config_include = ""
 
-chip_crypto = "mbedtls"
+chip_crypto = "psa"
 chip_external_mbedtls = true
 
 custom_toolchain = "${chip_root}/config/realtek/chip-gn/toolchain:zephyr"
 
-pw_build_PIP_CONSTRAINTS = [ "${chip_root}/scripts/setup/constraints.txt" ]
+pw_build_PIP_CONSTRAINTS =
+    [ "${chip_root}/scripts/setup/requirements.constraints.txt" ]

@@ -1,1 +1,1 @@
-217 : [NXP] Replace pre-installed NXP ZSDK with upstream Zephyr in docker image
+223 : [CI] Add a upstream Zephyr build image
