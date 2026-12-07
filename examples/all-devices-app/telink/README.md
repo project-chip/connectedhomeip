@@ -176,9 +176,9 @@ The lift command requests 50% of the travel range. Allow the simulated movement
 to complete before reading the position. The expected final value is 5000.
 This tests the Matter cluster behavior, not a physical motor or position sensor.
 
-The application LED is on while the simulated lift or tilt is moving and off
-when movement stops. On boards with PWM or WS2812 support the red channel is
-used, as for lighting. All window covering variants use this indicator.
+On boards with PWM or WS2812 support, the red and green PWM channels indicate
+the current lift and tilt positions, respectively, where the channels are
+available. On other boards, the application LED indicates movement.
 
 To check opening, closing, tilt and stopping (for the lift-and-tilt variant):
 
@@ -191,8 +191,9 @@ To check opening, closing, tilt and stopping (for the lift-and-tilt variant):
 ```
 
 Send `stop-motion` before the movement finishes. The current position should
-stop changing and the LED should turn off. The LED is only a demo indicator,
-not a motor control signal.
+stop changing. The PWM indication remains at the current position, or the
+application LED turns off on boards without PWM or WS2812. The LEDs are only
+demo indicators, not motor control signals.
 
 ## Temperature Measurement
 

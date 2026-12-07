@@ -313,6 +313,14 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
                                                                                      static_cast<uint16_t>(gDeviceType.size())));
     }
 
+    if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING)
+    {
+        if (auto * windowCovering = TelinkWindowCovering::GetInstance(); windowCovering != nullptr)
+        {
+            windowCovering->UpdatePositionIndicators();
+        }
+    }
+
     gServerStarted = true;
 
     ConfigurationMgr().LogDeviceConfig();
