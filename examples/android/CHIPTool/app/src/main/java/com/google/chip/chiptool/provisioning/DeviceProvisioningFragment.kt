@@ -21,6 +21,8 @@ package com.google.chip.chiptool.provisioning
 import android.bluetooth.BluetoothGatt
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -31,6 +33,7 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import chip.devicecontroller.AttestationInfo
 import chip.devicecontroller.ChipDeviceController
+import chip.devicecontroller.ChipDeviceControllerException
 import chip.devicecontroller.CommissionParameters
 import chip.devicecontroller.DeviceAttestationDelegate
 import chip.devicecontroller.ICDDeviceInfo
@@ -73,7 +76,7 @@ class DeviceProvisioningFragment : Fragment() {
 
   private lateinit var scope: CoroutineScope
 
-  private var dialog: AlertDialog? = null
+  @Volatile private var dialog: AlertDialog? = null
 
   @Volatile private var pendingAttestationDevicePtr: Long? = null
 
@@ -200,9 +203,11 @@ class DeviceProvisioningFragment : Fragment() {
         deviceController.setDeviceAttestationDelegate(0, EmptyAttestationDelegate())
       }
     }
-    closeBleConnection(gatt, bleConnectionId)
+    val targetGatt = gatt
+    val targetConnId = bleConnectionId
     gatt = null
     bleConnectionId = 0
+    closeBleConnection(targetGatt, targetConnId)
   }
 
   override fun onDestroy() {
@@ -220,6 +225,29 @@ class DeviceProvisioningFragment : Fragment() {
     ) {}
   }
 
+  private fun clearPendingAttestationDialog() {
+    pendingAttestationDevicePtr = null
+    val activity = activity
+    if (activity != null) {
+      activity.runOnUiThread {
+        dialog?.dismiss()
+        dialog = null
+      }
+    } else {
+      dialog = null
+    }
+  }
+
+  private fun continueCommissioningSafely(devicePtr: Long, ignoreAttestationFailure: Boolean) {
+    if (!sessionTornDown && activeControllerOwnerToken == instanceToken && pairingInProgress) {
+      try {
+        deviceController.continueCommissioning(devicePtr, ignoreAttestationFailure)
+      } catch (e: ChipDeviceControllerException) {
+        Log.w(TAG, "continueCommissioning failed (session may have already ended)", e)
+      }
+    }
+  }
+
   private fun showAttestationDialogIfNeeded() {
     val devicePtr = pendingAttestationDevicePtr ?: return
     val activity = activity ?: return
@@ -229,6 +257,7 @@ class DeviceProvisioningFragment : Fragment() {
         activity.isFinishing ||
         activity.isDestroyed ||
         sessionTornDown ||
+        !pairingInProgress ||
         activeControllerOwnerToken != instanceToken
     ) {
       return
@@ -242,23 +271,17 @@ class DeviceProvisioningFragment : Fragment() {
         .setPositiveButton("Continue") { _, _ ->
           pendingAttestationDevicePtr = null
           dialog = null
-          if (!sessionTornDown && activeControllerOwnerToken == instanceToken) {
-            deviceController.continueCommissioning(devicePtr, true)
-          }
+          continueCommissioningSafely(devicePtr, true)
         }
         .setNegativeButton("No") { _, _ ->
           pendingAttestationDevicePtr = null
           dialog = null
-          if (!sessionTornDown && activeControllerOwnerToken == instanceToken) {
-            deviceController.continueCommissioning(devicePtr, false)
-          }
+          continueCommissioningSafely(devicePtr, false)
         }
         .setOnCancelListener {
           pendingAttestationDevicePtr = null
           dialog = null
-          if (!sessionTornDown && activeControllerOwnerToken == instanceToken) {
-            deviceController.continueCommissioning(devicePtr, false)
-          }
+          continueCommissioningSafely(devicePtr, false)
         }
         .setTitle("Device Attestation")
         .setMessage(
@@ -290,7 +313,7 @@ class DeviceProvisioningFragment : Fragment() {
             if (!isAdded || sessionTornDown || activeControllerOwnerToken != instanceToken) {
               return@Runnable
             }
-            deviceController.continueCommissioning(devicePtr, true)
+            continueCommissioningSafely(devicePtr, true)
           }
         )
 
@@ -304,6 +327,7 @@ class DeviceProvisioningFragment : Fragment() {
               activity.isFinishing ||
               activity.isDestroyed ||
               sessionTornDown ||
+              !pairingInProgress ||
               activeControllerOwnerToken != instanceToken
           ) {
             return@Runnable
@@ -354,10 +378,20 @@ class DeviceProvisioningFragment : Fragment() {
           deviceInfo.isShortDiscriminator,
         )
           ?: run {
-            showMessage(R.string.rendezvous_over_ble_scanning_failed_text)
+            if (isAdded && !sessionTornDown && activeControllerOwnerToken == instanceToken) {
+              showMessage(R.string.rendezvous_over_ble_scanning_failed_text)
+              resolveCallbackHost()
+                ?.onCommissioningComplete(
+                  STATUS_BLE_SCAN_FAILED,
+                  sessionId = commissioningSessionId,
+                )
+            }
             return@launch
           }
 
+      if (!isAdded || sessionTornDown || activeControllerOwnerToken != instanceToken) {
+        return@launch
+      }
       val connectContext = context ?: return@launch
       showMessage(
         R.string.rendezvous_over_ble_connecting_text,
@@ -456,7 +490,12 @@ class DeviceProvisioningFragment : Fragment() {
         return
       }
       pairingInProgress = false
-      val host = resolveCallbackHost() ?: return
+      clearPendingAttestationDialog()
+      val host = resolveCallbackHost()
+      if (host == null) {
+        Handler(Looper.getMainLooper()).post { teardownCommissioningSession() }
+        return
+      }
       if (errorCode == STATUS_PAIRING_SUCCESS) {
         host.onCommissioningComplete(0L, nodeId, commissioningSessionId)
       } else {
@@ -473,8 +512,14 @@ class DeviceProvisioningFragment : Fragment() {
 
       if (code != STATUS_PAIRING_SUCCESS) {
         pairingInProgress = false
+        clearPendingAttestationDialog()
         showMessage(R.string.rendezvous_over_ble_pairing_failure_text)
-        resolveCallbackHost()?.onCommissioningComplete(code, sessionId = commissioningSessionId)
+        val host = resolveCallbackHost()
+        if (host != null) {
+          host.onCommissioningComplete(code, sessionId = commissioningSessionId)
+        } else {
+          Handler(Looper.getMainLooper()).post { teardownCommissioningSession() }
+        }
       }
     }
 
@@ -552,6 +597,7 @@ class DeviceProvisioningFragment : Fragment() {
     private const val ARG_COMMISSIONING_SESSION_ID = "commissioning_session_id"
     private const val STATUS_PAIRING_SUCCESS = 0L
     private const val STATUS_RECREATION_ABORTED = -1L
+    private const val STATUS_BLE_SCAN_FAILED = -2L
 
     internal fun shouldRemoveBleConnection(
       bleManager: BleManager,
