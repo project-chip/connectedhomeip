@@ -916,7 +916,8 @@ System::Clock::Milliseconds32 WiFiManager::CalculateNextRecoveryTime()
         // next attempt would skip jitter. Leave mConnectionRecoveryTimeMs above the cap.
         const int32_t jitter = static_cast<int32_t>(chip::Crypto::GetRandU32() % (2 * kConnectionRecoveryJitterMs + 1)) -
             static_cast<int32_t>(kConnectionRecoveryJitterMs);
-        return System::Clock::Milliseconds32(static_cast<uint32_t>(static_cast<int32_t>(kConnectionRecoveryMaxIntervalMs) + jitter));
+        return System::Clock::Milliseconds32(
+            static_cast<uint32_t>(static_cast<int32_t>(kConnectionRecoveryMaxIntervalMs) + jitter));
     }
     else
     {
