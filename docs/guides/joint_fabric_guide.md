@@ -553,6 +553,13 @@ every device has been handled. If a device could not be migrated, the log shows
 `FinishCurrentMigration: migration of node 0x... failed: <error>` instead, and
 that device is not listed in the Joint Fabric.
 
+The migration can also stop before any device is handled, for example when the
+jf-admin-app of Ecosystem B cannot reach the jf-admin-app of Ecosystem A or read
+its GroupList to get the Administrator CAT. No per-device line is logged then.
+Look instead for an error line starting with `StartDeviceMigration:`,
+`kReadAdminCAT:` or `OnReadPeerGroupList`, or for
+`Failed to establish connection to ...`.
+
 On the Ecosystem A Joint Fabric Controller application
 
 -   Read the Joint Fabric Datastore node list
