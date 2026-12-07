@@ -16,6 +16,7 @@
  */
 
 #include "Server.h"
+#include "PacketSourceFilter.h"
 
 #include <errno.h>
 #include <utility>
@@ -197,16 +198,46 @@ bool ServerBase::IsListening() const
     return listening;
 }
 
-CHIP_ERROR ServerBase::Listen(chip::Inet::EndPointManager<chip::Inet::UDPEndPoint> * udpEndPointManager, ListenIterator * it,
-                              uint16_t port)
+ServerBase::EndpointInfo * ServerBase::FindEndpoint(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType)
 {
-    ShutdownEndpoints(); // ensure everything starts fresh
+    EndpointInfo * found = nullptr;
+    mEndpoints.ForEachActiveObject([&](EndpointInfo * info) {
+        if (info->mInterfaceId == interfaceId && info->mAddressType == addressType)
+        {
+            found = info;
+            return chip::Loop::Break;
+        }
+        return chip::Loop::Continue;
+    });
+    return found;
+}
+
+CHIP_ERROR ServerBase::Listen(chip::Inet::EndPointManager<chip::Inet::UDPEndPoint> * udpEndPointManager, ListenIterator * it,
+                              uint16_t port, ListenDelegate * delegate)
+{
+    // Whatever the iterator no longer lists is closed after the pass below.
+    mEndpoints.ForEachActiveObject([](EndpointInfo * info) {
+        info->mMarked = false;
+        return chip::Loop::Continue;
+    });
 
     chip::Inet::InterfaceId interfaceId = chip::Inet::InterfaceId::Null();
     chip::Inet::IPAddressType addressType;
+    bool full = false; // out of endpoints: open nothing more, but keep marking what is open
 
     while (it->Next(&interfaceId, &addressType))
     {
+        EndpointInfo * existing = FindEndpoint(interfaceId, addressType);
+        if (existing != nullptr)
+        {
+            existing->mMarked = true;
+            continue;
+        }
+        if (full)
+        {
+            continue;
+        }
+
         chip::Inet::UDPEndPointHandle listenUdp;
         CHIP_ERROR err = udpEndPointManager->NewEndPoint(listenUdp);
         if (err != CHIP_NO_ERROR)
@@ -214,7 +245,8 @@ CHIP_ERROR ServerBase::Listen(chip::Inet::EndPointManager<chip::Inet::UDPEndPoin
             // Out of endpoints: keep the interfaces already bound.
             ChipLogError(DeviceLayer, "MDNS failed to allocate an endpoint for %s: %" CHIP_ERROR_FORMAT,
                          InterfaceName(interfaceId).Get(), err.Format());
-            break;
+            full = true;
+            continue;
         }
 
         // An interface may be gone by the time it is bound; skip it.
@@ -276,9 +308,24 @@ CHIP_ERROR ServerBase::Listen(chip::Inet::EndPointManager<chip::Inet::UDPEndPoin
         {
             ChipLogError(DeviceLayer, "MDNS endpoint table full at %s for address type %s", InterfaceName(interfaceId).Get(),
                          AddressTypeStr(addressType));
-            break;
+            full = true;
+            continue;
+        }
+        endpointInfo->mMarked = true;
+
+        if (delegate != nullptr)
+        {
+            delegate->OnEndpointAdded(interfaceId, addressType);
         }
     }
+
+    mEndpoints.ForEachActiveObject([&](EndpointInfo * info) {
+        if (!info->mMarked)
+        {
+            mEndpoints.ReleaseObject(info);
+        }
+        return chip::Loop::Continue;
+    });
 
     // If at least one IPv6 interface is used by the mDNS server, notify the application that DNS-SD is ready.
     if (!mIsInitialized)
@@ -478,20 +525,50 @@ void ServerBase::OnUdpPacketReceived(chip::Inet::UDPEndPoint * endPoint, chip::S
         return;
     }
 
+    // IPv6 source checks using the on-link prefixes required by RFC 6762 will
+    // be added in a subsequent PR. Preserve IPv6 acceptance for queries and responses.
     if (HeaderRef(const_cast<uint8_t *>(data.Start())).GetFlags().IsQuery())
     {
         // Only consider queries that are received on the same interface we are listening on.
         // Without this, queries show up on all addresses on all interfaces, resulting
         // in more replies than one would expect.
-        if (endPoint->GetBoundInterface() == info->Interface)
+        if ((endPoint->GetBoundInterface() == info->Interface) && (info->SrcAddress.IsIPv6() || srv->IsFromLocalLink(*info)))
         {
             srv->mDelegate->OnQuery(data, info);
         }
     }
-    else
+    else if (info->SrcAddress.IsIPv6() || srv->IsFromLocalLink(*info))
     {
         srv->mDelegate->OnResponse(data, info);
     }
+}
+
+bool ServerBase::IsFromLocalLink(const chip::Inet::IPPacketInfo & info) const
+{
+    if (IsLinkScoped(info, BroadcastAddress(info.DestAddress.Type())))
+    {
+        return true;
+    }
+
+#if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
+    // The Zephyr address iterator does not provide IPv4 subnets or a complete
+    // set of IPv6 on-link prefixes for the RFC 6762 source checks.
+    // TODO: check sources with the Zephyr net_if_ipv4/net_if_ipv6 on-link APIs.
+    return true;
+#else
+    chip::Inet::InterfaceAddressIterator interfaceAddresses;
+    if (IsFromAttachedSubnet(info, interfaceAddresses))
+    {
+        return true;
+    }
+
+#if CHIP_MINMDNS_HIGH_VERBOSITY
+    char srcAddressString[chip::Inet::IPAddress::kMaxStringLength];
+    info.SrcAddress.ToString(srcAddressString);
+    ChipLogDetail(Discovery, "Ignoring mDNS packet from %s: not on an attached subnet", srcAddressString);
+#endif
+    return false;
+#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
 }
 
 } // namespace Minimal

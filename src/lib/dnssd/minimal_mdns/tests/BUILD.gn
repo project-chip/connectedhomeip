@@ -30,13 +30,22 @@ chip_test_suite("tests") {
     "TestResponseSender.cpp",
   ]
   if (chip_mdns == "minimal") {
-    test_sources += [ "TestAdvertiser.cpp" ]
+    test_sources += [
+      "TestAdvertiser.cpp",
+      "TestResolverQueryNames.cpp",
+    ]
   }
 
   # Binds real sockets on the host's interfaces; the vanished interface it
   # uses is an index, which LwIP's InterfaceId is not.
   if (chip_system_config_use_sockets && current_os != "zephyr") {
     test_sources += [ "TestMinimalMdnsServer.cpp" ]
+  }
+
+  # Builds InterfaceId values from integer indexes, which LwIP's InterfaceId
+  # is not.
+  if (chip_system_config_use_sockets) {
+    test_sources += [ "TestPacketSourceFilter.cpp" ]
   }
 
   cflags = [ "-Wconversion" ]

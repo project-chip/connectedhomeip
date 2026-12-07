@@ -17,10 +17,13 @@
  */
 
 #include "pushav-clip-recorder.h"
+#include <climits>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <lib/support/CHIPMem.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/PlatformManager.h>
@@ -314,6 +317,22 @@ void AppendSegmentTimeline(std::vector<std::string> & outputLines, const std::st
     outputLines.push_back(indent + "</SegmentTimeline>");
 }
 
+struct TransportStoppedEvent
+{
+    chip::app::Clusters::PushAvStreamTransportServer * server;
+    uint16_t connectionID;
+    chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum triggerType;
+    uint64_t sessionNumber;
+};
+
+// Runs on the CHIP thread through PlatformMgr().ScheduleWork(); takes ownership of the TransportStoppedEvent.
+void NotifyTransportStoppedOnChipThread(intptr_t arg)
+{
+    auto * event = reinterpret_cast<TransportStoppedEvent *>(arg);
+    event->server->NotifyTransportStopped(event->connectionID, event->triggerType, chip::MakeOptional(event->sessionNumber));
+    chip::Platform::Delete(event);
+}
+
 } // namespace
 
 bool PushAVClipRecorder::IsH264IFrame(const uint8_t * data, unsigned int length)
@@ -371,15 +390,13 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
         ChipLogError(Camera, "ERROR: AVPacket allocation failed!");
         return nullptr;
     }
-    packet->data = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(size)));
-    if (!packet->data)
+    if (av_new_packet(packet, size) < 0)
     {
         ChipLogError(Camera, "ERROR: AVPacket data allocation failed!");
         av_packet_free(&packet);
         return nullptr;
     }
     memcpy(packet->data, data, static_cast<size_t>(size));
-    packet->size = size;
 
     if (isVideo)
     {
@@ -450,6 +467,7 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
 
     if (packet->pts < 0)
     {
+        av_packet_free(&packet);
         return nullptr;
     }
 
@@ -470,10 +488,7 @@ void PushAVClipRecorder::Start()
         mDeinitializeRecorder = true;
     }
 
-    if (mWorkerThread.joinable())
-    {
-        mWorkerThread.join();
-    }
+    WaitForWorkerExit();
 
     SetRecorderStatus(true);
     mWorkerThread = std::thread(&PushAVClipRecorder::StartClipRecording, this);
@@ -481,31 +496,43 @@ void PushAVClipRecorder::Start()
                     mClipInfo.mTrackName.c_str());
 }
 
+void PushAVClipRecorder::WaitForWorkerExit()
+{
+    if (mWorkerThread.joinable())
+    {
+        mWorkerThread.join();
+    }
+}
+
 void PushAVClipRecorder::Stop()
 {
     mDeinitializeRecorder = true;
+    // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
+    const uint64_t sessionNumber = mClipInfo.mSessionNumber;
     if (GetRecorderStatus())
     {
         SetRecorderStatus(false);
 
-        // Call the cluster server's NotifyTransportStopped method asynchronously to prevent blocking
+        // The event is posted to the CHIP event queue, which runs work in order, so this End is reported before the Begin of
+        // any session started after it.
         if (mPushAvStreamTransportServer != nullptr)
         {
-            ChipLogProgress(Camera,
-                            "PushAVClipRecorder::~PushAVClipRecorder - Scheduling async cluster server API call for connection %u",
-                            mConnectionID);
+            auto * event = chip::Platform::New<TransportStoppedEvent>(
+                TransportStoppedEvent{ mPushAvStreamTransportServer, mConnectionID, mTriggerType, sessionNumber });
 
-            uint16_t connectionID = mConnectionID;
-            auto triggerType      = mTriggerType;
-            auto * server         = mPushAvStreamTransportServer;
-
-            std::thread([server, connectionID, triggerType]() {
-                ChipLogProgress(Camera, "Async thread: Calling NotifyTransportStopped for connection %u", connectionID);
-                chip::DeviceLayer::PlatformMgr().LockChipStack();
-                server->NotifyTransportStopped(connectionID, triggerType);
-                chip::DeviceLayer::PlatformMgr().UnlockChipStack();
-                ChipLogProgress(Camera, "Async thread: NotifyTransportStopped completed for connection %u", connectionID);
-            }).detach();
+            CHIP_ERROR err = CHIP_ERROR_NO_MEMORY;
+            if (event != nullptr)
+            {
+                err = chip::DeviceLayer::PlatformMgr().ScheduleWork(NotifyTransportStoppedOnChipThread,
+                                                                    reinterpret_cast<intptr_t>(event));
+            }
+            if (err != CHIP_NO_ERROR)
+            {
+                chip::Platform::Delete(event);
+                ChipLogError(
+                    Camera, "PushAVClipRecorder::Stop - Failed to schedule PushTransportEnd for connection %u: %" CHIP_ERROR_FORMAT,
+                    mConnectionID, err.Format());
+            }
         }
         else
         {
@@ -534,7 +561,7 @@ void PushAVClipRecorder::Stop()
     }
     mCondition.notify_all();
 
-    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", mClipInfo.mSessionNumber,
+    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", sessionNumber,
                     mClipInfo.mTrackName.c_str());
 }
 
@@ -782,21 +809,57 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
 
     if (mMetadataSet == false)
     {
-        std::string initSegName  = "#__$RepresentationID$__#.init";
-        std::string mediaSegName = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
-        mInputFormatContext      = avformat_alloc_context();
-        int64_t avioCtxBufferSize =
-            (static_cast<int64_t>(mVideoInfo.mBitRate + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
-        uint8_t * mAvioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
-        struct BufferData data       = { 0 };
-        data.mPtr                    = static_cast<uint8_t *>(pkt->data);
-        data.mSize                   = static_cast<size_t>(pkt->size);
-        mInputFormatContext->pb =
-            avio_alloc_context(mAvioContextBuffer, avioCtxBufferSize, 0, &data, &ReadPacket, nullptr, nullptr);
-        mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+        std::string initSegName        = "#__$RepresentationID$__#.init";
+        std::string mediaSegName       = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
+        struct BufferData data         = {};
+        AVIOContext * inputAvioContext = nullptr;
+        // Declared after data so the custom AVIOContext is freed before data leaves scope.
+        auto cleanupInput = chip::ScopeExit([&] {
+            if (mInputFormatContext)
+            {
+                avformat_close_input(&mInputFormatContext);
+            }
+            if (inputAvioContext)
+            {
+                av_freep(&inputAvioContext->buffer);
+                avio_context_free(&inputAvioContext);
+            }
+        });
 
         if (mClipInfo.mHasVideo)
         {
+            int64_t avioCtxBufferSize =
+                ((static_cast<int64_t>(mVideoInfo.mBitRate) + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
+            if (avioCtxBufferSize <= 0 || avioCtxBufferSize > INT_MAX)
+            {
+                ChipLogError(Camera, "Error: Invalid AVIO context buffer size: %" PRId64, avioCtxBufferSize);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext = avformat_alloc_context();
+            if (!mInputFormatContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate input format context");
+                return RecorderStatus::kFail;
+            }
+            uint8_t * avioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
+            if (!avioContextBuffer)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context buffer");
+                return RecorderStatus::kFail;
+            }
+            data.mPtr  = static_cast<uint8_t *>(pkt->data);
+            data.mSize = static_cast<size_t>(pkt->size);
+            inputAvioContext =
+                avio_alloc_context(avioContextBuffer, static_cast<int>(avioCtxBufferSize), 0, &data, &ReadPacket, nullptr, nullptr);
+            if (!inputAvioContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context");
+                av_free(avioContextBuffer);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext->pb    = inputAvioContext;
+            mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+
             if (avformat_open_input(&mInputFormatContext, "", nullptr, nullptr) < 0)
             {
                 ChipLogError(Camera, "Error: Failed to open input format for video");
@@ -832,7 +895,15 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
     if (pkt->pts == AV_NOPTS_VALUE && pkt->dts == AV_NOPTS_VALUE)
     {
         ChipLogError(Camera, "Warning packet has no valid timestamps");
-        av_packet_unref(pkt);
+        av_packet_free(&pkt);
+        if (useVideo)
+        {
+            mVideoQueue.pop();
+        }
+        else
+        {
+            mAudioQueue.pop();
+        }
         return RecorderStatus::kSuccess;
     }
 

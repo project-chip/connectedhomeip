@@ -678,12 +678,16 @@
             }
         ],
         "Meter Identification": [
+            "ClusterRevision",
             "MeterType",
             "PointOfDelivery",
             "MeterSerialNumber",
             "ProtocolVersion",
             "PowerThreshold",
-            "FeatureMap"
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            }
         ],
         "Network Commissioning": [
             "ClusterRevision",

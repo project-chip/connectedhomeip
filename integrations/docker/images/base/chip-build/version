@@ -1,1 +1,1 @@
-220 : [NXP] Revert to pre-installed zephyr and pin nxp zephyr to commit SHA
+223 : [CI] Add a upstream Zephyr build image

@@ -16,7 +16,10 @@
  */
 package com.matter.casting;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -45,8 +48,11 @@ import java.util.Optional;
 
 public class DiscoveryExampleFragment extends Fragment {
   private static final String TAG = DiscoveryExampleFragment.class.getSimpleName();
-  // 35 represents device type of Matter Casting Player
-  private static final Long DISCOVERY_TARGET_DEVICE_TYPE = 35L;
+  // Default commissioner device-type filter: Casting Video Player (0x0023 = 35).
+  private static final long DEFAULT_DISCOVERY_TARGET_DEVICE_TYPE = 35L;
+  // Optional launch extra (debuggable builds only): a positive value overrides the device-type
+  // filter, and 0 or a negative value browses _matterd._udp without a device-type subtype.
+  private static final String EXTRA_DISCOVERY_TARGET_DEVICE_TYPE = "discoveryTargetDeviceType";
   private static final int DISCOVERY_RUNTIME_SEC = 15;
   private TextView matterDiscoveryMessageTextView;
   private CheckBox useFixedPasscodeCommissioningCheckBox;
@@ -272,6 +278,32 @@ public class DiscoveryExampleFragment extends Fragment {
         Long fixedPasscodeCommissioningPasscode);
   }
 
+  /**
+   * Returns the commissioner device-type filter for discovery. Real users of the sample keep the
+   * Casting Video Player filter; debuggable test builds may override it via a launch extra.
+   */
+  @Nullable
+  private Long getDiscoveryTargetDeviceType() {
+    Activity activity = getActivity();
+    if (activity == null
+        || (activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+      return DEFAULT_DISCOVERY_TARGET_DEVICE_TYPE;
+    }
+    Intent intent = activity.getIntent();
+    try {
+      if (intent == null || !intent.hasExtra(EXTRA_DISCOVERY_TARGET_DEVICE_TYPE)) {
+        return DEFAULT_DISCOVERY_TARGET_DEVICE_TYPE;
+      }
+      long deviceType =
+          intent.getLongExtra(
+              EXTRA_DISCOVERY_TARGET_DEVICE_TYPE, DEFAULT_DISCOVERY_TARGET_DEVICE_TYPE);
+      return deviceType > 0 ? deviceType : null;
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Ignoring malformed " + EXTRA_DISCOVERY_TARGET_DEVICE_TYPE + " extra", e);
+      return DEFAULT_DISCOVERY_TARGET_DEVICE_TYPE;
+    }
+  }
+
   private boolean startDiscovery() {
     Log.i(TAG, "startDiscovery() called");
     matterDiscoveryErrorMessageTextView.setText(
@@ -291,7 +323,7 @@ public class DiscoveryExampleFragment extends Fragment {
     }
     // Start discovery
     Log.i(TAG, "startDiscovery() calling CastingPlayerDiscovery.startDiscovery()");
-    err = matterCastingPlayerDiscovery.startDiscovery(DISCOVERY_TARGET_DEVICE_TYPE);
+    err = matterCastingPlayerDiscovery.startDiscovery(getDiscoveryTargetDeviceType());
     if (err.hasError()) {
       Log.e(TAG, "startDiscovery() startDiscovery() called, err Start: " + err);
       matterDiscoveryErrorMessageTextView.setText(

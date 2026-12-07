@@ -21,6 +21,18 @@
 #include <lib/support/CHIPMem.h>
 #include <lib/support/ThreadOperationalDataset.h>
 
+namespace chip {
+namespace Thread {
+
+class OperationalDatasetTestAccess
+{
+public:
+    static void Remove(OperationalDataset & dataset, uint8_t type) { dataset.Remove(type); }
+};
+
+} // namespace Thread
+} // namespace chip
+
 namespace {
 
 using namespace chip;
@@ -69,6 +81,31 @@ TEST_F(TestThreadOperationalDataset, TestActiveTimestamp)
     EXPECT_EQ(dataset.SetActiveTimestamp(kActiveTimestampValue), CHIP_NO_ERROR);
     EXPECT_EQ(dataset.GetActiveTimestamp(activeTimestamp), CHIP_NO_ERROR);
     EXPECT_EQ(activeTimestamp, kActiveTimestampValue);
+}
+
+TEST_F(TestThreadOperationalDataset, TestPendingTimestamp)
+{
+    static constexpr uint64_t kPendingTimestampValue = 0x0102030405060708;
+
+    uint64_t pendingTimestamp = 0;
+
+    EXPECT_EQ(dataset.GetPendingTimestamp(pendingTimestamp), CHIP_ERROR_TLV_TAG_NOT_FOUND);
+    EXPECT_EQ(dataset.SetActiveTimestamp(1), CHIP_NO_ERROR);
+    EXPECT_EQ(dataset.GetPendingTimestamp(pendingTimestamp), CHIP_ERROR_TLV_TAG_NOT_FOUND);
+
+    EXPECT_EQ(dataset.SetPendingTimestamp(kPendingTimestampValue), CHIP_NO_ERROR);
+    EXPECT_EQ(dataset.GetPendingTimestamp(pendingTimestamp), CHIP_NO_ERROR);
+    EXPECT_EQ(pendingTimestamp, kPendingTimestampValue);
+
+    uint64_t activeTimestamp = 0;
+    EXPECT_EQ(dataset.GetActiveTimestamp(activeTimestamp), CHIP_NO_ERROR);
+    EXPECT_EQ(activeTimestamp, 1u);
+
+    const uint8_t expected[] = {
+        0x0e, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, // Active Timestamp 1
+        0x33, 0x08, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, // Pending Timestamp 0x0102030405060708
+    };
+    EXPECT_TRUE(dataset.AsByteSpan().data_equal(ByteSpan(expected)));
 }
 
 TEST_F(TestThreadOperationalDataset, TestChannel)
@@ -172,6 +209,7 @@ TEST_F(TestThreadOperationalDataset, TestClear)
 {
     {
         EXPECT_EQ(dataset.SetActiveTimestamp(123), CHIP_NO_ERROR);
+        EXPECT_EQ(dataset.SetPendingTimestamp(456), CHIP_NO_ERROR);
         EXPECT_EQ(dataset.SetChannel(5), CHIP_NO_ERROR);
         uint8_t extendedPanId[Thread::kSizeExtendedPanId] = { 1, 2, 3, 4, 5, 6, 7, 8 };
         EXPECT_EQ(dataset.SetExtendedPanId(extendedPanId), CHIP_NO_ERROR);
@@ -190,6 +228,11 @@ TEST_F(TestThreadOperationalDataset, TestClear)
     {
         uint64_t activeTimestamp;
         EXPECT_EQ(dataset.GetActiveTimestamp(activeTimestamp), CHIP_ERROR_TLV_TAG_NOT_FOUND);
+    }
+
+    {
+        uint64_t pendingTimestamp;
+        EXPECT_EQ(dataset.GetPendingTimestamp(pendingTimestamp), CHIP_ERROR_TLV_TAG_NOT_FOUND);
     }
 
     {
@@ -306,12 +349,39 @@ TEST_F(TestThreadOperationalDataset, TestExampleDatasetView)
     TestExampleDatasetTemplate<Thread::OperationalDatasetView>();
 }
 
+TEST_F(TestThreadOperationalDataset, TestIsComplete)
+{
+    Thread::OperationalDatasetView view;
+    EXPECT_FALSE(view.IsComplete());
+    ASSERT_EQ(view.Init(ByteSpan(kValidExampleDataset)), CHIP_NO_ERROR);
+    EXPECT_TRUE(view.IsComplete());
+
+    // Thread 1.4.1 section 8.4.2.2.2: Active Timestamp, Channel, Channel Mask, Extended PAN ID, Mesh-Local Prefix,
+    // Network Key, Network Name, PAN ID, PSKc, Security Policy
+    static constexpr uint8_t kRequiredTypes[] = { 14, 0, 53, 2, 7, 5, 3, 1, 4, 12 };
+    for (uint8_t type : kRequiredTypes)
+    {
+        Thread::OperationalDataset incomplete;
+        ASSERT_EQ(incomplete.Init(ByteSpan(kValidExampleDataset)), CHIP_NO_ERROR);
+        Thread::OperationalDatasetTestAccess::Remove(incomplete, type);
+        EXPECT_LT(incomplete.AsByteSpan().size(), sizeof(kValidExampleDataset));
+        EXPECT_FALSE(incomplete.IsComplete()) << "TLV type " << static_cast<int>(type) << " removed";
+    }
+
+    ASSERT_EQ(dataset.Init(ByteSpan(kValidExampleDataset)), CHIP_NO_ERROR);
+    EXPECT_EQ(dataset.SetPendingTimestamp(2), CHIP_NO_ERROR);
+    EXPECT_EQ(dataset.SetDelayTimer(30000), CHIP_NO_ERROR);
+    EXPECT_TRUE(dataset.IsComplete());
+    EXPECT_TRUE(dataset.IsCommissioned());
+}
+
 template <typename T>
 static void TestInvalidExampleDatasetTemplate()
 {
     T dataset;
     const uint8_t invalid[] = {
         0x0e, 0x01, 0x01,                                                                                     // Active Timestamp
+        0x33, 0x01, 0x01,                                                                                     // Pending Timestamp
         0x00, 0x01, 0x0f,                                                                                     // Channel
         0x35, 0x00,                                                                                           // Channel Mask
         0x02, 0x09, 0x39, 0x75, 0x8e, 0xc8, 0x14, 0x4b, 0x07, 0xfb, 0xff,                                     // Ext PAN ID
@@ -328,6 +398,9 @@ static void TestInvalidExampleDatasetTemplate()
 
     uint64_t activeTimestamp;
     EXPECT_EQ(dataset.GetActiveTimestamp(activeTimestamp), CHIP_ERROR_INVALID_TLV_ELEMENT);
+
+    uint64_t pendingTimestamp;
+    EXPECT_EQ(dataset.GetPendingTimestamp(pendingTimestamp), CHIP_ERROR_INVALID_TLV_ELEMENT);
 
     uint16_t channel;
     EXPECT_EQ(dataset.GetChannel(channel), CHIP_ERROR_INVALID_TLV_ELEMENT);
