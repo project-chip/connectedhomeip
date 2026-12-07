@@ -59,13 +59,13 @@ struct GenericContext
     }
 };
 
-/// A service instance reported by an mdns subtype browse.
+/// An instance found by an mdns subtype browse.
 struct BrowsedInstance
 {
     char mName[Common::kInstanceNameMaxLength + 1];
     esp_netif_t * mNetif;
     uint32_t mTtlSeconds;
-    /// Bit (1 << mdns_ip_protocol_t) is set for each IP protocol on which the instance is present.
+    /// Bit (1 << mdns_ip_protocol_t) for each IP protocol that has the instance.
     uint8_t mIpProtocols;
     BrowsedInstance * mNext;
 };
@@ -76,7 +76,7 @@ struct BrowseContext : public GenericContext
     Inet::IPAddressType mAddressType;
     mdns_search_once_t * mPtrQueryHandle;
     mdns_result_t * mPtrQueryResult = nullptr;
-    /// True while this context collects results from the mdns browse for its subtype (mdns_browse_new_with_subtype).
+    /// True while this context uses an mdns subtype browse.
     bool mUsesMdnsBrowse                = false;
     BrowsedInstance * mBrowsedInstances = nullptr;
     BrowseContext(const char * type, DnssdServiceProtocol protocol, Inet::InterfaceId ifId, mdns_search_once_t * queryHandle,

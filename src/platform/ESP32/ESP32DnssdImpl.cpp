@@ -326,16 +326,16 @@ static size_t GetBrowsedInstanceCount(const BrowsedInstance * instance)
 
 namespace {
 
-/// Parts of a browse type "<subtype>._sub.<service>" or "<service>".
+/// Subtype and service of a browse type "<subtype>._sub.<service>".
 struct SubtypeName
 {
     char mSubtype[kDnssdFullTypeAndProtocolMaxSize + 1] = {};
-    const char * mService                               = nullptr; // Points into the parsed type string.
+    const char * mService                               = nullptr; // Points into the parsed string.
 
     bool HasSubtype() const { return mSubtype[0] != '\0'; }
 };
 
-/// Splits `type` into subtype and service. Without a subtype, `mService` is the whole `type`.
+/// If `type` has no subtype, the subtype is empty and `mService` is `type`.
 SubtypeName ParseSubtypeName(const char * type)
 {
     static constexpr char kSubLabel[] = "._sub.";
@@ -688,12 +688,11 @@ static void MdnsQueryNotifier(mdns_search_once_t * searchHandle)
 }
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0) && defined(CONFIG_MDNS_ENABLE_BROWSE)
-// mdns_query_async_new() has no subtype argument, so a subtype browse runs an mdns browse
-// (mdns_browse_new_with_subtype) for kTimeoutMilli and then reports what it collected.
+// mdns_query_async_new() cannot ask for a subtype, so a subtype browse runs an mdns browse for kTimeoutMilli.
 
 namespace {
 
-/// One browse result, copied in the mdns task and handled in the CHIP thread.
+/// A browse result, passed from the mdns task to the CHIP thread.
 struct MdnsBrowseEvent
 {
     char mType[kDnssdFullTypeAndProtocolMaxSize + 1]; // "<subtype>._sub.<service>"
@@ -705,8 +704,7 @@ struct MdnsBrowseEvent
     MdnsBrowseEvent * mNext;
 };
 
-// The mdns task appends events, and one scheduled work item moves all of them to the CHIP thread,
-// so a burst of results does not fill the CHIP event queue.
+// Results queued by the mdns task. One work item handles them all, so a burst does not fill the CHIP event queue.
 portMUX_TYPE sBrowseEventsLock       = portMUX_INITIALIZER_UNLOCKED;
 MdnsBrowseEvent * sBrowseEvents      = nullptr;
 MdnsBrowseEvent ** sBrowseEventsTail = &sBrowseEvents;
@@ -714,13 +712,12 @@ bool sBrowseEventsWorkScheduled      = false;
 
 } // namespace
 
-/// Returns true if `ctx` collects results from the mdns browse for `type` and `proto`.
 static bool UsesMdnsBrowse(const BrowseContext * ctx, const char * type, const char * proto)
 {
     return ctx->mUsesMdnsBrowse && strcasecmp(ctx->mType, type) == 0 && strcasecmp(GetProtocolString(ctx->mProtocol), proto) == 0;
 }
 
-/// Returns a context that uses the mdns browse for `type` and `proto`, or nullptr if that browse is not running.
+/// Returns nullptr if no mdns browse runs for `type` and `proto`.
 static BrowseContext * FindMdnsBrowseContext(const char * type, const char * proto)
 {
     for (MdnsQuery * query = sQueryList; query != nullptr; query = query->next)
@@ -734,7 +731,7 @@ static BrowseContext * FindMdnsBrowseContext(const char * type, const char * pro
     return nullptr;
 }
 
-/// Adds the instance to `ctx`, or updates its IP protocols and TTL if `ctx` already has it. Keeps at most kMaxResults instances.
+/// Adds the instance, or updates it if `ctx` already has it. Keeps at most kMaxResults.
 static void AddBrowsedInstance(BrowseContext * ctx, const char * name, esp_netif_t * netif, uint8_t ipProtocols,
                                uint32_t ttlSeconds)
 {
@@ -759,7 +756,7 @@ static void AddBrowsedInstance(BrowseContext * ctx, const char * name, esp_netif
     ctx->mBrowsedInstances = instance;
 }
 
-/// Clears `ipProtocols` for the instance, and removes the instance when no IP protocol is left.
+/// Removes the instance once it is gone on every IP protocol.
 static void RemoveBrowsedInstance(BrowseContext * ctx, const char * name, esp_netif_t * netif, uint8_t ipProtocols)
 {
     for (BrowsedInstance ** instance = &ctx->mBrowsedInstances; *instance != nullptr; instance = &(*instance)->mNext)
@@ -778,7 +775,7 @@ static void RemoveBrowsedInstance(BrowseContext * ctx, const char * name, esp_ne
     }
 }
 
-/// Adds or removes the event's instance in every context that uses the event's mdns browse.
+/// Updates every context that uses the event's browse.
 static void ApplyMdnsBrowseEvent(const MdnsBrowseEvent & event)
 {
     for (MdnsQuery * query = sQueryList; query != nullptr; query = query->next)
@@ -803,7 +800,7 @@ static void ApplyMdnsBrowseEvent(const MdnsBrowseEvent & event)
     }
 }
 
-/// Applies, in the CHIP thread, every browse result that the mdns task has reported so far.
+/// Applies all queued browse results. Runs in the CHIP thread.
 static void ProcessMdnsBrowseEvents()
 {
     portENTER_CRITICAL(&sBrowseEventsLock);
@@ -861,7 +858,7 @@ static void MdnsBrowseNotifier(mdns_result_t * result)
 
     if (scheduleWork && DeviceLayer::PlatformMgr().ScheduleWork(OnMdnsBrowseEventsWork) != CHIP_NO_ERROR)
     {
-        // The events stay in the list. The next result or the browse timeout processes them.
+        // The results stay queued for the next result or the browse timeout.
         portENTER_CRITICAL(&sBrowseEventsLock);
         sBrowseEventsWorkScheduled = false;
         portEXIT_CRITICAL(&sBrowseEventsLock);
@@ -869,8 +866,8 @@ static void MdnsBrowseNotifier(mdns_result_t * result)
     }
 }
 
-/// Stops `ctx` collecting results. Contexts with the same type share one mdns browse, because mdns allows only one
-/// browse per subtype, service and protocol, so the mdns browse is deleted when no other context uses it.
+/// Stops `ctx` using the mdns browse, and deletes the browse when no context uses it.
+/// Contexts share it because mdns allows only one browse per subtype.
 static void StopMdnsBrowse(BrowseContext * ctx)
 {
     VerifyOrReturn(ctx->mUsesMdnsBrowse);
@@ -884,7 +881,7 @@ static void StopMdnsBrowse(BrowseContext * ctx)
     }
 }
 
-/// Reports the results collected by the BrowseContext `appState` to its callback, then frees the context.
+/// Reports the results of the BrowseContext `appState`, then frees it.
 static void OnMdnsBrowseTimeout(System::Layer *, void * appState)
 {
     BrowseContext * ctx = static_cast<BrowseContext *>(appState);
@@ -893,8 +890,7 @@ static void OnMdnsBrowseTimeout(System::Layer *, void * appState)
     LogErrorOnFailure(OnBrowseDone(ctx));
 }
 
-/// Browses `type` ("<subtype>._sub.<service>") and reports the results kTimeoutMilli later.
-/// Joins the mdns browse for `type` if another context already runs it.
+/// Browses `type` and reports the results after kTimeoutMilli. Joins a running browse of the same type.
 static CHIP_ERROR EspDnssdSubtypeBrowse(const char * type, const SubtypeName & name, DnssdServiceProtocol protocol,
                                         Inet::IPAddressType addressType, Inet::InterfaceId interface, DnssdBrowseCallback callback,
                                         void * context)
@@ -906,7 +902,7 @@ static CHIP_ERROR EspDnssdSubtypeBrowse(const char * type, const SubtypeName & n
     BrowseContext * running = FindMdnsBrowseContext(type, proto);
     if (running != nullptr)
     {
-        // Earlier results of the running browse were reported only to the contexts that already existed.
+        // mdns does not repeat results it already reported, so copy what the running browse has found.
         for (BrowsedInstance * instance = running->mBrowsedInstances; instance != nullptr; instance = instance->mNext)
         {
             AddBrowsedInstance(ctx, instance->mName, instance->mNetif, instance->mIpProtocols, instance->mTtlSeconds);
