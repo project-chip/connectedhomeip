@@ -132,23 +132,31 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     }
     ReturnErrorOnFailure(SetSupplyState(supplyState));
 
-    // An expired deadline or incomplete command must stay disabled across reboots.
+    // Repaired limits must not be paired with an old enabled deadline after a failed write.
     const DataModel::Nullable<uint32_t> disableTime(0);
     if (chargingEnabledUntilStored && !chargingEnabled)
     {
-        LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::ChargingEnabledUntil::Id, disableTime));
+        const CHIP_ERROR deadlineError = aProvider->WriteScalarValue(Attributes::ChargingEnabledUntil::Id, disableTime);
+        LogErrorOnFailure(deadlineError);
+        if (deadlineError == CHIP_NO_ERROR)
+        {
+            LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MinimumChargeCurrent::Id, int64_t(0)));
+            LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumChargeCurrent::Id, int64_t(0)));
+        }
         LogErrorOnFailure(SetChargingEnabledUntil(disableTime));
-        LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MinimumChargeCurrent::Id, int64_t(0)));
         LogErrorOnFailure(SetMinimumChargeCurrent(0));
         mDelegate->mMaximumChargingCurrentLimitFromCommand = 0;
-        LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumChargeCurrent::Id, int64_t(0)));
     }
     if (dischargingEnabledUntilStored && !dischargingEnabled)
     {
-        LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::DischargingEnabledUntil::Id, disableTime));
+        const CHIP_ERROR deadlineError = aProvider->WriteScalarValue(Attributes::DischargingEnabledUntil::Id, disableTime);
+        LogErrorOnFailure(deadlineError);
+        if (deadlineError == CHIP_NO_ERROR)
+        {
+            LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumDischargeCurrent::Id, int64_t(0)));
+        }
         LogErrorOnFailure(SetDischargingEnabledUntil(disableTime));
         mDelegate->mMaximumDischargingCurrentLimitFromCommand = 0;
-        LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumDischargeCurrent::Id, int64_t(0)));
     }
 
     // Restore UserMaximumChargeCurrent value - via Instance (which owns the data)

@@ -41,7 +41,98 @@ struct TestEvseClusterBackwardsCompatibility : public ::testing::Test
 {
     static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
     static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
+
+    void ExpectCustomStorageMigration(std::optional<uint32_t> existingSessionId, bool rejectWrites)
+    {
+        static TestPersistentStorageDelegate legacyStorage;
+        static DefaultSafeAttributePersistenceProvider legacy;
+        ASSERT_SUCCESS(legacy.Init(&legacyStorage));
+        legacyStorage.ClearStorage();
+        TestServerClusterContext context;
+        TestServerClusterContext customContext;
+        DefaultEvseStorage customStore;
+        customStore.Init(customContext.AttributePersistenceProvider(), kTestEndpointId);
+        DefaultEvseStorage defaultStore;
+        defaultStore.Init(context.AttributePersistenceProvider(), kTestEndpointId);
+        const ConcreteAttributePath path(kTestEndpointId, EnergyEvse::Id, Attributes::SessionID::Id);
+        ASSERT_SUCCESS(legacy.WriteScalarValue(path, DataModel::Nullable<uint32_t>(42)));
+        if (existingSessionId.has_value())
+        {
+            ASSERT_SUCCESS(
+                customStore.WriteScalarValue(Attributes::SessionID::Id, DataModel::Nullable<uint32_t>(*existingSessionId)));
+        }
+        customContext.StorageDelegate().SetRejectWrites(rejectWrites);
+        auto * previousProvider = GetSafeAttributePersistenceProvider();
+        SetSafeAttributePersistenceProvider(&legacy);
+
+        MockEvseDelegate delegate;
+        EnergyEvseCluster::Config config(kTestEndpointId, delegate, Feature::kChargingPreferences, {}, {});
+        config.storage = &customStore;
+        CodegenEnergyEvseCluster cluster(config);
+        delegate.SetCluster(cluster);
+        const CHIP_ERROR err = cluster.Startup(context.Get());
+        EXPECT_SUCCESS(err);
+        if (err == CHIP_NO_ERROR)
+        {
+            const DataModel::Nullable<uint32_t> expected =
+                rejectWrites ? DataModel::Nullable<uint32_t>() : DataModel::Nullable<uint32_t>(existingSessionId.value_or(42));
+            EXPECT_EQ(cluster.GetSessionID(), expected);
+            DataModel::Nullable<uint32_t> value;
+            EXPECT_EQ(defaultStore.ReadScalarValue(Attributes::SessionID::Id, value), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+            if (rejectWrites)
+            {
+                EXPECT_EQ(customStore.ReadScalarValue(Attributes::SessionID::Id, value),
+                          CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+                EXPECT_SUCCESS(legacy.ReadScalarValue(path, value));
+                EXPECT_EQ(value, DataModel::Nullable<uint32_t>(42));
+            }
+            else
+            {
+                EXPECT_SUCCESS(customStore.ReadScalarValue(Attributes::SessionID::Id, value));
+                EXPECT_EQ(value, expected);
+                EXPECT_EQ(legacy.ReadScalarValue(path, value),
+                          existingSessionId.has_value() ? CHIP_NO_ERROR : CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+            }
+            cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        }
+
+        if (rejectWrites)
+        {
+            customContext.StorageDelegate().SetRejectWrites(false);
+            const CHIP_ERROR retryError = cluster.Startup(context.Get());
+            EXPECT_SUCCESS(retryError);
+            if (retryError == CHIP_NO_ERROR)
+            {
+                EXPECT_EQ(cluster.GetSessionID(), DataModel::Nullable<uint32_t>(42));
+                DataModel::Nullable<uint32_t> value;
+                EXPECT_SUCCESS(customStore.ReadScalarValue(Attributes::SessionID::Id, value));
+                EXPECT_EQ(value, DataModel::Nullable<uint32_t>(42));
+                EXPECT_EQ(legacy.ReadScalarValue(path, value), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+                cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+            }
+        }
+        legacyStorage.ClearStorage();
+        if (previousProvider != nullptr)
+        {
+            SetSafeAttributePersistenceProvider(previousProvider);
+        }
+    }
 };
+
+TEST_F(TestEvseClusterBackwardsCompatibility, MigratesIntoCustomStorageBeforeRestoration)
+{
+    ExpectCustomStorageMigration(std::nullopt, false);
+}
+
+TEST_F(TestEvseClusterBackwardsCompatibility, MigrationPreservesExistingCustomStorageValues)
+{
+    ExpectCustomStorageMigration(17, false);
+}
+
+TEST_F(TestEvseClusterBackwardsCompatibility, FailedCustomStorageMigrationRetainsLegacyValueForRetry)
+{
+    ExpectCustomStorageMigration(std::nullopt, true);
+}
 
 TEST_F(TestEvseClusterBackwardsCompatibility, MalformedLegacyScalarDoesNotPreventStartup)
 {

@@ -33,6 +33,15 @@ namespace app {
 namespace Clusters {
 namespace EnergyEvse {
 
+EvseStorage & EnergyEvseCluster::InitializeStorage(AttributePersistenceProvider & provider)
+{
+    if (&mStorage == &mDefaultStorage)
+    {
+        mDefaultStorage.Init(provider, mPath.mEndpointId);
+    }
+    return mStorage;
+}
+
 CHIP_ERROR EnergyEvseCluster::Startup(ServerClusterContext & context)
 {
     if (mDelegate.GetEndpointId() != mPath.mEndpointId)
@@ -41,7 +50,7 @@ CHIP_ERROR EnergyEvseCluster::Startup(ServerClusterContext & context)
                      mPath.mEndpointId);
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
-    mDefaultStorage.Init(context.attributeStorage, mPath.mEndpointId);
+    InitializeStorage(context.attributeStorage);
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
     int64_t userMaximum;
     if (mStorage.ReadScalarValue(UserMaximumChargeCurrent::Id, userMaximum) == CHIP_NO_ERROR && userMaximum >= 0)

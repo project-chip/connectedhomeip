@@ -1076,8 +1076,12 @@ Status EnergyEvseDelegate::HandleEVPluggedInEvent()
         // TODO get energy meter readings - #35370
         ReturnValueAndLogOnFailure(mSession.StartSession(*mCluster, 0, 0), Status::Failure, AppServer,
                                    "Failed to start EVSE session");
-        const Status status = SendEVConnectedEvent();
-        VerifyOrReturnValue(status == Status::Success, status);
+        // Event generation can return an error after storing the event.
+        // A logging failure must not reject a successfully started session.
+        if (SendEVConnectedEvent() != Status::Success)
+        {
+            ChipLogError(AppServer, "EVSE: failed to log EVConnected event");
+        }
 
         /* Any transfer state saved before a fault belongs to the previous session */
         mStateBeforeFault = StateEnum::kUnknownEnumValue;

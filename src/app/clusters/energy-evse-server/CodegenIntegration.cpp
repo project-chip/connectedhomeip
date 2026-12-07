@@ -29,8 +29,7 @@ namespace EnergyEvse {
 
 CHIP_ERROR CodegenEnergyEvseCluster::Startup(ServerClusterContext & context)
 {
-    DefaultEvseStorage destination;
-    destination.Init(context.attributeStorage, mPath.mEndpointId);
+    EvseStorage & destination = InitializeStorage(context.attributeStorage);
     if (auto * source = GetSafeAttributePersistenceProvider(); source != nullptr)
     {
         LogErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *source, destination));

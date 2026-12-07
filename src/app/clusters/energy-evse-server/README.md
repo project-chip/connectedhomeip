@@ -7,8 +7,9 @@ Calls require the Matter stack lock.
 
 Scalar values use native byte order and `NumericAttributeTraits` null sentinels,
 matching `AttributePersistence`. `CodegenEnergyEvseCluster` migrates the nine
-legacy SafeAttribute scalar keys before startup. Migration preserves existing
-destination values and retains a source value when its destination write fails.
+legacy SafeAttribute scalar keys into the selected store before attribute
+restoration. Migration preserves existing destination values and retains a source
+value when its destination write fails.
 Migration logs failures, attempts the remaining scalars, and allows cluster
 startup to continue. Malformed source values are retained for diagnosis or repair.
 Applications registering `EnergyEvseCluster` directly can invoke

@@ -208,6 +208,102 @@ protected:
     Instance mInstance;
 };
 
+class ConnectedEventFailure : public Testing::LogOnlyEvents
+{
+public:
+    bool storeBeforeFailure    = true;
+    unsigned connectedAttempts = 0;
+
+    CHIP_ERROR GenerateEvent(EventLoggingDelegate * writer, const EventOptions & options, EventNumber & eventNumber) override
+    {
+        if (options.mPath.mEventId == Events::EVConnected::Id)
+        {
+            ++connectedAttempts;
+            if (!storeBeforeFailure)
+            {
+                return CHIP_ERROR_NO_MEMORY;
+            }
+            ReturnErrorOnFailure(Testing::LogOnlyEvents::GenerateEvent(writer, options, eventNumber));
+            return CHIP_ERROR_INTERNAL;
+        }
+        return Testing::LogOnlyEvents::GenerateEvent(writer, options, eventNumber);
+    }
+};
+
+class TestEnergyEvseConnectedEventFailure : public TestEnergyEvseDelegate
+{
+public:
+    void SetUp() override
+    {
+        TestEnergyEvseDelegate::SetUp();
+        VerifyOrReturn(!HasFailure());
+        mInstance.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+        ASSERT_SUCCESS(mInstance.GetCluster().Startup(mEventContext));
+    }
+
+protected:
+    void ExpectConnectionRetained(StateEnum hardwareState, bool eventStored)
+    {
+        mEvents.storeBeforeFailure = eventStored;
+        ASSERT_EQ(mDelegate.HwSetState(hardwareState), Status::Success);
+        EXPECT_EQ(mInstance.GetState(), hardwareState);
+        const auto sessionId = mInstance.GetSessionID();
+        ASSERT_FALSE(sessionId.IsNull());
+        DataModel::Nullable<uint32_t> storedSessionId;
+        ASSERT_SUCCESS(ReadPersisted(Attributes::SessionID::Id, storedSessionId));
+        EXPECT_EQ(storedSessionId, sessionId);
+
+        auto connected = mEvents.GetNextEvent();
+        if (eventStored)
+        {
+            ASSERT_TRUE(connected.has_value());
+            ASSERT_EQ(connected->eventOptions.mPath.mEventId, Events::EVConnected::Id);
+            Events::EVConnected::DecodableType data;
+            ASSERT_SUCCESS(connected->GetEventData(data));
+            EXPECT_EQ(data.sessionID, sessionId.Value());
+        }
+        else
+        {
+            EXPECT_FALSE(connected.has_value());
+        }
+
+        ASSERT_EQ(mDelegate.HwSetState(hardwareState), Status::Success);
+        EXPECT_EQ(mInstance.GetSessionID(), sessionId);
+        EXPECT_EQ(mEvents.connectedAttempts, 1u);
+        EXPECT_FALSE(mEvents.GetNextEvent().has_value());
+
+        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kNotPluggedIn), Status::Success);
+        EXPECT_EQ(mInstance.GetState(), StateEnum::kNotPluggedIn);
+        auto disconnected = mEvents.GetNextEvent();
+        ASSERT_TRUE(disconnected.has_value());
+        ASSERT_EQ(disconnected->eventOptions.mPath.mEventId, Events::EVNotDetected::Id);
+        Events::EVNotDetected::DecodableType data;
+        ASSERT_SUCCESS(disconnected->GetEventData(data));
+        EXPECT_EQ(data.sessionID, sessionId.Value());
+        EXPECT_FALSE(mEvents.GetNextEvent().has_value());
+    }
+
+    ConnectedEventFailure mEvents;
+    DataModel::InteractionModelContext mInteractionContext{ mEvents, mClusterContext.ImContext().actionContext };
+    ServerClusterContext mEventContext{ mClusterContext.Get().provider, mStorage, mClusterContext.AttributePersistenceProvider(),
+                                        mInteractionContext };
+};
+
+TEST_F(TestEnergyEvseConnectedEventFailure, StoredConnectedEventErrorPreservesSessionWithoutDemand)
+{
+    ExpectConnectionRetained(StateEnum::kPluggedInNoDemand, true);
+}
+
+TEST_F(TestEnergyEvseConnectedEventFailure, StoredConnectedEventErrorPreservesSessionWithDemand)
+{
+    ExpectConnectionRetained(StateEnum::kPluggedInDemand, true);
+}
+
+TEST_F(TestEnergyEvseConnectedEventFailure, EventBufferFailurePreservesStartedSession)
+{
+    ExpectConnectionRetained(StateEnum::kPluggedInDemand, false);
+}
+
 TEST_F(TestEnergyEvseDelegate, FirstConnectionWithoutDemandRetriesFailedSessionWrite)
 {
     ExpectSessionStartWriteFailure(StateEnum::kPluggedInNoDemand);
@@ -820,10 +916,88 @@ protected:
         EXPECT_EQ(limit, 0);
     }
 
+    void ExpectFailedDeadlineRepairPreservesLimits(AttributeId invalidLimit, bool rejectMaximumWrite)
+    {
+        const bool charging          = invalidLimit == Attributes::MinimumChargeCurrent::Id;
+        const AttributeId deadlineId = charging ? Attributes::ChargingEnabledUntil::Id : Attributes::DischargingEnabledUntil::Id;
+        const SupplyStateEnum expectedSupply = charging ? SupplyStateEnum::kDischargingEnabled : SupplyStateEnum::kChargingEnabled;
+        WritePersisted(Attributes::ChargingEnabledUntil::Id, DataModel::Nullable<uint32_t>());
+        WritePersisted(Attributes::DischargingEnabledUntil::Id, DataModel::Nullable<uint32_t>());
+        WritePersisted(Attributes::MinimumChargeCurrent::Id, kMinimumCurrent_mA);
+        WritePersisted(Attributes::MaximumChargeCurrent::Id, kMaximumChargeCurrent_mA);
+        WritePersisted(Attributes::MaximumDischargeCurrent::Id, kMaximumDischargeCurrent_mA);
+        WritePersisted(invalidLimit, int64_t(-1));
+        WritePersisted(Attributes::RandomizationDelayWindow::Id, uint32_t(60));
+        mStorage.AddPoisonKey(PoisonKey(deadlineId), -1, 0);
+        if (rejectMaximumWrite)
+        {
+            mStorage.AddPoisonKey(PoisonKey(Attributes::MaximumChargeCurrent::Id), -1, 0);
+        }
+
+        ASSERT_SUCCESS(mManager.LoadPersistentValues());
+        EXPECT_EQ(mManager.GetSupplyState(), expectedSupply);
+        EXPECT_EQ(mManager.GetRandomizationDelayWindow(), 60u);
+        EXPECT_EQ(charging ? mManager.GetChargingEnabledUntil() : mManager.GetDischargingEnabledUntil(),
+                  DataModel::Nullable<uint32_t>(0));
+        if (charging)
+        {
+            EXPECT_EQ(mManager.GetMinimumChargeCurrent(), 0);
+            EXPECT_EQ(mManager.GetMaximumChargeCurrent(), 0);
+        }
+        else
+        {
+            EXPECT_EQ(mManager.GetMaximumDischargeCurrent(), 0);
+        }
+        int64_t limit = 0;
+        ASSERT_SUCCESS(ReadPersisted(invalidLimit, limit));
+        EXPECT_EQ(limit, -1);
+        if (charging)
+        {
+            ASSERT_SUCCESS(ReadPersisted(Attributes::MaximumChargeCurrent::Id, limit));
+            EXPECT_EQ(limit, kMaximumChargeCurrent_mA);
+        }
+        DataModel::Nullable<uint32_t> deadline;
+        ASSERT_SUCCESS(ReadPersisted(deadlineId, deadline));
+        EXPECT_TRUE(deadline.IsNull());
+        mStorage.ClearPoisonKeys();
+
+        EvseTargetsDelegate targets;
+        EnergyEvseDelegate delegate(targets, mTimerDelegate);
+        EnergyEvseManager manager(kEndpointId, delegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences, Feature::kV2x),
+                                  BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
+                                  EnergyEvseCluster::OptionalCommandSet());
+        delegate.SetInstance(&manager);
+        ASSERT_SUCCESS(manager.GetCluster().Startup(mClusterContext.Get()));
+        ASSERT_SUCCESS(manager.LoadPersistentValues());
+        EXPECT_EQ(manager.GetSupplyState(), expectedSupply);
+        ASSERT_SUCCESS(ReadPersisted(deadlineId, deadline));
+        EXPECT_EQ(deadline, DataModel::Nullable<uint32_t>(0));
+        ASSERT_SUCCESS(ReadPersisted(invalidLimit, limit));
+        EXPECT_EQ(limit, 0);
+        delegate.CancelActiveTimers();
+        manager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+        delegate.SetInstance(nullptr);
+    }
+
     EvseTargetsDelegate mManagerTargets;
     EnergyEvseDelegate mManagerDelegate{ mManagerTargets, mTimerDelegate };
     EnergyEvseManager mManager;
 };
+
+TEST_F(TestEnergyEvseManagerLoad, FailedChargingDeadlineRepairPreservesInvalidLimitsAcrossReboot)
+{
+    ExpectFailedDeadlineRepairPreservesLimits(Attributes::MinimumChargeCurrent::Id, false);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, FailedChargingDeadlineAndMaximumRepairCannotRestoreEnabledCharging)
+{
+    ExpectFailedDeadlineRepairPreservesLimits(Attributes::MinimumChargeCurrent::Id, true);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, FailedDischargingDeadlineRepairPreservesInvalidLimitAcrossReboot)
+{
+    ExpectFailedDeadlineRepairPreservesLimits(Attributes::MaximumDischargeCurrent::Id, false);
+}
 
 TEST_F(TestEnergyEvseManagerLoad, LoadsZeroCommandLimitsWrittenByDisable)
 {
