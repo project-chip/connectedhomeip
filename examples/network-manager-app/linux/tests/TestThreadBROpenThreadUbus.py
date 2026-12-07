@@ -107,9 +107,6 @@ class OtbrFixture:
 
 
 class TestThreadBROpenThreadUbus(MatterBaseTest):
-    # The ubus delegate doesn't report all TBRM attribute changes yet (e.g. BorderAgentID,
-    # InterfaceEnabled), so reads can disagree with the wildcard subscription.
-    default_verify_wildcard_subscription = False
 
     async def read_tbrm(self, attribute):
         return await self.read_single_attribute_check_success(cluster=TBRM, attribute=attribute)
