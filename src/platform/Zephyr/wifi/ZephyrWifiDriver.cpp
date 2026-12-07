@@ -106,7 +106,6 @@ CHIP_ERROR ZephyrWifiDriver::Init(NetworkStatusChangeCallback * networkStatusCha
 
     if (mStagingNetwork.IsConfigured())
     {
-        WiFiManager::Instance().SetConnectionRecoveryAllowed(true);
         WiFiManager::ConnectionHandling handling{ [](const wifi_conn_status & connStatus) {
                                                      Instance().OnNetworkConnStatusChanged(connStatus);
                                                  },
@@ -166,11 +165,7 @@ CHIP_ERROR ZephyrWifiDriver::CommitConfiguration()
     ReturnErrorOnFailure(KeyValueStoreMgr().Put(kPassKey, mStagingNetwork.pass, mStagingNetwork.passLen));
     ReturnErrorOnFailure(KeyValueStoreMgr().Put(kSsidKey, mStagingNetwork.ssid, mStagingNetwork.ssidLen));
 
-    if (mStagingNetwork.IsConfigured())
-    {
-        WiFiManager::Instance().SetConnectionRecoveryAllowed(true);
-    }
-    else
+    if (!mStagingNetwork.IsConfigured())
     {
         // RemoveNetwork was committed: do not keep retrying the deleted network.
         WiFiManager::Instance().ResetConnectionTarget();
@@ -195,10 +190,6 @@ CHIP_ERROR ZephyrWifiDriver::RevertConfiguration()
         }
         return CHIP_NO_ERROR;
     }
-
-    // Re-enable recovery before any early return so a failsafe that lands back on the stored
-    // network does not leave auto-recovery disabled until reboot.
-    WiFiManager::Instance().SetConnectionRecoveryAllowed(true);
 
     if (WiFiManager::StationStatus::CONNECTING <= WiFiManager::Instance().GetStationStatus())
     {
@@ -279,7 +270,6 @@ void ZephyrWifiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * call
     VerifyOrExit(WiFiManager::StationStatus::CONNECTING != stationStatus, status = Status::kOtherConnectionFailure);
     VerifyOrExit(networkId.data_equal(mStagingNetwork.GetSsidSpan()), status = Status::kNetworkIDNotFound);
 
-    WiFiManager::Instance().SetConnectionRecoveryAllowed(false);
     TEMPORARY_RETURN_IGNORED WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(),
                                                              handling);
 

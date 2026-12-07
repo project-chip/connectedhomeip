@@ -173,10 +173,9 @@ public:
     static constexpr uint16_t kRouterSolicitationIntervalMs        = 4000;
     static constexpr uint16_t kMaxInitialRouterSolicitationDelayMs = 1000;
     static constexpr uint8_t kRouterSolicitationMaxCount           = 3;
-    static constexpr uint32_t kConnectionRecoveryMinIntervalMs     = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_MINIMUM_INTERVAL;
-    static constexpr uint32_t kConnectionRecoveryMaxIntervalMs     = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_MAXIMUM_INTERVAL;
-    static constexpr uint32_t kConnectionRecoveryJitterMs          = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_JITTER;
-    static constexpr uint32_t kConnectionRecoveryMaxRetries        = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_MAX_RETRIES_NUMBER;
+    // Join-failure retry backoff: 1s, 2s, 4s, 8s, 16s, then capped at 32s.
+    static constexpr uint32_t kJoinRetryMinIntervalMs = 1000;
+    static constexpr uint32_t kJoinRetryMaxIntervalMs = 32000;
 
     CHIP_ERROR Init();
     CHIP_ERROR Scan(const ByteSpan & ssid, ScanResultCallback resultCallback, ScanDoneCallback doneCallback,
@@ -189,9 +188,8 @@ public:
     const WiFiNetwork & GetWantedNetwork() const { return mWantedNetwork; }
     CHIP_ERROR GetNetworkStatistics(NetworkStatistics & stats) const;
     void AbortConnectionRecovery();
-    // Drop mWantedNetwork, stop recovery timers, and block further auto-recovery attempts.
+    // Drop mWantedNetwork and stop join retries (e.g. network removed / failsafe with no stored network).
     void ResetConnectionTarget();
-    void SetConnectionRecoveryAllowed(bool allowed) { mConnectionRecoveryAllowed = allowed; }
     CHIP_ERROR SetLowPowerMode(bool onoff);
     void SetLastDisconnectReason(uint16_t reason);
     uint16_t GetLastDisconnectReason();
@@ -242,17 +240,6 @@ private:
     static void IPv6AddressChangeHandler(const void * data);
     static void UpdateIpv6InternetConnectivityState();
 
-    // Connection Recovery feature
-    // Re-scan and re-connect to mWantedNetwork after SSID-not-found, connect/join failure (not wrong
-    // password), unexpected disconnect while associated, or a provisioned reboot connect.
-    // Auto-recovery runs only when mConnectionRecoveryAllowed is set (committed credentials via
-    // ZephyrWifiDriver). Attempts use an increasing interval.
-    // The connection recovery interval starts from kConnectionRecoveryMinIntervalMs and is doubled
-    // with each occurrence until reaching kConnectionRecoveryMaxIntervalMs.
-    // When the connection recovery interval reaches the maximum value the randomized kConnectionRecoveryJitterMs
-    // from the range [-jitter, +jitter] is added to the value to avoid the periodicity.
-    // To avoid frequent recovery attempts when the signal to an access point is poor quality
-    // The connection recovery interval will be cleared after the defined delay in kConnectionRecoveryDelayToReset.
     enum class ScanState : uint8_t
     {
         kIdle,
@@ -260,9 +247,11 @@ private:
         kExternal,
     };
 
+    // On join failure, re-scan/re-connect mWantedNetwork with exponential backoff (1s..32s).
+    // Wrong password and Disconnect() stop retries. Success resets the backoff.
     static void Recover(System::Layer * layer, void * param);
-    // Returns true when a recovery timer was armed.
-    bool ScheduleConnectionRecovery();
+    // Returns true when a retry timer was armed.
+    bool ScheduleJoinRetry();
     void ResetRecoveryTime();
     System::Clock::Milliseconds32 CalculateNextRecoveryTime();
     // Release PAF (when enabled) and mark the station disconnected after an aborted join attempt.
@@ -284,12 +273,9 @@ private:
     ScanState mScanState{ ScanState::kIdle };
     uint8_t mRouterSolicitationCounter = 0;
     bool mSsidFound{ false };
-    uint32_t mConnectionRecoveryCounter{ 0 };
-    uint32_t mConnectionRecoveryTimeMs{ kConnectionRecoveryMinIntervalMs };
-    // Set by Disconnect(); cleared by Connect(). Blocks auto-recovery, including deferred join-failure work.
-    bool mJoinFailureRecoverySuppressed{ false };
-    // Auto-recovery applies only to committed credentials (see ZephyrWifiDriver).
-    bool mConnectionRecoveryAllowed{ false };
+    uint32_t mJoinRetryIntervalMs{ kJoinRetryMinIntervalMs };
+    // Set by Disconnect(); cleared by Connect(). Blocks join retries.
+    bool mJoinRetrySuppressed{ false };
     // Set when Recover() runs during an external scan; cleared and resumed when that scan completes.
     bool mRecoveryPending{ false };
     uint16_t mLastDisconnectedReason;
