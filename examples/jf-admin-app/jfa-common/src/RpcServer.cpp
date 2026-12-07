@@ -4,6 +4,9 @@
 #include <app/server/Server.h>
 #include <lib/support/logging/CHIPLogging.h>
 
+#include <chrono>
+#include <thread>
+
 using namespace chip;
 
 namespace joint_fabric_service {
@@ -77,6 +80,49 @@ bool jfMaterialsCleared                    = false;
 uint32_t jfMaterialsClearExpectedRequestId = 0;
 uint32_t jfMaterialsClearLastRequestId     = 0;
 
+namespace {
+
+// Bounded wait for the Matter stack lock in TransferOwnership, well below the 1 s JFC waits for the
+// reply. The Matter thread can hold the lock while it waits for an RPC reply from JFC, and that
+// reply is dispatched by the RPC thread that runs TransferOwnership: blocking here would hold the
+// reply back until the Matter thread's wait times out.
+constexpr uint32_t kStackLockAttempts = 20;
+constexpr std::chrono::milliseconds kStackLockRetryDelay{ 10 };
+
+// Holds the Matter stack lock if it could be taken within the bounded wait.
+class BoundedStackLock
+{
+public:
+    BoundedStackLock()
+    {
+        for (uint32_t attempt = 0; attempt < kStackLockAttempts; ++attempt)
+        {
+            if (DeviceLayer::PlatformMgr().TryLockChipStack())
+            {
+                mLocked = true;
+                return;
+            }
+            std::this_thread::sleep_for(kStackLockRetryDelay);
+        }
+    }
+    ~BoundedStackLock()
+    {
+        if (mLocked)
+        {
+            DeviceLayer::PlatformMgr().UnlockChipStack();
+        }
+    }
+    BoundedStackLock(const BoundedStackLock &)             = delete;
+    BoundedStackLock & operator=(const BoundedStackLock &) = delete;
+
+    bool Locked() const { return mLocked; }
+
+private:
+    bool mLocked = false;
+};
+
+} // namespace
+
 ::pw::Status JointFabric::TransferOwnership(const ::OwnershipContext & request, ::pw_protobuf_Empty & response)
 {
     ChipLogProgress(JointFabric, "RPC Ownership Transfer for NodeId: 0x" ChipLogFormatX64 ", jcm=%d",
@@ -102,7 +148,14 @@ uint32_t jfMaterialsClearLastRequestId     = 0;
         return pw::Status::InvalidArgument();
     }
 
-    DeviceLayer::StackLock lock;
+    // Do not block the RPC thread on the stack lock (see BoundedStackLock). If the lock stays busy,
+    // nothing is reserved and JFC reports the transfer as busy, as for a running finalization.
+    BoundedStackLock lock;
+    if (!lock.Locked())
+    {
+        ChipLogError(JointFabric, "OwnershipTransfer rejected: Matter stack busy, retry the pairing later");
+        return pw::Status::Unavailable();
+    }
 
     // The reported fabric must exist locally. Check it here, while the RPC is still open, so JFC
     // gets NotFound instead of a success for a transfer that finalization would reject.
