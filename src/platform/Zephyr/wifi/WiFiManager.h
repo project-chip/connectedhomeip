@@ -253,10 +253,21 @@ private:
     // from the range [-jitter, +jitter] is added to the value to avoid the periodicity.
     // To avoid frequent recovery attempts when the signal to an access point is poor quality
     // The connection recovery interval will be cleared after the defined delay in kConnectionRecoveryDelayToReset.
+    enum class ScanState : uint8_t
+    {
+        kIdle,
+        kInternal,
+        kExternal,
+    };
+
     static void Recover(System::Layer * layer, void * param);
-    void ScheduleConnectionRecovery();
+    // Returns true when a recovery timer was armed.
+    bool ScheduleConnectionRecovery();
     void ResetRecoveryTime();
     System::Clock::Milliseconds32 CalculateNextRecoveryTime();
+    // Release PAF (when enabled) and mark the station disconnected after an aborted join attempt.
+    // If statusToReport is non-null, also invoke mHandling.mOnConnectionDone with that status.
+    void NotifyJoinAbandoned(const wifi_conn_status * statusToReport);
 
     net_if * mNetIf{ nullptr };
     ConnectionParams mWiFiParams{};
@@ -270,18 +281,17 @@ private:
     ScanResultCallback mScanResultCallback{ nullptr };
     ScanDoneCallback mScanDoneCallback{ nullptr };
     WiFiNetwork mWantedNetwork{};
-    bool mInternalScan{ false };
+    ScanState mScanState{ ScanState::kIdle };
     uint8_t mRouterSolicitationCounter = 0;
     bool mSsidFound{ false };
     uint32_t mConnectionRecoveryCounter{ 0 };
     uint32_t mConnectionRecoveryTimeMs{ kConnectionRecoveryMinIntervalMs };
-    bool mApplicationDisconnectRequested{ false };
-    // Set by Disconnect(); cleared by Connect(). Survives deferred ConnectHandler work after app disconnect.
+    // Set by Disconnect(); cleared by Connect(). Blocks auto-recovery, including deferred join-failure work.
     bool mJoinFailureRecoverySuppressed{ false };
-    // True while a commissioner-driven scan owns mScanResultCallback / mScanDoneCallback.
-    bool mExternalScanInProgress{ false };
     // Auto-recovery applies only to committed credentials (see ZephyrWifiDriver).
     bool mConnectionRecoveryAllowed{ false };
+    // Set when Recover() runs during an external scan; cleared and resumed when that scan completes.
+    bool mRecoveryPending{ false };
     uint16_t mLastDisconnectedReason;
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     OnConnectStartedCallback mOnConnectStartedCallback{ nullptr };

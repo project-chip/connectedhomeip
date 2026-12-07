@@ -166,7 +166,15 @@ CHIP_ERROR ZephyrWifiDriver::CommitConfiguration()
     ReturnErrorOnFailure(KeyValueStoreMgr().Put(kPassKey, mStagingNetwork.pass, mStagingNetwork.passLen));
     ReturnErrorOnFailure(KeyValueStoreMgr().Put(kSsidKey, mStagingNetwork.ssid, mStagingNetwork.ssidLen));
 
-    WiFiManager::Instance().SetConnectionRecoveryAllowed(true);
+    if (mStagingNetwork.IsConfigured())
+    {
+        WiFiManager::Instance().SetConnectionRecoveryAllowed(true);
+    }
+    else
+    {
+        // RemoveNetwork was committed: do not keep retrying the deleted network.
+        WiFiManager::Instance().ResetConnectionTarget();
+    }
     return CHIP_NO_ERROR;
 }
 
@@ -177,8 +185,20 @@ CHIP_ERROR ZephyrWifiDriver::RevertConfiguration()
     if (!mStagingNetwork.IsConfigured())
     {
         WiFiManager::Instance().ResetConnectionTarget();
+        // Drop an association that was established with uncommitted credentials, including a station
+        // that is still connecting (GetWiFiInfo() fails in that state).
+        LogErrorOnFailure(WiFiManager::Instance().Disconnect());
+        if (mpConnectCallback != nullptr)
+        {
+            mpConnectCallback->OnResult(Status::kUnknownError, CharSpan(), 0);
+            mpConnectCallback = nullptr;
+        }
         return CHIP_NO_ERROR;
     }
+
+    // Re-enable recovery before any early return so a failsafe that lands back on the stored
+    // network does not leave auto-recovery disabled until reboot.
+    WiFiManager::Instance().SetConnectionRecoveryAllowed(true);
 
     if (WiFiManager::StationStatus::CONNECTING <= WiFiManager::Instance().GetStationStatus())
     {
@@ -192,8 +212,6 @@ CHIP_ERROR ZephyrWifiDriver::RevertConfiguration()
 
         TEMPORARY_RETURN_IGNORED WiFiManager::Instance().Disconnect();
     }
-
-    WiFiManager::Instance().SetConnectionRecoveryAllowed(true);
     WiFiManager::ConnectionHandling handling{ [](const wifi_conn_status & connStatus) {
                                                  Instance().OnNetworkConnStatusChanged(connStatus);
                                              },
