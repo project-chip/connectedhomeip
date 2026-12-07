@@ -18,6 +18,7 @@
 #include <app/clusters/bindings/PendingNotificationMap.h>
 #include <app/clusters/bindings/binding-table.h>
 #include <lib/core/StringBuilderAdapters.h>
+#include <lib/support/CHIPMem.h>
 #include <lib/support/Defer.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
@@ -36,7 +37,10 @@ public:
     {
         static chip::TestPersistentStorageDelegate storage;
         Binding::Table::GetInstance().SetPersistentStorage(&storage);
+        ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR);
     }
+
+    static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 };
 
 void ClearBindingTable(Binding::Table & table)
