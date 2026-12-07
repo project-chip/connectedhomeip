@@ -1,10 +1,14 @@
 package com.matter.tv.server.service;
 
 import android.util.Log;
+import androidx.annotation.Nullable;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class ResponseRegistry {
@@ -18,11 +22,10 @@ public class ResponseRegistry {
 
   private static final String TAG = "ResponseRegistry";
 
-  private AtomicInteger messageCounter = new AtomicInteger();
+  private final AtomicInteger messageCounter = new AtomicInteger();
 
-  private Map<Integer, String> responses = new ConcurrentHashMap<>();
-
-  private Map<Integer, CountDownLatch> latches = new ConcurrentHashMap<>();
+  private final Map<Integer, CompletableFuture<String>> pendingResponses =
+      new ConcurrentHashMap<>();
 
   public int getNextMessageCounter() {
     int counter = messageCounter.incrementAndGet();
@@ -30,39 +33,55 @@ public class ResponseRegistry {
     if (counter == Integer.MAX_VALUE) {
       counter = messageCounter.incrementAndGet();
     }
-    latches.put(counter, new CountDownLatch(1));
+    pendingResponses.put(counter, new CompletableFuture<>());
     return counter;
   }
 
   public WaitState waitForMessage(int counter, long timeout, TimeUnit unit) {
-    CountDownLatch latch = latches.get(counter);
-    if (latch == null) {
+    CompletableFuture<String> future = pendingResponses.get(counter);
+    if (future == null) {
       return WaitState.INVALID_COUNTER;
     }
     try {
-      if (!latch.await(timeout, unit)) {
-        Log.i(TAG, "Timed out while waiting for response for message " + counter);
-        return WaitState.TIMED_OUT;
-      }
+      future.get(timeout, unit);
+    } catch (TimeoutException e) {
+      Log.i(TAG, "Timed out while waiting for response for message " + counter);
+      return WaitState.TIMED_OUT;
     } catch (InterruptedException e) {
       Log.i(TAG, "Interrupted while waiting for response for message " + counter);
       return WaitState.INTERRUPTED;
+    } catch (CancellationException | ExecutionException e) {
+      Log.i(TAG, "Wait aborted for message " + counter, e);
+      return WaitState.INVALID_COUNTER;
     }
     return WaitState.SUCCESS;
   }
 
   public void receivedMessageResponse(int counter, String response) {
-    CountDownLatch latch = latches.remove(counter);
-    if (latch == null) {
+    CompletableFuture<String> future = pendingResponses.get(counter);
+    if (future == null) {
       // no point adding response to memory if no one is going to read it.
       return;
     }
-    responses.put(counter, response);
-    latch.countDown();
+    future.complete(response);
   }
 
+  @Nullable
   public String readAndRemoveResponse(int counter) {
-    // caller should manage null values
-    return responses.remove(counter);
+    CompletableFuture<String> future = pendingResponses.remove(counter);
+    if (future == null
+        || !future.isDone()
+        || future.isCancelled()
+        || future.isCompletedExceptionally()) {
+      return null;
+    }
+    return future.getNow(null);
+  }
+
+  public void removePending(int counter) {
+    CompletableFuture<String> future = pendingResponses.remove(counter);
+    if (future != null) {
+      future.cancel(false);
+    }
   }
 }

@@ -39,6 +39,8 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 41 seconds.
+#     tags: [slow]
 #   run2:
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >

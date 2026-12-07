@@ -111,7 +111,6 @@ jobs:
                 --target darwin-${{matrix.arch}}-lock-${BUILD_VARIANT}-unified \
                 --target darwin-${{matrix.arch}}-bridge-${BUILD_VARIANT}-unified \
                 --target darwin-${{matrix.arch}}-microwave-oven-${BUILD_VARIANT}-unified \
-                --target darwin-${{matrix.arch}}-rvc-${BUILD_VARIANT}-unified \
                 --target darwin-${{matrix.arch}}-ota-provider-${BUILD_VARIANT}-unified \
                 --pw-command-launcher=ccache \
                 build \
@@ -160,7 +159,6 @@ jobs:
              --app-path lit-icd:./objdir-clone/darwin-${{matrix.arch}}-lit-icd-${BUILD_VARIANT}/lit-icd-app \
              --app-path bridge:./objdir-clone/darwin-${{matrix.arch}}-bridge-${BUILD_VARIANT}-unified/chip-bridge-app \
              --app-path microwave-oven:./objdir-clone/darwin-${{matrix.arch}}-microwave-oven-${BUILD_VARIANT}-unified/chip-microwave-oven-app \
-             --app-path rvc:./objdir-clone/darwin-${{matrix.arch}}-rvc-${BUILD_VARIANT}-unified/chip-rvc-app \
              --app-path network-manager:./objdir-clone/darwin-${{matrix.arch}}-network-manager-${BUILD_VARIANT}/matter-network-manager-app \
              --app-path energy-gateway:./objdir-clone/darwin-${{matrix.arch}}-energy-gateway-${BUILD_VARIANT}/chip-energy-gateway-app \
              --app-path evse:./objdir-clone/darwin-${{matrix.arch}}-evse-${BUILD_VARIANT}/chip-evse-app \
