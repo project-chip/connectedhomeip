@@ -13,14 +13,12 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 #
-
 cmake_minimum_required(VERSION 3.20)
 
 get_filename_component(CHIP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/connectedhomeip REALPATH)
 get_filename_component(TELINK_COMMON ${CHIP_ROOT}/examples/platform/telink REALPATH)
 get_filename_component(GEN_DIR ${CHIP_ROOT}/zzz_generated/ REALPATH)
 get_filename_component(ALL_DEVICES_COMMON_DIR ${CHIP_ROOT}/examples/all-devices-app/all-devices-common REALPATH)
-
 include(${TELINK_COMMON}/common.cmake)
 include(${CHIP_ROOT}/config/telink/app/enable-gnu-std.cmake)
 include(${ALL_DEVICES_COMMON_DIR}/device-factory/enabled_devices.cmake)
@@ -51,12 +49,10 @@ target_include_directories(app PRIVATE
                            ${CHIP_ROOT}/src/data-model-providers
                            ${CMAKE_CURRENT_BINARY_DIR} # for generated app_config/enabled_devices.h
                            ${ALL_DEVICES_EXTRA_INCLUDE_DIRS})
-
 target_sources(app PRIVATE
                # all-devices common sources (interfaces, root node base, supported devices)
                ${ALL_DEVICES_DEVICE_SOURCES}
                ${ALL_DEVICES_CLUSTER_SOURCES})
-
 target_sources(app PRIVATE
                src/AppTask.cpp
                src/DeviceTypeShell.cpp
@@ -73,7 +69,9 @@ target_sources(app PRIVATE
                ${TELINK_COMMON}/zephyr_ext/zephyr_led_pool.c
                ${TELINK_COMMON}/zephyr_ext/zephyr_ws2812.c
                ${TELINK_COMMON}/zephyr_ext/zephyr_pm_observer.c)
-
+if(ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
+  target_sources(app PRIVATE ${TELINK_COMMON}/common/src/SensorManagerCommon.cpp)
+endif()
 if(CONFIG_NET_L2_OPENTHREAD)
   target_sources(app PRIVATE
     ${CHIP_ROOT}/examples/all-devices-app/all-devices-common/device/types/root-node/features/ThreadFeature.cpp
@@ -87,7 +85,6 @@ elseif(CONFIG_CHIP_WIFI)
     ${CHIP_ROOT}/examples/all-devices-app/all-devices-common/device/types/root-node/WifiRootNode.h
   )
 endif()
-
 if(CONFIG_PWM)
 	target_sources(app PRIVATE ${TELINK_COMMON}/zephyr_ext/zephyr_pwm_pool.c)
 endif()

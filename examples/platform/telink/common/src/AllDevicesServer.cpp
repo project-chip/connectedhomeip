@@ -18,6 +18,7 @@
 
 #include "AllDevicesServer.h"
 #include "AllDevicesLight.h"
+#include "AllDevicesTemperatureSensor.h"
 #include "AllDevicesWindowCovering.h"
 #include "AppTaskCommon.h"
 #include "FabricTableDelegate.h"
@@ -245,6 +246,12 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
                 },
                 DimmableLoad::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
         });
+    }
+
+    if constexpr (ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
+    {
+        deviceFactory.RegisterCreator("temperature-sensor",
+                                      []() { return NoHooksDeviceFactory::MakeDevice<TelinkTemperatureSensor>(gTimerDelegate); });
     }
 
     if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING)

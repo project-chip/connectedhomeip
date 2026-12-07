@@ -368,15 +368,15 @@ jobs:
             - name: clean out build output (keep tools)
               run: rm -rf ./out/telink*
 
-            - name: Build example Telink (B91 Mars) Temperature Measurement App with OTA
+            - name: Build example Telink (B91 Mars) All Devices App with Temperature Sensor, OTA
               # Run only for PRs from the Telink organization fork
               if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter'
               run: |
                   ./scripts/run_in_build_env.sh \
-                    "./scripts/build/build_examples.py --target 'telink-tlsr9518adk80d-temperature-measurement-mars-ota' build"
+                    "./scripts/build/build_examples.py --target 'telink-tlsr9518adk80d-all-devices-temperature-sensor-mars-ota' build"
                   .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
-                    telink tlsr9518adk80d temperature-measurement-app-mars-ota \
-                    out/telink-tlsr9518adk80d-temperature-measurement-mars-ota/zephyr/zephyr.elf \
+                    telink tlsr9518adk80d all-devices-app-temperature-sensor-mars-ota \
+                    out/telink-tlsr9518adk80d-all-devices-temperature-sensor-mars-ota/zephyr/zephyr.elf \
                     /tmp/bloat_reports/
 
             - name: clean out build output (keep tools)

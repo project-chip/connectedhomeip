@@ -120,6 +120,7 @@ at a time; factory reset before switching to another type.
 | On/off light | `devtype set on-off-light` |
 | Dimmable light | `devtype set dimmable-light` |
 | Contact sensor | `devtype set contact-sensor` |
+| Temperature sensor | `devtype set temperature-sensor` |
 | Simulated temperature sensor | `devtype set temperature-sensor-simulated` |
 | On/off light switch | `devtype set on-off-light-switch` |
 
@@ -174,6 +175,43 @@ For this single-device configuration the window covering is on endpoint 1.
 The lift command requests 50% of the travel range. Allow the simulated movement
 to complete before reading the position. The expected final value is 5000.
 This tests the Matter cluster behavior, not a physical motor or position sensor.
+
+The application LED is on while the simulated lift or tilt is moving and off
+when movement stops. On boards with PWM or WS2812 support the red channel is
+used, as for lighting. All window covering variants use this indicator.
+
+To check opening, closing, tilt and stopping (for the lift-and-tilt variant):
+
+```bash
+./chip-tool windowcovering up-or-open 1234 1
+./chip-tool windowcovering down-or-close 1234 1
+./chip-tool windowcovering stop-motion 1234 1
+./chip-tool windowcovering go-to-tilt-percentage 5000 1234 1
+./chip-tool windowcovering read current-position-tilt-percent100ths 1234 1
+```
+
+Send `stop-motion` before the movement finishes. The current position should
+stop changing and the LED should turn off. The LED is only a demo indicator,
+not a motor control signal.
+
+## Temperature Measurement
+
+The `temperature-sensor` device type uses the Telink sensor manager to update
+its measured value every 5 seconds. On the Mars board it reads the SHT3XD
+sensor. On other boards it uses the simulated readings from the sensor manager.
+
+Build for B91 Mars with Matter OTA:
+
+```bash
+./scripts/build/build_examples.py --target telink-tlsr9518adk80d-all-devices-temperature-sensor-mars-ota build
+```
+
+After commissioning:
+
+```bash
+./chip-tool temperaturemeasurement read measured-value 1234 1
+./chip-tool temperaturemeasurement subscribe measured-value 0 10 1234 1
+```
 
 ## OTA
 
