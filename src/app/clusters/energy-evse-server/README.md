@@ -9,6 +9,8 @@ Scalar values use native byte order and `NumericAttributeTraits` null sentinels,
 matching `AttributePersistence`. `CodegenEnergyEvseCluster` migrates the nine
 legacy SafeAttribute scalar keys before startup. Migration preserves existing
 destination values and retains a source value when its destination write fails.
+Migration logs failures, attempts the remaining scalars, and allows cluster
+startup to continue. Malformed source values are retained for diagnosis or repair.
 Applications registering `EnergyEvseCluster` directly can invoke
 `MigrateEnergyEvseServerStorage` before startup when upgrading existing devices.
 
@@ -18,8 +20,9 @@ updating memory or notifying the delegate. Setters called before startup only
 configure initial memory values; stored values take precedence at startup.
 
 The example manager still restores enable deadlines and command limits and
-recomputes physical current limits. The example command handlers use
-`cluster.Storage()` to retain their ordered writes: disable a deadline, store
+recomputes physical current limits. Missing or invalid command limits keep the
+affected charging or discharging direction disabled. The example command handlers
+use `cluster.Storage()` to retain their ordered writes: disable a deadline, store
 limits, then commit the enabled deadline. MaximumChargeCurrent and
 MaximumDischargeCurrent storage holds raw command limits, so changes to clamped
 reported currents must not overwrite those keys. This division keeps the scalar

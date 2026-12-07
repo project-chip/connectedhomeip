@@ -794,11 +794,17 @@ Status EnergyEvseDelegate::HwSetState(StateEnum newState)
     case StateEnum::kPluggedInNoDemand:
         switch (mHwState)
         {
-        case StateEnum::kNotPluggedIn:
+        case StateEnum::kNotPluggedIn: {
             /* EV was unplugged, now is plugged in */
-            mHwState = newState;
-            HandleStateMachineEvent(EVSEStateMachineEvent::EVPluggedInEvent);
+            mHwState            = newState;
+            const Status status = HandleStateMachineEvent(EVSEStateMachineEvent::EVPluggedInEvent);
+            if (status != Status::Success)
+            {
+                mHwState = StateEnum::kNotPluggedIn;
+                return status;
+            }
             break;
+        }
         case StateEnum::kPluggedInNoDemand:
             // No change
             break;
@@ -817,12 +823,17 @@ Status EnergyEvseDelegate::HwSetState(StateEnum newState)
     case StateEnum::kPluggedInDemand:
         switch (mHwState)
         {
-        case StateEnum::kNotPluggedIn:
+        case StateEnum::kNotPluggedIn: {
             /* EV was unplugged, now is plugged in and wants demand */
-            mHwState = newState;
-            HandleStateMachineEvent(EVSEStateMachineEvent::EVPluggedInEvent);
-            HandleStateMachineEvent(EVSEStateMachineEvent::EVDemandEvent);
-            break;
+            mHwState            = newState;
+            const Status status = HandleStateMachineEvent(EVSEStateMachineEvent::EVPluggedInEvent);
+            if (status != Status::Success)
+            {
+                mHwState = StateEnum::kNotPluggedIn;
+                return status;
+            }
+            return HandleStateMachineEvent(EVSEStateMachineEvent::EVDemandEvent);
+        }
         case StateEnum::kPluggedInNoDemand:
             /* EV was plugged in and didn't want demand, now does want demand */
             mHwState = newState;
@@ -1063,8 +1074,10 @@ Status EnergyEvseDelegate::HandleEVPluggedInEvent()
 
         /* EV was not plugged in - start a new session */
         // TODO get energy meter readings - #35370
-        mSession.StartSession(*mCluster, 0, 0);
-        SendEVConnectedEvent();
+        ReturnValueAndLogOnFailure(mSession.StartSession(*mCluster, 0, 0), Status::Failure, AppServer,
+                                   "Failed to start EVSE session");
+        const Status status = SendEVConnectedEvent();
+        VerifyOrReturnValue(status == Status::Success, status);
 
         /* Any transfer state saved before a fault belongs to the previous session */
         mStateBeforeFault = StateEnum::kUnknownEnumValue;
@@ -1975,31 +1988,26 @@ bool EnergyEvseDelegate::IsEvsePluggedIn()
  * @param chargingMeterValue    - The current value of the energy meter (charging) in mWh
  * @param dischargingMeterValue - The current value of the energy meter (discharging) in mWh
  */
-void EvseSession::StartSession(EnergyEvseCluster & cluster, int64_t chargingMeterValue, int64_t dischargingMeterValue)
+CHIP_ERROR EvseSession::StartSession(EnergyEvseCluster & cluster, int64_t chargingMeterValue, int64_t dischargingMeterValue)
 {
     /* Get Timestamp */
     uint32_t matterEpochSeconds = 0;
-    CHIP_ERROR err              = System::Clock::GetClock_MatterEpochS(matterEpochSeconds);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(AppServer, "EVSE: Unable to get current time when starting session - err:%" CHIP_ERROR_FORMAT, err.Format());
-        return;
-    }
-    mStartTime = matterEpochSeconds;
-
-    mSessionEnergyChargedAtStart    = chargingMeterValue;
-    mSessionEnergyDischargedAtStart = dischargingMeterValue;
+    ReturnErrorOnFailure(System::Clock::GetClock_MatterEpochS(matterEpochSeconds));
 
     // Compute next session ID
     DataModel::Nullable<uint32_t> currentSessionID = cluster.GetSessionID();
     if (currentSessionID.IsNull())
     {
-        LogErrorOnFailure(cluster.SetSessionID(MakeNullable(static_cast<uint32_t>(0))));
+        ReturnErrorOnFailure(cluster.SetSessionID(MakeNullable(static_cast<uint32_t>(0))));
     }
     else
     {
-        LogErrorOnFailure(cluster.SetSessionID(MakeNullable(currentSessionID.Value() + 1)));
+        ReturnErrorOnFailure(cluster.SetSessionID(MakeNullable(currentSessionID.Value() + 1)));
     }
+
+    mStartTime                      = matterEpochSeconds;
+    mSessionEnergyChargedAtStart    = chargingMeterValue;
+    mSessionEnergyDischargedAtStart = dischargingMeterValue;
 
     // Reset session counters
     LogErrorOnFailure(cluster.SetSessionDuration(MakeNullable(static_cast<uint32_t>(0))));
@@ -2009,6 +2017,7 @@ void EvseSession::StartSession(EnergyEvseCluster & cluster, int64_t chargingMete
     // TODO persist mStartTime
     // TODO persist mSessionEnergyChargedAtStart
     // TODO persist mSessionEnergyDischargedAtStart
+    return CHIP_NO_ERROR;
 }
 
 /**

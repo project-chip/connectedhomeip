@@ -80,24 +80,10 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
         ChipLogError(AppServer, "EVSE: Unable to restore persisted DischargingEnabledUntil value");
     }
 
-    const bool chargingEnabled    = chargingEnabledUntilStored && IsEnabledAtStartup(tempChargingEnabledUntil);
-    const bool dischargingEnabled = dischargingEnabledUntilStored && IsEnabledAtStartup(tempDischargingEnabledUntil);
-    if (chargingEnabled && dischargingEnabled)
-    {
-        ReturnErrorOnFailure(SetSupplyState(SupplyStateEnum::kEnabled));
-    }
-    else if (chargingEnabled)
-    {
-        ReturnErrorOnFailure(SetSupplyState(SupplyStateEnum::kChargingEnabled));
-    }
-    else if (dischargingEnabled)
-    {
-        ReturnErrorOnFailure(SetSupplyState(SupplyStateEnum::kDischargingEnabled));
-    }
-
-    int64_t tempMinimumChargeCurrent;
-    err = aProvider->ReadScalarValue(Attributes::MinimumChargeCurrent::Id, tempMinimumChargeCurrent);
-    if (err == CHIP_NO_ERROR)
+    int64_t tempMinimumChargeCurrent = 0;
+    err                              = aProvider->ReadScalarValue(Attributes::MinimumChargeCurrent::Id, tempMinimumChargeCurrent);
+    const bool minimumChargeCurrentStored = err == CHIP_NO_ERROR && tempMinimumChargeCurrent >= kMinimumChargeCurrentLimit;
+    if (minimumChargeCurrentStored)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded MinimumChargeCurrent from NVM");
         ReturnErrorOnFailure(SetMinimumChargeCurrent(tempMinimumChargeCurrent));
@@ -109,33 +95,44 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
 
     // These keys hold the raw command limits, not the derived maximum-current
     // attributes. They are written only by the enable, disable, and expiry paths.
-    int64_t maximumChargingCurrent;
-    err = aProvider->ReadScalarValue(Attributes::MaximumChargeCurrent::Id, maximumChargingCurrent);
-    if (err == CHIP_NO_ERROR)
-    {
-        VerifyOrReturnError(maximumChargingCurrent >= kMinimumChargeCurrentLimit, CHIP_ERROR_INVALID_ARGUMENT);
-        mDelegate->mMaximumChargingCurrentLimitFromCommand = maximumChargingCurrent;
-    }
-    else if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    int64_t maximumChargingCurrent = 0;
+    err                            = aProvider->ReadScalarValue(Attributes::MaximumChargeCurrent::Id, maximumChargingCurrent);
+    const bool maximumChargeCurrentStored = err == CHIP_NO_ERROR && maximumChargingCurrent >= kMinimumChargeCurrentLimit;
+    mDelegate->mMaximumChargingCurrentLimitFromCommand = maximumChargeCurrentStored ? maximumChargingCurrent : 0;
+    if (!maximumChargeCurrentStored && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
         ChipLogError(AppServer, "EVSE: Unable to restore persisted charging command current limit");
     }
 
-    int64_t maximumDischargingCurrent;
+    int64_t maximumDischargingCurrent = 0;
     err = aProvider->ReadScalarValue(Attributes::MaximumDischargeCurrent::Id, maximumDischargingCurrent);
-    if (err == CHIP_NO_ERROR)
-    {
-        VerifyOrReturnError(maximumDischargingCurrent >= kMinimumChargeCurrentLimit, CHIP_ERROR_INVALID_ARGUMENT);
-        mDelegate->mMaximumDischargingCurrentLimitFromCommand = maximumDischargingCurrent;
-    }
-    else if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    const bool maximumDischargeCurrentStored = err == CHIP_NO_ERROR && maximumDischargingCurrent >= kMinimumChargeCurrentLimit;
+    mDelegate->mMaximumDischargingCurrentLimitFromCommand = maximumDischargeCurrentStored ? maximumDischargingCurrent : 0;
+    if (!maximumDischargeCurrentStored && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
         ChipLogError(AppServer, "EVSE: Unable to restore persisted discharging command current limit");
     }
 
-    // A stored deadline that elapsed while the EVSE was off disables that mode, so clear its deadline and
-    // current limits rather than restoring stale values.
-    // A failed write leaves the expired deadline stored, which is restored as disabled again on the next boot.
+    const bool chargingEnabled = chargingEnabledUntilStored && IsEnabledAtStartup(tempChargingEnabledUntil) &&
+        minimumChargeCurrentStored && maximumChargeCurrentStored && tempMinimumChargeCurrent <= maximumChargingCurrent;
+    const bool dischargingEnabled =
+        dischargingEnabledUntilStored && IsEnabledAtStartup(tempDischargingEnabledUntil) && maximumDischargeCurrentStored;
+    SupplyStateEnum supplyState = SupplyStateEnum::kDisabled;
+    if (chargingEnabled && dischargingEnabled)
+    {
+        supplyState = SupplyStateEnum::kEnabled;
+    }
+    else if (chargingEnabled)
+    {
+        supplyState = SupplyStateEnum::kChargingEnabled;
+    }
+    else if (dischargingEnabled)
+    {
+        supplyState = SupplyStateEnum::kDischargingEnabled;
+    }
+    ReturnErrorOnFailure(SetSupplyState(supplyState));
+
+    // An expired deadline or incomplete command must stay disabled across reboots.
     const DataModel::Nullable<uint32_t> disableTime(0);
     if (chargingEnabledUntilStored && !chargingEnabled)
     {
@@ -159,9 +156,17 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     err = aProvider->ReadScalarValue(Attributes::UserMaximumChargeCurrent::Id, tempUserMaximumChargeCurrent);
     if (err == CHIP_NO_ERROR)
     {
-        ChipLogDetail(AppServer, "EVSE: successfully loaded UserMaximumChargeCurrent from NVM");
-        ReturnErrorOnFailure(SetUserMaximumChargeCurrent(tempUserMaximumChargeCurrent));
-        mDelegate->mUserMaximumChargeCurrentNeedsInitialization = false;
+        if (tempUserMaximumChargeCurrent >= 0)
+        {
+            ChipLogDetail(AppServer, "EVSE: successfully loaded UserMaximumChargeCurrent from NVM");
+            ReturnErrorOnFailure(SetUserMaximumChargeCurrent(tempUserMaximumChargeCurrent));
+            mDelegate->mUserMaximumChargeCurrentNeedsInitialization = false;
+        }
+        else
+        {
+            ChipLogError(AppServer, "EVSE: ignoring invalid persisted UserMaximumChargeCurrent");
+            ReturnErrorOnFailure(mDelegate->InitializeUserMaximumChargeCurrent());
+        }
     }
     else if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {

@@ -33,7 +33,7 @@ CHIP_ERROR CodegenEnergyEvseCluster::Startup(ServerClusterContext & context)
     destination.Init(context.attributeStorage, mPath.mEndpointId);
     if (auto * source = GetSafeAttributePersistenceProvider(); source != nullptr)
     {
-        ReturnErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *source, destination));
+        LogErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *source, destination));
     }
     return EnergyEvseCluster::Startup(context);
 }

@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# This is the equivalent to app_config_dependent_sources.gni
+# CMake applications link the GN-built libCHIP, which includes this cluster's
+# BUILD.gn sources. Only application-config-dependent sources belong here,
+# matching app_config_dependent_sources.gni.
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE

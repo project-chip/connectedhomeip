@@ -22,7 +22,9 @@
 namespace chip::app::Clusters::EnergyEvse {
 
 /// Migrates legacy scalar keys, preserving existing destination values.
-/// Deletes a source key only after a successful destination write. Safe to retry after a failure.
+/// Attempts every scalar and returns CHIP_ERROR_HAD_FAILURES if any migration fails.
+/// Malformed values stay in the source and are not copied. Source keys are deleted only
+/// after successful destination writes; failed migrations can be retried.
 /// The caller must bind destination to endpointId and hold the stack lock.
 CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & source,
                                           EvseStorage & destination);

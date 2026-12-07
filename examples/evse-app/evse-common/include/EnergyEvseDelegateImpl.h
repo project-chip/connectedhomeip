@@ -62,12 +62,13 @@ public:
 
     /**
      * @brief Start a new session: assigns a session ID, resets duration/energy counters.
+     * A clock or session-ID persistence failure leaves the session unchanged.
      *
      * @param cluster              - The cluster whose session attributes are updated
      * @param chargingMeterValue    - The current value of the energy meter (charging) in mWh
      * @param dischargingMeterValue - The current value of the energy meter (discharging) in mWh
      */
-    void StartSession(EnergyEvseCluster & cluster, int64_t chargingMeterValue, int64_t dischargingMeterValue);
+    CHIP_ERROR StartSession(EnergyEvseCluster & cluster, int64_t chargingMeterValue, int64_t dischargingMeterValue);
 
     /**
      * @brief Stop the current session: recalculates duration and energy values.

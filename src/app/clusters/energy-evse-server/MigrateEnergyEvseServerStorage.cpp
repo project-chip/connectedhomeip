@@ -17,13 +17,14 @@
 #include <app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.h>
 #include <clusters/EnergyEvse/Attributes.h>
 #include <clusters/EnergyEvse/ClusterId.h>
+#include <lib/support/logging/CHIPLogging.h>
 
 namespace chip::app::Clusters::EnergyEvse {
 namespace {
 
 template <typename T>
-CHIP_ERROR MigrateScalar(EndpointId endpointId, AttributeId attributeId, SafeAttributePersistenceProvider & source,
-                         EvseStorage & destination)
+CHIP_ERROR CopyScalar(EndpointId endpointId, AttributeId attributeId, SafeAttributePersistenceProvider & source,
+                      EvseStorage & destination)
 {
     T value;
     CHIP_ERROR err = destination.ReadScalarValue(attributeId, value);
@@ -39,21 +40,35 @@ CHIP_ERROR MigrateScalar(EndpointId endpointId, AttributeId attributeId, SafeAtt
     return source.SafeDeleteValue(path);
 }
 
+template <typename T>
+void MigrateScalar(EndpointId endpointId, AttributeId attributeId, SafeAttributePersistenceProvider & source,
+                   EvseStorage & destination, CHIP_ERROR & result)
+{
+    const CHIP_ERROR err = CopyScalar<T>(endpointId, attributeId, source, destination);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(AppServer, "EVSE: failed to migrate endpoint %u attribute " ChipLogFormatMEI ": %" CHIP_ERROR_FORMAT,
+                     endpointId, ChipLogValueMEI(attributeId), err.Format());
+        result = CHIP_ERROR_HAD_FAILURES;
+    }
+}
+
 } // namespace
 
 CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & source,
                                           EvseStorage & destination)
 {
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::ChargingEnabledUntil::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::DischargingEnabledUntil::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::MinimumChargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::MaximumChargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::MaximumDischargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::UserMaximumChargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::RandomizationDelayWindow::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint16_t>(endpointId, Attributes::ApproximateEVEfficiency::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::SessionID::Id, source, destination));
-    return CHIP_NO_ERROR;
+    CHIP_ERROR result = CHIP_NO_ERROR;
+    MigrateScalar<uint32_t>(endpointId, Attributes::ChargingEnabledUntil::Id, source, destination, result);
+    MigrateScalar<uint32_t>(endpointId, Attributes::DischargingEnabledUntil::Id, source, destination, result);
+    MigrateScalar<int64_t>(endpointId, Attributes::MinimumChargeCurrent::Id, source, destination, result);
+    MigrateScalar<int64_t>(endpointId, Attributes::MaximumChargeCurrent::Id, source, destination, result);
+    MigrateScalar<int64_t>(endpointId, Attributes::MaximumDischargeCurrent::Id, source, destination, result);
+    MigrateScalar<int64_t>(endpointId, Attributes::UserMaximumChargeCurrent::Id, source, destination, result);
+    MigrateScalar<uint32_t>(endpointId, Attributes::RandomizationDelayWindow::Id, source, destination, result);
+    MigrateScalar<uint16_t>(endpointId, Attributes::ApproximateEVEfficiency::Id, source, destination, result);
+    MigrateScalar<uint32_t>(endpointId, Attributes::SessionID::Id, source, destination, result);
+    return result;
 }
 
 } // namespace chip::app::Clusters::EnergyEvse

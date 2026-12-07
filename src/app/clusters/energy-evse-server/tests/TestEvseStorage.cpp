@@ -137,13 +137,57 @@ TEST_F(TestEvseStorage, InvalidStoredSettingsKeepDefaults)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(TestEvseStorage, MalformedLegacyDeadlineDoesNotBlockOtherScalars)
+{
+    const ConcreteAttributePath path(1, Id, ChargingEnabledUntil::Id);
+    const uint8_t truncated[] = { 1 };
+    ASSERT_SUCCESS(legacy.SafeWriteValue(path, ByteSpan(truncated)));
+    ASSERT_SUCCESS(legacy.WriteScalarValue({ 1, Id, RandomizationDelayWindow::Id }, uint32_t(60)));
+    ASSERT_SUCCESS(legacy.WriteScalarValue({ 1, Id, SessionID::Id }, DataModel::Nullable<uint32_t>(42)));
+
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(1, legacy, store), CHIP_ERROR_HAD_FAILURES);
+    uint32_t window;
+    ASSERT_SUCCESS(store.ReadScalarValue(RandomizationDelayWindow::Id, window));
+    EXPECT_EQ(window, 60u);
+    DataModel::Nullable<uint32_t> session;
+    ASSERT_SUCCESS(store.ReadScalarValue(SessionID::Id, session));
+    EXPECT_EQ(session, DataModel::Nullable<uint32_t>(42));
+    EXPECT_EQ(store.ReadScalarValue(ChargingEnabledUntil::Id, window), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+    uint8_t buffer[sizeof(uint32_t)];
+    MutableByteSpan raw(buffer);
+    ASSERT_SUCCESS(legacy.SafeReadValue(path, raw));
+    EXPECT_EQ(raw.size(), sizeof(truncated));
+
+    ASSERT_SUCCESS(legacy.WriteScalarValue(path, DataModel::Nullable<uint32_t>(123)));
+    ASSERT_SUCCESS(MigrateEnergyEvseServerStorage(1, legacy, store));
+    DataModel::Nullable<uint32_t> deadline;
+    ASSERT_SUCCESS(store.ReadScalarValue(ChargingEnabledUntil::Id, deadline));
+    EXPECT_EQ(deadline, DataModel::Nullable<uint32_t>(123));
+}
+
+TEST_F(TestEvseStorage, OversizedLegacyDeadlineDoesNotBlockOtherScalars)
+{
+    const uint8_t oversized[8] = {};
+    ASSERT_SUCCESS(legacy.SafeWriteValue({ 1, Id, ChargingEnabledUntil::Id }, ByteSpan(oversized)));
+    ASSERT_SUCCESS(legacy.WriteScalarValue({ 1, Id, SessionID::Id }, DataModel::Nullable<uint32_t>(42)));
+
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(1, legacy, store), CHIP_ERROR_HAD_FAILURES);
+    DataModel::Nullable<uint32_t> session;
+    ASSERT_SUCCESS(store.ReadScalarValue(SessionID::Id, session));
+    EXPECT_EQ(session, DataModel::Nullable<uint32_t>(42));
+}
+
 TEST_F(TestEvseStorage, MigrationCanRetryFailedDestinationWrite)
 {
     const ConcreteAttributePath path(1, Id, ChargingEnabledUntil::Id);
     ASSERT_SUCCESS(legacy.WriteScalarValue(path, DataModel::Nullable<uint32_t>(123)));
+    ASSERT_SUCCESS(legacy.WriteScalarValue({ 1, Id, RandomizationDelayWindow::Id }, uint32_t(60)));
     context.StorageDelegate().AddPoisonKey(DefaultStorageKeyAllocator::AttributeValue(1, Id, ChargingEnabledUntil::Id).KeyName(),
                                            -1, 0);
-    EXPECT_NE(MigrateEnergyEvseServerStorage(1, legacy, store), CHIP_NO_ERROR);
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(1, legacy, store), CHIP_ERROR_HAD_FAILURES);
+    uint32_t window;
+    ASSERT_SUCCESS(store.ReadScalarValue(RandomizationDelayWindow::Id, window));
+    EXPECT_EQ(window, 60u);
     context.StorageDelegate().ClearPoisonKeys();
     DataModel::Nullable<uint32_t> value;
     ASSERT_SUCCESS(legacy.ReadScalarValue(path, value));

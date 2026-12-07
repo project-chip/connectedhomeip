@@ -148,6 +148,55 @@ protected:
         ASSERT_EQ(mInstance.GetState(), StateEnum::kPluggedInCharging);
     }
 
+    void ExpectSessionStartWriteFailure(StateEnum hardwareState)
+    {
+        const auto previousSessionId = mInstance.GetSessionID();
+        const auto nextSessionId     = previousSessionId.IsNull() ? 0u : previousSessionId.Value() + 1;
+        ASSERT_SUCCESS(mInstance.SetSessionDuration(DataModel::MakeNullable(uint32_t(123))));
+        ASSERT_SUCCESS(mInstance.SetSessionEnergyCharged(DataModel::MakeNullable(int64_t(456))));
+        ASSERT_SUCCESS(mInstance.SetSessionEnergyDischarged(DataModel::MakeNullable(int64_t(789))));
+        mStorage.AddPoisonKey(PoisonKey(Attributes::SessionID::Id), -1, 0);
+
+        for (unsigned attempt = 0; attempt < 2; ++attempt)
+        {
+            EXPECT_EQ(mDelegate.HwSetState(hardwareState), Status::Failure);
+            EXPECT_EQ(mInstance.GetState(), StateEnum::kNotPluggedIn);
+            EXPECT_EQ(mInstance.GetSessionID(), previousSessionId);
+            EXPECT_EQ(mInstance.GetSessionDuration(), DataModel::MakeNullable(uint32_t(123)));
+            EXPECT_EQ(mInstance.GetSessionEnergyCharged(), DataModel::MakeNullable(int64_t(456)));
+            EXPECT_EQ(mInstance.GetSessionEnergyDischarged(), DataModel::MakeNullable(int64_t(789)));
+            EXPECT_FALSE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+            if (attempt == 0)
+            {
+                EXPECT_EQ(mDelegate.HwSetState(StateEnum::kNotPluggedIn), Status::Success);
+                EXPECT_FALSE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+            }
+        }
+
+        mStorage.ClearPoisonKeys();
+        ASSERT_EQ(mDelegate.HwSetState(hardwareState), Status::Success);
+        EXPECT_EQ(mInstance.GetSessionID(), DataModel::MakeNullable(nextSessionId));
+        EXPECT_EQ(mInstance.GetSessionDuration(), DataModel::MakeNullable(uint32_t(0)));
+        EXPECT_EQ(mInstance.GetSessionEnergyCharged(), DataModel::MakeNullable(int64_t(0)));
+        EXPECT_EQ(mInstance.GetSessionEnergyDischarged(), DataModel::MakeNullable(int64_t(0)));
+        auto connected = mClusterContext.EventsGenerator().GetNextEvent();
+        ASSERT_TRUE(connected.has_value());
+        ASSERT_EQ(connected->eventOptions.mPath.mEventId, Events::EVConnected::Id);
+        Events::EVConnected::DecodableType connectedData;
+        ASSERT_SUCCESS(connected->GetEventData(connectedData));
+        EXPECT_EQ(connectedData.sessionID, nextSessionId);
+        EXPECT_FALSE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+
+        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kNotPluggedIn), Status::Success);
+        auto disconnected = mClusterContext.EventsGenerator().GetNextEvent();
+        ASSERT_TRUE(disconnected.has_value());
+        ASSERT_EQ(disconnected->eventOptions.mPath.mEventId, Events::EVNotDetected::Id);
+        Events::EVNotDetected::DecodableType disconnectedData;
+        ASSERT_SUCCESS(disconnected->GetEventData(disconnectedData));
+        EXPECT_EQ(disconnectedData.sessionID, nextSessionId);
+        EXPECT_FALSE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+    }
+
     TestPersistentStorageDelegate mStorage;
     DefaultEvseStorage mProvider;
     Testing::TestServerClusterContext mClusterContext;
@@ -158,6 +207,34 @@ protected:
     EnergyEvseDelegate mDelegate;
     Instance mInstance;
 };
+
+TEST_F(TestEnergyEvseDelegate, FirstConnectionWithoutDemandRetriesFailedSessionWrite)
+{
+    ExpectSessionStartWriteFailure(StateEnum::kPluggedInNoDemand);
+}
+
+TEST_F(TestEnergyEvseDelegate, FirstConnectionWithDemandRetriesFailedSessionWrite)
+{
+    ExpectSessionStartWriteFailure(StateEnum::kPluggedInDemand);
+}
+
+TEST_F(TestEnergyEvseDelegate, LaterConnectionWithoutDemandDoesNotReuseSessionId)
+{
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInNoDemand), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kNotPluggedIn), Status::Success);
+    ASSERT_TRUE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+    ASSERT_TRUE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+    ExpectSessionStartWriteFailure(StateEnum::kPluggedInNoDemand);
+}
+
+TEST_F(TestEnergyEvseDelegate, LaterConnectionWithDemandDoesNotReuseSessionId)
+{
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInNoDemand), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kNotPluggedIn), Status::Success);
+    ASSERT_TRUE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+    ASSERT_TRUE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+    ExpectSessionStartWriteFailure(StateEnum::kPluggedInDemand);
+}
 
 TEST_F(TestEnergyEvseDelegate, DirectClusterBindingClearsPreviousInstance)
 {
@@ -831,6 +908,55 @@ TEST_F(TestEnergyEvseManagerLoad, FactoryResetDefaultsUserMaximumChargeCurrentAn
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
 }
 
+TEST_F(TestEnergyEvseManagerLoad, NegativeUserMaximumDefaultsWhenCircuitCapacityIsKnown)
+{
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(-1));
+
+    ASSERT_SUCCESS(mManager.LoadPersistentValues());
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
+    int64_t stored = -1;
+    ASSERT_SUCCESS(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored));
+    EXPECT_EQ(stored, kCircuitCapacity_mA);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, NegativeUserMaximumDefersDefaultUntilCircuitCapacityArrives)
+{
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(-1));
+
+    ASSERT_SUCCESS(mManager.LoadPersistentValues());
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
+    int64_t stored = -1;
+    ASSERT_SUCCESS(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored));
+    EXPECT_EQ(stored, kCircuitCapacity_mA);
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(16000), Status::Success);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, ValidUserMaximumRestoreStillPropagatesStorageFailure)
+{
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(16000));
+    mStorage.AddPoisonKey(PoisonKey(Attributes::UserMaximumChargeCurrent::Id), -1, 0);
+
+    EXPECT_EQ(mManager.LoadPersistentValues(), CHIP_ERROR_PERSISTED_STORAGE_FAILED);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
+    mStorage.ClearPoisonKeys();
+}
+
+TEST_F(TestEnergyEvseManagerLoad, ZeroUserMaximumIsRestoredWithoutDefaulting)
+{
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(0));
+
+    ASSERT_SUCCESS(mManager.LoadPersistentValues());
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
+    int64_t stored = -1;
+    ASSERT_SUCCESS(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored));
+    EXPECT_EQ(stored, 0);
+}
+
 TEST_F(TestEnergyEvseManagerLoad, ExpiredChargingDeadlineClearsRestoredChargingValuesOnly)
 {
     // Deadline 1 is long past (and 0 is an explicit disable); discharging stays enabled indefinitely
@@ -880,11 +1006,56 @@ TEST_F(TestEnergyEvseManagerLoad, IndefiniteChargingEnableSurvivesReload)
     delegate.SetInstance(nullptr);
 }
 
-TEST_F(TestEnergyEvseManagerLoad, RejectsNegativeDischargingLimit)
+TEST_F(TestEnergyEvseManagerLoad, IncompleteCommandsDoNotRestoreEnabledSupply)
+{
+    for (AttributeId missing :
+         { Attributes::MinimumChargeCurrent::Id, Attributes::MaximumChargeCurrent::Id, Attributes::MaximumDischargeCurrent::Id })
+    {
+        WritePersisted(Attributes::ChargingEnabledUntil::Id, DataModel::Nullable<uint32_t>());
+        WritePersisted(Attributes::DischargingEnabledUntil::Id, DataModel::Nullable<uint32_t>());
+        WritePersisted(Attributes::MinimumChargeCurrent::Id, kMinimumCurrent_mA);
+        WritePersisted(Attributes::MaximumChargeCurrent::Id, kMaximumChargeCurrent_mA);
+        WritePersisted(Attributes::MaximumDischargeCurrent::Id, kMaximumDischargeCurrent_mA);
+        ASSERT_SUCCESS(mStorage.SyncDeleteKeyValue(PoisonKey(missing).c_str()));
+
+        ASSERT_SUCCESS(mManager.LoadPersistentValues());
+        EXPECT_EQ(mManager.GetSupplyState(),
+                  missing == Attributes::MaximumDischargeCurrent::Id ? SupplyStateEnum::kChargingEnabled
+                                                                     : SupplyStateEnum::kDischargingEnabled);
+        DataModel::Nullable<uint32_t> deadline;
+        const AttributeId deadlineId = missing == Attributes::MaximumDischargeCurrent::Id ? Attributes::DischargingEnabledUntil::Id
+                                                                                          : Attributes::ChargingEnabledUntil::Id;
+        ASSERT_SUCCESS(ReadPersisted(deadlineId, deadline));
+        EXPECT_EQ(deadline, DataModel::Nullable<uint32_t>(0));
+    }
+}
+
+TEST_F(TestEnergyEvseManagerLoad, MalformedCommandLimitsKeepSupplyDisabled)
+{
+    const uint8_t malformed[] = { 1 };
+    for (AttributeId damaged :
+         { Attributes::MinimumChargeCurrent::Id, Attributes::MaximumChargeCurrent::Id, Attributes::MaximumDischargeCurrent::Id })
+    {
+        WritePersisted(Attributes::ChargingEnabledUntil::Id, DataModel::Nullable<uint32_t>());
+        WritePersisted(Attributes::DischargingEnabledUntil::Id, DataModel::Nullable<uint32_t>());
+        WritePersisted(Attributes::MinimumChargeCurrent::Id, kMinimumCurrent_mA);
+        WritePersisted(Attributes::MaximumChargeCurrent::Id, kMaximumChargeCurrent_mA);
+        WritePersisted(Attributes::MaximumDischargeCurrent::Id, kMaximumDischargeCurrent_mA);
+        ASSERT_SUCCESS(mProvider.WriteValue(damaged, ByteSpan(malformed)));
+
+        ASSERT_SUCCESS(mManager.LoadPersistentValues());
+        EXPECT_EQ(mManager.GetSupplyState(),
+                  damaged == Attributes::MaximumDischargeCurrent::Id ? SupplyStateEnum::kChargingEnabled
+                                                                     : SupplyStateEnum::kDischargingEnabled);
+    }
+}
+
+TEST_F(TestEnergyEvseManagerLoad, NegativeDischargingLimitKeepsSupplyDisabled)
 {
     WritePersisted(Attributes::MaximumDischargeCurrent::Id, int64_t(-1));
 
-    EXPECT_EQ(mManager.LoadPersistentValues(), CHIP_ERROR_INVALID_ARGUMENT);
+    ASSERT_SUCCESS(mManager.LoadPersistentValues());
+    EXPECT_EQ(mManager.GetSupplyState(), SupplyStateEnum::kDisabled);
 }
 
 } // namespace
