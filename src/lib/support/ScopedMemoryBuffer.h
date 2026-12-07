@@ -226,7 +226,7 @@ public:
     inline size_t AllocatedSize() const { return mCount; }
 
     chip::Span<T> Span() CHIP_LIFETIME_BOUND { return chip::Span<T>(this->Get(), AllocatedSize()); }
-    chip::Span<const T> Span() const CHIP_LIFETIME_BOUND { return chip::Span<T>(this->Get(), AllocatedSize()); }
+    chip::Span<const T> Span() const CHIP_LIFETIME_BOUND { return chip::Span<const T>(this->Get(), AllocatedSize()); }
 
     void Free()
     {
