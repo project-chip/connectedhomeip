@@ -49,7 +49,7 @@
 // 1: the JFA runs a local DeviceCommissioner for outbound traffic to peers on
 //    the joint fabric. 0: the JFA uses the Server stack only.
 #ifndef CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
-#define CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE 0
+#define CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE 1
 #endif
 
 #if CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
