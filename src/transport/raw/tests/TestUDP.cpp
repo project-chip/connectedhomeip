@@ -73,6 +73,7 @@ public:
     }
 };
 
+#if INET_CONFIG_ENABLE_IPV4
 class ConfigurableBindUDPEndPoint : public Inet::UDPEndPoint
 {
 public:
@@ -86,9 +87,7 @@ public:
     uint16_t GetBoundPort() const override { return mBoundPort; }
 
 private:
-#if INET_CONFIG_ENABLE_IPV4
     CHIP_ERROR IPv4JoinLeaveMulticastGroupImpl(InterfaceId, const IPAddress &, bool) override { return CHIP_NO_ERROR; }
-#endif
     CHIP_ERROR IPv6JoinLeaveMulticastGroupImpl(InterfaceId, const IPAddress &, bool) override { return CHIP_NO_ERROR; }
 
     CHIP_ERROR BindImpl(IPAddressType addressType, const IPAddress &, uint16_t port, InterfaceId interfaceId) override;
@@ -132,17 +131,16 @@ CHIP_ERROR ConfigurableBindUDPEndPoint::BindImpl(IPAddressType addressType, cons
     {
         err = manager.mIPv6BindError;
     }
-#if INET_CONFIG_ENABLE_IPV4
     else if (addressType == IPAddressType::kIPv4)
     {
         err = manager.mIPv4BindError;
     }
-#endif
     ReturnErrorOnFailure(err);
     mBoundPort      = (port != 0) ? port : 5540;
     mBoundInterface = interfaceId;
     return CHIP_NO_ERROR;
 }
+#endif // INET_CONFIG_ENABLE_IPV4
 
 } // namespace
 
@@ -268,6 +266,16 @@ TEST_F(TestUDP, UninitializedTransportSafety)
 
     udp.Close();
     EXPECT_EQ(udp.GetBoundPort(), 0u);
+
+    // Close() after Init() must reset endpoint type and bound port.
+    ASSERT_SUCCESS(udp.Init(
+        Transport::UdpListenParameters(mIOContext->GetUDPEndPointManager()).SetAddressType(IPAddressType::kIPv6).SetListenPort(0)));
+    EXPECT_NE(udp.GetBoundPort(), 0u);
+    EXPECT_TRUE(udp.CanSendToPeer(Transport::PeerAddress::UDP(v6Addr, 5540)));
+
+    udp.Close();
+    EXPECT_EQ(udp.GetBoundPort(), 0u);
+    EXPECT_FALSE(udp.CanSendToPeer(Transport::PeerAddress::UDP(v6Addr, 5540)));
 }
 
 #if INET_CONFIG_ENABLE_IPV4

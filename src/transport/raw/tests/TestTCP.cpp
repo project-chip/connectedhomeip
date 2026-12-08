@@ -171,6 +171,7 @@ private:
     InterfaceId mIntfId = InterfaceId::Null();
 };
 
+#if INET_CONFIG_ENABLE_IPV4
 class ConfigurableBindTCPEndPoint : public SyncConnectTCPEndPoint
 {
 public:
@@ -211,14 +212,13 @@ CHIP_ERROR ConfigurableBindTCPEndPoint::BindImpl(IPAddressType addrType, const I
     {
         return manager.mIPv6BindError;
     }
-#if INET_CONFIG_ENABLE_IPV4
     if (addrType == IPAddressType::kIPv4)
     {
         return manager.mIPv4BindError;
     }
-#endif
     return CHIP_NO_ERROR;
 }
+#endif // INET_CONFIG_ENABLE_IPV4
 
 class MockTransportMgrDelegate : public chip::TransportMgrDelegate
 {
@@ -1488,6 +1488,14 @@ TEST_F(TestTCP, UninitializedTransportSafety)
     EXPECT_EQ(tcp.SendMessage(Transport::PeerAddress::TCP(v6Addr, 5540), std::move(buf)), CHIP_ERROR_INCORRECT_STATE);
 
     tcp.Close();
+
+    // Close() after Init() must reset endpoint type.
+    ASSERT_SUCCESS(tcp.Init(
+        Transport::TcpListenParameters(mIOContext->GetTCPEndPointManager()).SetAddressType(IPAddressType::kIPv6).SetListenPort(0)));
+    EXPECT_TRUE(tcp.CanSendToPeer(Transport::PeerAddress::TCP(v6Addr, 5540)));
+
+    tcp.Close();
+    EXPECT_FALSE(tcp.CanSendToPeer(Transport::PeerAddress::TCP(v6Addr, 5540)));
 }
 
 #if INET_CONFIG_ENABLE_IPV4

@@ -531,7 +531,8 @@ static int OpenIOCTLSocket(int family)
     int s;
 #ifdef SOCK_CLOEXEC
     s = socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (s < 0)
+    // Fall back to separate fcntl() only if the kernel rejects SOCK_CLOEXEC.
+    if (s < 0 && errno == EINVAL)
 #endif
     {
         s = socket(family, SOCK_STREAM, 0);

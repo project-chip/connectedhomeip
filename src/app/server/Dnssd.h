@@ -209,7 +209,7 @@ private:
     bool SecuredIPv4PortMatchesIPv6Port() const
     {
 #if INET_CONFIG_ENABLE_IPV4
-        return (mSecuredIPv4Port != 0) && (mSecuredIPv4Port == mSecuredIPv6Port);
+        return HasSecuredIPv4Port() && (mSecuredIPv4Port == mSecuredIPv6Port);
 #else
         return false;
 #endif // INET_CONFIG_ENABLE_IPV4

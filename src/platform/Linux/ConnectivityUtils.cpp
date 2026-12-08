@@ -43,6 +43,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <inet/InetConfig.h>
 #include <lib/core/CHIPEncoding.h>
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
@@ -60,11 +61,13 @@ namespace {
 
 int OpenIoctlSocket(int type)
 {
-    int sock = socket(AF_INET6, type, 0);
-    if (sock < 0)
+    int sock = socket(AF_INET6, type | SOCK_CLOEXEC, 0);
+#if INET_CONFIG_ENABLE_IPV4
+    if (sock < 0 && (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT))
     {
-        sock = socket(AF_INET, type, 0);
+        sock = socket(AF_INET, type | SOCK_CLOEXEC, 0);
     }
+#endif
     return sock;
 }
 
