@@ -46,6 +46,7 @@ _ALL_DEVICES_APP_DEVICES = [
     # keep-sorted: start
     'aggregator',
     'air-purifier',
+    'air-quality-sensor',
     'ambient-context-sensor',
     'battery-storage',
     'bridged-node',
