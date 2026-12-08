@@ -36,11 +36,14 @@ config CHIP_FACTORY_DATA_CUSTOM_BACKEND
 
 config CHIP_FACTORY_DATA_BUILD
 	bool "Generate factory data contents"
+	depends on !CHIP_FACTORY_DATA_CUSTOM_BACKEND
 	imply CHIP_FACTORY_DATA
 	help
 	  Enables generation of the factory data contents during the building. This
 	  option requires a fixed partition named "factory_partition" declared on the
-	  device tree.
+	  device tree. It cannot be used with CHIP_FACTORY_DATA_CUSTOM_BACKEND,
+	  because the factory data parameters, including the encryption settings,
+	  are defined only for the default NXP factory data provider.
 
 config CHIP_FACTORY_DATA_VERSION
 	int

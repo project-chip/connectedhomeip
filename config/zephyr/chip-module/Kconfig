@@ -16,10 +16,9 @@
 
 rsource "../Kconfig"
 
-# The nRF Connect platform provides its own Bluetooth LE defaults.
-if CHIP && !CHIP_NRF_PLATFORM
+if CHIP
 rsource "Kconfig.bt"
-endif # CHIP && !CHIP_NRF_PLATFORM
+endif # CHIP
 
 rsource "../../nxp/chip-module/Kconfig"
 rsource "../../silabs/chip-module/Kconfig"
