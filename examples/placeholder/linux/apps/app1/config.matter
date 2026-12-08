@@ -9780,15 +9780,15 @@ endpoint 0 {
   }
 
   server cluster MediaPlayback {
-    ram      attribute currentState;
-    ram      attribute startTime;
-    ram      attribute duration;
+    callback attribute currentState;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed default = 1;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart default = 1;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute playbackSpeed default = 1;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
+    callback attribute featureMap default = 0;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;

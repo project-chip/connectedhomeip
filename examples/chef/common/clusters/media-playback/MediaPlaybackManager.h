@@ -30,7 +30,7 @@ class MediaPlaybackManager : public chip::app::Clusters::MediaPlayback::Delegate
     using Feature              = chip::app::Clusters::MediaPlayback::Feature;
 
 public:
-    MediaPlaybackManager(chip::EndpointId endpoint) : mEndpoint(endpoint){};
+    MediaPlaybackManager(chip::EndpointId endpoint);
 
     chip::app::Clusters::MediaPlayback::PlaybackStateEnum HandleGetCurrentState() override;
     uint64_t HandleGetStartTime() override;
@@ -68,10 +68,11 @@ public:
     bool HandleDeactivateTextTrack() override;
 
     uint32_t GetFeatureMap(chip::EndpointId endpoint) override;
-    uint16_t GetClusterRevision(chip::EndpointId endpoint) override;
 
 protected:
     chip::EndpointId mEndpoint;
+    chip::app::Clusters::MediaPlayback::PlaybackStateEnum mCurrentState;
+    float mPlaybackSpeed;
     // NOTE: it does not make sense to have default state of playing with a speed of 0, but
     // the CI test cases expect these values, and need to be fixed.
     PlaybackPositionType mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
@@ -128,5 +129,4 @@ protected:
 private:
     static constexpr uint32_t mDynamicEndpointFeatureMap =
         chip::BitMask<Feature, uint32_t>(Feature::kAdvancedSeek, Feature::kVariableSpeed).Raw();
-    static constexpr uint16_t kClusterRevision = 2;
 };
