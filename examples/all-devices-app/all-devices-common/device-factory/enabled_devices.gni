@@ -87,6 +87,10 @@ _available_devices = [
     "CLOSURE_CONTROLLER",
   ],
   [
+    "color-dimmer-switch",
+    "COLOR_DIMMER_SWITCH",
+  ],
+  [
     "color-temperature-light",
     "COLOR_TEMPERATURE_LIGHT",
   ],
@@ -113,6 +117,10 @@ _available_devices = [
   [
     "dimmable-plug-in-unit",
     "DIMMABLE_PLUG_IN_UNIT",
+  ],
+  [
+    "dimmer-switch",
+    "DIMMER_SWITCH",
   ],
   [
     "dishwasher",

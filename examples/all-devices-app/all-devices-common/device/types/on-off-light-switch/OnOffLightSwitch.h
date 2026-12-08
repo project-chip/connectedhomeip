@@ -24,6 +24,7 @@
 #include <binding-handler/BindingHandler.h>
 #include <clusters/Identify/Enums.h>
 #include <device/api/SingleEndpoint.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/TimerDelegate.h>
 #include <platform/PlatformManager.h>
 
@@ -71,10 +72,19 @@ public:
     Clusters::IdentifyCluster & IdentifyCluster() { return mIdentifyCluster.Cluster(); }
     Clusters::BindingCluster & BindingCluster() { return mBindingCluster.Cluster(); }
 
-private:
-    template <typename CommandType>
-    CHIP_ERROR SendCommand(const CommandType & command);
+protected:
+    /// For device types that the specification defines as a superset of the On/Off Light Switch.
+    /// @p deviceType must outlive this object.
+    OnOffLightSwitch(const Config & config, const DataModel::DeviceTypeEntry & deviceType);
 
+    template <typename CommandType>
+    CHIP_ERROR SendCommand(const CommandType & command)
+    {
+        VerifyOrReturnError(mEndpointId != kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
+        return mConfig.bindingHandler.DispatchSimple(mEndpointId, command);
+    }
+
+private:
     Config mConfig;
     LazyRegisteredServerCluster<Clusters::IdentifyCluster> mIdentifyCluster;
     LazyRegisteredServerCluster<Clusters::BindingCluster> mBindingCluster;

@@ -34,8 +34,10 @@ namespace {
 const ClusterId kClientClusters[] = { OnOff::Id, Identify::Id };
 } // namespace
 
-OnOffLightSwitch::OnOffLightSwitch(const Config & config) :
-    SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kOnOffLightSwitch, 1)), mConfig(config)
+OnOffLightSwitch::OnOffLightSwitch(const Config & config) : OnOffLightSwitch(config, Device::Type::kOnOffLightSwitch) {}
+
+OnOffLightSwitch::OnOffLightSwitch(const Config & config, const DataModel::DeviceTypeEntry & deviceType) :
+    SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&deviceType, 1)), mConfig(config)
 {}
 
 CHIP_ERROR OnOffLightSwitch::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvider & provider,
@@ -81,13 +83,6 @@ void OnOffLightSwitch::Unregister(CodeDrivenDataModelProvider & provider)
 CHIP_ERROR OnOffLightSwitch::ClientClusters(ReadOnlyBufferBuilder<ClusterId> & out) const
 {
     return out.ReferenceExisting(Span<const ClusterId>(kClientClusters));
-}
-
-template <typename CommandType>
-CHIP_ERROR OnOffLightSwitch::SendCommand(const CommandType & command)
-{
-    VerifyOrReturnError(mEndpointId != kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
-    return mConfig.bindingHandler.DispatchSimple(mEndpointId, command);
 }
 
 CHIP_ERROR OnOffLightSwitch::SendOn()
