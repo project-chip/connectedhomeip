@@ -114,8 +114,11 @@ class TestThreadBROpenThreadUbus(MatterBaseTest):
     async def wait_for_tbrm(self, attribute, expected):
         """Read attribute until it has the expected value: the app handles otbr notifications asynchronously."""
         for _ in range(EVENT_TIMEOUT_S * 10):
-            value = await self.read_tbrm(attribute)
+            # The subscription check fails if the attribute changes after the read, so only check the final value.
+            value = await self.read_single_attribute_check_success(
+                cluster=TBRM, attribute=attribute, verify_wildcard_subscription=False)
             if value == expected:
+                await self.verify_attribute_subscription_value(attribute=attribute, read_value=value)
                 return
             await asyncio.sleep(0.1)
         asserts.fail(f"{attribute.__name__} is {value!r}, expected {expected!r}")
