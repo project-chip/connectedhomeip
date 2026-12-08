@@ -43,6 +43,7 @@ template("_chip_build_time_codegen") {
     write_file(_expected_outputs, invoker.outputs, "list lines")
 
     args = [
+      "--no-format",
       "--generator",
       _generator,
       "--output-dir",
@@ -297,8 +298,8 @@ template("_chip_build_time_zapgen") {
 #  }
 #
 # Guarantees a target named "${target_name}_generate" exists and contains all
-# generated files (this works even in the case of using a pre-generated directory
-# by using a copy target to import pre-generated data)
+# generated files (this works even in the case of using a pre-generated
+# directory by using a copy target to import pre-generated data)
 #
 template("chip_codegen") {
   _name = target_name
@@ -443,8 +444,8 @@ template("chip_codegen") {
 # }
 #
 # Guarantees a target named "${target_name}_generate" exists and contains all
-# generated files (this works even in the case of using a pre-generated directory
-# by using a copy target to import pre-generated data)
+# generated files (this works even in the case of using a pre-generated
+# directory by using a copy target to import pre-generated data)
 #
 template("chip_zapgen") {
   _name = target_name
@@ -520,7 +521,8 @@ template("chip_zapgen") {
         sources += [ "${_generation_dir}/${name}" ]
       }
 
-      # NOTE: we assume ALL outputs have a common subdir. This is generally the case with
+      # NOTE: we assume ALL outputs have a common subdir. This is generally the
+      # case with
       #       paths like "app/callback-stub.cpp" and "app/PluginApplicationCallbacks.h"
       _outputs = invoker.outputs
       _dir_name = get_path_info(_outputs[0], "dir")

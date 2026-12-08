@@ -61,11 +61,27 @@ std::string ContentAppAttributeDelegate::Read(const chip::app::ConcreteReadAttri
         // returning blank string causes the caller to default to output required by the tests
         return "";
     }
-    const char * respStr = env->GetStringUTFChars(resp, 0);
-    std::string retStr(respStr);
-    env->ReleaseStringUTFChars(resp, respStr);
-    env->DeleteLocalRef(resp);
-    ChipLogProgress(Zcl, "ContentAppAttributeDelegate::Read got response %s", respStr);
+    std::string retStr;
+    if (resp != nullptr)
+    {
+        {
+            JniUtfString respStr(env, resp);
+            if (respStr.c_str() == nullptr)
+            {
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
+                ChipLogError(Zcl, "ContentAppAttributeDelegate::Read failed to read response UTF chars");
+            }
+            else
+            {
+                retStr.assign(respStr.c_str(), static_cast<size_t>(respStr.size()));
+                ChipLogProgress(Zcl, "ContentAppAttributeDelegate::Read got response %s", retStr.c_str());
+            }
+        }
+        env->DeleteLocalRef(resp);
+    }
     return retStr;
 }
 
