@@ -105,12 +105,10 @@ protected:
     /// If nothing else active/allocated, returns mCapacity
     size_t NextActiveIndexAfter(size_t start);
 
-    using Lambda = Loop (*)(void * context, void * object);
+    using Lambda      = Loop (*)(void * context, void * object);
+    using ConstLambda = Loop (*)(void * context, const void * object);
     Loop ForEachActiveObjectInner(void * context, Lambda lambda);
-    Loop ForEachActiveObjectInner(void * context, Loop lambda(void * context, const void * object)) const
-    {
-        return const_cast<StaticAllocatorBitmap *>(this)->ForEachActiveObjectInner(context, reinterpret_cast<Lambda>(lambda));
-    }
+    Loop ForEachActiveObjectInner(void * context, ConstLambda lambda) const;
 
 private:
     void * mElements;
@@ -169,12 +167,10 @@ struct HeapObjectList : HeapObjectListNode
 
     HeapObjectListNode * FindNode(void * object) const;
 
-    using Lambda = Loop (*)(void *, void *);
+    using Lambda      = Loop (*)(void *, void *);
+    using ConstLambda = Loop (*)(void *, const void *);
     Loop ForEachNode(void * context, Lambda lambda);
-    Loop ForEachNode(void * context, Loop lambda(void * context, const void * object)) const
-    {
-        return const_cast<HeapObjectList *>(this)->ForEachNode(context, reinterpret_cast<Lambda>(lambda));
-    }
+    Loop ForEachNode(void * context, ConstLambda lambda) const;
 
     /// Cleans up any deferred releases IFF iteration depth is 0
     void CleanupDeferredReleases();
