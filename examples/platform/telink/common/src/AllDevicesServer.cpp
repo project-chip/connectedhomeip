@@ -49,6 +49,9 @@
 #include <device/api/allocator/EndpointIdAllocator.h>
 #include <device/capabilities/identify/LoggingIdentifyDelegate.h>
 #include <device/types/root-node/RootNode.h>
+#if ALL_DEVICES_ENABLE_SMOKE_CO_ALARM
+#include <device/types/smoke-co-alarm/SmokeCoAlarm.h>
+#endif
 #include <platform/DeviceControlServer.h>
 #include <platform/DeviceInfoProvider.h>
 #include <platform/DeviceInstanceInfoProvider.h>
@@ -355,6 +358,17 @@ bool IsServerStarted()
 
 void HandleExampleAction(intptr_t)
 {
+#if ALL_DEVICES_ENABLE_SMOKE_CO_ALARM
+    if (gServerStarted && gDeviceType == "smoke-co-alarm" && gConstructedDevice != nullptr)
+    {
+        auto * smokeCoAlarm = static_cast<SmokeCoAlarm *>(gConstructedDevice.get());
+        if (!smokeCoAlarm->GetSmokeCoAlarmCluster().RequestSelfTest())
+        {
+            ChipLogError(AppServer, "Manual self-test failed");
+        }
+        return;
+    }
+#endif
 #if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
     ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
     if (gServerStarted)
