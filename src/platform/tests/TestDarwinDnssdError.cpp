@@ -22,12 +22,6 @@
 using namespace chip;
 using namespace chip::Dnssd::Error;
 
-TEST(TestDarwinDnssdError, NonexistentNameMapsToNxdomain)
-{
-    EXPECT_EQ(ToChipError(kDNSServiceErr_NoSuchName), CHIP_ERROR_DNS_SD_NXDOMAIN);
-    EXPECT_EQ(ToChipError(kDNSServiceErr_NoSuchRecord), CHIP_ERROR_DNS_SD_NXDOMAIN);
-}
-
 TEST(TestDarwinDnssdError, ServiceNotRunningMapsToServiceNotRunning)
 {
     EXPECT_EQ(ToChipError(kDNSServiceErr_ServiceNotRunning), CHIP_ERROR_DNS_SD_SERVICE_NOT_RUNNING);

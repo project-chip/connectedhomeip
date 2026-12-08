@@ -1838,13 +1838,7 @@ using CHIP_ERROR = ::chip::ChipError;
  */
 #define CHIP_ERROR_DNS_SD_SERVICE_NOT_RUNNING                  CHIP_CORE_ERROR(0xc7)
 
-/**
- *  @def CHIP_ERROR_DNS_SD_NXDOMAIN
- *
- *  @brief
- *    DNS-SD reported that the queried name or record does not exist.
- */
-#define CHIP_ERROR_DNS_SD_NXDOMAIN                             CHIP_CORE_ERROR(0xc8)
+// AVAILABLE: 0xc8
 
 /**
  * @def CHIP_ERROR_NO_SHARED_TRUSTED_ROOT

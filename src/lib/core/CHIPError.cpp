@@ -496,9 +496,6 @@ bool FormatCHIPError(char * buf, uint16_t bufSize, CHIP_ERROR err)
     case CHIP_ERROR_DNS_SD_SERVICE_NOT_RUNNING.AsInteger():
         desc = "DNS-SD service is not running";
         break;
-    case CHIP_ERROR_DNS_SD_NXDOMAIN.AsInteger():
-        desc = "DNS-SD name or record does not exist (NXDOMAIN)";
-        break;
     }
 #endif // !CHIP_CONFIG_SHORT_ERROR_STR
 
