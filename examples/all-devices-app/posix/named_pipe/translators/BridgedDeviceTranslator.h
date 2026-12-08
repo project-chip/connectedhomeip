@@ -39,12 +39,13 @@ namespace chip::app::NamedPipe {
  *        If not present,  or `kInvalidEndpointId` is specified, a default aggregator device will be used.
  *        Otherwise if no aggregator is found on the specified endpoint, the command will fail.
  *
- *    "DeviceInterfaceId": String
- *        A caller-provided identifier that must be unique among active bridged devices.
- *
  *    "Device": String
  *        The device type name, e.g. "electrical-sensor". See `examples/all-devices-app/README.md` for the list of supported device
  * types.
+ *
+ *    "DeviceInterfaceId": String
+ *        Optional caller-provided identifier that must be unique among active bridged devices. If omitted, the manager generates
+ *        an ID from the device type and a counter. An explicitly empty value is invalid.
  * }
  *
  * RemoveBridgedDevice:
@@ -60,8 +61,10 @@ namespace chip::app::NamedPipe {
  *    but they will still fail if "EndpointId" key is present and the value is not valid.
  *
  * Examples:
- *  echo '{"Name": "AddBridgedDevice", "AggregatorEndpointId": 5, "DeviceInterfaceId": "sensor-1", "Device": "electrical-sensor"}'>
- * /tmp/acs_fifo echo '{"Name": "RemoveBridgedDevice", "DeviceInterfaceId": "sensor-1"}'> /tmp/acs_fifo
+ *    echo '{"Name": "AddBridgedDevice", "AggregatorEndpointId": 5, "Device": "electrical-sensor"}'> /tmp/acs_fifo
+ *    echo '{"Name": "AddBridgedDevice", "AggregatorEndpointId": 5, "Device": "oven", "DeviceInterfaceId": "kitchen-oven-2"}'> 
+ * /tmp/acs_fifo
+ *    echo '{"Name": "RemoveBridgedDevice", "DeviceInterfaceId": "sensor-1"}'> /tmp/acs_fifo
  */
 
 class BridgedDeviceTranslator : public CommandTranslator

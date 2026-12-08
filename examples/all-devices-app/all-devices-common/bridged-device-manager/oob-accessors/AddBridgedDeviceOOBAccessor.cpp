@@ -29,8 +29,8 @@ AddBridgedDeviceOOBAccessor::AddBridgedDeviceOOBAccessor(BridgedDeviceManager & 
 std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan action, ByteSpan tlvData)
 {
     constexpr size_t kEndpointTag          = 1;
-    constexpr size_t kDeviceInterfaceIdTag = 2;
-    constexpr size_t kDeviceTypeTag        = 3;
+    constexpr size_t kDeviceTypeTag        = 2;
+    constexpr size_t kDeviceInterfaceIdTag = 3;
     if (!action.data_equal("AddBridgedDevice"_span))
     {
         return std::nullopt;
@@ -59,11 +59,11 @@ std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan act
         case kEndpointTag:
             ReturnErrorOnFailure(reader.Get(aggregatorEndpointId));
             break;
-        case kDeviceInterfaceIdTag:
-            ReturnErrorOnFailure(reader.GetStringView(deviceInterfaceId));
-            break;
         case kDeviceTypeTag:
             ReturnErrorOnFailure(reader.GetStringView(deviceType));
+            break;
+        case kDeviceInterfaceIdTag:
+            ReturnErrorOnFailure(reader.GetStringView(deviceInterfaceId));
             break;
         default:
             break;
@@ -71,12 +71,15 @@ std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan act
     }
     VerifyOrReturnError(err == CHIP_END_OF_TLV, err);
     ReturnErrorOnFailure(reader.ExitContainer(outerType));
-    VerifyOrReturnError(!deviceInterfaceId.empty(), CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!deviceType.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
-    std::string deviceInterfaceIdString(deviceInterfaceId.data(), deviceInterfaceId.size());
-    auto optionalDeviceInterfaceId = mBridgedDeviceManager.AddBridgedDevice(
-        deviceInterfaceIdString, std::string(deviceType.data(), deviceType.size()), {}, aggregatorEndpointId);
+    std::string deviceInterfaceIdString;
+    if (!deviceInterfaceId.empty())
+    {
+        deviceInterfaceIdString.assign(deviceInterfaceId.data(), deviceInterfaceId.size());
+    }
+    auto optionalDeviceInterfaceId = mBridgedDeviceManager.AddBridgedDevice(std::string(deviceType.data(), deviceType.size()),
+                                                                            deviceInterfaceIdString, {}, aggregatorEndpointId);
     std::string deviceTypeLoggable{ deviceType.data(), deviceType.size() };
     if (!optionalDeviceInterfaceId.has_value())
     {

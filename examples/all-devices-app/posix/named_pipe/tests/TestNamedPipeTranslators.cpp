@@ -443,9 +443,13 @@ TEST_F(TestNamedPipeTranslators, BridgedDeviceTranslator)
     EXPECT_EQ(translator.TranslateAndExecute(1, missingDevice, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
 
     Json::Value missingAddId = ParseJson(R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor"})");
-    EXPECT_EQ(translator.TranslateAndExecute(1, missingAddId, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(1, missingAddId, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "AddBridgedDevice");
+
     Json::Value mistypedAddId = ParseJson(R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor", "DeviceInterfaceId": 1})");
     EXPECT_EQ(translator.TranslateAndExecute(1, mistypedAddId, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+    Json::Value emptyAddId = ParseJson(R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor", "DeviceInterfaceId": ""})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, emptyAddId, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
 
     // Valid RemoveBridgedDevice action
     Json::Value validRemoveJson = ParseJson(R"({"Name": "RemoveBridgedDevice", "DeviceInterfaceId": "sensor-1"})");

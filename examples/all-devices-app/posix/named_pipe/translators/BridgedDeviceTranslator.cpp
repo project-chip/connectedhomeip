@@ -24,19 +24,22 @@ CHIP_ERROR BridgedDeviceTranslator::TranslateAndExecute(EndpointId endpointId, c
     std::string action = json["Name"].asString();
     if (action == "AddBridgedDevice")
     {
-        if (!json.isMember("Device") || !json["Device"].isString() || !json.isMember("DeviceInterfaceId") ||
-            !json["DeviceInterfaceId"].isString())
+        if (!json.isMember("Device") || !json["Device"].isString())
+        {
+            return CHIP_ERROR_INVALID_ARGUMENT;
+        }
+        if (json.isMember("DeviceInterfaceId") &&
+            (!json["DeviceInterfaceId"].isString() || json["DeviceInterfaceId"].asString().empty()))
         {
             return CHIP_ERROR_INVALID_ARGUMENT;
         }
 
         constexpr size_t kEndpointTag          = 1;
-        constexpr size_t kDeviceInterfaceIdTag = 2;
-        constexpr size_t kDeviceTypeTag        = 3;
+        constexpr size_t kDeviceTypeTag        = 2;
+        constexpr size_t kDeviceInterfaceIdTag = 3;
 
         const std::string device            = json["Device"].asString();
-        const std::string deviceInterfaceId = json["DeviceInterfaceId"].asString();
-        VerifyOrReturnError(!deviceInterfaceId.empty(), CHIP_ERROR_INVALID_ARGUMENT);
+        const std::string deviceInterfaceId = json.isMember("DeviceInterfaceId") ? json["DeviceInterfaceId"].asString() : "";
 
         // Do not use "EndpointId", just accept "AggregatorEndpointId" for meaning clarity
         if (json.isMember("AggregatorEndpointId"))
@@ -54,9 +57,9 @@ CHIP_ERROR BridgedDeviceTranslator::TranslateAndExecute(EndpointId endpointId, c
         TLV::TLVType outerType;
         ReturnErrorOnFailure(message.Writer().StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outerType));
         ReturnErrorOnFailure(message.Writer().Put(TLV::ContextTag(kEndpointTag), endpointId));
+        ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(kDeviceTypeTag), CharSpan(device.data(), device.size())));
         ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(kDeviceInterfaceIdTag),
                                                         CharSpan(deviceInterfaceId.data(), deviceInterfaceId.size())));
-        ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(kDeviceTypeTag), CharSpan(device.data(), device.size())));
         ReturnErrorOnFailure(message.Writer().EndContainer(outerType));
 
         ByteSpan payload;

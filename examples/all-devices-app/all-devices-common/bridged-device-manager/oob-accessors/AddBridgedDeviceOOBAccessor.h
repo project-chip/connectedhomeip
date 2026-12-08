@@ -38,12 +38,13 @@ namespace chip::app {
  *        If not present, or `kInvalidEndpointId` is specified, a default aggregator device will be used.
  *        Otherwise if no aggregator is found on the specified endpoint, the command will fail.
  *
- *    Tag(2): String deviceInterfaceId
- *        An identifier that must be unique among active bridged devices.
- *
- *    Tag(3): String device
+ *    Tag(2): String device
  *        The device type name, e.g. "electrical-sensor". See `examples/all-devices-app/README.md` for the list of supported device
  * types.
+ *
+ *    Tag(3): String deviceInterfaceId
+ *        Optional identifier that must be unique among active bridged devices. If omitted or empty, an ID is generated from
+ *        the device type and a counter.
  */
 
 class AddBridgedDeviceOOBAccessor : public OOBAccessor

@@ -76,9 +76,10 @@ public:
      *                     |
      *       New Device (created based on deviceName)
      *
-     * @param deviceInterfaceId Caller-provided unique identifier for this active device.
      * @param deviceName The name of the device type to create (e.g., "electrical-sensor"). The names "bridged-node" and
      * "aggregator" will be rejected.
+     * @param deviceInterfaceId Caller-provided unique identifier for this active device. If empty, an ID is generated from
+     * the device name and a counter.
      * @param composition The composition of the device. The parentId will be overridden.
      * @param aggregatorEndpointId The endpoint ID of the aggregator to use. If kInvalidEndpointId, the default aggregator will be
      * used (it also will be lazily initialized if needed).
@@ -88,11 +89,10 @@ public:
      *
      * This DeviceInterfaceId can be used to retrieve or remove the device later.
      */
-    std::optional<DeviceInterfaceId> AddBridgedDevice(const DeviceInterfaceId & deviceInterfaceId, const std::string & deviceName,
-                                                      EndpointComposition composition      = {},
-                                                      EndpointId aggregatorEndpointId      = kInvalidEndpointId,
-                                                      const std::string & nodeLabel        = "",
-                                                      const std::string & bridgedNodeLabel = "");
+    std::optional<DeviceInterfaceId>
+    AddBridgedDevice(const std::string & deviceName, const DeviceInterfaceId & deviceInterfaceId = "",
+                     EndpointComposition composition = {}, EndpointId aggregatorEndpointId = kInvalidEndpointId,
+                     const std::string & nodeLabel = "", const std::string & bridgedNodeLabel = "");
 
     // The pointer returned by GetDevice is valid until RemoveDevice is called for the same deviceInterfaceId.
     // Returns nullptr if no device is found for the given deviceInterfaceId.
@@ -116,6 +116,7 @@ private:
     CodeDrivenDataModelProvider & mProvider;
     EndpointIdAllocator & mEndpointIdAllocator;
     DeviceRegistrationEntryOfConcreteType<Aggregator> mDefaultAggregatorEntry;
+    uint64_t mGeneratedDeviceIdCounter = 0;
 };
 
 } // namespace chip::app

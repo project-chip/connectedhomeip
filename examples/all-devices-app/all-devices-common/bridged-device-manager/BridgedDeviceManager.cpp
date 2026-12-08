@@ -60,21 +60,10 @@ CHIP_ERROR BridgedDeviceManager::InitializeDefaultAggregator()
 }
 
 std::optional<BridgedDeviceManager::DeviceInterfaceId>
-BridgedDeviceManager::AddBridgedDevice(const DeviceInterfaceId & deviceInterfaceId, const std::string & deviceName,
+BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName, const DeviceInterfaceId & requestedDeviceInterfaceId,
                                        EndpointComposition composition, EndpointId aggregatorEndpointId,
                                        const std::string & nodeLabel, const std::string & bridgedNodeLabel)
 {
-    if (deviceInterfaceId.empty())
-    {
-        ChipLogError(AppServer, "Cannot add bridged device with an empty DeviceInterfaceId");
-        return std::nullopt;
-    }
-    if (GetDeviceStorageIterator(deviceInterfaceId) != mDeviceEntries.end())
-    {
-        ChipLogError(AppServer, "Cannot add bridged device with duplicate DeviceInterfaceId: %s", deviceInterfaceId.c_str());
-        return std::nullopt;
-    }
-
     if (deviceName == "bridged-node" || deviceName == "aggregator")
     {
         // We provide an API to add full functional device types. We do not want to allow utility types
@@ -82,6 +71,20 @@ BridgedDeviceManager::AddBridgedDevice(const DeviceInterfaceId & deviceInterface
         // limit it so we do not have aggregator inside an aggregator. This makes reasoning about what
         // is supported easier.
         ChipLogError(AppServer, "Creation of a standalone `%s` bridged device is not allowed.", deviceName.c_str());
+        return std::nullopt;
+    }
+
+    DeviceInterfaceId deviceInterfaceId = requestedDeviceInterfaceId;
+    if (deviceInterfaceId.empty())
+    {
+        do
+        {
+            deviceInterfaceId = deviceName + "-" + std::to_string(++mGeneratedDeviceIdCounter);
+        } while (GetDeviceStorageIterator(deviceInterfaceId) != mDeviceEntries.end());
+    }
+    else if (GetDeviceStorageIterator(deviceInterfaceId) != mDeviceEntries.end())
+    {
+        ChipLogError(AppServer, "Cannot add bridged device with duplicate DeviceInterfaceId: %s", deviceInterfaceId.c_str());
         return std::nullopt;
     }
 
