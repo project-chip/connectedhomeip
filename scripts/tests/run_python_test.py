@@ -849,12 +849,21 @@ class FactoryResetType(enum.Enum):
                 yield match.group("path")
 
 
+def resolve_parents(path: str) -> str:
+    """Return path with symlinks and `..` resolved, except for a symlink at path itself."""
+    parent, name = os.path.split(path)
+    if name in ("", ".", ".."):
+        return os.path.realpath(path)
+    return os.path.join(os.path.realpath(parent), name)
+
+
 def factory_reset_config_removal(app_args: str, script_args: str, reset_type: FactoryResetType = None):
     """Handles app factory reset requests by removing configuration and storage files and directories."""
+    tmp_dir = os.path.realpath(FACTORY_RESET_TMP_DIR)
     for path in reset_type.config_files(app_args, script_args):
         log.info("Removing config/storage file, path: '%s'...", path)
-        path = os.path.normpath(path)  # e.g. "/tmp/" or "/tmp/.." isn't in /tmp
-        if os.path.dirname(path) == FACTORY_RESET_TMP_DIR and os.path.isdir(path) and not os.path.islink(path):
+        path = resolve_parents(path)
+        if os.path.dirname(path) == tmp_dir and os.path.isdir(path) and not os.path.islink(path):
             with contextlib.suppress(FileNotFoundError):
                 shutil.rmtree(path)
         else:

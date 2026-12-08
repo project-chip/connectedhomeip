@@ -720,6 +720,21 @@ class TestFactoryResetRemoval(unittest.TestCase):
             (self.tmp / "chip_kvs").touch()
         self.assertTrue(self.elsewhere.is_dir())
 
+    def test_dotdot_after_symlink(self):
+        session = self.elsewhere / "session"
+        session.mkdir()
+        (self.tmp / "storage-link").symlink_to(session)
+        storage = self.elsewhere / "admin.json"
+        storage.write_text("{}")
+        decoy = self.tmp / "admin.json"
+        decoy.write_text("{}")
+
+        run_python_test.factory_reset_config_removal(
+            "", f"--storage-path {self.tmp}/storage-link/../admin.json", run_python_test.FactoryResetType.AppAndController)
+
+        self.assertFalse(storage.exists())
+        self.assertTrue(decoy.exists(), "removed the lexically normalized path")
+
 
 if __name__ == "__main__":
     unittest.main()
