@@ -290,7 +290,7 @@ jobs:
               uses: ./.github/actions/add-ipv6
 
             - name: Download artifacts for running
-              uses: namespace-actions/download-artifact@v2
+              uses: namespace-actions/download-artifact@v3
               with:
                 name: repl-build-data
 
