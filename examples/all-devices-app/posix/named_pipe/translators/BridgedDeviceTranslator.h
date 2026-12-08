@@ -62,7 +62,7 @@ namespace chip::app::NamedPipe {
  *
  * Examples:
  *    echo '{"Name": "AddBridgedDevice", "AggregatorEndpointId": 5, "Device": "electrical-sensor"}'> /tmp/acs_fifo
- *    echo '{"Name": "AddBridgedDevice", "AggregatorEndpointId": 5, "Device": "oven", "DeviceInterfaceId": "kitchen-oven-2"}'> 
+ *    echo '{"Name": "AddBridgedDevice", "AggregatorEndpointId": 5, "Device": "oven", "DeviceInterfaceId": "kitchen-oven-2"}'>
  * /tmp/acs_fifo
  *    echo '{"Name": "RemoveBridgedDevice", "DeviceInterfaceId": "sensor-1"}'> /tmp/acs_fifo
  */
