@@ -104,10 +104,12 @@ jobs:
             - name: Run Cirque Python unit tests
               if: steps.changed_paths.outputs.cirque_tests == 'true'
               run: |
+                  git submodule update --init --depth 1 third_party/cirque/repo
                   python3 -m venv .cirque-test-venv
                   .cirque-test-venv/bin/pip install -c scripts/setup/requirements.constraints.txt requests urllib3
                   .cirque-test-venv/bin/python -m unittest discover -s src/test_driver/linux-cirque -p 'test_*.py' -v
                   .cirque-test-venv/bin/python -m unittest discover -s src/test_driver/linux-cirque/helper -p 'test_*.py' -v
+                  .cirque-test-venv/bin/python -m unittest discover -s src/test_driver/linux-cirque/mcp -p 'test_*.py' -v
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure

@@ -579,6 +579,70 @@ class TestCHIPTestBase(unittest.TestCase):
                 mock.call("dev-00000000-xxxx", "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True),
             )
 
+    def test_save_device_logs_saves_primary_logs_before_optional_exports(self):
+        home = self._make_home()
+        home.non_ap_devices = [{"id": "dev-00000000-xxxx", "type": "android_emulator"}]
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"DEVICE_LOG_DIR": tmpdir}), \
+                mock.patch.object(home, "_save_thread_network_keys", side_effect=self.mod._TestTerminated):
+            with self.assertRaises(self.mod._TestTerminated):
+                home.save_device_logs(deadline=None)
+            saved_logs = list(Path(tmpdir).glob("android_emulator-*-dev-0000.log"))
+            self.assertEqual(len(saved_logs), 1)
+            self.assertIn(b"ready for action", saved_logs[0].read_bytes())
+
+    def test_save_thread_network_keys_bounds_timeout_and_omits_default_key_on_failure(self):
+        home = self._make_home()
+        home.thread_devices = [{"id": "dev-00000000-xxxx", "type": "ThreadBorderRouter"}]
+        home._cleanup_deadline = time.monotonic() + 3.0
+        seen_timeouts = []
+
+        def _failing_exec(device_id, cmd, **kwargs):
+            seen_timeouts.append(kwargs.get("timeout"))
+            raise RuntimeError("ot-ctl failed")
+
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_failing_exec):
+            # Provide a fake cirque.pcap.thread_keys module if cirque isn't on sys.path.
+            fake_thread_keys = mock.MagicMock()
+            fake_thread_keys.parse_ot_ctl_output.return_value = {}
+            with mock.patch.dict(
+                sys.modules,
+                {
+                    "cirque": mock.MagicMock(),
+                    "cirque.pcap": mock.MagicMock(),
+                    "cirque.pcap.thread_keys": fake_thread_keys,
+                },
+            ), self.assertLogs(home.logger, level="WARNING") as logs:
+                home._save_thread_network_keys(tmpdir)
+
+            self.assertEqual(len(seen_timeouts), 1)
+            self.assertIsNotNone(seen_timeouts[0])
+            self.assertLessEqual(seen_timeouts[0], 3.0)
+            fake_thread_keys.write_thread_key_files.assert_not_called()
+            self.assertFalse((Path(tmpdir) / "thread_network_key.txt").exists())
+            self.assertIn("Failed to query Thread active dataset", "\n".join(logs.output))
+
+    def test_execute_device_cmd_with_none_logger_succeeds(self):
+        home = self._make_home()
+        home.logger = None
+        self.state["device_cmd_response"] = {"return_code": 0, "output": "ok\n"}
+        ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok")
+        self.assertEqual(ret["return_code"], 0)
+
+    def test_save_device_logs_skips_optional_collection_under_deadline(self):
+        home = self._make_home()
+        home.non_ap_devices = [{"id": "dev-00000000-xxxx", "type": "android_emulator"}]
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"DEVICE_LOG_DIR": tmpdir}), \
+                mock.patch.object(home, "_save_thread_network_keys") as keys_mock:
+            home.save_device_logs(deadline=time.monotonic() + 5.0)
+            keys_mock.assert_not_called()
+
+            home.save_device_logs(deadline=None)
+            keys_mock.assert_called_once_with(tmpdir)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

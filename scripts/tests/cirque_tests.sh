@@ -414,6 +414,20 @@ function cirquetest_run_test() {
     trap - EXIT INT TERM
     __cirquetest_clean_flask "$timed_out"
 
+    # Generate interactive cross-layer flow visualizer HTML & JSON trace
+    if PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}" \
+        timeout --kill-after=15s "${CIRQUE_FLOW_VISUALIZER_TIMEOUT:-120}s" \
+        python3 -m cirque.pcap.flow_visualizer --pcap-dir "$DEVICE_LOG_DIR" \
+        --output "$DEVICE_LOG_DIR/cirque_flow_visualization.html" \
+        --json-output "$DEVICE_LOG_DIR/cirque_flow_trace.json" \
+        --plugin "$TEST_DIR/mcp/matter_flow_plugin.py" \
+        --require-non-empty >/dev/null; then
+        echo "Flow visualizer generated at $DEVICE_LOG_DIR/cirque_flow_visualization.html"
+    else
+        echo "Flow visualizer FAILED (plugin: $TEST_DIR/mcp/matter_flow_plugin.py); see stderr above" >&2
+    fi
+    chmod -R a+rX "$LOG_DIR/$CURRENT_TEST" 2>/dev/null || true
+
     # After test finished, the container is preserved and networks will not be deleted
     # when running locally, which aids debugging, while CI sets CLEANUP_DOCKER_FOR_CI=1.
     if [[ "$CLEANUP_DOCKER_FOR_CI" = "1" ]]; then
