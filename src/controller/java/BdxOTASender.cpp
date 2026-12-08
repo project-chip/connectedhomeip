@@ -204,7 +204,7 @@ CHIP_ERROR BdxOTASession::OnMessageToSend(TransferSession::OutputEvent & event)
     }
     else if (event.msgTypeData.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
     {
-        mExchangeCtx = nullptr;
+        mExchangeCtx        = nullptr;
         CHIP_ERROR endError = (mAbortError == CHIP_NO_ERROR) ? CHIP_ERROR_INTERNAL : mAbortError;
         if (mReserveTransferAfterStatusReport && mOwner != nullptr)
         {
