@@ -96,6 +96,7 @@ The application supports the following device types (specified via the
 -   `doorbell`
 -   `electrical-energy-tariff`
 -   `electrical-sensor-simulated`
+-   `electrical-surge-protector`
 -   `extractor-hood`
 -   `fan`
 -   `fan-no-onoff`
@@ -155,6 +156,7 @@ The application supports the following device types (specified via the
 -   `water-valve`
 -   `window-covering`
 -   `window-covering-awning`
+-   `window-covering-controller`
 -   `window-covering-curtain`
 -   `window-covering-pergola`
 -   `window-covering-shutter`

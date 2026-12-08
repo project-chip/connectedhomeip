@@ -1,5 +1,13 @@
 # Bluetooth Low Energy (BLE)
 
+## Reclaiming BLE memory after commissioning
+
+When using non-concurrent commissioning with
+`CONFIG_USE_BLE_ONLY_FOR_COMMISSIONING` enabled, wait for
+`DeviceEventType::kCommissioningComplete` before shutting down BLE or reclaiming
+its memory. The commissioning fail-safe may need to restore BLE advertising
+after a failed commissioning attempt.
+
 ## Nimble: scan response
 
 The `ConfigureScanResponseData` API is used to configure the scan response data

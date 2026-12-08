@@ -22,18 +22,23 @@ chip_test_suite("tests") {
   output_name = "TestOTARequestorCluster"
 
   test_sources = [
+    "TestBDXDownloader.cpp",
     "TestOTARequestorAttributes.cpp",
     "TestOTARequestorCluster.cpp",
   ]
-
-  sources = []
 
   cflags = [ "-Wconversion" ]
 
   public_deps = [
     "${chip_root}/src/app/clusters/ota-requestor",
+    "${chip_root}/src/app/clusters/ota-requestor:bdx-downloader",
+    "${chip_root}/src/app/common:cluster-objects",
     "${chip_root}/src/app/data-model-provider/tests:encode-decode",
     "${chip_root}/src/app/server-cluster/testing",
     "${chip_root}/src/lib/support",
+    "${chip_root}/src/platform",
+    "${chip_root}/src/protocols/bdx",
+    "${chip_root}/src/system",
+    "${chip_root}/src/transport/raw",
   ]
 }

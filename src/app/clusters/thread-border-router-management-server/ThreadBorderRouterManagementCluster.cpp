@@ -18,16 +18,51 @@
 #include <app/clusters/thread-border-router-management-server/ThreadBorderRouterManagementCluster.h>
 
 #include <app/CommandHandler.h>
-#include <app/clusters/thread-border-router-management-server/ThreadBorderRouterManagementDelegate.h>
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/ThreadBorderRouterManagement/Attributes.h>
 #include <clusters/ThreadBorderRouterManagement/Commands.h>
 #include <clusters/ThreadBorderRouterManagement/Metadata.h>
-#include <lib/support/BitMask.h>
+#include <lib/support/CodeUtils.h>
+#include <lib/support/DefaultStorageKeyAllocator.h>
+#include <lib/support/logging/CHIPLogging.h>
+
+#include <cstring>
 
 namespace chip::app::Clusters {
 
 using namespace ThreadBorderRouterManagement;
+using Protocols::InteractionModel::Status;
+
+namespace {
+
+Status StatusForDriverError(CHIP_ERROR error)
+{
+    if (error == CHIP_NO_ERROR)
+    {
+        return Status::Success;
+    }
+    if (error == CHIP_ERROR_INVALID_ARGUMENT)
+    {
+        return Status::InvalidCommand;
+    }
+    if (error == CHIP_ERROR_INCORRECT_STATE)
+    {
+        return Status::InvalidInState;
+    }
+    if (error == CHIP_ERROR_BUSY)
+    {
+        return Status::Busy;
+    }
+    return Status::Failure;
+}
+
+// By the driver contract, these errors mean that the driver did not change anything.
+bool IsRejection(CHIP_ERROR error)
+{
+    return error == CHIP_ERROR_INVALID_ARGUMENT || error == CHIP_ERROR_INCORRECT_STATE || error == CHIP_ERROR_BUSY;
+}
+
+} // namespace
 
 DataModel::ActionReturnStatus ThreadBorderRouterManagementCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                                  AttributeValueEncoder & encoder)
@@ -37,46 +72,24 @@ DataModel::ActionReturnStatus ThreadBorderRouterManagementCluster::ReadAttribute
     case Globals::Attributes::ClusterRevision::Id:
         return encoder.Encode(ThreadBorderRouterManagement::kRevision);
     case Globals::Attributes::FeatureMap::Id:
-        return encoder.Encode(mFeatureMap);
+        return encoder.Encode(BitFlags<Feature>().Set(Feature::kPANChange, mSupportsSetPendingDataset));
     case ThreadBorderRouterManagement::Attributes::BorderRouterName::Id: {
-        char buffer[ThreadBorderRouterManagementDelegate::kBorderRouterNameMaxLength];
-        MutableCharSpan name(buffer, sizeof(buffer));
-        mDelegate.GetBorderRouterName(name);
-        return encoder.Encode(name);
+        VerifyOrReturnError(mBorderRouterNameLength > 0, Status::Failure);
+        return encoder.Encode(CharSpan(mBorderRouterName, mBorderRouterNameLength));
     }
     case ThreadBorderRouterManagement::Attributes::BorderAgentID::Id: {
-        uint8_t buffer[ThreadBorderRouterManagementDelegate::kBorderAgentIdLength];
-        MutableByteSpan agentId(buffer, sizeof(buffer));
-        ReturnErrorOnFailure(mDelegate.GetBorderAgentId(agentId));
-        if (agentId.size() != ThreadBorderRouterManagementDelegate::kBorderAgentIdLength)
-        {
-            return CHIP_ERROR_READ_FAILED;
-        }
-        return encoder.Encode(agentId);
+        VerifyOrReturnError(mHasBorderAgentId, Status::Failure);
+        return encoder.Encode(ByteSpan(mBorderAgentId));
     }
     case ThreadBorderRouterManagement::Attributes::ThreadVersion::Id:
-        return encoder.Encode(mDelegate.GetThreadVersion());
+        return encoder.Encode(mThreadVersion);
     case ThreadBorderRouterManagement::Attributes::InterfaceEnabled::Id:
-        return encoder.Encode(mDelegate.GetInterfaceEnabled());
+        return encoder.Encode(mInterfaceEnabled);
     case ThreadBorderRouterManagement::Attributes::ActiveDatasetTimestamp::Id: {
-        uint64_t timestamp = 0;
-        Thread::OperationalDataset dataset;
-        if ((mDelegate.GetDataset(dataset, ThreadBorderRouterManagementDelegate::DatasetType::kActive) == CHIP_NO_ERROR) &&
-            (dataset.GetActiveTimestamp(timestamp) == CHIP_NO_ERROR))
-        {
-            return encoder.Encode(DataModel::Nullable<uint64_t>(timestamp));
-        }
-        return encoder.Encode(DataModel::Nullable<uint64_t>());
+        return encoder.Encode(ReadableTimestamps().active);
     }
     case ThreadBorderRouterManagement::Attributes::PendingDatasetTimestamp::Id: {
-        uint64_t timestamp = 0;
-        Thread::OperationalDataset dataset;
-        if ((mDelegate.GetDataset(dataset, ThreadBorderRouterManagementDelegate::DatasetType::kPending) == CHIP_NO_ERROR) &&
-            (dataset.GetActiveTimestamp(timestamp) == CHIP_NO_ERROR))
-        {
-            return encoder.Encode(DataModel::Nullable<uint64_t>(timestamp));
-        }
-        return encoder.Encode(DataModel::Nullable<uint64_t>());
+        return encoder.Encode(ReadableTimestamps().pending);
     }
     default:
         return Protocols::InteractionModel::Status::UnsupportedAttribute;
@@ -98,7 +111,7 @@ CHIP_ERROR ThreadBorderRouterManagementCluster::AcceptedCommands(const ConcreteC
     ReturnErrorOnFailure(builder.Append(ThreadBorderRouterManagement::Commands::GetPendingDatasetRequest::kMetadataEntry));
     ReturnErrorOnFailure(builder.Append(ThreadBorderRouterManagement::Commands::SetActiveDatasetRequest::kMetadataEntry));
 
-    if (mDelegate.GetPanChangeSupported())
+    if (mSupportsSetPendingDataset)
     {
         ReturnErrorOnFailure(builder.Append(ThreadBorderRouterManagement::Commands::SetPendingDatasetRequest::kMetadataEntry));
     }
@@ -114,34 +127,52 @@ CHIP_ERROR ThreadBorderRouterManagementCluster::GeneratedCommands(const Concrete
     return CHIP_NO_ERROR;
 }
 
-ThreadBorderRouterManagementCluster::ThreadBorderRouterManagementCluster(EndpointId endpoint, const Config & config) :
-    DefaultServerCluster({ endpoint, ThreadBorderRouterManagement::Id }), mDelegate(config.mDelegate),
-    mFailSafeContext(config.mFailSafeContext), mBreadcrumbTracker(config.mBreadcrumbTracker),
-    mPlatformManager(config.mPlatformManager)
-{
-    if (mDelegate.GetPanChangeSupported())
-    {
-        mFeatureMap.Set(ThreadBorderRouterManagement::Feature::kPANChange);
-    }
-}
+ThreadBorderRouterManagementCluster::ThreadBorderRouterManagementCluster(EndpointId endpoint,
+                                                                         DeviceLayer::ThreadBorderRouterDriver & driver,
+                                                                         const Context & context) :
+    DefaultServerCluster({ endpoint, ThreadBorderRouterManagement::Id }),
+    mDriver(driver), mFailSafeContext(context.failSafeContext), mBreadcrumbTracker(context.breadcrumbTracker),
+    mPlatformManager(context.platformManager), mThreadVersion(driver.GetThreadVersion()),
+    mSupportsSetPendingDataset(driver.SupportsSetPendingDataset())
+{}
 
-ThreadBorderRouterManagementCluster::~ThreadBorderRouterManagementCluster() {}
+ThreadBorderRouterManagementCluster::ThreadBorderRouterManagementCluster(EndpointId endpoint, const Config & config) :
+    ThreadBorderRouterManagementCluster(endpoint, config.mDelegate.AsDriver(config.mPlatformManager),
+                                        Context{ config.mFailSafeContext, config.mBreadcrumbTracker, config.mPlatformManager })
+{}
 
 CHIP_ERROR ThreadBorderRouterManagementCluster::Startup(ServerClusterContext & context)
 {
+    mDriver.OnStartup(*this);
     ReturnErrorOnFailure(app::DefaultServerCluster::Startup(context));
-    ReturnErrorOnFailure(mDelegate.Init(static_cast<ThreadBorderRouterManagementDelegate::AttributeChangeCallback *>(this)));
     ReturnErrorOnFailure(mPlatformManager.AddEventHandler(OnPlatformEventHandler, reinterpret_cast<intptr_t>(this)));
+
+    UpdateDatasetState(DatasetType::kActive);
+    UpdateDatasetState(DatasetType::kPending);
+
+    mUncommittedDataset = context.storage.SyncDoesKeyExist(
+        DefaultStorageKeyAllocator::ThreadBorderRouterManagementUncommittedDataset(mPath.mEndpointId).KeyName());
+    if (mUncommittedDataset)
+    {
+        if (mFailSafeContext.IsFailSafeArmed())
+        {
+            ChipLogError(Zcl, "TBRM: Reverting an uncommitted active dataset from before startup while a fail-safe is armed");
+        }
+        Revert();
+    }
     return CHIP_NO_ERROR;
 }
 
 void ThreadBorderRouterManagementCluster::Shutdown(ClusterShutdownType reason)
 {
+    mOp.emplace<std::monostate>();
     mPlatformManager.RemoveEventHandler(OnPlatformEventHandler, reinterpret_cast<intptr_t>(this));
-    // clearing the delegate MUST always succeed.
-    RETURN_SAFELY_IGNORED mDelegate.Init(nullptr);
-    mAsyncCommandHandle = CommandHandler::Handle();
+    if (reason == ClusterShutdownType::kPermanentRemove && mContext != nullptr)
+    {
+        ClearUncommittedMarker();
+    }
     app::DefaultServerCluster::Shutdown(reason);
+    mDriver.OnShutdown(*this);
 }
 
 std::optional<DataModel::ActionReturnStatus>
@@ -158,173 +189,363 @@ ThreadBorderRouterManagementCluster::InvokeCommand(const DataModel::InvokeReques
     case ThreadBorderRouterManagement::Commands::GetActiveDatasetRequest::Id: {
         ThreadBorderRouterManagement::Commands::GetActiveDatasetRequest::DecodableType req;
         ReturnErrorOnFailure(DataModel::Decode(payload, req));
-
-        Thread::OperationalDataset dataset;
-        CHIP_ERROR err = mDelegate.GetDataset(dataset, ThreadBorderRouterManagementDelegate::DatasetType::kActive);
-        if (err != CHIP_NO_ERROR)
-        {
-            if (err == CHIP_ERROR_NOT_FOUND)
-            {
-                ReturnErrorOnFailure(dataset.Init(ByteSpan()));
-            }
-            else
-            {
-                ReturnErrorOnFailure(err);
-            }
-        }
-
-        ThreadBorderRouterManagement::Commands::DatasetResponse::Type response;
-        response.dataset = dataset.AsByteSpan();
-        ctx->AddResponse(request.path, response);
-        // Return nullopt because we already added the response via ctx->AddResponse.
-        // Returning a status here would cause a duplicate response.
-        return std::nullopt;
+        return HandleGetDataset(request.path, ctx, DatasetType::kActive);
     }
     case ThreadBorderRouterManagement::Commands::GetPendingDatasetRequest::Id: {
         ThreadBorderRouterManagement::Commands::GetPendingDatasetRequest::DecodableType req;
         ReturnErrorOnFailure(DataModel::Decode(payload, req));
-
-        Thread::OperationalDataset dataset;
-        CHIP_ERROR err = mDelegate.GetDataset(dataset, ThreadBorderRouterManagementDelegate::DatasetType::kPending);
-        if (err != CHIP_NO_ERROR)
-        {
-            if (err == CHIP_ERROR_NOT_FOUND)
-            {
-                ReturnErrorOnFailure(dataset.Init(ByteSpan()));
-            }
-            else
-            {
-                ReturnErrorOnFailure(err);
-            }
-        }
-
-        ThreadBorderRouterManagement::Commands::DatasetResponse::Type response;
-        response.dataset = dataset.AsByteSpan();
-        ctx->AddResponse(request.path, response);
-        // Return nullopt because we already added the response via ctx->AddResponse.
-        // Returning a status here would cause a duplicate response.
-        return std::nullopt;
+        return HandleGetDataset(request.path, ctx, DatasetType::kPending);
     }
     case ThreadBorderRouterManagement::Commands::SetActiveDatasetRequest::Id: {
         ThreadBorderRouterManagement::Commands::SetActiveDatasetRequest::DecodableType req;
         ReturnErrorOnFailure(DataModel::Decode(payload, req));
-
-        if (!mFailSafeContext.IsFailSafeArmed(ctx->GetAccessingFabricIndex()))
-        {
-            return std::make_optional(DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::FailsafeRequired));
-        }
-
-        Thread::OperationalDataset activeDataset;
-        if (activeDataset.Init(req.activeDataset) != CHIP_NO_ERROR)
-        {
-            return std::make_optional(DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::InvalidCommand));
-        }
-
-        Thread::OperationalDataset currentActiveDataset;
-        uint64_t currentActiveDatasetTimestamp = 0;
-        if ((mDelegate.GetDataset(currentActiveDataset, ThreadBorderRouterManagementDelegate::DatasetType::kActive) ==
-             CHIP_NO_ERROR) &&
-            (currentActiveDataset.GetActiveTimestamp(currentActiveDatasetTimestamp) == CHIP_NO_ERROR))
-        {
-            return std::make_optional(DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::InvalidInState));
-        }
-
-        if (mAsyncCommandHandle.Get())
-        {
-            return std::make_optional(DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::Busy));
-        }
-
-        mAsyncCommandHandle = CommandHandler::Handle(ctx);
-        mBreadcrumb         = req.breadcrumb;
-        mSetActiveDatasetSequenceNumber++;
-
-        ctx->FlushAcksRightAwayOnSlowCommand();
-        mDelegate.SetActiveDataset(activeDataset, mSetActiveDatasetSequenceNumber,
-                                   static_cast<ThreadBorderRouterManagementDelegate::ActivateDatasetCallback *>(this));
-
-        // Return nullopt because this is an async operation. The response will be sent
-        // later in the OnActivateDatasetComplete callback.
-        return std::nullopt;
+        return HandleSetActiveDataset(req.activeDataset, req.breadcrumb.std_optional(), ctx);
     }
     case ThreadBorderRouterManagement::Commands::SetPendingDatasetRequest::Id: {
         ThreadBorderRouterManagement::Commands::SetPendingDatasetRequest::DecodableType req;
         ReturnErrorOnFailure(DataModel::Decode(payload, req));
-
-        if (!mDelegate.GetPanChangeSupported())
-        {
-            return std::make_optional(DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::UnsupportedCommand));
-        }
-
-        Thread::OperationalDataset pendingDataset;
-        if (pendingDataset.Init(req.pendingDataset) != CHIP_NO_ERROR)
-        {
-            return std::make_optional(DataModel::ActionReturnStatus(Protocols::InteractionModel::Status::InvalidCommand));
-        }
-
-        CHIP_ERROR err = mDelegate.SetPendingDataset(pendingDataset);
-        return std::make_optional(DataModel::ActionReturnStatus(app::StatusIB(err).mStatus));
+        return HandleSetPendingDataset(req.pendingDataset, ctx);
     }
     default:
         return Protocols::InteractionModel::Status::UnsupportedCommand;
     }
 }
 
-void ThreadBorderRouterManagementCluster::OnActivateDatasetComplete(uint32_t sequenceNum, CHIP_ERROR error)
+std::optional<DataModel::ActionReturnStatus>
+ThreadBorderRouterManagementCluster::HandleGetDataset(const ConcreteCommandPath & path, CommandHandler * ctx, DatasetType type)
 {
-    if (mSetActiveDatasetSequenceNumber != sequenceNum)
+    Thread::OperationalDataset dataset;
+    if (type != DatasetType::kActive || !HidesActiveDataset())
     {
-        return;
+        CHIP_ERROR err = mDriver.GetDataset(dataset, type);
+        if (err == CHIP_ERROR_NOT_FOUND)
+        {
+            dataset.Clear();
+        }
+        else if (err != CHIP_NO_ERROR)
+        {
+            ChipLogFailure(err, Zcl, "TBRM: Failed to read dataset");
+            return Status::Failure;
+        }
     }
 
-    auto commandHandleRef = std::move(mAsyncCommandHandle);
-    auto commandHandle    = commandHandleRef.Get();
-    if (commandHandle == nullptr)
+    Commands::DatasetResponse::Type response;
+    response.dataset = dataset.AsByteSpan();
+    ctx->AddResponse(path, response);
+    return std::nullopt;
+}
+
+std::optional<DataModel::ActionReturnStatus>
+ThreadBorderRouterManagementCluster::HandleSetActiveDataset(ByteSpan datasetTlvs, std::optional<uint64_t> breadcrumb,
+                                                            CommandHandler * ctx)
+{
+    VerifyOrReturnValue(mFailSafeContext.IsFailSafeArmed(ctx->GetAccessingFabricIndex()), Status::FailsafeRequired);
+    Thread::OperationalDatasetView dataset;
+    VerifyOrReturnValue(dataset.Init(datasetTlvs) == CHIP_NO_ERROR && dataset.IsComplete(), Status::InvalidCommand);
+    RetryUnreadableActiveDataset();
+    VerifyOrReturnValue(ReadableTimestamps().active.IsNull(), Status::InvalidInState);
+    VerifyOrReturnValue(!IsBusy(), Status::Busy);
+
+    // The marker goes first: a reboot between storing the dataset and writing the marker would leave nothing to revert it.
+    const bool markerWasSet = mUncommittedDataset;
+    CHIP_ERROR err          = SetUncommittedMarker();
+    if (err != CHIP_NO_ERROR)
     {
-        return;
+        ChipLogFailure(err, Zcl, "TBRM: Failed to store uncommitted dataset marker");
+        return Status::Failure;
     }
 
-    if (error == CHIP_NO_ERROR && mBreadcrumb.HasValue())
+    auto & op = mOp.emplace<SetActiveOp>(this, ctx, breadcrumb, !markerWasSet); // Note: destroyed by a synchronous completion
+    ctx->FlushAcksRightAwayOnSlowCommand();
+    err = mDriver.SetActiveDataset(dataset, op.done);
+    if (err != CHIP_NO_ERROR)
     {
-        mBreadcrumbTracker.SetBreadCrumb(mBreadcrumb.Value());
+        OnSetActiveDone(this, err);
     }
-    mBreadcrumb.ClearValue();
+    return std::nullopt;
+}
 
-    commandHandle->AddStatus(ConcreteCommandPath(mPath.mEndpointId, mPath.mClusterId,
-                                                 ThreadBorderRouterManagement::Commands::SetActiveDatasetRequest::Id),
-                             app::StatusIB(error).mStatus);
+std::optional<DataModel::ActionReturnStatus> ThreadBorderRouterManagementCluster::HandleSetPendingDataset(ByteSpan datasetTlvs,
+                                                                                                          CommandHandler * ctx)
+{
+    Thread::OperationalDatasetView dataset;
+    uint64_t timestamp;
+    uint32_t delayTimer;
+    VerifyOrReturnValue(dataset.Init(datasetTlvs) == CHIP_NO_ERROR && dataset.IsComplete() &&
+                            dataset.GetPendingTimestamp(timestamp) == CHIP_NO_ERROR &&
+                            dataset.GetDelayTimer(delayTimer) == CHIP_NO_ERROR,
+                        Status::InvalidCommand);
+    RetryUnreadableActiveDataset();
+    VerifyOrReturnValue(!IsBusy(), Status::Busy);
+    VerifyOrReturnValue(!ReadableTimestamps().active.IsNull(), Status::InvalidInState);
+
+    auto & op = mOp.emplace<SetPendingOp>(this, ctx); // Note: destroyed by a synchronous completion
+    ctx->FlushAcksRightAwayOnSlowCommand();
+    CHIP_ERROR err = mDriver.SetPendingDataset(dataset, op.done);
+    if (err != CHIP_NO_ERROR)
+    {
+        OnSetPendingDone(this, err);
+    }
+    return std::nullopt;
+}
+
+void ThreadBorderRouterManagementCluster::OnSetActiveDone(void * context, CHIP_ERROR error)
+{
+    auto * self = static_cast<ThreadBorderRouterManagementCluster *>(context);
+    auto * op   = std::get_if<SetActiveOp>(&self->mOp);
+    VerifyOrDie(op != nullptr);
+    CommandHandler::Handle invoke      = std::move(op->invoke);
+    std::optional<uint64_t> breadcrumb = op->breadcrumb;
+    const bool wroteMarker             = op->wroteMarker;
+    TimestampAttributes before         = self->ReadableTimestamps(); // before clearing mOp
+    self->mOp.emplace<std::monostate>();
+
+    ChipLogFailure(error, Zcl, "TBRM: Failed to set active dataset");
+    if (error == CHIP_NO_ERROR)
+    {
+        self->UpdateDatasetState(DatasetType::kActive);
+        if (breadcrumb.has_value())
+        {
+            self->mBreadcrumbTracker.SetBreadCrumb(*breadcrumb);
+        }
+    }
+    else if (IsRejection(error))
+    {
+        // Only clear a marker we wrote: a marker from an earlier failed request still has to revert.
+        if (wroteMarker)
+        {
+            self->ClearUncommittedMarker();
+        }
+        // The rejection may be due to a change the driver has not pushed yet, e.g. INCORRECT_STATE.
+        self->UpdateDatasetState(DatasetType::kActive);
+    }
+    else
+    {
+        // The marker stays, because the dataset may be partly applied.
+    }
+    self->ReportChangedTimestamps(before);
+    self->Respond(invoke, Commands::SetActiveDatasetRequest::Id, StatusForDriverError(error));
+}
+
+void ThreadBorderRouterManagementCluster::OnSetPendingDone(void * context, CHIP_ERROR error)
+{
+    auto * self = static_cast<ThreadBorderRouterManagementCluster *>(context);
+    auto * op   = std::get_if<SetPendingOp>(&self->mOp);
+    VerifyOrDie(op != nullptr);
+    CommandHandler::Handle invoke = std::move(op->invoke);
+    self->mOp.emplace<std::monostate>();
+
+    ChipLogFailure(error, Zcl, "TBRM: Failed to set pending dataset");
+    self->Respond(invoke, Commands::SetPendingDatasetRequest::Id, StatusForDriverError(error));
+}
+
+void ThreadBorderRouterManagementCluster::Revert()
+{
+    TimestampAttributes before = ReadableTimestamps();
+    auto & op                  = mOp.emplace<RevertOp>(this); // Note: destroyed by a synchronous completion
+    ReportChangedTimestamps(before);
+    CHIP_ERROR err = mDriver.ClearActiveDataset(op.done);
+    if (err != CHIP_NO_ERROR)
+    {
+        OnRevertDone(this, err);
+    }
+}
+
+void ThreadBorderRouterManagementCluster::OnRevertDone(void * context, CHIP_ERROR error)
+{
+    auto * self = static_cast<ThreadBorderRouterManagementCluster *>(context);
+    // Not retried: a failed clear leaves the dataset in place like a committed one.
+    ChipLogFailure(error, Zcl, "TBRM: Failed to clear uncommitted active dataset");
+
+    TimestampAttributes before = self->ReadableTimestamps();
+    self->mOp.emplace<std::monostate>();
+    self->ClearUncommittedMarker();
+    self->UpdateDatasetState(DatasetType::kActive);
+    self->UpdateDatasetState(DatasetType::kPending);
+    self->ReportChangedTimestamps(before);
 }
 
 void ThreadBorderRouterManagementCluster::OnPlatformEventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
 {
     auto * cluster = reinterpret_cast<ThreadBorderRouterManagementCluster *>(arg);
-
     if (event->Type == DeviceLayer::DeviceEventType::kFailSafeTimerExpired)
     {
-        // Take the pending command and invalidate its sequence number before calling the delegate, so
-        // OnActivateDatasetComplete ignores a completion the delegate reports from RevertActiveDataset.
-        auto commandHandleRef = std::move(cluster->mAsyncCommandHandle);
-        cluster->mSetActiveDatasetSequenceNumber++;
-        cluster->mBreadcrumb.ClearValue();
-
-        (void) cluster->mDelegate.RevertActiveDataset();
-
-        auto commandHandle = commandHandleRef.Get();
-        if (commandHandle != nullptr)
-        {
-            commandHandle->AddStatus(ConcreteCommandPath(cluster->mPath.mEndpointId, cluster->mPath.mClusterId,
-                                                         ThreadBorderRouterManagement::Commands::SetActiveDatasetRequest::Id),
-                                     Protocols::InteractionModel::Status::Timeout);
-        }
+        cluster->OnFailSafeExpired();
     }
     else if (event->Type == DeviceLayer::DeviceEventType::kCommissioningComplete)
     {
-        LogErrorOnFailure(cluster->mDelegate.CommitActiveDataset());
+        cluster->OnCommissioningComplete();
     }
 }
 
-void ThreadBorderRouterManagementCluster::ReportAttributeChanged(AttributeId attributeId)
+void ThreadBorderRouterManagementCluster::OnFailSafeExpired()
 {
-    app::DefaultServerCluster::NotifyAttributeChanged(attributeId);
+    // Every fail-safe expiry is reported, also for fail-safes that never touched this cluster.
+    VerifyOrReturn(mUncommittedDataset && !IsReverting());
+
+    CommandHandler::Handle invoke;
+    CommandId command = 0;
+    Status status     = Status::Failure;
+    if (auto * setActive = std::get_if<SetActiveOp>(&mOp))
+    {
+        invoke  = std::move(setActive->invoke);
+        command = Commands::SetActiveDatasetRequest::Id;
+        status  = Status::Timeout;
+    }
+    else if (auto * setPending = std::get_if<SetPendingOp>(&mOp))
+    {
+        invoke  = std::move(setPending->invoke);
+        command = Commands::SetPendingDatasetRequest::Id;
+    }
+    // Don't clear mOp first, so that Revert()'s before snapshot sees the dataset as hidden during a
+    // SetActiveDatasetRequest and reports no ActiveDatasetTimestamp change.
+    Revert();
+    Respond(invoke, command, status);
+}
+
+void ThreadBorderRouterManagementCluster::OnCommissioningComplete()
+{
+    // Commit an active dataset set via SetActiveDatasetRequest. While reverting, the marker belongs to an
+    // earlier fail-safe that has expired, and the revert is removing that dataset, so don't commit it.
+    VerifyOrReturn(mUncommittedDataset && !IsReverting());
+    ClearUncommittedMarker();
+    LogErrorOnFailure(mDriver.CommitActiveDataset());
+}
+
+void ThreadBorderRouterManagementCluster::OnInterfaceEnabledChanged(bool enabled)
+{
+    VerifyOrReturn(enabled != mInterfaceEnabled);
+    mInterfaceEnabled = enabled;
+    NotifyAttributeChanged(Attributes::InterfaceEnabled::Id);
+}
+
+void ThreadBorderRouterManagementCluster::OnBorderRouterNameChanged(CharSpan name)
+{
+    if (name.empty() || name.size() > kBorderRouterNameMaxLength)
+    {
+        ChipLogError(Zcl, "TBRM: Ignoring Border Router name of invalid length %u", static_cast<unsigned>(name.size()));
+        return;
+    }
+    VerifyOrReturn(!name.data_equal(CharSpan(mBorderRouterName, mBorderRouterNameLength)));
+    memcpy(mBorderRouterName, name.data(), name.size());
+    mBorderRouterNameLength = static_cast<uint8_t>(name.size());
+    NotifyAttributeChanged(Attributes::BorderRouterName::Id);
+}
+
+void ThreadBorderRouterManagementCluster::OnBorderAgentIdChanged(DeviceLayer::ThreadBorderRouterDriver::BorderAgentId borderAgentId)
+{
+    VerifyOrReturn(!mHasBorderAgentId || memcmp(mBorderAgentId, borderAgentId.data(), sizeof(mBorderAgentId)) != 0);
+    memcpy(mBorderAgentId, borderAgentId.data(), sizeof(mBorderAgentId));
+    mHasBorderAgentId = true;
+    NotifyAttributeChanged(Attributes::BorderAgentID::Id);
+}
+
+void ThreadBorderRouterManagementCluster::OnDatasetChanged(DatasetType type)
+{
+    RefreshDataset(type);
+}
+
+void ThreadBorderRouterManagementCluster::UpdateDatasetState(DatasetType type)
+{
+    const bool active    = (type == DatasetType::kActive);
+    DatasetState & state = active ? mActiveDataset : mPendingDataset;
+    uint64_t & timestamp = active ? mActiveTimestamp : mPendingTimestamp;
+    Thread::OperationalDataset dataset;
+    CHIP_ERROR err = mDriver.GetDataset(dataset, type);
+    if (err == CHIP_ERROR_NOT_FOUND)
+    {
+        state = DatasetState::kAbsent;
+    }
+    else if (err != CHIP_NO_ERROR)
+    {
+        state = DatasetState::kUnknown;
+    }
+    else
+    {
+        state = DatasetState::kPresent;
+        if ((active ? dataset.GetActiveTimestamp(timestamp) : dataset.GetPendingTimestamp(timestamp)) != CHIP_NO_ERROR)
+        {
+            timestamp = 0; // e.g. a partially complete active dataset from NetworkCommissioning or a CLI
+        }
+    }
+}
+
+DataModel::Nullable<uint64_t> ThreadBorderRouterManagementCluster::CachedTimestamp(DatasetType type) const
+{
+    const bool active = (type == DatasetType::kActive);
+    VerifyOrReturnValue((active ? mActiveDataset : mPendingDataset) == DatasetState::kPresent, DataModel::NullNullable);
+    return DataModel::MakeNullable(active ? mActiveTimestamp : mPendingTimestamp);
+}
+
+void ThreadBorderRouterManagementCluster::RefreshDataset(DatasetType type)
+{
+    TimestampAttributes before = ReadableTimestamps();
+    UpdateDatasetState(type);
+    ReportChangedTimestamps(before);
+}
+
+void ThreadBorderRouterManagementCluster::RetryUnreadableActiveDataset()
+{
+    // If the active dataset state is unknown and the driver fails to call OnDatasetChanged(),
+    // the cluster could stay busy forever. Work around this by trying again from Set*Dataset().
+    if (mActiveDataset == DatasetState::kUnknown)
+    {
+        RefreshDataset(DatasetType::kActive);
+    }
+}
+
+ThreadBorderRouterManagementCluster::TimestampAttributes ThreadBorderRouterManagementCluster::ReadableTimestamps() const
+{
+    TimestampAttributes timestamps;
+    if (!HidesActiveDataset())
+    {
+        timestamps.active = CachedTimestamp(DatasetType::kActive);
+    }
+    timestamps.pending = CachedTimestamp(DatasetType::kPending);
+    return timestamps;
+}
+
+void ThreadBorderRouterManagementCluster::ReportChangedTimestamps(const TimestampAttributes & before)
+{
+    TimestampAttributes after = ReadableTimestamps();
+    if (after.active != before.active)
+    {
+        NotifyAttributeChanged(Attributes::ActiveDatasetTimestamp::Id);
+    }
+    if (after.pending != before.pending)
+    {
+        NotifyAttributeChanged(Attributes::PendingDatasetTimestamp::Id);
+    }
+}
+
+CHIP_ERROR ThreadBorderRouterManagementCluster::SetUncommittedMarker()
+{
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    const uint8_t value = 1;
+    ReturnErrorOnFailure(mContext->storage.SyncSetKeyValue(
+        DefaultStorageKeyAllocator::ThreadBorderRouterManagementUncommittedDataset(mPath.mEndpointId).KeyName(), &value,
+        sizeof(value)));
+    mUncommittedDataset = true;
+    return CHIP_NO_ERROR;
+}
+
+void ThreadBorderRouterManagementCluster::ClearUncommittedMarker()
+{
+    mUncommittedDataset = false;
+    VerifyOrReturn(mContext != nullptr);
+    CHIP_ERROR err = mContext->storage.SyncDeleteKeyValue(
+        DefaultStorageKeyAllocator::ThreadBorderRouterManagementUncommittedDataset(mPath.mEndpointId).KeyName());
+    if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        ChipLogFailure(err, Zcl, "TBRM: Failed to delete uncommitted dataset marker");
+    }
+}
+
+void ThreadBorderRouterManagementCluster::Respond(CommandHandler::Handle & invoke, CommandId command, Status status)
+{
+    CommandHandler * handler = invoke.Get();
+    VerifyOrReturn(handler != nullptr);
+    handler->AddStatus(ConcreteCommandPath(mPath.mEndpointId, mPath.mClusterId, command), status);
 }
 
 } // namespace chip::app::Clusters

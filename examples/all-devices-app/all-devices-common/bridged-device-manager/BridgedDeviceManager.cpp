@@ -111,8 +111,8 @@ std::optional<BridgedDeviceManager::DeviceInterfaceId> BridgedDeviceManager::Add
         aggregatorEndpointId = mDefaultAggregatorEntry.device->GetEndpointId();
     }
 
-    EndpointComposition bridgedNodeComposition{ aggregatorEndpointId, DataModel::EndpointCompositionPattern::kFullFamily };
-    CHIP_ERROR err = bridgedNodeEntry.Register(mEndpointIdAllocator, mProvider, bridgedNodeComposition);
+    CHIP_ERROR err =
+        bridgedNodeEntry.Register(mEndpointIdAllocator, mProvider, EndpointComposition::WithParent(aggregatorEndpointId));
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(AppServer, "Failed to register bridged node for device %s: %" CHIP_ERROR_FORMAT, deviceName.c_str(),
