@@ -17,6 +17,7 @@
  */
 
 #include "AppTask.h"
+#include "AllDevicesServer.h"
 #include "LEDManager.h"
 
 LOG_MODULE_DECLARE(app, CONFIG_CHIP_APP_LOG_LEVEL);
@@ -25,6 +26,9 @@ AppTask AppTask::sAppTask;
 
 CHIP_ERROR AppTask::Init(void)
 {
+    SetExampleButtonCallbacks([](AppEvent *) {
+        LogErrorOnFailure(PlatformMgr().ScheduleWork(chip::app::all_devices::HandleExampleAction, 0));
+    });
     ReturnErrorOnFailure(InitCommonParts());
 
     return CHIP_NO_ERROR;

@@ -88,6 +88,7 @@ BindingHandler gBindingHandler;
 std::unique_ptr<CodeDrivenDataModelProvider> gDataModelProvider;
 std::unique_ptr<RootNode> gRootNodeDevice;
 std::unique_ptr<DeviceInterface> gConstructedDevice;
+BooleanStateSensor * gContactSensor = nullptr;
 #if CONFIG_CHIP_OTA_REQUESTOR
 Clusters::OTARequestorCluster * gOTARequestorCluster = nullptr;
 #endif
@@ -248,10 +249,22 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
         });
     }
 
+    if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
+    {
+        deviceFactory.RegisterCreator("contact-sensor", []() {
+            auto created =
+                NoHooksDeviceFactory::MakeDevice<BooleanStateSensor, DeviceRegistrationEntryOfConcreteType<BooleanStateSensor>>(
+                    gTimerDelegate, Span<const DataModel::DeviceTypeEntry>(&Device::Type::kContactSensor, 1));
+            gContactSensor = created.device.get();
+            return DeviceRegistrationEntry(std::move(created));
+        });
+    }
+
     if constexpr (ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
     {
-        deviceFactory.RegisterCreator("temperature-sensor",
-                                      []() { return NoHooksDeviceFactory::MakeDevice<TelinkTemperatureSensor>(gTimerDelegate); });
+        deviceFactory.RegisterCreator("temperature-sensor", []() {
+            return NoHooksDeviceFactory::MakeDevice<TelinkTemperatureSensor>(gTimerDelegate);
+        });
     }
 
     if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING)
@@ -321,6 +334,14 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
         }
     }
 
+    if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
+    {
+        if (gContactSensor != nullptr)
+        {
+            SetLightOutput(gContactSensor->BooleanState().GetStateValue(), kMaxLightLevel / 2);
+        }
+    }
+
     gServerStarted = true;
 
     ConfigurationMgr().LogDeviceConfig();
@@ -338,6 +359,21 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
 bool IsServerStarted()
 {
     return gServerStarted;
+}
+
+void HandleExampleAction(intptr_t)
+{
+    if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
+    {
+        if (gServerStarted && gContactSensor != nullptr)
+        {
+            auto & booleanState = gContactSensor->BooleanState();
+            booleanState.SetStateValue(!booleanState.GetStateValue());
+            bool closed = booleanState.GetStateValue();
+            SetLightOutput(closed, kMaxLightLevel / 2);
+            ChipLogProgress(AppServer, "Contact state changed to %s", closed ? "CLOSED" : "OPEN");
+        }
+    }
 }
 
 CHIP_ERROR InitAllDevicesServer(CommonCaseDeviceServerInitParams & initParams)
