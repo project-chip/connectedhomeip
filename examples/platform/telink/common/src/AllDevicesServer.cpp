@@ -37,6 +37,9 @@
 #include <credentials/GroupDataProviderImpl.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <device-factory/DeviceFactory.h>
+#if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
+#include "AllDevicesAirQualitySensor.h"
+#endif
 #include <device/api/Interface.h>
 #include <device/api/allocator/ConsecutiveEndpointIdAllocator.h>
 #include <device/api/allocator/EndpointIdAllocator.h>
@@ -224,6 +227,10 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
 
     auto & deviceFactory = NoHooksDeviceFactory::GetInstance();
 
+#if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
+    RegisterAirQualitySensors(deviceFactory, gTimerDelegate, gIdentifyDelegate);
+#endif
+
     if constexpr (ALL_DEVICES_ENABLE_ON_OFF_LIGHT)
     {
         deviceFactory.RegisterCreator("on-off-light", []() {
@@ -363,6 +370,12 @@ bool IsServerStarted()
 
 void HandleExampleAction(intptr_t)
 {
+#if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
+    if (gServerStarted)
+    {
+        HandleAirQualitySensorAction();
+    }
+#endif
     if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
     {
         if (gServerStarted && gContactSensor != nullptr)

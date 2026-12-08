@@ -69,8 +69,11 @@ target_sources(app PRIVATE
                ${TELINK_COMMON}/zephyr_ext/zephyr_led_pool.c
                ${TELINK_COMMON}/zephyr_ext/zephyr_ws2812.c
                ${TELINK_COMMON}/zephyr_ext/zephyr_pm_observer.c)
-if(ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
+if(ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR OR ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR)
   target_sources(app PRIVATE ${TELINK_COMMON}/common/src/SensorManagerCommon.cpp)
+endif()
+if(ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR)
+  target_sources(app PRIVATE src/AllDevicesAirQualitySensor.cpp)
 endif()
 if(CONFIG_NET_L2_OPENTHREAD)
   target_sources(app PRIVATE
