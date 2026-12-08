@@ -180,16 +180,18 @@ CHIP_ERROR ESP32Utils::GetWiFiStationProvision(Internal::DeviceNetworkInfo & net
 
     netInfo.NetworkId              = kWiFiStationNetworkId;
     netInfo.FieldPresent.NetworkId = true;
-    memcpy(netInfo.WiFiSSID, stationConfig.sta.ssid,
-           std::min(strlen(reinterpret_cast<char *>(stationConfig.sta.ssid)) + 1, sizeof(netInfo.WiFiSSID)));
-
-    // Enforce that netInfo wifiSSID is null terminated
-    netInfo.WiFiSSID[kMaxWiFiSSIDLength] = '\0';
+    const size_t ssidLength =
+        std::min(strnlen(reinterpret_cast<const char *>(stationConfig.sta.ssid), sizeof(stationConfig.sta.ssid)),
+                 sizeof(netInfo.WiFiSSID) - 1);
+    memcpy(netInfo.WiFiSSID, stationConfig.sta.ssid, ssidLength);
+    netInfo.WiFiSSID[ssidLength] = '\0';
 
     if (includeCredentials)
     {
         static_assert(sizeof(netInfo.WiFiKey) < 255, "Our min might not fit in netInfo.WiFiKeyLen");
-        netInfo.WiFiKeyLen = static_cast<uint8_t>(std::min(strlen((char *) stationConfig.sta.password), sizeof(netInfo.WiFiKey)));
+        netInfo.WiFiKeyLen = static_cast<uint8_t>(
+            std::min(strnlen(reinterpret_cast<const char *>(stationConfig.sta.password), sizeof(stationConfig.sta.password)),
+                     sizeof(netInfo.WiFiKey)));
         memcpy(netInfo.WiFiKey, stationConfig.sta.password, netInfo.WiFiKeyLen);
     }
 
