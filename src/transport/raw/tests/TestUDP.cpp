@@ -373,4 +373,52 @@ TEST_F(TestUDP, TupleRequiredTransportFailureAndRetry)
     transportMgr.Close();
     EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
 }
+
+TEST_F(TestUDP, TupleContinuesAfterMidTupleOptionalFailure)
+{
+    FakeUDPEndPointManager manager;
+    ASSERT_SUCCESS(manager.Init(mIOContext->GetSystemLayer()));
+    auto shutdownManager = ScopeExit([&]() { manager.Shutdown(); });
+
+    IPAddress v6Addr;
+    IPAddress v4Addr;
+    ASSERT_TRUE(IPAddress::FromString("::1", v6Addr));
+    ASSERT_TRUE(IPAddress::FromString("127.0.0.1", v4Addr));
+
+    manager.mIPv6BindError = CHIP_NO_ERROR;
+    manager.mIPv4BindError = CHIP_ERROR_POSIX(EAFNOSUPPORT);
+
+    // Optional slot at index 1 fails; trailing required slot at index 2 must still initialize.
+    TransportMgr<Transport::UDP, Transport::UDP, Transport::UDP> transportMgr;
+    ASSERT_SUCCESS(
+        transportMgr.Init(Transport::UdpListenParameters(&manager).SetAddressType(IPAddressType::kIPv6).SetListenPort(5540),
+                          Transport::OptionalTransport(
+                              Transport::UdpListenParameters(&manager).SetAddressType(IPAddressType::kIPv4).SetListenPort(5540)),
+                          Transport::UdpListenParameters(&manager).SetAddressType(IPAddressType::kIPv6).SetListenPort(5541)));
+
+    auto & slot0 = transportMgr.GetTransport().GetImplAtIndex<0>();
+    auto & slot1 = transportMgr.GetTransport().GetImplAtIndex<1>();
+    auto & slot2 = transportMgr.GetTransport().GetImplAtIndex<2>();
+
+    EXPECT_EQ(slot0.GetBoundPort(), 5540u);
+    EXPECT_EQ(slot1.GetBoundPort(), 0u);
+    EXPECT_EQ(slot2.GetBoundPort(), 5541u);
+    EXPECT_TRUE(slot0.CanSendToPeer(Transport::PeerAddress::UDP(v6Addr, 5540)));
+    EXPECT_FALSE(slot1.CanSendToPeer(Transport::PeerAddress::UDP(v4Addr, 5540)));
+    EXPECT_TRUE(slot2.CanSendToPeer(Transport::PeerAddress::UDP(v6Addr, 5541)));
+    EXPECT_EQ(manager.ActiveEndPointCount(), 2u);
+
+    transportMgr.Close();
+    EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
+
+    // If a trailing required slot fails after a skipped optional slot, Tuple::Init must still fail.
+    EXPECT_EQ(
+        transportMgr.Init(Transport::UdpListenParameters(&manager).SetAddressType(IPAddressType::kIPv6).SetListenPort(5540),
+                          Transport::OptionalTransport(
+                              Transport::UdpListenParameters(&manager).SetAddressType(IPAddressType::kIPv4).SetListenPort(5540)),
+                          Transport::UdpListenParameters(&manager).SetAddressType(IPAddressType::kIPv4).SetListenPort(5541)),
+        CHIP_ERROR_POSIX(EAFNOSUPPORT));
+    transportMgr.Close();
+    EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
+}
 #endif // INET_CONFIG_ENABLE_IPV4

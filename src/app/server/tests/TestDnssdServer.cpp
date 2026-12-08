@@ -136,6 +136,7 @@ TEST_F(TestDnssdServer, IPv4AdvertisingFollowsBoundPortState)
     DnssdServer & server = DnssdServer::Instance();
     server.SetFabricTable(&fabricFixture.GetFabricTable());
     auto restoreServer = ScopeExit([&]() {
+        server.StopServer();
         server.SetSecuredIPv6Port(CHIP_PORT);
 #if INET_CONFIG_ENABLE_IPV4
         server.SetSecuredIPv4Port(CHIP_PORT);

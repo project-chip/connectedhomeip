@@ -537,7 +537,7 @@ static int OpenIOCTLSocket(int family)
         s = socket(family, SOCK_STREAM, 0);
         if (s >= 0)
         {
-            fcntl(s, F_SETFD, O_CLOEXEC);
+            fcntl(s, F_SETFD, FD_CLOEXEC);
         }
     }
     return s;
