@@ -423,6 +423,16 @@ jobs:
 
             - name: Start rootless Podman Docker-compatible socket
               run: |
+                  # On Ubuntu 24.04/26.04 runners, the default AppArmor pasta profile
+                  # blocks rootless Podman from signaling the pasta network helper on
+                  # container teardown ("rootless netns: kill network process: permission
+                  # denied"). Unload the pasta profile when present.
+                  for profile in /etc/apparmor.d/pasta /etc/apparmor.d/usr.bin.pasta; do
+                    if [ -f "${profile}" ]; then
+                      sudo ln -sf "${profile}" /etc/apparmor.d/disable/ || true
+                      sudo apparmor_parser -R "${profile}" 2>/dev/null || true
+                    fi
+                  done
                   XDG_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
                   SOCK="${XDG_DIR}/podman/podman.sock"
                   mkdir -p "${XDG_DIR}/podman"
