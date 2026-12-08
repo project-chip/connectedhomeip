@@ -82,14 +82,6 @@ not_automated:
       reason:
           Currently isn't enabled because we don't have any examples with
           conformant PICS
-    - name: TC_OCC_3_1.py
-      reason:
-          There are CI issues for the test cases that implements manually
-          controlling sensor device for the occupancy state ON/OFF change
-    - name: TC_OCC_3_2.py
-      reason:
-          There are CI issues for the test cases that implements manually
-          controlling sensor device for the occupancy state ON/OFF change
     - name: TC_AttributeBoundarySweep.py
       reason:
           Diagnostic sweep, not a certification test. It writes in-range values
