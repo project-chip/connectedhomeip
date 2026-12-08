@@ -277,4 +277,156 @@ TEST(TestPacketSourceFilter, IPv6PrefixDoesNotMatchIPv4Source)
 
 #endif // INET_CONFIG_ENABLE_IPV4
 
+#if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF && INET_CONFIG_ENABLE_IPV4
+
+// Run with at least two isolated Zephyr interfaces and no preconfigured IPv4 addresses.
+// Background address configuration must be disabled for this fixture.
+class TestZephyrPacketSourceFilter : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        net_if_foreach(
+            [](net_if * iface, void * context) {
+                auto & fixture = *static_cast<TestZephyrPacketSourceFilter *>(context);
+                if (iface->config.ip.ipv4 != nullptr)
+                {
+                    for (const auto & address : iface->config.ip.ipv4->unicast)
+                    {
+                        EXPECT_FALSE(address.ipv4.is_used);
+                        fixture.mHasExistingAddress |= address.ipv4.is_used;
+                    }
+                }
+                if (fixture.mInterfaceA == nullptr)
+                {
+                    fixture.mInterfaceA = iface;
+                }
+                else if (fixture.mInterfaceB == nullptr)
+                {
+                    fixture.mInterfaceB = iface;
+                }
+            },
+            this);
+        ASSERT_FALSE(mHasExistingAddress);
+        ASSERT_NE(mInterfaceA, nullptr);
+        ASSERT_NE(mInterfaceB, nullptr);
+
+        mReleaseConfigA = (mInterfaceA->config.ip.ipv4 == nullptr);
+        mReleaseConfigB = (mInterfaceB->config.ip.ipv4 == nullptr);
+        IPAddress address;
+        ASSERT_TRUE(IPAddress::FromString("192.168.1.10", address));
+        mAddressA = address.ToIPv4();
+        ASSERT_TRUE(IPAddress::FromString("192.168.2.10", address));
+        mAddressB = address.ToIPv4();
+        ASSERT_TRUE(IPAddress::FromString("255.255.255.0", address));
+        const in_addr netmask = address.ToIPv4();
+
+        mAddedAddressA = (net_if_ipv4_addr_add(mInterfaceA, &mAddressA, NET_ADDR_MANUAL, 0) != nullptr);
+        ASSERT_TRUE(mAddedAddressA);
+        ASSERT_TRUE(net_if_ipv4_set_netmask_by_addr(mInterfaceA, &mAddressA, &netmask));
+        mAddedAddressB = (net_if_ipv4_addr_add(mInterfaceB, &mAddressB, NET_ADDR_MANUAL, 0) != nullptr);
+        ASSERT_TRUE(mAddedAddressB);
+        ASSERT_TRUE(net_if_ipv4_set_netmask_by_addr(mInterfaceB, &mAddressB, &netmask));
+    }
+
+    void TearDown() override
+    {
+        if (mAddedAddressA)
+        {
+            EXPECT_TRUE(net_if_ipv4_addr_rm(mInterfaceA, &mAddressA));
+        }
+        if (mAddedAddressB)
+        {
+            EXPECT_TRUE(net_if_ipv4_addr_rm(mInterfaceB, &mAddressB));
+        }
+        if (mReleaseConfigA && mInterfaceA->config.ip.ipv4 != nullptr)
+        {
+            EXPECT_EQ(net_if_config_ipv4_put(mInterfaceA), 0);
+        }
+        if (mReleaseConfigB && mInterfaceB->config.ip.ipv4 != nullptr)
+        {
+            EXPECT_EQ(net_if_config_ipv4_put(mInterfaceB), 0);
+        }
+    }
+
+    IPPacketInfo PacketOnInterfaceA(const char * source)
+    {
+        return MakePacketInfo(source, "192.168.1.10", InterfaceId(net_if_get_by_iface(mInterfaceA)));
+    }
+
+    net_if * mInterfaceA = nullptr;
+    net_if * mInterfaceB = nullptr;
+    in_addr mAddressA{};
+    in_addr mAddressB{};
+    bool mAddedAddressA = false;
+    bool mAddedAddressB = false;
+
+private:
+    bool mHasExistingAddress = false;
+    bool mReleaseConfigA     = false;
+    bool mReleaseConfigB     = false;
+};
+
+TEST_F(TestZephyrPacketSourceFilter, AcceptsIPv4OnReceivingInterface)
+{
+    EXPECT_TRUE(IsFromZephyrOnLinkSubnet(PacketOnInterfaceA("192.168.1.20")));
+}
+
+TEST_F(TestZephyrPacketSourceFilter, RejectsIPv4OffSubnet)
+{
+    EXPECT_FALSE(IsFromZephyrOnLinkSubnet(PacketOnInterfaceA("198.51.100.7")));
+}
+
+TEST_F(TestZephyrPacketSourceFilter, RejectsIPv4MatchingOnlyOtherInterface)
+{
+    EXPECT_FALSE(IsFromZephyrOnLinkSubnet(PacketOnInterfaceA("192.168.2.20")));
+}
+
+TEST_F(TestZephyrPacketSourceFilter, ChecksLaterInterfacesWhenInterfaceUnknown)
+{
+    auto info      = PacketOnInterfaceA("192.168.2.20");
+    info.Interface = InterfaceId::Null();
+    EXPECT_TRUE(IsFromZephyrOnLinkSubnet(info));
+}
+
+TEST_F(TestZephyrPacketSourceFilter, RejectsIPv4WhenNoInterfaceMatches)
+{
+    auto info      = PacketOnInterfaceA("198.51.100.7");
+    info.Interface = InterfaceId::Null();
+    EXPECT_FALSE(IsFromZephyrOnLinkSubnet(info));
+}
+
+TEST_F(TestZephyrPacketSourceFilter, RejectsInvalidInterfaceIndex)
+{
+    int invalidIndex = 1;
+    while (net_if_get_by_index(invalidIndex) != nullptr)
+    {
+        ++invalidIndex;
+    }
+    auto info      = PacketOnInterfaceA("192.168.1.20");
+    info.Interface = InterfaceId(invalidIndex);
+    EXPECT_FALSE(IsFromZephyrOnLinkSubnet(info));
+}
+
+TEST_F(TestZephyrPacketSourceFilter, RejectsIPv4WithoutConfiguredAddress)
+{
+    ASSERT_TRUE(net_if_ipv4_addr_rm(mInterfaceA, &mAddressA));
+    mAddedAddressA = false;
+    EXPECT_FALSE(IsFromZephyrOnLinkSubnet(PacketOnInterfaceA("192.168.1.20")));
+    EXPECT_FALSE(IsFromZephyrOnLinkSubnet(PacketOnInterfaceA("192.168.2.20")));
+}
+
+TEST_F(TestZephyrPacketSourceFilter, UsesConfiguredIPv4Netmask)
+{
+    IPAddress address;
+    ASSERT_TRUE(IPAddress::FromString("255.255.255.128", address));
+    const in_addr netmask = address.ToIPv4();
+    ASSERT_TRUE(net_if_ipv4_set_netmask_by_addr(mInterfaceA, &mAddressA, &netmask));
+
+    EXPECT_TRUE(IsFromZephyrOnLinkSubnet(PacketOnInterfaceA("192.168.1.126")));
+    EXPECT_FALSE(IsFromZephyrOnLinkSubnet(PacketOnInterfaceA("192.168.1.129")));
+}
+
+#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF && INET_CONFIG_ENABLE_IPV4
+
 } // namespace
