@@ -229,10 +229,11 @@ CHIP_ERROR PushAVTransport::ConfigureRecorderSettings(const TransportOptionsStru
     }
     if (transportOptions.containerOptions.CMAFContainerOptions.HasValue())
     {
-        mClipInfo.mTrackName = std::string(transportOptions.containerOptions.CMAFContainerOptions.Value().trackName.Value().data(),
-                                           transportOptions.containerOptions.CMAFContainerOptions.Value().trackName.Value().size());
-        mClipInfo.mChunkDurationMs   = transportOptions.containerOptions.CMAFContainerOptions.Value().chunkDuration;
-        mClipInfo.mSegmentDurationMs = transportOptions.containerOptions.CMAFContainerOptions.Value().segmentDuration;
+        const auto & cmafOptions     = transportOptions.containerOptions.CMAFContainerOptions.Value();
+        mClipInfo.mTrackName         = std::string(cmafOptions.trackName.Value().data(), cmafOptions.trackName.Value().size());
+        mClipInfo.mChunkDurationMs   = cmafOptions.chunkDuration;
+        mClipInfo.mSegmentDurationMs = cmafOptions.segmentDuration;
+        mClipInfo.mUploadManifest    = cmafOptions.CMAFInterface != CMAFInterfaceEnum::kInterface1;
     }
 
     mTransportTriggerType = transportOptions.triggerOptions.triggerType;

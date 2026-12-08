@@ -171,6 +171,23 @@ def _make_handler(stop_event: threading.Event, state: dict):
                 self.wfile.write(body)
                 return
 
+            if self.path.startswith("/404_home_not_found_no_ct"):
+                body = b'{"status": "failed", "error": "home not found"}'
+                self.send_response(404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.startswith("/404_html_route"):
+                body = b"<!doctype html><title>404 Not Found</title>"
+                self.send_response(404)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -252,6 +269,22 @@ class TestCHIPTestBase(unittest.TestCase):
             home.query_api("missing_endpoint")
         self.assertIsNotNone(ctx.exception.response)
         self.assertEqual(ctx.exception.response.status_code, 404)
+
+    def test_query_api_404_preserves_streamed_error_body(self):
+        home = self._make_home()
+        with self.assertRaises(requests.exceptions.HTTPError) as ctx_json:
+            home.query_api("404_home_not_found_no_ct")
+        self.assertEqual(ctx_json.exception.response.status_code, 404)
+        self.assertEqual(
+            ctx_json.exception.response.json(),
+            {"status": "failed", "error": "home not found"},
+        )
+        self.assertIn("home not found", ctx_json.exception.response.text)
+
+        with self.assertRaises(requests.exceptions.HTTPError) as ctx_html:
+            home.query_api("404_html_route")
+        self.assertEqual(ctx_html.exception.response.status_code, 404)
+        self.assertIn("404 Not Found", ctx_html.exception.response.text)
 
     def test_wait_for_device_output_stalled_headers(self):
         self.state["log_mode"] = "stalled_headers"
@@ -442,6 +475,20 @@ class TestCHIPTestBase(unittest.TestCase):
         with self.assertRaises(ValueError):
             home.execute_device_cmd("dev-00000000-xxxx", "echo ok", stream=True, check=True)
         self.assertEqual(self.state["requests"], [])
+
+    def test_execute_device_cmd_forwards_custom_timeout(self):
+        home = self._make_home()
+        self.state["device_cmd_response"] = {"return_code": 0, "output": "ok\n"}
+        with mock.patch.object(self.mod.requests, "get", wraps=self.mod.requests.get) as get_mock:
+            ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok", timeout=20.0)
+            self.assertEqual(ret, {"return_code": 0, "output": "ok\n"})
+            self.assertEqual(get_mock.call_args.kwargs["timeout"], 20.0)
+            self.assertFalse(get_mock.call_args.kwargs["stream"])
+
+            with home.execute_device_cmd("dev-00000000-xxxx", "echo ok", stream=True, timeout=20.0) as stream_ret:
+                self.assertEqual(stream_ret.json(), {"return_code": 0, "output": "ok\n"})
+            self.assertEqual(get_mock.call_args.kwargs["timeout"], (20.0, None))
+            self.assertTrue(get_mock.call_args.kwargs["stream"])
 
     def test_run_checked_device_cmd_delegates_and_formats_description(self):
         home = self._make_home()

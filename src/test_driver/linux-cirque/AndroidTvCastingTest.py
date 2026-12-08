@@ -23,7 +23,6 @@ import socket
 import struct
 import subprocess
 import sys
-import threading
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
@@ -854,7 +853,6 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self._guest_net_by_id, self._guest_net_by_apk = _snapshot_guest_endpoints(raw_cfg)
         self._active_ips: dict[str, str] = {}
         self._applied_wifi_routes: dict[str, str] = {}
-        self._state_lock = threading.Lock()
         super().__init__(CIRQUE_URL, raw_cfg)
         self.logger = logger
 
@@ -938,21 +936,14 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         )
 
     def _record_active_wifi_ip(self, container_id: str, active_ip: str) -> None:
-        lock = getattr(self, '_state_lock', None)
-        if lock is None:
-            lock = threading.Lock()
-            self._state_lock = lock
-        with lock:
-            if not hasattr(self, '_active_ips'):
-                self._active_ips = {}
-            if not hasattr(self, '_applied_wifi_routes'):
-                self._applied_wifi_routes = {}
-            self._active_ips[container_id] = active_ip
-            should_apply = self._applied_wifi_routes.get(container_id) != active_ip
-        if should_apply:
+        if not hasattr(self, '_active_ips'):
+            self._active_ips = {}
+        if not hasattr(self, '_applied_wifi_routes'):
+            self._applied_wifi_routes = {}
+        self._active_ips[container_id] = active_ip
+        if self._applied_wifi_routes.get(container_id) != active_ip:
             self._apply_emulator_wifi_routes(container_id, active_ip)
-            with lock:
-                self._applied_wifi_routes[container_id] = active_ip
+            self._applied_wifi_routes[container_id] = active_ip
             self.logger.info('Emulator %s WIFI CONNECTED ready with IP %s', container_id, active_ip)
 
     def _ensure_emulator_wifi_ready(self, container_id, expected_ip=None, timeout_sec=30.0):
@@ -963,7 +954,9 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         )
         status_cmd = (
             'timeout 15 adb shell "cmd wifi status; printf \'\\n__CIRQUE_CONN__\\n\'; '
-            'dumpsys connectivity | grep -E \'NetworkAgentInfo|WIFI.*CONNECTED|WIFI.*state:[[:space:]]*CONNECTED\''
+            'dumpsys connectivity | grep -E '
+            '\'NetworkAgentInfo|WIFI.*CONNECTED|WIFI.*state:[[:space:]]*CONNECTED'
+            '|^[[:space:]]*(Network Connectivity Log|ConnectivityService events|mEventLog|Historical)\''
             ' | head -n 40 || true; '
             'printf \'\\n__CIRQUE_IP__\\n\'; ip -4 addr show dev wlan0"'
         )
@@ -1080,15 +1073,14 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self.logger.error('Timeout waiting for CastingPlayer discovery')
         return False
 
-    def _wait_for_logcat(self, container_id, pattern, timeout_sec, since_timestamp=None, error_pattern=None):
+    def _wait_for_logcat(self, container_id, pattern, timeout_sec, error_pattern=None):
         start_time = time.monotonic()
-        since_arg = f' --since {shlex.quote(str(since_timestamp))}' if since_timestamp else ''
         compiled_pattern = re.compile(pattern)
         compiled_error = re.compile(error_pattern) if error_pattern else None
         query_pattern = f'{pattern}|{error_pattern}' if error_pattern else pattern
         quoted_pattern = shlex.quote(query_pattern)
         while time.monotonic() - start_time < timeout_sec:
-            res = self.execute_device_cmd(container_id, f'timeout 15 adb logcat -d -e {quoted_pattern}{since_arg}')
+            res = self.execute_device_cmd(container_id, f'timeout 15 adb logcat -d -e {quoted_pattern}')
             if str(res['return_code']) != '0':
                 time.sleep(2)
                 continue
@@ -1312,44 +1304,10 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
     def _init_and_connect_casting_emulators(self, devices) -> None:
         if not devices:
             return
-        boot_budget_sec = ANDROID_BOOT_TIMEOUT_SEC + 60.0
-        errors: list[Exception] = []
-        errors_lock = threading.Lock()
-
-        def init_worker(dev: dict) -> None:
-            try:
-                self._init_single_casting_emulator(dev)
-            except Exception as err:  # Re-raised on the main thread below.
-                with errors_lock:
-                    errors.append(err)
-
-        # Daemon threads rather than a ThreadPoolExecutor: executor workers are joined at
-        # interpreter exit, so a worker stuck in a long REST/device command after a timeout,
-        # sibling failure or SIGTERM would hold the test process open and eat the cleanup budget.
-        workers = {
-            dev.get('id', '?'): threading.Thread(
-                target=init_worker, args=(dev,), name=f'casting-init-{dev.get("id", "?")}', daemon=True
-            )
-            for dev in devices
-        }
-        for worker in workers.values():
-            worker.start()
-        deadline = time.monotonic() + boot_budget_sec
-        while True:
-            with errors_lock:
-                first_error = errors[0] if errors else None
-            if first_error is not None:
-                raise first_error
-            pending_ids = [dev_id for dev_id, worker in workers.items() if worker.is_alive()]
-            if not pending_ids:
-                return
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self.assertTrue(
-                    False,
-                    f'Timed out after {boot_budget_sec:.1f}s waiting for emulators {pending_ids}',
-                )
-            workers[pending_ids[0]].join(min(remaining, 0.05))
+        # Boot emulators sequentially rather than concurrently so two SwiftShader
+        # guests do not contend for CPU during cold boot and trip the boot timeout.
+        for dev in devices:
+            self._init_single_casting_emulator(dev)
 
     def _verify_casting_pcap_oracles(self, tv_server, casting_client) -> None:
         self.logger.info('Checking pcap for oracles')
