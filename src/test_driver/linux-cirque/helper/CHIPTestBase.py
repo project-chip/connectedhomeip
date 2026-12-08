@@ -41,6 +41,8 @@ REQUEST_TIMEOUT_SEC = 600
 CLEANUP_TOTAL_TIMEOUT_SEC = 25
 # Minimum time reserved within CLEANUP_TOTAL_TIMEOUT_SEC for destroy_home().
 DESTROY_HOME_TIMEOUT_SEC = 10
+# Per-command timeout cap for optional teardown exports (e.g. Thread keys).
+OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC = 15
 
 
 class _RequestDeadlineExceeded(requests.exceptions.Timeout):
@@ -253,7 +255,8 @@ class CHIPVirtualHome:
         """Execute a device command, optionally requiring a successful exit status."""
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
-        self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
+        if self.logger is not None:
+            self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
         ret = requests.get(self._build_request_url('device_cmd', [self.home_id, device_id, cmd]),
                            params={'stream': stream},
                            stream=stream,
@@ -266,15 +269,19 @@ class CHIPVirtualHome:
         command_ret_code = ret_struct.get('return_code', None)
         if command_ret_code is None:
             # could be 0
-            self.logger.error("cannot get command return code")
+            if self.logger is not None:
+                self.logger.error("cannot get command return code")
             raise Exception("cannot get command return code")
-        self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
+        if self.logger is not None:
+            self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
         command_output = ret_struct.get('output', None)
         if command_output is None:
             # could be empty string
-            self.logger.error("cannot get command output")
+            if self.logger is not None:
+                self.logger.error("cannot get command output")
             raise Exception("cannot get command output")
-        self.logger.info("command output: \n%s", ret_struct.get('output', ''))
+        if self.logger is not None:
+            self.logger.info("command output: \n%s", ret_struct.get('output', ''))
         if check:
             label = check_description if check_description is not None else f"Command {cmd!r}"
             self.assertEqual(
@@ -555,12 +562,103 @@ class CHIPVirtualHome:
         self.ap_devices = [device for device in self.device_config.values()
                            if device['type'] == 'wifi_ap']
 
+    def _optional_cmd_timeout(self, deadline: float | None = None,
+                              cap: float = OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC) -> float | None:
+        """Returns a bounded per-command timeout, or None if the deadline has expired."""
+        effective_deadline = deadline
+        if self._cleanup_deadline is not None:
+            effective_deadline = (
+                self._cleanup_deadline
+                if effective_deadline is None
+                else min(effective_deadline, self._cleanup_deadline)
+            )
+        if effective_deadline is None:
+            return cap
+        remaining = effective_deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        return min(cap, remaining)
+
+    def _save_thread_network_keys(self, log_dir, deadline: float | None = None):
+        out_dir = os.environ.get("CIRQUE_PCAP_DIR") or log_dir
+        if not out_dir or not os.path.isdir(out_dir):
+            return
+        candidates = list(getattr(self, "thread_devices", []) or [])
+        seen_ids = {d.get("id") for d in candidates if isinstance(d, dict)}
+        for dev in getattr(self, "non_ap_devices", []) or []:
+            if isinstance(dev, dict) and dev.get("id") not in seen_ids:
+                if dev.get("type") == "ThreadBorderRouter" or "Thread" in str(
+                    dev.get("capability", "")
+                ):
+                    candidates.append(dev)
+                    seen_ids.add(dev.get("id"))
+        if not candidates:
+            return
+        try:
+            from cirque.pcap.thread_keys import parse_ot_ctl_output, write_thread_key_files
+        except ImportError:
+            return
+
+        parsed = {}
+        for dev in candidates:
+            dev_id = dev.get("id") if isinstance(dev, dict) else None
+            if not dev_id:
+                continue
+            cmd_timeout = self._optional_cmd_timeout(deadline)
+            if cmd_timeout is None:
+                if self.logger is not None:
+                    self.logger.warning("Cleanup deadline reached; skipping Thread network key export")
+                return
+            try:
+                res = self.execute_device_cmd(
+                    dev_id,
+                    'sh -c "ot-ctl dataset active -x 2>/dev/null; '
+                    'ot-ctl dataset active 2>/dev/null; '
+                    'ot-ctl networkkey 2>/dev/null"',
+                    timeout=cmd_timeout,
+                )
+                raw_out = res.get("output", "") if isinstance(res, dict) else ""
+                info = parse_ot_ctl_output(raw_out)
+                if info.get("network_key"):
+                    parsed = info
+                    break
+            except Exception as exc:
+                if self.logger is not None:
+                    self.logger.warning(
+                        "Failed to query Thread active dataset on %s: %s",
+                        self.get_device_pretty_id(dev_id),
+                        exc,
+                    )
+                continue
+
+        if not parsed.get("network_key"):
+            if self.logger is not None:
+                self.logger.warning(
+                    "Could not query active Thread network key from any candidate device; skipping key file export"
+                )
+            return
+
+        try:
+            write_thread_key_files(
+                out_dir,
+                network_key=parsed["network_key"],
+                pan_id=parsed.get("pan_id"),
+                ext_pan_id=parsed.get("ext_pan_id", ""),
+                channel=parsed.get("channel"),
+                dataset_tlvs_hex=parsed.get("dataset_tlvs_hex", ""),
+            )
+        except (OSError, ValueError) as exc:
+            if self.logger is not None:
+                self.logger.warning("Failed to save Thread network keys: %s", exc)
+
     def save_device_logs(self, timeout=REQUEST_TIMEOUT_SEC, deadline=None):
         timestamp = int(time.time())
         log_dir = os.environ.get("DEVICE_LOG_DIR")
         if log_dir is not None and not os.path.exists(log_dir):
-            os.makedirs("logs")
+            os.makedirs(log_dir, exist_ok=True)
 
+        # Save primary device logs first so a SIGTERM (_TestTerminated) during
+        # optional Thread key export never drops device logs.
         for device in self.non_ap_devices:
             if deadline is not None and time.monotonic() >= deadline:
                 if self.logger is not None:
@@ -583,6 +681,9 @@ class CHIPVirtualHome:
                 self.logger.debug("device log name: \n%s", f_name)
             with open(os.path.join(log_dir, f_name), 'wb') as fp:
                 fp.write(ret_log)
+
+        if log_dir is not None and deadline is None and self._cleanup_deadline is None:
+            self._save_thread_network_keys(log_dir)
 
     def start_wpa_supplicant(self, device_id: str) -> dict:
         """Start the station's supplicant with its control socket and D-Bus API."""
