@@ -40,12 +40,14 @@ public:
 
     CHIP_ERROR Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder) override;
 
-    /// The delegate owns the Movable value. The application calls this after changing it so that
-    /// the cluster data version is increased and subscribers are notified.
+    /// The delegate owns the attribute values below. The application calls the matching method after
+    /// changing a value so that the cluster data version is increased and subscribers are notified.
+    void NotifyAcceptHeaderChanged() { NotifyAttributeChanged(ContentLauncher::Attributes::AcceptHeader::Id); }
+    void NotifySupportedStreamingProtocolsChanged()
+    {
+        NotifyAttributeChanged(ContentLauncher::Attributes::SupportedStreamingProtocols::Id);
+    }
     void NotifyMovableChanged() { NotifyAttributeChanged(ContentLauncher::Attributes::Movable::Id); }
-
-    /// The delegate owns the Presets list. The application calls this after changing it so that
-    /// the cluster data version is increased and subscribers are notified.
     void NotifyPresetsChanged() { NotifyAttributeChanged(ContentLauncher::Attributes::Presets::Id); }
 
 private:

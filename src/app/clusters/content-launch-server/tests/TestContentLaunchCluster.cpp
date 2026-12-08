@@ -18,6 +18,7 @@
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <pw_unit_test/framework.h>
 
+#include <app/data-model-provider/tests/ReadTesting.h>
 #include <app/server-cluster/testing/ClusterTester.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <app/server-cluster/testing/ValidateGlobalAttributes.h>
@@ -27,6 +28,7 @@
 #include <clusters/ContentLauncher/Structs.h>
 #include <lib/support/Span.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -272,26 +274,44 @@ TEST_F(TestContentLaunchCluster, ReadAttributeOfDisabledFeatureIsUnsupported)
               Status::UnsupportedAttribute);
 }
 
-TEST_F(TestContentLaunchCluster, NotifyMovableChangedReportsTheAttribute)
+// ReadAttribute is only called for attributes in the attribute list, so the `default:` branch is not reachable
+// through ClusterTester. Exercise it directly with an attribute id the cluster does not define.
+TEST_F(TestContentLaunchCluster, ReadUnknownAttributeReturnsUnsupportedAttribute)
 {
-    const DataVersion initialVersion = CurrentDataVersion();
+    ReadOperation readOperation(kTestEndpointId, ContentLauncher::Id, 0xFFF0);
+    const Access::SubjectDescriptor subjectDescriptor = mClusterTester.GetCommandHandler().GetSubjectDescriptor();
+    readOperation.SetSubjectDescriptor(subjectDescriptor);
 
-    mCluster.NotifyMovableChanged();
-
-    EXPECT_NE(CurrentDataVersion(), initialVersion);
-    EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::Movable::Id));
-    EXPECT_FALSE(mClusterTester.IsAttributeDirty(Attributes::Presets::Id));
+    std::unique_ptr<AttributeValueEncoder> encoder = readOperation.StartEncoding();
+    DataModel::ActionReturnStatus status           = mCluster.ReadAttribute(readOperation.GetRequest(), *encoder);
+    EXPECT_EQ(status.GetStatusCode().GetStatus(), Status::UnsupportedAttribute);
 }
 
-TEST_F(TestContentLaunchCluster, NotifyPresetsChangedReportsTheAttribute)
+TEST_F(TestContentLaunchCluster, NotifyChangedReportsOnlyTheGivenAttribute)
 {
-    const DataVersion initialVersion = CurrentDataVersion();
+    struct Notifier
+    {
+        AttributeId attributeId;
+        void (ContentLaunchCluster::*notify)();
+    };
+    const Notifier kNotifiers[] = {
+        { Attributes::AcceptHeader::Id, &ContentLaunchCluster::NotifyAcceptHeaderChanged },
+        { Attributes::SupportedStreamingProtocols::Id, &ContentLaunchCluster::NotifySupportedStreamingProtocolsChanged },
+        { Attributes::Movable::Id, &ContentLaunchCluster::NotifyMovableChanged },
+        { Attributes::Presets::Id, &ContentLaunchCluster::NotifyPresetsChanged },
+    };
 
-    mCluster.NotifyPresetsChanged();
+    for (const Notifier & notifier : kNotifiers)
+    {
+        mClusterTester.GetDirtyList().clear();
+        const DataVersion initialVersion = CurrentDataVersion();
 
-    EXPECT_NE(CurrentDataVersion(), initialVersion);
-    EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::Presets::Id));
-    EXPECT_FALSE(mClusterTester.IsAttributeDirty(Attributes::Movable::Id));
+        (mCluster.*notifier.notify)();
+
+        EXPECT_NE(CurrentDataVersion(), initialVersion);
+        EXPECT_EQ(mClusterTester.GetDirtyList().size(), 1u);
+        EXPECT_TRUE(mClusterTester.IsAttributeDirty(notifier.attributeId));
+    }
 }
 
 } // namespace

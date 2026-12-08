@@ -102,9 +102,11 @@ public:
     }
 
     /// Encodes the AcceptHeader list attribute. Called on every read of the attribute.
+    /// Call ContentLaunchCluster::NotifyAcceptHeaderChanged() when the list changes.
     virtual CHIP_ERROR HandleGetAcceptHeaderList(app::AttributeValueEncoder & aEncoder) = 0;
 
     /// Returns the SupportedStreamingProtocols attribute value. Called on every read of the attribute.
+    /// Call ContentLaunchCluster::NotifySupportedStreamingProtocolsChanged() when the value changes.
     virtual uint32_t HandleGetSupportedStreamingProtocols() = 0;
 
     /// Returns the Movable attribute value. Called on every read of the attribute.
@@ -113,6 +115,10 @@ public:
 
     /// Encodes the Presets list attribute. Called on every read of the attribute.
     /// Call ContentLaunchCluster::NotifyPresetsChanged() when the list changes.
+    ///
+    /// The default encodes an empty list, which is only valid while the Presets feature is not set.
+    /// A delegate that sets the Presets feature must override this method and encode 1 to 255 entries
+    /// with unique PresetID and unique PresetName values.
     virtual CHIP_ERROR HandleGetPresets(app::AttributeValueEncoder & aEncoder) { return aEncoder.EncodeEmptyList(); }
 
     bool HasFeature(chip::EndpointId endpoint, Feature feature)
