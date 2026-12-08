@@ -205,11 +205,30 @@ CHIP_ERROR BdxOTASession::OnMessageToSend(TransferSession::OutputEvent & event)
     else if (event.msgTypeData.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
     {
         mExchangeCtx = nullptr;
-        EndSession(mAbortError == CHIP_NO_ERROR ? CHIP_ERROR_INTERNAL : mAbortError);
+        CHIP_ERROR endError = (mAbortError == CHIP_NO_ERROR) ? CHIP_ERROR_INTERNAL : mAbortError;
         if (mReserveTransferAfterStatusReport && mOwner != nullptr)
         {
-            // EndSession() detached this session, so this reserves a new one for the restarted download from offset 0.
-            LogErrorOnFailure(mOwner->PrepareForTransfer(mFabricIndex, mNodeId));
+            // The delegate threw from handleBDXTransferSessionBegin to reject the offset, and the requestor restarts from
+            // offset 0. Reserving the replacement cancels this session without handleBDXTransferSessionEnd, which a
+            // delegate would take as a failed transfer; that callback comes only if the replacement cannot be reserved.
+            CHIP_ERROR reserveErr = mOwner->PrepareForTransfer(mFabricIndex, mNodeId);
+            if (reserveErr != CHIP_NO_ERROR)
+            {
+                LogErrorOnFailure(reserveErr);
+                if (mFinished)
+                {
+                    // PrepareForTransfer() already cancelled and detached this session before failing.
+                    NotifyTransferSessionEnd(endError);
+                }
+                else
+                {
+                    EndSession(endError);
+                }
+            }
+        }
+        else
+        {
+            EndSession(endError);
         }
     }
     return err;
@@ -243,7 +262,8 @@ CHIP_ERROR BdxOTASession::OnTransferSessionBegin(TransferSession::OutputEvent & 
                                                              "(JLjava/lang/String;J)V", &handleBDXTransferSessionBeginMethod);
     VerifyOrReturnError(err == CHIP_NO_ERROR, err, ChipLogError(Controller, "Could not find handleBDXTransferSessionBegin method"));
 
-    // From here on Java may have allocated per-transfer resources, so it must get exactly one handleBDXTransferSessionEnd.
+    // From here on Java may have allocated per-transfer resources, so it must get exactly one handleBDXTransferSessionEnd,
+    // unless it throws to reject a non-zero offset and the restart from offset 0 is reserved in this session's place.
     mBeginNotified = true;
     env->CallVoidMethod(mOtaDelegate, handleBDXTransferSessionBeginMethod, static_cast<jlong>(mNodeId), fileDesignator.jniValue(),
                         static_cast<jlong>(offset));

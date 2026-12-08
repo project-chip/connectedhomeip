@@ -113,7 +113,8 @@ public interface OTAProviderDelegate {
    * @param offset byte offset in the image at which the requestor asks the transfer to start. The
    *     data returned by {@link #handleBDXQuery} must start at this offset. A delegate that cannot
    *     serve the image from a non-zero offset throws an exception, which rejects the transfer with
-   *     START_OFFSET_NOT_SUPPORTED.
+   *     START_OFFSET_NOT_SUPPORTED. That rejected transfer does not get {@link
+   *     #handleBDXTransferSessionEnd}; the requestor restarts the download from offset 0.
    */
   public void handleBDXTransferSessionBegin(long nodeId, String fileDesignator, long offset);
 
