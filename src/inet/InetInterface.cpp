@@ -526,6 +526,23 @@ CHIP_ERROR InterfaceId::InterfaceNameToId(const char * intfName, InterfaceId & i
 
 static int sIOCTLSocket = -1;
 
+static int OpenIOCTLSocket(int family)
+{
+    int s;
+#ifdef SOCK_CLOEXEC
+    s = socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s < 0)
+#endif
+    {
+        s = socket(family, SOCK_STREAM, 0);
+        if (s >= 0)
+        {
+            fcntl(s, F_SETFD, O_CLOEXEC);
+        }
+    }
+    return s;
+}
+
 /**
  * @brief   Returns a global general purpose socket useful for invoking certain network IOCTLs.
  *
@@ -535,17 +552,15 @@ int GetIOCTLSocket()
 {
     if (sIOCTLSocket == -1)
     {
-        int s;
-#ifdef SOCK_CLOEXEC
-        s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        int s = OpenIOCTLSocket(AF_INET6);
+#if INET_CONFIG_ENABLE_IPV4
         if (s < 0)
-#endif
         {
-            s = socket(AF_INET, SOCK_STREAM, 0);
-            fcntl(s, F_SETFD, O_CLOEXEC);
+            s = OpenIOCTLSocket(AF_INET);
         }
+#endif
 
-        if (!__sync_bool_compare_and_swap(&sIOCTLSocket, -1, s))
+        if (s >= 0 && !__sync_bool_compare_and_swap(&sIOCTLSocket, -1, s))
         {
             close(s);
         }

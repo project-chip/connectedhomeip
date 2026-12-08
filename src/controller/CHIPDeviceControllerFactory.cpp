@@ -176,44 +176,45 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
     // The logic below expects IPv6 to be at index 0 of this tuple. Keep that logic in sync with
     // this code.
     //
-    ReturnErrorOnFailure(stateParams.transportMgr->Init(Transport::UdpListenParameters(stateParams.udpEndPointManager)
-                                                            .SetAddressType(Inet::IPAddressType::kIPv6)
-                                                            .SetListenPort(params.listenPort)
+    ReturnErrorOnFailure(
+        stateParams.transportMgr->Init(Transport::UdpListenParameters(stateParams.udpEndPointManager)
+                                           .SetAddressType(Inet::IPAddressType::kIPv6)
+                                           .SetListenPort(params.listenPort)
 #if INET_CONFIG_ENABLE_IPV4
-                                                            ,
-                                                        //
-                                                        // The logic below expects IPv4 to be at index 1 of this tuple,
-                                                        // if it's enabled. Keep that logic in sync with this code.
-                                                        //
-                                                        Transport::UdpListenParameters(stateParams.udpEndPointManager)
-                                                            .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                            .SetListenPort(params.listenPort)
+                                           ,
+                                       //
+                                       // The logic below expects IPv4 to be at index 1 of this tuple,
+                                       // if it's enabled. Keep that logic in sync with this code.
+                                       //
+                                       Transport::OptionalTransport(Transport::UdpListenParameters(stateParams.udpEndPointManager)
+                                                                        .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                                        .SetListenPort(params.listenPort))
 #endif
 #if CONFIG_NETWORK_LAYER_BLE
-                                                            ,
-                                                        Transport::BleListenParameters(stateParams.bleLayer)
+                                           ,
+                                       Transport::BleListenParameters(stateParams.bleLayer)
 #endif
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
-                                                            ,
-                                                        tcpListenParams
+                                           ,
+                                       tcpListenParams
 #if INET_CONFIG_ENABLE_IPV4
-                                                        ,
-                                                        Transport::TcpListenParameters(stateParams.tcpEndPointManager)
-                                                            .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                            .SetListenPort(params.listenPort)
-                                                            .SetServerListenEnabled(params.enableTCPServer)
+                                       ,
+                                       Transport::OptionalTransport(Transport::TcpListenParameters(stateParams.tcpEndPointManager)
+                                                                        .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                                        .SetListenPort(params.listenPort)
+                                                                        .SetServerListenEnabled(params.enableTCPServer))
 #endif
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
-                                                            ,
-                                                        Transport::WiFiPAFListenParameters()
+                                           ,
+                                       Transport::WiFiPAFListenParameters()
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_NFC_BASED_COMMISSIONING
-                                                            ,
-                                                        Transport::NfcListenParameters(nullptr)
+                                           ,
+                                       Transport::NfcListenParameters(nullptr)
 #endif
-                                                            ,
-                                                        Transport::ProxyListenParameters(stateParams.systemLayer)));
+                                           ,
+                                       Transport::ProxyListenParameters(stateParams.systemLayer)));
 
     // TODO(#16231): All the new'ed state above/below in this method is never properly released or null-checked!
     stateParams.sessionMgr                = chip::Platform::New<SessionManager>();
