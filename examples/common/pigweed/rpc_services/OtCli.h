@@ -21,6 +21,7 @@
 #if CHIP_ENABLE_OPENTHREAD
 #include <openthread/cli.h>
 #include <openthread/instance.h>
+#include <platform/OpenThread/OpenThreadUtils.h>
 
 static_assert(OPENTHREAD_API_VERSION >= 85, "Invalid Open Thread version");
 #endif // CHIP_ENABLE_OPENTHREAD
@@ -60,7 +61,11 @@ private:
         {
             return;
         }
+#if OPENTHREAD_API_VERSION >= 630
+        otCliInit(chip::DeviceLayer::Internal::GetOrInitOpenThreadSingleInstance(), &OnOtCliOutput, this);
+#else
         otCliInit(otInstanceInitSingle(), &OnOtCliOutput, this);
+#endif // OPENTHREAD_API_VERSION >= 630
         mInitComplete = true;
     }
 
