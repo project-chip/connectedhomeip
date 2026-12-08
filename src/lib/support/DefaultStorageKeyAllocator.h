@@ -208,6 +208,14 @@ public:
                                          static_cast<uint32_t>(extendedPanId >> 32), static_cast<uint32_t>(extendedPanId));
     }
 
+    // Thread Border Router Management
+
+    // Present while the active dataset set via SetActiveDatasetRequest on the endpoint is not committed.
+    static StorageKeyName ThreadBorderRouterManagementUncommittedDataset(EndpointId endpoint)
+    {
+        return StorageKeyName::Formatted("g/tbrm/%x/ud", endpoint);
+    }
+
     // Network Identity Management
 
     static StorageKeyName NetworkIdentityManagementAdministratorSecret() { return StorageKeyName::FromConst("g/nim/nass"); }

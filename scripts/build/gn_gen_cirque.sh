@@ -71,7 +71,20 @@ env
 
 cd "${ROOT_PATH:-$CHIP_ROOT}"
 
-if [[ "${GITHUB_ACTION_RUN:-0}" != "1" ]]; then
+IS_CI=false
+if [[ "${GITHUB_ACTION_RUN:-0}" == "1" ]]; then
+    IS_CI=true
+else
+    case "${CI:-}" in
+        "" | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo] | [Oo][Ff][Ff])
+            ;;
+        *)
+            IS_CI=true
+            ;;
+    esac
+fi
+
+if [[ "$IS_CI" != true ]]; then
     echo "Ensure submodules for Linux builds are checked out"
     ./scripts/checkout_submodules.py --allow-changing-global-git-config --shallow --platform linux
 fi
@@ -110,13 +123,19 @@ if [[ "${CCACHE_DISABLE:-0}" != "1" ]] && command -v ccache >/dev/null 2>&1; the
     USE_CCACHE=true
     export CCACHE_NOHASHDIR=1
     export CCACHE_BASEDIR="$CHIP_ROOT"
-    export CCACHE_DIR="${CCACHE_DIR:-$CHIP_ROOT/.ccache}"
-    export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-5G}"
+    if [[ "$IS_CI" == true ]]; then
+        if [[ -z "${CCACHE_DIR:-}" ]]; then
+            export CCACHE_DIR="$CHIP_ROOT/.ccache"
+        fi
+        export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-5G}"
+    fi
     export CCACHE_COMPILERCHECK="content"
     export CCACHE_SLOPPINESS="include_file_mtime,time_macros"
     export CCACHE_COMPRESS=1
     export CCACHE_COMPRESSLEVEL=6
-    mkdir -p "$CCACHE_DIR"
+    if [[ -n "${CCACHE_DIR:-}" ]]; then
+        mkdir -p "$CCACHE_DIR"
+    fi
     DEBUG_GN_ARGS+=('pw_command_launcher="ccache"')
     STANDALONE_APP_ARGS+=('pw_command_launcher="ccache"')
 fi

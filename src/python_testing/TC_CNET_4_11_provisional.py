@@ -25,8 +25,8 @@ import socket
 import subprocess
 import time
 
-import test_plan_support
 from mobly import asserts
+from support_modules import test_plan_support
 from zeroconf import IPVersion, ServiceBrowser, ServiceListener, Zeroconf
 
 import matter.clusters as Clusters
@@ -1111,6 +1111,9 @@ class TC_CNET_4_11_provisional(MatterTestCommissionedDevice):
 
     def desc_TC_CNET_4_11_provisional(self):
         return "[TC-CNET-4.11] [Wi-Fi] Verification for ConnectNetwork Command [DUT-Server]"
+
+    def pics_TC_CNET_4_11_provisional(self) -> list[str]:
+        return ['CNET.S.F00']
 
     @pixit(PIXIT_2ND_AP_SSID, str,
            f"SSID of the second access point, plain text; {PIXIT_2ND_AP_USAGE}")
