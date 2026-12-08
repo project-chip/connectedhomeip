@@ -171,6 +171,55 @@ private:
     InterfaceId mIntfId = InterfaceId::Null();
 };
 
+#if INET_CONFIG_ENABLE_IPV4
+class ConfigurableBindTCPEndPoint : public SyncConnectTCPEndPoint
+{
+public:
+    using EndPoint = Inet::TCPEndPoint;
+
+    explicit ConfigurableBindTCPEndPoint(EndPointManager<TCPEndPoint> & endPointManager);
+    ~ConfigurableBindTCPEndPoint() override;
+
+private:
+    CHIP_ERROR BindImpl(IPAddressType addrType, const IPAddress &, uint16_t, bool) override;
+};
+
+class FakeTCPEndPointManager : public Inet::EndPointManagerImplPool<ConfigurableBindTCPEndPoint>
+{
+public:
+    CHIP_ERROR mIPv6BindError = CHIP_NO_ERROR;
+    CHIP_ERROR mIPv4BindError = CHIP_NO_ERROR;
+    size_t mActiveEndPoints   = 0;
+
+    size_t ActiveEndPointCount() const { return mActiveEndPoints; }
+};
+
+ConfigurableBindTCPEndPoint::ConfigurableBindTCPEndPoint(EndPointManager<TCPEndPoint> & endPointManager) :
+    SyncConnectTCPEndPoint(endPointManager)
+{
+    static_cast<FakeTCPEndPointManager &>(GetEndPointManager()).mActiveEndPoints++;
+}
+
+ConfigurableBindTCPEndPoint::~ConfigurableBindTCPEndPoint()
+{
+    static_cast<FakeTCPEndPointManager &>(GetEndPointManager()).mActiveEndPoints--;
+}
+
+CHIP_ERROR ConfigurableBindTCPEndPoint::BindImpl(IPAddressType addrType, const IPAddress &, uint16_t, bool)
+{
+    auto & manager = static_cast<FakeTCPEndPointManager &>(GetEndPointManager());
+    if (addrType == IPAddressType::kIPv6)
+    {
+        return manager.mIPv6BindError;
+    }
+    if (addrType == IPAddressType::kIPv4)
+    {
+        return manager.mIPv4BindError;
+    }
+    return CHIP_NO_ERROR;
+}
+#endif // INET_CONFIG_ENABLE_IPV4
+
 class MockTransportMgrDelegate : public chip::TransportMgrDelegate
 {
 public:
@@ -1419,5 +1468,115 @@ TEST_F(TestTCP, CheckMaxTCPMessageSizeBoundary)
         EXPECT_TRUE(TestAccess::GetEndpoint(state).IsNull());
     }
 }
+
+TEST_F(TestTCP, UninitializedTransportSafety)
+{
+    TCPImpl tcp;
+
+    IPAddress v6Addr;
+    ASSERT_TRUE(IPAddress::FromString("::1", v6Addr));
+
+    EXPECT_FALSE(tcp.CanSendToPeer(Transport::PeerAddress::TCP(v6Addr, 5540)));
+    EXPECT_FALSE(tcp.HasActiveConnections());
+
+    ActiveTCPConnectionHandle conn;
+    EXPECT_EQ(tcp.TCPConnect(Transport::PeerAddress::TCP(v6Addr, 5540), nullptr, conn), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_TRUE(conn.IsNull());
+
+    System::PacketBufferHandle buf = System::PacketBufferHandle::New(16);
+    ASSERT_FALSE(buf.IsNull());
+    EXPECT_EQ(tcp.SendMessage(Transport::PeerAddress::TCP(v6Addr, 5540), std::move(buf)), CHIP_ERROR_INCORRECT_STATE);
+
+    tcp.Close();
+
+    // Close() after Init() must reset endpoint type.
+    ASSERT_SUCCESS(tcp.Init(
+        Transport::TcpListenParameters(mIOContext->GetTCPEndPointManager()).SetAddressType(IPAddressType::kIPv6).SetListenPort(0)));
+    EXPECT_TRUE(tcp.CanSendToPeer(Transport::PeerAddress::TCP(v6Addr, 5540)));
+
+    tcp.Close();
+    EXPECT_FALSE(tcp.CanSendToPeer(Transport::PeerAddress::TCP(v6Addr, 5540)));
+}
+
+#if INET_CONFIG_ENABLE_IPV4
+TEST_F(TestTCP, TupleOptionalIPv4SkipsBindFailure)
+{
+    FakeTCPEndPointManager manager;
+    ASSERT_SUCCESS(manager.Init(mIOContext->GetSystemLayer()));
+    auto shutdownManager = ScopeExit([&]() { manager.Shutdown(); });
+
+    IPAddress v6Addr;
+    IPAddress v4Addr;
+    ASSERT_TRUE(IPAddress::FromString("::1", v6Addr));
+    ASSERT_TRUE(IPAddress::FromString("127.0.0.1", v4Addr));
+
+    // Direct Init remains strict on bind errors and releases mListenSocket.
+    manager.mIPv4BindError = CHIP_ERROR_POSIX(EAFNOSUPPORT);
+    {
+        TCPImpl strictTcp;
+        auto params = Transport::TcpListenParameters(&manager).SetAddressType(IPAddressType::kIPv4).SetListenPort(5540);
+        EXPECT_EQ(strictTcp.Init(params), CHIP_ERROR_POSIX(EAFNOSUPPORT));
+        EXPECT_FALSE(strictTcp.CanSendToPeer(Transport::PeerAddress::TCP(v4Addr, 5540)));
+        EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
+    }
+
+    // Dual-stack Tuple succeeds when optional IPv4 TCP bind fails.
+    {
+        TransportMgr<TCPImpl, TCPImpl> transportMgr;
+        ASSERT_SUCCESS(transportMgr.Init(
+            Transport::TcpListenParameters(&manager).SetAddressType(IPAddressType::kIPv6).SetListenPort(5540),
+            Transport::OptionalTransport(
+                Transport::TcpListenParameters(&manager).SetAddressType(IPAddressType::kIPv4).SetListenPort(5540))));
+
+        auto & v6Tcp = transportMgr.GetTransport().GetImplAtIndex<0>();
+        auto & v4Tcp = transportMgr.GetTransport().GetImplAtIndex<1>();
+
+        EXPECT_TRUE(v6Tcp.CanSendToPeer(Transport::PeerAddress::TCP(v6Addr, 5540)));
+        EXPECT_FALSE(v4Tcp.CanSendToPeer(Transport::PeerAddress::TCP(v4Addr, 5540)));
+        EXPECT_TRUE(transportMgr.GetTransport().CanSendToPeer(Transport::PeerAddress::TCP(v6Addr, 5540)));
+        EXPECT_FALSE(transportMgr.GetTransport().CanSendToPeer(Transport::PeerAddress::TCP(v4Addr, 5540)));
+
+        ActiveTCPConnectionHandle conn;
+        EXPECT_EQ(v4Tcp.TCPConnect(Transport::PeerAddress::TCP(v4Addr, 5540), nullptr, conn), CHIP_ERROR_INCORRECT_STATE);
+        EXPECT_TRUE(conn.IsNull());
+
+        System::PacketBufferHandle buf = System::PacketBufferHandle::New(16);
+        ASSERT_FALSE(buf.IsNull());
+        EXPECT_EQ(v4Tcp.SendMessage(Transport::PeerAddress::TCP(v4Addr, 5540), std::move(buf)), CHIP_ERROR_INCORRECT_STATE);
+
+        EXPECT_EQ(manager.ActiveEndPointCount(), 1u);
+
+        transportMgr.Close();
+        EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
+    }
+
+    // Client-only IPv4 TCP does not bind during Init and succeeds cleanly.
+    {
+        TCPImpl clientTcp;
+        auto params = Transport::TcpListenParameters(&manager)
+                          .SetAddressType(IPAddressType::kIPv4)
+                          .SetListenPort(5540)
+                          .SetServerListenEnabled(false);
+        ASSERT_SUCCESS(clientTcp.Init(params));
+        EXPECT_TRUE(clientTcp.CanSendToPeer(Transport::PeerAddress::TCP(v4Addr, 5540)));
+        EXPECT_EQ(manager.ActiveEndPointCount(), 1u);
+        clientTcp.Close();
+        EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
+    }
+
+    // Required IPv6 TCP failure still fails Tuple::Init.
+    {
+        manager.mIPv6BindError = CHIP_ERROR_POSIX(EAFNOSUPPORT);
+        TransportMgr<TCPImpl, TCPImpl> transportMgr;
+        EXPECT_EQ(transportMgr.Init(
+                      Transport::TcpListenParameters(&manager).SetAddressType(IPAddressType::kIPv6).SetListenPort(5540),
+                      Transport::OptionalTransport(
+                          Transport::TcpListenParameters(&manager).SetAddressType(IPAddressType::kIPv4).SetListenPort(5540))),
+                  CHIP_ERROR_POSIX(EAFNOSUPPORT));
+        transportMgr.Close();
+        EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
+    }
+}
+#endif // INET_CONFIG_ENABLE_IPV4
 
 } // namespace
