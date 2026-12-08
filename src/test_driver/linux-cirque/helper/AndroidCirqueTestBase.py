@@ -196,7 +196,11 @@ def check_android_preconditions(runner_image: str = DEFAULT_ANDROID_RUNNER_IMAGE
         )
         return False
     runner = subprocess.run if run_fn is None else run_fn
-    container_cli = os.environ.get('CONTAINER_CLI', 'docker')
+    container_cli = os.environ.get('CONTAINER_CLI') or (
+        'podman'
+        if os.environ.get('CIRQUE_CONTAINER_RUNTIME', '').strip().lower() == 'podman'
+        else 'docker'
+    )
     try:
         res = runner(
             [container_cli, 'image', 'inspect', runner_image],

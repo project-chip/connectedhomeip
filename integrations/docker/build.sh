@@ -85,7 +85,10 @@ remote_digest() {
     # still compares as non-empty and so silently defeats any comparison
     # between two of these. The unformatted output has carried a "Digest:" line
     # across versions.
-    docker buildx imagetools inspect "$1" 2>/dev/null | awk '$1 == "Digest:" { print $2; exit }'
+    if [ "$(basename "$CONTAINER_CLI")" != "docker" ]; then
+        return 0
+    fi
+    "$CONTAINER_CLI" buildx imagetools inspect "$1" 2>/dev/null | awk '$1 == "Digest:" { print $2; exit }'
 }
 
 set -ex
@@ -253,7 +256,7 @@ if [ "$PUSH" = true ]; then
     if [ "$VERSION_DIGEST" != "" ]; then
         echo "$me: $IMAGE_REF:$VERSION already published, not pushing"
     else
-        docker push "$IMAGE_REF:$VERSION"
+        "$CONTAINER_CLI" push "$IMAGE_REF:$VERSION"
     fi
 
     if [ "$LATEST" = true ]; then
@@ -262,7 +265,7 @@ if [ "$PUSH" = true ]; then
         if [ "$VERSION_DIGEST" != "" ] && [ "$(remote_digest "$IMAGE_REF:latest")" = "$VERSION_DIGEST" ]; then
             echo "$me: $IMAGE_REF:latest already points at $VERSION, not pushing"
         else
-            docker push "$IMAGE_REF:latest"
+            "$CONTAINER_CLI" push "$IMAGE_REF:latest"
         fi
     fi
 fi
