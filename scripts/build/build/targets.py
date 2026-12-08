@@ -92,6 +92,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'refrigerator',
     'robotic-vacuum-cleaner',
     'room-air-conditioner',
+    'smoke-co-alarm',
     'soil-sensor',
     'solar-power',
     'speaker',
