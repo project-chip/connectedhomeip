@@ -157,6 +157,10 @@ public:
         mExchange            = ec;
         const bool isRequest = payloadHeader.HasMessageType(bdx::MessageType::ReceiveInit) ||
             payloadHeader.HasMessageType(bdx::MessageType::BlockQuery);
+        if (isRequest)
+        {
+            mLastRequestAt = Now();
+        }
         ReturnErrorOnFailure(mTransfer.HandleMessageReceived(payloadHeader, std::move(payload), Now()));
 
         if (isRequest && mResponseDelay > System::Clock::kZero)
@@ -186,6 +190,18 @@ public:
     bool IsStalled() const { return mStalledAt.has_value(); }
     // Only meaningful once IsStalled() is true.
     System::Clock::Timestamp StalledAt() const { return mStalledAt.value_or(System::Clock::kZero); }
+    System::Clock::Timestamp LastRequestAt() const { return mLastRequestAt; }
+
+    // Closes an exchange this provider still has open, for example for a request it never answered, so the exchange doesn't
+    // outlive the provider, its delegate.
+    void CloseExchange()
+    {
+        VerifyOrReturn(mExchange != nullptr);
+        mRespondAt.reset();
+        Messaging::ExchangeContext * exchange = mExchange;
+        mExchange                             = nullptr;
+        exchange->Close();
+    }
 
 private:
     void MarkStalled()
@@ -264,6 +280,7 @@ private:
     uint8_t mBlock[kBlockSize]             = {};
     uint32_t mBlocksServed                 = 0;
     std::optional<System::Clock::Timestamp> mRespondAt;
+    System::Clock::Timestamp mLastRequestAt = System::Clock::kZero;
     std::optional<System::Clock::Timestamp> mStalledAt;
 };
 
@@ -275,8 +292,6 @@ struct DownloadHarness
     TestImageProcessor processor;
     DownloadStateRecorder recorder;
     TestProvider provider;
-    // BDXMessenger's members are only initialized by StartDownload, so cleanup must not touch it before then.
-    bool downloadStarted = false;
     // The BDX exchange's response timeout: kBdxTimeout plus the MRP round trip.
     System::Clock::Timeout responseTimeout = System::Clock::kZero;
 };
@@ -299,7 +314,11 @@ public:
 
     static void TearDownTestSuite()
     {
-        System::Clock::Internal::SetSystemClockForTesting(gRealClock);
+        if (gRealClock != nullptr)
+        {
+            System::Clock::Internal::SetSystemClockForTesting(gRealClock);
+            gRealClock = nullptr;
+        }
         DeviceLayer::SetSystemLayerForTesting(nullptr);
         LoopbackMessagingContext::TearDownTestSuite();
     }
@@ -317,7 +336,6 @@ protected:
         h.downloader.SetImageProcessorDelegate(&h.processor);
         h.responseTimeout = GetSessionAliceToBob()->ComputeRoundTripTimeout(kBdxTimeout, /* isFirstMessageOnExchange = */ true);
         ReturnErrorOnFailure(h.requestor.StartDownload(GetExchangeManager(), GetSessionAliceToBob()));
-        h.downloadStarted = true;
 
         // StartDownload makes the requestor the state delegate, which writes to cluster attributes these tests do not set up.
         h.downloader.SetStateDelegate(&h.recorder);
@@ -328,15 +346,13 @@ protected:
 
     void FinishDownload(DownloadHarness & h)
     {
-        if (h.downloadStarted)
+        // Only does anything if an assertion failed before the transfer ended.
+        if (h.downloader.GetState() == OTADownloader::State::kInProgress)
         {
-            // Only does anything if an assertion failed before the transfer ended.
-            if (h.downloader.GetState() == OTADownloader::State::kInProgress)
-            {
-                h.downloader.EndDownload();
-            }
-            h.requestor.mBdxMessenger.Reset();
+            h.downloader.EndDownload();
         }
+        h.requestor.mBdxMessenger.Reset();
+        h.provider.CloseExchange();
         GetLoopback().mNumMessagesToDrop   = 0;
         GetLoopback().mDroppedMessageCount = 0;
         DrainAndServiceIO();
@@ -420,7 +436,7 @@ TEST_F(TestDefaultOTARequestorDownload, ProviderThatNeverAcceptsTimesOutOnceAfte
     WaitForProviderToStall(h);
     ASSERT_TRUE(h.provider.IsStalled());
 
-    AdvanceClockTo(h.provider.StalledAt() + kBdxTimeout - 1_s, h);
+    AdvanceClockTo(h.provider.StalledAt() + h.responseTimeout - 1_s, h);
     EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
     EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
 
@@ -447,7 +463,7 @@ TEST_F(TestDefaultOTARequestorDownload, LostMessagesDoNotEndTransferBeforeBdxTim
     EXPECT_GT(GetLoopback().mDroppedMessageCount, static_cast<uint32_t>(CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS));
     EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
 
-    AdvanceClockTo(receiveInitSentAt + kBdxTimeout - 1_s, h);
+    AdvanceClockTo(receiveInitSentAt + h.responseTimeout - 1_s, h);
     EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
     EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
 
@@ -493,6 +509,31 @@ TEST_F(TestDefaultOTARequestorDownload, ExchangeIsReleasedWhenFirstBlockQueryIsN
 
     // A timed-out transfer must not leave its exchange behind; repeated failures would otherwise exhaust the exchange pool.
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), exchangesBefore);
+}
+
+TEST_F(TestDefaultOTARequestorDownload, BlockQuerySentJustBeforeProgressCheckGetsFullResponseTimeout)
+{
+    DownloadHarness h;
+    auto cleanup = MakeDefer([&]() { FinishDownload(h); });
+
+    // The provider answers ReceiveInit just before the progress timer's first check, so the requestor's first BlockQuery
+    // goes out then, and the provider never answers it. The progress timer must not end the download before that
+    // BlockQuery's response timeout does.
+    h.provider.mResponseDelay = kBdxTimeout - 1_s;
+    h.provider.mBlocksToServe = 0;
+    ASSERT_SUCCESS(BeginDownload(h));
+    AdvanceClock(kBdxTimeout, h);
+    ASSERT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
+    const System::Clock::Timestamp blockQuerySentAt = h.provider.LastRequestAt();
+    ASSERT_GT(blockQuerySentAt, System::Clock::kZero);
+
+    AdvanceClockTo(blockQuerySentAt + h.responseTimeout - 1_s, h);
+    EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
+    EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
+
+    AdvanceClock(2_s, h);
+    EXPECT_EQ(h.recorder.mTimeOutCount, 1u);
+    EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kIdle);
 }
 
 } // namespace chip

@@ -832,19 +832,21 @@ CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & excha
 
     // Time out kDownloadTimeoutSec after a message gets no response, as specified, plus the time MRP can take to deliver the
     // message and its response. The progress timer alone checks only once per kDownloadTimeoutSec whether progress was made,
-    // so a stall could take up to twice that long to end.
-    CHIP_ERROR err = exchangeCtx->UseSuggestedResponseTimeout(kDownloadTimeoutSec);
-    if (err != CHIP_NO_ERROR)
+    // so a stall could take up to twice that long to end. The progress timer gets the same timeout, so that it doesn't end
+    // the download before a response that is still within it.
+    System::Clock::Timeout downloadTimeout =
+        sessionHandle->ComputeRoundTripTimeout(kDownloadTimeoutSec, /* isFirstMessageOnExchange = */ true);
+    if (downloadTimeout == System::Clock::kZero)
     {
-        exchangeCtx->Close();
-        return err;
+        downloadTimeout = kDownloadTimeoutSec;
     }
+    exchangeCtx->SetResponseTimeout(downloadTimeout);
 
     mBdxMessenger.Init(mBdxDownloader, exchangeCtx);
     mBdxDownloader->SetMessageDelegate(&mBdxMessenger);
     mBdxDownloader->SetStateDelegate(this);
 
-    err = mBdxDownloader->SetBDXParams(initOptions, kDownloadTimeoutSec);
+    CHIP_ERROR err = mBdxDownloader->SetBDXParams(initOptions, downloadTimeout);
     if (err == CHIP_NO_ERROR)
     {
         err = mBdxDownloader->BeginPrepareDownload();

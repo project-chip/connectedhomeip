@@ -221,8 +221,8 @@ private:
         }
 
     private:
-        chip::Messaging::ExchangeContext * mExchangeCtx;
-        chip::BDXDownloader * mDownloader;
+        chip::Messaging::ExchangeContext * mExchangeCtx = nullptr;
+        chip::BDXDownloader * mDownloader               = nullptr;
     };
 
     /**
