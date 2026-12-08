@@ -252,7 +252,7 @@ jobs:
             - name: Checkout submodules
               uses: ./.github/actions/checkout-submodules
               with:
-                platform: linux
+                platform: linux cirque
 
             - name: Get Cirque Bootstrap cache key
               id: cirque-bootstrap-cache-key
