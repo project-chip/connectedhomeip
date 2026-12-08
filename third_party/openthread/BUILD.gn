@@ -11,7 +11,7 @@ declare_args() {
 }
 
 config("openthread_disable_lifetime_safety_warnings") {
-  if (is_clang) {
+  if (is_clang || current_os == "mac" || current_os == "ios") {
     # OpenThread annotates non-owning OT_GSL_POINTER accessors with OT_LIFETIME_BOUND,
     # causing false-positive -Wlifetime-safety-return-stack-addr.
     # https://github.com/openthread/openthread/issues/14109

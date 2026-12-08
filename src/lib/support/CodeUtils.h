@@ -636,6 +636,29 @@ inline void chipDie(void)
 #define FALLTHROUGH (void) 0
 #endif
 
+/**
+ * Compile-time lifetime safety annotations (Clang Lifetime Safety Analysis).
+ * Expand to nothing on compilers that do not support the underlying C++ attribute.
+ *
+ * - CHIP_LIFETIME_BOUND (`[[clang::lifetimebound]]`):
+ *   - On a function or constructor parameter (after the parameter name, or before an
+ *     array-reference declarator such as `CHIP_LIFETIME_BOUND U (&arr)[N]`): the
+ *     return value or constructed object may refer to that argument and must not
+ *     outlive it.
+ *   - On a member function (after the parameter list and qualifiers, e.g.
+ *     `const T & Value() const CHIP_LIFETIME_BOUND`): the return value may refer to
+ *     `*this` and must not outlive it.
+ *
+ * - CHIP_LIFETIME_OWNER (`[[gsl::Owner]]`):
+ *   - Placed on a class or struct declaration between `class`/`struct` and the type
+ *     name (e.g. `class CHIP_LIFETIME_OWNER ScopedMemoryBuffer`): marks a type that
+ *     owns storage whose lifetime ends when the object is destroyed.
+ *
+ * - CHIP_LIFETIME_VIEW (`[[gsl::Pointer]]`):
+ *   - Placed on a class or struct declaration between `class`/`struct` and the type
+ *     name (e.g. `class CHIP_LIFETIME_VIEW Span`): marks a non-owning view or
+ *     pointer-like wrapper that borrows storage owned elsewhere.
+ */
 #if defined(__cplusplus) && defined(__has_cpp_attribute)
 #if __has_cpp_attribute(clang::lifetimebound)
 #define CHIP_LIFETIME_BOUND [[clang::lifetimebound]]
