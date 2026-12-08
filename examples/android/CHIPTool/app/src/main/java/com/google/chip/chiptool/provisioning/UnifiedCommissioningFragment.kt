@@ -78,6 +78,7 @@ class UnifiedCommissioningFragment : Fragment(), BarcodeFragment.Callback {
 
   @Volatile private var registerIcdClient: Boolean = false
   @Volatile private var pairingJob: kotlinx.coroutines.Job? = null
+  private var postCommissioningDialog: AlertDialog? = null
 
   private lateinit var payloadEditText: EditText
   private lateinit var parsePayloadButton: Button
@@ -250,6 +251,8 @@ class UnifiedCommissioningFragment : Fragment(), BarcodeFragment.Callback {
   }
 
   override fun onDestroyView() {
+    postCommissioningDialog?.dismiss()
+    postCommissioningDialog = null
     pairingJob?.cancel()
     pairingJob = null
     if (pairingInProgress && deviceId != -1L) {
@@ -720,21 +723,34 @@ class UnifiedCommissioningFragment : Fragment(), BarcodeFragment.Callback {
             appContext,
           )
 
-          if (!isAdded) return@post
+          val act = activity
+          if (!isAdded || view == null || act == null || act.isFinishing || act.isDestroyed) {
+            return@post
+          }
           updateProgress(getString(R.string.stage_done))
 
-          PostCommissioningDialogHelper.showPostCommissioningDialog(
-            requireActivity(),
-            resolvedNodeId,
-            registry,
-            deviceInfo,
-          ) {
-            if (isAdded) {
-              parentFragmentManager.popBackStack()
+          postCommissioningDialog?.dismiss()
+          var shownDialog: AlertDialog? = null
+          shownDialog =
+            PostCommissioningDialogHelper.showPostCommissioningDialog(
+              act,
+              resolvedNodeId,
+              registry,
+              deviceInfo,
+            ) {
+              if (postCommissioningDialog === shownDialog) {
+                postCommissioningDialog = null
+                if (isAdded && !parentFragmentManager.isStateSaved) {
+                  parentFragmentManager.popBackStack()
+                }
+              }
             }
-          }
+          postCommissioningDialog = shownDialog
         } else {
-          if (!isAdded) return@post
+          val act = activity
+          if (!isAdded || view == null || act == null || act.isFinishing || act.isDestroyed) {
+            return@post
+          }
           onCommissioningFailed(getString(R.string.commissioning_failed, errorCode))
         }
       }
