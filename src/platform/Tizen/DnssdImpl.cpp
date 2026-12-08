@@ -108,11 +108,53 @@ CHIP_ERROR RegisterAsync(chip::Dnssd::RegisterContext * rCtx)
     return CHIP_NO_ERROR;
 }
 
+// Must run on the Matter GLib context thread: dnssd_cancel_browse_service() destroys
+// the browse watch via g_main_context_get_thread_default().
+void CancelBrowse(chip::Dnssd::BrowseContext * bCtx)
+{
+    if (bCtx->mBrowserHandle != 0)
+    {
+        int ret = dnssd_cancel_browse_service(bCtx->mBrowserHandle);
+        if (ret != DNSSD_ERROR_NONE)
+        {
+            ChipLogError(DeviceLayer, "dnssd_cancel_browse_service() failed: %s", get_error_message(ret));
+        }
+        bCtx->mBrowserHandle = 0;
+    }
+}
+
+void ReplaceBrowseSource(chip::Dnssd::BrowseContext * bCtx, GSource * source, GSourceFunc callback)
+{
+    if (bCtx->mTimeoutSource != nullptr)
+    {
+        g_source_destroy(bCtx->mTimeoutSource);
+        g_source_unref(bCtx->mTimeoutSource);
+        bCtx->mTimeoutSource = nullptr;
+    }
+
+    g_source_set_callback(source, callback, bCtx, nullptr);
+    g_source_attach(source, g_main_context_get_thread_default());
+    bCtx->mTimeoutSource = source;
+}
+
+gboolean OnBrowseCancel(void * userData)
+{
+    auto * bCtx = reinterpret_cast<chip::Dnssd::BrowseContext *>(userData);
+
+    CancelBrowse(bCtx);
+    bCtx->RemoveFromOwner();
+
+    return G_SOURCE_REMOVE;
+}
+
 gboolean OnBrowseTimeout(void * userData)
 {
     ChipLogDetail(DeviceLayer, "DNSsd %s: all for now", __func__);
 
     auto * bCtx = reinterpret_cast<chip::Dnssd::BrowseContext *>(userData);
+
+    bCtx->mIsBrowsing = false;
+    CancelBrowse(bCtx);
 
     bCtx->mCallback(bCtx->mCbContext, bCtx->mServices.data(), bCtx->mServices.size(), true, CHIP_NO_ERROR);
     // After this point the context might be no longer valid
@@ -160,20 +202,11 @@ void OnBrowse(dnssd_service_state_e state, dnssd_service_h service, void * data)
     auto bCtx = reinterpret_cast<chip::Dnssd::BrowseContext *>(data);
     int ret;
 
-    // If there is already a timeout source, so we need to cancel it.
-    if (bCtx->mTimeoutSource != nullptr)
+    if (!bCtx->mIsBrowsing)
     {
-        g_source_destroy(bCtx->mTimeoutSource);
-        g_source_unref(bCtx->mTimeoutSource);
+        dnssd_destroy_remote_service(service);
+        return;
     }
-
-    // Start a timer, so we could detect when there is no more on-browse events.
-    // The timeout callback function will be called in the same event loop as the
-    // browse callback (this one), so locking is not required.
-    auto * source = g_timeout_source_new(kDnssdBrowseTimeoutMs);
-    g_source_set_callback(source, OnBrowseTimeout, bCtx, nullptr);
-    g_source_attach(source, g_main_context_get_thread_default());
-    bCtx->mTimeoutSource = source;
 
     chip::GAutoPtr<char> type;
     chip::GAutoPtr<char> name;
@@ -207,11 +240,19 @@ exit:
 
     dnssd_destroy_remote_service(service);
 
-    if (ret != DNSSD_ERROR_NONE)
+    if (ret == DNSSD_ERROR_NONE)
     {
+        // Start or reset a timer to detect when no more browse events arrive.
+        // Runs on the same GLib event loop as OnBrowse, so no locking is required.
+        ReplaceBrowseSource(bCtx, g_timeout_source_new(kDnssdBrowseTimeoutMs), OnBrowseTimeout);
+    }
+    else
+    {
+        bCtx->mIsBrowsing = false;
+        // Defer browse cancellation and context deletion until OnBrowse returns;
+        // Tizen's DNS-SD library reads the next browser list node after this callback.
+        ReplaceBrowseSource(bCtx, g_idle_source_new(), OnBrowseCancel);
         bCtx->mCallback(bCtx->mCbContext, nullptr, 0, true, MATTER_PLATFORM_ERROR(ret));
-        // After this point the context might be no longer valid
-        bCtx->RemoveFromOwner();
     }
 }
 
@@ -219,25 +260,27 @@ CHIP_ERROR BrowseAsync(chip::Dnssd::BrowseContext * bCtx)
 {
     ChipLogDetail(DeviceLayer, "DNSsd %s", __func__);
 
-    auto interfaceId = bCtx->mInterfaceId;
+    auto interfaceId              = bCtx->mInterfaceId;
+    dnssd_browser_h browserHandle = 0;
     int ret;
 
     if (interfaceId == 0)
     {
-        ret = dnssd_browse_service(bCtx->mType, nullptr, &bCtx->mBrowserHandle, OnBrowse, bCtx);
+        ret = dnssd_browse_service(bCtx->mType, nullptr, &browserHandle, OnBrowse, bCtx);
     }
     else
     {
         char iface[IF_NAMESIZE + 1] = "";
         VerifyOrReturnValue(if_indextoname(interfaceId, iface) != nullptr, CHIP_ERROR_POSIX(errno),
                             ChipLogError(DeviceLayer, "if_indextoname() failed: %s", strerror(errno)));
-        ret = dnssd_browse_service(bCtx->mType, iface, &bCtx->mBrowserHandle, OnBrowse, bCtx);
+        ret = dnssd_browse_service(bCtx->mType, iface, &browserHandle, OnBrowse, bCtx);
     }
 
     VerifyOrReturnValue(ret == DNSSD_ERROR_NONE, MATTER_PLATFORM_ERROR(ret),
                         ChipLogError(DeviceLayer, "dnssd_browse_service() failed: %s", get_error_message(ret)));
 
-    bCtx->mIsBrowsing = true;
+    bCtx->mBrowserHandle = browserHandle;
+    bCtx->mIsBrowsing    = true;
     return CHIP_NO_ERROR;
 }
 
@@ -442,6 +485,7 @@ BrowseContext::~BrowseContext()
     {
         g_source_destroy(mTimeoutSource);
         g_source_unref(mTimeoutSource);
+        mTimeoutSource = nullptr;
     }
 }
 
