@@ -142,59 +142,45 @@ TEST_F(TestDnssdServer, IPv4AdvertisingFollowsBoundPortState)
 #endif
     });
 
+    auto verifyAds = [&](bool expectedOperational, [[maybe_unused]] bool expectedCommissionable, bool expectedCommissioner) {
+        advertiser.Reset();
+
+        EXPECT_SUCCESS(server.AdvertiseOperational());
+        EXPECT_EQ(advertiser.mLastOperationalIPv4Enabled, std::make_optional(expectedOperational));
+
+#if !CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
+        // Unprovisioned Thread MeshCoP builds route commissionable ads to Thread rendezvous instead of mDNS.
+        EXPECT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissionableNode(server, Dnssd::CommissioningMode::kEnabledBasic));
+        EXPECT_EQ(advertiser.mLastCommissionableIPv4Enabled, std::make_optional(expectedCommissionable));
+#endif // !CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
+
+        EXPECT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissioner(server));
+        EXPECT_EQ(advertiser.mLastCommissionerIPv4Enabled, std::make_optional(expectedCommissioner));
+    };
+
 #if INET_CONFIG_ENABLE_IPV4
     // Matching non-zero IPv4 and IPv6 ports enable IPv4 for all advertisement types.
     server.SetSecuredIPv6Port(5540);
     server.SetSecuredIPv4Port(5540);
-    advertiser.Reset();
-    ASSERT_SUCCESS(server.AdvertiseOperational());
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissionableNode(server, Dnssd::CommissioningMode::kEnabledBasic));
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissioner(server));
-    EXPECT_EQ(advertiser.mLastOperationalIPv4Enabled, std::make_optional(true));
-    EXPECT_EQ(advertiser.mLastCommissionableIPv4Enabled, std::make_optional(true));
-    EXPECT_EQ(advertiser.mLastCommissionerIPv4Enabled, std::make_optional(true));
+    verifyAds(/*expectedOperational=*/true, /*expectedCommissionable=*/true, /*expectedCommissioner=*/true);
 
     // Unbound IPv4 port (0) disables IPv4 across operational, commissionable, and commissioner ads.
     server.SetSecuredIPv6Port(5540);
     server.SetSecuredIPv4Port(0);
-    advertiser.Reset();
-    ASSERT_SUCCESS(server.AdvertiseOperational());
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissionableNode(server, Dnssd::CommissioningMode::kEnabledBasic));
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissioner(server));
-    EXPECT_EQ(advertiser.mLastOperationalIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionableIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionerIPv4Enabled, std::make_optional(false));
+    verifyAds(/*expectedOperational=*/false, /*expectedCommissionable=*/false, /*expectedCommissioner=*/false);
 
     // Mismatched non-zero ephemeral ports disable IPv4 for secured ads, while commissioner UDC keeps IPv4.
     server.SetSecuredIPv6Port(41000);
     server.SetSecuredIPv4Port(41001);
-    advertiser.Reset();
-    ASSERT_SUCCESS(server.AdvertiseOperational());
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissionableNode(server, Dnssd::CommissioningMode::kEnabledBasic));
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissioner(server));
-    EXPECT_EQ(advertiser.mLastOperationalIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionableIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionerIPv4Enabled, std::make_optional(true));
+    verifyAds(/*expectedOperational=*/false, /*expectedCommissionable=*/false, /*expectedCommissioner=*/true);
 
     // Both ports 0 never advertises IPv4.
     server.SetSecuredIPv6Port(0);
     server.SetSecuredIPv4Port(0);
-    advertiser.Reset();
-    ASSERT_SUCCESS(server.AdvertiseOperational());
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissionableNode(server, Dnssd::CommissioningMode::kEnabledBasic));
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissioner(server));
-    EXPECT_EQ(advertiser.mLastOperationalIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionableIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionerIPv4Enabled, std::make_optional(false));
+    verifyAds(/*expectedOperational=*/false, /*expectedCommissionable=*/false, /*expectedCommissioner=*/false);
 #else
     server.SetSecuredIPv6Port(5540);
-    advertiser.Reset();
-    ASSERT_SUCCESS(server.AdvertiseOperational());
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissionableNode(server, Dnssd::CommissioningMode::kEnabledBasic));
-    ASSERT_SUCCESS(DnssdServerTestAccess::AdvertiseCommissioner(server));
-    EXPECT_EQ(advertiser.mLastOperationalIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionableIPv4Enabled, std::make_optional(false));
-    EXPECT_EQ(advertiser.mLastCommissionerIPv4Enabled, std::make_optional(false));
+    verifyAds(/*expectedOperational=*/false, /*expectedCommissionable=*/false, /*expectedCommissioner=*/false);
 #endif // INET_CONFIG_ENABLE_IPV4
 }
 
