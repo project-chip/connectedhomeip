@@ -10849,6 +10849,54 @@ PICS:
       id: MTRID.S.A0004
 
     #
+    # Commodity Price Cluster
+    #
+    - label:
+          "Does the device implement the Commodity Price Cluster as a server?"
+      id: SEPR.S
+
+    #  Features
+    - label: "Does the device support forecasts of upcoming pricing?"
+      id: SEPR.S.F00
+
+    # Server attributes
+    - label: "Does the device implement the TariffUnit attribute?"
+      id: SEPR.S.A0000
+
+    - label: "Does the device implement the Currency attribute?"
+      id: SEPR.S.A0001
+
+    - label: "Does the device implement the CurrentPrice attribute?"
+      id: SEPR.S.A0002
+
+    - label: "Does the device implement the PriceForecast attribute?"
+      id: SEPR.S.A0003
+
+    # Commands received
+    - label:
+          "Does the DUT supports receiving the GetDetailedPriceRequest command?"
+      id: SEPR.S.C00.Rsp
+
+    - label:
+          "Does the DUT supports receiving the GetDetailedForecastRequest
+          command?"
+      id: SEPR.S.C02.Rsp
+
+    # Commands generated
+    - label:
+          "Does the DUT supports sending the GetDetailedPriceResponse command?"
+      id: SEPR.S.C01.Tx
+
+    - label:
+          "Does the DUT supports sending the GetDetailedForecastResponse
+          command?"
+      id: SEPR.S.C03.Tx
+
+    # Events
+    - label: "Does the device implement sending the PriceChange event?"
+      id: SEPR.S.E00
+
+    #
     # WebRTC Transport Provider Cluster
     #
     - label:
