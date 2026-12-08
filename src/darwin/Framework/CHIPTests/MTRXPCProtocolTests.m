@@ -2729,34 +2729,64 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
         }];
     [self waitForExpectations:@[ subscribeCallExpectation, establishExpectation ] timeout:kTimeoutInSeconds];
 
-    // Simulate a server-side disconnect of the active connection.
+    // Invalidate the active client connection directly: invalidating only the server peer
+    // while the anonymous listener is alive delivers an interruption, not an invalidation.
     _xpcDisconnectExpectation = [self expectationWithDescription:@"Active XPC connection disconnected"];
-    [_xpcConnection invalidate];
+    NSXPCConnection * activeConnection = firstConnection;
+    XCTAssertNotNil(activeConnection);
+    [activeConnection invalidate];
     [self waitForExpectations:@[ _xpcDisconnectExpectation, clientInvalidatedExpectation ] timeout:kTimeoutInSeconds];
     XCTAssertNil(_xpcConnection);
 
-    // Next call must open a fresh connection and close it once done (proving prior report retainer was cleared).
-    XCTestExpectation * readCallExpectation = [self expectationWithDescription:@"Read XPC call received after reconnect"];
-    XCTestExpectation * readResponseExpectation = [self expectationWithDescription:@"Read XPC response received after reconnect"];
-    _handleReadAttribute = ^(id controllerID, NSNumber * nodeId, NSNumber * _Nullable endpointId, NSNumber * _Nullable clusterId,
-        NSNumber * _Nullable attributeId, MTRReadParams * _Nullable params,
-        void (^completion)(id _Nullable values, NSError * _Nullable error)) {
-        [readCallExpectation fulfill];
-        completion([MTRDeviceController encodeXPCResponseValues:myValues], nil);
+    // Re-subscribe on a fresh connection and deliver a report:
+    // - connectCount == 2 verifies proxyHandle was cleared
+    // - receiving the report without the prior handler firing verifies reportRegistry and proxyRetainerForReports were cleared
+    XCTestExpectation * subscribe2CallExpectation = [self expectationWithDescription:@"2nd subscribe XPC call received"];
+    XCTestExpectation * subscribe2EstablishExpectation = [self expectationWithDescription:@"2nd subscription established"];
+    XCTestExpectation * report2Expectation = [self expectationWithDescription:@"2nd subscription report received"];
+    _handleSubscribeAttribute = ^(id controllerID, NSNumber * nodeId, NSNumber * _Nullable endpointId,
+        NSNumber * _Nullable clusterId, NSNumber * _Nullable attributeId, MTRSubscribeParams * _Nonnull params,
+        void (^establishedHandler)(void)) {
+        [subscribe2CallExpectation fulfill];
+        establishedHandler();
+    };
+    [device subscribeToAttributesWithEndpointID:myEndpointId
+        clusterID:myClusterId
+        attributeID:myAttributeId
+        params:params
+        queue:dispatch_get_main_queue()
+        reportHandler:^(
+            NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+            XCTAssertNil(error);
+            XCTAssertTrue([myValues isEqual:values]);
+            [report2Expectation fulfill];
+        }
+        subscriptionEstablished:^{
+            [subscribe2EstablishExpectation fulfill];
+        }];
+    [self waitForExpectations:@[ subscribe2CallExpectation, subscribe2EstablishExpectation ] timeout:kTimeoutInSeconds];
+    XCTAssertEqual(connectCount, (NSUInteger) 2);
+    XCTAssertNotNil(_xpcConnection);
+
+    id<MTRDeviceControllerClientProtocol> clientObject = _xpcConnection.remoteObjectProxy;
+    [clientObject handleReportWithController:controllerUUID
+                                      nodeId:myNodeId
+                                      values:[MTRDeviceController encodeXPCResponseValues:myValues]
+                                       error:nil];
+    [self waitForExpectations:@[ report2Expectation ] timeout:kTimeoutInSeconds];
+
+    XCTestExpectation * stopExpectation = [self expectationWithDescription:@"Reports stopped"];
+    XCTestExpectation * deregisterExpectation = [self expectationWithDescription:@"Deregister completed"];
+    _handleStopReports = ^(id _Nullable controllerID, NSNumber * nodeId, void (^completion)(void)) {
+        completion();
+        [stopExpectation fulfill];
     };
     _xpcDisconnectExpectation = [self expectationWithDescription:@"Reconnected XPC connection disconnected"];
-    [device readAttributesWithEndpointID:myEndpointId
-                               clusterID:myClusterId
-                             attributeID:myAttributeId
-                                  params:nil
-                                   queue:dispatch_get_main_queue()
-                              completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
-                                  XCTAssertNil(error);
-                                  XCTAssertTrue([myValues isEqual:values]);
-                                  [readResponseExpectation fulfill];
-                              }];
-    [self waitForExpectations:@[ readCallExpectation, readResponseExpectation, _xpcDisconnectExpectation ]
-                      timeout:kTimeoutInSeconds];
+    [device deregisterReportHandlersWithQueue:dispatch_get_main_queue()
+                                   completion:^{
+                                       [deregisterExpectation fulfill];
+                                   }];
+    [self waitForExpectations:@[ stopExpectation, deregisterExpectation, _xpcDisconnectExpectation ] timeout:kTimeoutInSeconds];
     XCTAssertEqual(connectCount, (NSUInteger) 2);
     XCTAssertNil(_xpcConnection);
 }
