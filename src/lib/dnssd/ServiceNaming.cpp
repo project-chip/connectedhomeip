@@ -87,6 +87,12 @@ CHIP_ERROR ExtractIdFromInstanceName(const char * name, PeerId * peerId)
     return CHIP_NO_ERROR;
 }
 
+bool IsValidCommissionInstanceName(const char * name)
+{
+    VerifyOrReturnValue(name != nullptr && name[0] != '\0', false);
+    return strnlen(name, Commission::kInstanceNameMaxLength + 1) <= Commission::kInstanceNameMaxLength;
+}
+
 CHIP_ERROR MakeHostName(char * buffer, size_t bufferLen, const chip::ByteSpan & macOrEui64)
 {
     VerifyOrReturnError(bufferLen >= macOrEui64.size() * 2 + 1, CHIP_ERROR_BUFFER_TOO_SMALL);
@@ -133,10 +139,6 @@ CHIP_ERROR AddServiceSubtype(StringBuilderBase & builder, const DiscoveryFilter 
     case DiscoveryFilterType::kCompressedFabricId:
         builder.AddFormat("_I%08" PRIX32 "%08" PRIX32, static_cast<uint32_t>(filter.code >> 32),
                           static_cast<uint32_t>(filter.code));
-        break;
-    case DiscoveryFilterType::kInstanceName:
-        VerifyOrReturnError(filter.instanceName != nullptr && filter.instanceName[0] != '\0', CHIP_ERROR_INVALID_ARGUMENT);
-        builder.Add(filter.instanceName);
         break;
     case DiscoveryFilterType::kNone:
         break;

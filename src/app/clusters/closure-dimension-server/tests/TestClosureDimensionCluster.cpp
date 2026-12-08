@@ -287,7 +287,11 @@ TEST_F(TestClosureDimensionCluster, TestResolutionAndStepValueFromConfig)
     EXPECT_EQ(mCluster.GetResolution(), static_cast<Percent100ths>(100));
     EXPECT_EQ(mCluster.GetStepValue(), static_cast<Percent100ths>(1000));
 
-    // Verify different values via Config
+    // Verify different values via Config (minimum valid value is 1)
+    ClosureDimensionCluster clusterMin(ClosureDimensionCluster::Config(kTestEndpointId, mockDelegate).WithPositioning(1, 1));
+    EXPECT_EQ(clusterMin.GetResolution(), static_cast<Percent100ths>(1));
+    EXPECT_EQ(clusterMin.GetStepValue(), static_cast<Percent100ths>(1));
+
     ClosureDimensionCluster cluster(ClosureDimensionCluster::Config(kTestEndpointId, mockDelegate).WithPositioning(200, 2000));
     EXPECT_EQ(cluster.GetResolution(), static_cast<Percent100ths>(200));
     EXPECT_EQ(cluster.GetStepValue(), static_cast<Percent100ths>(2000));
