@@ -152,6 +152,11 @@ not_automated:
           src/python_testing/test_testing/test_TC_DD_1_11.py rather than being
           run directly.
     # Items below MUST be fixed eventually.
+    - name: TC_JFDS_2_5.py
+      reason:
+          Still uses legacy Groups membership commands instead of Groupcast;
+          JFDS is provisional so CI is disabled until sync is updated.
+          https://github.com/project-chip/connectedhomeip/issues/75658
     - name: TC_MCORE_FS_1_4.py
       reason:
           Very flaky in CI.
