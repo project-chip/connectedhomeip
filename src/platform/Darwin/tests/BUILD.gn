@@ -21,7 +21,10 @@ import("${chip_root}/src/platform/device.gni")
 chip_test_suite("tests") {
   output_name = "libDarwinPlatformTests"
 
-  test_sources = [ "TestDarwinIPAddressScorer.cpp" ]
+  test_sources = [
+    "TestDarwinDnssdError.cpp",
+    "TestDarwinIPAddressScorer.cpp",
+  ]
 
   public_deps = [
     "${chip_root}/src/lib/core:string-builder-adapters",
