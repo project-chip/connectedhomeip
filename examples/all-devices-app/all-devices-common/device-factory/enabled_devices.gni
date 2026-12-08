@@ -131,6 +131,10 @@ _available_devices = [
     "ELECTRICAL_SENSOR",
   ],
   [
+    "electrical-surge-protector",
+    "ELECTRICAL_SURGE_PROTECTOR",
+  ],
+  [
     "extended-color-light",
     "EXTENDED_COLOR_LIGHT",
   ],

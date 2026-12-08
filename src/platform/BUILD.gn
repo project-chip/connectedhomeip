@@ -553,6 +553,7 @@ if (chip_device_platform != "none") {
       "../include/platform/PlatformManager.h",
       "../include/platform/RuntimeOptionsProvider.h",
       "../include/platform/TestOnlyCommissionableDataProvider.h",
+      "../include/platform/ThreadBorderRouterDriver.h",
       "../include/platform/ThreadStackManager.h",
       "../include/platform/internal/BLEManager.h",
       "../include/platform/internal/CHIPDeviceLayerInternal.h",

@@ -29,6 +29,9 @@
 #include "ESP32Utils.h"
 #include <crypto/CHIPCryptoPAL.h>
 #include <platform/PlatformManager.h>
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE && !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+#include <platform/internal/BLEManager.h>
+#endif
 #include <platform/internal/GenericPlatformManagerImpl_FreeRTOS.ipp>
 
 #include "esp_event.h"
@@ -55,6 +58,19 @@ void DeinitPlatformNetworkStack();
 } // namespace Internal
 
 PlatformManagerImpl PlatformManagerImpl::sInstance;
+
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE && !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+void PlatformManagerImpl::_DispatchEvent(const ChipDeviceEvent * event)
+{
+    if (event->Type == DeviceEventType::kPlatformESP32BLEHandoff)
+    {
+        Internal::BLEMgrImpl().DispatchNetworkHandoffEvent();
+        return;
+    }
+
+    Internal::GenericPlatformManagerImpl_FreeRTOS<PlatformManagerImpl>::_DispatchEvent(event);
+}
+#endif
 
 #if !CHIP_CRYPTO_PSA
 // PSA crypto manages entropy internally, so only add entropy source for non-PSA builds

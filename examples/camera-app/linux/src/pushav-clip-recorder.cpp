@@ -17,11 +17,13 @@
  */
 
 #include "pushav-clip-recorder.h"
+#include <climits>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <lib/support/CHIPMem.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/PlatformManager.h>
@@ -66,7 +68,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
     mClipInfo.mClipStartPTS = 0;
     mMetadataSet            = false;
     mDeinitializeRecorder   = false;
-    mUploadMPD              = true;
+    mUploadMPD              = mClipInfo.mUploadManifest;
     mCurrentClipStartPts    = AV_NOPTS_VALUE;
     currentPts              = AV_NOPTS_VALUE;
 
@@ -113,15 +115,16 @@ PushAVClipRecorder::~PushAVClipRecorder()
     }
 
     std::filesystem::path mpdPath = mUploadFileBasePath / "index.mpd";
-    if (IsFileReadyForUpload(mpdPath))
+    if (mClipInfo.mUploadManifest && IsFileReadyForUpload(mpdPath))
     {
-        UpdateMPDParams(mpdPath.string());
-        std::string finalMpdPath = GetUploadMpdPath(mpdPath);
+        const std::optional<std::string> finalMpdPath = UpdateMPDParams(mpdPath.string());
         // Add SegmentTimeline to the MPD per spec
-        FinalizeMPD(finalMpdPath);
-        ChipLogProgress(Camera, "Uploading final MPD: %s for track: %s, sessionID: %" PRIu64 ", connectionID: %u",
-                        finalMpdPath.c_str(), mClipInfo.mTrackName.c_str(), mClipInfo.mSessionNumber, mConnectionID);
-        CheckAndUploadFile(finalMpdPath);
+        if (finalMpdPath.has_value() && FinalizeMPD(*finalMpdPath))
+        {
+            ChipLogProgress(Camera, "Uploading final MPD: %s for track: %s, sessionID: %" PRIu64 ", connectionID: %u",
+                            finalMpdPath->c_str(), mClipInfo.mTrackName.c_str(), mClipInfo.mSessionNumber, mConnectionID);
+            CheckAndUploadFile(*finalMpdPath);
+        }
     }
 }
 
@@ -388,15 +391,13 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
         ChipLogError(Camera, "ERROR: AVPacket allocation failed!");
         return nullptr;
     }
-    packet->data = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(size)));
-    if (!packet->data)
+    if (av_new_packet(packet, size) < 0)
     {
         ChipLogError(Camera, "ERROR: AVPacket data allocation failed!");
         av_packet_free(&packet);
         return nullptr;
     }
     memcpy(packet->data, data, static_cast<size_t>(size));
-    packet->size = size;
 
     if (isVideo)
     {
@@ -467,6 +468,7 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
 
     if (packet->pts < 0)
     {
+        av_packet_free(&packet);
         return nullptr;
     }
 
@@ -744,10 +746,41 @@ RecorderStatus PushAVClipRecorder::AddStreamToOutput(AVMediaType type)
 #endif
 
         mAudioEncoderContext->bit_rate              = mAudioInfo.mBitRate;
-        mAudioEncoderContext->sample_fmt            = audioCodec->sample_fmts[0];
         mAudioEncoderContext->time_base             = (AVRational){ 1, mAudioInfo.mSampleRate };
         mAudioEncoderContext->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-        AVDictionary * opts                         = NULL;
+
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+        const AVSampleFormat * sampleFmts = nullptr;
+        int numSampleFmts                 = 0;
+        if (avcodec_get_supported_config(mAudioEncoderContext, audioCodec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
+                                         reinterpret_cast<const void **>(&sampleFmts), &numSampleFmts) < 0)
+        {
+            ChipLogError(Camera, "Error: Failed to query supported audio sample formats");
+            return RecorderStatus::kFail;
+        }
+        if (sampleFmts == nullptr)
+        {
+            // FFmpeg sets out_configs to nullptr when all sample formats are supported.
+            mAudioEncoderContext->sample_fmt = AV_SAMPLE_FMT_FLTP;
+        }
+        else if (numSampleFmts > 0)
+        {
+            mAudioEncoderContext->sample_fmt = sampleFmts[0];
+        }
+        else
+        {
+            ChipLogError(Camera, "Error: Audio encoder reports no supported sample formats");
+            return RecorderStatus::kFail;
+        }
+#else
+        if (audioCodec->sample_fmts == nullptr || audioCodec->sample_fmts[0] == AV_SAMPLE_FMT_NONE)
+        {
+            ChipLogError(Camera, "Error: Audio encoder reports no supported sample formats");
+            return RecorderStatus::kFail;
+        }
+        mAudioEncoderContext->sample_fmt = audioCodec->sample_fmts[0];
+#endif
+        AVDictionary * opts = NULL;
         av_dict_set(&opts, "strict", "experimental", 0);
         if (avcodec_open2(mAudioEncoderContext, audioCodec, &opts) < 0)
         {
@@ -808,21 +841,57 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
 
     if (mMetadataSet == false)
     {
-        std::string initSegName  = "#__$RepresentationID$__#.init";
-        std::string mediaSegName = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
-        mInputFormatContext      = avformat_alloc_context();
-        int64_t avioCtxBufferSize =
-            (static_cast<int64_t>(mVideoInfo.mBitRate + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
-        uint8_t * mAvioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
-        struct BufferData data       = { 0 };
-        data.mPtr                    = static_cast<uint8_t *>(pkt->data);
-        data.mSize                   = static_cast<size_t>(pkt->size);
-        mInputFormatContext->pb =
-            avio_alloc_context(mAvioContextBuffer, avioCtxBufferSize, 0, &data, &ReadPacket, nullptr, nullptr);
-        mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+        std::string initSegName        = "#__$RepresentationID$__#.init";
+        std::string mediaSegName       = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
+        struct BufferData data         = {};
+        AVIOContext * inputAvioContext = nullptr;
+        // Declared after data so the custom AVIOContext is freed before data leaves scope.
+        auto cleanupInput = chip::ScopeExit([&] {
+            if (mInputFormatContext)
+            {
+                avformat_close_input(&mInputFormatContext);
+            }
+            if (inputAvioContext)
+            {
+                av_freep(&inputAvioContext->buffer);
+                avio_context_free(&inputAvioContext);
+            }
+        });
 
         if (mClipInfo.mHasVideo)
         {
+            int64_t avioCtxBufferSize =
+                ((static_cast<int64_t>(mVideoInfo.mBitRate) + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
+            if (avioCtxBufferSize <= 0 || avioCtxBufferSize > INT_MAX)
+            {
+                ChipLogError(Camera, "Error: Invalid AVIO context buffer size: %" PRId64, avioCtxBufferSize);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext = avformat_alloc_context();
+            if (!mInputFormatContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate input format context");
+                return RecorderStatus::kFail;
+            }
+            uint8_t * avioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
+            if (!avioContextBuffer)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context buffer");
+                return RecorderStatus::kFail;
+            }
+            data.mPtr  = static_cast<uint8_t *>(pkt->data);
+            data.mSize = static_cast<size_t>(pkt->size);
+            inputAvioContext =
+                avio_alloc_context(avioContextBuffer, static_cast<int>(avioCtxBufferSize), 0, &data, &ReadPacket, nullptr, nullptr);
+            if (!inputAvioContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context");
+                av_free(avioContextBuffer);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext->pb    = inputAvioContext;
+            mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+
             if (avformat_open_input(&mInputFormatContext, "", nullptr, nullptr) < 0)
             {
                 ChipLogError(Camera, "Error: Failed to open input format for video");
@@ -858,7 +927,15 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
     if (pkt->pts == AV_NOPTS_VALUE && pkt->dts == AV_NOPTS_VALUE)
     {
         ChipLogError(Camera, "Warning packet has no valid timestamps");
-        av_packet_unref(pkt);
+        av_packet_free(&pkt);
+        if (useVideo)
+        {
+            mVideoQueue.pop();
+        }
+        else
+        {
+            mAudioQueue.pop();
+        }
         return RecorderStatus::kSuccess;
     }
 
@@ -928,13 +1005,13 @@ void PushAVClipRecorder::CleanupOutput()
     ChipLogProgress(Camera, "Cleanup completed");
 }
 
-void PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
+std::optional<std::string> PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
 {
     std::ifstream inFile(mpdPath);
     if (!inFile)
     {
         ChipLogError(Camera, "ERROR: Failed to open MPD file for reading: %s", mpdPath.c_str());
-        return;
+        return std::nullopt;
     }
 
     // Define the exact pattern to find
@@ -978,32 +1055,28 @@ void PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
     }
     inFile.close();
 
-    // Write the modified lines to a separate .upload file to avoid race condition
-    // with FFmpeg which continuously overwrites the original MPD during recording.
-    // The uploader will strip the .upload suffix when constructing the remote URL.
-    if (foundAndReplaced)
+    if (!foundAndReplaced)
     {
-        std::string uploadMpdPath = mpdPath + ".upload";
-        if (!WriteLinesToFile(uploadMpdPath, lines))
-        {
-            ChipLogError(Camera, "ERROR: Failed to write upload MPD file: %s", uploadMpdPath.c_str());
-            return;
-        }
-        ChipLogProgress(Camera, "Successfully updated stream info in upload MPD file: %s", uploadMpdPath.c_str());
+        ChipLogProgress(Camera, "Pattern not found in MPD file, snapshot is unchanged: %s", mpdPath.c_str());
     }
-    else
+
+    const std::string snapshotPath = mpdPath + "." + std::to_string(mManifestSnapshotCount++) + ".upload";
+    if (!WriteLinesToFile(snapshotPath, lines))
     {
-        ChipLogProgress(Camera, "Pattern not found in MPD file, no changes made: %s", mpdPath.c_str());
+        ChipLogError(Camera, "ERROR: Failed to write upload MPD file: %s", snapshotPath.c_str());
+        return std::nullopt;
     }
+    ChipLogProgress(Camera, "Wrote upload MPD file: %s", snapshotPath.c_str());
+    return snapshotPath;
 }
 
-void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
+bool PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
 {
     std::ifstream inFile(mpdPath);
     if (!inFile)
     {
         ChipLogError(Camera, "ERROR: Failed to open MPD file for finalization: %s", mpdPath.c_str());
-        return;
+        return false;
     }
 
     std::vector<std::string> lines;
@@ -1026,7 +1099,7 @@ void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
     if (segmentCounts.empty())
     {
         ChipLogProgress(Camera, "FinalizeMPD: No segments to add to timeline for %s", mpdPath.c_str());
-        return;
+        return true;
     }
 
     // Add SegmentTimeline to each SegmentTemplate.
@@ -1168,7 +1241,7 @@ void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
         if (!WriteLinesToFile(mpdPath, outputLines))
         {
             ChipLogError(Camera, "ERROR: Failed to write finalized MPD file: %s", mpdPath.c_str());
-            return;
+            return false;
         }
         ChipLogProgress(Camera, "FinalizeMPD: Successfully finalized MPD: %s", mpdPath.c_str());
     }
@@ -1176,17 +1249,12 @@ void PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
     {
         ChipLogProgress(Camera, "FinalizeMPD: No modifications needed for %s", mpdPath.c_str());
     }
+    return true;
 }
 
 bool PushAVClipRecorder::IsFileReadyForUpload(const std::filesystem::path & path) const
 {
     return std::filesystem::exists(path) && !std::filesystem::exists(path.string() + ".tmp");
-}
-
-std::string PushAVClipRecorder::GetUploadMpdPath(const std::filesystem::path & mpdPath) const
-{
-    std::string uploadMpdPath = mpdPath.string() + ".upload";
-    return std::filesystem::exists(uploadMpdPath) ? uploadMpdPath : mpdPath.string();
 }
 
 /**
@@ -1283,9 +1351,12 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
     {
         if (IsFileReadyForUpload(mpdPath))
         {
-            UpdateMPDParams(mpdPath.string());
-            CheckAndUploadFile(GetUploadMpdPath(mpdPath));
-            mUploadMPD = false; // Reset flag after successful upload
+            const std::optional<std::string> snapshotPath = UpdateMPDParams(mpdPath.string());
+            if (snapshotPath.has_value())
+            {
+                CheckAndUploadFile(*snapshotPath);
+            }
+            mUploadMPD = false;
         }
         else
         {
@@ -1318,7 +1389,7 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
             mUploadSegmentID[i]++;
             // For testing purpose
 #ifdef TEST_UPLOAD_MPD_AFTER_EVERY_SEGMENT
-            mUploadMPD = true;
+            mUploadMPD = mClipInfo.mUploadManifest;
 #endif
             segment_path = make_segment_path(i, mUploadSegmentID[i]);
         }
@@ -1328,8 +1399,11 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
 #ifdef TEST_UPLOAD_MPD_AFTER_EVERY_SEGMENT
     if (IsFileReadyForUpload(mpdPath) && mUploadMPD)
     {
-        UpdateMPDParams(mpdPath.string());
-        CheckAndUploadFile(mpdPath.string());
+        const std::optional<std::string> snapshotPath = UpdateMPDParams(mpdPath.string());
+        if (snapshotPath.has_value())
+        {
+            CheckAndUploadFile(*snapshotPath);
+        }
         mUploadMPD = false;
     }
 #endif
