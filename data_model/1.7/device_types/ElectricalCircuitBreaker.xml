@@ -86,36 +86,21 @@ Davis, CA 95616, USA
       </features>
     </cluster>
     <cluster id="0x00A1" name="Electrical Alarm" side="server">
-      <otherwiseConform>
-        <provisionalConform/>
-        <optionalConform choice="a" more="true" min="1"/>
-      </otherwiseConform>
+      <optionalConform choice="a" more="true" min="1"/>
       <features>
         <feature code="OVERCUR">
-          <otherwiseConform>
-            <provisionalConform/>
-            <mandatoryConform/>
-          </otherwiseConform>
+          <mandatoryConform/>
         </feature>
       </features>
     </cluster>
     <cluster id="0x00A2" name="Electrical Distribution" side="server">
-      <otherwiseConform>
-        <provisionalConform/>
-        <optionalConform/>
-      </otherwiseConform>
+      <optionalConform/>
     </cluster>
     <cluster id="0x00A3" name="Electrical Protection Alarm" side="server">
-      <otherwiseConform>
-        <provisionalConform/>
-        <optionalConform choice="a" more="true" min="1"/>
-      </otherwiseConform>
+      <optionalConform choice="a" more="true" min="1"/>
       <features>
         <feature code="SHORT">
-          <otherwiseConform>
-            <provisionalConform/>
-            <mandatoryConform/>
-          </otherwiseConform>
+          <mandatoryConform/>
         </feature>
       </features>
     </cluster>

@@ -104,9 +104,18 @@ if (chip_device_platform != "none") {
       public_deps += [ "${chip_root}/src/lib/dnssd:platform_header" ]
     }
 
+    if (chip_device_platform == "darwin") {
+      test_sources += [ "TestDarwinIPAddressScorer.cpp" ]
+      public_deps += [ "${chip_root}/src/lib/dnssd:ip_address_sorter" ]
+    }
+
     if (chip_device_platform == "darwin" && chip_enable_ble &&
         chip_config_network_layer_ble) {
       test_sources += [ "TestDarwinBleConnection.mm" ]
+    }
+
+    if (chip_device_platform == "darwin") {
+      test_sources += [ "TestDarwinDnssdError.cpp" ]
     }
   }
 } else {

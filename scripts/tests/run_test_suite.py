@@ -433,9 +433,6 @@ def cmd_list(context: click.Context) -> None:
     '--microwave-oven-app', type=ExistingFilePath, cls=DeprecatedOption, replacement='--app-path microwave-oven:<path>',
     help='what microwave oven app to use')
 @click.option(
-    '--rvc-app', type=ExistingFilePath, cls=DeprecatedOption, replacement='--app-path rvc:<path>',
-    help='what rvc app to use')
-@click.option(
     '--network-manager-app', type=ExistingFilePath, cls=DeprecatedOption, replacement='--app-path network-manager:<path>',
     help='what network-manager app to use')
 @click.option(
@@ -461,7 +458,7 @@ def cmd_run(context: click.Context, dry_run: bool, iterations: int, app_path: li
             # Deprecated CLI flags
             all_clusters_app: Path | None, lock_app: Path | None, ota_provider_app: Path | None, ota_requestor_app: Path | None,
             fabric_bridge_app: Path | None, tv_app: Path | None, bridge_app: Path | None, lit_icd_app: Path | None,
-            microwave_oven_app: Path | None, rvc_app: Path | None, network_manager_app: Path | None,
+            microwave_oven_app: Path | None, network_manager_app: Path | None,
             energy_gateway_app: Path | None, water_heater_app: Path | None, evse_app: Path | None, closure_app: Path | None,
             chip_tool_with_python: Path | None) -> None:
     assert isinstance(context.obj, RunContext)
@@ -496,7 +493,6 @@ def cmd_run(context: click.Context, dry_run: bool, iterations: int, app_path: li
     handle_deprecated_pathopt('bridge', bridge_app, SubprocessKind.APP)
     handle_deprecated_pathopt('lit-icd', lit_icd_app, SubprocessKind.APP)
     handle_deprecated_pathopt('microwave-oven', microwave_oven_app, SubprocessKind.APP)
-    handle_deprecated_pathopt('rvc', rvc_app, SubprocessKind.APP)
     handle_deprecated_pathopt('network-manager', network_manager_app, SubprocessKind.APP)
     handle_deprecated_pathopt('energy-gateway', energy_gateway_app, SubprocessKind.APP)
     handle_deprecated_pathopt('water-heater', water_heater_app, SubprocessKind.APP)
