@@ -954,7 +954,9 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         )
         status_cmd = (
             'timeout 15 adb shell "cmd wifi status; printf \'\\n__CIRQUE_CONN__\\n\'; '
-            'dumpsys connectivity | grep -E \'NetworkAgentInfo|WIFI.*CONNECTED|WIFI.*state:[[:space:]]*CONNECTED\''
+            'dumpsys connectivity | grep -E '
+            '\'NetworkAgentInfo|WIFI.*CONNECTED|WIFI.*state:[[:space:]]*CONNECTED'
+            '|^[[:space:]]*(Network Connectivity Log|ConnectivityService events|mEventLog|Historical)\''
             ' | head -n 40 || true; '
             'printf \'\\n__CIRQUE_IP__\\n\'; ip -4 addr show dev wlan0"'
         )
@@ -1071,15 +1073,14 @@ class AndroidTvCastingTest(AndroidCirqueTestBase):
         self.logger.error('Timeout waiting for CastingPlayer discovery')
         return False
 
-    def _wait_for_logcat(self, container_id, pattern, timeout_sec, since_timestamp=None, error_pattern=None):
+    def _wait_for_logcat(self, container_id, pattern, timeout_sec, error_pattern=None):
         start_time = time.monotonic()
-        since_arg = f' --since {shlex.quote(str(since_timestamp))}' if since_timestamp else ''
         compiled_pattern = re.compile(pattern)
         compiled_error = re.compile(error_pattern) if error_pattern else None
         query_pattern = f'{pattern}|{error_pattern}' if error_pattern else pattern
         quoted_pattern = shlex.quote(query_pattern)
         while time.monotonic() - start_time < timeout_sec:
-            res = self.execute_device_cmd(container_id, f'timeout 15 adb logcat -d -e {quoted_pattern}{since_arg}')
+            res = self.execute_device_cmd(container_id, f'timeout 15 adb logcat -d -e {quoted_pattern}')
             if str(res['return_code']) != '0':
                 time.sleep(2)
                 continue

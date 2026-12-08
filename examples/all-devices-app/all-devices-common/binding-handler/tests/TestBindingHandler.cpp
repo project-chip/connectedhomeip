@@ -159,7 +159,7 @@ public:
     void TearDown() override
     {
         mHandler.Shutdown();
-        GetFabricTable().RemoveFabricDelegate(&mBindingManager);
+        mBindingManager.Shutdown();
         mCASESessionManager.Shutdown();
         LoopbackMessagingContext::TearDown();
     }
