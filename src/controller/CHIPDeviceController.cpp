@@ -942,7 +942,8 @@ CHIP_ERROR DeviceCommissioner::EstablishPASEConnection(NodeId remoteDeviceId, Re
         // again.
         ChipLogError(Controller, "Found unconnected device, removing");
         ReleaseCommissioneeDevice(current, CHIP_ERROR_CONNECTION_ABORTED);
-        // A notified delegate may have started another PASE attempt; do not overwrite it.
+        // A notified delegate may have shut the commissioner down, or started another PASE attempt; do not overwrite it.
+        VerifyOrExit(mState == State::Initialized, err = CHIP_ERROR_INCORRECT_STATE);
         VerifyOrExit(mDeviceInPASEEstablishment == nullptr, err = CHIP_ERROR_INCORRECT_STATE);
     }
 

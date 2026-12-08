@@ -702,6 +702,21 @@ TEST_F(TestCommissioneeSessionLoss, EstablishPASEReplaceIsRejectedWhenReleaseCal
     EXPECT_EQ(Delegate().released[0].reason, CHIP_ERROR_CONNECTION_ABORTED);
 }
 
+// A delegate that shuts the commissioner down from OnCommissioneeReleased must not have the call that triggered the
+// callback go on to set up a new commissionee on the shut-down commissioner.
+TEST_F(TestCommissioneeSessionLoss, EstablishPASEReplaceIsRejectedWhenReleaseCallbackShutsDownCommissioner)
+{
+    ASSERT_NE(PairIdle(kNodeA, kPortA, 0x1001), nullptr);
+    Delegate().onReleased = [&](NodeId, CHIP_ERROR) { state->commissioner.Shutdown(); };
+
+    CHIP_ERROR outerErr = StartPASE(kNodeC, kPortA);
+
+    EXPECT_EQ(outerErr, CHIP_ERROR_INCORRECT_STATE);
+    ASSERT_EQ(Delegate().released.size(), 1u);
+    EXPECT_EQ(Delegate().released[0].deviceId, kNodeA);
+    EXPECT_EQ(Delegate().released[0].reason, CHIP_ERROR_CONNECTION_ABORTED);
+}
+
 // CloseSession's MarkForEviction reaches OnCommissioneeSessionReleased, which destroys the idle proxy, so
 // CloseSession must not touch the proxy afterwards. A plain build passes by luck; the proof is the AddressSanitizer
 // build (heap-backed pool). Keep this the last test: ASan stops the process at the first report.

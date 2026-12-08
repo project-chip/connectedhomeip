@@ -1582,9 +1582,15 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
     NSError * error;
     XCTAssertTrue([sController cancelCommissioningForNodeID:@(nodeID1) error:&error]);
     XCTAssertNil(error);
-    [sController unitTestHoldCommissioningQueueUntil:holdQueue];
+    // The hold starts only after the release handler has returned (the queue is serial), so the busy probe below cannot
+    // overlap it.
+    XCTestExpectation * holding = [self expectationWithDescription:@"Commissioning queue held after the release handler"];
+    [sController unitTestHoldCommissioningQueueUntil:holdQueue
+                                         whenHolding:^{
+                                             [holding fulfill];
+                                         }];
     dispatch_semaphore_signal(releaseGate);
-    [self waitForExpectations:@[ releaseHandled ] timeout:kPairingTimeoutInSeconds];
+    [self waitForExpectations:@[ releaseHandled, holding ] timeout:kPairingTimeoutInSeconds enforceOrder:YES];
     MTRSetLogCallback(0, nil);
 
     // Commissioning 1 is still current, so commissioning 2 is refused as busy.

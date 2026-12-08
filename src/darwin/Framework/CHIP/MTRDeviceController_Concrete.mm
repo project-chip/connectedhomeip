@@ -1557,7 +1557,13 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
 - (void)unitTestHoldCommissioningQueueUntil:(dispatch_semaphore_t)semaphore
 {
+    [self unitTestHoldCommissioningQueueUntil:semaphore whenHolding:^{}];
+}
+
+- (void)unitTestHoldCommissioningQueueUntil:(dispatch_semaphore_t)semaphore whenHolding:(dispatch_block_t)holding
+{
     dispatch_async(_commissioningQueue, ^{
+        holding();
         dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC));
     });
 }
@@ -1569,9 +1575,18 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
         return NO;
     }
     NSNumber * nodeID = commissioning.commissioningID;
+    __block BOOL delivered = NO;
     [self syncRunOnWorkQueue:^{
+        // Only a release the commissioning itself receives exercises its handling; once the bridge has moved on, report NO.
+        if (self->_deviceControllerDelegateBridge->unitTestDelegate() != (id) commissioning) {
+            return;
+        }
         self->_deviceControllerDelegateBridge->OnCommissioneeReleased(nodeID.unsignedLongLongValue, CHIP_ERROR_CONNECTION_CLOSED_UNEXPECTEDLY);
+        delivered = YES;
     } error:nil];
+    if (!delivered) {
+        return NO;
+    }
     dispatch_sync(_commissioningQueue, ^ {});
     return YES;
 }
