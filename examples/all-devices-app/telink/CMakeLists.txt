@@ -75,6 +75,10 @@ endif()
 if(ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR)
   target_sources(app PRIVATE src/AllDevicesAirQualitySensor.cpp)
 endif()
+if(ALL_DEVICES_ENABLE_ON_OFF_LIGHT OR ALL_DEVICES_ENABLE_DIMMABLE_LIGHT OR ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT OR
+   ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT)
+  target_sources(app PRIVATE src/AllDevicesLighting.cpp)
+endif()
 if(CONFIG_NET_L2_OPENTHREAD)
   target_sources(app PRIVATE
     ${CHIP_ROOT}/examples/all-devices-app/all-devices-common/device/types/root-node/features/ThreadFeature.cpp

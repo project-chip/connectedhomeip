@@ -37,6 +37,10 @@
 #include <credentials/GroupDataProviderImpl.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <device-factory/DeviceFactory.h>
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
+    ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+#include "AllDevicesLighting.h"
+#endif
 #if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
 #include "AllDevicesAirQualitySensor.h"
 #endif
@@ -231,30 +235,11 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
     RegisterAirQualitySensors(deviceFactory, gTimerDelegate, gIdentifyDelegate);
 #endif
 
-    if constexpr (ALL_DEVICES_ENABLE_ON_OFF_LIGHT)
-    {
-        deviceFactory.RegisterCreator("on-off-light", []() {
-            return NoHooksDeviceFactory::MakeDevice<TelinkOnOffLight>(TelinkOnOffLight::Context{
-                .groupDataProvider = gGroupDataProvider,
-                .fabricTable       = Server::GetInstance().GetFabricTable(),
-                .timerDelegate     = gTimerDelegate,
-                .identifyDelegate  = gIdentifyDelegate,
-            });
-        });
-    }
-    if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
-    {
-        deviceFactory.RegisterCreator("dimmable-light", []() {
-            return NoHooksDeviceFactory::MakeDevice<TelinkDimmableLight>(
-                TelinkDimmableLight::Context{
-                    .groupDataProvider = gGroupDataProvider,
-                    .fabricTable       = Server::GetInstance().GetFabricTable(),
-                    .timerDelegate     = gTimerDelegate,
-                    .identifyDelegate  = gIdentifyDelegate,
-                },
-                DimmableLoad::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
-        });
-    }
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
+    ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+    RegisterLightingDevices(deviceFactory, gGroupDataProvider, Server::GetInstance().GetFabricTable(), gTimerDelegate,
+                            gIdentifyDelegate);
+#endif
 
     if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
     {
@@ -370,6 +355,13 @@ bool IsServerStarted()
 
 void HandleExampleAction(intptr_t)
 {
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
+    ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+    if (gServerStarted)
+    {
+        HandleLightingAction();
+    }
+#endif
 #if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
     if (gServerStarted)
     {

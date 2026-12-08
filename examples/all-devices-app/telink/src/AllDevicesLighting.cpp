@@ -1,0 +1,236 @@
+/*
+ *
+ *    Copyright (c) 2026 Project CHIP Authors
+ *    All rights reserved.
+ *
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+#include "AllDevicesLighting.h"
+#include "AllDevicesLight.h"
+
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+#include "ColorFormat.h"
+#include <device/capabilities/color-light/impl/ColorConverter.h>
+#include <device/types/color-temperature-light/ColorTemperatureLight.h>
+#include <device/types/extended-color-light/ExtendedColorLight.h>
+#endif
+#include <lib/support/CodeUtils.h>
+#include <utility>
+
+namespace chip {
+namespace app {
+namespace all_devices {
+namespace {
+
+Clusters::OnOffLightingCluster * gOnOffCluster = nullptr;
+
+template <typename Light, typename Getter, typename... Args>
+DeviceRegistrationEntry MakeLightingDevice(Getter getter, Args &&... args)
+{
+    auto created = NoHooksDeviceFactory::MakeDevice<Light, DeviceRegistrationEntryOfConcreteType<Light>>(
+        std::forward<Args>(args)...);
+    auto * light = created.device.get();
+    created.afterDeviceRegistration = [light, getter]() { gOnOffCluster = &(light->*getter)(); };
+    created.beforeDeviceUnregistration = []() { gOnOffCluster = nullptr; };
+    return DeviceRegistrationEntry(std::move(created));
+}
+
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+class TelinkColorLightDriver : public LoggingDimmableDelegate, public ColorConverter
+{
+private:
+    enum class ColorMode
+    {
+        XY,
+        HSV,
+        CT,
+    };
+
+    void OnOffStartup(bool on) override
+    {
+        LoggingOnOffDelegate::OnOffStartup(on);
+        mOn = on;
+        UpdateLight();
+    }
+
+    void OnOnOffChanged(bool on) override
+    {
+        LoggingOnOffDelegate::OnOnOffChanged(on);
+        mOn = on;
+        UpdateLight();
+    }
+
+    void OnLevelChanged(uint8_t level) override
+    {
+        LoggingDimmableDelegate::OnLevelChanged(level);
+        mLevel = level;
+        UpdateLight();
+    }
+
+    void OnColorXYChanged(uint16_t x, uint16_t y, bool) override
+    {
+        mXY = { x, y };
+        mColorMode = ColorMode::XY;
+        UpdateLight();
+    }
+
+    void OnColorHSChanged(uint8_t hue, uint8_t sat, bool) override
+    {
+        mHSV.h = hue;
+        mHSV.s = sat;
+        mColorMode = ColorMode::HSV;
+        UpdateLight();
+    }
+
+    void OnEnhancedHueChanged(uint16_t hue, bool) override
+    {
+        mHSV.h = static_cast<uint8_t>(static_cast<uint32_t>(hue) * kMaxLightLevel / UINT16_MAX);
+        mColorMode = ColorMode::HSV;
+        UpdateLight();
+    }
+
+    void OnColorCTChanged(uint16_t mireds, bool) override
+    {
+        mCT = { mireds };
+        mColorMode = ColorMode::CT;
+        UpdateLight();
+    }
+
+    void UpdateLight()
+    {
+#if CONFIG_PWM || CONFIG_WS2812_STRIP_GPIO_TELINK
+        RgbColor_t rgb = {};
+        if (mOn)
+        {
+            switch (mColorMode)
+            {
+            case ColorMode::XY:
+                rgb = mXY.y != 0 ? XYToRgb(mLevel, mXY.x, mXY.y) : RgbColor_t{ mLevel, mLevel, mLevel };
+                break;
+            case ColorMode::HSV:
+                mHSV.v = mLevel;
+                rgb = HsvToRgb(mHSV);
+                break;
+            case ColorMode::CT:
+                if (mCT.ctMireds != 0)
+                {
+                    rgb = CTToRgb(mCT);
+                    rgb.r = static_cast<uint8_t>(static_cast<uint32_t>(rgb.r) * mLevel / kMaxLightLevel);
+                    rgb.g = static_cast<uint8_t>(static_cast<uint32_t>(rgb.g) * mLevel / kMaxLightLevel);
+                    rgb.b = static_cast<uint8_t>(static_cast<uint32_t>(rgb.b) * mLevel / kMaxLightLevel);
+                }
+                break;
+            }
+        }
+        PwmManager::getInstance().setPwm(PwmManager::EAppPwm_Red, static_cast<uint32_t>(rgb.r) * 1000 / UINT8_MAX);
+        PwmManager::getInstance().setPwm(PwmManager::EAppPwm_Green, static_cast<uint32_t>(rgb.g) * 1000 / UINT8_MAX);
+        PwmManager::getInstance().setPwm(PwmManager::EAppPwm_Blue, static_cast<uint32_t>(rgb.b) * 1000 / UINT8_MAX);
+#else
+        SetLightOutput(mOn, mLevel);
+#endif
+    }
+
+    bool mOn = false;
+    uint8_t mLevel = 0;
+    ColorMode mColorMode = ColorMode::XY;
+    XyColor_t mXY = {};
+    HsvColor_t mHSV = {};
+    CtColor_t mCT = {};
+};
+
+template <typename Light>
+class TelinkColorLight : private TelinkColorLightDriver, public Light
+{
+public:
+    TelinkColorLight(const ColorLight::Context & context, Clusters::IdentifyDelegate & identifyDelegate) :
+        Light(ColorLight::Delegates{
+                  .onOff        = *this,
+                  .levelControl = *this,
+                  .effect       = *this,
+                  .color        = *this,
+                  .identify     = identifyDelegate,
+              },
+              context)
+    {}
+};
+#endif
+
+} // namespace
+
+void RegisterLightingDevices(NoHooksDeviceFactory & deviceFactory, Credentials::GroupDataProvider & groupDataProvider,
+                             FabricTable & fabricTable, TimerDelegate & timerDelegate,
+                             Clusters::IdentifyDelegate & identifyDelegate)
+{
+    gOnOffCluster = nullptr;
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT
+    deviceFactory.RegisterCreator("on-off-light", [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
+        return MakeLightingDevice<TelinkOnOffLight>(&OnOffLoad::OnOffCluster, TelinkOnOffLight::Context{
+            .groupDataProvider = groupDataProvider,
+            .fabricTable       = fabricTable,
+            .timerDelegate     = timerDelegate,
+            .identifyDelegate  = identifyDelegate,
+        });
+    });
+#endif
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT
+    deviceFactory.RegisterCreator("dimmable-light", [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
+        return MakeLightingDevice<TelinkDimmableLight>(
+            &DimmableLoad::OnOffCluster,
+            TelinkDimmableLight::Context{
+                .groupDataProvider = groupDataProvider,
+                .fabricTable       = fabricTable,
+                .timerDelegate     = timerDelegate,
+                .identifyDelegate  = identifyDelegate,
+            },
+            DimmableLoad::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+    });
+#endif
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT
+    deviceFactory.RegisterCreator("color-temperature-light",
+                                  [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
+        return MakeLightingDevice<TelinkColorLight<ColorTemperatureLight>>(
+            &ColorLight::GetOnOffCluster,
+            ColorLight::Context{
+                .groupDataProvider = groupDataProvider,
+                .fabricTable       = fabricTable,
+                .timerDelegate     = timerDelegate,
+            },
+            identifyDelegate);
+    });
+#endif
+#if ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+    deviceFactory.RegisterCreator("extended-color-light",
+                                  [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
+        return MakeLightingDevice<TelinkColorLight<ExtendedColorLight>>(
+            &ColorLight::GetOnOffCluster,
+            ColorLight::Context{
+                .groupDataProvider = groupDataProvider,
+                .fabricTable       = fabricTable,
+                .timerDelegate     = timerDelegate,
+            },
+            identifyDelegate);
+    });
+#endif
+}
+
+void HandleLightingAction()
+{
+    if (gOnOffCluster != nullptr)
+    {
+        LogErrorOnFailure(gOnOffCluster->SetOnOff(!gOnOffCluster->GetOnOff()));
+    }
+}
+
+} // namespace all_devices
+} // namespace app
+} // namespace chip
