@@ -126,9 +126,19 @@ config CHIP_TASK_STACK_SIZE
 	help
 	  Configures the stack size available for the CHIP (Matter) thread.
 
+# Not a member of the CHIP_FACTORY_DATA_BACKEND choice, because other platforms
+# define it as a regular option, too.
+config CHIP_FACTORY_DATA_CUSTOM_BACKEND
+	bool "Custom factory data provider"
+	select CHIP_FACTORY_DATA
+	help
+	  Enables user's custom factory data provider implementation. This option
+	  cannot be used with the options from the CHIP_FACTORY_DATA_BACKEND choice.
+
 choice CHIP_FACTORY_DATA_BACKEND
 	prompt "Factory data provider implementation"
 	default CHIP_FACTORY_DATA_NRFCONNECT_BACKEND
+	depends on !CHIP_FACTORY_DATA_CUSTOM_BACKEND
 
 config CHIP_FACTORY_DATA_NRFCONNECT_BACKEND
 	bool "nRF Connect factory data provider"
@@ -137,12 +147,6 @@ config CHIP_FACTORY_DATA_NRFCONNECT_BACKEND
 	  Enables the default nRF Connect factory data provider implementation that
 	  supports reading the factory data encoded in the CBOR format from the
 	  flash memory partition.
-
-config CHIP_FACTORY_DATA_CUSTOM_BACKEND
-	bool "Custom factory data provider"
-	select CHIP_FACTORY_DATA
-	help
-	  Enables user's custom factory data provider implementation.
 
 config CHIP_FACTORY_DATA_NONE
 	bool "No factory data provider"
