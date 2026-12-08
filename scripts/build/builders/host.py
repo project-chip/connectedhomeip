@@ -138,7 +138,6 @@ class HostApp(Enum):
     MICROWAVE_OVEN = auto()
     REFRIGERATOR = auto()
     LIT_ICD = auto()
-    AIR_QUALITY_SENSOR = auto()
     NETWORK_MANAGER = auto()
     ENERGY_GATEWAY = auto()
     EVSE = auto()
@@ -236,8 +235,6 @@ class HostApp(Enum):
             return 'refrigerator-app/linux'
         if self == HostApp.LIT_ICD:
             return 'lit-icd-app/linux'
-        if self == HostApp.AIR_QUALITY_SENSOR:
-            return 'air-quality-sensor-app/linux'
         if self == HostApp.NETWORK_MANAGER:
             return 'network-manager-app/linux'
         if self == HostApp.ENERGY_GATEWAY:
