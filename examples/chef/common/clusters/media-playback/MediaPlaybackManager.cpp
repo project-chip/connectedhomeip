@@ -16,6 +16,7 @@
  */
 
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/clusters/media-playback-server/CodegenIntegration.h>
 #include <app/reporting/reporting.h>
 #include <app/util/config.h>
 #include <map>
@@ -34,16 +35,15 @@ using chip::app::AttributeValueEncoder;
 using chip::app::CommandResponseHelper;
 using chip::Protocols::InteractionModel::Status;
 
+MediaPlaybackManager::MediaPlaybackManager(chip::EndpointId endpoint) : mEndpoint(endpoint)
+{
+    Attributes::CurrentState::GetDefaultOr(endpoint, mCurrentState, PlaybackStateEnum::kPlaying);
+    Attributes::PlaybackSpeed::GetDefaultOr(endpoint, mPlaybackSpeed, 1.0f);
+}
+
 PlaybackStateEnum MediaPlaybackManager::HandleGetCurrentState()
 {
-    PlaybackStateEnum currentState = PlaybackStateEnum::kPlaying;
-
-    Status status = Attributes::CurrentState::Get(mEndpoint, &currentState);
-    if (Status::Success != status)
-    {
-        ChipLogError(Zcl, "Unable to get CurrentStage attribute, err:0x%x", to_underlying(status));
-    }
-    return currentState;
+    return mCurrentState;
 }
 
 uint64_t MediaPlaybackManager::HandleGetStartTime()
@@ -63,14 +63,7 @@ CHIP_ERROR MediaPlaybackManager::HandleGetSampledPosition(AttributeValueEncoder 
 
 float MediaPlaybackManager::HandleGetPlaybackSpeed()
 {
-    float playbackSpeed = 1.0;
-
-    Status status = Attributes::PlaybackSpeed::Get(mEndpoint, &playbackSpeed);
-    if (Status::Success != status)
-    {
-        ChipLogError(Zcl, "Unable to get PlaybackSpeed attribute, err:0x%x", to_underlying(status));
-    }
-    return playbackSpeed;
+    return mPlaybackSpeed;
 }
 
 uint64_t MediaPlaybackManager::HandleGetSeekRangeStart()
@@ -117,26 +110,28 @@ CHIP_ERROR MediaPlaybackManager::HandleGetAvailableTextTracks(AttributeValueEnco
 
 CHIP_ERROR MediaPlaybackManager::HandleSetCurrentState(PlaybackStateEnum currentState)
 {
-    Status status = Attributes::CurrentState::Set(mEndpoint, currentState);
-
-    if (Status::Success != status)
+    if (mCurrentState != currentState)
     {
-        ChipLogError(Zcl, "Unable to set CurrentState attribute, 0x%x", to_underlying(status));
+        mCurrentState = currentState;
+        if (MediaPlaybackCluster * cluster = FindClusterOnEndpoint(mEndpoint))
+        {
+            cluster->NotifyAttributeChanged(Attributes::CurrentState::Id);
+        }
     }
-
-    return CHIP_ERROR_IM_GLOBAL_STATUS_VALUE(status);
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR MediaPlaybackManager::HandleSetPlaybackSpeed(float playbackSpeed)
 {
-    Status status = Attributes::PlaybackSpeed::Set(mEndpoint, playbackSpeed);
-
-    if (Status::Success != status)
+    if (mPlaybackSpeed != playbackSpeed)
     {
-        ChipLogError(Zcl, "Unable to set PlaybackSpeed attribute, 0x%x", to_underlying(status));
+        mPlaybackSpeed = playbackSpeed;
+        if (MediaPlaybackCluster * cluster = FindClusterOnEndpoint(mEndpoint))
+        {
+            cluster->NotifyAttributeChanged(Attributes::PlaybackSpeed::Id);
+        }
     }
-
-    return CHIP_ERROR_IM_GLOBAL_STATUS_VALUE(status);
+    return CHIP_NO_ERROR;
 }
 
 void MediaPlaybackManager::HandlePlay(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)
@@ -370,25 +365,8 @@ uint32_t MediaPlaybackManager::GetFeatureMap(chip::EndpointId endpoint)
     }
 
     uint32_t featureMap = 0;
-    Attributes::FeatureMap::Get(endpoint, &featureMap);
+    Attributes::FeatureMap::GetDefault(endpoint, featureMap);
     return featureMap;
-}
-
-uint16_t MediaPlaybackManager::GetClusterRevision(chip::EndpointId endpoint)
-{
-    if (endpoint >= MATTER_DM_MEDIA_PLAYBACK_CLUSTER_SERVER_ENDPOINT_COUNT)
-    {
-        return kClusterRevision;
-    }
-
-    uint16_t clusterRevision = 0;
-    bool success =
-        (Attributes::ClusterRevision::Get(endpoint, &clusterRevision) == chip::Protocols::InteractionModel::Status::Success);
-    if (!success)
-    {
-        ChipLogError(Zcl, "MediaPlaybackManager::GetClusterRevision error reading cluster revision");
-    }
-    return clusterRevision;
 }
 
 static std::map<chip::EndpointId, std::unique_ptr<MediaPlaybackManager>> gMediaPlaybackManagerInstance{};

@@ -80,7 +80,6 @@
 #include <lib/support/ScopedMemoryBuffer.h>
 #include <lib/support/SetupDiscriminator.h>
 #include <platform/CHIPDeviceLayer.h>
-#include <setup_payload/QRCodeSetupPayloadParser.h>
 #include <system/SystemClock.h>
 #include <transport/raw/ProxyTransport.h>
 
@@ -459,7 +458,8 @@ PyChipError pychip_DeviceController_EstablishPASESessionBLE(chip::Controller::De
                                                             uint16_t discriminator, chip::NodeId nodeid);
 PyChipError pychip_DeviceController_EstablishPASESessionThreadMeshcop(chip::Controller::DeviceCommissioner * devCtrl,
                                                                       const char * baHost, uint16_t port, const char * setUpCode,
-                                                                      chip::NodeId nodeid);
+                                                                      chip::NodeId nodeid, const uint8_t * threadDataset,
+                                                                      uint32_t threadDatasetSize);
 PyChipError pychip_DeviceController_EstablishPASESession(chip::Controller::DeviceCommissioner * devCtrl, const char * setUpCode,
                                                          chip::NodeId nodeid);
 PyChipError pychip_DeviceController_Commission(chip::Controller::DeviceCommissioner * devCtrl, chip::NodeId nodeid);
@@ -812,24 +812,6 @@ struct UnpairDeviceCallback
     DeviceUnpairingCompleteFunct mCallback;
     chip::Controller::CurrentFabricRemover * mRemover;
 };
-
-#if CHIP_SUPPORT_THREAD_MESHCOP
-CHIP_ERROR GetSetupPasscodeFromOnboardingPayload(const char * onboardingPayload, uint32_t & setupPasscode)
-{
-    SetupPayload setupPayload;
-    bool isQRCode = strncmp(onboardingPayload, kQRCodePrefix, strlen(kQRCodePrefix)) == 0;
-    if (isQRCode)
-    {
-        ReturnErrorOnFailure(QRCodeSetupPayloadParser(onboardingPayload).populatePayload(setupPayload));
-    }
-    else
-    {
-        ReturnErrorOnFailure(ManualSetupPayloadParser(onboardingPayload).populatePayload(setupPayload));
-    }
-    setupPasscode = setupPayload.setUpPINCode;
-    return CHIP_NO_ERROR;
-}
-#endif // CHIP_SUPPORT_THREAD_MESHCOP
 } // anonymous namespace
 
 PyChipError pychip_DeviceController_UnpairDevice(chip::Controller::DeviceCommissioner * devCtrl, chip::NodeId nodeid,
@@ -1183,29 +1165,23 @@ PyChipError pychip_DeviceController_EstablishPASESessionBLE(chip::Controller::De
 
 PyChipError pychip_DeviceController_EstablishPASESessionThreadMeshcop(chip::Controller::DeviceCommissioner * devCtrl,
                                                                       const char * baHost, uint16_t baPort, const char * setUpCode,
-                                                                      chip::NodeId nodeId)
+                                                                      chip::NodeId nodeId, const uint8_t * threadDataset,
+                                                                      uint32_t threadDatasetSize)
 {
 #if CHIP_SUPPORT_THREAD_MESHCOP
-    const uint32_t kDefaultDiscoveryTimeoutMsec = 1000000;
-    uint32_t setupPasscode                      = 0;
-
-    CHIP_ERROR err = GetSetupPasscodeFromOnboardingPayload(setUpCode, setupPasscode);
-    VerifyOrReturnError(err == CHIP_NO_ERROR, ToPyChipError(err));
-    err = sPairingDeviceDiscoveryDelegate.Init(nodeId, setupPasscode, sCommissioningParameters, nullptr, devCtrl,
-                                               kDefaultDiscoveryTimeoutMsec, true);
-    VerifyOrReturnError(err == CHIP_NO_ERROR, ToPyChipError(err));
-
-    VerifyOrReturnError(sCommissioningParameters.GetThreadOperationalDataset().HasValue(),
-                        ToPyChipError(CHIP_ERROR_INVALID_ARGUMENT));
+    const auto datasetBytes = threadDataset == nullptr ? sCommissioningParameters.GetThreadOperationalDataset()
+                                                       : MakeOptional(ByteSpan(threadDataset, threadDatasetSize));
+    VerifyOrReturnError(datasetBytes.HasValue(), ToPyChipError(CHIP_ERROR_INVALID_ARGUMENT));
     chip::Inet::IPAddress baAddr;
     SetUpCodePairer::ThreadMeshcopCommissionParameters meshcopParams;
     VerifyOrReturnError(chip::Inet::IPAddress::FromString(baHost, baAddr), ToPyChipError(CHIP_ERROR_INVALID_ARGUMENT));
     meshcopParams.mBorderAgentAddress.SetTransportType(chip::Transport::Type::kThreadMeshcop).SetIPAddress(baAddr).SetPort(baPort);
     Thread::OperationalDatasetView dataset;
-    err = dataset.Init(sCommissioningParameters.GetThreadOperationalDataset().Value());
+    CHIP_ERROR err = dataset.Init(datasetBytes.Value());
     VerifyOrReturnError(err == CHIP_NO_ERROR, ToPyChipError(err));
     err = dataset.GetPSKc(meshcopParams.mPSKcBuffer);
     VerifyOrReturnError(err == CHIP_NO_ERROR, ToPyChipError(err));
+
     return ToPyChipError(
         devCtrl->EstablishPASEConnection(nodeId, setUpCode, DiscoveryType::kAll, NullOptional, MakeOptional(meshcopParams)));
 #else

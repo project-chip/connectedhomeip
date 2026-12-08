@@ -4488,13 +4488,13 @@ endpoint 1 {
 
   server cluster MediaPlayback {
     emits event StateChanged;
-    ram      attribute currentState default = 0x00;
-    ram      attribute startTime default = 0x00;
-    ram      attribute duration default = 0;
+    callback attribute currentState default = 0x00;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed default = 0;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart;
+    callback attribute playbackSpeed default = 0;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
     callback attribute activeAudioTrack;
     callback attribute availableAudioTracks;
     callback attribute activeTextTrack;
@@ -4504,8 +4504,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0x001F;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 0x001F;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;
@@ -4734,21 +4734,21 @@ endpoint 3 {
 
   server cluster MediaPlayback {
     emits event StateChanged;
-    ram      attribute currentState default = 0x00;
-    ram      attribute startTime default = 0xFF;
-    ram      attribute duration;
+    callback attribute currentState default = 0x00;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart;
+    callback attribute playbackSpeed;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
     callback attribute activeAudioTrack;
     callback attribute availableAudioTracks;
     callback attribute activeTextTrack;
     callback attribute availableTextTracks;
     callback attribute availableCommands;
     callback attribute contentInfo;
-    ram      attribute featureMap default = 0x001F;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 0x001F;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;

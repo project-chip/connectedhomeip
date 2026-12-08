@@ -81,6 +81,11 @@ bool ParsePlatformErrorStatus(const Json::Value & root, Protocols::InteractionMo
 
 bool isValidJson(const char * response)
 {
+    if (response == nullptr)
+    {
+        return false;
+    }
+
     Json::Reader reader;
 
     Json::CharReaderBuilder readerBuilder;
@@ -151,19 +156,34 @@ void ContentAppCommandDelegate::InvokeCommand(CommandHandlerInterface::HandlerCo
             env->ExceptionClear();
             FormatResponseData(handlerContext, "{\"value\":{}}");
         }
-        else
+        else if (resp != nullptr)
         {
             JniUtfString respStr(env, resp);
-            ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
-            if (isValidJson(respStr.c_str()))
+            if (respStr.c_str() != nullptr)
             {
-                FormatResponseData(handlerContext, respStr.c_str());
+                ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
+                if (isValidJson(respStr.c_str()))
+                {
+                    FormatResponseData(handlerContext, respStr.c_str());
+                }
+                else
+                {
+                    // return dummy value in case JSON is invalid
+                    FormatResponseData(handlerContext, "{\"value\":{}}");
+                }
             }
             else
             {
-                // return dummy value in case JSON is invalid
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
                 FormatResponseData(handlerContext, "{\"value\":{}}");
             }
+        }
+        else
+        {
+            FormatResponseData(handlerContext, "{\"value\":{}}");
         }
         env->DeleteLocalRef(resp);
     }
@@ -201,28 +221,44 @@ Status ContentAppCommandDelegate::InvokeCommand(EndpointId epId, ClusterId clust
         }
 
         bool responseIsValidObject = false;
+        if (resp != nullptr)
         {
             // Scope respStr so its UTF chars are released before the local ref is deleted.
             JniUtfString respStr(env, resp);
-            ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
-
-            Json::CharReaderBuilder readerBuilder;
-            std::string errors;
-
-            std::unique_ptr<Json::CharReader> testReader(readerBuilder.newCharReader());
-
-            if (!testReader->parse(respStr.c_str(), respStr.c_str() + std::strlen(respStr.c_str()), &value, &errors))
+            if (respStr.c_str() == nullptr)
             {
-                ChipLogError(Zcl, "Failed to parse JSON: %s\n", errors.c_str());
-            }
-            else if (!value.isObject())
-            {
-                ChipLogError(Zcl, "Invalid JSON structure: not an object");
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
+                ChipLogError(Zcl, "ContentAppCommandDelegate::InvokeCommand failed to read response UTF chars");
             }
             else
             {
-                responseIsValidObject = true;
+                ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
+
+                Json::CharReaderBuilder readerBuilder;
+                std::string errors;
+
+                std::unique_ptr<Json::CharReader> testReader(readerBuilder.newCharReader());
+
+                if (!testReader->parse(respStr.c_str(), respStr.c_str() + static_cast<size_t>(respStr.size()), &value, &errors))
+                {
+                    ChipLogError(Zcl, "Failed to parse JSON: %s\n", errors.c_str());
+                }
+                else if (!value.isObject())
+                {
+                    ChipLogError(Zcl, "Invalid JSON structure: not an object");
+                }
+                else
+                {
+                    responseIsValidObject = true;
+                }
             }
+        }
+        else
+        {
+            ChipLogError(Zcl, "ContentAppCommandDelegate::InvokeCommand received null response");
         }
         // Always release the response local ref: this runs on a long-lived attached thread, so
         // early returns that skip it would slowly fill the JNI local reference table.

@@ -44,10 +44,14 @@ static CodegenGeneralCommissioningBreadcrumbTracker sBreadcrumbTracker;
 
 } // namespace
 
+ServerInstance::ServerInstance(EndpointId endpointId, DeviceLayer::ThreadBorderRouterDriver & driver,
+                               FailSafeContext & failSafeContext) :
+    mCluster(endpointId, driver,
+             ThreadBorderRouterManagementCluster::Context{ failSafeContext, sBreadcrumbTracker, DeviceLayer::PlatformMgr() })
+{}
+
 ServerInstance::ServerInstance(EndpointId endpointId, Delegate * delegate, FailSafeContext & failSafeContext) :
-    mCluster(
-        endpointId,
-        ThreadBorderRouterManagementCluster::Config(*delegate, failSafeContext, sBreadcrumbTracker, DeviceLayer::PlatformMgr()))
+    ServerInstance(endpointId, delegate->AsDriver(), failSafeContext)
 {}
 
 } // namespace ThreadBorderRouterManagement

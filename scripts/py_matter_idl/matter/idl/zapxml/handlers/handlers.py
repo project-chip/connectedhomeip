@@ -100,7 +100,8 @@ class EventHandler(BaseHandler):
 
             field = Field(
                 data_type=data_type,
-                code=ParseInt(attrs['fieldId'] if 'fieldId' in attrs else attrs['id']),
+                code=ParseInt(attrs['fieldId']
+                              if 'fieldId' in attrs else attrs['id']),
                 name=attrs['name'],
                 is_list=(attrs.get('array', 'false').lower() == 'true'),
             )
@@ -191,6 +192,9 @@ class SkipProvisioalHandler(BaseHandler):
         if _IsConformanceTagName(name):
             # we do not parse conformance at this point
             return BaseHandler(self.context, handled=HandledDepth.ENTIRE_TREE)
+        if name.lower() == 'quality':
+            # Struct field qualities such as persistence="fixed" have no IDL representation.
+            return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         return BaseHandler(self.context)
 
 
@@ -267,7 +271,8 @@ class StructHandler(BaseHandler, IdlPostProcessor):
                     found = True
 
             if not found:
-                log.error("Struct '%s' could not find cluster (code %d/0x%X)", self._struct.name, code, code)
+                log.error("Struct '%s' could not find cluster (code %d/0x%X)",
+                          self._struct.name, code, code)
 
     def EndProcessing(self):
         self.context.AddIdlPostProcessor(self)
@@ -309,7 +314,8 @@ class EnumHandler(BaseHandler, IdlPostProcessor):
                 found.add(c.code)
 
         if found != self._cluster_codes:
-            log.error("Enum '%s' could not find its clusters (codes: %r)", self._enum.name, self._cluster_codes - found)
+            log.error("Enum '%s' could not find its clusters (codes: %r)",
+                      self._enum.name, self._cluster_codes - found)
 
     def EndProcessing(self):
         self.context.AddIdlPostProcessor(self)
@@ -354,7 +360,8 @@ class BitmapHandler(BaseHandler):
                     c.bitmaps.append(self._bitmap)
                     found = True
             if not found:
-                log.error("Bitmap '%s' could not find its cluster (code %d/0x%X)", self._bitmap.name, code, code)
+                log.error("Bitmap '%s' could not find its cluster (code %d/0x%X)",
+                          self._bitmap.name, code, code)
 
     def EndProcessing(self):
         self.context.AddIdlPostProcessor(self)
@@ -368,7 +375,8 @@ class FeaturesHandler(BaseHandler):
 
     def __init__(self, context: Context, cluster: Cluster):
         super().__init__(context)
-        self._features = Bitmap(name='Feature', base_type="bitmap32", entries=[])
+        self._features = Bitmap(
+            name='Feature', base_type="bitmap32", entries=[])
         self._cluster = cluster
 
     def GetNextProcessor(self, name, attrs):
@@ -488,6 +496,9 @@ class CommandHandler(BaseHandler):
             if self._command:
                 return DescriptionHandler(self.context, self._command)
             return BaseHandler(self.context, handled=HandledDepth.ENTIRE_TREE)
+        if name.lower() == 'quality':
+            # The largeMessage command quality has no IDL representation.
+            return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         if _IsConformanceTagName(name):
             # we do not parse conformance at this point
             return BaseHandler(self.context, handled=HandledDepth.ENTIRE_TREE)
@@ -517,7 +528,8 @@ class ClusterGlobalAttributeHandler(BaseHandler):
         if name.lower() == 'featurebit':
             # It is uncler what featurebits mean. likely a bitmap should be created
             # here, however only one such example exists currently: door-lock-cluster.xml
-            log.info("Ignoring featurebit tag for global attribute 0x%X (%d)", self._code, self._code)
+            log.info(
+                "Ignoring featurebit tag for global attribute 0x%X (%d)", self._code, self._code)
             return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         return BaseHandler(self.context)
 
@@ -613,7 +625,8 @@ class ClusterExtensionHandler(ClusterHandler, IdlPostProcessor):
                 c.commands.extend(self._cluster.commands)
 
         if not found:
-            log.error("Could not extend cluster 0x%X (%d): cluster not found", self._cluster_code, self._cluster_code)
+            log.error("Could not extend cluster 0x%X (%d): cluster not found",
+                      self._cluster_code, self._cluster_code)
 
 
 class GlobalAttributeHandler(BaseHandler):
@@ -651,7 +664,8 @@ class GlobalHandler(BaseHandler):
             if attrs['side'].lower() == 'client':
                 # We expect to also have 'server' equivalent, so ignore client
                 # side attributes
-                log.debug("Ignoring global client-side attribute '%s'", attrs['code'])
+                log.debug(
+                    "Ignoring global client-side attribute '%s'", attrs['code'])
                 return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
 
             return GlobalAttributeHandler(self.context, AttrsToAttribute(attrs))
