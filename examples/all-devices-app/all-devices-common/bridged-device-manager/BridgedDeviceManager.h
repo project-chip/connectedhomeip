@@ -24,6 +24,7 @@
 #include <device/types/aggregator/Aggregator.h>
 #include <device/types/bridged-node/BridgedNode.h>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>

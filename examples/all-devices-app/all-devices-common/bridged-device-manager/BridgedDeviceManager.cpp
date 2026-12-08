@@ -60,7 +60,7 @@ CHIP_ERROR BridgedDeviceManager::InitializeDefaultAggregator()
 }
 
 std::optional<BridgedDeviceManager::DeviceInterfaceId>
-BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName, const DeviceInterfaceId & requestedDeviceInterfaceId,
+BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName, const DeviceInterfaceId & deviceInterfaceId,
                                        EndpointComposition composition, EndpointId aggregatorEndpointId,
                                        const std::string & nodeLabel, const std::string & bridgedNodeLabel)
 {
@@ -74,17 +74,17 @@ BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName, const Dev
         return std::nullopt;
     }
 
-    DeviceInterfaceId deviceInterfaceId = requestedDeviceInterfaceId;
-    if (deviceInterfaceId.empty())
+    DeviceInterfaceId deviceInterfaceIdCopy = deviceInterfaceId;
+    if (deviceInterfaceIdCopy.empty())
     {
         do
         {
-            deviceInterfaceId = deviceName + "-" + std::to_string(++mGeneratedDeviceIdCounter);
-        } while (GetDeviceStorageIterator(deviceInterfaceId) != mDeviceEntries.end());
+            deviceInterfaceIdCopy = deviceName + "-" + std::to_string(++mGeneratedDeviceIdCounter);
+        } while (GetDeviceStorageIterator(deviceInterfaceIdCopy) != mDeviceEntries.end());
     }
-    else if (GetDeviceStorageIterator(deviceInterfaceId) != mDeviceEntries.end())
+    else if (GetDeviceStorageIterator(deviceInterfaceIdCopy) != mDeviceEntries.end())
     {
-        ChipLogError(AppServer, "Cannot add bridged device with duplicate DeviceInterfaceId: %s", deviceInterfaceId.c_str());
+        ChipLogError(AppServer, "Cannot add bridged device with duplicate DeviceInterfaceId: %s", deviceInterfaceIdCopy.c_str());
         return std::nullopt;
     }
 
@@ -143,8 +143,8 @@ BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName, const Dev
         return std::nullopt;
     }
 
-    mDeviceEntries.push_back(DeviceStorage{ deviceInterfaceId, std::move(deviceEntry), std::move(bridgedNodeEntry) });
-    return deviceInterfaceId;
+    mDeviceEntries.push_back(DeviceStorage{ deviceInterfaceIdCopy, std::move(deviceEntry), std::move(bridgedNodeEntry) });
+    return deviceInterfaceIdCopy;
 }
 
 DeviceInterface * BridgedDeviceManager::GetDevice(const DeviceInterfaceId & deviceInterfaceId)
