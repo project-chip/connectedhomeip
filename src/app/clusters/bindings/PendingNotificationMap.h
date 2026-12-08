@@ -55,8 +55,8 @@ public:
 
 private:
     void * mContext;
-    uint32_t mConsumersNumber = 0;
-    PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler;
+    uint32_t mConsumersNumber                                                          = 0;
+    PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler = nullptr;
 };
 
 struct PendingNotificationEntry
@@ -73,6 +73,11 @@ public:
     static constexpr uint8_t kMaxPendingNotifications = Table::kMaxBindingEntries;
 
     PendingNotificationMap(Table & bindingTable) : mBindingTable(bindingTable) {}
+    ~PendingNotificationMap() { Shutdown(); }
+    PendingNotificationMap(const PendingNotificationMap &)             = delete;
+    PendingNotificationMap & operator=(const PendingNotificationMap &) = delete;
+
+    void Shutdown();
 
     friend class Iterator;
 
@@ -107,6 +112,11 @@ public:
 
     CHIP_ERROR FindLRUConnectPeer(ScopedNodeId & nodeId);
 
+    /**
+     * Replaces the notification for a binding, retaining context only on success.
+     * Returns CHIP_ERROR_INCORRECT_STATE if shutdown or a re-entrant insertion of the same binding occurs
+     * during release.
+     */
     CHIP_ERROR AddPendingNotification(uint8_t bindingEntryId, PendingNotificationContext * context);
 
     void RemoveEntry(uint8_t bindingEntryId);
@@ -126,13 +136,43 @@ public:
     };
 
 private:
+    template <typename Predicate>
+    void RemoveMatchingEntries(Predicate matches)
+    {
+        PendingNotificationContext * contexts[kMaxPendingNotifications];
+        uint8_t removed  = 0;
+        uint8_t retained = 0;
+        for (uint8_t i = 0; i < mNumEntries; ++i)
+        {
+            if (matches(mPendingBindingEntries[i]))
+            {
+                contexts[removed++] = mPendingContexts[i];
+            }
+            else
+            {
+                mPendingBindingEntries[retained] = mPendingBindingEntries[i];
+                mPendingContexts[retained++]     = mPendingContexts[i];
+            }
+        }
+        // Release callbacks may mutate the map, so detach all matching entries before invoking them.
+        mNumEntries = retained;
+        for (uint8_t i = 0; i < removed; ++i)
+        {
+            if (contexts[i] != nullptr)
+            {
+                contexts[i]->DecrementConsumersNumber();
+            }
+        }
+    }
+
     uint8_t mPendingBindingEntries[kMaxPendingNotifications];
     PendingNotificationContext * mPendingContexts[kMaxPendingNotifications];
-    PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler;
+    PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler = nullptr;
 
     Table & mBindingTable;
 
-    uint8_t mNumEntries = 0;
+    uint8_t mNumEntries  = 0;
+    bool mIsShuttingDown = false;
 };
 
 } // namespace Binding

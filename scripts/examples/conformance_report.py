@@ -8,7 +8,6 @@ from datetime import datetime
 
 # Constants for default values
 DEFAULT_TARGETS = [
-    "linux-x64-air-quality-sensor-no-ble",
     "linux-x64-all-clusters-minimal-no-ble",
     "linux-x64-all-clusters-no-ble-clang-boringssl",
     "linux-x64-bridge-no-ble-clang-boringssl",
@@ -25,8 +24,6 @@ DEFAULT_TARGETS = [
     "linux-x64-ota-provider-no-ble-clang-boringssl",
     "linux-x64-ota-requestor-no-ble",
     "linux-x64-refrigerator-no-ble",
-    "linux-x64-rvc-no-ble",
-    "linux-x64-rvc-no-ble-clang-boringssl",
     "linux-x64-thermostat-no-ble",
     "linux-x64-tv-app-no-ble-clang-boringssl",
     "linux-x64-tv-casting-app-no-ble",

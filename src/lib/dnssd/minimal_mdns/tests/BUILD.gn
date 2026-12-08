@@ -30,7 +30,10 @@ chip_test_suite("tests") {
     "TestResponseSender.cpp",
   ]
   if (chip_mdns == "minimal") {
-    test_sources += [ "TestAdvertiser.cpp" ]
+    test_sources += [
+      "TestAdvertiser.cpp",
+      "TestResolverQueryNames.cpp",
+    ]
   }
 
   # Binds real sockets on the host's interfaces; the vanished interface it

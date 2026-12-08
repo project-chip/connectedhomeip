@@ -249,15 +249,6 @@ def _get_targets(coverage: bool | None) -> list[ApplicationTarget]:
     targets.append(
         ApplicationTarget(
             kind=SubprocessKind.APP,
-            env_key="CHIP_RVC_APP",
-            cli_key="rvc",
-            target=f"{target_prefix}-rvc-{suffix}",
-            binary="chip-rvc-app",
-        )
-    )
-    targets.append(
-        ApplicationTarget(
-            kind=SubprocessKind.APP,
             env_key="NETWORK_MANAGEMENT_APP",
             cli_key="network-manager",
             target=f"{target_prefix}-network-manager-ipv6only-{suffix}",

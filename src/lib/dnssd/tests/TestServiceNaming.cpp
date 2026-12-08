@@ -19,6 +19,7 @@
 #include <lib/dnssd/ServiceNaming.h>
 
 #include <string.h>
+#include <string>
 
 #include <pw_unit_test/framework.h>
 
@@ -163,11 +164,10 @@ TEST(TestServiceNaming, TestMakeServiceNameSubtype)
     EXPECT_EQ(MakeServiceSubtype(buffer, sizeof(buffer), filter), CHIP_NO_ERROR);
     EXPECT_STREQ(buffer, "");
 
-    // instance name - "1234567890123456._matterc"
+    // An instance name is not a subtype.
     filter.type         = DiscoveryFilterType::kInstanceName;
-    filter.instanceName = (char *) "1234567890123456";
-    EXPECT_EQ(MakeServiceSubtype(buffer, sizeof(buffer), filter), CHIP_NO_ERROR);
-    EXPECT_STREQ(buffer, "1234567890123456");
+    filter.instanceName = "1234567890123456";
+    EXPECT_EQ(MakeServiceSubtype(buffer, sizeof(buffer), filter), CHIP_ERROR_INVALID_ARGUMENT);
 }
 
 TEST(TestServiceNaming, TestMakeServiceTypeName)
@@ -257,6 +257,18 @@ TEST(TestServiceNaming, TestMakeServiceTypeName)
     EXPECT_STREQ(buffer, "_CM._sub._matterc");
 }
 
+TEST(TestServiceNaming, TestIsValidCommissionInstanceName)
+{
+    EXPECT_TRUE(IsValidCommissionInstanceName("A"));
+    const std::string maxLengthInstanceName(Commission::kInstanceNameMaxLength, 'A');
+    EXPECT_TRUE(IsValidCommissionInstanceName(maxLengthInstanceName.c_str()));
+
+    EXPECT_FALSE(IsValidCommissionInstanceName(nullptr));
+    EXPECT_FALSE(IsValidCommissionInstanceName(""));
+    const std::string tooLongInstanceName(Commission::kInstanceNameMaxLength + 1, 'A');
+    EXPECT_FALSE(IsValidCommissionInstanceName(tooLongInstanceName.c_str()));
+}
+
 TEST(TestServiceNaming, TestMakeHostNameEmptyInput)
 {
     char buffer[64];
@@ -270,19 +282,6 @@ TEST(TestServiceNaming, TestMakeHostNameEmptyInput)
     const uint8_t mac[] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 };
     EXPECT_SUCCESS(MakeHostName(buffer, sizeof(buffer), ByteSpan(mac)));
     EXPECT_STREQ(buffer, "001122334455");
-}
-
-TEST(TestServiceNaming, TestMakeServiceSubtypeEmptyInstanceName)
-{
-    char buffer[64];
-    DiscoveryFilter filter;
-    filter.type = DiscoveryFilterType::kInstanceName;
-
-    filter.instanceName = nullptr;
-    EXPECT_EQ(MakeServiceSubtype(buffer, sizeof(buffer), filter), CHIP_ERROR_INVALID_ARGUMENT);
-
-    filter.instanceName = "";
-    EXPECT_EQ(MakeServiceSubtype(buffer, sizeof(buffer), filter), CHIP_ERROR_INVALID_ARGUMENT);
 }
 
 TEST(TestServiceNaming, TestMakeServiceTypeNameRejectsInstanceName)

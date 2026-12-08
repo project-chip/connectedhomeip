@@ -196,7 +196,6 @@ RUN printf '%s\n' \
     evse-ipv6only \
     electrical-protection-ipv6only \
     microwave-oven-ipv6only \
-    rvc-ipv6only \
     fabric-bridge-rpc-ipv6only \
     fabric-admin-rpc-ipv6only \
     light-data-model-no-unique-id-ipv6only \
