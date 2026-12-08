@@ -274,10 +274,8 @@ _chip_tool() {
 complete -F _chip_build_example scripts/build/build_examples.py
 complete -F _chip_build_example build_examples.py
 
-complete -F _chip_app chip-air-purifier-app
 complete -F _chip_app chip-all-clusters-app
 complete -F _chip_app chip-bridge-app
-complete -F _chip_app chip-dishwasher-app
 complete -F _chip_app chip-energy-gateway-app
 complete -F _chip_app chip-evse-app
 complete -F _chip_app chip-lighting-app
@@ -287,7 +285,6 @@ complete -F _chip_app chip-microwave-oven-app
 complete -F _chip_app chip-ota-provider-app
 complete -F _chip_app chip-ota-requestor-app
 complete -F _chip_app chip-refrigerator-app
-complete -F _chip_app chip-rvc-app
 complete -F _chip_app chip-tv-app
 complete -F _chip_app chip-tv-casting-app
 complete -F _chip_app matter-water-heater-app

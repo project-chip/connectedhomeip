@@ -222,7 +222,7 @@ if (chip_device_platform != "none" && chip_device_platform != "external") {
     }
 
     if (chip_device_config_firmware_build_date != "") {
-      defines += [ "CHIP_DEVICE_CONFIG_FIRWMARE_BUILD_DATE=\"${chip_device_config_firmware_build_date}\"" ]
+      defines += [ "CHIP_DEVICE_CONFIG_FIRMWARE_BUILD_DATE=\"${chip_device_config_firmware_build_date}\"" ]
     }
     if (chip_device_config_firmware_build_time != "") {
       defines += [ "CHIP_DEVICE_CONFIG_FIRMWARE_BUILD_TIME=\"${chip_device_config_firmware_build_time}\"" ]
@@ -553,6 +553,7 @@ if (chip_device_platform != "none") {
       "../include/platform/PlatformManager.h",
       "../include/platform/RuntimeOptionsProvider.h",
       "../include/platform/TestOnlyCommissionableDataProvider.h",
+      "../include/platform/ThreadBorderRouterDriver.h",
       "../include/platform/ThreadStackManager.h",
       "../include/platform/internal/BLEManager.h",
       "../include/platform/internal/CHIPDeviceLayerInternal.h",

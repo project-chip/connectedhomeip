@@ -740,6 +740,7 @@ uint8_t InterfaceAddressIterator::GetPrefixLength()
         if (mCurAddr->ifa_addr->sa_family == AF_INET6)
         {
 #ifndef __MBED__
+            VerifyOrReturnValue(mCurAddr->ifa_netmask != nullptr, 0);
             struct sockaddr_in6 & netmask = *reinterpret_cast<struct sockaddr_in6 *>(mCurAddr->ifa_netmask);
             return NetmaskToPrefixLength(netmask.sin6_addr.s6_addr, 16);
 #else  // __MBED__
@@ -750,6 +751,7 @@ uint8_t InterfaceAddressIterator::GetPrefixLength()
         }
         if (mCurAddr->ifa_addr->sa_family == AF_INET)
         {
+            VerifyOrReturnValue(mCurAddr->ifa_netmask != nullptr, 0);
             struct sockaddr_in & netmask = *reinterpret_cast<struct sockaddr_in *>(mCurAddr->ifa_netmask);
             return NetmaskToPrefixLength(reinterpret_cast<const uint8_t *>(&netmask.sin_addr.s_addr), 4);
         }

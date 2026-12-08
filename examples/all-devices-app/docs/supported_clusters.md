@@ -75,7 +75,7 @@ To update or validate this list manually, follow these steps:
 | 29        | Commissioner Control                                       | 1873 (0x0751) | Yes                | No                  |                                                      |
 | 30        | Commissioning Proxy                                        | 1109 (0x0455) | Yes                | Yes                 |                                                      |
 | 31        | Commodity Metering                                         | 2823 (0x0B07) | No                 | No                  |                                                      |
-| 32        | Commodity Price                                            | 149 (0x0095)  | No                 | No                  |                                                      |
+| 32        | Commodity Price                                            | 149 (0x0095)  | Yes                | Yes                 | electrical-energy-tariff                             |
 | 33        | Commodity Tariff                                           | 1792 (0x0700) | No                 | No                  |                                                      |
 | 34        | Content App Observer                                       | 1296 (0x0510) | No                 | No                  |                                                      |
 | 35        | Content Control                                            | 1295 (0x050F) | No                 | No                  |                                                      |
@@ -90,11 +90,11 @@ To update or validate this list manually, follow these steps:
 | 44        | Dynamic Lighting                                           | 773 (0x0305)  | No                 | No                  |                                                      |
 | 45        | Ecosystem Information                                      | 1872 (0x0750) | No                 | No                  |                                                      |
 | 46        | Electrical Alarm                                           | 161 (0x00A1)  | No                 | No                  |                                                      |
-| 47        | Electrical Distribution                                    | 162 (0x00A2)  | No                 | No                  |                                                      |
+| 47        | Electrical Distribution                                    | 162 (0x00A2)  | Yes                | Yes                 |                                                      |
 | 48        | Electrical Energy Measurement                              | 145 (0x0091)  | Yes                | Yes                 |                                                      |
 | 49        | Electrical Grid Conditions                                 | 160 (0x00A0)  | No                 | No                  |                                                      |
 | 50        | Electrical Power Measurement                               | 144 (0x0090)  | Yes                | Yes                 |                                                      |
-| 51        | Electrical Protection Alarm                                | 163 (0x00A3)  | No                 | No                  |                                                      |
+| 51        | Electrical Protection Alarm                                | 163 (0x00A3)  | Yes                | Yes                 |                                                      |
 | 52        | Energy EVSE                                                | 153 (0x0099)  | Yes                | No                  |                                                      |
 | 53        | Energy EVSE Mode                                           | 157 (0x009D)  | Yes                | No                  | Instance of Mode Base                                |
 | 54        | Energy Preference                                          | 155 (0x009B)  | No                 | No                  |                                                      |
@@ -189,7 +189,7 @@ To update or validate this list manually, follow these steps:
 | 143       | Time Synchronization                                       | 56 (0x0038)   | Yes                | No                  |                                                      |
 | 144       | Total Volatile Organic Compounds Concentration Measurement | 1070 (0x042E) | Yes                | Yes                 | Instance of Concentration Measurement                |
 | 145       | Unit Localization                                          | 45 (0x002D)   | Yes                | No                  |                                                      |
-| 146       | User Label                                                 | 65 (0x0041)   | Yes                | No                  |                                                      |
+| 146       | User Label                                                 | 65 (0x0041)   | Yes                | Yes                 |                                                      |
 | 147       | Valid Proxies                                              | 68 (0x0044)   | No                 | No                  |                                                      |
 | 148       | Valve Configuration and Control                            | 129 (0x0081)  | Yes                | Yes                 | Water Valve                                          |
 | 149       | Wake On LAN                                                | 1283 (0x0503) | No                 | No                  |                                                      |
@@ -203,4 +203,4 @@ To update or validate this list manually, follow these steps:
 | 157       | Window Covering                                            | 258 (0x0102)  | Yes                | Yes                 | window-covering-\*                                   |
 | 158       | Zone Management                                            | 1360 (0x0550) | Yes                | No                  |                                                      |
 | 159       | Smoke Concentration Measurement                            | 1076 (0x0434) | Yes                | Yes                 | Instance of Concentration Measurement                |
-| **Total** | **159**                                                    |               | **109**            | **74**              |                                                      |
+| **Total** | **159**                                                    |               | **112**            | **80**              |                                                      |

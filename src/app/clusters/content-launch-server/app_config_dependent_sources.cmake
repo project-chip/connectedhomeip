@@ -16,7 +16,8 @@
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
+    "${CLUSTER_DIR}/ContentLaunchCluster.cpp"
+    "${CLUSTER_DIR}/ContentLaunchCluster.h"
     "${CLUSTER_DIR}/content-launch-delegate.h"
-    "${CLUSTER_DIR}/content-launch-server.cpp"
     "${CLUSTER_DIR}/content-launch-server.h"
 )
