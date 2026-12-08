@@ -939,12 +939,12 @@ CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & kid, const Crypto
     VerifyOrReturnError(kid.size() <= SingleKeyEntry::kMaxKidSize, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!kid.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
-    P256PublicKey heldKey;
-    if (LookupVerifyingKey(kid, heldKey) == CHIP_NO_ERROR)
+    P256PublicKey existingKey;
+    if (LookupVerifyingKey(kid, existingKey) == CHIP_NO_ERROR)
     {
-        if (!heldKey.Matches(pubKey))
+        if (!existingKey.Matches(pubKey))
         {
-            ChipLogError(NotSpecified, "A different CD signing key is already held for this key identifier");
+            ChipLogError(NotSpecified, "A different CD signing key already exists for this key identifier");
             return CHIP_ERROR_INVALID_ARGUMENT;
         }
         return CHIP_NO_ERROR;
