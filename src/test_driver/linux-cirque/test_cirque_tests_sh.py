@@ -535,7 +535,8 @@ exit 0
                 "DOCKER_BUILD_PLATFORM": "linux/amd64",
             }
             subprocess.run(
-                [str(img_dir / "build.sh"), "--cache-from", "ghcr.io/project-chip/test-img:2", "--cache-from=ghcr.io/project-chip/test-img:1"],
+                [str(img_dir / "build.sh"), "--cache-from", "ghcr.io/project-chip/test-img:2",
+                 "--cache-from=ghcr.io/project-chip/test-img:1"],
                 env=dict(base_env, CONTAINER_CLI="podman"),
                 check=True,
                 capture_output=True,
