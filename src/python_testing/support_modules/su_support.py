@@ -58,25 +58,38 @@ SUBSCRIPTION_PROBE_TIMEOUT_MS = 5000
 class SoftwareUpdateBaseTest(MatterBaseTest):
     """This is the base test class for SoftwareUpdate Test Cases"""
     current_provider_app_proc: OTAProviderSubprocess | None = None
-    current_provider_queryimage_request_count: int = 0
+    current_provider_queryimage_request_count: int | None = 0
     provider_app_path: str | None = None
     _test_budget_deadline: float | None = None
     provider_app_pipe: str | None = None
     provider_app_pipe_out: str | None = None
 
     async def set_query_image_request_count(self, test_step):
-        """Set the current value for the QueryImage Request count
-
+        """Polls the named pipe from read_query_image_request_count for a period of time.
+        Set the current value for the QueryImage Request count
         Args:
             test_step (str): Test Step where the method is executed.
         """
-        # Avoid race condition as this method is usually called after starting the provider.
-        await asyncio.sleep(0.1)
-        self.current_provider_queryimage_request_count = self.read_query_image_request_count(test_step)
-        log.info("%s Current Query Image requestor count is %d", test_step, self.current_provider_queryimage_request_count)
+        pipe_poll_interval_sec = 1
+        pipe_poll_timeout_sec = 15
+        pipe_deadline = time.time() + pipe_poll_timeout_sec
+        while True:
+            try:
+                self.current_provider_queryimage_request_count = self.read_query_image_request_count(test_step)
+                log.info("%s Setting QueryImageRequestorCount to: %d", test_step, self.current_provider_queryimage_request_count)
+                # The test was able to retrieve the value then break
+                break
+            except (FileNotFoundError, TimeoutError) as e:
+                log.warning("%s - %s", test_step , e)
+                remaining = pipe_deadline - time.time()
+                if remaining <= 0:
+                    asserts.fail(f"{test_step} - Unable to retrieve the data after {pipe_poll_timeout_sec} seconds")
+                    break
+                await asyncio.sleep(min(pipe_poll_interval_sec, remaining))
 
     def read_query_image_request_count(self, test_step):
-        """Reads the provider named pipe QueryImageSnapshot and obtains the value for QueryImageRequestCount
+        """Reads the provider named pipe QueryImageSnapshot and obtains the value for QueryImageRequestCount.
+        Polls the named pipe during a period of time before
 
         Args:
             test_step (str): Test Stepo where the method is executed.
@@ -87,9 +100,10 @@ class SoftwareUpdateBaseTest(MatterBaseTest):
         command = {"Name": "QueryImageSnapshot", "Cluster": "OtaSoftwareUpdateProvider", "Endpoint": self.get_endpoint()}
         self.write_to_app_pipe(command, self.provider_app_pipe)
         response_data = self.read_from_app_pipe(self.provider_app_pipe_out)
+        query_image_request_count = response_data["Payload"]["QueryImageRequestCount"]
         log.info("%s Response from provider named pipe obtained. Current QueryImageRequestCount is: %d",
-                 test_step, response_data["Payload"]["QueryImageRequestCount"])
-        return response_data["Payload"]["QueryImageRequestCount"]
+                test_step, query_image_request_count)
+        return query_image_request_count    
 
     def start_test_budget_clock(self, safety_margin_sec: float = 30.0) -> None:
         """Record the overall time budget of the running test body.
