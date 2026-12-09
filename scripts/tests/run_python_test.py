@@ -821,9 +821,17 @@ def main_impl(app: str, factory_reset: bool, factory_reset_app_only: bool, app_a
                     log.warning("Failed to clean up flag file '%s': %r", path, e)
 
 
-# Where app and controller state is removed from on a factory reset. Only directories directly in it are removed
-# recursively; a directory passed as e.g. --storage-path elsewhere makes the reset fail instead.
+# Where factory reset looks for app and controller state.
 FACTORY_RESET_TMP_DIR = "/tmp"
+
+
+def factory_reset_tmp_paths() -> typing.Generator[str, None, None]:
+    """Yield the app and controller state files and directories in FACTORY_RESET_TMP_DIR."""
+    # Preserve runner-owned control files and sockets.
+    runner_files = ('chip_test_restart_app', 'chip-dbus-')
+    yield from (f for f in glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'chip*'))
+                if not os.path.basename(f).startswith(runner_files))
+    yield from glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'repl*'))
 
 
 class FactoryResetType(enum.Enum):
@@ -831,15 +839,8 @@ class FactoryResetType(enum.Enum):
     AppOnly = 0
     AppAndController = 1
 
-    def config_files(self, app_args: str, script_args: str) -> typing.Generator[str, None, None]:
-        """Yield paths of config/storage files to remove for this reset type."""
-
-        # App config files and KVS. Preserve runner-owned control files and sockets.
-        runner_files = ('chip_test_restart_app', 'chip-dbus-')
-        yield from (f for f in glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'chip*'))
-                    if not os.path.basename(f).startswith(runner_files))
-        yield from glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'repl*'))
-
+    def storage_files(self, app_args: str, script_args: str) -> typing.Generator[str, None, None]:
+        """Yield the storage files named in the app and script arguments to remove for this reset type."""
         if match := re.search(r"--KVS (?P<path>[^ ]+)", app_args):
             yield match.group("path")
 
@@ -849,25 +850,22 @@ class FactoryResetType(enum.Enum):
                 yield match.group("path")
 
 
-def resolve_parents(path: str) -> str:
-    """Return path with symlinks and `..` resolved, except for a symlink at path itself."""
-    parent, name = os.path.split(path.rstrip(os.sep) or os.sep)
-    if name in ("", ".", ".."):
-        return os.path.realpath(path)
-    return os.path.join(os.path.realpath(parent), name)
-
-
 def factory_reset_config_removal(app_args: str, script_args: str, reset_type: FactoryResetType = None):
-    """Handles app factory reset requests by removing configuration and storage files and directories."""
-    tmp_dir = os.path.realpath(FACTORY_RESET_TMP_DIR)
-    for path in reset_type.config_files(app_args, script_args):
+    """Handles app factory reset requests by removing configuration and storage files and directories.
+
+    Only state in FACTORY_RESET_TMP_DIR is removed recursively. A directory passed as e.g. --storage-path makes the
+    reset fail instead.
+    """
+    for path in factory_reset_tmp_paths():
         log.info("Removing config/storage file, path: '%s'...", path)
-        path = resolve_parents(path)
-        if os.path.dirname(path) == tmp_dir and os.path.isdir(path) and not os.path.islink(path):
+        if os.path.isdir(path) and not os.path.islink(path):
             with contextlib.suppress(FileNotFoundError):
                 shutil.rmtree(path)
         else:
             pathlib.Path(path).unlink(missing_ok=True)
+    for path in reset_type.storage_files(app_args, script_args):
+        log.info("Removing config/storage file, path: '%s'...", path)
+        pathlib.Path(path).unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

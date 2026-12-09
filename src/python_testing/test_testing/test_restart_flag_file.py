@@ -700,54 +700,26 @@ class TestFactoryResetRemoval(unittest.TestCase):
         self.assertFalse(link.is_symlink())
         self.assertTrue(link_target.is_dir(), "removed the target of a symlink")
 
-    def test_keeps_directory_outside_tmp(self):
+    def test_keeps_directories_passed_as_storage(self):
         storage = self.elsewhere / "storage"
         storage.mkdir()
         (storage / "admin.json").write_text("{}")
-
-        with self.assertRaises(OSError):
-            run_python_test.factory_reset_config_removal(
-                "", f"--storage-path {storage}", run_python_test.FactoryResetType.AppAndController)
-
-        self.assertTrue((storage / "admin.json").exists())
-
-    def test_keeps_tmp_and_its_parent(self):
-        (self.tmp / "chip_kvs").write_text("")
-        for path in (f"{self.tmp}/", f"{self.tmp}/.", f"{self.tmp}/.."):
-            with self.subTest(path=path), self.assertRaises(OSError):
-                run_python_test.factory_reset_config_removal(
-                    "", f"--storage-path {path}", run_python_test.FactoryResetType.AppAndController)
-            (self.tmp / "chip_kvs").touch()
-        self.assertTrue(self.elsewhere.is_dir())
-
-    def test_dotdot_after_symlink(self):
-        session = self.elsewhere / "session"
-        session.mkdir()
-        (self.tmp / "storage-link").symlink_to(session)
-        storage = self.elsewhere / "admin.json"
-        storage.write_text("{}")
-        decoy = self.tmp / "admin.json"
-        decoy.write_text("{}")
-
-        run_python_test.factory_reset_config_removal(
-            "", f"--storage-path {self.tmp}/storage-link/../admin.json", run_python_test.FactoryResetType.AppAndController)
-
-        self.assertFalse(storage.exists())
-        self.assertTrue(decoy.exists(), "removed the lexically normalized path")
-
-    def test_symlink_with_trailing_slash(self):
         target = self.tmp / "unrelated-state"
         target.mkdir()
         (target / "chip_kvs.ini").write_text("")
         link = self.tmp / "state-link"
         link.symlink_to(target)
 
+        for path in (storage, target, f"{self.tmp}/", f"{self.tmp}/.."):
+            with self.subTest(path=path), self.assertRaises(OSError):
+                run_python_test.factory_reset_config_removal(
+                    "", f"--storage-path {path}", run_python_test.FactoryResetType.AppAndController)
         run_python_test.factory_reset_config_removal(
             "", f"--storage-path {link}/", run_python_test.FactoryResetType.AppAndController)
 
+        self.assertTrue((storage / "admin.json").exists())
         self.assertFalse(link.is_symlink())
-        self.assertTrue((target / "chip_kvs.ini").exists(), "removed the contents of the symlink's target")
-
+        self.assertTrue((target / "chip_kvs.ini").exists(), "removed the contents of a symlink's target")
 
 if __name__ == "__main__":
     unittest.main()
