@@ -641,6 +641,7 @@ def BuildNxpTarget():
         TargetPart('contact-sensor', app=NxpApp.CONTACT).OnlyIfRe('mcxw72'),
         TargetPart('lock-app', app=NxpApp.LOCK_APP).OnlyIfRe('mcxw72'),
         TargetPart('all-clusters', app=NxpApp.ALLCLUSTERS).OnlyIfRe('rt1060|rt1170|rw61x'),
+        TargetPart('all-devices', app=NxpApp.ALLDEVICES).OnlyIfRe('rw61x').ExceptIfRe('zephyr'),
         TargetPart('laundry-washer', app=NxpApp.LAUNDRYWASHER).OnlyIfRe('rt1060|rt1170|rw61x'),
         TargetPart('thermostat', app=NxpApp.THERMOSTAT).OnlyIfRe('rt1060|rt1170|rw61x'),
         TargetPart('unit-test', app=NxpApp.UNIT_TEST)
