@@ -366,11 +366,16 @@ def _classify_matter_udp(event: FlowEvent) -> None:
     )
 
 
-# ConnectNetwork carries no network type, so it takes the stage of the last
-# AddOrUpdate*Network seen in the same log (Wi-Fi or Thread).
+# ConnectNetwork carries no network type on device DMG logs, so it checks
+# controller `commissioning_step` first, then falls back to the stage of the
+# last AddOrUpdate*Network seen in the same log (Wi-Fi or Thread).
 _ADD_NETWORK_STAGES = {
     'AddOrUpdateWiFiNetwork': 'WIFI_PROVISIONED',
     'AddOrUpdateThreadNetwork': 'THREAD_PROVISIONED',
+}
+_CONNECT_STEP_STAGES = {
+    'WiFiNetworkEnable': 'WIFI_PROVISIONED',
+    'ThreadNetworkEnable': 'THREAD_PROVISIONED',
 }
 
 
@@ -379,7 +384,14 @@ def _command_stage(
     log_file: str,
     network_stage_by_log: dict[str, str] | None = None,
     current_stage: str | None = None,
+    commissioning_step: str | None = None,
 ) -> str:
+    if command == 'ConnectNetwork' and commissioning_step in _CONNECT_STEP_STAGES:
+        stage = _CONNECT_STEP_STAGES[commissioning_step]
+        if network_stage_by_log is not None:
+            network_stage_by_log[log_file] = stage
+        return stage
+
     if network_stage_by_log is not None:
         if command in _ADD_NETWORK_STAGES:
             network_stage_by_log[log_file] = _ADD_NETWORK_STAGES[command]
@@ -399,8 +411,10 @@ def matter_log_dissector(
 ) -> FlowEvent | None:
     """Classifies container .log events that carry Matter exchange or session traffic.
 
-    Single-argument calls (`network_stage_by_log=None`) are stateless and default
-    unstaged `ConnectNetwork` entries to `THREAD_PROVISIONED`.
+    Single-argument calls (`network_stage_by_log=None`) are stateless:
+    `ConnectNetwork` uses `details['commissioning_step']` (`WiFiNetworkEnable`
+    or `ThreadNetworkEnable`) when present, preserves an existing Wi-Fi/Thread
+    stage, and otherwise defaults to `THREAD_PROVISIONED`.
     """
     details = event.details
     if 'log_file' not in details:
@@ -415,6 +429,7 @@ def matter_log_dissector(
             str(details['log_file']),
             network_stage_by_log=network_stage_by_log,
             current_stage=event.stage,
+            commissioning_step=details.get('commissioning_step'),
         )
         if 'Matter Interaction Model' not in event.encapsulation:
             event.encapsulation.append('Matter Interaction Model')
@@ -477,6 +492,12 @@ def matter_log_dissector(
     return event
 
 
+def _append_encapsulation(event: FlowEvent, label: str) -> None:
+    """Appends `label` to `event.encapsulation` once, preserving order."""
+    if label not in event.encapsulation:
+        event.encapsulation.append(label)
+
+
 def matter_stage_dissector(event: FlowEvent) -> FlowEvent | None:
     """Maps recorded (non-capture) events onto Matter commissioning stages."""
     if 'pcap_file' in event.details or 'log_file' in event.details:
@@ -486,42 +507,42 @@ def matter_stage_dissector(event: FlowEvent) -> FlowEvent | None:
     if event.layer == 'BT' and '0xFFF6' in event.title:
         event.layer = 'MATTER'
         event.stage = 'ADV_DISCOVERY'
-        event.encapsulation.append('Matter Service 0xFFF6')
+        _append_encapsulation(event, 'Matter Service 0xFFF6')
         event.details['matter_service'] = '0xFFF6'
     # Enrich PASE SPAKE2+
     elif 'PBKDF' in event.title or 'Pake' in event.title or 'PASE' in event.title:
         event.layer = 'MATTER'
         event.stage = 'PASE_HANDSHAKE'
-        event.encapsulation.append('PASE SPAKE2+')
+        _append_encapsulation(event, 'PASE SPAKE2+')
     # Enrich FailSafe
     elif 'ArmFailSafe' in event.title or 'Failsafe' in event.title:
         event.layer = 'MATTER'
         event.stage = 'FAILSAFE_ARMED'
-        event.encapsulation.append('GeneralCommissioning')
+        _append_encapsulation(event, 'GeneralCommissioning')
     # Enrich Network Provisioning
     elif 'ThreadNetwork' in event.title:
         event.layer = 'MATTER'
         event.stage = 'THREAD_PROVISIONED'
-        event.encapsulation.append('ThreadNetworkSetup')
+        _append_encapsulation(event, 'ThreadNetworkSetup')
     elif 'WiFiNetwork' in event.title:
         event.layer = 'MATTER'
         event.stage = 'WIFI_PROVISIONED'
-        event.encapsulation.append('WiFiNetworkSetup')
+        _append_encapsulation(event, 'WiFiNetworkSetup')
     # Enrich NOC
     elif 'NOC' in event.title or 'CSR' in event.title:
         event.layer = 'MATTER'
         event.stage = 'OPERATIONAL_CERT_ISSUED'
-        event.encapsulation.append('OperationalCredentials')
+        _append_encapsulation(event, 'OperationalCredentials')
     # Enrich CASE
     elif 'CASE' in event.title or 'Sigma' in event.title:
         event.layer = 'MATTER'
         event.stage = 'CASE_CONNECT'
-        event.encapsulation.append('CASE Sigma1-3')
+        _append_encapsulation(event, 'CASE Sigma1-3')
     # Enrich OnOff
     elif 'OnOff' in event.title or '0x0000_0006' in event.title:
         event.layer = 'MATTER'
         event.stage = 'CLUSTER_CONTROL'
-        event.encapsulation.append('Cluster 0x0006')
+        _append_encapsulation(event, 'Cluster 0x0006')
     # Enrich BTP Handshake
     elif event.sublayer == 'BTP':
         event.layer = 'MATTER'

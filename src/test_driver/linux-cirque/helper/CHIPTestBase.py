@@ -595,6 +595,7 @@ class CHIPVirtualHome:
                     seen_ids.add(dev.get("id"))
         if not candidates:
             return
+        candidates.sort(key=lambda d: 0 if isinstance(d, dict) and d.get("type") == "ThreadBorderRouter" else 1)
         try:
             from cirque.pcap.thread_keys import parse_ot_ctl_output, write_thread_key_files
         except ImportError:
@@ -614,8 +615,7 @@ class CHIPVirtualHome:
                 res = self.execute_device_cmd(
                     dev_id,
                     'sh -c "ot-ctl dataset active -x 2>/dev/null; '
-                    'ot-ctl dataset active 2>/dev/null; '
-                    'ot-ctl networkkey 2>/dev/null"',
+                    'ot-ctl dataset active 2>/dev/null"',
                     timeout=cmd_timeout,
                 )
                 raw_out = res.get("output", "") if isinstance(res, dict) else ""
