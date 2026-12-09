@@ -89,6 +89,13 @@ void BDXDownloader::Reset()
 
 bool BDXDownloader::HasTransferTimedOut()
 {
+    // While the image processor finalizes the image asynchronously, there is no BDX traffic by design, and the finalization
+    // duration is not bounded by the transfer timeout.
+    if (mFinalizeState != FinalizeState::kNone)
+    {
+        return false;
+    }
+
     uint32_t curBlockCounter = mBdxTransfer.GetNextQueryNum();
 
     if (curBlockCounter > mPrevBlockCounter)
