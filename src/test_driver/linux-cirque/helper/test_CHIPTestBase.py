@@ -711,7 +711,7 @@ class TestCHIPTestBase(unittest.TestCase):
                         "cirque.pcap": mock.MagicMock(),
                         "cirque.pcap.thread_keys": fake_thread_keys,
                     },
-                ):
+        ):
             home._save_thread_network_keys(tmpdir)
 
         self.assertEqual(len(executed), 1)
@@ -768,7 +768,7 @@ class TestCHIPTestBase(unittest.TestCase):
                         "cirque.pcap": mock.MagicMock(),
                         "cirque.pcap.thread_keys": fake_thread_keys,
                     },
-                ):
+        ):
             home._save_thread_network_keys(tmpdir)
 
         self.assertEqual([dev_id for dev_id, _ in executed], ["dev-tbr-0002"])
@@ -798,7 +798,7 @@ class TestCHIPTestBase(unittest.TestCase):
                         "cirque.pcap": mock.MagicMock(),
                         "cirque.pcap.thread_keys": fake_thread_keys,
                     },
-                ), self.assertLogs(home.logger, level="WARNING"):
+        ), self.assertLogs(home.logger, level="WARNING"):
             home._save_thread_network_keys(tmpdir)
 
         self.assertEqual([dev_id for dev_id, _ in executed], ["dev-end-0001"])
