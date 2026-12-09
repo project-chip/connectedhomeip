@@ -408,9 +408,9 @@ jobs:
             - name: Prune raw coverage files before log upload
               if: ${{ always() && !env.ACT }}
               run: |
-                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' \) -delete 2>/dev/null || true
+                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' -o -name '*.ec' \) -delete 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
-                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info /tmp/cirque_test_output/aggregated_coverage/jacoco.info 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
                   sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
 
@@ -520,7 +520,15 @@ jobs:
                   fi
                   cov_list="$(mktemp)"
                   trap 'rm -f "$cov_list"' EXIT
-                  find "out/$ANDROID_TARGET" -path '*/lib/jni/*/*.so' ! -path '*/obj/*' -type f -print0 2>/dev/null > "$cov_list" || true
+                  find "out/$ANDROID_TARGET" \( -path '*/lib/jni/*/*.so' -o -path '*/classes/*' -o -path '*/kotlin-classes/*' -o -name 'jacococli.jar' -o -name 'cirque-coverage-excludes.txt' \) ! -path '*/obj/*' ! -path '*/instrumented/*' ! -path '*/intermediates/classes/*' ! -path '*/instrument*CirqueCoverageClasses/*' -type f -print0 2>/dev/null > "$cov_list" || true
+                  if [ "$is_coverage" -eq 1 ] && ! grep -zqE '(^|/)jacococli\.jar$' "$cov_list"; then
+                    echo "::error::Required JaCoCo CLI jar (jacococli.jar) not found under out/$ANDROID_TARGET" >&2
+                    exit 1
+                  fi
+                  if [ "$is_coverage" -eq 1 ] && ! grep -zqE '(^|/)cirque-coverage-excludes\.txt$' "$cov_list"; then
+                    echo "::error::Required JaCoCo excludes manifest (cirque-coverage-excludes.txt) not found under out/$ANDROID_TARGET" >&2
+                    exit 1
+                  fi
                   ndk_llvm_files=()
                   if [ "$ANDROID_TARGET" = "android-x64-chip-tool-coverage" ]; then
                     ndk_base="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
@@ -797,8 +805,18 @@ jobs:
                   if [ -x "$PWD/out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" ]; then
                     ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$PWD/out/android-ndk-llvm")
                   elif [ -n "$ndk_host_dir" ] && [ -d "$ndk_host_dir" ]; then
+                    ndk_host_dir="$(realpath "$ndk_host_dir")"
                     ndk_mount_dest="$ndk_host_dir"
                     ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$ndk_host_dir" --volume "$ndk_host_dir:$ndk_host_dir:ro")
+                  fi
+                  source "$PWD/scripts/tests/cirque_host_tool_mounts.sh"
+                  java_docker_args=()
+                  if java_home_real="$(cirque_resolve_java_home)"; then
+                    cirque_append_java_docker_args java_docker_args "$java_home_real" \
+                      "$PWD" /tmp "${ANDROID_HOME:-}" "$ndk_mount_dest"
+                  else
+                    echo "::error::No executable host JDK found for Android JaCoCo coverage reporting" >&2
+                    exit 1
                   fi
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
@@ -810,6 +828,7 @@ jobs:
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
                      "${ndk_docker_args[@]}" \
+                     "${java_docker_args[@]}" \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
@@ -842,9 +861,9 @@ jobs:
             - name: Prune raw coverage files before log upload
               if: ${{ always() && !env.ACT }}
               run: |
-                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' \) -delete 2>/dev/null || true
+                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' -o -name '*.ec' \) -delete 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
-                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info /tmp/cirque_test_output/aggregated_coverage/jacoco.info 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
                   sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
 
@@ -904,6 +923,8 @@ jobs:
                   if [ "$CIRQUE_ANDROID_RESULT" = "success" ]; then
                     if [ ! -s "coverage-tracefiles/lcov-android.info" ]; then
                       missing_shards+=("lcov-android.info")
+                    elif ! grep -Eq '^SF:.*\.(java|kt|kts)$' "coverage-tracefiles/lcov-android.info"; then
+                      missing_shards+=("lcov-android.info (missing JaCoCo Java/Kotlin records)")
                     fi
                   fi
                   if [ "${#missing_shards[@]}" -gt 0 ]; then
@@ -920,8 +941,13 @@ jobs:
                     echo "::warning::No non-empty shard coverage tracefiles found to merge."
                     exit 0
                   fi
+                  require_jacoco=0
+                  if [ "$CIRQUE_ANDROID_RESULT" = "success" ]; then
+                    require_jacoco=1
+                  fi
                   mkdir -p out/coverage_final
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    --env "CIRQUE_REQUIRE_ANDROID_JACOCO=$require_jacoco" \
                     -- sh -c '
                       git config --global --add safe.directory "*" \
                       && python3 src/test_driver/linux-cirque/helper/coverage_report.py \

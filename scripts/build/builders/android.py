@@ -157,6 +157,11 @@ class AndroidBuilder(Builder):
             )
         return True
 
+    def _gradle_coverage_flags(self) -> list[str]:
+        if self._coverage_enabled():
+            return ["-PcirqueCoverage=true"]
+        return []
+
     def _get_sdk_manager_paths(self):
         """Get list of possible SDK manager paths for Android SDK compatibility."""
         paths = []
@@ -369,6 +374,7 @@ class AndroidBuilder(Builder):
                 f"-PmatterBuildSrcDir={self.output_dir}",
                 "-PmatterSdkSourceBuild=false",
                 f"-PbuildDir={self.output_dir}",
+                *self._gradle_coverage_flags(),
                 "assembleDebug",
             ],
             title="Building APP " + self.identifier,
@@ -378,6 +384,7 @@ class AndroidBuilder(Builder):
 
         # Example compilation
         optimize_flag = "-PoptimizeApkSize=true" if self.optimize_size else "-PoptimizeApkSize=false"
+        coverage_flags = self._gradle_coverage_flags()
 
         if self.app.Modules():
             for module in self.app.Modules():
@@ -390,6 +397,7 @@ class AndroidBuilder(Builder):
                         "-PmatterSdkSourceBuild=false",
                         f"-PbuildDir={self.output_dir}/{module}",
                         optimize_flag,
+                        *coverage_flags,
                         f":{module}:assembleDebug",
                     ],
                     title=f"Building Example {self.identifier}, module {module}",
@@ -404,6 +412,7 @@ class AndroidBuilder(Builder):
                     "-PmatterSdkSourceBuild=false",
                     f"-PbuildDir={self.output_dir}",
                     optimize_flag,
+                    *coverage_flags,
                     "assembleDebug",
                 ],
                 title="Building Example " + self.identifier,
@@ -570,6 +579,7 @@ class AndroidBuilder(Builder):
                     f"-PmatterBuildSrcDir={os.path.abspath(self.output_dir)}",
                     "-PmatterSdkSourceBuild=true",
                     f"-PmatterSourceBuildAbiFilters={self.board.AbiName()}",
+                    *self._gradle_coverage_flags(),
                     "assembleDebug",
                 ],
                 title="Building APP " + self.identifier,

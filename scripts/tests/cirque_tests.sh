@@ -319,6 +319,13 @@ function __cirquetest_generate_coverage_report() {
     if [[ -z "$ndk_root" && -x "$REPO_DIR/out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" ]]; then
         ndk_root="$REPO_DIR/out/android-ndk-llvm"
     fi
+    if [[ -n "$ndk_root" && -d "$ndk_root" ]]; then
+        ndk_root="$(realpath "$ndk_root")"
+    fi
+    local java_home_real=""
+    # shellcheck source=scripts/tests/cirque_host_tool_mounts.sh
+    source "$REPO_DIR/scripts/tests/cirque_host_tool_mounts.sh"
+    java_home_real="$(cirque_resolve_java_home || true)"
     mkdir -p "$cov_dir"
     cd "$REPO_DIR"
     local rc=0
@@ -331,19 +338,20 @@ function __cirquetest_generate_coverage_report() {
         if [[ -n "${CIRQUE_GCOV_TOOL:-}" ]]; then
             docker_extra+=(--env "CIRQUE_GCOV_TOOL=$CIRQUE_GCOV_TOOL")
         fi
+        local -a mounted_roots=("$REPO_DIR" /tmp)
         if [[ -d /opt/android ]]; then
             docker_extra+=(--volume /opt/android:/opt/android:ro)
+            mounted_roots+=(/opt/android)
         fi
         if [[ -n "$ndk_root" ]]; then
             if [[ -d "$ndk_root" ]]; then
-                case "$ndk_root" in
-                    /opt/android | /opt/android/* | "$REPO_DIR" | "$REPO_DIR"/* | /tmp | /tmp/*) ;;
-                    *)
-                        docker_extra+=(--volume "$ndk_root:$ndk_root:ro")
-                        ;;
-                esac
+                cirque_append_ro_mount_if_needed docker_extra "$ndk_root" "${mounted_roots[@]}"
+                mounted_roots+=("$ndk_root")
             fi
             docker_extra+=(--env "ANDROID_NDK_ROOT=$ndk_root")
+        fi
+        if [[ -n "$java_home_real" ]]; then
+            cirque_append_java_docker_args docker_extra "$java_home_real" "${mounted_roots[@]}"
         fi
         local cov_mount
         for cov_mount in "$out_dir" "$cov_dir"; do
@@ -394,6 +402,9 @@ function __cirquetest_generate_coverage_report() {
                 cov_env+=(PATH="$ndk_bin:$PATH")
             fi
         fi
+        if [[ -n "$java_home_real" ]]; then
+            cov_env+=(JAVA_HOME="$java_home_real")
+        fi
         env "${cov_env[@]}" \
             timeout --kill-after=30s "${cov_timeout}s" \
             python3 "$TEST_DIR/helper/coverage_report.py" \
@@ -429,7 +440,7 @@ function __cirquetest_collect_profile_files() {
         rm -rf "$stage_dir"
         return 1
     }
-    if ! (cd "$search_root" && find . -type f -name '*.profraw' -print0 >"$list_file"); then
+    if ! (cd "$search_root" && find . -type f \( -name '*.profraw' -o -name '*.ec' \) -print0 >"$list_file"); then
         rm -rf "$stage_dir" "$list_file"
         return 1
     fi
@@ -471,7 +482,7 @@ function __cirquetest_run_coverage_report() {
     if [[ -n "$profile_search_root" ]]; then
         __cirquetest_collect_profile_files "$profile_search_root" "$out_dir/profraw" || return 1
     fi
-    find "$out_dir" \( -name "*.gcda" -o -name "*.profraw" \) -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
+    find "$out_dir" \( -name "*.gcda" -o -name "*.profraw" -o -name "*.ec" \) -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
     chmod -R a+rX "$out_dir" 2>/dev/null || true
     local rc=0
     __cirquetest_generate_coverage_report "$out_dir" "$cov_dir" || rc=$?
@@ -584,7 +595,7 @@ function cirquetest_run_test() {
     FLASK_PID=""
     FLASK_CLEANED=0
     if [[ "${CIRQUE_COVERAGE:-0}" = "1" && "${CIRQUE_IN_RUN_ALL_TESTS:-0}" != "1" ]]; then
-        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" \) -delete 2>/dev/null || true
+        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" -o -name "*.ec" \) -delete 2>/dev/null || true
         rm -rf "$REPO_DIR/out/debug/profraw" 2>/dev/null || true
     fi
     trap '__cirquetest_on_interrupt INT' INT
@@ -643,7 +654,7 @@ function __cirquetest_run_tests() {
     mkdir -p "$LOG_DIR"
     if [[ "${CIRQUE_COVERAGE:-0}" = "1" ]]; then
         echo "Zeroing coverage counters for aggregated test suite..."
-        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" \) -delete 2>/dev/null || true
+        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" -o -name "*.ec" \) -delete 2>/dev/null || true
         rm -rf "$REPO_DIR/out/debug/profraw" 2>/dev/null || true
         chmod -R a+rX "$REPO_DIR/out/debug" 2>/dev/null || true
     fi

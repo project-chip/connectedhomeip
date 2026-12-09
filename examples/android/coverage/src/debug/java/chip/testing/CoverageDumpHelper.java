@@ -22,17 +22,22 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
-/** Shared debug-only broadcast helper that flushes native LLVM coverage profiles. */
+/**
+ * Shared debug-only broadcast helper that dumps JaCoCo Java/Kotlin execution data and optionally
+ * flushes native LLVM coverage profiles.
+ */
 public final class CoverageDumpHelper {
   private static final String TAG = "CoverageDumpHelper";
   public static final String EXTRA_COVERAGE_TOKEN = "coverage_token";
   private static final Pattern COVERAGE_TOKEN_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
+  private static final Object JACOCO_DUMP_LOCK = new Object();
   private static final Object NATIVE_FLUSH_LOCK = new Object();
 
   @FunctionalInterface
@@ -48,17 +53,68 @@ public final class CoverageDumpHelper {
             return thread;
           });
 
+  private static final int RESULT_OK = 0;
+  private static final int RESULT_JACOCO_FAILED = 1;
+  private static final int RESULT_NATIVE_FAILED = 2;
+  private static final int RESULT_INVALID_REQUEST = 4;
+
+  public static final class DumpStatus {
+    public final boolean jacocoOk;
+    public final boolean nativeRequested;
+    public final boolean nativeOk;
+    public final boolean invalidRequest;
+    public final int resultCode;
+
+    private DumpStatus(
+        boolean jacocoOk, boolean nativeRequested, boolean nativeOk, boolean invalidRequest) {
+      this.jacocoOk = jacocoOk;
+      this.nativeRequested = nativeRequested;
+      this.nativeOk = nativeOk;
+      this.invalidRequest = invalidRequest;
+      if (invalidRequest) {
+        this.resultCode = RESULT_INVALID_REQUEST;
+      } else {
+        int code = RESULT_OK;
+        if (!jacocoOk) {
+          code |= RESULT_JACOCO_FAILED;
+        }
+        if (nativeRequested && !nativeOk) {
+          code |= RESULT_NATIVE_FAILED;
+        }
+        this.resultCode = code;
+      }
+    }
+
+    public String toResultData() {
+      if (invalidRequest) {
+        return "jacoco=skipped;native=skipped";
+      }
+      String jacocoState = jacocoOk ? "ok" : "failed";
+      String nativeState = !nativeRequested ? "skipped" : (nativeOk ? "ok" : "failed");
+      return "jacoco=" + jacocoState + ";native=" + nativeState;
+    }
+  }
+
   private CoverageDumpHelper() {}
 
   public static void handleDumpBroadcastAsync(
       BroadcastReceiver receiver, Context context, Intent intent, Set<String> allowedActions) {
+    handleDumpBroadcastAsync(receiver, context, intent, allowedActions, /* flushNative= */ true);
+  }
+
+  public static void handleDumpBroadcastAsync(
+      BroadcastReceiver receiver,
+      Context context,
+      Intent intent,
+      Set<String> allowedActions,
+      boolean flushNative) {
     if (receiver == null) {
-      handleDumpBroadcast(context, intent, allowedActions);
+      handleDumpBroadcast(context, intent, allowedActions, flushNative);
       return;
     }
     final BroadcastReceiver.PendingResult pendingResult = receiver.goAsync();
     if (pendingResult == null) {
-      handleDumpBroadcast(context, intent, allowedActions);
+      handleDumpBroadcast(context, intent, allowedActions, flushNative);
       return;
     }
     final Context appContext =
@@ -68,29 +124,46 @@ public final class CoverageDumpHelper {
     try {
       DUMP_EXECUTOR.execute(
           () -> {
+            DumpStatus status = new DumpStatus(false, flushNative, false, true);
             try {
-              handleDumpBroadcast(appContext, intent, allowedActions);
+              status =
+                  handleDumpBroadcastWithStatus(appContext, intent, allowedActions, flushNative);
             } finally {
+              pendingResult.setResult(status.resultCode, status.toResultData(), null);
               pendingResult.finish();
             }
           });
     } catch (RuntimeException e) {
       Log.e(TAG, "Failed to schedule async coverage dump", e);
+      pendingResult.setResult(
+          RESULT_INVALID_REQUEST,
+          "jacoco=failed;native=" + (flushNative ? "failed" : "skipped"),
+          null);
       pendingResult.finish();
     }
   }
 
   public static void handleDumpBroadcast(
       Context context, Intent intent, Set<String> allowedActions) {
+    handleDumpBroadcast(context, intent, allowedActions, /* flushNative= */ true);
+  }
+
+  public static void handleDumpBroadcast(
+      Context context, Intent intent, Set<String> allowedActions, boolean flushNative) {
+    handleDumpBroadcastWithStatus(context, intent, allowedActions, flushNative);
+  }
+
+  public static DumpStatus handleDumpBroadcastWithStatus(
+      Context context, Intent intent, Set<String> allowedActions, boolean flushNative) {
     if (context == null || intent == null || allowedActions == null) {
       Log.w(TAG, "Ignoring coverage dump broadcast with null context, intent, or allowedActions");
-      return;
+      return new DumpStatus(false, flushNative, false, true);
     }
 
     String action = intent.getAction();
     if (action == null || !allowedActions.contains(action)) {
       Log.w(TAG, "Ignoring unexpected broadcast action: " + action);
-      return;
+      return new DumpStatus(false, flushNative, false, true);
     }
 
     String token;
@@ -98,20 +171,26 @@ public final class CoverageDumpHelper {
       token = intent.getStringExtra(EXTRA_COVERAGE_TOKEN);
     } catch (RuntimeException e) {
       Log.e(TAG, "Failed to read coverage_token extra; aborting coverage dump", e);
-      return;
+      return new DumpStatus(false, flushNative, false, true);
     }
     if (token != null && !COVERAGE_TOKEN_PATTERN.matcher(token).matches()) {
       Log.e(TAG, "Invalid coverage_token extra; aborting coverage dump");
-      return;
+      return new DumpStatus(false, flushNative, false, true);
     }
 
     File filesDir = context.getFilesDir();
     if (filesDir == null) {
       Log.e(TAG, "Context filesDir is null; aborting coverage dump");
-      return;
+      return new DumpStatus(false, flushNative, false, true);
     }
 
-    flushNativeCoverage(filesDir, token);
+    boolean jacocoOk = dumpJacocoCoverage(filesDir, token);
+
+    boolean nativeOk = false;
+    if (flushNative) {
+      nativeOk = flushNativeCoverage(filesDir, token);
+    }
+    return new DumpStatus(jacocoOk, flushNative, nativeOk, false);
   }
 
   private static boolean writeCoverageAtomically(
@@ -160,6 +239,35 @@ public final class CoverageDumpHelper {
         }
       }
     }
+  }
+
+  private static boolean dumpJacocoCoverage(File filesDir, String token) {
+    return writeCoverageAtomically(
+        filesDir,
+        "ec",
+        token,
+        JACOCO_DUMP_LOCK,
+        "JaCoCo coverage",
+        tmpFile -> {
+          Class<?> rtClass = Class.forName("org.jacoco.agent.rt.RT");
+          Object agent = rtClass.getMethod("getAgent").invoke(null);
+          if (agent == null) {
+            Log.w(TAG, "JaCoCo RT.getAgent() returned null");
+            return false;
+          }
+          Class<?> agentInterface = Class.forName("org.jacoco.agent.rt.IAgent");
+          byte[] data =
+              (byte[])
+                  agentInterface.getMethod("getExecutionData", boolean.class).invoke(agent, false);
+          if (data == null || data.length == 0) {
+            Log.w(TAG, "JaCoCo agent returned empty execution data");
+            return false;
+          }
+          try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
+            fos.write(data);
+          }
+          return true;
+        });
   }
 
   private static boolean flushNativeCoverage(File filesDir, String token) {

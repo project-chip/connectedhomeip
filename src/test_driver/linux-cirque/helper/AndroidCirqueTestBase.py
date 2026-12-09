@@ -514,6 +514,7 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     COVERAGE_PACKAGES: tuple[str, ...] = (
         "com.google.chip.chiptool",
         "com.matter.tv.server",
+        "com.example.contentapp",
         "com.chip.casting",
     )
 
@@ -550,13 +551,26 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         payload = re.sub(r"[\r\n\s]+", "", "".join(lines[begin_idx + 1:end_idx]))
         return payload or None
 
+    @staticmethod
+    def _parse_coverage_broadcast_status(output: str) -> dict[str, str]:
+        """Parses key=value status pairs from am broadcast result data."""
+        match = re.search(r'data="([^"]+)"', output)
+        if not match:
+            return {}
+        status: dict[str, str] = {}
+        for part in match.group(1).split(";"):
+            key, sep, val = part.partition("=")
+            if sep:
+                status[key.strip()] = val.strip()
+        return status
+
     def collect_android_coverage(
         self,
         device_id: str,
         packages: tuple[str, ...] | list[str],
         deadline: float | None = None,
     ) -> None:
-        """Broadcasts DUMP_COVERAGE and pulls .profraw files when CIRQUE_COVERAGE=1."""
+        """Broadcasts DUMP_COVERAGE and pulls .ec/.profraw files when CIRQUE_COVERAGE=1."""
         if os.environ.get("CIRQUE_COVERAGE") != "1":
             return
         log_dir = os.environ.get("DEVICE_LOG_DIR")
@@ -579,8 +593,9 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                     break
                 token = uuid.uuid4().hex[:12]
                 rm_inner = (
-                    "rm -f files/coverage*.profraw files/coverage*.profraw.tmp && "
-                    'for f in files/coverage*.profraw; do '
+                    "rm -f files/coverage*.ec files/coverage*.ec.tmp "
+                    "files/coverage*.profraw files/coverage*.profraw.tmp && "
+                    'for f in files/coverage*.ec files/coverage*.profraw; do '
                     '[ ! -e "$f" ] || exit 1; done'
                 )
                 device_rm_cmd = f"run-as {shlex.quote(pkg)} sh -c {shlex.quote(rm_inner)}"
@@ -616,57 +631,91 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
                         )
                     continue
 
+                bcast_out = bcast_res.get("output") or ""
+                bcast_status = self._parse_coverage_broadcast_status(bcast_out)
+                if bcast_status.get("jacoco") == "failed" and self.logger is not None:
+                    self.logger.warning(
+                        "JaCoCo coverage dump failed for %s (%s)",
+                        pkg,
+                        bcast_out.strip(),
+                    )
+                if bcast_status.get("native") == "failed" and self.logger is not None:
+                    self.logger.warning(
+                        "Native LLVM coverage flush failed for %s (%s)",
+                        pkg,
+                        bcast_out.strip(),
+                    )
+
                 sleep_budget = self._optional_cmd_timeout(deadline, cap=1.0)
                 if sleep_budget is None:
                     break
                 if sleep_budget > 0:
                     time.sleep(sleep_budget)
 
-                cmd_timeout = self._optional_cmd_timeout(deadline)
-                if cmd_timeout is None:
-                    break
-                remote_name = f"coverage_{token}.profraw"
-                out_path = os.path.join(log_dir, f"{device_id[:8]}_{pkg}_coverage.profraw")
-                remote_test_cmd = f"run-as {shlex.quote(pkg)} test -s files/{shlex.quote(remote_name)}"
-                remote_b64_inner = f"base64 files/{shlex.quote(remote_name)} 2>/dev/null"
-                remote_b64_cmd = f"run-as {shlex.quote(pkg)} sh -c {shlex.quote(remote_b64_inner)}"
-                cmd = (
-                    f"adb shell {shlex.quote(remote_test_cmd)} 2>/dev/null "
-                    f"&& printf '%s\\n' {_COV_B64_BEGIN} "
-                    f"&& adb shell {shlex.quote(remote_b64_cmd)} 2>/dev/null "
-                    f"&& printf '%s\\n' {_COV_B64_END}"
-                )
-                res = self.execute_device_cmd(
-                    device_id,
-                    f"sh -c {shlex.quote(cmd)}",
-                    log_output=False,
-                    timeout=cmd_timeout,
-                )
-                if str(res.get("return_code", "1")) != "0":
-                    continue
-                payload = self._extract_sentinel_base64(res.get("output") or "")
-                if not payload:
-                    if self.logger is not None:
-                        self.logger.warning(
-                            "Missing or empty sentinel-framed coverage payload for %s (%s); skipping",
-                            pkg,
-                            remote_name,
-                        )
-                    continue
-                try:
-                    data = base64.b64decode(payload, validate=True)
-                except (binascii.Error, ValueError) as exc:
-                    if self.logger is not None:
-                        self.logger.warning(
-                            "Invalid base64 coverage payload for %s (%s): %s; skipping",
-                            pkg,
-                            remote_name,
-                            exc,
-                        )
-                    continue
-                if data:
-                    with open(out_path, "wb") as f:
-                        f.write(data)
+                pulled_files: set[str] = set()
+                for remote_name, dest_name in (
+                    (f"coverage_{token}.ec", "coverage.ec"),
+                    (f"coverage_{token}.profraw", "coverage.profraw"),
+                ):
+                    cmd_timeout = self._optional_cmd_timeout(deadline)
+                    if cmd_timeout is None:
+                        break
+                    out_path = os.path.join(log_dir, f"{device_id[:8]}_{pkg}_{dest_name}")
+                    remote_test_cmd = f"run-as {shlex.quote(pkg)} test -s files/{shlex.quote(remote_name)}"
+                    remote_b64_inner = f"base64 files/{shlex.quote(remote_name)} 2>/dev/null"
+                    remote_b64_cmd = f"run-as {shlex.quote(pkg)} sh -c {shlex.quote(remote_b64_inner)}"
+                    cmd = (
+                        f"adb shell {shlex.quote(remote_test_cmd)} 2>/dev/null "
+                        f"&& printf '%s\\n' {_COV_B64_BEGIN} "
+                        f"&& adb shell {shlex.quote(remote_b64_cmd)} 2>/dev/null "
+                        f"&& printf '%s\\n' {_COV_B64_END}"
+                    )
+                    res = self.execute_device_cmd(
+                        device_id,
+                        f"sh -c {shlex.quote(cmd)}",
+                        log_output=False,
+                        timeout=cmd_timeout,
+                    )
+                    if str(res.get("return_code", "1")) != "0":
+                        continue
+                    payload = self._extract_sentinel_base64(res.get("output") or "")
+                    if not payload:
+                        if self.logger is not None:
+                            self.logger.warning(
+                                "Missing or empty sentinel-framed coverage payload for %s (%s); skipping",
+                                pkg,
+                                remote_name,
+                            )
+                        continue
+                    try:
+                        data = base64.b64decode(payload, validate=True)
+                    except (binascii.Error, ValueError) as exc:
+                        if self.logger is not None:
+                            self.logger.warning(
+                                "Invalid base64 coverage payload for %s (%s): %s; skipping",
+                                pkg,
+                                remote_name,
+                                exc,
+                            )
+                        continue
+                    if data:
+                        with open(out_path, "wb") as f:
+                            f.write(data)
+                        pulled_files.add(dest_name)
+                if "coverage.ec" not in pulled_files and self.logger is not None:
+                    self.logger.warning(
+                        "No JaCoCo .ec coverage artifact pulled for %s",
+                        pkg,
+                    )
+                if (
+                    "coverage.profraw" not in pulled_files
+                    and bcast_status.get("native") not in (None, "skipped")
+                    and self.logger is not None
+                ):
+                    self.logger.warning(
+                        "No native .profraw coverage artifact pulled for %s",
+                        pkg,
+                    )
             except Exception as exc:
                 if self.logger is not None:
                     self.logger.warning("Android coverage collection failed for %s: %s", pkg, exc)
