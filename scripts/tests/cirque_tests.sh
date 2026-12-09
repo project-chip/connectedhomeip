@@ -599,7 +599,10 @@ function cirquetest_bootstrap() {
         fi
     fi
 
-    if [[ "$build_version" != "$base_version" ]]; then
+    # Podman/Buildah rejects tagged references in --cache-from and does not
+    # consume Docker BUILDKIT_INLINE_CACHE metadata, so only pass --cache-from
+    # for non-Podman CLIs.
+    if [[ "$build_version" != "$base_version" && "$(basename "$CONTAINER_CLI")" != "podman" ]]; then
         if [[ "$have_base_image" = true ]]; then
             build_args+=(--cache-from "$image_ref:$base_version")
         elif [[ "$base_version" =~ ^[0-9]+$ ]] && ((10#$base_version > 0)); then

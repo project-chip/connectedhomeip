@@ -137,6 +137,18 @@ while [[ $# -gt 0 ]]; do
             CLEAR=true
             shift
             ;;
+        --cache-from)
+            if [ "$(basename "$CONTAINER_CLI")" != "podman" ]; then
+                BUILD_ARGS+=("$1" "$2")
+            fi
+            shift 2
+            ;;
+        --cache-from=*)
+            if [ "$(basename "$CONTAINER_CLI")" != "podman" ]; then
+                BUILD_ARGS+=("$1")
+            fi
+            shift
+            ;;
         --build-arg)
             BUILD_ARGS+=("$1" "$2")
             shift 2
@@ -214,7 +226,7 @@ if [ "$SKIP_BUILD" = false ]; then
         # 10# forces base ten: bash reads a leading zero as octal, so "08" and
         # "09" are errors and "010" would quietly mean 8. There is also no
         # predecessor to version zero.
-        if [[ $VERSION =~ ^[0-9]+$ ]] && ((10#$VERSION > 0)); then
+        if [ "$(basename "$CONTAINER_CLI")" != "podman" ] && [[ $VERSION =~ ^[0-9]+$ ]] && ((10#$VERSION > 0)); then
             PREVIOUS="$GHCR_ORG/$ORG/$IMAGE:$((10#$VERSION - 1))"
             if [ "$NO_CACHE" = false ] && "$CONTAINER_CLI" pull --platform="$TARGET_PLATFORM_TYPE" "$PREVIOUS"; then
                 CACHE_ARGS=(--cache-from "$PREVIOUS")

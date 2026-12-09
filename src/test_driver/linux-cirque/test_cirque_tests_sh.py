@@ -497,6 +497,68 @@ exit 0
                 ],
             )
 
+    def test_build_sh_omits_cache_from_for_podman(self):
+        build_sh = REPO_ROOT / "integrations" / "docker" / "build.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(
+                tmp_path, extra_cmds=("find", "head", "sort", "uname")
+            )
+            calls_log = tmp_path / "cli_calls.log"
+            for cli in ("podman", "docker"):
+                _write_executable(
+                    bin_dir / cli,
+                    f"""#!/usr/bin/env bash
+echo "{cli}|$*" >> "{calls_log}"
+if [[ "$1" = "image" && "$2" = "inspect" ]]; then
+    exit 1
+fi
+if [[ "$1" = "pull" ]]; then
+    if [[ "$*" == *":1"* ]]; then
+        exit 0
+    fi
+    exit 1
+fi
+exit 0
+""",
+                )
+
+            img_dir = tmp_path / "images" / "stage-2" / "test-img"
+            img_dir.mkdir(parents=True)
+            (img_dir / "Dockerfile").write_text("FROM ubuntu:24.04\n", encoding="utf-8")
+            (img_dir / "version").write_text("2\n", encoding="utf-8")
+            (img_dir / "build.sh").symlink_to(build_sh)
+
+            base_env = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "DOCKER_BUILD_PLATFORM": "linux/amd64",
+            }
+            subprocess.run(
+                [str(img_dir / "build.sh"), "--cache-from", "ghcr.io/project-chip/test-img:2", "--cache-from=ghcr.io/project-chip/test-img:1"],
+                env=dict(base_env, CONTAINER_CLI="podman"),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                [str(img_dir / "build.sh"), "--cache-from", "ghcr.io/project-chip/test-img:2"],
+                env=dict(base_env, CONTAINER_CLI="docker"),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            build_lines = [
+                line for line in calls_log.read_text(encoding="utf-8").splitlines()
+                if "|build " in line
+            ]
+            self.assertEqual(len(build_lines), 2)
+            self.assertTrue(build_lines[0].startswith("podman|build "))
+            self.assertNotIn("--cache-from", build_lines[0])
+            self.assertTrue(build_lines[1].startswith("docker|build "))
+            self.assertIn("--cache-from ghcr.io/project-chip/test-img:2", build_lines[1])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
