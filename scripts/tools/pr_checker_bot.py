@@ -64,8 +64,6 @@ IGNORED_STALE_SUITE_APPS = {
     "coderabbitai",
 }
 
-GITHUB_ACTIONS_APP_NAME = "GitHub Actions"
-
 # Workflows whose unexecuted pull_request_review runs from specific actors (such as
 # Copilot hitting fork-PR approval gates as action_required, then expiring to a 0-job
 # failure after 30 days) should not block mergeability.
@@ -485,6 +483,10 @@ class PRContext:
     def _analyze_ci(self) -> CIAnalysisResult:
         commit = self.commit
         combined_status = commit.get_combined_status()
+        # Fetch workflow runs before check suites so latest_check_runs_count is
+        # observed at or after any workflow conclusion, and any suite created in
+        # between falls through to the check_suites loop.
+        workflow_runs = list(self.repo.get_workflow_runs(head_sha=commit.sha))
         check_suites = list(commit.get_check_suites())
 
         # Guard against empty checks / premature success when commit is fresh.
@@ -542,12 +544,7 @@ class PRContext:
         # Evaluate GitHub Actions via workflow runs grouped by (workflow_id, event)
         # so superseded runs (e.g. concurrency-cancelled reviews or PR body edits)
         # do not permanently poison HEAD after a later run succeeds.
-        has_actions_suites = any(
-            (suite.app.name if suite.app else "") == GITHUB_ACTIONS_APP_NAME
-            for suite in check_suites
-        )
-        if has_actions_suites:
-            workflow_runs = list(self.repo.get_workflow_runs(head_sha=commit.sha))
+        if workflow_runs:
             latest_runs: dict[tuple[Any, str], Any] = {}
             for run in workflow_runs:
                 suite_id = _workflow_run_check_suite_id(run)
@@ -893,6 +890,12 @@ def gate_pullapprove_pending(context: PRContext) -> bool:
 # --- Check Functions ---
 
 
+def _format_ci_failure_summary(failure: CIFailure) -> str:
+    if failure.url:
+        return f"{failure.name} ({failure.state}: {failure.url})"
+    return f"{failure.name} ({failure.state})"
+
+
 def check_ci(context: PRContext) -> CheckResult:
     """Check: evaluates whether all CI checks have passed."""
     if ValidationCheck.CI in context.skip_checks:
@@ -901,7 +904,7 @@ def check_ci(context: PRContext) -> CheckResult:
     if analysis.passed:
         return CheckResult(passed=True)
     summary_items = [
-        f"{failure.name} ({failure.state})"
+        _format_ci_failure_summary(failure)
         for failure in analysis.failures[:MAX_DISPLAYED_CI_FAILURES]
     ]
     remaining = len(analysis.failures) - MAX_DISPLAYED_CI_FAILURES

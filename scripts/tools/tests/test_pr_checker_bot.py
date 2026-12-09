@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 # pylint: disable=wrong-import-position
 from pr_checker_bot import (ELIGIBILITY_COMMENT_MARKER, MAX_DISPLAYED_CI_FAILURES, MERGEABLE_BACKOFF_FACTOR,  # noqa: E402
-                            MERGEABLE_RETRY_LIMIT, PrCheckerBot, PRContext, UnresolvedThread, ValidationCheck)
+                            MERGEABLE_RETRY_LIMIT, PrCheckerBot, PRContext, UnresolvedThread, ValidationCheck, check_ci)
 
 
 class TestPrCheckerBot(unittest.TestCase):
@@ -1848,6 +1848,61 @@ esp32:
 
         self.bot.check_and_process_pr(mock_pr)
         mock_pr.merge.assert_called_once()
+
+    def test_check_ci_fetches_workflow_runs_before_check_suites_and_logs_urls(
+        self,
+    ) -> None:
+        """Fetches workflow runs before check suites and includes failure URLs in check_ci message."""
+        call_order: list[str] = []
+        base_suites, base_runs = self._make_passing_actions_pairs(9)
+        fail_suite, fail_run = self._make_actions_suite_and_run(
+            suite_id=861,
+            run_id=1861,
+            workflow_id=9400,
+            name="Tests",
+            path=".github/workflows/tests.yaml",
+            conclusion="failure",
+            html_url="https://github.com/dummy/repo/actions/runs/1861",
+        )
+        other_suite = SimpleNamespace(
+            id=862,
+            app=SimpleNamespace(name="Custom CI"),
+            status="completed",
+            conclusion="failure",
+            created_at=datetime(2026, 12, 9, 10, 0, tzinfo=UTC),
+            latest_check_runs_count=1,
+        )
+
+        def get_runs(**kwargs: Any) -> list[Any]:
+            call_order.append("workflow_runs")
+            return base_runs + [fail_run]
+
+        def get_suites() -> list[Any]:
+            call_order.append("check_suites")
+            return base_suites + [fail_suite, other_suite]
+
+        self.mock_repo.get_workflow_runs.side_effect = get_runs
+        self.mock_commit.get_check_suites.side_effect = get_suites
+
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", [], [])
+        context = PRContext(
+            self.mock_github_instance,
+            "dummy_token",
+            self.mock_repo,
+            mock_pr,
+            self.bot.groups,
+            False,
+            set(),
+        )
+        result = check_ci(context)
+
+        self.assertEqual(call_order, ["workflow_runs", "check_suites"])
+        self.assertFalse(result.passed)
+        self.assertIn("Custom CI (suite 862) (failure)", result.message)
+        self.assertIn(
+            "Tests (failure: https://github.com/dummy/repo/actions/runs/1861)",
+            result.message,
+        )
 
 
 if __name__ == "__main__":
