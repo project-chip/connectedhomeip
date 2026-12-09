@@ -408,10 +408,11 @@ jobs:
             - name: Prune raw coverage files before log upload
               if: ${{ always() && !env.ACT }}
               run: |
-                  sudo find /tmp/cirque_test_output -type f -name 'lcov_raw.info' -delete 2>/dev/null || true
+                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' \) -delete 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
                   sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
                   sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
 
             - name: Uploading Binaries
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -444,9 +445,9 @@ jobs:
             fail-fast: false
             matrix:
                 target:
-                    - android-x64-chip-tool
-                    - android-x64-tv-server
-                    - android-x64-tv-casting-app
+                    - android-x64-chip-tool-coverage
+                    - android-x64-tv-server-coverage
+                    - android-x64-tv-casting-app-coverage
 
         steps:
             - name: Checkout
@@ -480,9 +481,14 @@ jobs:
                 restore-keys: |
                   cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-
             - name: Build Android x64 APK
+              shell: bash
               env:
                 ANDROID_TARGET: ${{ matrix.target }}
               run: |
+                  is_coverage=0
+                  case "$ANDROID_TARGET" in
+                    *-coverage) is_coverage=1 ;;
+                  esac
                   for attempt in 1 2 3; do
                     if third_party/java_deps/set_up_java_deps.sh; then
                       break
@@ -512,25 +518,67 @@ jobs:
                     ./scripts/run_in_build_env.sh \
                       "./scripts/build/build_examples.py --target $ANDROID_TARGET build"
                   fi
+                  cov_list="$(mktemp)"
+                  trap 'rm -f "$cov_list"' EXIT
+                  find "out/$ANDROID_TARGET" -path '*/lib/jni/*/*.so' ! -path '*/obj/*' -type f -print0 2>/dev/null > "$cov_list" || true
+                  ndk_llvm_files=()
+                  if [ "$ANDROID_TARGET" = "android-x64-chip-tool-coverage" ]; then
+                    ndk_base="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+                    if [ -n "$ndk_base" ]; then
+                      ndk_base="$(realpath "$ndk_base")"
+                    fi
+                    ndk_llvm_root="${ndk_base}/toolchains/llvm/prebuilt/linux-x86_64"
+                    if [ -d "$ndk_llvm_root" ]; then
+                      ndk_llvm_root="$(realpath "$ndk_llvm_root")"
+                    fi
+                    if [ -x "$ndk_llvm_root/bin/llvm-profdata" ] && [ -x "$ndk_llvm_root/bin/llvm-cov" ]; then
+                      stage_root="out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64"
+                      mkdir -p "$stage_root/bin"
+                      cp -L "$ndk_llvm_root/bin/llvm-profdata" "$ndk_llvm_root/bin/llvm-cov" "$stage_root/bin/"
+                      while IFS= read -r lib_path; do
+                        case "$lib_path" in
+                          "$ndk_llvm_root"/*)
+                            rel_lib="${lib_path#"$ndk_llvm_root"/}"
+                            mkdir -p "$stage_root/$(dirname "$rel_lib")"
+                            cp -L "$lib_path" "$stage_root/$rel_lib"
+                            ;;
+                        esac
+                      done < <(ldd "$ndk_llvm_root/bin/llvm-profdata" "$ndk_llvm_root/bin/llvm-cov" 2>/dev/null | awk '/=> \//{print $3}' | sort -u)
+                      ndk_llvm_files+=(out/android-ndk-llvm)
+                    elif [ "$is_coverage" -eq 1 ]; then
+                      echo "::error::Required NDK LLVM coverage tools (llvm-profdata, llvm-cov) not found under ${ndk_llvm_root}/bin" >&2
+                      exit 1
+                    fi
+                  fi
+                  base_files=()
                   case "$ANDROID_TARGET" in
-                    android-x64-chip-tool)
-                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
+                    android-x64-chip-tool-coverage)
+                      base_files=(
+                        out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk
+                        "${ndk_llvm_files[@]}"
+                      )
                       ;;
-                    android-x64-tv-server)
-                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk \
-                        out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
+                    android-x64-tv-server-coverage)
+                      base_files=(
+                        out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk
+                        out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk
+                      )
                       ;;
-                    android-x64-tv-casting-app)
-                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                    android-x64-tv-casting-app-coverage)
+                      base_files=(
+                        out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk
+                      )
                       ;;
                     *)
                       echo "Unknown Android target: $ANDROID_TARGET" >&2
                       exit 2
                       ;;
                   esac
+                  if [ -s "$cov_list" ]; then
+                    tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" "${base_files[@]}" --null -T - < "$cov_list"
+                  else
+                    tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" "${base_files[@]}"
+                  fi
                   ls -lh "cirque-android-apk-${ANDROID_TARGET}.tar"
                   rm -rf out
             - name: Evict stale ccache entries
@@ -651,10 +699,10 @@ jobs:
                   done
                   rm -rf /tmp/cirque-android-artifacts
                   test -x out/debug/standalone/chip-all-clusters-app
-                  test -s out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
-                  test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
-                  test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
-                  test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk
+                  test -s out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk
             - name: Build Binaries (Local ACT fallback)
               if: ${{ env.ACT }}
               run: |
@@ -675,10 +723,10 @@ jobs:
                          && chown -R $(id -u):$(id -g) out \
                         "
                   fi
-                  if [[ ! -s out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk || \
-                        ! -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk || \
-                        ! -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk || \
-                        ! -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk ]]; then
+                  if [[ ! -s out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk || \
+                        ! -s out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk || \
+                        ! -s out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk || \
+                        ! -s out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk ]]; then
                     docker pull ghcr.io/project-chip/chip-build-android:215
                     docker run --rm -w "$PWD" -v "$PWD:$PWD" ghcr.io/project-chip/chip-build-android:215 \
                       sh -c " \
@@ -692,16 +740,16 @@ jobs:
                              if [ \"\$attempt\" -eq 3 ]; then exit 1; fi; \
                              sleep \$((attempt * 10)); \
                            done \
-                        && ./scripts/run_in_build_env.sh './scripts/build/build_examples.py --target android-x64-chip-tool --target android-x64-tv-server --target android-x64-tv-casting-app build' \
+                        && ./scripts/run_in_build_env.sh './scripts/build/build_examples.py --target android-x64-chip-tool-coverage --target android-x64-tv-server-coverage --target android-x64-tv-casting-app-coverage build' \
                         && rm -rf .environment \
                         && chown -R $(id -u):$(id -g) out third_party/java_deps third_party/android_deps examples \
                       "
                   fi
                   test -x out/debug/standalone/chip-all-clusters-app
-                  test -s out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
-                  test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
-                  test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
-                  test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk
+                  test -s out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk
             - name: Export Android SDK path for cache paths
               # The `env` expression context only contains workflow-defined variables, not the
               # runner image's ANDROID_HOME, so publish it through GITHUB_ENV first.
@@ -743,13 +791,25 @@ jobs:
               # (use_virtual_wifi_tcp) and Bluetooth (use_virtual_bt_tcp) transports between
               # sibling Cirque containers, plus KVM (udev rule above) for the emulators.
               run: |
+                  ndk_docker_args=()
+                  ndk_mount_dest=""
+                  ndk_host_dir="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+                  if [ -x "$PWD/out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" ]; then
+                    ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$PWD/out/android-ndk-llvm")
+                  elif [ -n "$ndk_host_dir" ] && [ -d "$ndk_host_dir" ]; then
+                    ndk_mount_dest="$ndk_host_dir"
+                    ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$ndk_host_dir" --volume "$ndk_host_dir:$ndk_host_dir:ro")
+                  fi
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
+                     --env CIRQUE_COVERAGE=1 \
+                     --env CIRQUE_SKIP_GENHTML=1 \
                      --env ANDROID_HOME="$ANDROID_HOME" \
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
+                     "${ndk_docker_args[@]}" \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
@@ -759,6 +819,34 @@ jobs:
                        git config --global --add safe.directory '*' \
                        && scripts/tests/cirque_tests.sh run_android_tests \
                       "
+
+            - name: Prepare Android coverage tracefile
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  if [ -s /tmp/cirque_test_output/aggregated_coverage/lcov.info ]; then
+                    sudo chown -R "$(id -u):$(id -g)" /tmp/cirque_test_output/aggregated_coverage 2>/dev/null || true
+                    cp -f /tmp/cirque_test_output/aggregated_coverage/lcov.info \
+                      /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                    chmod 0644 /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                  fi
+
+            - name: Upload Android coverage tracefile
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ always() && !env.ACT }}
+              with:
+                  name: cirque-coverage-android
+                  path: /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                  if-no-files-found: warn
+                  retention-days: 3
+
+            - name: Prune raw coverage files before log upload
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' \) -delete 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
 
             - name: Uploading Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -776,7 +864,8 @@ jobs:
         name: Cirque Coverage Report
         needs:
             - cirque
-        if: ${{ !cancelled() && github.actor != 'restyled-io[bot]' && needs.cirque.result != 'skipped' }}
+            - cirque_android
+        if: ${{ !cancelled() && github.actor != 'restyled-io[bot]' && !(needs.cirque.result == 'skipped' && needs.cirque_android.result == 'skipped') }}
         runs-on: ubuntu-latest
         timeout-minutes: 30
         steps:
@@ -802,6 +891,7 @@ jobs:
               if: ${{ !env.ACT }}
               env:
                   CIRQUE_LINUX_RESULT: ${{ needs.cirque.result }}
+                  CIRQUE_ANDROID_RESULT: ${{ needs.cirque_android.result }}
               run: |
                   missing_shards=()
                   if [ "$CIRQUE_LINUX_RESULT" = "success" ]; then
@@ -810,6 +900,11 @@ jobs:
                         missing_shards+=("lcov-shard-${shard}.info")
                       fi
                     done
+                  fi
+                  if [ "$CIRQUE_ANDROID_RESULT" = "success" ]; then
+                    if [ ! -s "coverage-tracefiles/lcov-android.info" ]; then
+                      missing_shards+=("lcov-android.info")
+                    fi
                   fi
                   if [ "${#missing_shards[@]}" -gt 0 ]; then
                     echo "::error::Missing or empty expected shard coverage tracefile(s): ${missing_shards[*]}"

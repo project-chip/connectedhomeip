@@ -536,7 +536,8 @@ def BuildAndroidTarget():
     ])
 
     # Modifiers
-    target.AppendModifier('size-optimized', optimize_size=True)
+    target.AppendModifier('size-optimized', optimize_size=True).ExceptIfRe('-coverage')
+    target.AppendModifier('coverage', use_coverage=True).ExceptIfRe('-size-optimized')
 
     return target
 

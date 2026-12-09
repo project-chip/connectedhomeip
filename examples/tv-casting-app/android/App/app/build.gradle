@@ -110,3 +110,5 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
     implementation 'com.google.zxing:core:3.3.0'
 }
+
+apply from: '../../../../android/cirque-coverage.gradle'

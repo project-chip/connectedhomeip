@@ -281,8 +281,8 @@ class CHIPVirtualHome:
             raise requests.exceptions.JSONDecodeError(exc.msg, exc.doc, exc.pos) from exc
 
     def execute_device_cmd(self, device_id: str, cmd: str, stream: bool = False, *, check: bool = False,
-                           check_description: str | None = None,
-                           timeout: float = REQUEST_TIMEOUT_SEC,
+                           check_description: str | None = None, log_output: bool = True,
+                           timeout: float | None = None,
                            forward_gcov_env: bool | None = None) -> dict | requests.Response:
         """Execute a device command, optionally requiring a successful exit status.
 
@@ -307,12 +307,14 @@ class CHIPVirtualHome:
                 cmd = f"{_DAEMON_RUN_PREFIX}{gcov_env}{cmd[len(_DAEMON_RUN_PREFIX):]}"
             elif forward_gcov_env is True or CHIP_REPO_STR in cmd:
                 cmd = f"{gcov_env}{cmd}"
-        self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
+        if self.logger is not None:
+            self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
+        req_timeout = REQUEST_TIMEOUT_SEC if timeout is None else timeout
         ret = requests.get(self._build_request_url('device_cmd', [self.home_id, device_id, cmd]),
                            params={'stream': stream},
                            stream=stream,
                            # A streamed response is read by the caller for as long as it needs.
-                           timeout=(timeout, None) if stream else timeout)
+                           timeout=(req_timeout, None) if stream else req_timeout)
         if stream:
             return ret
 
@@ -320,15 +322,22 @@ class CHIPVirtualHome:
         command_ret_code = ret_struct.get('return_code', None)
         if command_ret_code is None:
             # could be 0
-            self.logger.error("cannot get command return code")
+            if self.logger is not None:
+                self.logger.error("cannot get command return code")
             raise Exception("cannot get command return code")
-        self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
+        if self.logger is not None:
+            self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
         command_output = ret_struct.get('output', None)
         if command_output is None:
             # could be empty string
-            self.logger.error("cannot get command output")
+            if self.logger is not None:
+                self.logger.error("cannot get command output")
             raise Exception("cannot get command output")
-        self.logger.info("command output: \n%s", ret_struct.get('output', ''))
+        if self.logger is not None:
+            if log_output:
+                self.logger.info("command output: \n%s", command_output)
+            else:
+                self.logger.info("command output: <%d bytes omitted>", len(command_output))
         if check:
             label = check_description if check_description is not None else f"Command {cmd!r}"
             self.assertEqual(
@@ -613,8 +622,10 @@ class CHIPVirtualHome:
         timestamp = int(time.time())
         log_dir = os.environ.get("DEVICE_LOG_DIR")
         if log_dir is not None and not os.path.exists(log_dir):
-            os.makedirs("logs")
+            os.makedirs(log_dir, exist_ok=True)
 
+        # Save primary device logs first so a SIGTERM (_TestTerminated) during
+        # optional coverage export never drops device logs.
         for device in self.non_ap_devices:
             if deadline is not None and time.monotonic() >= deadline:
                 if self.logger is not None:

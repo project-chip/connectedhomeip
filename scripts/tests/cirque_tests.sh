@@ -24,6 +24,10 @@ REPO_DIR=$(cd "$SOURCE_DIR/../.." >/dev/null 2>&1 && pwd)
 TEST_DIR=$REPO_DIR/src/test_driver/linux-cirque
 export PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}"
 
+LOG_DIR_EXPLICIT=0
+if [[ -n "${LOG_DIR:-}" ]]; then
+    LOG_DIR_EXPLICIT=1
+fi
 LOG_DIR=${LOG_DIR:-$(mktemp -d)}
 GITHUB_ACTION_RUN=${GITHUB_ACTION_RUN:-"0"}
 # Upper bound for a single test, in seconds.
@@ -298,7 +302,7 @@ function cirquetest_cachekeyhash() {
 }
 
 function __cirquetest_abspath() {
-    python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$1"
+    python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
 }
 
 function __cirquetest_generate_coverage_report() {
@@ -311,6 +315,10 @@ function __cirquetest_generate_coverage_report() {
     if [[ "${CIRQUE_SKIP_GENHTML:-0}" = "1" ]]; then
         extra_args+=("--skip-genhtml")
     fi
+    local ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}"
+    if [[ -z "$ndk_root" && -x "$REPO_DIR/out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" ]]; then
+        ndk_root="$REPO_DIR/out/android-ndk-llvm"
+    fi
     mkdir -p "$cov_dir"
     cd "$REPO_DIR"
     local rc=0
@@ -322,6 +330,20 @@ function __cirquetest_generate_coverage_report() {
         fi
         if [[ -n "${CIRQUE_GCOV_TOOL:-}" ]]; then
             docker_extra+=(--env "CIRQUE_GCOV_TOOL=$CIRQUE_GCOV_TOOL")
+        fi
+        if [[ -d /opt/android ]]; then
+            docker_extra+=(--volume /opt/android:/opt/android:ro)
+        fi
+        if [[ -n "$ndk_root" ]]; then
+            if [[ -d "$ndk_root" ]]; then
+                case "$ndk_root" in
+                    /opt/android | /opt/android/* | "$REPO_DIR" | "$REPO_DIR"/* | /tmp | /tmp/*) ;;
+                    *)
+                        docker_extra+=(--volume "$ndk_root:$ndk_root:ro")
+                        ;;
+                esac
+            fi
+            docker_extra+=(--env "ANDROID_NDK_ROOT=$ndk_root")
         fi
         local cov_mount
         for cov_mount in "$out_dir" "$cov_dir"; do
@@ -364,7 +386,15 @@ function __cirquetest_generate_coverage_report() {
         fi
         sudo chown -R "$(id -u):$(id -g)" "$cov_dir" 2>/dev/null || true
     else
-        CIRQUE_COVERAGE_TIMEOUT="$cov_timeout" \
+        local -a cov_env=(CIRQUE_COVERAGE_TIMEOUT="$cov_timeout")
+        if [[ -n "$ndk_root" ]]; then
+            cov_env+=(ANDROID_NDK_ROOT="$ndk_root")
+            local ndk_bin="$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            if [[ -d "$ndk_bin" ]]; then
+                cov_env+=(PATH="$ndk_bin:$PATH")
+            fi
+        fi
+        env "${cov_env[@]}" \
             timeout --kill-after=30s "${cov_timeout}s" \
             python3 "$TEST_DIR/helper/coverage_report.py" \
             --out-dir "$out_dir" \
@@ -378,12 +408,70 @@ function __cirquetest_generate_coverage_report() {
     return "$rc"
 }
 
+function __cirquetest_collect_profile_files() {
+    local search_root="${1:-}"
+    local dest_root="${2:-}"
+    [[ -n "$search_root" && -n "$dest_root" && -d "$search_root" ]] || return 0
+    search_root="$(__cirquetest_abspath "$search_root")"
+    dest_root="$(__cirquetest_abspath "$dest_root")"
+    [[ -n "$search_root" && -n "$dest_root" && "$dest_root" != "/" && -d "$search_root" ]] || return 0
+    if [[ "$search_root" == "$dest_root" || "$search_root" == "${dest_root%/}"/* ]]; then
+        return 0
+    fi
+    local dest_parent
+    dest_parent="$(dirname "$dest_root")"
+    mkdir -p "$dest_parent" || return 1
+    local stage_dir=""
+    local list_file=""
+    local backup_dir=""
+    stage_dir="$(mktemp -d "$dest_parent/.cirque_stage.XXXXXX")" || return 1
+    list_file="$(mktemp)" || {
+        rm -rf "$stage_dir"
+        return 1
+    }
+    if ! (cd "$search_root" && find . -type f -name '*.profraw' -print0 >"$list_file"); then
+        rm -rf "$stage_dir" "$list_file"
+        return 1
+    fi
+    if [[ -s "$list_file" ]]; then
+        if ! (cd "$search_root" && xargs -0 -r cp --parents -t "$stage_dir" <"$list_file"); then
+            rm -rf "$stage_dir" "$list_file"
+            return 1
+        fi
+    fi
+    rm -f "$list_file"
+    if [[ -e "$dest_root" ]]; then
+        backup_dir="$(mktemp -d "$dest_parent/.cirque_backup.XXXXXX")" || {
+            rm -rf "$stage_dir"
+            return 1
+        }
+        if ! mv "$dest_root" "$backup_dir/old"; then
+            rm -rf "$stage_dir" "$backup_dir"
+            return 1
+        fi
+    fi
+    if ! mv "$stage_dir" "$dest_root"; then
+        if [[ -n "$backup_dir" && -e "$backup_dir/old" ]]; then
+            mv "$backup_dir/old" "$dest_root" || true
+        fi
+        rm -rf "$stage_dir" "$backup_dir"
+        return 1
+    fi
+    if [[ -n "$backup_dir" ]]; then
+        rm -rf "$backup_dir"
+    fi
+}
+
 function __cirquetest_run_coverage_report() {
     local out_dir
     local cov_dir
     out_dir="$(__cirquetest_abspath "$1")"
     cov_dir="$(__cirquetest_abspath "$2")"
-    find "$out_dir" -name "*.gcda" -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
+    local profile_search_root="${3:-}"
+    if [[ -n "$profile_search_root" ]]; then
+        __cirquetest_collect_profile_files "$profile_search_root" "$out_dir/profraw" || return 1
+    fi
+    find "$out_dir" \( -name "*.gcda" -o -name "*.profraw" \) -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
     chmod -R a+rX "$out_dir" 2>/dev/null || true
     local rc=0
     __cirquetest_generate_coverage_report "$out_dir" "$cov_dir" || rc=$?
@@ -397,7 +485,11 @@ function cirquetest_coverage_report() {
     local out_dir="${1:-"$REPO_DIR/out/debug"}"
     local cov_dir="${2:-"$REPO_DIR/out/coverage"}"
     echo "Generating coverage report from $out_dir to $cov_dir..."
-    __cirquetest_run_coverage_report "$out_dir" "$cov_dir"
+    local profile_search_root=""
+    if [[ "${LOG_DIR_EXPLICIT:-0}" = "1" ]]; then
+        profile_search_root="$LOG_DIR"
+    fi
+    __cirquetest_run_coverage_report "$out_dir" "$cov_dir" "$profile_search_root"
 }
 
 function cirquetest_bootstrap() {
@@ -492,7 +584,8 @@ function cirquetest_run_test() {
     FLASK_PID=""
     FLASK_CLEANED=0
     if [[ "${CIRQUE_COVERAGE:-0}" = "1" && "${CIRQUE_IN_RUN_ALL_TESTS:-0}" != "1" ]]; then
-        find "$REPO_DIR/out/debug" -name "*.gcda" -delete 2>/dev/null || true
+        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" \) -delete 2>/dev/null || true
+        rm -rf "$REPO_DIR/out/debug/profraw" 2>/dev/null || true
     fi
     trap '__cirquetest_on_interrupt INT' INT
     trap '__cirquetest_on_interrupt TERM' TERM
@@ -536,7 +629,7 @@ function cirquetest_run_test() {
         local out_dir="$REPO_DIR/out/debug"
         local cov_dir="$LOG_DIR/$CURRENT_TEST/coverage"
         echo "Generating coverage report for $CURRENT_TEST at $cov_dir..."
-        __cirquetest_run_coverage_report "$out_dir" "$cov_dir" || true
+        __cirquetest_run_coverage_report "$out_dir" "$cov_dir" "$DEVICE_LOG_DIR" || true
     fi
     echo "Test log can be found at $DEVICE_LOG_DIR"
     return "$exitcode"
@@ -550,7 +643,8 @@ function __cirquetest_run_tests() {
     mkdir -p "$LOG_DIR"
     if [[ "${CIRQUE_COVERAGE:-0}" = "1" ]]; then
         echo "Zeroing coverage counters for aggregated test suite..."
-        find "$REPO_DIR/out/debug" -name "*.gcda" -delete 2>/dev/null || true
+        find "$REPO_DIR/out/debug" \( -name "*.gcda" -o -name "*.profraw" \) -delete 2>/dev/null || true
+        rm -rf "$REPO_DIR/out/debug/profraw" 2>/dev/null || true
         chmod -R a+rX "$REPO_DIR/out/debug" 2>/dev/null || true
     fi
     export CIRQUE_IN_RUN_ALL_TESTS=1
@@ -574,7 +668,7 @@ function __cirquetest_run_tests() {
 
     if [[ "${CIRQUE_COVERAGE:-0}" = "1" ]]; then
         echo -e "[$BOLD_YELLOW_TEXT""INFO""$RESET_COLOR] Generating aggregated Cirque coverage report..."
-        __cirquetest_run_coverage_report "$REPO_DIR/out/debug" "$LOG_DIR/aggregated_coverage" || true
+        __cirquetest_run_coverage_report "$REPO_DIR/out/debug" "$LOG_DIR/aggregated_coverage" "$LOG_DIR" || true
         if [[ -d "$LOG_DIR/aggregated_coverage" ]]; then
             mkdir -p "$LOG_DIR/coverage_report"
             cp -f "$LOG_DIR/aggregated_coverage/coverage_summary."* "$LOG_DIR/coverage_report/" 2>/dev/null || true

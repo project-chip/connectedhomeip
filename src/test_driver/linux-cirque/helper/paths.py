@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import os
 import shlex
 from pathlib import Path
 
@@ -39,8 +40,18 @@ CHIP_TV_APP_ESC = shlex.quote(str(CHIP_REPO_PATH / "out/debug/tv-app/chip-tv-app
 CHIP_TV_CASTING_APP_ESC = shlex.quote(str(CHIP_REPO_PATH / "out/debug/tv-casting-app/chip-tv-casting-app"))
 LIT_ICD_APP_ESC = shlex.quote(str(CHIP_REPO_PATH / "out/debug/lit_icd/lit-icd-app"))
 
-# Built by scripts/build/build_examples.py --target android-x64-chip-tool.
-CHIP_TOOL_APK_PATH = CHIP_REPO_PATH / "out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk"
+
+def android_out_dir(target: str) -> Path:
+    """Resolves the Android build output directory, preferring -coverage when active and present."""
+    cov_dir = CHIP_REPO_PATH / "out" / f"{target}-coverage"
+    std_dir = CHIP_REPO_PATH / "out" / target
+    if cov_dir.is_dir() and (os.environ.get("CIRQUE_COVERAGE") == "1" or not std_dir.is_dir()):
+        return cov_dir
+    return std_dir
+
+
+# Built by scripts/build/build_examples.py --target android-x64-chip-tool[-coverage].
+CHIP_TOOL_APK_PATH = android_out_dir("android-x64-chip-tool") / "outputs/apk/debug/app-debug.apk"
 
 MATTER_CONTROLLER_WHEEL_DIR_PATH = CHIP_REPO_PATH / "out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels"
 MATTER_TESTING_WHEEL_DIR_PATH = (CHIP_REPO_PATH / "out/debug/linux_x64_gcc/obj/src/python_testing/"

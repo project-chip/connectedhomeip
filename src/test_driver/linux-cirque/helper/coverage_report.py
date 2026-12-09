@@ -18,14 +18,17 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import glob
 import json
 import logging
+import mmap
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -37,7 +40,11 @@ SUBSYSTEMS = [
     ("src/ble", "src/ble/"),
     ("src/inet", "src/inet/"),
     ("src/platform/Linux", "src/platform/Linux/"),
+    ("src/platform/android", "src/platform/android/"),
     ("src/controller", "src/controller/"),
+    ("examples/android", "examples/android/"),
+    ("examples/tv-casting-app/android", "examples/tv-casting-app/android/"),
+    ("examples/tv-app/android", "examples/tv-app/android/"),
     ("examples", "examples/"),
 ]
 
@@ -487,6 +494,442 @@ def canonicalize_lcov_symlinks(raw_info: Path, chip_root: Path) -> None:
         raw_info.write_text("\n".join(updated_lines) + "\n")
 
 
+def _file_line_count(
+    sf_path: str, cache: dict[str, int | None]
+) -> int | None:
+    if sf_path in cache:
+        return cache[sf_path]
+    try:
+        p = Path(sf_path)
+        cache[sf_path] = (
+            len(p.read_bytes().splitlines()) if p.is_file() else None
+        )
+    except OSError:
+        cache[sf_path] = None
+    return cache[sf_path]
+
+
+def sanitize_lcov_out_of_range_lines(info_path: Path) -> int:
+    """Drops DA/BRDA/FN records exceeding the source file's physical line count.
+
+    Clang's `llvm-cov export -format=lcov` can emit an EOF counter at
+    `line_count + 1` (e.g. `DA:85,...` on 84-line `StatusCodeList.h`), which
+    causes `genhtml` parallel workers to abort with a `(range)` error before
+    writing `html/index.html`.
+    """
+    if not info_path.exists():
+        return 0
+    line_count_cache: dict[str, int | None] = {}
+    content = info_path.read_text(errors="replace")
+    out_lines: list[str] = []
+    current_max_line: int | None = None
+    removed = 0
+    block_da_removed = 0
+    block_da_total = 0
+    block_da_hit = 0
+    stripped_funcs: set[str] = set()
+    block_fn_removed = 0
+    block_fn_total = 0
+    block_fn_hit = 0
+    block_br_removed = 0
+    block_br_total = 0
+    block_br_hit = 0
+
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("SF:"):
+            sf_path = stripped[3:].strip()
+            current_max_line = _file_line_count(sf_path, line_count_cache)
+            block_da_removed = 0
+            block_da_total = 0
+            block_da_hit = 0
+            stripped_funcs.clear()
+            block_fn_removed = 0
+            block_fn_total = 0
+            block_fn_hit = 0
+            block_br_removed = 0
+            block_br_total = 0
+            block_br_hit = 0
+            out_lines.append(line)
+        elif current_max_line is not None and stripped.startswith("DA:"):
+            parts = stripped[3:].split(",")
+            try:
+                lineno = int(parts[0])
+                hit = int(parts[1]) if len(parts) > 1 else 0
+            except ValueError:
+                out_lines.append(line)
+                continue
+            if lineno > current_max_line or lineno < 1:
+                removed += 1
+                block_da_removed += 1
+                continue
+            block_da_total += 1
+            if hit > 0:
+                block_da_hit += 1
+            out_lines.append(line)
+        elif current_max_line is not None and stripped.startswith("FN:"):
+            parsed_fn = _parse_fn_record(stripped[3:])
+            if parsed_fn is None:
+                out_lines.append(line)
+                continue
+            start_line, end_line, func_name = parsed_fn
+            out_of_range = (
+                start_line > current_max_line
+                or start_line < 1
+                or (end_line is not None and (end_line > current_max_line or end_line < 1))
+            )
+            if out_of_range:
+                stripped_funcs.add(func_name)
+                removed += 1
+                block_fn_removed += 1
+                continue
+            block_fn_total += 1
+            out_lines.append(line)
+        elif current_max_line is not None and stripped.startswith("FNDA:"):
+            parts = stripped[5:].split(",", 1)
+            if len(parts) > 1 and parts[1] in stripped_funcs:
+                removed += 1
+                block_fn_removed += 1
+                continue
+            with contextlib.suppress(ValueError):
+                if int(parts[0]) > 0:
+                    block_fn_hit += 1
+            out_lines.append(line)
+        elif current_max_line is not None and stripped.startswith("BRDA:"):
+            parts = stripped[5:].split(",")
+            try:
+                lineno = int(parts[0])
+            except ValueError:
+                out_lines.append(line)
+                continue
+            if lineno > current_max_line or lineno < 1:
+                removed += 1
+                block_br_removed += 1
+                continue
+            block_br_total += 1
+            if len(parts) >= 4 and parts[3] != "-":
+                with contextlib.suppress(ValueError):
+                    if int(parts[3]) > 0:
+                        block_br_hit += 1
+            out_lines.append(line)
+        elif stripped.startswith("FNF:") and block_fn_removed > 0:
+            out_lines.append(f"FNF:{block_fn_total}")
+        elif stripped.startswith("FNH:") and block_fn_removed > 0:
+            out_lines.append(f"FNH:{block_fn_hit}")
+        elif stripped.startswith("BRF:") and block_br_removed > 0:
+            out_lines.append(f"BRF:{block_br_total}")
+        elif stripped.startswith("BRH:") and block_br_removed > 0:
+            out_lines.append(f"BRH:{block_br_hit}")
+        elif stripped.startswith("LF:") and block_da_removed > 0:
+            out_lines.append(f"LF:{block_da_total}")
+        elif stripped.startswith("LH:") and block_da_removed > 0:
+            out_lines.append(f"LH:{block_da_hit}")
+        elif stripped == "end_of_record":
+            current_max_line = None
+            block_da_removed = 0
+            block_da_total = 0
+            block_da_hit = 0
+            stripped_funcs.clear()
+            block_fn_removed = 0
+            block_fn_total = 0
+            block_fn_hit = 0
+            block_br_removed = 0
+            block_br_total = 0
+            block_br_hit = 0
+            out_lines.append(line)
+        else:
+            out_lines.append(line)
+
+    if removed > 0:
+        info_path.write_text("\n".join(out_lines) + "\n")
+        logger.info("Sanitized %d out-of-range coverage line record(s) in %s",
+                    removed, info_path)
+    return removed
+
+
+def has_llvm_coverage_mapping(binary: Path) -> bool:
+    """Returns True if binary was built with -fcoverage-mapping."""
+    try:
+        with open(binary, "rb") as f, mmap.mmap(
+                f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return data.find(b"__llvm_covmap") != -1
+    except (OSError, ValueError):
+        return False
+
+
+def _find_llvm_tool(tool_name: str, chip_root: Path) -> Path | None:
+    ndk_candidates: list[Path] = []
+    for env_var in ("ANDROID_NDK_ROOT", "ANDROID_NDK_HOME"):
+        ndk_root = os.environ.get(env_var)
+        if ndk_root:
+            ndk_candidates.append(
+                Path(ndk_root) / "toolchains/llvm/prebuilt/linux-x86_64/bin" / tool_name
+            )
+    for pattern in (
+        "/opt/android/*/toolchains/llvm/prebuilt/linux-x86_64/bin/" + tool_name,
+        "/opt/android/sdk/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/" + tool_name,
+    ):
+        ndk_candidates.extend(
+            sorted((Path(p) for p in glob.glob(pattern)), reverse=True)
+        )
+
+    host_candidates: list[Path] = [
+        chip_root / ".environment/cipd/packages/pigweed/bin" / tool_name,
+    ]
+    for name in (
+        tool_name,
+        *(f"{tool_name}-{v}" for v in (21, 20, 19, 18, 17, 16, 15, 14, 13)),
+    ):
+        found = shutil.which(name)
+        if found:
+            host_candidates.append(Path(found))
+    for pattern in (
+        "/usr/lib/llvm-*/bin/" + tool_name,
+        "/opt/*/bin/" + tool_name,
+    ):
+        host_candidates.extend(
+            sorted((Path(p) for p in glob.glob(pattern)), reverse=True)
+        )
+
+    for candidate in ndk_candidates:
+        if candidate.is_file() and os.access(str(candidate), os.X_OK):
+            return candidate
+    for candidate in host_candidates:
+        if candidate.is_file() and os.access(str(candidate), os.X_OK):
+            logger.warning(
+                "Android NDK %s not found; falling back to host LLVM tool %s "
+                "for Android binaries (profile version mismatch may occur)",
+                tool_name,
+                candidate,
+            )
+            return candidate
+    return None
+
+
+def append_llvm_profraw_coverage(
+    out_dir, output_dir, chip_root, raw_info, timeout: int | None = None
+):
+    profraw_files = sorted((out_dir / "profraw").rglob("*.profraw"))
+    if not profraw_files:
+        return False
+
+    # Android JNI libraries built with use_coverage=true write LLVM .profraw
+    # files (flushed via AndroidChipPlatform.flushCoverageProfile).
+    binaries = [
+        so for so in sorted(chip_root.glob("out/android-*/lib/jni/*/*.so"))
+        if has_llvm_coverage_mapping(so)
+    ]
+    if not binaries:
+        return False
+
+    if timeout is None:
+        timeout = coverage_capture_timeout()
+
+    # Prefer the NDK LLVM tools that match the clang used for the .so files.
+    llvm_profdata = _find_llvm_tool("llvm-profdata", chip_root)
+    llvm_cov = _find_llvm_tool("llvm-cov", chip_root)
+    if llvm_profdata is None or llvm_cov is None:
+        logger.warning(
+            "Skipping LLVM profraw coverage: llvm-profdata=%s llvm-cov=%s",
+            llvm_profdata,
+            llvm_cov,
+        )
+        return False
+    llvm_profdata = llvm_profdata.resolve()
+    llvm_cov = llvm_cov.resolve()
+
+    ignore_regex = "|".join([
+        f"^{re.escape(str(chip_root.resolve()))}/third_party/.*",
+        f"^{re.escape(str(chip_root.resolve()))}/\\.environment/.*",
+        r".*/third_party/connectedhomeip/third_party/.*",
+        r".*/zzz_generated/.*",
+        r"^/opt/android/.*",
+        r".*/sysroot/usr/include/.*",
+        r"^/usr/include/.*",
+        r"^/usr/lib/.*",
+        r".*/src/app/util/mock/.*",
+        r".*/src/.*/tests/.*",
+        r".*/src/.*/testing/.*",
+    ])
+
+    profdata = output_dir / "llvm_merged.profdata"
+    tmp_profdata = output_dir / "tmp.profdata"
+
+    t_merge = time.monotonic()
+    merged_ok = False
+    try:
+        subprocess.run(
+            [
+                str(llvm_profdata),
+                "merge",
+                "-sparse",
+                *map(str, profraw_files),
+                "-o",
+                str(profdata),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+        merged_ok = True
+    except subprocess.TimeoutExpired as e:
+        logger.warning(
+            "llvm-profdata batch merge timed out after %ss: %s", timeout, e
+        )
+    except subprocess.CalledProcessError as batch_err:
+        logger.warning(
+            "llvm-profdata batch merge failed (returncode=%d); "
+            "falling back to per-file validation: %s",
+            batch_err.returncode,
+            (
+                batch_err.stderr.decode("utf-8", errors="replace").strip()
+                if isinstance(batch_err.stderr, bytes)
+                else (batch_err.stderr or "").strip()
+            ),
+        )
+        valid_files = []
+        deadline = time.monotonic() + timeout
+        for f in profraw_files:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "llvm-profdata per-file fallback exhausted %ss "
+                    "wall-clock budget after %d/%d file(s)",
+                    timeout,
+                    len(valid_files),
+                    len(profraw_files),
+                )
+                break
+            try:
+                subprocess.run(
+                    [
+                        str(llvm_profdata),
+                        "merge",
+                        "-sparse",
+                        str(f),
+                        "-o",
+                        str(tmp_profdata),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=remaining,
+                )
+                valid_files.append(f)
+            except subprocess.TimeoutExpired as e:
+                logger.warning(
+                    "Rejecting .profraw %s: llvm-profdata timed out after "
+                    "%.1fs (%s)",
+                    f,
+                    remaining,
+                    e,
+                )
+            except subprocess.CalledProcessError as e:
+                err_text = (
+                    e.stderr.decode("utf-8", errors="replace").strip()
+                    if isinstance(e.stderr, bytes)
+                    else (e.stderr or "").strip()
+                )
+                logger.warning(
+                    "Rejecting .profraw %s (returncode=%d): %s",
+                    f,
+                    e.returncode,
+                    err_text,
+                )
+        tmp_profdata.unlink(missing_ok=True)
+        if valid_files:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "llvm-profdata final merge skipped: %ss wall-clock "
+                    "budget exhausted",
+                    timeout,
+                )
+            else:
+                try:
+                    subprocess.run(
+                        [
+                            str(llvm_profdata),
+                            "merge",
+                            "-sparse",
+                            *map(str, valid_files),
+                            "-o",
+                            str(profdata),
+                        ],
+                        check=True,
+                        capture_output=True,
+                        timeout=remaining,
+                    )
+                    merged_ok = True
+                except subprocess.SubprocessError as e:
+                    logger.warning("llvm-profdata merge failed: %s", e)
+    logger.info(
+        "CIRQUE_COVERAGE_TIMINGS: llvm merge=%.2fs",
+        time.monotonic() - t_merge,
+    )
+    if not merged_ok:
+        logger.warning(
+            "Failed to merge any .profraw files with %s for %d binary(ies)",
+            llvm_profdata,
+            len(binaries),
+        )
+        return False
+
+    def _export_binary(binary: Path) -> str:
+        export_cmd = [
+            str(llvm_cov),
+            "export",
+            "-format=lcov",
+            "-ignore-filename-regex",
+            ignore_regex,
+            "-instr-profile",
+            str(profdata),
+            "-object",
+            str(binary),
+        ]
+        try:
+            return subprocess.run(
+                export_cmd,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            ).stdout
+        except subprocess.TimeoutExpired as e:
+            logger.warning(
+                "llvm-cov export timed out after %ss for %s: %s",
+                timeout,
+                binary,
+                e,
+            )
+            return ""
+        except subprocess.CalledProcessError as e:
+            logger.warning(
+                "llvm-cov export failed for %s: %s\nStderr: %s",
+                binary,
+                e,
+                e.stderr,
+            )
+            return ""
+
+    t_export = time.monotonic()
+    max_workers = min(len(binaries), os.cpu_count() or 1)
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        lcov_chunks = [
+            out for out in executor.map(_export_binary, binaries) if out.strip()
+        ]
+    logger.info(
+        "CIRQUE_COVERAGE_TIMINGS: llvm export=%.2fs",
+        time.monotonic() - t_export,
+    )
+
+    if not lcov_chunks:
+        return False
+    with open(raw_info, "a") as f:
+        for chunk in lcov_chunks:
+            f.write("\n" + chunk)
+    return True
+
+
 def _clean_stale_outputs(
     output_dir: Path, *, preserve: set[Path] | None = None
 ) -> None:
@@ -495,6 +938,8 @@ def _clean_stale_outputs(
     stale_names = (
         "lcov_raw.info",
         "lcov.info",
+        "llvm_merged.profdata",
+        "tmp.profdata",
         "coverage_summary.json",
         "coverage_summary.md",
     )
@@ -555,11 +1000,20 @@ def generate_coverage_report(out_dir: Path, output_dir: Path, chip_root: Path,
         time.monotonic() - t_capture,
     )
 
-    if not raw_info.exists() or raw_info.stat().st_size == 0:
+    gcov_captured = raw_info.exists() and raw_info.stat().st_size > 0
+    if not gcov_captured:
+        # A run may exercise only the Android JNI libraries (no .gcda files).
+        raw_info.write_text("")
+
+    llvm_appended = append_llvm_profraw_coverage(
+        out_dir, output_dir, chip_root, raw_info, timeout=timeout
+    )
+    if not gcov_captured and not llvm_appended:
         logger.error("lcov failed to generate %s", raw_info)
         raise RuntimeError(f"Failed to generate {raw_info}")
 
     canonicalize_lcov_symlinks(raw_info, chip_root)
+    sanitize_lcov_out_of_range_lines(raw_info)
 
     # Build anchored exclude patterns using chip_root to prevent false stripping
     # when the repo itself is checked out under a /third_party/ path.
@@ -569,6 +1023,8 @@ def generate_coverage_report(out_dir: Path, output_dir: Path, chip_root: Path,
         f"{chip_root}/.environment/*",
         f"{chip_root}/out/*",
         f"{out_dir}/*",
+        "/opt/android/*",
+        "*/sysroot/usr/include/*",
         "/usr/include/*",
         "/usr/lib/*",
         f"{chip_root}/src/app/util/mock/*",
@@ -626,7 +1082,8 @@ def _run_genhtml(
     chip_root: Path | None = None,
 ) -> None:
     t_genhtml = time.monotonic()
-    # lcov 2.0 rejects 'range'; run_with_supported_ignore_errors() drops it there.
+    # lcov 2.0 rejects 'range' (it is dropped there); out-of-range records
+    # were already removed by sanitize_lcov_out_of_range_lines().
     genhtml_ignore_errors = [
         "inconsistent",
         "corrupt",
@@ -796,6 +1253,7 @@ def merge_coverage_tracefiles(
                 staged = Path(staging_dir) / f"shard_{idx}.info"
                 shutil.copyfile(tf, staged)
                 canonicalize_lcov_symlinks(staged, chip_root)
+                sanitize_lcov_out_of_range_lines(staged)
                 staged_tracefiles.append(staged)
 
             add_args = sum(
@@ -812,6 +1270,7 @@ def merge_coverage_tracefiles(
                 merge_cmd, lcov_ignore_errors, check=True, timeout=timeout
             )
         canonicalize_lcov_symlinks(tmp_merged, chip_root)
+        sanitize_lcov_out_of_range_lines(tmp_merged)
         os.replace(tmp_merged, filtered_info)
     finally:
         tmp_merged.unlink(missing_ok=True)

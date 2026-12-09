@@ -29,10 +29,12 @@ if str(_CUR_DIR) not in sys.path:
     sys.path.insert(0, str(_CUR_DIR))
 
 from helper.coverage_report import (  # noqa: E402 isort:skip
+    append_llvm_profraw_coverage,
     canonicalize_lcov_symlinks,
     parse_lcov_info,
     compute_metrics,
     generate_markdown_summary,
+    sanitize_lcov_out_of_range_lines,
 )
 
 SAMPLE_LCOV_DATA = """TN:
@@ -168,6 +170,30 @@ class TestCoverageReport(unittest.TestCase):
             metrics["subsystems"]["src/transport"]["lines_found"], 8
         )
 
+    def test_examples_nested_src_attribution(self):
+        chip_root = Path("/home/user/connectedhomeip")
+        stats = {
+            "/home/user/connectedhomeip/examples/android/CHIPTool/app/src/app/Main.java": {
+                "lines_found": 10,
+                "lines_hit": 7,
+                "functions_found": 2,
+                "functions_hit": 1,
+            },
+            "/home/user/connectedhomeip/examples/tv-app/android/App/src/transport/Tv.kt": {
+                "lines_found": 6,
+                "lines_hit": 3,
+                "functions_found": 1,
+                "functions_hit": 1,
+            },
+        }
+        metrics = compute_metrics(stats, chip_root=chip_root)
+        self.assertEqual(metrics["subsystems"]["examples/android"]["file_count"], 1)
+        self.assertEqual(
+            metrics["subsystems"]["examples/tv-app/android"]["file_count"], 1
+        )
+        self.assertEqual(metrics["subsystems"]["src/app"]["file_count"], 0)
+        self.assertEqual(metrics["subsystems"]["src/transport"]["file_count"], 0)
+
     def test_zero_instrumented_files_warning(self):
         from helper.coverage_report import _write_coverage_summaries  # noqa: E402 isort:skip
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -277,6 +303,37 @@ class TestCoverageReport(unittest.TestCase):
             resolved = chip_root.resolve()
             self.assertIn(f"SF:{resolved}/src/app/Server.cpp\n", normalized)
 
+    def test_sanitize_lcov_3_field_fn_record_and_drops_matching_fnda(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_file = Path(tmpdir) / "Server.cpp"
+            src_file.write_text("line1\nline2\nline3\n")
+            raw_info = Path(tmpdir) / "lcov_raw.info"
+            raw_info.write_text(
+                "TN:\n"
+                f"SF:{src_file}\n"
+                "FN:1,3,chip::app::Keep<int, bool>(int, bool)\n"
+                "FN:2,5,chip::app::SpanningEof(int)\n"
+                "FN:6,8,chip::app::PastEof(int)\n"
+                "FNDA:2,chip::app::Keep<int, bool>(int, bool)\n"
+                "FNDA:1,chip::app::SpanningEof(int)\n"
+                "FNDA:1,chip::app::PastEof(int)\n"
+                "FNF:3\n"
+                "FNH:3\n"
+                "DA:1,2\n"
+                "LF:1\n"
+                "LH:1\n"
+                "end_of_record\n"
+            )
+            removed = sanitize_lcov_out_of_range_lines(raw_info)
+            self.assertEqual(removed, 4)
+            sanitized = raw_info.read_text()
+            self.assertIn("FN:1,3,chip::app::Keep<int, bool>(int, bool)\n", sanitized)
+            self.assertIn("FNDA:2,chip::app::Keep<int, bool>(int, bool)\n", sanitized)
+            self.assertNotIn("SpanningEof", sanitized)
+            self.assertNotIn("PastEof", sanitized)
+            self.assertIn("FNF:1\n", sanitized)
+            self.assertIn("FNH:1\n", sanitized)
+
     def test_default_chip_root_is_repo_root(self):
         from helper.coverage_report import _build_arg_parser  # noqa: E402 isort:skip
         args = _build_arg_parser().parse_args(["--output-dir", "/tmp/cov_out"])
@@ -313,8 +370,96 @@ class TestCoverageReport(unittest.TestCase):
                 normalized,
             )
 
+    def test_sanitize_lcov_out_of_range_lines(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_file = Path(tmpdir) / "StatusCodeList.h"
+            # 3 physical lines; DA:4 (LLVM EOF counter) is out of range.
+            src_file.write_text("line1\nline2\nline3\n")
+            raw_info = Path(tmpdir) / "lcov_raw.info"
+            raw_info.write_text(
+                "TN:\n"
+                f"SF:{src_file}\n"
+                "DA:1,1\n"
+                "DA:3,2\n"
+                "DA:4,1\n"
+                "LF:3\n"
+                "LH:3\n"
+                "end_of_record\n"
+            )
+            removed = sanitize_lcov_out_of_range_lines(raw_info)
+            self.assertEqual(removed, 1)
+            sanitized = raw_info.read_text()
+            self.assertIn("DA:1,1\n", sanitized)
+            self.assertIn("DA:3,2\n", sanitized)
+            self.assertNotIn("DA:4,1", sanitized)
+            self.assertIn("LF:2\n", sanitized)
+            self.assertIn("LH:2\n", sanitized)
+
+    def test_sanitize_lcov_drops_matching_fnda_and_updates_fn_counts(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_file = Path(tmpdir) / "Server.cpp"
+            src_file.write_text("line1\nline2\nline3\n")
+            raw_info = Path(tmpdir) / "lcov_raw.info"
+            raw_info.write_text(
+                "TN:\n"
+                f"SF:{src_file}\n"
+                "FN:1,chip::app::Keep<int, bool>(int, bool)\n"
+                "FN:5,chip::app::OutOfRange(int)\n"
+                "FNDA:2,chip::app::Keep<int, bool>(int, bool)\n"
+                "FNDA:1,chip::app::OutOfRange(int)\n"
+                "FNF:2\n"
+                "FNH:2\n"
+                "DA:1,2\n"
+                "LF:1\n"
+                "LH:1\n"
+                "end_of_record\n"
+            )
+            removed = sanitize_lcov_out_of_range_lines(raw_info)
+            self.assertEqual(removed, 2)
+            sanitized = raw_info.read_text()
+            self.assertIn("FN:1,chip::app::Keep<int, bool>(int, bool)\n", sanitized)
+            self.assertIn("FNDA:2,chip::app::Keep<int, bool>(int, bool)\n", sanitized)
+            self.assertNotIn("OutOfRange", sanitized)
+            self.assertIn("FNF:1\n", sanitized)
+            self.assertIn("FNH:1\n", sanitized)
+
+    def test_sanitize_lcov_fn_and_brda_preserves_lf_lh_and_updates_brf_brh(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_file = Path(tmpdir) / "Branchy.cpp"
+            src_file.write_text("line1\nline2\nline3\n")
+            raw_info = Path(tmpdir) / "lcov_raw.info"
+            raw_info.write_text(
+                "TN:\n"
+                f"SF:{src_file}\n"
+                "FN:1,keepFn\n"
+                "FN:9,eofFn\n"
+                "FNDA:1,keepFn\n"
+                "FNDA:1,eofFn\n"
+                "FNF:2\n"
+                "FNH:2\n"
+                "BRDA:2,0,0,3\n"
+                "BRDA:2,0,1,0\n"
+                "BRDA:5,0,0,1\n"
+                "BRF:3\n"
+                "BRH:2\n"
+                "LF:3\n"
+                "LH:2\n"
+                "end_of_record\n"
+            )
+            removed = sanitize_lcov_out_of_range_lines(raw_info)
+            self.assertEqual(removed, 3)  # FN:9, FNDA:eofFn, BRDA:5
+            sanitized = raw_info.read_text()
+            # Removing FN/BRDA must NOT zero LF/LH when no DA was removed.
+            self.assertIn("LF:3\n", sanitized)
+            self.assertIn("LH:2\n", sanitized)
+            self.assertIn("FNF:1\n", sanitized)
+            self.assertIn("FNH:1\n", sanitized)
+            self.assertIn("BRF:2\n", sanitized)
+            self.assertIn("BRH:1\n", sanitized)
+            self.assertNotIn("BRDA:5,", sanitized)
+
     @unittest.skipUnless(shutil.which("lcov"), "lcov not installed")
-    def test_merge_coverage_tracefiles_pre_merge_canonicalization(self):
+    def test_merge_coverage_tracefiles_pre_merge_canonicalization_and_sanitization(self):
         from helper.coverage_report import merge_coverage_tracefiles  # noqa: E402 isort:skip
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -329,8 +474,9 @@ class TestCoverageReport(unittest.TestCase):
                 "SF:/__w/connectedhomeip/connectedhomeip/src/app/CommandSender.cpp\n"
                 "DA:1,1\n"
                 "DA:2,0\n"
-                "LF:2\n"
-                "LH:1\n"
+                "DA:99,1\n"
+                "LF:3\n"
+                "LH:2\n"
                 "end_of_record\n"
             )
             shard_a.write_text(shard_a_orig)
@@ -353,6 +499,7 @@ class TestCoverageReport(unittest.TestCase):
             # Caller's input shard must not be mutated in place.
             self.assertEqual(shard_a.read_text(), shard_a_orig)
             merged_text = (root / "merged" / "lcov.info").read_text()
+            self.assertNotIn("DA:99,", merged_text)
             self.assertNotIn("/__w/", merged_text)
 
     def test_merge_coverage_tracefiles_validation_errors(self):
@@ -415,6 +562,224 @@ class TestCoverageReport(unittest.TestCase):
             self.assertEqual(metrics["overall"]["lines_hit"], 2)
             self.assertTrue(Path(md_path).is_file())
             self.assertTrue((root / "merged" / "lcov.info").is_file())
+
+
+class TestAppendLlvmProfrawCoverage(unittest.TestCase):
+    """Verifies Android JNI .profraw files are merged into the lcov tracefile."""
+
+    def setUp(self):
+        self._env_patcher = mock.patch.dict(os.environ, {}, clear=False)
+        self._env_patcher.start()
+        os.environ.pop("ANDROID_NDK_ROOT", None)
+        os.environ.pop("ANDROID_NDK_HOME", None)
+        self._glob_patcher = mock.patch("helper.coverage_report.glob.glob", return_value=[])
+        self._glob_patcher.start()
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.chip_root = root / "connectedhomeip"
+        self.out_dir = self.chip_root / "out/debug"
+        self.output_dir = root / "cov"
+        self.output_dir.mkdir(parents=True)
+        self.raw_info = self.output_dir / "lcov_raw.info"
+        self.raw_info.write_text("SF:/x86/only.cpp\nend_of_record\n")
+        bin_dir = self.chip_root / ".environment/cipd/packages/pigweed/bin"
+        bin_dir.mkdir(parents=True)
+        self.cov_args = root / "llvm-cov.args"
+        # llvm-profdata writes the -o file; llvm-cov records its arguments
+        # and prints one lcov record.
+        (bin_dir / "llvm-profdata").write_text(
+            '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done; '
+            'echo merged > "$2"\n')
+        (bin_dir / "llvm-cov").write_text(
+            f'#!/bin/sh\necho "$@" >> {self.cov_args}\n'
+            'printf "SF:/android/jni/AppTask.cpp\\nDA:1,1\\n'
+            'end_of_record\\n"\n')
+        for tool in ("llvm-profdata", "llvm-cov"):
+            (bin_dir / tool).chmod(0o755)
+
+    def tearDown(self):
+        self._glob_patcher.stop()
+        self._env_patcher.stop()
+        self._tmp.cleanup()
+
+    def _write(self, rel: str, content: bytes) -> Path:
+        path = self.chip_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def _append(self) -> bool:
+        return append_llvm_profraw_coverage(
+            self.out_dir, self.output_dir, self.chip_root, self.raw_info)
+
+    def test_no_profraw_leaves_tracefile_unchanged(self):
+        self._write("out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so",
+                    b"ELF __llvm_covmap")
+        self.assertFalse(self._append())
+        self.assertEqual(self.raw_info.read_text(),
+                         "SF:/x86/only.cpp\nend_of_record\n")
+
+    def test_profraw_without_instrumented_binary_is_skipped(self):
+        self._write("out/debug/profraw/chiptool-1-0.profraw", b"raw")
+        self._write("out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so", b"ELF")
+        self.assertFalse(self._append())
+        self.assertFalse(self.cov_args.exists())
+
+    def test_profraw_is_exported_for_instrumented_binaries_only(self):
+        self._write("out/debug/profraw/chiptool-1-0.profraw", b"raw")
+        chiptool_jni = self._write(
+            "out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so",
+            b"ELF __llvm_covmap")
+        lighting = self._write("out/android-x64-tv-server-coverage/lib/jni/x86_64/libTvApp.so",
+                               b"ELF")
+        self.assertTrue(self._append())
+        info = self.raw_info.read_text()
+        self.assertIn("SF:/x86/only.cpp\n", info)
+        self.assertIn("SF:/android/jni/AppTask.cpp\n", info)
+        args = self.cov_args.read_text()
+        self.assertIn(f"-object {chiptool_jni}", args)
+        self.assertNotIn(str(lighting), args)
+
+    def test_each_android_jni_library_is_exported(self):
+        self._write("out/debug/profraw/3dc12c79-coverage_4521.profraw", b"raw")
+        chiptool_jni = self._write(
+            "out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so",
+            b"ELF __llvm_covmap")
+        android_jni = self._write(
+            "out/android-x64-tv-casting-app-coverage/lib/jni/x86_64/libTvCastingApp.so",
+            b"ELF __llvm_covmap")
+        with mock.patch("helper.coverage_report.glob.glob", return_value=[]):
+            self.assertTrue(self._append())
+        lines = self.cov_args.read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(f"-object {chiptool_jni}" in line for line in lines))
+        self.assertTrue(any(f"-object {android_jni}" in line for line in lines))
+
+    def test_android_binary_prefers_ndk_llvm_tools_over_path(self):
+        root = Path(self._tmp.name)
+        ndk_root = root / "ndk"
+        ndk_bin = ndk_root / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+        ndk_bin.mkdir(parents=True)
+        ndk_cov_args = root / "ndk-llvm-cov.args"
+        (ndk_bin / "llvm-profdata").write_text(
+            '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done; '
+            'echo ndk_merged > "$2"\n'
+        )
+        (ndk_bin / "llvm-cov").write_text(
+            f'#!/bin/sh\necho "$@" >> {ndk_cov_args}\n'
+            'printf "SF:/android/jni/ChipController.cpp\\nDA:1,1\\nend_of_record\\n"\n'
+        )
+        for tool in ("llvm-profdata", "llvm-cov"):
+            (ndk_bin / tool).chmod(0o755)
+
+        self._write("out/debug/profraw/android.profraw", b"raw")
+        android_jni = self._write(
+            "out/android-x64-chip-tool/lib/jni/x86_64/libCHIPController.so",
+            b"ELF __llvm_covmap",
+        )
+        with mock.patch.dict(os.environ, {"ANDROID_NDK_ROOT": str(ndk_root)}):
+            self.assertTrue(self._append())
+        self.assertTrue(ndk_cov_args.exists())
+        self.assertIn(f"-object {android_jni}", ndk_cov_args.read_text())
+        self.assertFalse(self.cov_args.exists())
+
+    def test_llvm_subprocess_calls_pass_timeout(self):
+        self._write("out/debug/profraw/chiptool-1-0.profraw", b"raw")
+        self._write(
+            "out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so",
+            b"ELF __llvm_covmap",
+        )
+        real_run = subprocess.run
+        recorded_timeouts = []
+
+        def _spy_run(*args, **kwargs):
+            recorded_timeouts.append(kwargs.get("timeout"))
+            return real_run(*args, **kwargs)
+
+        with mock.patch("helper.coverage_report.subprocess.run", side_effect=_spy_run):
+            self.assertTrue(
+                append_llvm_profraw_coverage(
+                    self.out_dir, self.output_dir, self.chip_root, self.raw_info, timeout=123
+                )
+            )
+        self.assertTrue(recorded_timeouts)
+        self.assertTrue(all(t == 123 for t in recorded_timeouts))
+
+    def test_host_llvm_fallback_logs_warning_for_android(self):
+        from helper.coverage_report import _find_llvm_tool  # noqa: E402 isort:skip
+        # Also verify an executable directory is not mistaken for a tool file.
+        fake_ndk = Path(self._tmp.name) / "fake_ndk"
+        fake_dir = fake_ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-cov"
+        fake_dir.mkdir(parents=True)
+        with (
+            mock.patch.dict(os.environ, {"ANDROID_NDK_ROOT": str(fake_ndk)}),
+            mock.patch("helper.coverage_report.glob.glob", return_value=[]),
+            self.assertLogs("helper.coverage_report", level="WARNING") as cm,
+        ):
+            found = _find_llvm_tool("llvm-cov", self.chip_root)
+        self.assertIsNotNone(found)
+        self.assertTrue(found.is_file())
+        self.assertTrue(
+            any("falling back to host LLVM" in msg for msg in cm.output),
+            f"Expected host-LLVM fallback warning, got: {cm.output}",
+        )
+
+    def test_partial_profraw_failure_logs_stderr_and_enforces_deadline(self):
+        good = self._write("out/debug/profraw/good.profraw", b"GOOD")
+        bad = self._write("out/debug/profraw/bad.profraw", b"BAD")
+        self._write(
+            "out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so",
+            b"ELF __llvm_covmap",
+        )
+        bin_dir = self.chip_root / ".environment/cipd/packages/pigweed/bin"
+        (bin_dir / "llvm-profdata").write_text(
+            "#!/bin/sh\n"
+            'for a in "$@"; do\n'
+            '  case "$a" in *bad.profraw) echo "corrupt profile header" >&2; exit 2;; esac\n'
+            "done\n"
+            'while [ "$1" != "-o" ]; do shift; done\n'
+            'echo merged > "$2"\n'
+        )
+        (bin_dir / "llvm-profdata").chmod(0o755)
+
+        per_file_timeouts = []
+        real_run = subprocess.run
+
+        def _spy_run(*args, **kwargs):
+            per_file_timeouts.append(kwargs.get("timeout"))
+            return real_run(*args, **kwargs)
+
+        with (
+            mock.patch("helper.coverage_report.subprocess.run", side_effect=_spy_run),
+            self.assertLogs("helper.coverage_report", level="WARNING") as cm,
+        ):
+            ok = append_llvm_profraw_coverage(
+                self.out_dir, self.output_dir, self.chip_root, self.raw_info, timeout=30
+            )
+        self.assertTrue(ok)
+        self.assertTrue(
+            any("bad.profraw" in msg and "returncode=2" in msg and "corrupt profile header" in msg for msg in cm.output),
+            f"Expected rejected profraw warning with returncode & stderr, got: {cm.output}",
+        )
+        # Shared deadline ensures fallback timeouts are <= 30 (decreasing), never > 30.
+        self.assertTrue(all(t is not None and t <= 30 for t in per_file_timeouts))
+        self.assertTrue(good.exists() and bad.exists())
+
+    @unittest.skipUnless(shutil.which("lcov"), "lcov not installed")
+    def test_report_from_profraw_only_run(self):
+        """A run with no .gcda files still reports the Android JNI libraries."""
+        from helper.coverage_report import generate_coverage_report  # noqa: E402 isort:skip
+        self._write("out/debug/profraw/chiptool-1-0.profraw", b"raw")
+        self._write("out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so",
+                    b"ELF __llvm_covmap")
+        # setUp left a stale lcov_raw.info; it must not leak into the report.
+        json_path, _ = generate_coverage_report(
+            self.out_dir, self.output_dir, self.chip_root, skip_genhtml=True)
+        metrics = json.loads(Path(json_path).read_text())
+        self.assertEqual(metrics["overall"]["total_files"], 1)
+        info = (self.output_dir / "lcov.info").read_text()
+        self.assertIn("SF:/android/jni/AppTask.cpp", info)
+        self.assertNotIn("/x86/only.cpp", info)
 
 
 def _write_fake_lcov(bin_dir: Path, version_line: str) -> None:
@@ -763,6 +1128,136 @@ class TestGenerateCoverageReportRealLcov(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"CIRQUE_COVERAGE_TIMEOUT": "not-a-number"}):
             self.assertEqual(coverage_capture_timeout(), 1740)
+
+    @unittest.skipUnless(shutil.which("genhtml"), "requires genhtml")
+    def test_genhtml_produces_index_html_with_out_of_range_llvm_line(self):
+        """Regression test: llvm-cov DA:(N+1) on an N-line header must not
+        abort genhtml before writing html/index.html."""
+        self._assert_genhtml_writes_index_html()
+
+    @unittest.skipUnless(shutil.which("genhtml"), "requires genhtml")
+    def test_genhtml_writes_index_html_when_lcov_rejects_range(self):
+        """Regression test: the CI image ships lcov 2.0, whose genhtml exits
+        255 on '--ignore-errors range'; html/index.html must still be written.
+        """
+        real_genhtml = shutil.which("genhtml")
+        with tempfile.TemporaryDirectory() as bin_tmp:
+            wrapper = Path(bin_tmp) / "genhtml"
+            wrapper.write_text(
+                "#!/bin/sh\n" + _REJECT_RANGE_SH
+                + f'exec {real_genhtml} "$@"\n')
+            wrapper.chmod(0o755)
+            saved_path = os.environ["PATH"]
+            os.environ["PATH"] = f"{bin_tmp}{os.pathsep}{saved_path}"
+            try:
+                self._assert_genhtml_writes_index_html()
+            finally:
+                os.environ["PATH"] = saved_path
+
+    def _assert_genhtml_writes_index_html(self):
+        from helper.coverage_report import generate_coverage_report  # noqa: E402 isort:skip
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            out_dir = root / "out" / "debug"
+            (out_dir / "profraw").mkdir(parents=True)
+            (out_dir / "profraw" / "chiptool-1.profraw").write_bytes(b"raw")
+            bin_path = root / "out/android-x64-chip-tool-coverage/lib/jni/x86_64/libCHIPController.so"
+            bin_path.parent.mkdir(parents=True)
+            bin_path.write_bytes(b"ELF __llvm_covmap")
+            hdr = root / "src/protocols/interaction_model/StatusCodeList.h"
+            hdr.parent.mkdir(parents=True)
+            hdr.write_text("// line 1\n// line 2\n")
+
+            ndk_root = root / "fake_ndk"
+            llvm_bin = ndk_root / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+            llvm_bin.mkdir(parents=True)
+            (llvm_bin / "llvm-profdata").write_text(
+                '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done; '
+                'echo merged > "$2"\n'
+            )
+            # Emit DA:3 on a 2-line file (reproducing StatusCodeList.h DA:85).
+            (llvm_bin / "llvm-cov").write_text(
+                "#!/bin/sh\n"
+                f'printf "SF:{hdr}\\nDA:1,1\\nDA:2,1\\nDA:3,1\\n'
+                'LF:3\\nLH:3\\nend_of_record\\n"\n'
+            )
+            for tool in ("llvm-profdata", "llvm-cov"):
+                (llvm_bin / tool).chmod(0o755)
+
+            cov_dir = root / "cov"
+            env_patch = {"CIRQUE_SKIP_GENHTML": "0", "ANDROID_NDK_ROOT": str(ndk_root)}
+            with (
+                mock.patch.dict(os.environ, env_patch),
+                mock.patch("helper.coverage_report.glob.glob", return_value=[]),
+            ):
+                os.environ.pop("ANDROID_NDK_HOME", None)
+                generate_coverage_report(out_dir, cov_dir, root, skip_genhtml=False)
+            self.assertTrue(
+                (cov_dir / "html" / "index.html").is_file(),
+                "Expected html/index.html to be generated by genhtml",
+            )
+
+
+class TestLlvmIgnoreRegex(unittest.TestCase):
+
+    def test_llvm_ignore_regex_excludes_ndk_sysroot_and_environment(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            out_dir = root / "out" / "debug"
+            output_dir = root / "report_out"
+            raw_info = output_dir / "lcov_raw.info"
+            profraw_dir = out_dir / "profraw"
+            profraw_dir.mkdir(parents=True)
+            output_dir.mkdir(parents=True)
+            (profraw_dir / "run.profraw").write_bytes(b"profraw")
+
+            fake_bin = (
+                root
+                / "out"
+                / "android-x64-chip-tool-coverage"
+                / "lib"
+                / "jni"
+                / "x86_64"
+                / "libCHIPController.so"
+            )
+            fake_bin.parent.mkdir(parents=True)
+            fake_bin.write_bytes(b"\x7fELF")
+
+            fake_profdata = root / "llvm-profdata"
+            fake_cov = root / "llvm-cov"
+            fake_profdata.write_text("#!/bin/sh\n")
+            fake_cov.write_text("#!/bin/sh\n")
+
+            recorded_export_cmds: list[list[str]] = []
+
+            def _fake_run(cmd, **kwargs):
+                if str(cmd[0]).endswith("llvm-cov") and "export" in cmd:
+                    recorded_export_cmds.append(cmd)
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout="SF:/app/foo.cpp\nDA:1,1\nend_of_record\n", stderr=""
+                    )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                mock.patch("helper.coverage_report.has_llvm_coverage_mapping", side_effect=lambda p: p == fake_bin),
+                mock.patch(
+                    "helper.coverage_report._find_llvm_tool",
+                    side_effect=lambda name, *a, **kw: fake_profdata if name == "llvm-profdata" else fake_cov,
+                ),
+                mock.patch("helper.coverage_report.subprocess.run", side_effect=_fake_run),
+            ):
+                ok = append_llvm_profraw_coverage(out_dir, output_dir, root, raw_info, timeout=60)
+
+            self.assertTrue(ok)
+            self.assertEqual(len(recorded_export_cmds), 1)
+            cmd = recorded_export_cmds[0]
+            pattern = cmd[cmd.index("-ignore-filename-regex") + 1]
+            self.assertRegex(
+                "/opt/android/ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/c++/v1/vector",
+                pattern,
+            )
+            self.assertRegex("/custom/ndk/sysroot/usr/include/stdlib.h", pattern)
+            self.assertRegex(f"{root.resolve()}/.environment/cipd/packages/pigweed/include/foo.h", pattern)
 
 
 if __name__ == "__main__":
