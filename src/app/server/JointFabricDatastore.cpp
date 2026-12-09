@@ -2090,6 +2090,12 @@ JointFabricDatastore::RemoveGroup(const Clusters::JointFabricDatastore::Commands
     }
 
     const GroupId removedGroupId = static_cast<GroupId>(it->groupID);
+    const bool groupHasNodes =
+        std::any_of(mEndpointGroupIDEntries.begin(), mEndpointGroupIDEntries.end(), [this, removedGroupId](const auto & entry) {
+            return entry.groupID == removedGroupId && !HasRemovalIntent(entry) && IsNodeInNodeList(entry.nodeID);
+        });
+    VerifyOrReturnError(!groupHasNodes, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+
     mGroupInformationEntries.erase(it);
     RemoveGroupInformationStorage(removedGroupId);
 

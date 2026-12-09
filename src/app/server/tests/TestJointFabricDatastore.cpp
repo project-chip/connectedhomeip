@@ -2857,6 +2857,64 @@ TEST(JointFabricDatastoreTest, RemoveKeySetIgnoresEntriesOfRemovedNode)
     EXPECT_TRUE(store.GetGroupKeySetList().empty());
 }
 
+JointFabricCluster::Commands::RemoveGroup::DecodableType RemoveGroupTen()
+{
+    JointFabricCluster::Commands::RemoveGroup::DecodableType removeGroup;
+    removeGroup.groupID = 10;
+    return removeGroup;
+}
+
+// RemoveGroup: "If the GroupIDList contains an entry with the given GroupID, and the entry does NOT have Status
+// DeletePending, then this command SHALL fail with a CONSTRAINT_ERROR status code."
+TEST(JointFabricDatastoreTest, RemoveGroupWithNodeInGroupIsConstraintError)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddEndpointOneToRefresh(store, delegate);
+    AddGroupTen(store, std::nullopt);
+    ASSERT_EQ(store.AddGroupIDToEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+
+    EXPECT_EQ(store.RemoveGroup(RemoveGroupTen()), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(store.GetGroupEntries().size(), 1u);
+}
+
+TEST(JointFabricDatastoreTest, RemoveGroupWhileNodesLeaveItRemovesGroup)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddEndpointOneToRefresh(store, delegate);
+    AddGroupTen(store, std::nullopt);
+    ASSERT_EQ(store.AddGroupIDToEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+    delegate.deferKind = SyncKind::kEndpointGroup;
+    ASSERT_EQ(store.RemoveGroupIDFromEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+
+    EXPECT_EQ(store.RemoveGroup(RemoveGroupTen()), CHIP_NO_ERROR);
+    EXPECT_TRUE(store.GetGroupEntries().empty());
+}
+
+// The order the cluster's usage section gives: the group leaves its nodes, then the group and its key set are removed.
+TEST(JointFabricDatastoreTest, KeySetOfGroupThatLeftItsNodesCanBeRemoved)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddEndpointOneToRefresh(store, delegate);
+    AddKeySetEleven(store);
+    AddGroupTen(store, 11);
+    ASSERT_EQ(store.AddGroupIDToEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+    ASSERT_NE(FindNodeKeySet(store, 123, 11), nullptr);
+
+    ASSERT_EQ(store.RemoveGroupIDFromEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+    EXPECT_EQ(store.RemoveGroup(RemoveGroupTen()), CHIP_NO_ERROR);
+    EXPECT_EQ(store.RemoveKeySet(11), CHIP_NO_ERROR);
+    EXPECT_TRUE(store.GetGroupKeySetList().empty());
+}
+
 // A key set updated while the node's write of its previous value is in flight is written again once that write
 // completes. The earlier write's success does not commit the entry.
 TEST(JointFabricDatastoreTest, KeySetUpdatedDuringItsWriteIsWrittenAgain)
