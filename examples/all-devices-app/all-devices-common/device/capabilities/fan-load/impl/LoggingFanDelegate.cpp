@@ -105,7 +105,7 @@ Protocols::InteractionModel::Status LoggingFanDelegate::HandleStep(FanControl::S
         const uint8_t minPercent     = aLowestOff ? 0 : 100;
         const uint8_t stepBoundary   = aDirection == FanControl::StepDirectionEnum::kIncrease ? 100 : minPercent;
         const uint8_t wrapTarget     = aDirection == FanControl::StepDirectionEnum::kIncrease ? minPercent : 100;
-        const uint8_t newPercent     = (percentSetting == stepBoundary && !aWrap) ? stepBoundary : wrapTarget;
+        const uint8_t newPercent     = (percentSetting == stepBoundary && aWrap) ? wrapTarget : stepBoundary;
         return cluster.SetPercentSetting(DataModel::MakeNullable<uint8_t>(newPercent));
     }
 
