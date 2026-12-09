@@ -43,8 +43,9 @@ import logging
 import time
 
 from mobly import asserts
-from TC_PROXRTestBase import (LTK_LEN, PMK_LEN, SESSION_KEY_LEN, SIMULATED_RANGING_LATENCY_S, BLTCSModeEnum, BLTCSSecurityLevelEnum,
-                              Feature, ProximityRangingTestBase, RangingRoleEnum, RangingTechEnum)
+from support_modules.proxr_testbase import (LTK_LEN, PMK_LEN, SESSION_KEY_LEN, SIMULATED_RANGING_LATENCY_S, BLTCSModeEnum,
+                                            BLTCSSecurityLevelEnum, Feature, ProximityRangingTestBase, RangingRoleEnum,
+                                            RangingTechEnum)
 
 import matter.clusters as Clusters
 import matter.testing.matter_asserts as matter_asserts
@@ -98,8 +99,10 @@ class TC_PROXR_2_4(MatterTestCommissionedDevice, ProximityRangingTestBase):
         self.setup_reflector_device()
 
     def teardown_class(self):
-        self.teardown_reflector_device()
-        super().teardown_class()
+        try:
+            self.teardown_reflector_device()
+        finally:
+            super().teardown_class()
 
     def desc_TC_PROXR_2_4(self) -> str:
         return "[TC-PROXR-2.4] Periodic Proximity Ranging Functionality (DUT as Server)"

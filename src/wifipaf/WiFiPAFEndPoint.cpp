@@ -245,7 +245,11 @@ void WiFiPAFEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR 
     mSendQueue = nullptr;
     // Clear the session information
     ChipLogProgress(WiFiPAF, "Shutdown PAF session (%u, %u)", mSessionInfo.id, mSessionInfo.role);
-    TEMPORARY_RETURN_IGNORED mWiFiPafLayer->mWiFiPAFTransport->WiFiPAFCloseSession(mSessionInfo);
+    // Reported after the end point is freed, which clears these.
+    const WiFiPafRole closedRole     = mSessionInfo.role;
+    const uint32_t closedId          = mSessionInfo.id;
+    WiFiPAFLayer * pafLayer          = mWiFiPafLayer;
+    const CHIP_ERROR closeSessionErr = mWiFiPafLayer->mWiFiPAFTransport->WiFiPAFCloseSession(mSessionInfo);
     memset(&mSessionInfo, 0, sizeof(mSessionInfo));
     // Fire application's close callback if we haven't already, and it's not suppressed.
     if (oldState != kState_Closing && (flags & kWiFiPAFCloseFlag_SuppressCallback) == 0)
@@ -274,6 +278,11 @@ void WiFiPAFEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR 
         }
     }
     ClearAll();
+
+    if (closedRole == kWiFiPafRole_Publisher && closeSessionErr == CHIP_NO_ERROR)
+    {
+        pafLayer->OnPublisherSessionClosed(closedId);
+    }
 }
 
 void WiFiPAFEndPoint::DoCloseCallback(uint8_t state, uint8_t flags, CHIP_ERROR err)
@@ -346,6 +355,7 @@ CHIP_ERROR WiFiPAFEndPoint::Init(WiFiPAFLayer * WiFiPafLayer, WiFiPAFSession & S
     mReceiveWindowMaxSize    = 0;
     mSendQueue               = nullptr;
     mAckToSend               = nullptr;
+    ItemsInReorderQueue      = 0;
 
     ChipLogDebugWiFiPAFEndPoint(WiFiPAF, "initialized local rx window, size = %u", mLocalReceiveWindowSize);
 
@@ -981,8 +991,9 @@ CHIP_ERROR WiFiPAFEndPoint::Receive(PacketBufferHandle && data)
         }
         // Consume the saved packets
         ChipLogProgress(WiFiPAF, "Rx processing from the re-order queue [%u]", qidx);
-        err = RxPacketProcess(std::move(ReorderQueue[qidx]));
+        PacketBufferHandle pkt = std::move(ReorderQueue[qidx]);
         ItemsInReorderQueue--;
+        ReturnErrorOnFailure(RxPacketProcess(std::move(pkt)));
     }
     // Has reached the 1st hole in the queue => move the rest items forward
     // Note: It's to continue => No need to reinit "i"

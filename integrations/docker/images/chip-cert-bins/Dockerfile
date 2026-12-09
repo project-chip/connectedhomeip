@@ -178,7 +178,6 @@ RUN printf '%s\n' \
     chip-tool-ipv6only-platform-mdns-nfc-commission \
     shell-ipv6only-platform-mdns \
     chip-cert-ipv6only-platform-mdns \
-    air-purifier-ipv6only \
     all-clusters-ipv6only \
     all-clusters-ipv6only-nlfaultinject \
     all-clusters-minimal-ipv6only \
@@ -197,7 +196,6 @@ RUN printf '%s\n' \
     evse-ipv6only \
     electrical-protection-ipv6only \
     microwave-oven-ipv6only \
-    rvc-ipv6only \
     fabric-bridge-rpc-ipv6only \
     fabric-admin-rpc-ipv6only \
     light-data-model-no-unique-id-ipv6only \
@@ -247,10 +245,14 @@ RUN case ${TARGETPLATFORM} in \
     --out-prefix ${OSSL_OUT} \
     --target ${ARCH}-all-devices-ipv6only \
     --target ${ARCH}-network-manager-ipv6only \
+    --target ${ARCH}-chip-tool-ipv6only-platform-mdns-nfc-commission \
+    --target ${ARCH}-all-clusters-ipv6only \
     build \
     && for app in \
         ${OSSL_OUT}/${ARCH}-all-devices-ipv6only/all-devices-app \
-        ${OSSL_OUT}/${ARCH}-network-manager-ipv6only/matter-network-manager-app; do \
+        ${OSSL_OUT}/${ARCH}-network-manager-ipv6only/matter-network-manager-app \
+        ${OSSL_OUT}/${ARCH}-chip-tool-ipv6only-platform-mdns-nfc-commission/chip-tool \
+        ${OSSL_OUT}/${ARCH}-all-clusters-ipv6only/chip-all-clusters-app; do \
         ! readelf -d ${app} | grep -E 'NEEDED.*lib(ssl|crypto)\.so' \
         && strip --strip-unneeded ${app} \
         && mv ${app} out/openssl3_5-$(basename ${app}) \

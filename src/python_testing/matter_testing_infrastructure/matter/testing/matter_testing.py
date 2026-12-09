@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import logging
@@ -32,6 +33,7 @@ import textwrap
 import threading
 import time
 import typing
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime, timedelta
@@ -91,11 +93,27 @@ _SUMMARY_MAX_HEX_CHARS = 128
 # (wifi_ssid, wifi_passphrase) and the --string-arg PIXITs (wifi_ssid, wifi_password,
 # PIXIT.CNET.WIFI_2ND_ACCESSPOINT_SSID, PIXIT.CNET.WIFI_2ND_ACCESSPOINT_CREDENTIALS).
 _SUMMARY_REDACTED_KEYS = frozenset({"wifi_ssid", "wifi_passphrase", "wifi_password",
+                                    "dut_r_wifi_ssid", "dut_r_wifi_passphrase",
+                                    "thread_operational_dataset", "dut_r_thread_operational_dataset",
                                     "PIXIT.CNET.WIFI_2ND_ACCESSPOINT_SSID", "PIXIT.CNET.WIFI_2ND_ACCESSPOINT_CREDENTIALS"})
 
 
 class TestError(Exception):
     pass
+
+
+def write_restart_flag_file(path: str, text: str) -> None:
+    """Atomically writes a restart request, so run_python_test.py never reads a partial flag file."""
+    tmp_path = f"{path}.{uuid.uuid4().hex}"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
+        raise
 
 
 def clear_queue(report_queue: queue.Queue):
@@ -610,6 +628,8 @@ class MatterBaseTest(base_test.BaseTestClass):
         """
         super().setup_class()
 
+        self._configure_pase_session(self.default_controller)
+
         # Set a hook on FabricAdmin so every NewController() call during this test automatically
         # populates self._extra_controllers. This is used during cleanup in teardown_class.
         matter.FabricAdmin.FabricAdmin._new_controller_hook = self._on_new_controller_created
@@ -661,10 +681,13 @@ class MatterBaseTest(base_test.BaseTestClass):
         Test authors that implement this method should ensure super().teardown_class()
         is called after any custom teardown code.
         """
-        self.event_loop.run_until_complete(self._run_framework_cleanup())
-
-        # Clear the hook set in setup_class; self._extra_controllers, if any, is fully populated by now.
-        matter.FabricAdmin.FabricAdmin._new_controller_hook = None
+        try:
+            self.event_loop.run_until_complete(self._run_framework_cleanup())
+        finally:
+            matter.FabricAdmin.FabricAdmin._new_controller_hook = None
+            controller = self.default_controller
+            if controller is not None and controller.isActive:
+                controller.SetDefaultThreadMeshCoPConfig(None)
 
         if len(self.problems) > 0:
             # Attempt to dump device attribute data for debugging when problems are found during Confirmation Tests
@@ -981,6 +1004,20 @@ class MatterBaseTest(base_test.BaseTestClass):
         if self.cleanup_config.shutdown_extra_controllers:
             self._shutdown_extra_controllers()
 
+    def _configure_pase_session(self, controller: ChipDeviceCtrl.ChipDeviceController) -> None:
+        """Apply this test's default PASE transport to a controller."""
+        config = self.matter_test_config
+        method = config.commissioning_method
+        if not self.is_commissioning:
+            method = config.in_test_commissioning_method or method
+        if method == "thread-meshcop":
+            if not config.thread_ba_host or config.thread_ba_port is None:
+                raise ValueError("Thread MeshCoP PASE requires both border agent host and port")
+            controller.SetDefaultThreadMeshCoPConfig(
+                (config.thread_ba_host, config.thread_ba_port), config.thread_operational_dataset)
+        else:
+            controller.SetDefaultThreadMeshCoPConfig(None)
+
     def _on_new_controller_created(self, controller: ChipDeviceCtrl.ChipDeviceController) -> None:
         """Hook set and fired by FabricAdmin for every NewController() call.
 
@@ -1003,6 +1040,8 @@ class MatterBaseTest(base_test.BaseTestClass):
                 ca = fa.certificateAuthority
                 if ca not in self._extra_cas:
                     self._extra_cas.append(ca)
+
+        self._configure_pase_session(controller)
 
     def _shutdown_extra_controllers(self) -> None:
         """Shuts down all extra controllers created during the test run and
@@ -2501,7 +2540,8 @@ class MatterBaseTest(base_test.BaseTestClass):
         # Setup a PASE only session over NTL
         return await self.default_controller.FindOrEstablishPASESession(
             setupCode=ntl_onboarding_data,
-            nodeId=node_id
+            nodeId=node_id,
+            useThreadMeshCoPDefaults=False,
         )
 
     async def open_commissioning_window(self, dev_ctrl: ChipDeviceCtrl.ChipDeviceController | None = None, node_id: int | None = None, timeout: int = 900) -> CustomCommissioningParameters:
@@ -2675,6 +2715,26 @@ class MatterBaseTest(base_test.BaseTestClass):
             )
 
         return attr_ret
+
+    async def read_single_attribute_assert_expected(
+            self,
+            endpoint: int,
+            attribute: ClusterObjects.ClusterAttributeDescriptor,
+            assert_func: Callable[..., Any],
+            *assert_args: Any) -> None:
+        """Reads a single attribute and asserts it meets the expectations.
+
+        Args:
+            endpoint: Endpoint on which to read the attribute.
+            attribute: Instantiated attribute descriptor object holding the expected value.
+            assert_func: Assert callable. Called with the read attribute value as the first arg,
+                `attribute.value` as the second arg, and any remaining args unpacked from `*assert_args`.
+            assert_args: Remaining args passed to the assert callable.
+        """
+        val = await self.read_single_attribute_check_success(
+            endpoint=endpoint, cluster=get_cluster_from_attribute(attribute), attribute=type(attribute)
+        )
+        assert_func(val, attribute.value, *assert_args)  # type: ignore[attr-defined]
 
     async def verify_attribute_subscription_value(
             self,
@@ -3477,8 +3537,7 @@ class MatterBaseTest(base_test.BaseTestClass):
                 # Create the restart flag file to signal the test runner
                 # Allow for multiple reboots like SW update tests do using the "restart" mode
                 restart_text = "restart"
-                with open(restart_flag_file, "w") as f:
-                    f.write(restart_text)
+                write_restart_flag_file(restart_flag_file, restart_text)
                 LOGGER.info("Created restart flag file to signal app reboot")
 
                 # Expire sessions before the monitor picks up the flag
@@ -3527,9 +3586,8 @@ class MatterBaseTest(base_test.BaseTestClass):
             restart_flag_text = "factory reset" if reset_ctrl else "factory reset app only"
             try:
                 # Create the restart flag file to signal the test runner
-                with open(restart_flag_file, "w") as f:
-                    f.write(restart_flag_text)
-                    LOGGER.info("Created restart flag file to signal %s request", restart_flag_text)
+                write_restart_flag_file(restart_flag_file, restart_flag_text)
+                LOGGER.info("Created restart flag file to signal %s request", restart_flag_text)
 
                 # Expire sessions and re-establish connections
                 self._expire_sessions_on_all_controllers()
@@ -3547,8 +3605,16 @@ class MatterBaseTest(base_test.BaseTestClass):
         # The monitor deletes the flag file AFTER the restart completes, so this ensures
         # the app has fully rebooted and is ready before we continue
         start_time = time.time()
-        while os.path.exists(restart_flag_file):
+        claim_file = f"{restart_flag_file}.claim"
+        # The request is done only once neither the flag nor the monitor's claim of it exists: a request put back at the
+        # flag path after a claim stays in flight, and a claim the monitor could not put back is a stranded request.
+        while os.path.exists(restart_flag_file) or os.path.exists(claim_file):
+            with contextlib.suppress(FileNotFoundError), open(restart_flag_file, encoding="utf-8", errors="replace") as f:
+                if (content := f.read()).startswith("rejected: "):
+                    asserts.fail(f"App {restart_flag_text} request was rejected by the test runner ({content})")
             if time.time() - start_time > timeout_sec:
+                if not os.path.exists(restart_flag_file) and os.path.exists(claim_file):
+                    asserts.fail(f"App {restart_flag_text} request stranded at {claim_file}")
                 asserts.fail(f"App {restart_flag_text} did not complete within timeout (flag file still exists)")
             await asyncio.sleep(0.1)
 

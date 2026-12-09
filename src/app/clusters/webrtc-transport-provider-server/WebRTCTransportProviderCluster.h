@@ -22,6 +22,7 @@
 #include <clusters/WebRTCTransportProvider/Commands.h>
 #include <clusters/WebRTCTransportProvider/Enums.h>
 #include <clusters/WebRTCTransportProvider/Metadata.h>
+#include <credentials/FabricTable.h>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,35 @@ using WebRTCSessionStruct      = chip::app::Clusters::Globals::Structs::WebRTCSe
 using ICECandidateStruct       = chip::app::Clusters::Globals::Structs::ICECandidateStruct::Type;
 using StreamUsageEnum          = chip::app::Clusters::Globals::StreamUsageEnum;
 using WebRTCEndReasonEnum      = chip::app::Clusters::Globals::WebRTCEndReasonEnum;
+
+/**
+ * A WebRTCSessionStruct that owns the storage for its VideoStreams and AudioStreams lists, so that it stays valid after
+ * the lists it was copied from are gone.
+ */
+class WebRTCSessionStorage : public WebRTCSessionStruct
+{
+public:
+    explicit WebRTCSessionStorage(const WebRTCSessionStruct & session) { Assign(session); }
+    WebRTCSessionStorage(const WebRTCSessionStorage & other) : WebRTCSessionStruct() { Assign(other); }
+
+    WebRTCSessionStorage & operator=(const WebRTCSessionStorage & other)
+    {
+        Assign(other);
+        return *this;
+    }
+
+    WebRTCSessionStorage & operator=(const WebRTCSessionStruct & session)
+    {
+        Assign(session);
+        return *this;
+    }
+
+private:
+    void Assign(const WebRTCSessionStruct & session);
+
+    std::vector<uint16_t> mVideoStreams;
+    std::vector<uint16_t> mAudioStreams;
+};
 
 /**
  * @brief
@@ -89,6 +119,8 @@ public:
      *
      * @param[out] outSession
      *     On success (`CHIP_NO_ERROR`), must be populated with the new session's details.
+     *     The server copies `videoStreams` and `audioStreams` immediately after this method returns;
+     *     those buffers must remain valid across the return and may be freed or overwritten afterwards.
      *
      * @param[out] outDeferredOffer
      *     On success (`CHIP_NO_ERROR`), set to `true` if the device is in standby
@@ -127,8 +159,10 @@ public:
      *
      * @param[out] outSession
      *   Must be populated with the final session details (session ID, stream IDs, etc.) when this
-     *   method returns `CHIP_NO_ERROR`. If an error is returned, `outSession` is left unmodified or
-     *   set to an invalid state.
+     *   method returns `CHIP_NO_ERROR`. The server copies `videoStreams` and `audioStreams`
+     *   immediately after this method returns; those buffers must remain valid across the return
+     *   and may be freed or overwritten afterwards.
+     *   If an error is returned, `outSession` is left unmodified or set to an invalid state.
      *
      * @return
      *   - CHIP_NO_ERROR if the request succeeds and `outSession` is populated.
@@ -175,10 +209,14 @@ public:
 
     /**
      * @brief
-     *   Called when the server or the requestor ends a session via the EndSession command.
+     *   Called when the server or the requestor ends a session via the EndSession command,
+     *   or when the fabric that created the session is removed.
      *
      *   Internally decrement the ReferenceCount on any used video streams.
      *   Internally decrement the ReferenceCount on any used audio streams.
+     *
+     *   When invoked for fabric removal, no CASE session to the requestor can exist, so
+     *   implementations must not attempt to send End to the requestor from this path.
      *
      * @param[in] sessionId      The ID of the session to end.
      * @param[in] reasonCode     Reason for ending the session (e.g. normal closure, resource limit).
@@ -376,7 +414,7 @@ public:
     virtual CHIP_ERROR IsUTCTimeNull(bool & isNull) = 0;
 };
 
-class WebRTCTransportProviderCluster : public DefaultServerCluster
+class WebRTCTransportProviderCluster : public DefaultServerCluster, private FabricTable::Delegate
 {
 public:
     /**
@@ -386,8 +424,14 @@ public:
      * @param[in] endpointId The Endpoint where the WebRTC Transport Provider cluster is published.
      * @param[in] delegate   A reference to an implementation of the Delegate interface. Must remain
      *                       valid for the lifetime of this object.
+     * @param[in] fabricTable Fabric table used to tear down sessions when a fabric is removed; must
+     *                        outlive this object.
      */
-    WebRTCTransportProviderCluster(EndpointId endpointId, Delegate & delegate);
+    // Delegate is fully qualified: private inheritance of FabricTable::Delegate injects the name `Delegate`
+    WebRTCTransportProviderCluster(EndpointId endpointId, WebRTCTransportProvider::Delegate & delegate, FabricTable & fabricTable);
+
+    CHIP_ERROR Startup(ServerClusterContext & context) override;
+    void Shutdown(ClusterShutdownType shutdownType) override;
 
     DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                 AttributeValueEncoder & encoder) override;
@@ -403,14 +447,12 @@ public:
     CHIP_ERROR Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder) override;
 
     /**
-     * @brief Get a reference to the current WebRTC sessions.
+     * @brief Get a copy of the current WebRTC sessions.
      *
-     * This method provides read-only access to the current list of active WebRTC sessions
-     * managed by this server instance.
-     *
-     * @return const std::vector<WebRTCSessionStruct>& Reference to the current sessions list.
+     * Each returned session owns its VideoStreams and AudioStreams lists, so the copy stays valid
+     * when the cluster's sessions change afterwards.
      */
-    const std::vector<WebRTCSessionStruct> & GetCurrentSessions() const { return mCurrentSessions; }
+    std::vector<WebRTCSessionStorage> GetCurrentSessions() const { return mCurrentSessions; }
 
     /**
      * @brief Removes a WebRTC session given a session ID.
@@ -431,8 +473,12 @@ private:
         kAudio = 1,
     };
 
-    Delegate & mDelegate;
-    std::vector<WebRTCSessionStruct> mCurrentSessions;
+    // FabricTable::Delegate: tear down a removed fabric's sessions (fabric-scoped data).
+    void OnFabricRemoved(const FabricTable & fabricTable, FabricIndex fabricIndex) override;
+
+    WebRTCTransportProvider::Delegate & mDelegate;
+    FabricTable & mFabricTable;
+    std::vector<WebRTCSessionStorage> mCurrentSessions;
 
     // Helper functions
     WebRTCSessionStruct * FindSession(uint16_t sessionId);

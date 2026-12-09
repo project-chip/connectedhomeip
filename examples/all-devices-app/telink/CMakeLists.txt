@@ -43,13 +43,6 @@ target_include_directories(app PRIVATE
                            ${ALL_DEVICES_EXTRA_INCLUDE_DIRS})
 
 target_sources(app PRIVATE
-               # Code-driven data model
-               ${CHIP_ROOT}/src/data-model-providers/codedriven/CodeDrivenDataModelProvider.cpp
-               ${CHIP_ROOT}/src/data-model-providers/codedriven/endpoint/EndpointInterfaceRegistry.cpp
-               ${CHIP_ROOT}/src/app/server-cluster/ServerClusterInterfaceRegistry.cpp
-               ${CHIP_ROOT}/src/app/StorageDelegateWrapper.cpp
-               ${CHIP_ROOT}/src/app/persistence/DefaultAttributePersistenceProvider.cpp
-
                # all-devices common sources (interfaces, root node base, supported devices)
                ${ALL_DEVICES_DEVICE_SOURCES}
                ${ALL_DEVICES_CLUSTER_SOURCES})

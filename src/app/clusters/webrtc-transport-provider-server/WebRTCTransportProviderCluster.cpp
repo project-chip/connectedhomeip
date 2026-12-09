@@ -17,7 +17,6 @@
  */
 #include "WebRTCTransportProviderCluster.h"
 
-#include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/cluster-enums.h>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/server-cluster/AttributeListBuilder.h>
@@ -215,9 +214,74 @@ namespace app {
 namespace Clusters {
 namespace WebRTCTransportProvider {
 
-WebRTCTransportProviderCluster::WebRTCTransportProviderCluster(EndpointId endpointId, Delegate & delegate) :
-    DefaultServerCluster({ endpointId, Id }), mDelegate(delegate)
+void WebRTCSessionStorage::Assign(const WebRTCSessionStruct & session)
+{
+    // Copy the lists first: session may be this object or reference its vectors (e.g. re-offer).
+    std::vector<uint16_t> videoStreamsCopy;
+    std::vector<uint16_t> audioStreamsCopy;
+    if (session.videoStreams.HasValue())
+    {
+        videoStreamsCopy.assign(session.videoStreams.Value().begin(), session.videoStreams.Value().end());
+    }
+    if (session.audioStreams.HasValue())
+    {
+        audioStreamsCopy.assign(session.audioStreams.Value().begin(), session.audioStreams.Value().end());
+    }
+
+    static_cast<WebRTCSessionStruct &>(*this) = session;
+    mVideoStreams                             = std::move(videoStreamsCopy);
+    mAudioStreams                             = std::move(audioStreamsCopy);
+
+    if (videoStreams.HasValue())
+    {
+        videoStreams.SetValue(DataModel::List<const uint16_t>(mVideoStreams.data(), mVideoStreams.size()));
+    }
+    if (audioStreams.HasValue())
+    {
+        audioStreams.SetValue(DataModel::List<const uint16_t>(mAudioStreams.data(), mAudioStreams.size()));
+    }
+}
+
+WebRTCTransportProviderCluster::WebRTCTransportProviderCluster(EndpointId endpointId, WebRTCTransportProvider::Delegate & delegate,
+                                                               FabricTable & fabricTable) :
+    DefaultServerCluster({ endpointId, Id }),
+    mDelegate(delegate), mFabricTable(fabricTable)
 {}
+
+CHIP_ERROR WebRTCTransportProviderCluster::Startup(ServerClusterContext & context)
+{
+    ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
+    return mFabricTable.AddFabricDelegate(this);
+}
+
+void WebRTCTransportProviderCluster::Shutdown(ClusterShutdownType shutdownType)
+{
+    mFabricTable.RemoveFabricDelegate(this);
+    DefaultServerCluster::Shutdown(shutdownType);
+}
+
+void WebRTCTransportProviderCluster::OnFabricRemoved(const FabricTable & fabricTable, FabricIndex fabricIndex)
+{
+    std::vector<uint16_t> sessionIds;
+    for (const WebRTCSessionStruct & session : mCurrentSessions)
+    {
+        if (session.GetFabricIndex() == fabricIndex)
+        {
+            sessionIds.push_back(session.id);
+        }
+    }
+
+    for (uint16_t sessionId : sessionIds)
+    {
+        CHIP_ERROR err = mDelegate.HandleEndSession(sessionId, WebRTCEndReasonEnum::kUnknownReason);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "OnFabricRemoved: Failed to end WebRTC session %u: %" CHIP_ERROR_FORMAT, sessionId, err.Format());
+        }
+        // The fabric is gone, so the session entry is removed regardless of the delegate result.
+        RemoveSession(sessionId);
+    }
+}
 
 DataModel::ActionReturnStatus WebRTCTransportProviderCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                             AttributeValueEncoder & encoder)
@@ -226,7 +290,7 @@ DataModel::ActionReturnStatus WebRTCTransportProviderCluster::ReadAttribute(cons
     {
     case CurrentSessions::Id:
         return encoder.EncodeList([this](const auto & listEncoder) -> CHIP_ERROR {
-            for (auto & session : mCurrentSessions)
+            for (const WebRTCSessionStruct & session : mCurrentSessions)
             {
                 ReturnErrorOnFailure(listEncoder.Encode(session));
             }
@@ -320,7 +384,7 @@ WebRTCTransportProviderCluster::UpsertResultEnum WebRTCTransportProviderCluster:
     }
     else
     {
-        mCurrentSessions.push_back(session);
+        mCurrentSessions.emplace_back(session);
         result = UpsertResultEnum::kInserted;
     }
 
@@ -740,7 +804,7 @@ WebRTCTransportProviderCluster::HandleSolicitOffer(CommandHandler & commandHandl
     }
 
     // Prepare the arguments for the delegate.
-    Delegate::OfferRequestArgs args;
+    WebRTCTransportProvider::Delegate::OfferRequestArgs args;
     uint16_t sessionId;
     err = GenerateSessionId(sessionId);
     if (err != CHIP_NO_ERROR)
@@ -852,7 +916,7 @@ WebRTCTransportProviderCluster::HandleProvideOffer(CommandHandler & commandHandl
     WebRTCSessionStruct outSession;
 
     // Prepare delegate arguments for the session
-    Delegate::ProvideOfferRequestArgs args;
+    WebRTCTransportProvider::Delegate::ProvideOfferRequestArgs args;
 
     // ===== Validate all conformance and constraint checks (data model validation) =====
 

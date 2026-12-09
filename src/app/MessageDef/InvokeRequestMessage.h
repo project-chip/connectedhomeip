@@ -107,6 +107,12 @@ public:
     InvokeRequestMessage::Builder & TimedRequest(const bool aTimedRequest);
 
     /**
+     * Encode SuppressResponse and TimedRequest as described by RequestFlagsOptions.
+     * Setting TimedRequest to true on a group request sets CHIP_ERROR_INVALID_ARGUMENT.
+     */
+    InvokeRequestMessage::Builder & RequestFlags(const RequestFlagsOptions & options);
+
+    /**
      *  @brief Encode DelayReportData structure.
      */
     InvokeRequestMessage::Builder & DelayReport(const DelayReportData & aDelayReportData);

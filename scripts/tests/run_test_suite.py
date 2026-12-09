@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from multiprocessing.managers import SyncManager
 from pathlib import Path
 from typing import Any
@@ -124,7 +124,7 @@ ExistingFilePath = click.Path(exists=True, dir_okay=False, path_type=Path)
     '--target',
     default=['all'],
     multiple=True,
-    help='Test to run (use "all" to run all tests)'
+    help='Test to run (use "all" to run all tests, or "<test>:<subtarget>" to run a single CI target)'
 )
 @click.option(
     '--target-glob',
@@ -228,13 +228,47 @@ def main(context: click.Context, log_level: str, log_level_tests: str | None, lo
         }
 
     if 'all' not in target:
-        tests = []
+        tests_by_name: dict[str, TestDefinition] = {}
         for name in target:
+            subtarget_name = None
+            if '::' in name:
+                test_name, subtarget_name = name.split('::', maxsplit=1)
+            elif ':' in name:
+                test_name, subtarget_name = name.split(':', maxsplit=1)
+            else:
+                test_name = name
+
             targeted = [test for test in all_tests if test.name.lower()
-                        == name.lower()]
+                        == test_name.lower()]
             if len(targeted) == 0:
                 log.error("Unknown target: '%s'", name)
-            tests.extend(targeted)
+                continue
+
+            if subtarget_name is not None:
+                subtargeted = []
+                for test in targeted:
+                    matching_targets = [
+                        t for t in test.targets if t.name.lower() == subtarget_name.lower()
+                    ]
+                    if matching_targets:
+                        subtargeted.append(replace(test, targets=matching_targets))
+                if len(subtargeted) == 0:
+                    log.error("Unknown sub-target '%s' for target '%s'", subtarget_name, test_name)
+                    exit(1)
+                targeted = subtargeted
+
+            for test in targeted:
+                if test.name in tests_by_name:
+                    existing = tests_by_name[test.name]
+                    merged_targets = list(existing.targets)
+                    for t in test.targets:
+                        if t not in merged_targets:
+                            merged_targets.append(t)
+                    tests_by_name[test.name] = replace(existing, targets=merged_targets)
+                else:
+                    tests_by_name[test.name] = test
+
+        tests = list(tests_by_name.values())
 
     if target_glob:
         matcher = GlobMatcher(target_glob.lower())
@@ -399,9 +433,6 @@ def cmd_list(context: click.Context) -> None:
     '--microwave-oven-app', type=ExistingFilePath, cls=DeprecatedOption, replacement='--app-path microwave-oven:<path>',
     help='what microwave oven app to use')
 @click.option(
-    '--rvc-app', type=ExistingFilePath, cls=DeprecatedOption, replacement='--app-path rvc:<path>',
-    help='what rvc app to use')
-@click.option(
     '--network-manager-app', type=ExistingFilePath, cls=DeprecatedOption, replacement='--app-path network-manager:<path>',
     help='what network-manager app to use')
 @click.option(
@@ -427,7 +458,7 @@ def cmd_run(context: click.Context, dry_run: bool, iterations: int, app_path: li
             # Deprecated CLI flags
             all_clusters_app: Path | None, lock_app: Path | None, ota_provider_app: Path | None, ota_requestor_app: Path | None,
             fabric_bridge_app: Path | None, tv_app: Path | None, bridge_app: Path | None, lit_icd_app: Path | None,
-            microwave_oven_app: Path | None, rvc_app: Path | None, network_manager_app: Path | None,
+            microwave_oven_app: Path | None, network_manager_app: Path | None,
             energy_gateway_app: Path | None, water_heater_app: Path | None, evse_app: Path | None, closure_app: Path | None,
             chip_tool_with_python: Path | None) -> None:
     assert isinstance(context.obj, RunContext)
@@ -462,7 +493,6 @@ def cmd_run(context: click.Context, dry_run: bool, iterations: int, app_path: li
     handle_deprecated_pathopt('bridge', bridge_app, SubprocessKind.APP)
     handle_deprecated_pathopt('lit-icd', lit_icd_app, SubprocessKind.APP)
     handle_deprecated_pathopt('microwave-oven', microwave_oven_app, SubprocessKind.APP)
-    handle_deprecated_pathopt('rvc', rvc_app, SubprocessKind.APP)
     handle_deprecated_pathopt('network-manager', network_manager_app, SubprocessKind.APP)
     handle_deprecated_pathopt('energy-gateway', energy_gateway_app, SubprocessKind.APP)
     handle_deprecated_pathopt('water-heater', water_heater_app, SubprocessKind.APP)

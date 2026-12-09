@@ -83,6 +83,9 @@ MTR_TESTABLE_DIRECT_MEMBERS
     expectedValueInterval:(NSNumber *)expectedValueInterval
           expectedValueID:(uint64_t *)expectedValueID;
 - (void)removeExpectedValuesForAttributePaths:(NSArray<MTRAttributePath *> *)attributePaths expectedValueID:(uint64_t)expectedValueID;
+- (void)_handleSubscriptionReset:(NSNumber * _Nullable)retryDelay;
+
+@property (nonatomic) BOOL reattemptingSubscription;
 
 @property (nonatomic, readonly, nullable) NSNumber * highestObservedEventNumber;
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDevice *> * asyncWorkQueue;
@@ -95,6 +98,12 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (NSDictionary<NSNumber *, NSNumber *> *)unitTestGetDeviceAttributeCounts;
 - (NSUInteger)unitTestDelegateCount;
 - (void)unitTestSetConnectivityMonitorWaitSeconds:(NSTimeInterval)seconds;
+// Syncs onto the Matter queue: call off that queue, while the controller is running.
+- (NSUInteger)unitTestSessionRequestsWaitingOnConnectivityMonitorCount;
+- (void)unitTestReportCommissioningFailureForNodeID:(NSNumber *)nodeID
+                         networkCommissioningStatus:(nullable NSNumber *)networkCommissioningStatus
+                           connectNetworkErrorValue:(nullable NSNumber *)connectNetworkErrorValue
+                                          debugText:(nullable NSString *)debugText;
 @end
 
 @interface MTRBaseDevice (TestDebug)

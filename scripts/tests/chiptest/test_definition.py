@@ -13,7 +13,9 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
+import contextlib
 import logging
+import os
 import shlex
 import shutil
 import subprocess
@@ -106,11 +108,33 @@ class App:
             return True
         return False
 
+    def _threadSimulationNodeIds(self) -> list[int]:
+        node_ids: list[int] = []
+        args = list(self.subproc.args)
+        i = 0
+        while i < len(args):
+            val = None
+            if args[i] == "--thread-arg" and i + 1 < len(args):
+                val = args[i + 1]
+                i += 2
+            elif args[i].startswith("--thread-arg="):
+                val = args[i].split("=", 1)[1]
+                i += 1
+            else:
+                i += 1
+            if val is not None and not val.startswith("-"):
+                with contextlib.suppress(ValueError):
+                    node_ids.append(int(val))
+        return node_ids
+
     def factoryReset(self) -> bool:
         wasRunning = (not self.killed) and self.stop()
 
         for path in self.kvsPathSet | PERSISTENT_CONFIG_PATHS:
             Path(path).unlink(missing_ok=True)
+        offset = os.environ.get('PORT_OFFSET', '0')
+        for node_id in self._threadSimulationNodeIds():
+            Path(f'/tmp/openthread-simulation/{offset}_{node_id}.flash').unlink(missing_ok=True)
 
         if wasRunning:
             return self.start()
@@ -127,7 +151,7 @@ class App:
         assert self.process is not None and self.outpipe is not None, "waitForApplicationUp can be called only after start()"
 
         what = ["APP STATUS: Starting event loop"]
-        if not any(arg == "--thread-args" or arg.startswith("--thread-args=") for arg in self.subproc.args):
+        if not any(arg == "--thread-arg" or arg.startswith("--thread-arg=") for arg in self.subproc.args):
             what += ["mDNS service published:"]
 
         self.__waitFor(what)
@@ -264,7 +288,6 @@ BUILTIN_SUBPROC_DATA = {
     # Matter applications
     'all-clusters': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-all-clusters-app'),
     'all-devices': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='all-devices-app'),
-    'air-purifier': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-air-purifier-app'),
     'bridge': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-bridge-app'),
     'camera': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-camera-app'),
     'camera-controller': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-camera-controller'),
@@ -283,7 +306,6 @@ BUILTIN_SUBPROC_DATA = {
     'network-manager': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='matter-network-manager-app'),
     'ota-provider': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-ota-provider-app'),
     'ota-requestor': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-ota-requestor-app'),
-    'rvc': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-rvc-app'),
     'terms-and-conditions': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-terms-and-conditions-app'),
     'tv': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='chip-tv-app'),
     'water-heater': KnownSubprocessEntry(kind=SubprocessKind.APP, target_name='matter-water-heater-app'),
@@ -519,7 +541,7 @@ class TestDefinition:
                         # The node id must not conflict with ThreadBorderRouter.NODE_ID
                         # The OT simulation platform exit()s if it cannot open the log file, and the process cwd is not
                         # guaranteed to be writable (it is not in CI), so place the log in /tmp.
-                        subproc = subproc.with_args("--thread-args=--log-file=/tmp/chip_ot_node2.log", "--thread-args=2")
+                        subproc = subproc.with_args("--thread-arg=--log-file=/tmp/chip_ot_node2.log", "--thread-arg=2")
 
                     if config.commissioning_method.ble_controller_app is not None:
                         subproc = subproc.with_args("--ble-controller", str(config.commissioning_method.ble_controller_app))

@@ -119,7 +119,10 @@ static_library("ESP32") {
   }
 
   if (chip_enable_ble) {
-    sources += [ "BLEManagerImpl.h" ]
+    sources += [
+      "BLECommissioningHandoff.cpp",
+      "BLEManagerImpl.h",
+    ]
     if (chip_enable_ble_controller) {
       sources += [ "ChipDeviceScanner.h" ]
     }
@@ -203,6 +206,8 @@ static_library("ESP32") {
       sources += [
         "../OpenThread/OpenThreadDnssdImpl.cpp",
         "../OpenThread/OpenThreadDnssdImpl.h",
+        "../OpenThread/OpenThreadTxtEntries.h",
+        "../OpenThread/TxtEntries.h",
       ]
     }
     if (chip_openthread_border_router) {

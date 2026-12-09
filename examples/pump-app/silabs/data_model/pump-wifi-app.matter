@@ -239,6 +239,28 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
+enum SemanticTagNamespaceId : enum8 {
+  kCompassDirection = 2;
+  kCompassLocation = 3;
+  kDirection = 4;
+  kLevel = 5;
+  kLocation = 6;
+  kNumber = 7;
+  kPosition = 8;
+  kElectricalMeasurement = 10;
+  kCommodityTariffChronology = 11;
+  kCommodityTariffDirection = 13;
+  kLaundry = 14;
+  kPowerSource = 15;
+  kCommonArea = 16;
+  kCommonLandmark = 17;
+  kRelativePosition = 18;
+  kClosure = 68;
+  kClosurePanel = 69;
+  kClosureWindow = 71;
+  kClosureCabinet = 72;
+}
+
 enum SoftwareVersionCertificationStatusEnum : enum8 {
   kDevTest = 0;
   kProvisional = 1;
@@ -1220,7 +1242,7 @@ cluster NetworkCommissioning = 49 {
     kWPAPersonal = 0x4 [spec_name = "WPA-PERSONAL"];
     kWPA2Personal = 0x8 [spec_name = "WPA2-PERSONAL"];
     kWPA3Personal = 0x10 [spec_name = "WPA3-PERSONAL"];
-    kWPA3MatterPDC = 0x20 [spec_name = "WPA3-Matter-PDC"];
+    kIEEE8021X = 0x20 [spec_name = "IEEE8021X"];
   }
 
   struct NetworkInfoStruct {
@@ -2507,34 +2529,34 @@ endpoint 1 {
   }
 
   server cluster PumpConfigurationAndControl {
-    ram      attribute maxPressure;
-    ram      attribute maxSpeed;
-    ram      attribute maxFlow;
-    ram      attribute minConstPressure;
-    ram      attribute maxConstPressure;
-    ram      attribute minCompPressure;
-    ram      attribute maxCompPressure;
-    ram      attribute minConstSpeed;
-    ram      attribute maxConstSpeed;
-    ram      attribute minConstFlow;
-    ram      attribute maxConstFlow;
-    ram      attribute minConstTemp;
-    ram      attribute maxConstTemp;
-    ram      attribute pumpStatus default = 0;
-    ram      attribute effectiveOperationMode default = 0;
-    ram      attribute effectiveControlMode default = 0;
-    ram      attribute capacity;
-    ram      attribute speed;
-    ram      attribute lifetimeRunningHours default = 0x000000;
-    ram      attribute power;
-    ram      attribute lifetimeEnergyConsumed default = 0x00000000;
-    ram      attribute operationMode default = 0x00;
-    ram      attribute controlMode default = 0x00;
+    callback attribute maxPressure;
+    callback attribute maxSpeed;
+    callback attribute maxFlow;
+    callback attribute minConstPressure;
+    callback attribute maxConstPressure;
+    callback attribute minCompPressure;
+    callback attribute maxCompPressure;
+    callback attribute minConstSpeed;
+    callback attribute maxConstSpeed;
+    callback attribute minConstFlow;
+    callback attribute maxConstFlow;
+    callback attribute minConstTemp;
+    callback attribute maxConstTemp;
+    callback attribute pumpStatus;
+    callback attribute effectiveOperationMode;
+    callback attribute effectiveControlMode default = 0;
+    callback attribute capacity;
+    callback attribute speed;
+    callback attribute lifetimeRunningHours;
+    callback attribute power;
+    callback attribute lifetimeEnergyConsumed;
+    callback attribute operationMode default = 0x00;
+    callback attribute controlMode default = 0x00;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 31;
-    ram      attribute clusterRevision default = 0x0006;
+    callback attribute featureMap default = 31;
+    callback attribute clusterRevision;
   }
 
   server cluster TemperatureMeasurement {

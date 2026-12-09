@@ -76,6 +76,10 @@ efr32_sdk("sdk") {
     "${examples_common_plat_dir}/freertos_config",
   ]
 
+  if (sl_enable_rgb_led) {
+    include_dirs += [ "${examples_common_plat_dir}/rgb_led" ]
+  }
+
   defines = []
 }
 
@@ -109,6 +113,9 @@ silabs_executable("all_devices_app") {
     "include/AppKeys.h",
     "include/AppTask.h",
     "src/AppTask.cpp",
+    "src/delegates/LightBitMap.h",
+    "src/delegates/SilabsColorLight.cpp",
+    "src/delegates/SilabsColorLight.h",
     "src/delegates/SilabsDimmableLight.cpp",
     "src/delegates/SilabsDimmableLight.h",
     "src/delegates/SilabsHumiditySensor.cpp",
@@ -135,16 +142,22 @@ silabs_executable("all_devices_app") {
     # All devices common targets
     "${chip_root}/examples/all-devices-app/all-devices-common/binding-handler",
     "${chip_root}/examples/all-devices-app/all-devices-common/device-factory",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/capabilities/color-light:color-converter",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/aggregator",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/air-purifier",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/boolean-state-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/chime",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/color-dimmer-switch",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/cooktop",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/device-energy-management",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmable-light",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmable-plug-in-unit",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmer-switch",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/doorbell",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-energy-tariff",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-sensor",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-surge-protector",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/extended-color-light",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/extractor-hood",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/generic-switch",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/humidity-sensor",
@@ -156,6 +169,7 @@ silabs_executable("all_devices_app") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-light-switch",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-plug-in-unit",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-plug-in-unit:with-sensors",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/oven",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/proximity-ranger",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/refrigerator",
@@ -202,7 +216,6 @@ silabs_executable("all_devices_app") {
   if (chip_enable_ota_requestor) {
     _ota_requestor_dir = "${chip_root}/src/app/clusters/ota-requestor"
     sources += [
-      "${_ota_requestor_dir}/BDXDownloader.cpp",
       "${_ota_requestor_dir}/DefaultOTARequestor.cpp",
       "${_ota_requestor_dir}/DefaultOTARequestorDriver.cpp",
       "${_ota_requestor_dir}/DefaultOTARequestorStorage.cpp",
@@ -220,7 +233,10 @@ silabs_executable("all_devices_app") {
 
   inputs = [ ldscript ]
 
-  ldflags = [ "-T" + rebase_path(ldscript, root_build_dir) ]
+  ldflags = [
+    "-T" + rebase_path(ldscript, root_build_dir),
+    "-lm",  # powf/fmodf used by color conversion
+  ]
 
   if (chip_print_memory_usage) {
     ldflags += [
