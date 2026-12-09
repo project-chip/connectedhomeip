@@ -67,6 +67,12 @@ public:
     }
     CHIP_ERROR PrepareDownloadFrom(uint64_t offset) override
     {
+        if (mPrepareCallError != CHIP_NO_ERROR)
+        {
+            CHIP_ERROR err    = mPrepareCallError;
+            mPrepareCallError = CHIP_NO_ERROR;
+            return err;
+        }
         return Queue([this, offset] { RunPrepare(offset > 0 && mSuspended && mFile.size() == offset, offset); });
     }
     CHIP_ERROR Finalize() override
@@ -117,6 +123,9 @@ public:
     uint64_t mBytesReceived     = 0;
     bool mSuspended             = false;
     bool mAsync                 = false;
+
+    // Returned once by the next PrepareDownloadFrom() call, which then queues nothing.
+    CHIP_ERROR mPrepareCallError = CHIP_NO_ERROR;
     std::vector<uint8_t> mFile;
     // Bytes of the partial image each prepare kept, to compare with the offset requested from the provider.
     std::vector<uint64_t> mKeptAtPrepare;
@@ -521,6 +530,26 @@ TEST_F(TestBDXDownloaderResume, OtherFileDesignatorStartsAnewWhenAbortIsAsynchro
     mProcessor.mAsync = true;
     mFileDesignator   = kOtherFileDesignator;
     mServedImage      = mOtherImage;
+    StartDownload(kUnlimited);
+
+    ASSERT_EQ(mRequestedOffsets.size(), 2u);
+    EXPECT_EQ(mRequestedOffsets[1], 0u);
+    ExpectFileIsServedImage();
+}
+
+TEST_F(TestBDXDownloaderResume, NewImageWhosePrepareFailsBeforeSuspendCompletesStartsAnew)
+{
+    mProcessor.mAsync = true;
+    InterruptAfter(5);
+    mDownloader.SetImageIdentity(kVersion + 1, ScopedNodeId(kProviderNodeId, kFabricIndex));
+    mServedImage = mOtherImage;
+
+    // The new image's download fails before its prepare is queued, while the earlier image's suspend is still queued.
+    mProcessor.mPrepareCallError = CHIP_ERROR_INTERNAL;
+    ASSERT_EQ(mDownloader.SetBDXParams(MakeInit(), kTimeout), CHIP_NO_ERROR);
+    EXPECT_EQ(mDownloader.BeginPrepareDownload(), CHIP_ERROR_INTERNAL);
+    mProcessor.RunQueuedWork();
+
     StartDownload(kUnlimited);
 
     ASSERT_EQ(mRequestedOffsets.size(), 2u);
