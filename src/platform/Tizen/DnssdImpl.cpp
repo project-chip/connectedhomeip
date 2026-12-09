@@ -110,20 +110,26 @@ CHIP_ERROR RegisterAsync(chip::Dnssd::RegisterContext * rCtx)
 
 // Must run on the Matter GLib context thread: dnssd_cancel_browse_service() destroys
 // the browse watch via g_main_context_get_thread_default().
-void CancelBrowse(chip::Dnssd::BrowseContext * bCtx)
+// Returns false if the watch may remain active (caller must retain bCtx in mBrowseContexts).
+bool CancelBrowse(chip::Dnssd::BrowseContext * bCtx)
 {
-    if (bCtx->mBrowserHandle != 0)
+    if (bCtx->mBrowserHandle == 0)
     {
-        int ret = dnssd_cancel_browse_service(bCtx->mBrowserHandle);
-        if (ret != DNSSD_ERROR_NONE)
-        {
-            ChipLogError(DeviceLayer, "dnssd_cancel_browse_service() failed: %s", get_error_message(ret));
-        }
-        bCtx->mBrowserHandle = 0;
+        return true;
     }
+
+    int ret = dnssd_cancel_browse_service(bCtx->mBrowserHandle);
+    if (ret == DNSSD_ERROR_NONE || ret == DNSSD_ERROR_SERVICE_NOT_FOUND || ret == DNSSD_ERROR_INVALID_PARAMETER)
+    {
+        bCtx->mBrowserHandle = 0;
+        return true;
+    }
+
+    ChipLogError(DeviceLayer, "dnssd_cancel_browse_service() failed: %s", get_error_message(ret));
+    return false;
 }
 
-void ReplaceBrowseSource(chip::Dnssd::BrowseContext * bCtx, GSource * source, GSourceFunc callback)
+void ClearBrowseSource(chip::Dnssd::BrowseContext * bCtx)
 {
     if (bCtx->mTimeoutSource != nullptr)
     {
@@ -131,7 +137,11 @@ void ReplaceBrowseSource(chip::Dnssd::BrowseContext * bCtx, GSource * source, GS
         g_source_unref(bCtx->mTimeoutSource);
         bCtx->mTimeoutSource = nullptr;
     }
+}
 
+void ReplaceBrowseSource(chip::Dnssd::BrowseContext * bCtx, GSource * source, GSourceFunc callback)
+{
+    ClearBrowseSource(bCtx);
     g_source_set_callback(source, callback, bCtx, nullptr);
     g_source_attach(source, g_main_context_get_thread_default());
     bCtx->mTimeoutSource = source;
@@ -141,8 +151,11 @@ gboolean OnBrowseCancel(void * userData)
 {
     auto * bCtx = reinterpret_cast<chip::Dnssd::BrowseContext *>(userData);
 
-    CancelBrowse(bCtx);
-    bCtx->RemoveFromOwner();
+    ClearBrowseSource(bCtx);
+    if (CancelBrowse(bCtx))
+    {
+        bCtx->RemoveFromOwner();
+    }
 
     return G_SOURCE_REMOVE;
 }
@@ -154,11 +167,15 @@ gboolean OnBrowseTimeout(void * userData)
     auto * bCtx = reinterpret_cast<chip::Dnssd::BrowseContext *>(userData);
 
     bCtx->mIsBrowsing = false;
-    CancelBrowse(bCtx);
+    ClearBrowseSource(bCtx);
+    bool canDestroy = CancelBrowse(bCtx);
 
     bCtx->mCallback(bCtx->mCbContext, bCtx->mServices.data(), bCtx->mServices.size(), true, CHIP_NO_ERROR);
-    // After this point the context might be no longer valid
-    bCtx->RemoveFromOwner();
+    if (canDestroy)
+    {
+        // After this point the context might be no longer valid
+        bCtx->RemoveFromOwner();
+    }
 
     // This is a one-shot timer
     return G_SOURCE_REMOVE;
