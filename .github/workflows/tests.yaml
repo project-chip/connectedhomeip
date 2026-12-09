@@ -1233,6 +1233,7 @@ jobs:
             image: ghcr.io/project-chip/chip-build:211
             volumes:
                 - /var/run/nsc/:/var/run/nsc/
+                - /nsc/bin/:/nsc/bin/:ro
             env:
                 NSC_TOKEN_FILE: ${{ env.NSC_TOKEN_FILE }}
                 NAMESPACE_ACTIONS_RESULTS_URL: ${{ env.NAMESPACE_ACTIONS_RESULTS_URL }}
