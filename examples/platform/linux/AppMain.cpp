@@ -1114,14 +1114,14 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
         DeviceLayer::PlatformMgr().RunEventLoop();
     }
     stopOnSignal.Disarm();
-    gMainLoopStopRequested  = true;
-    gMainLoopImplementation = nullptr;
+    gMainLoopStopRequested = true;
 
     ApplicationShutdown();
 
 #if defined(ENABLE_CHIP_SHELL)
     shellThread.join();
 #endif
+    gMainLoopImplementation = nullptr;
 
     Server::GetInstance().Shutdown();
 

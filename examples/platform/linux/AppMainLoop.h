@@ -2,8 +2,7 @@
  * A main loop implementation describes how an application main loop is to be
  * run:
  *    - how to execute the main loop
- *    - what to do to stop it (inside a signal handler - CTRL+C is captured
- *      by the main loop function)
+ *    - what to do to stop it on termination signal or shell exit
  */
 class AppMainLoopImplementation
 {
@@ -22,8 +21,12 @@ public:
     /**
      * Stop the above `RunMainLoop` function.
      *
-     * Invoked on the Matter event loop thread (not from POSIX async-signal context)
-     * when a termination signal arrives. Generally should contain at least a
+     * In examples/platform/linux/AppMain.cpp, termination signals call this on the
+     * Matter event loop thread via ScopedSignalHandler (not from POSIX async-signal
+     * context), and ENABLE_CHIP_SHELL exit calls it from the shell thread. Other
+     * apps sharing this interface may still call it from a POSIX signal handler.
+     *
+     * Generally should contain at least a
      *
      *    Server::GetInstance().GenerateShutDownEvent()
      *
