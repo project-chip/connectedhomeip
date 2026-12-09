@@ -140,6 +140,12 @@ if [[ "${CCACHE_DISABLE:-0}" != "1" ]] && command -v ccache >/dev/null 2>&1; the
     STANDALONE_APP_ARGS+=('pw_command_launcher="ccache"')
 fi
 
+if [[ "${CIRQUE_COVERAGE:-0}" == "1" ]]; then
+    echo "Enabling code coverage instrumentation (use_coverage=true)"
+    DEBUG_GN_ARGS+=('use_coverage=true')
+    STANDALONE_APP_ARGS+=('use_coverage=true')
+fi
+
 echo "Build: GN configure"
 gn_pids=()
 

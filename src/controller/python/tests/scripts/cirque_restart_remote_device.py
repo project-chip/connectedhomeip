@@ -22,6 +22,7 @@
 import contextlib
 import logging
 import os
+import shlex
 import sys
 import threading
 import time
@@ -71,10 +72,24 @@ class restartRemoteDevice(threading.Thread):
             else:
                 logger.error("Failed to kill remote process %s", self.remote_server_app)
 
+            env_parts = []
+            for var in ("GCOV_PREFIX", "GCOV_PREFIX_STRIP"):
+                val = os.environ.get(var)
+                if val:
+                    env_parts.append(f"{var}={shlex.quote(val)}")
+            env_prefix = f"env {' '.join(env_parts)} " if env_parts else ""
+            # Keep gdb crash backtraces while passing SIGTERM through to the
+            # inferior so gcov .gcda files still flush on container teardown.
+            gdb_wrapper = (
+                'gdb -batch -return-child-result -q -ex "set pagination off" '
+                '-ex "handle SIGTERM nostop noprint pass" '
+                '-ex "python import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)" '
+                '-ex run -ex "thread apply all bt" --args '
+            )
+            app_path = shlex.quote(os.path.join(CHIP_REPO, "out/debug", self.remote_server_app))
             restart_remote_device_command = (
-                "CHIPCirqueDaemon.py -- run gdb -batch -return-child-result -q -ex \"set pagination off\" "
-                "-ex run -ex \"thread apply all bt\" --args {} {}").format(
-                    os.path.join(CHIP_REPO, "out/debug", self.remote_server_app), self.extra_args)
+                f"CHIPCirqueDaemon.py -- run {env_prefix}{gdb_wrapper}{app_path} {self.extra_args}"
+            )
             client.exec_command(restart_remote_device_command)
 
         finally:
