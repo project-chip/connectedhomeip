@@ -112,16 +112,18 @@ class TestThreadBROpenThreadUbus(MatterBaseTest):
         return await self.read_single_attribute_check_success(cluster=TBRM, attribute=attribute)
 
     async def wait_for_tbrm(self, attribute, expected):
-        """Read attribute until it has the expected value: the app handles otbr notifications asynchronously."""
+        """Wait until a read and the wildcard subscription both have the expected value: the app handles otbr
+        notifications asynchronously, and reads fail until otbr has reported the attribute."""
+        endpoint = self.get_endpoint()
+        subscription = self.wildcard_subscription_handler
         for _ in range(EVENT_TIMEOUT_S * 10):
-            # The subscription check fails if the attribute changes after the read, so only check the final value.
-            value = await self.read_single_attribute_check_success(
-                cluster=TBRM, attribute=attribute, verify_wildcard_subscription=False)
-            if value == expected:
-                await self.verify_attribute_subscription_value(attribute=attribute, read_value=value)
+            result = await self.default_controller.ReadAttribute(self.dut_node_id, [(endpoint, attribute)])
+            value = result[endpoint][TBRM][attribute]
+            cached = subscription.get_latest_value(endpoint, TBRM.id, attribute.attribute_id) if subscription else expected
+            if value == expected and cached == expected:
                 return
             await asyncio.sleep(0.1)
-        asserts.fail(f"{attribute.__name__} is {value!r}, expected {expected!r}")
+        asserts.fail(f"{attribute.__name__} is {value!r}, subscription has {cached!r}, expected {expected!r}")
 
     @async_test_body
     async def test_thread_border_router_via_ubus(self):
