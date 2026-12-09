@@ -94,8 +94,14 @@ Protocols::InteractionModel::Status LoggingFanDelegate::HandleStep(FanControl::S
 
     VerifyOrReturnError(mFanLoad != nullptr, Protocols::InteractionModel::Status::Failure);
     auto & cluster = mFanLoad->FanControlCluster();
-    VerifyOrReturnError(cluster.GetFeatureMap().Has(FanControl::Feature::kMultiSpeed),
-                        Protocols::InteractionModel::Status::Failure);
+
+    if (!cluster.GetFeatureMap().Has(FanControl::Feature::kMultiSpeed))
+    {
+        // Two-level fan: percentages 0 (off) and 100 are the only steps, so wrap and lowestOff cannot
+        // change the result; increase turns the fan fully on, decrease turns it off.
+        return cluster.SetPercentSetting(DataModel::MakeNullable<uint8_t>(
+            aDirection == FanControl::StepDirectionEnum::kIncrease ? 100 : 0));
+    }
 
     const uint8_t speedMax  = cluster.GetSpeedMax();
     const auto speedSetting = cluster.GetSpeedSetting();
