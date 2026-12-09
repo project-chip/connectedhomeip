@@ -27,6 +27,7 @@
 #include <chrono>
 #include <csignal>
 #include <memory>
+#include <optional>
 #include <pthread.h>
 #include <thread>
 #include <unistd.h>
@@ -43,6 +44,32 @@ void SetPosixSignalHandlerTestHook(void (*hook)(int));
 
 namespace {
 
+struct CallbackState
+{
+    int receivedSignal            = 0;
+    int callCount                 = 0;
+    std::thread::id callbackTid   = {};
+    bool stackLockedDuringCall    = false;
+    std::atomic<bool> loopActive  = false;
+    std::atomic<bool> stopWork    = false;
+    std::atomic<bool> workStarted = false;
+    std::optional<ScopedSignalHandler> activeOwner;
+
+    void Reset()
+    {
+        activeOwner.reset();
+        receivedSignal        = 0;
+        callCount             = 0;
+        callbackTid           = {};
+        stackLockedDuringCall = false;
+        loopActive            = false;
+        stopWork              = false;
+        workStarted           = false;
+    }
+};
+
+CallbackState gState;
+
 class TestScopedSignalHandler : public ::testing::Test
 {
 public:
@@ -57,43 +84,31 @@ public:
         PlatformMgr().Shutdown();
         chip::Platform::MemoryShutdown();
     }
-};
 
-struct CallbackState
-{
-    int receivedSignal                = 0;
-    int callCount                     = 0;
-    std::thread::id callbackTid       = {};
-    bool stackLockedDuringCall        = false;
-    std::atomic<bool> loopActive      = false;
-    std::atomic<bool> stopWork        = false;
-    std::atomic<bool> workStarted     = false;
-    ScopedSignalHandler * activeOwner = nullptr;
-};
+    void SetUp() override { gState.Reset(); }
 
-CallbackState * gState = nullptr;
+    void TearDown() override { gState.Reset(); }
+};
 
 void NoopCallback(int) {}
 
 void RecordAndStopLoop(int signum)
 {
-    ASSERT_NE(gState, nullptr);
-    gState->receivedSignal        = signum;
-    gState->callCount             = gState->callCount + 1;
-    gState->callbackTid           = std::this_thread::get_id();
-    gState->stackLockedDuringCall = PlatformMgr().IsChipStackLockedByCurrentThread();
-    gState->stopWork              = true;
+    gState.receivedSignal        = signum;
+    gState.callCount             = gState.callCount + 1;
+    gState.callbackTid           = std::this_thread::get_id();
+    gState.stackLockedDuringCall = PlatformMgr().IsChipStackLockedByCurrentThread();
+    gState.stopWork              = true;
     EXPECT_SUCCESS(PlatformMgr().StopEventLoopTask());
 }
 
 void DisarmAndStopLoop(int signum)
 {
-    ASSERT_NE(gState, nullptr);
-    gState->receivedSignal = signum;
-    gState->callCount      = gState->callCount + 1;
-    if (gState->activeOwner != nullptr)
+    gState.receivedSignal = signum;
+    gState.callCount      = gState.callCount + 1;
+    if (gState.activeOwner.has_value())
     {
-        gState->activeOwner->Disarm();
+        gState.activeOwner->Disarm();
     }
     EXPECT_SUCCESS(PlatformMgr().StopEventLoopTask());
 }
@@ -152,21 +167,13 @@ TEST_F(TestScopedSignalHandler, RejectsSecondArmedHandler)
 
 TEST_F(TestScopedSignalHandler, DeliversSignalOnEventLoopThread)
 {
-    CallbackState state;
-    gState = &state;
-
     {
         ScopedSignalHandler handler({ SIGUSR1 }, RecordAndStopLoop);
 
-        ASSERT_SUCCESS(PlatformMgr().ScheduleWork(
-            [](intptr_t context) {
-                auto * s      = reinterpret_cast<CallbackState *>(context);
-                s->loopActive = true;
-            },
-            reinterpret_cast<intptr_t>(&state)));
+        ASSERT_SUCCESS(PlatformMgr().ScheduleWork([](intptr_t) { gState.loopActive = true; }, 0));
 
-        std::thread sender([&state]() {
-            while (!state.loopActive)
+        std::thread sender([]() {
+            while (!gState.loopActive)
             {
                 std::this_thread::yield();
             }
@@ -178,58 +185,46 @@ TEST_F(TestScopedSignalHandler, DeliversSignalOnEventLoopThread)
         sender.join();
 
 #if !CHIP_SYSTEM_CONFIG_USE_DISPATCH
-        EXPECT_EQ(state.callbackTid, mainTid);
+        EXPECT_EQ(gState.callbackTid, mainTid);
 #else
         (void) mainTid;
 #endif
     }
 
-    gState = nullptr;
-    EXPECT_EQ(state.callCount, 1);
-    EXPECT_EQ(state.receivedSignal, SIGUSR1);
-    EXPECT_TRUE(state.stackLockedDuringCall);
+    EXPECT_EQ(gState.callCount, 1);
+    EXPECT_EQ(gState.receivedSignal, SIGUSR1);
+    EXPECT_TRUE(gState.stackLockedDuringCall);
 }
 
 TEST_F(TestScopedSignalHandler, DeliversSignalSentBeforeEventLoopStarts)
 {
-    CallbackState state;
-    gState = &state;
-
     {
         ScopedSignalHandler handler({ SIGUSR1 }, RecordAndStopLoop);
         ASSERT_EQ(::kill(::getpid(), SIGUSR1), 0);
         PlatformMgr().RunEventLoop();
     }
 
-    gState = nullptr;
-    EXPECT_EQ(state.callCount, 1);
-    EXPECT_EQ(state.receivedSignal, SIGUSR1);
+    EXPECT_EQ(gState.callCount, 1);
+    EXPECT_EQ(gState.receivedSignal, SIGUSR1);
 }
 
 TEST_F(TestScopedSignalHandler, DisarmInsideCallbackIsSafe)
 {
-    CallbackState state;
-    gState = &state;
-
-    ScopedSignalHandler handler;
-    state.activeOwner = &handler;
+    ScopedSignalHandler & handler = gState.activeOwner.emplace();
     ASSERT_SUCCESS(handler.Arm({ SIGUSR1 }, DisarmAndStopLoop));
 
     ASSERT_EQ(::kill(::getpid(), SIGUSR1), 0);
     PlatformMgr().RunEventLoop();
     // Second Disarm() after disarming inside callback must remain a no-op.
     handler.Disarm();
+    gState.activeOwner.reset();
 
-    gState = nullptr;
-    EXPECT_EQ(state.callCount, 1);
-    EXPECT_EQ(state.receivedSignal, SIGUSR1);
+    EXPECT_EQ(gState.callCount, 1);
+    EXPECT_EQ(gState.receivedSignal, SIGUSR1);
 }
 
 TEST_F(TestScopedSignalHandler, StaleSignalBeforeDisarmDoesNotTriggerNextHandler)
 {
-    CallbackState state;
-    gState = &state;
-
     {
         ScopedSignalHandler first;
         ASSERT_SUCCESS(first.Arm({ SIGUSR1 }, RecordAndStopLoop));
@@ -247,24 +242,20 @@ TEST_F(TestScopedSignalHandler, StaleSignalBeforeDisarmDoesNotTriggerNextHandler
         PlatformMgr().RunEventLoop();
     }
 
-    gState = nullptr;
-    EXPECT_EQ(state.callCount, 1);
-    EXPECT_EQ(state.receivedSignal, SIGUSR2);
+    EXPECT_EQ(gState.callCount, 1);
+    EXPECT_EQ(gState.receivedSignal, SIGUSR2);
 }
 
 TEST_F(TestScopedSignalHandler, RearmAfterOneShotDeliverySucceeds)
 {
-    CallbackState state;
-    gState = &state;
-
     {
         ScopedSignalHandler handler;
         ASSERT_SUCCESS(handler.Arm({ SIGUSR1 }, RecordAndStopLoop));
         ASSERT_EQ(::kill(::getpid(), SIGUSR1), 0);
         PlatformMgr().RunEventLoop();
 
-        EXPECT_EQ(state.callCount, 1);
-        EXPECT_EQ(state.receivedSignal, SIGUSR1);
+        EXPECT_EQ(gState.callCount, 1);
+        EXPECT_EQ(gState.receivedSignal, SIGUSR1);
 
         // One-shot delivery disarms the handler, so re-arming without an explicit Disarm() succeeds.
         ASSERT_SUCCESS(handler.Arm({ SIGUSR2 }, RecordAndStopLoop));
@@ -272,9 +263,8 @@ TEST_F(TestScopedSignalHandler, RearmAfterOneShotDeliverySucceeds)
         PlatformMgr().RunEventLoop();
     }
 
-    gState = nullptr;
-    EXPECT_EQ(state.callCount, 2);
-    EXPECT_EQ(state.receivedSignal, SIGUSR2);
+    EXPECT_EQ(gState.callCount, 2);
+    EXPECT_EQ(gState.receivedSignal, SIGUSR2);
 }
 
 TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
@@ -285,16 +275,14 @@ TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
 
     for (int iter = 0; iter < kIterations; ++iter)
     {
-        CallbackState state;
-        gState = &state;
+        gState.Reset();
 
         {
             ScopedSignalHandler handler({ SIGUSR1 }, RecordAndStopLoop);
 
-            auto churnWork = [](intptr_t context) {
-                auto * s       = reinterpret_cast<CallbackState *>(context);
-                s->workStarted = true;
-                if (s->stopWork)
+            auto churnWork = [](intptr_t) {
+                gState.workStarted = true;
+                if (gState.stopWork)
                 {
                     return;
                 }
@@ -305,12 +293,11 @@ TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
                     allocations.push_back(std::make_unique<int>(i));
                 }
                 EXPECT_SUCCESS(PlatformMgr().ScheduleWork(
-                    [](intptr_t inner) {
-                        auto * innerState = reinterpret_cast<CallbackState *>(inner);
-                        if (!innerState->stopWork)
+                    [](intptr_t) {
+                        if (!gState.stopWork)
                         {
-                            EXPECT_SUCCESS(SystemLayer().ScheduleLambda([innerState]() {
-                                if (!innerState->stopWork)
+                            EXPECT_SUCCESS(SystemLayer().ScheduleLambda([]() {
+                                if (!gState.stopWork)
                                 {
                                     std::vector<int> scratch(64, 1);
                                     (void) scratch.size();
@@ -318,17 +305,17 @@ TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
                             }));
                         }
                     },
-                    context));
+                    0));
             };
 
             for (int burst = 0; burst < 64; ++burst)
             {
-                ASSERT_SUCCESS(PlatformMgr().ScheduleWork(churnWork, reinterpret_cast<intptr_t>(&state)));
+                ASSERT_SUCCESS(PlatformMgr().ScheduleWork(churnWork, 0));
             }
 
             const pthread_t mainThread = ::pthread_self();
-            std::thread sender([&state, mainThread]() {
-                while (!state.workStarted)
+            std::thread sender([mainThread]() {
+                while (!gState.workStarted)
                 {
                     std::this_thread::yield();
                 }
@@ -344,8 +331,7 @@ TEST_F(TestScopedSignalHandler, ConcurrentSignalDuringEventQueueAndHeapStress)
             sender.join();
         }
 
-        gState = nullptr;
-        EXPECT_EQ(state.callCount, 1);
+        EXPECT_EQ(gState.callCount, 1);
     }
 }
 
