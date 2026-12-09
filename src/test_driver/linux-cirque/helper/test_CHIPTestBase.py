@@ -668,7 +668,7 @@ class TestCHIPTestBase(unittest.TestCase):
                         "cirque.pcap": mock.MagicMock(),
                         "cirque.pcap.thread_keys": fake_thread_keys,
                     },
-                ):
+        ):
             home._save_thread_network_keys(tmpdir)
 
         self.assertEqual(queried_ids, ["dev-real-0002"])
