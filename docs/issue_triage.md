@@ -91,7 +91,6 @@ types or functionality) as well as individual examples.
 
 | Example path                                   | Contact                      | Note(s)      |
 | ---------------------------------------------- | ---------------------------- | ------------ |
-| `examples/air-quality-sensor-app`              |                              | UNMAINTAINED |
 | `examples/all-clusters-app`                    |                              | UNMAINTAINED |
 | `examples/all-clusters-minimal-app`            |                              | UNMAINTAINED |
 | `examples/all-devices-app`                     | Andrei Litvin, Sergio Soares |              |

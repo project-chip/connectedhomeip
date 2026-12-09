@@ -667,5 +667,60 @@ class TestRestartFlagWriter(unittest.TestCase):
             matter_testing.write_restart_flag_file(self.flag, "restart")
 
 
+class TestFactoryResetRemoval(unittest.TestCase):
+
+    def setUp(self):
+        # The parent of the patched /tmp belongs to the test too, so a reset removing too much stays inside it.
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.tmp = base / "tmp"
+        self.elsewhere = base / "elsewhere"
+        self.tmp.mkdir()
+        self.elsewhere.mkdir()
+        self.enterContext(mock.patch.object(run_python_test, "FACTORY_RESET_TMP_DIR", str(self.tmp)))
+
+    def test_removes_files_and_directories(self):
+        state_dir = self.tmp / "chip-app-state"
+        (state_dir / "data").mkdir(parents=True)
+        (state_dir / "data" / "chip_kvs.ini").write_text("")
+        repl_dir = self.tmp / "repl-storage"
+        repl_dir.mkdir()
+        storage = self.elsewhere / "admin.json"
+        storage.write_text("{}")
+        link_target = self.elsewhere / "target"
+        link_target.mkdir()
+        link = self.tmp / "chip-link"
+        link.symlink_to(link_target)
+
+        run_python_test.factory_reset_config_removal(
+            "", f"--storage-path {storage}", run_python_test.FactoryResetType.AppAndController)
+
+        self.assertFalse(state_dir.exists())
+        self.assertFalse(repl_dir.exists())
+        self.assertFalse(storage.exists())
+        self.assertFalse(link.is_symlink())
+        self.assertTrue(link_target.is_dir(), "removed the target of a symlink")
+
+    def test_keeps_directories_passed_as_storage(self):
+        storage = self.elsewhere / "storage"
+        storage.mkdir()
+        (storage / "admin.json").write_text("{}")
+        target = self.tmp / "unrelated-state"
+        target.mkdir()
+        (target / "chip_kvs.ini").write_text("")
+        link = self.tmp / "state-link"
+        link.symlink_to(target)
+
+        for path in (storage, target, f"{self.tmp}/", f"{self.tmp}/.."):
+            with self.subTest(path=path), self.assertRaises(OSError):
+                run_python_test.factory_reset_config_removal(
+                    "", f"--storage-path {path}", run_python_test.FactoryResetType.AppAndController)
+        run_python_test.factory_reset_config_removal(
+            "", f"--storage-path {link}/", run_python_test.FactoryResetType.AppAndController)
+
+        self.assertTrue((storage / "admin.json").exists())
+        self.assertFalse(link.is_symlink())
+        self.assertTrue((target / "chip_kvs.ini").exists(), "removed the contents of a symlink's target")
+
+
 if __name__ == "__main__":
     unittest.main()
