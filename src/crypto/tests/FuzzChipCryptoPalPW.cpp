@@ -24,10 +24,11 @@
  *      certificate matching, and CSR verification.
  *
  *      These helpers each parse a DER certificate independently of the chain
- *      validators, so they are covered here rather than in
- *      `FuzzChipCertPW.cpp`, which already drives
+ *      validators. `FuzzChipCertPW.cpp` drives
  *      `Crypto::ValidateCertificateChain` and
- *      `Crypto::VerifyAttestationCertificateFormat`.
+ *      `Crypto::VerifyAttestationCertificateFormat` with P-256 certificates;
+ *      the ML-DSA tests at the end of this file drive the same two functions
+ *      with ML-DSA certificates.
  *
  *      Seeds come from the compiled attestation-certificate test vectors, not
  *      from a directory read, so they travel with the binary. They are attached
@@ -39,19 +40,28 @@
  *      leave the helpers unreached.
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <fuzztest/fuzztest_core.h>
 #include <gtest/gtest.h>
 
+#include <credentials/attestation_verifier/TestPAAStore.h>
 #include <credentials/tests/CHIPAttCert_test_vectors.h>
 #include <crypto/CHIPCryptoPAL.h>
+#include <crypto/tests/MlDsaAttestationChain_test_vectors.h>
+#include <lib/support/Base64.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
+
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL
+#include <openssl/evp.h>
+#endif
 
 #if CHIP_CRYPTO_PSA
 #include <psa/crypto.h>
@@ -334,5 +344,194 @@ void CertificateSigningRequestVerification(const Bytes & csr)
 
 FUZZ_TEST(ChipCryptoPal, CertificateSigningRequestVerification)
     .WithDomains(Arbitrary<Bytes>().WithMaxSize(kMaxDerCertLen).WithSeeds({ Bytes(kGoodCsr, kGoodCsr + sizeof(kGoodCsr)) }));
+
+// Other backends reject ML-DSA certificates before the code these tests target.
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL && defined(EVP_PKEY_ML_DSA_44) && defined(EVP_PKEY_ML_DSA_65)
+
+// The ML-DSA vectors are PEM; decode the base64 body to DER.
+Bytes PemToDer(const char * pem)
+{
+    const std::string text(pem);
+    const size_t start = text.find('\n') + 1;
+    const size_t end   = text.find("-----END CERTIFICATE-----", start);
+    std::string base64;
+    for (size_t i = start; i < end; ++i)
+    {
+        if (text[i] != '\n' && text[i] != '\r')
+        {
+            base64.push_back(text[i]);
+        }
+    }
+    Bytes der(base64.size());
+    const uint32_t size = Base64Decode32(base64.data(), static_cast<uint32_t>(base64.size()), der.data());
+    VerifyOrDie(size != UINT32_MAX);
+    der.resize(size);
+    return der;
+}
+
+// PAIs signed with ecdsa-with-SHA256 that the attestation checks treat as edge
+// cases: a 256-bit EC key on a curve other than P-256, a P-384 key, and a P-256
+// key with an extension that the format check does not examine.
+constexpr char kSecp256k1PaiPem[]                = R"(-----BEGIN CERTIFICATE-----
+MIIBjjCCATSgAwIBAgIIMqmA7APjot0wCgYIKoZIzj0EAwIwGDEWMBQGA1UEAwwN
+VGVzdCBQQUEgUDI1NjAeFw0yNjEyMDkxMjMyMzVaFw0zNjEyMDYxMjMyMzVaMB0x
+GzAZBgNVBAMMElRlc3QgUEFJIHNlY3AyNTZrMTBWMBAGByqGSM49AgEGBSuBBAAK
+A0IABEnz+Tss6PkIi7DKr2251amMmfv1zp2DWoH7MpbU/RIVOfDUnA58kCTAWys6
+hDNhtusYOpVEhOGTfwAOShoOXlqjZjBkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYD
+VR0PAQH/BAQDAgEGMB0GA1UdDgQWBBRfUOd4mfN3dE/zquNrUOKJoXQ1TDAfBgNV
+HSMEGDAWgBQRjPubJzCgyYYEqqpvlayrWUqusDAKBggqhkjOPQQDAgNIADBFAiAp
+lAXRHylBHSkvR1qDGsQcSllL3Ml+6xWsDg/e0dW9JAIhAOT8pEiFrII4B5gzq9gW
+e53emP/CGNllYwX+/CDg1J9z
+-----END CERTIFICATE-----
+)";
+constexpr char kP384PaiPem[]                     = R"(-----BEGIN CERTIFICATE-----
+MIIBqzCCAVCgAwIBAgIJAO5jOIO5iDN3MAoGCCqGSM49BAMCMBgxFjAUBgNVBAMM
+DVRlc3QgUEFBIFAyNTYwHhcNMjYxMjA5MTIzMjM1WhcNMzYxMjA2MTIzMjM1WjAY
+MRYwFAYDVQQDDA1UZXN0IFBBSSBwMzg0MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE
+5OBCzKQUlEBYHbgtNqf4jlptX21iymQFb/RoEyg4Dro47LFHc1B+0CRj/tGd8zwL
+Qs4w9O+iFT6aKLPTzMtSUW6NXlCgY7irp0MHuq4m/e8MRHvh9TD+bbt3xRLbYcos
+o2YwZDASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBBjAdBgNVHQ4E
+FgQUmi8GDZ6VcRVpJi63DozmVlp3KFEwHwYDVR0jBBgwFoAUEYz7mycwoMmGBKqq
+b5Wsq1lKrrAwCgYIKoZIzj0EAwIDSQAwRgIhAJLJdxdnoGdrxNhCSgGnKEZeKNRP
+01OxOjzFyHhgZ9cgAiEA99Uj8PeOeGe5OOTMEOHb25aiTfnNBYYlp/QcHTqecTw=
+-----END CERTIFICATE-----
+)";
+constexpr char kP256PaiWithExtendedKeyUsagePem[] = R"(-----BEGIN CERTIFICATE-----
+MIIBozCCAUqgAwIBAgIIX/jMin5x9dcwCgYIKoZIzj0EAwIwGDEWMBQGA1UEAwwN
+VGVzdCBQQUEgUDI1NjAeFw0yNjEyMDkxMjMyMzVaFw0zNjEyMDYxMjMyMzVaMBsx
+GTAXBgNVBAMMEFRlc3QgUEFJIHAyNTZla3UwWTATBgcqhkjOPQIBBggqhkjOPQMB
+BwNCAATm950jP7ywcpPSCgjbTF9Kx4aDwG3rkEwDmUG7iJ6OIQd2GkYMdmUJgDcl
+Cq29LDyVn4k4OxnwxOvzV73XnGZuo3sweTASBgNVHRMBAf8ECDAGAQH/AgEAMA4G
+A1UdDwEB/wQEAwIBBjAdBgNVHQ4EFgQU2UgP9xRzB04JGp0W3vSMVhExpIMwHwYD
+VR0jBBgwFoAUEYz7mycwoMmGBKqqb5Wsq1lKrrAwEwYDVR0lBAwwCgYIKwYBBQUH
+AwIwCgYIKoZIzj0EAwIDRwAwRAIgHNGfjbBLzvTtKDWQpW8XHysM4SqVo+6N407I
+VHqdVZ8CIAr4LN17YktkGp4gs40f7LZT1LYDyG/bQJIsGbODWdZ3
+-----END CERTIFICATE-----
+)";
+
+using AttestationChain = std::tuple<Bytes, Bytes, Bytes>;
+
+// Each tuple is (PAA, PAI, DAC). The first five are the valid PQC Phase 1
+// combinations. The next two use the PAIs that are stronger than their issuer;
+// the vectors hold no DAC issued by either PAI and no PAA for the second, so
+// the certificates of these two tuples do not chain. The last two are a chain
+// whose DAC carries an ML-DSA key and a chain with no PAI.
+std::vector<AttestationChain> MlDsaChainSeeds()
+{
+    return {
+        { PemToDer(kMlDsa65PaaPem), PemToDer(kMlDsa65PaiPem), PemToDer(kMlDsa65PaiDacPem) },
+        { PemToDer(kMlDsa65PaaPem), PemToDer(kMlDsa44PaiUnderMlDsa65PaaPem), PemToDer(kMlDsa44PaiUnderMlDsa65PaaDacPem) },
+        { PemToDer(kMlDsa65PaaPem), PemToDer(kP256PaiUnderMlDsa65PaaPem), PemToDer(kP256PaiUnderMlDsa65PaaDacPem) },
+        { PemToDer(kMlDsa44PaaPem), PemToDer(kMlDsa44PaiPem), PemToDer(kMlDsa44PaiDacPem) },
+        { PemToDer(kMlDsa44PaaPem), PemToDer(kP256PaiUnderMlDsa44PaaPem), PemToDer(kP256PaiUnderMlDsa44PaaDacPem) },
+        { PemToDer(kMlDsa44PaaPem), PemToDer(kMlDsa65PaiUnderMlDsa44PaaPem), PemToDer(kMlDsa44PaiDacPem) },
+        { ToBytes(sTestCert_PAA_FFF1_Cert), PemToDer(kMlDsa65PaiUnderP256PaaPem), PemToDer(kMlDsa65PaiDacPem) },
+        { PemToDer(kMlDsa44PaaPem), PemToDer(kMlDsa44PaiPem), PemToDer(kMlDsa44KeyedDacPem) },
+        { PemToDer(kMlDsa44PaaPem), Bytes(), PemToDer(kMlDsa44PaiDacPem) },
+    };
+}
+
+std::vector<Bytes> MlDsaCertSeeds()
+{
+    std::vector<Bytes> seeds;
+    for (const char * pem :
+         { kMlDsa65PaaPem, kMlDsa65PaiPem, kMlDsa65PaiDacPem, kMlDsa44PaiUnderMlDsa65PaaPem, kMlDsa44PaiUnderMlDsa65PaaDacPem,
+           kP256PaiUnderMlDsa65PaaPem, kMlDsa44PaaPem, kMlDsa44PaiPem, kMlDsa44PaiDacPem, kP256PaiUnderMlDsa44PaaPem,
+           kMlDsa65PaiUnderMlDsa44PaaPem, kMlDsa65PaiUnderP256PaaPem, kMlDsa44KeyedDacPem, kSecp256k1PaiPem, kP384PaiPem,
+           kP256PaiWithExtendedKeyUsagePem })
+    {
+        seeds.push_back(PemToDer(pem));
+    }
+    return seeds;
+}
+
+// DER encodings of the id-ml-dsa-44 and id-ml-dsa-65 OIDs (NIST CSOR 2.16.840.1.101.3.4.3.17 and .18).
+constexpr uint8_t kMlDsa44Oid[] = { 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11 };
+constexpr uint8_t kMlDsa65Oid[] = { 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12 };
+
+bool ContainsOid(const Bytes & cert, ByteSpan oid)
+{
+    return std::search(cert.begin(), cert.end(), oid.begin(), oid.end()) != cert.end();
+}
+
+// The seed sets keep loading and every FUZZ_TEST keeps passing if the vectors
+// are replaced by P-256 certificates, so check their content and not only their count.
+TEST(ChipCryptoPal, MlDsaSeedsCoverBothParameterSets)
+{
+    const std::vector<AttestationChain> chains = MlDsaChainSeeds();
+    const std::vector<Bytes> certs             = MlDsaCertSeeds();
+
+    for (ByteSpan oid : { ByteSpan(kMlDsa44Oid), ByteSpan(kMlDsa65Oid) })
+    {
+        EXPECT_TRUE(std::any_of(chains.begin(), chains.end(), [oid](const AttestationChain & chain) {
+            return ContainsOid(std::get<0>(chain), oid) && ContainsOid(std::get<1>(chain), oid);
+        }));
+        EXPECT_TRUE(std::any_of(certs.begin(), certs.end(), [oid](const Bytes & cert) { return ContainsOid(cert, oid); }));
+    }
+}
+
+auto AnyMlDsaCert()
+{
+    return Arbitrary<Bytes>().WithMaxSize(kMaxDerCertLen).WithSeeds(MlDsaCertSeeds());
+}
+
+// The three parameters share one tuple domain so that a seed keeps its
+// certificates together; per-parameter seeds would pair certificates from
+// different chains.
+void MlDsaAttestationChainValidation(const Bytes & paa, const Bytes & pai, const Bytes & dac)
+{
+    EnsureInitialized();
+
+    CertificateChainValidationResult result = CertificateChainValidationResult::kSuccess;
+    RETURN_SAFELY_IGNORED ValidateCertificateChain(paa.data(), paa.size(), pai.data(), pai.size(), dac.data(), dac.size(), result);
+}
+
+FUZZ_TEST(ChipCryptoPal, MlDsaAttestationChainValidation)
+    .WithDomains(TupleOf(Arbitrary<Bytes>().WithMaxSize(kMaxDerCertLen), Arbitrary<Bytes>().WithMaxSize(kMaxDerCertLen),
+                         Arbitrary<Bytes>().WithMaxSize(kMaxDerCertLen))
+                     .WithSeeds(MlDsaChainSeeds()));
+
+void MlDsaAttestationCertFormat(const Bytes & cert, AttestationCertType certType)
+{
+    EnsureInitialized();
+
+    RETURN_SAFELY_IGNORED VerifyAttestationCertificateFormat(ByteSpan(cert.data(), cert.size()), certType);
+}
+
+FUZZ_TEST(ChipCryptoPal, MlDsaAttestationCertFormat)
+    .WithDomains(AnyMlDsaCert(), ElementOf({ AttestationCertType::kPAA, AttestationCertType::kPAI, AttestationCertType::kDAC }));
+
+// The extractors the attestation verifier runs on a PAI or PAA, fed ML-DSA
+// certificates whose SubjectPublicKeyInfo and signature are larger than any
+// P-256 certificate.
+void MlDsaCertExtraction(const Bytes & cert)
+{
+    EnsureInitialized();
+
+    const ByteSpan certSpan(cert.data(), cert.size());
+
+    uint8_t kidBuf[kSubjectKeyIdentifierLength];
+    MutableByteSpan skid(kidBuf);
+    RETURN_SAFELY_IGNORED ExtractSKIDFromX509Cert(certSpan, skid);
+    MutableByteSpan akid(kidBuf);
+    RETURN_SAFELY_IGNORED ExtractAKIDFromX509Cert(certSpan, akid);
+
+    AttestationCertVidPid vidpid;
+    RETURN_SAFELY_IGNORED ExtractVIDPIDFromX509Cert(certSpan, vidpid);
+
+    uint8_t dnBuf[kMaxCertificateDistinguishedNameLength];
+    MutableByteSpan subject(dnBuf);
+    RETURN_SAFELY_IGNORED ExtractSubjectFromX509Cert(certSpan, subject);
+
+    uint8_t serialBuf[kMaxCertificateSerialNumberLength];
+    MutableByteSpan serial(serialBuf);
+    RETURN_SAFELY_IGNORED ExtractSerialNumberFromX509Cert(certSpan, serial);
+
+    RETURN_SAFELY_IGNORED IsCertificateValidAtCurrentTime(certSpan);
+}
+
+FUZZ_TEST(ChipCryptoPal, MlDsaCertExtraction).WithDomains(AnyMlDsaCert());
+
+#endif // ML-DSA attestation support
 
 } // namespace
