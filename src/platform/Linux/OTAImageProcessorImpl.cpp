@@ -194,14 +194,14 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
     if (offset > 0 && !resume)
     {
         ChipLogError(SoftwareUpdate, "No partial image to continue from offset 0x" ChipLogFormatX64, ChipLogValueX64(offset));
-        TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INCORRECT_STATE);
+        LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INCORRECT_STATE));
         return;
     }
     // Begin() starts a new hash context without releasing one from an earlier download, so release it first.
     imageProcessor->mPayloadHash.Clear();
     if (imageProcessor->mPayloadHash.Begin() != CHIP_NO_ERROR)
     {
-        TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
+        LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL));
         return;
     }
     if (resume)
@@ -212,7 +212,7 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
         imageProcessor->mPartialImage.open(imageProcessor->mImageFile, std::ifstream::in | std::ifstream::binary);
         if (!imageProcessor->mPartialImage.good())
         {
-            TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_OPEN_FAILED);
+            LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_OPEN_FAILED));
             return;
         }
         imageProcessor->mPartialImageBytesHashed = 0;
@@ -223,7 +223,7 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
         if (DeviceLayer::SystemLayer().ScheduleWork(HandleHashPartialImage, imageProcessor) != CHIP_NO_ERROR)
         {
             imageProcessor->StopHashingPartialImage();
-            TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
+            LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL));
         }
         return;
     }
@@ -246,7 +246,7 @@ void OTAImageProcessorImpl::HandleHashPartialImage(System::Layer * layer, void *
         if (imageProcessor->mPayloadHash.AddData(ByteSpan(Uint8::from_char(buffer), count)) != CHIP_NO_ERROR)
         {
             imageProcessor->StopHashingPartialImage();
-            TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
+            LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL));
             return;
         }
     }
@@ -255,7 +255,7 @@ void OTAImageProcessorImpl::HandleHashPartialImage(System::Layer * layer, void *
         if (DeviceLayer::SystemLayer().ScheduleWork(HandleHashPartialImage, imageProcessor) != CHIP_NO_ERROR)
         {
             imageProcessor->StopHashingPartialImage();
-            TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL);
+            LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_INTERNAL));
         }
         return;
     }
@@ -266,7 +266,7 @@ void OTAImageProcessorImpl::HandleHashPartialImage(System::Layer * layer, void *
     if (!complete)
     {
         ChipLogError(SoftwareUpdate, "Partial image could not be read back to continue it");
-        TEMPORARY_RETURN_IGNORED imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_READ_FAILED);
+        LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_ERROR_READ_FAILED));
         return;
     }
     imageProcessor->FinishPrepare();
@@ -277,11 +277,11 @@ void OTAImageProcessorImpl::FinishPrepare()
     mOfs.open(mImageFile, std::ofstream::out | std::ofstream::ate | std::ofstream::app);
     if (!mOfs.good())
     {
-        TEMPORARY_RETURN_IGNORED mDownloader->OnPreparedForDownload(CHIP_ERROR_OPEN_FAILED);
+        LogErrorOnFailure(mDownloader->OnPreparedForDownload(CHIP_ERROR_OPEN_FAILED));
         return;
     }
 
-    TEMPORARY_RETURN_IGNORED mDownloader->OnPreparedForDownload(CHIP_NO_ERROR);
+    LogErrorOnFailure(mDownloader->OnPreparedForDownload(CHIP_NO_ERROR));
 }
 
 void OTAImageProcessorImpl::StopHashingPartialImage()

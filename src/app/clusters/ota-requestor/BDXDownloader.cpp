@@ -177,7 +177,8 @@ std::optional<BDXDownloader::ImageIdentity> BDXDownloader::ComputeImageIdentity(
 
 void BDXDownloader::DiscardPartialImage()
 {
-    VerifyOrReturn(mImageProcessor != nullptr && mImageProcessor->GetResumeOffset() > 0);
+    // A suspend of the earlier image may not have completed yet, so a kept identity also means there is a partial image to abort.
+    VerifyOrReturn(mImageProcessor != nullptr && (mResumeIdentity.has_value() || mImageProcessor->GetResumeOffset() > 0));
     LogErrorOnFailure(mImageProcessor->Abort());
     mDiscardPending = true;
 }
