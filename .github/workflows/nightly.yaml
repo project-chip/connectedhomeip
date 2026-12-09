@@ -594,3 +594,9 @@ jobs:
               uses: ./.github/actions/notify-slack-failure
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    nightly_network_manager_openwrt:
+        name: Nightly Network Manager - OpenWrt Tests
+        if: github.actor != 'restyled-io[bot]'
+        uses: ./.github/workflows/network-manager-openwrt.yaml
+        secrets: inherit
