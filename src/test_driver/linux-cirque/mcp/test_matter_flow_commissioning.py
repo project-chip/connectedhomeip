@@ -644,6 +644,53 @@ class MatterHeaderTest(unittest.TestCase):
             ev = matter_flow_plugin.matter_packet_dissector(ev)
             self.assertEqual(ev.encapsulation.count(expected_encap), 1, event_id)
 
+    def test_matter_stage_dissector_is_idempotent(self):
+        cases = (
+            ('BT', 'BLE Adv 0xFFF6', 'ADV_DISCOVERY', 'Matter Service 0xFFF6'),
+            ('GENERAL', 'PASE Pake1', 'PASE_HANDSHAKE', 'PASE SPAKE2+'),
+            ('GENERAL', 'ArmFailSafe', 'FAILSAFE_ARMED', 'GeneralCommissioning'),
+            ('GENERAL', 'AddOrUpdateThreadNetwork', 'THREAD_PROVISIONED', 'ThreadNetworkSetup'),
+            ('GENERAL', 'AddOrUpdateWiFiNetwork', 'WIFI_PROVISIONED', 'WiFiNetworkSetup'),
+            ('GENERAL', 'AddNOC', 'OPERATIONAL_CERT_ISSUED', 'OperationalCredentials'),
+            ('GENERAL', 'CASE Sigma1', 'CASE_CONNECT', 'CASE Sigma1-3'),
+            ('GENERAL', 'OnOff Toggle', 'CLUSTER_CONTROL', 'Cluster 0x0006'),
+        )
+        for layer, title, expected_stage, expected_encap in cases:
+            ev = fv.FlowEvent(
+                event_id=f'stage_idem_{expected_stage}',
+                timestamp=1.0,
+                layer=layer,
+                sublayer='GENERAL',
+                stage='GENERAL',
+                src='Controller',
+                dst='Device',
+                title=title,
+                summary='',
+                details={},
+            )
+            ev = matter_flow_plugin.matter_stage_dissector(ev)
+            ev = matter_flow_plugin.matter_stage_dissector(ev)
+            self.assertEqual(ev.layer, 'MATTER', title)
+            self.assertEqual(ev.stage, expected_stage, title)
+            self.assertEqual(ev.encapsulation.count(expected_encap), 1, title)
+
+        # Pre-existing encapsulation label is not duplicated on the first pass either.
+        adv = fv.FlowEvent(
+            event_id='stage_adv_prepop',
+            timestamp=1.0,
+            layer='BT',
+            sublayer='LL',
+            stage='GENERAL',
+            src='Device',
+            dst='Controller',
+            title='BLE Adv 0xFFF6',
+            summary='',
+            details={},
+            encapsulation=['Matter Service 0xFFF6'],
+        )
+        adv = matter_flow_plugin.matter_stage_dissector(adv)
+        self.assertEqual(adv.encapsulation.count('Matter Service 0xFFF6'), 1)
+
 
 class MatterLogTest(unittest.TestCase):
 
@@ -754,6 +801,78 @@ class MatterLogTest(unittest.TestCase):
         )
         res = matter_flow_plugin.matter_log_dissector(ev)
         self.assertEqual(res.stage, 'WIFI_PROVISIONED')
+
+    def test_connect_network_uses_commissioning_step_without_prior_setup(self):
+        # Truncated logcat excerpts without preceding WiFiNetworkSetup / ThreadNetworkSetup.
+        wifi_logcat = 'android_emulator-1791928996-11111111-logcat.log'
+        thread_logcat = 'android_emulator-1791928996-22222222-logcat.log'
+        _write(os.path.join(self.temp_dir, wifi_logcat), [
+            "10-13 22:02:53.706  4732  4895 I CTL     : Performing next "
+            "commissioning step 'WiFiNetworkEnable'",
+        ])
+        _write(os.path.join(self.temp_dir, thread_logcat), [
+            "10-13 22:02:54.706  4732  4895 I CTL     : Performing next "
+            "commissioning step 'ThreadNetworkEnable'",
+        ])
+        events = matter_flow_plugin.parse_log_directory(self.temp_dir)
+        by_log = {os.path.basename(str(ev.details['log_file'])): ev for ev in events}
+        self.assertEqual(by_log[wifi_logcat].details['matter_command'], 'ConnectNetwork')
+        self.assertEqual(by_log[wifi_logcat].details['commissioning_step'], 'WiFiNetworkEnable')
+        self.assertEqual(by_log[wifi_logcat].stage, 'WIFI_PROVISIONED')
+        self.assertEqual(by_log[thread_logcat].details['matter_command'], 'ConnectNetwork')
+        self.assertEqual(by_log[thread_logcat].details['commissioning_step'], 'ThreadNetworkEnable')
+        self.assertEqual(by_log[thread_logcat].stage, 'THREAD_PROVISIONED')
+
+        # Standalone single-argument matter_log_dissector calls honor commissioning_step,
+        # including when current_stage is generic or stale.
+        for step, initial_stage, expected_stage in (
+            ('WiFiNetworkEnable', 'NETWORK_CONFIG', 'WIFI_PROVISIONED'),
+            ('WiFiNetworkEnable', 'THREAD_PROVISIONED', 'WIFI_PROVISIONED'),
+            ('ThreadNetworkEnable', 'NETWORK_CONFIG', 'THREAD_PROVISIONED'),
+            ('ThreadNetworkEnable', 'WIFI_PROVISIONED', 'THREAD_PROVISIONED'),
+        ):
+            ev = fv.FlowEvent(
+                event_id=f'standalone_{step}_{initial_stage}',
+                timestamp=2.0,
+                layer='GENERAL',
+                sublayer='IM',
+                stage=initial_stage,
+                src='Controller',
+                dst='Device',
+                title='NetworkCommissioning:ConnectNetwork (TX)',
+                summary='',
+                details={
+                    'log_file': wifi_logcat,
+                    'matter_command': 'ConnectNetwork',
+                    'commissioning_step': step,
+                },
+            )
+            res = matter_flow_plugin.matter_log_dissector(ev)
+            self.assertEqual(res.stage, expected_stage, (step, initial_stage))
+
+        # Explicit commissioning_step also takes precedence over a stale network_stage_by_log entry.
+        network_stage_by_log = {wifi_logcat: 'THREAD_PROVISIONED'}
+        wifi_ev = fv.FlowEvent(
+            event_id='override_log_state',
+            timestamp=3.0,
+            layer='GENERAL',
+            sublayer='IM',
+            stage='NETWORK_CONFIG',
+            src='Controller',
+            dst='Device',
+            title='NetworkCommissioning:ConnectNetwork (TX)',
+            summary='',
+            details={
+                'log_file': wifi_logcat,
+                'matter_command': 'ConnectNetwork',
+                'commissioning_step': 'WiFiNetworkEnable',
+            },
+        )
+        res = matter_flow_plugin.matter_log_dissector(
+            wifi_ev, network_stage_by_log=network_stage_by_log
+        )
+        self.assertEqual(res.stage, 'WIFI_PROVISIONED')
+        self.assertEqual(network_stage_by_log[wifi_logcat], 'WIFI_PROVISIONED')
 
 
 class CommissioningFlowEndToEndTest(unittest.TestCase):

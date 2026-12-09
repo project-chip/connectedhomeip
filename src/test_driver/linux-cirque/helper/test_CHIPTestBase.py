@@ -673,6 +673,138 @@ class TestCHIPTestBase(unittest.TestCase):
 
         self.assertEqual(queried_ids, ["dev-real-0002"])
 
+    def test_save_thread_network_keys_exports_active_dataset(self):
+        home = self._make_home()
+        home.thread_devices = [
+            {"id": "dev-tbr-0001", "type": "ThreadBorderRouter", "capability": {"Thread": {}}},
+        ]
+        executed = []
+        active_output = (
+            "0e080000000000010000\n"
+            "Active Timestamp: 1\n"
+            "Channel: 15\n"
+            "Network Key: 00112233445566778899aabbccddeeff\n"
+            "Ext PAN ID: dead00beef00cafe\n"
+            "PAN ID: 0x1234\n"
+            "Done\n"
+        )
+
+        def _exec_active(device_id, cmd, **kwargs):
+            executed.append((device_id, cmd))
+            return {"return_code": 0, "output": active_output}
+
+        fake_thread_keys = mock.MagicMock()
+        fake_thread_keys.parse_ot_ctl_output.return_value = {
+            "network_key": "00112233445566778899aabbccddeeff",
+            "pan_id": "0x1234",
+            "ext_pan_id": "dead00beef00cafe",
+            "channel": 15,
+            "dataset_tlvs_hex": "0e080000000000010000",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_exec_active), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+                ):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual(len(executed), 1)
+        self.assertEqual(executed[0][0], "dev-tbr-0001")
+        self.assertIn("ot-ctl dataset active", executed[0][1])
+        self.assertNotIn("networkkey", executed[0][1])
+        fake_thread_keys.parse_ot_ctl_output.assert_called_once_with(active_output)
+        fake_thread_keys.write_thread_key_files.assert_called_once_with(
+            tmpdir,
+            network_key="00112233445566778899aabbccddeeff",
+            pan_id="0x1234",
+            ext_pan_id="dead00beef00cafe",
+            channel=15,
+            dataset_tlvs_hex="0e080000000000010000",
+        )
+
+    def test_save_thread_network_keys_prefers_tbr_and_omits_networkkey_fallback(self):
+        home = self._make_home()
+        # List an uncommissioned CHIPEndDevice before the commissioned ThreadBorderRouter.
+        home.thread_devices = [
+            {"id": "dev-end-0001", "type": "CHIPEndDevice", "capability": {"Thread": {}}},
+            {"id": "dev-tbr-0002", "type": "ThreadBorderRouter", "capability": {"Thread": {}}},
+        ]
+        executed = []
+
+        def _exec_cmd(device_id, cmd, **kwargs):
+            executed.append((device_id, cmd))
+            if device_id == "dev-end-0001":
+                # Simulate an uncommissioned node: no active dataset, only a random networkkey if queried.
+                if "networkkey" in cmd:
+                    return {"return_code": 0, "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nDone\n"}
+                return {"return_code": 0, "output": ""}
+            return {
+                "return_code": 0,
+                "output": "Network Key: 00112233445566778899aabbccddeeff\nPAN ID: 0x1234\nDone\n",
+            }
+
+        def _parse_output(raw_out):
+            if "00112233445566778899aabbccddeeff" in raw_out:
+                return {"network_key": "00112233445566778899aabbccddeeff", "pan_id": "0x1234"}
+            if "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" in raw_out:
+                return {"network_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+            return {}
+
+        fake_thread_keys = mock.MagicMock()
+        fake_thread_keys.parse_ot_ctl_output.side_effect = _parse_output
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_exec_cmd), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+                ):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual([dev_id for dev_id, _ in executed], ["dev-tbr-0002"])
+        self.assertNotIn("networkkey", executed[0][1])
+        fake_thread_keys.write_thread_key_files.assert_called_once_with(
+            tmpdir,
+            network_key="00112233445566778899aabbccddeeff",
+            pan_id="0x1234",
+            ext_pan_id="",
+            channel=None,
+            dataset_tlvs_hex="",
+        )
+
+        # Also verify an uncommissioned end device alone never triggers a networkkey fallback export.
+        executed.clear()
+        fake_thread_keys.write_thread_key_files.reset_mock()
+        home.thread_devices = [
+            {"id": "dev-end-0001", "type": "CHIPEndDevice", "capability": {"Thread": {}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_exec_cmd), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+                ), self.assertLogs(home.logger, level="WARNING"):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual([dev_id for dev_id, _ in executed], ["dev-end-0001"])
+        self.assertNotIn("networkkey", executed[0][1])
+        fake_thread_keys.write_thread_key_files.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
