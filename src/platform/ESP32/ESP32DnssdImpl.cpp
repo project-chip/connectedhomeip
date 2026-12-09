@@ -709,6 +709,10 @@ portMUX_TYPE sBrowseEventsLock       = portMUX_INITIALIZER_UNLOCKED;
 MdnsBrowseEvent * sBrowseEvents      = nullptr;
 MdnsBrowseEvent ** sBrowseEventsTail = &sBrowseEvents;
 bool sBrowseEventsWorkScheduled      = false;
+size_t sBrowseEventsCount            = 0;
+
+// One event per IP protocol per result. Limits memory when the CHIP thread stops taking events, such as after a shutdown.
+constexpr size_t kMaxBrowseEvents = 2 * kMaxResults;
 
 } // namespace
 
@@ -808,6 +812,7 @@ static void ProcessMdnsBrowseEvents()
     sBrowseEvents              = nullptr;
     sBrowseEventsTail          = &sBrowseEvents;
     sBrowseEventsWorkScheduled = false;
+    sBrowseEventsCount         = 0;
     portEXIT_CRITICAL(&sBrowseEventsLock);
 
     while (event != nullptr)
@@ -850,12 +855,24 @@ static void MdnsBrowseNotifier(mdns_result_t * result)
     event->mNext       = nullptr;
 
     portENTER_CRITICAL(&sBrowseEventsLock);
-    *sBrowseEventsTail         = event;
-    sBrowseEventsTail          = &event->mNext;
-    bool scheduleWork          = !sBrowseEventsWorkScheduled;
-    sBrowseEventsWorkScheduled = true;
+    bool queued       = sBrowseEventsCount < kMaxBrowseEvents;
+    bool scheduleWork = false;
+    if (queued)
+    {
+        *sBrowseEventsTail = event;
+        sBrowseEventsTail  = &event->mNext;
+        sBrowseEventsCount++;
+        scheduleWork               = !sBrowseEventsWorkScheduled;
+        sBrowseEventsWorkScheduled = true;
+    }
     portEXIT_CRITICAL(&sBrowseEventsLock);
 
+    if (!queued)
+    {
+        Platform::Delete(event);
+        ChipLogError(DeviceLayer, "Dropped mdns browse result: too many pending");
+        return;
+    }
     if (scheduleWork && DeviceLayer::PlatformMgr().ScheduleWork(OnMdnsBrowseEventsWork) != CHIP_NO_ERROR)
     {
         // The results stay queued for the next result or the browse timeout.
@@ -864,6 +881,18 @@ static void MdnsBrowseNotifier(mdns_result_t * result)
         portEXIT_CRITICAL(&sBrowseEventsLock);
         ChipLogError(DeviceLayer, "Failed to schedule mdns browse results");
     }
+}
+
+/// Call only when no context uses the browse.
+/// If the start fails, deletes any browse left by a failed delete and tries once more.
+static bool StartMdnsBrowse(const SubtypeName & name, const char * proto)
+{
+    if (mdns_browse_new_with_subtype(name.mService, proto, name.mSubtype, MdnsBrowseNotifier) != nullptr)
+    {
+        return true;
+    }
+    return mdns_browse_delete_with_subtype(name.mService, proto, name.mSubtype) == ESP_OK &&
+        mdns_browse_new_with_subtype(name.mService, proto, name.mSubtype, MdnsBrowseNotifier) != nullptr;
 }
 
 /// Stops `ctx` using the mdns browse, and deletes the browse when no context uses it.
@@ -875,9 +904,10 @@ static void StopMdnsBrowse(BrowseContext * ctx)
     const char * proto   = GetProtocolString(ctx->mProtocol);
     VerifyOrReturn(FindMdnsBrowseContext(ctx->mType, proto) == nullptr);
     SubtypeName name = ParseSubtypeName(ctx->mType);
-    if (mdns_browse_delete_with_subtype(name.mService, proto, name.mSubtype) != ESP_OK)
+    esp_err_t err    = mdns_browse_delete_with_subtype(name.mService, proto, name.mSubtype);
+    if (err != ESP_OK)
     {
-        ChipLogError(DeviceLayer, "Failed to stop mdns browse for %s.%s", ctx->mType, proto);
+        ChipLogError(DeviceLayer, "Failed to stop mdns browse for %s.%s: %s", ctx->mType, proto, esp_err_to_name(err));
     }
 }
 
@@ -908,7 +938,7 @@ static CHIP_ERROR EspDnssdSubtypeBrowse(const char * type, const SubtypeName & n
             AddBrowsedInstance(ctx, instance->mName, instance->mNetif, instance->mIpProtocols, instance->mTtlSeconds);
         }
     }
-    else if (mdns_browse_new_with_subtype(name.mService, proto, name.mSubtype, MdnsBrowseNotifier) == nullptr)
+    else if (!StartMdnsBrowse(name, proto))
     {
         Platform::Delete(ctx);
         return CHIP_ERROR_INTERNAL;
@@ -936,6 +966,7 @@ CHIP_ERROR EspDnssdBrowse(const char * type, DnssdServiceProtocol protocol, chip
                           chip::Inet::InterfaceId interface, DnssdBrowseCallback callback, void * context,
                           intptr_t * browseIdentifier)
 {
+    VerifyOrReturnError(type != nullptr && callback != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(strlen(type) <= kDnssdFullTypeAndProtocolMaxSize, CHIP_ERROR_INVALID_ARGUMENT);
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0) && defined(CONFIG_MDNS_ENABLE_BROWSE)
     SubtypeName subtypeName = ParseSubtypeName(type);
