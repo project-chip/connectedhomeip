@@ -76,9 +76,9 @@ constexpr uint8_t kCapabilityContainer[] = {
     kNdefFileId[0],
     kNdefFileId[1],
     static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) >> 8),
-    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) & 0xFF), // Max NDEF file size
-    0x00,                                                                            // Read access granted
-    0xFF,                                                                            // Write access denied
+    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) &0xFF), // Max NDEF file size
+    0x00,                                                                           // Read access granted
+    0xFF,                                                                           // Write access denied
 };
 
 // ISO/IEC 7816-4 status words used below
@@ -117,7 +117,7 @@ size_t DecodeShortLe(uint8_t leByte)
     return (leByte == 0) ? 256 : leByte;
 }
 
-#ifdef CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+#ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
 void LogApduHex(const char * label, const uint8_t * data, size_t dataLength)
 {
     constexpr size_t kMaxLoggedBytes = 32;
@@ -134,7 +134,7 @@ void LogApduHex(const char * label, const uint8_t * data, size_t dataLength)
     }
     ChipLogProgress(DeviceLayer, "%s (%u bytes): %s", label, static_cast<unsigned int>(dataLength), builder.c_str());
 }
-#endif // CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+#endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
 
 K_MUTEX_DEFINE(sSessionMutex);
 
@@ -168,10 +168,6 @@ void NFCCommissioningManagerImpl::OnPlatformEvent(const ChipDeviceEvent * event,
 
     switch (event->Type)
     {
-    case DeviceEventType::kServerReady:
-    case DeviceEventType::kDnssdInitialized:
-        self->StartNfcCommissioning();
-        break;
     case DeviceEventType::kCommissioningComplete:
         self->HandleCommissioningComplete();
         break;
@@ -220,6 +216,9 @@ void NFCCommissioningManagerImpl::HandleCommissioningComplete()
 
 void NFCCommissioningManagerImpl::HandleFailSafeTimerExpired()
 {
+    // Serialize with the NFC thread, so a field loss cannot pause the emulation again in the middle of this transition.
+    SessionLock lock;
+
     VerifyOrReturn(mBlockMatterAidSelection || mNfcEmulationPausedForFailSafe);
 
     mBlockMatterAidSelection       = false;
@@ -230,7 +229,12 @@ void NFCCommissioningManagerImpl::HandleFailSafeTimerExpired()
         return;
     }
 
-    TEMPORARY_RETURN_IGNORED ConfigureOnboardingPayload();
+    CHIP_ERROR err = ConfigureOnboardingPayload();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(DeviceLayer, "Failed to restore NFC commissioning after fail-safe expiry: %" CHIP_ERROR_FORMAT, err.Format());
+        return;
+    }
     ChipLogProgress(DeviceLayer, "Fail-safe expired: NFC commissioning is available again");
 }
 
@@ -277,12 +281,10 @@ CHIP_ERROR NFCCommissioningManagerImpl::ConfigureOnboardingPayload()
 
     ReturnErrorOnFailure(SetOnboardingPayload(qrCode.data(), qrCode.size()));
 
-    // ConfigureOnboardingPayload() runs before Server::Init(); defer NFC start until the fabric
-    // table is loaded. kServerReady is not reliable on all networking paths (e.g. Wi-Fi builds
-    // without an IPv6 mDNS listener at boot), so schedule an explicit start attempt as well.
-    TEMPORARY_RETURN_IGNORED PlatformMgr().ScheduleWork(ScheduledStartNfcCommissioning, reinterpret_cast<intptr_t>(this));
-
-    return CHIP_NO_ERROR;
+    // ConfigureOnboardingPayload() runs before Server::Init(): defer the NFC start to the Matter thread
+    // event loop, which runs only after the fabric table is loaded. This does not depend on DNS-SD
+    // readiness (kServerReady is not always posted, e.g. when IPv6 mDNS is not ready at boot).
+    return PlatformMgr().ScheduleWork(ScheduledStartNfcCommissioning, reinterpret_cast<intptr_t>(this));
 }
 
 void NFCCommissioningManagerImpl::StartRawIsoDepTagEmulation()
@@ -310,11 +312,11 @@ void NFCCommissioningManagerImpl::StartRawIsoDepTagEmulation()
 
 void NFCCommissioningManagerImpl::StopRawIsoDepTagEmulation()
 {
-    VerifyOrReturn(mRawIsoDepStarted);
+    // Both the Matter and NFC threads can stop the emulation: make sure the NFC stack is stopped only once.
+    VerifyOrReturn(mRawIsoDepStarted.exchange(false));
 
     nfc_t4t_emulation_stop();
     nfc_t4t_done();
-    mRawIsoDepStarted = false;
 }
 
 void NFCCommissioningManagerImpl::PauseNfcTagEmulationForFailSafe()
@@ -382,12 +384,14 @@ void NFCCommissioningManagerImpl::ResetSessionState(bool notifyAborted)
         ScheduleNfcTagError(mNFCBase, mPeerAddress);
     }
 
+    ++mSessionGeneration;
     mSelectedApplication         = SelectedApplication::kNone;
     mSelectedFile                = SelectedFile::kNone;
     mPendingResponseLe           = 0;
     mOutgoingContinuationPending = false;
     mApduLength                  = 0;
     mApduFragmentCount           = 0;
+    mApduOverflow                = false;
     ResetIncomingMessage();
     mOutgoingMessage             = nullptr;
     mOutgoingOffset              = 0;
@@ -472,7 +476,12 @@ CHIP_ERROR NFCCommissioningManagerImpl::SendToNfcTag(const Transport::PeerAddres
     mOutgoingOffset              = 0;
     mOutgoingContinuationPending = false;
 
-    SendOutgoingMessageChunk(mPendingResponseLe);
+    if (SendOutgoingMessageChunk(mPendingResponseLe) != 0)
+    {
+        mOutgoingMessage = nullptr;
+        mOutgoingOffset  = 0;
+        return CHIP_ERROR_INTERNAL;
+    }
     return CHIP_NO_ERROR;
 }
 
@@ -564,13 +573,23 @@ void NFCCommissioningManagerImpl::HandleDataIndication(const uint8_t * data, siz
 {
     SessionLock lock;
 
-    if (mApduLength + dataLength > sizeof(mApduBuffer))
+    if (!mApduOverflow && mApduLength + dataLength > sizeof(mApduBuffer))
     {
         ChipLogError(DeviceLayer, "Incoming APDU exceeds maximum size of %u bytes, dropping it",
                      static_cast<unsigned int>(sizeof(mApduBuffer)));
         mApduLength        = 0;
         mApduFragmentCount = 0;
-        SendStatusResponse(kSwWrongLength1, kSwWrongLength2);
+        mApduOverflow      = true;
+    }
+
+    if (mApduOverflow)
+    {
+        // The NFC stack expects a single response, after the last fragment of the command.
+        if ((flags & NFC_T4T_DI_FLAG_MORE) == 0)
+        {
+            mApduOverflow = false;
+            SendStatusResponse(kSwWrongLength1, kSwWrongLength2);
+        }
         return;
     }
 
@@ -605,9 +624,9 @@ void NFCCommissioningManagerImpl::ProcessCommandApdu(const uint8_t * apdu, size_
     if (apduLength < 4)
     {
         SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
-#ifdef CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+#ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
         LogApduHex("Received command APDU (too short)", snapshot, snapshotLength);
-#endif // CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+#endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
         return;
     }
 
@@ -632,9 +651,9 @@ void NFCCommissioningManagerImpl::ProcessCommandApdu(const uint8_t * apdu, size_
 
     ChipLogDetail(DeviceLayer, "Reassembled from %u ISO-DEP fragment(s)", static_cast<unsigned int>(fragmentCount));
 
-#ifdef CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+#ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
     LogApduHex("Received command APDU", snapshot, snapshotLength);
-#endif // CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+#endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
 }
 
 void NFCCommissioningManagerImpl::HandleSelectCommand(const uint8_t * apdu, size_t apduLength)
@@ -686,7 +705,8 @@ void NFCCommissioningManagerImpl::RejectUnsupportedSelect(uint8_t p1, uint8_t p2
 
 void NFCCommissioningManagerImpl::HandleSelectByNameCommand(const uint8_t * aid, size_t aidLength)
 {
-    mSelectedFile = SelectedFile::kNone;
+    // Selecting an application starts over: drop any previously buffered transport state.
+    ResetSessionState();
 
     if (aidLength == sizeof(kMatterAid) && memcmp(aid, kMatterAid, sizeof(kMatterAid)) == 0)
     {
@@ -890,17 +910,29 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
 
     if (mAwaitingApplicationResponse)
     {
-        if (!mOutgoingMessage.IsNull())
+        // A polling TRANSPORT command carries no data.
+        if (lc == 0)
         {
-            ChipLogDetail(DeviceLayer, "Serving pending outgoing message in response to a polling TRANSPORT command");
-            SendOutgoingMessageChunk(le);
+            if (!mOutgoingMessage.IsNull())
+            {
+                ChipLogDetail(DeviceLayer, "Serving pending outgoing message in response to a polling TRANSPORT command");
+                SendOutgoingMessageChunk(le);
+            }
+            else
+            {
+                ChipLogDetail(DeviceLayer, "Acknowledging a polling TRANSPORT command: response not ready yet");
+                SendStatusResponse(kSwSuccess1, kSwSuccess2);
+            }
+            return;
         }
-        else
-        {
-            ChipLogDetail(DeviceLayer, "Acknowledging a polling TRANSPORT command: response not ready yet");
-            SendStatusResponse(kSwSuccess1, kSwSuccess2);
-        }
-        return;
+
+        // A new request while waiting means that the previous one produced no response (e.g. a write with the response
+        // suppressed), so stop waiting for it instead of discarding all further requests.
+        ChipLogDetail(DeviceLayer, "New TRANSPORT request received: the previous request produced no response");
+        mAwaitingApplicationResponse = false;
+        mOutgoingMessage             = nullptr;
+        mOutgoingOffset              = 0;
+        mOutgoingContinuationPending = false;
     }
 
     if (mIncomingMessage.IsNull())
@@ -1005,12 +1037,11 @@ int NFCCommissioningManagerImpl::SendDataResponse(const uint8_t * data, size_t d
     return err;
 }
 
-void NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
+int NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
 {
     if (mOutgoingMessage.IsNull())
     {
-        SendStatusResponse(kSwSuccess1, kSwSuccess2);
-        return;
+        return SendDataResponse(nullptr, 0, kSwSuccess1, kSwSuccess2);
     }
 
     size_t totalLength = mOutgoingMessage->DataLength();
@@ -1021,9 +1052,10 @@ void NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
 
     if (remaining - chunkLength == 0)
     {
-        if (SendDataResponse(chunk, chunkLength, kSwSuccess1, kSwSuccess2) != 0)
+        int err = SendDataResponse(chunk, chunkLength, kSwSuccess1, kSwSuccess2);
+        if (err != 0)
         {
-            return;
+            return err;
         }
         mOutgoingMessage             = nullptr;
         mOutgoingOffset              = 0;
@@ -1033,13 +1065,15 @@ void NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
     else
     {
         uint8_t sw2 = static_cast<uint8_t>((remaining - chunkLength > 0xFF) ? 0 : (remaining - chunkLength));
-        if (SendDataResponse(chunk, chunkLength, kSwMoreData1, sw2) != 0)
+        int err     = SendDataResponse(chunk, chunkLength, kSwMoreData1, sw2);
+        if (err != 0)
         {
-            return;
+            return err;
         }
         mOutgoingOffset += chunkLength;
         mOutgoingContinuationPending = true;
     }
+    return 0;
 }
 
 void NFCCommissioningManagerImpl::DeliverIncomingMessage()
@@ -1054,12 +1088,15 @@ void NFCCommissioningManagerImpl::DeliverIncomingMessage()
 
     struct Context
     {
+        NFCCommissioningManagerImpl * self;
+        uint32_t generation;
         Transport::NFCBase * nfcBase;
         Transport::PeerAddress peerAddress;
         System::PacketBufferHandle message;
     };
 
-    auto * context = Platform::New<Context>(Context{ mNFCBase, mPeerAddress, std::move(mIncomingMessage) });
+    auto * context =
+        Platform::New<Context>(Context{ this, mSessionGeneration, mNFCBase, mPeerAddress, std::move(mIncomingMessage) });
     ResetIncomingMessage();
 
     if (context == nullptr)
@@ -1071,7 +1108,15 @@ void NFCCommissioningManagerImpl::DeliverIncomingMessage()
     CHIP_ERROR err = PlatformMgr().ScheduleWork(
         [](intptr_t arg) {
             auto * ctx = reinterpret_cast<Context *>(arg);
-            if (ctx->nfcBase != nullptr)
+
+            // Keep the lock while delivering, so the NFC thread cannot reset the session in the meantime. The lock is
+            // recursive, so the Matter stack can reply from OnNfcTagResponse() through SendToNfcTag().
+            SessionLock lock;
+            if (ctx->generation != ctx->self->mSessionGeneration)
+            {
+                ChipLogProgress(DeviceLayer, "Dropped incoming NFC message: its NFC session was reset");
+            }
+            else if (ctx->nfcBase != nullptr)
             {
                 ctx->nfcBase->OnNfcTagResponse(ctx->peerAddress, std::move(ctx->message));
             }

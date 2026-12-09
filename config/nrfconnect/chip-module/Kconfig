@@ -54,16 +54,14 @@ config CHIP_NFC_ONBOARDING_PAYLOAD
 
 # See config/common/cmake/Kconfig for full definition
 config CHIP_NFC_BASED_COMMISSIONING
-	depends on HAS_HW_NRF_NFCT
-	depends on !CHIP_NFC_ONBOARDING_PAYLOAD
-	imply NFC_T4T_NRFXLIB
-	imply NFC_THREAD_CALLBACK
+	select NFC_T4T_NRFXLIB
+	select NFC_THREAD_CALLBACK
 	imply NFC_OWN_THREAD
-	imply NFC_NDEF
-	imply NFC_NDEF_MSG
-	imply NFC_NDEF_RECORD
-	imply NFC_NDEF_URI_REC
-	imply NFC_NDEF_URI_MSG
+	select NFC_NDEF
+	select NFC_NDEF_MSG
+	select NFC_NDEF_RECORD
+	select NFC_NDEF_URI_REC
+	select NFC_NDEF_URI_MSG
 	help
 	  On nRF Connect platforms, only the Commissionee role is supported. The on-chip
 	  NFCT peripheral is used exclusively by NFCCommissioningManagerImpl, which computes
