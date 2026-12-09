@@ -69,7 +69,6 @@ void ConfigurationManagerImpl::TotalOperationalHoursTimerCallback(TimerHandle_t 
 
 CHIP_ERROR ConfigurationManagerImpl::Init()
 {
-    CHIP_ERROR err;
     uint32_t rebootCount;
 
 #ifdef CONFIG_NVS_ENCRYPTION
@@ -81,22 +80,19 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer,
                      "CONFIG_NVS_ENCRYPTION is enabled, but no partition with subtype nvs_keys found in the partition table.");
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_read_security_cfg(key_part, &cfg);
     if (esp_err == ESP_ERR_NVS_KEYS_NOT_INITIALIZED)
     {
         ChipLogError(DeviceLayer, "NVS key partition empty");
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
     else if (esp_err != ESP_OK)
     {
         ChipLogError(DeviceLayer, "Failed to read NVS security cfg, err:0x%02x", esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     // Securely initialize the nvs partitions,
@@ -106,8 +102,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_FACTORY_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_secure_init_partition(CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION, &cfg);
@@ -115,8 +110,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_secure_init_partition(CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION, &cfg);
@@ -124,8 +118,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_secure_init_partition(CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION, &cfg);
@@ -133,52 +126,40 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 #else
     // Initialize the nvs partitions,
     // nvs_flash_init_partition() will initialize the partition only if it is not already initialized.
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_FACTORY_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_FACTORY_NAMESPACE_PARTITION)));
 
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION)));
 
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION)));
 
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION)));
 #endif
 
     // Force initialization of NVS namespaces if they doesn't already exist.
-    err = ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipFactory);
-    SuccessOrExit(err);
-    err = ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipConfig);
-    SuccessOrExit(err);
-    err = ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipCounters);
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipFactory));
+    ReturnErrorOnFailure(ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipConfig));
+    ReturnErrorOnFailure(ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipCounters));
 
     if (ESP32Config::ConfigValueExists(ESP32Config::kCounterKey_RebootCount))
     {
-        err = GetRebootCount(rebootCount);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(GetRebootCount(rebootCount));
 
-        err = StoreRebootCount(rebootCount + 1);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(StoreRebootCount(rebootCount + 1));
     }
     else
     {
         // The first boot after factory reset of the Node.
-        err = StoreRebootCount(1);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(StoreRebootCount(1));
     }
 
     if (CHIP_NO_ERROR != GetTotalOperationalHours(mTotalOperationalHours))
     {
-        err = StoreTotalOperationalHours(mTotalOperationalHours);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(StoreTotalOperationalHours(mTotalOperationalHours));
     }
 
     {
@@ -190,26 +171,20 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
         TimerHandle_t timerHandle = xTimerCreate("tOpHrs", reloadPeriod, pdPASS, nullptr, TotalOperationalHoursTimerCallback);
         if (timerHandle == nullptr)
         {
-            err = CHIP_ERROR_NO_MEMORY;
-            ExitNow(ChipLogError(DeviceLayer, "total operational hours Timer creation failed"));
+            ChipLogError(DeviceLayer, "total operational hours Timer creation failed");
+            return CHIP_ERROR_NO_MEMORY;
         }
 
         BaseType_t timerStartStatus = xTimerStart(timerHandle, 0);
         if (timerStartStatus == pdFAIL)
         {
-            err = CHIP_ERROR_INTERNAL;
-            ExitNow(ChipLogError(DeviceLayer, "total operational hours Timer start failed"));
+            ChipLogError(DeviceLayer, "total operational hours Timer start failed");
+            return CHIP_ERROR_INTERNAL;
         }
     }
 
     // Initialize the generic implementation base class.
-    err = Internal::GenericConfigurationManagerImpl<ESP32Config>::Init();
-    SuccessOrExit(err);
-
-    err = CHIP_NO_ERROR;
-
-exit:
-    return err;
+    return Internal::GenericConfigurationManagerImpl<ESP32Config>::Init();
 }
 
 CHIP_ERROR ConfigurationManagerImpl::GetRebootCount(uint32_t & rebootCount)
@@ -276,7 +251,7 @@ CHIP_ERROR ConfigurationManagerImpl::GetLocationCapability(uint8_t & location)
 
     return err;
 #else
-    location       = static_cast<uint8_t>(chip::app::Clusters::GeneralCommissioning::RegulatoryLocationTypeEnum::kIndoor);
+    location = static_cast<uint8_t>(chip::app::Clusters::GeneralCommissioning::RegulatoryLocationTypeEnum::kIndoor);
     return CHIP_NO_ERROR;
 #endif // CONFIG_ENABLE_ESP32_LOCATIONCAPABILITY
 }
