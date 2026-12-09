@@ -100,6 +100,7 @@ jobs:
                   filters: |
                       cirque_tests:
                         - 'src/test_driver/linux-cirque/**'
+                        - 'third_party/cirque/repo'
                         - '.github/workflows/unit_integration_test.yaml'
             - name: Run Cirque Python unit tests
               if: steps.changed_paths.outputs.cirque_tests == 'true'

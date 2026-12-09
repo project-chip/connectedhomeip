@@ -643,6 +643,36 @@ class TestCHIPTestBase(unittest.TestCase):
             home.save_device_logs(deadline=None)
             keys_mock.assert_called_once_with(tmpdir)
 
+    def test_save_thread_network_keys_skips_none_thread_capability(self):
+        home = self._make_home()
+        home.thread_devices = []
+        home.non_ap_devices = [
+            {"id": "dev-none-0001", "type": "CHIPEndDevice", "capability": {"Thread": None}},
+            {"id": "dev-real-0002", "type": "CHIPEndDevice", "capability": {"Thread": {}}},
+        ]
+        queried_ids = []
+
+        def _record_exec(device_id, cmd, **kwargs):
+            queried_ids.append(device_id)
+            return {"return_code": 0, "output": ""}
+
+        fake_thread_keys = mock.MagicMock()
+        fake_thread_keys.parse_ot_ctl_output.return_value = {}
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_record_exec), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+                ):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual(queried_ids, ["dev-real-0002"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
