@@ -45,6 +45,11 @@ SimulatedBasicVideoPlayer::SimulatedBasicVideoPlayer(const Context & context) :
 void SimulatedBasicVideoPlayer::OnOffStartup(bool on)
 {
     ChipLogProgress(AppServer, "SimulatedBasicVideoPlayer: started %s", on ? "on" : "off");
+    if (!on)
+    {
+        // Set directly: the cluster getters are not valid until registration completes.
+        mPlaybackState = PlaybackStateEnum::kNotPlaying;
+    }
 }
 
 void SimulatedBasicVideoPlayer::OnOnOffChanged(bool on)

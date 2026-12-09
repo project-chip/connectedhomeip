@@ -407,6 +407,27 @@ TEST_F(TestSimulatedBasicVideoPlayer, TurningOffStopsPlaybackAndRejectsRequests)
     EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kSuccess);
 }
 
+TEST_F(TestSimulatedBasicVideoPlayer, RegisteringWithStoredOffStopsPlayback)
+{
+    using namespace MediaPlayback::Commands;
+
+    EXPECT_EQ(Playback<Play::Type>(), MediaPlayback::StatusEnum::kSuccess);
+    mPlayer.Unregister(mProvider);
+
+    // Store OnOff = false for the endpoint without mPlayer seeing the change.
+    {
+        SimulatedBasicVideoPlayer other({ mTimerDelegate });
+        ASSERT_SUCCESS(other.Register(kEndpoint, mProvider));
+        EXPECT_SUCCESS(other.OnOffCluster().SetOnOff(false));
+        other.Unregister(mProvider);
+    }
+
+    // mPlayer still remembers Playing, but a player that starts off must not be playing.
+    ASSERT_SUCCESS(mPlayer.Register(kEndpoint, mProvider));
+    EXPECT_FALSE(mPlayer.OnOffCluster().GetOnOff());
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+}
+
 TEST_F(TestSimulatedBasicVideoPlayer, AvailableCommandsFollowOnOff)
 {
     using namespace MediaPlayback::Commands;
