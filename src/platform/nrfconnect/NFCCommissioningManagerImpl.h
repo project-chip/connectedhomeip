@@ -35,6 +35,7 @@
 
 #include <nfc_t4t_lib.h>
 
+#include <atomic>
 #include <cstdint>
 
 namespace chip {
@@ -65,6 +66,11 @@ public:
     {
         return mHasOnboardingPayload && mRawIsoDepStarted && !mBlockMatterAidSelection && !mNfcEmulationPausedForFailSafe;
     }
+
+    /**
+     * Generates the device's onboarding payload and schedules the start of NFC tag emulation
+     * on the Matter thread, so it takes place once the fabric table is loaded.
+     */
     CHIP_ERROR ConfigureOnboardingPayload();
 
     // Maximum size of the NDEF message (URI record) served by the NDEF Tag Application's NDEF
@@ -92,7 +98,7 @@ private:
     /** Stops NFC tag emulation once the device has been successfully commissioned. */
     void HandleCommissioningComplete();
 
-    /** Starts NFC tag emulation once the server is up and the device has no fabrics yet. */
+    /** Starts NFC tag emulation if the device has no fabrics yet. Must run after the fabric table is loaded. */
     void StartNfcCommissioning();
 
     static void ScheduledStartNfcCommissioning(intptr_t arg);
@@ -269,8 +275,9 @@ private:
      * to the NFC reader, used to support large message transfers with APDU fragmenting.
      *
      * @param le The maximum number of bytes to send in this chunk.
+     * @return 0 if successful, otherwise a negative error code. On failure the message stays buffered.
      */
-    void SendOutgoingMessageChunk(size_t le);
+    int SendOutgoingMessageChunk(size_t le);
 
     /**
      * Resets all session state and internal buffers for the NFC commissioning manager,
@@ -313,7 +320,7 @@ private:
     // ===== Members for internal use
 
     Transport::NFCBase * mNFCBase            = nullptr;
-    bool mRawIsoDepStarted                   = false;
+    std::atomic<bool> mRawIsoDepStarted      = false;
     SelectedApplication mSelectedApplication = SelectedApplication::kNone;
     SelectedFile mSelectedFile               = SelectedFile::kNone;
     size_t mPendingResponseLe                = 0;
@@ -322,6 +329,8 @@ private:
     uint8_t mApduBuffer[kMaxApduSize];
     size_t mApduLength        = 0;
     size_t mApduFragmentCount = 0;
+    // Set when the command APDU being received exceeds mApduBuffer: its remaining fragments are dropped.
+    bool mApduOverflow = false;
     System::PacketBufferHandle mIncomingMessage;
     uint16_t mIncomingExpectedLength = 0;
     uint16_t mIncomingReceivedLength = 0;
@@ -334,19 +343,24 @@ private:
     // 4 Tag specification.
     uint8_t mNdefFileBuffer[kNdefFileBufferSize] = { 0x00, 0x00 };
     size_t mNdefFileLength                       = 2;
-    bool mHasOnboardingPayload                   = false;
+    std::atomic<bool> mHasOnboardingPayload      = false;
+
+    // Incremented whenever the session state is reset, so that incoming messages queued for the Matter
+    // thread by an earlier NFC activation can be discarded. Protected by the session mutex.
+    uint32_t mSessionGeneration = 0;
 
     // Set once an incoming message has been fully reassembled and handed off to the Matter stack.
     bool mAwaitingApplicationResponse = false;
 
     // While set, NDEF reads and new Matter AID selections are rejected, and the
     // onboarding payload is cleared, so a second NFC tap cannot restart commissioning
-    // during fail-safe rollback.
-    bool mBlockMatterAidSelection = false;
+    // during fail-safe rollback. Atomic, as it is accessed from both the Matter and NFC threads.
+    std::atomic<bool> mBlockMatterAidSelection = false;
 
     // Set when tag emulation is stopped during fail-safe rollback. While set, all NFC
     // callbacks are ignored to avoid corrupting the NFC platform ring buffer on re-tap.
-    bool mNfcEmulationPausedForFailSafe = false;
+    // Atomic, as it is accessed from both the Matter and NFC threads.
+    std::atomic<bool> mNfcEmulationPausedForFailSafe = false;
 };
 
 /**
