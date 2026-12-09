@@ -210,7 +210,8 @@ void SimulatedBasicVideoPlayer::KeypadInputDelegate::HandleSendKey(
 uint32_t SimulatedBasicVideoPlayer::KeypadInputDelegate::GetFeatureMap(EndpointId endpoint)
 {
     using Clusters::KeypadInput::Feature;
-    return to_underlying(Feature::kNavigationKeyCodes) | to_underlying(Feature::kLocationKeys) | to_underlying(Feature::kNumberKeys);
+    return to_underlying(Feature::kNavigationKeyCodes) | to_underlying(Feature::kLocationKeys) |
+        to_underlying(Feature::kNumberKeys);
 }
 
 } // namespace app

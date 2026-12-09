@@ -131,8 +131,8 @@ bool HasServerCluster(CodeDrivenDataModelProvider & provider, EndpointId endpoin
     return false;
 }
 
-std::optional<MediaPlayback::StatusEnum> PlaybackStatus(
-    const ClusterTester::InvokeResult<MediaPlayback::Commands::PlaybackResponse::DecodableType> & result)
+std::optional<MediaPlayback::StatusEnum>
+PlaybackStatus(const ClusterTester::InvokeResult<MediaPlayback::Commands::PlaybackResponse::DecodableType> & result)
 {
     VerifyOrReturnValue(result.IsSuccess() && result.response.has_value(), std::nullopt);
     return result.response->status;

@@ -520,8 +520,7 @@ private:
         {
             RegisterCreator("basic-video-player", [this]() {
                 VerifyOrDie(mContext.has_value());
-                return MakeDevice<SimulatedBasicVideoPlayer>(
-                    BasicVideoPlayer::Context{ .timerDelegate = mContext->timerDelegate });
+                return MakeDevice<SimulatedBasicVideoPlayer>(BasicVideoPlayer::Context{ .timerDelegate = mContext->timerDelegate });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_BATTERY_STORAGE)

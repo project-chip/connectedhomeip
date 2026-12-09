@@ -33,7 +33,9 @@ namespace app {
 ///
 /// Play, Pause and Stop are rejected with InvalidStateForCommand while OnOff is false.
 /// The Play, Pause and Stop keys of the Keypad Input cluster follow the same table.
-class SimulatedBasicVideoPlayer : private Clusters::OnOffDelegate, private Clusters::MediaPlayback::Delegate, public BasicVideoPlayer
+class SimulatedBasicVideoPlayer : private Clusters::OnOffDelegate,
+                                  private Clusters::MediaPlayback::Delegate,
+                                  public BasicVideoPlayer
 {
 public:
     explicit SimulatedBasicVideoPlayer(const Context & context);
