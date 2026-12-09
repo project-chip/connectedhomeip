@@ -291,7 +291,7 @@ void BLEManagerImpl::BleAdvTimeoutHandler(System::Layer *, void *)
         ChipLogProgress(DeviceLayer, "bleAdv Timeout : Start extended advertisement");
         BLEMgrImpl().mFlags.Set(Flags::kAdvertising);
         BLEMgrImpl().mFlags.Set(Flags::kExtAdvertisingEnabled);
-        BLEMgr().SetAdvertisingMode(BLEAdvertisingMode::kSlowAdvertising);
+        LogErrorOnFailure(BLEMgr().SetAdvertisingMode(BLEAdvertisingMode::kSlowAdvertising));
         BLEMgrImpl().mFlags.Set(Flags::kAdvertisingRefreshNeeded, 1);
     }
 #endif
@@ -1235,6 +1235,14 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
         return err;
     }
 
+    chip::Ble::ChipBLEDeviceIdentificationInfo deviceIdInfo;
+    err = ConfigurationMgr().GetBLEDeviceIdentificationInfo(deviceIdInfo);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(DeviceLayer, "GetBLEDeviceIdentificationInfo(): %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
+    }
+
 #if CHIP_DEVICE_CONFIG_EXT_ADVERTISING
     // Check for extended advertisement interval and redact VID/PID if past the initial period.
     if (mFlags.Has(Flags::kExtAdvertisingEnabled))
@@ -1264,14 +1272,6 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     advData[index++] = CHIP_ADV_DATA_TYPE_SERVICE_DATA; // AD type: (Service Data - 16-bit UUID)
     advData[index++] = ShortUUID_CHIPoBLEService[0];    // AD value
     advData[index++] = ShortUUID_CHIPoBLEService[1];    // AD value
-
-    chip::Ble::ChipBLEDeviceIdentificationInfo deviceIdInfo;
-    err = ConfigurationMgr().GetBLEDeviceIdentificationInfo(deviceIdInfo);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(DeviceLayer, "GetBLEDeviceIdentificationInfo(): %" CHIP_ERROR_FORMAT, err.Format());
-        return err;
-    }
 
     VerifyOrReturnError(index + sizeof(deviceIdInfo) <= sizeof(advData), CHIP_ERROR_OUTBOUND_MESSAGE_TOO_BIG);
     memcpy(&advData[index], &deviceIdInfo, sizeof(deviceIdInfo));
@@ -1650,7 +1650,7 @@ void BLEManagerImpl::HandleTXCharCCCDWrite(esp_ble_gatts_cb_param_t * param)
                   param->write.len);
 
     // Find the connection state record.
-    conState = GetConnectionState(param->read.conn_id);
+    conState = GetConnectionState(param->write.conn_id);
     VerifyOrExit(conState != NULL, err = CHIP_ERROR_NO_MEMORY);
 
     // Disallow long writes.
