@@ -407,7 +407,6 @@ jobs:
                   sudo apt-get install -y \
                     podman \
                     uidmap \
-                    tigervnc-standalone-server \
                     socat \
                     psmisc \
                     python3-pip \

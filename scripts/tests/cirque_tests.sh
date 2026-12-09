@@ -57,6 +57,33 @@ elif [[ "$CIRQUE_CONTAINER_RUNTIME" = "auto" && "$(basename "$CONTAINER_CLI")" =
 fi
 export CIRQUE_CONTAINER_RUNTIME CONTAINER_CLI
 
+# Resolve DOCKER_HOST for Podman when unset so docker-py and Flask children
+# connect to the rootless Podman socket without requiring manual exports.
+if [[ -z "${DOCKER_HOST:-}" && ("$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman") ]]; then
+    if [[ -n "${CIRQUE_PODMAN_SOCKET:-}" ]]; then
+        if [[ "$CIRQUE_PODMAN_SOCKET" == *"://"* ]]; then
+            DOCKER_HOST="$CIRQUE_PODMAN_SOCKET"
+        else
+            DOCKER_HOST="unix://$CIRQUE_PODMAN_SOCKET"
+        fi
+    else
+        DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock"
+    fi
+    export DOCKER_HOST
+fi
+
+# Sudo-free Python virtual environment resolution:
+# Prepend CIRQUE_VENV/bin to PATH whenever a Cirque venv already exists (and
+# CIRQUE_USE_VENV is not explicitly 0) so bootstrap, run_test, and Flask
+# invocations pick up the venv's python3 and flask automatically.
+CIRQUE_VENV=${CIRQUE_VENV:-${VIRTUAL_ENV:-$HOME/.cache/cirque-venv}}
+if [[ "${CIRQUE_USE_VENV:-}" != "0" && -x "$CIRQUE_VENV/bin/python3" ]]; then
+    case ":$PATH:" in
+        *":$CIRQUE_VENV/bin:"*) ;;
+        *) export PATH="$CIRQUE_VENV/bin:$PATH" ;;
+    esac
+fi
+
 # The image build will clone its own ot-br-posix checkout due to limitations of git submodule.
 # Using the same ot-br-posix version as chip
 OPENTHREAD=$REPO_DIR/third_party/openthread/repo
@@ -324,15 +351,69 @@ function cirquetest_cachekeyhash() {
     cirquetest_cachekey | shasum | awk '{ print $1 }'
 }
 
+function __cirquetest_should_use_venv() {
+    if [[ "${CIRQUE_USE_VENV:-}" = "1" || -n "${VIRTUAL_ENV:-}" ]]; then
+        return 0
+    fi
+    if [[ "${CIRQUE_USE_VENV:-}" = "0" ]]; then
+        return 1
+    fi
+    if [[ "$(id -u)" -ne 0 || "$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman" ]]; then
+        return 0
+    fi
+    return 1
+}
+
+function __cirquetest_check_host_deps() {
+    if ! command -v socat >/dev/null 2>&1; then
+        echo "ERROR: 'socat' is required for Cirque runtime. Please install socat." >&2
+        return 1
+    fi
+    if ! command -v Xvnc >/dev/null 2>&1; then
+        echo "WARNING: 'Xvnc' not found; continuing without VNC support (only needed for Xvnc capability)." >&2
+    fi
+}
+
+function __cirquetest_bootstrap_python() {
+    local cirque_repo="$REPO_DIR/third_party/cirque/repo"
+    if __cirquetest_should_use_venv; then
+        __cirquetest_check_host_deps
+        if [[ ! -x "$CIRQUE_VENV/bin/python3" ]]; then
+            mkdir -p "$(dirname "$CIRQUE_VENV")"
+            python3 -m venv --system-site-packages "$CIRQUE_VENV"
+        fi
+        case ":$PATH:" in
+            *":$CIRQUE_VENV/bin:"*) ;;
+            *) export PATH="$CIRQUE_VENV/bin:$PATH" ;;
+        esac
+        local venv_python="$CIRQUE_VENV/bin/python3"
+        # Isolate from ~/.local so stale user-site packages do not shadow the venv,
+        # while --system-site-packages keeps apt-installed gi/dbus available.
+        PYTHONNOUSERSITE=1 "$venv_python" -m pip install pycodestyle==2.5.0 wheel 'setuptools<82'
+        (
+            cd "$cirque_repo"
+            PYTHONNOUSERSITE=1 NO_GRPC=1 "$venv_python" -m pip install --no-deps --no-build-isolation -e .
+        )
+        PYTHONNOUSERSITE=1 "$venv_python" -m pip install -r "$cirque_repo/requirements_nogrpc.txt"
+    else
+        (
+            cd "$cirque_repo"
+            pip3 install --break-system-packages pycodestyle==2.5.0 wheel
+            make NO_GRPC=1 CONTAINER_CLI="$CONTAINER_CLI" install -j
+            pip3 install --break-system-packages -r requirements_nogrpc.txt
+        )
+    fi
+}
+
 function cirquetest_bootstrap() {
     set -ex
 
+    __cirquetest_bootstrap_python
+
     cd "$REPO_DIR"/third_party/cirque/repo
-    pip3 install --break-system-packages pycodestyle==2.5.0 wheel
-
-    make NO_GRPC=1 CONTAINER_CLI="$CONTAINER_CLI" install -j
-
-    git config --global --add safe.directory /home/runner/work/connectedhomeip/connectedhomeip
+    if [[ -d /home/runner/work/connectedhomeip/connectedhomeip ]]; then
+        git config --global --add safe.directory /home/runner/work/connectedhomeip/connectedhomeip
+    fi
 
     local cirque_base_dir="$REPO_DIR/integrations/docker/images/stage-2/chip-cirque-device-base"
     local base_version
@@ -391,7 +472,6 @@ function cirquetest_bootstrap() {
     DOCKER_BUILD_VERSION="$build_version" CONTAINER_CLI="$CONTAINER_CLI" "$cirque_base_dir/build.sh" "${build_args[@]}"
 
     __cirquetest_build_ot_lazy
-    pip3 install --break-system-packages -r requirements_nogrpc.txt
 
     echo "OpenThread Version: $OPENTHREAD_CHECKOUT"
     echo "ot-br-posix Version: $OT_BR_POSIX_CHECKOUT"
@@ -559,16 +639,18 @@ function cirquetest_run_android_tests() {
     __cirquetest_run_tests "${CIRQUE_ANDROID_TESTS[@]}"
 }
 
-subcommand=$1
-shift
+if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then
+    subcommand=$1
+    shift
 
-case $subcommand in
-    *)
-        cirquetest_"$subcommand" "$@"
-        exitcode=$?
-        if ((exitcode == 127)); then
-            echo "Unknown command: $subcommand" >&2
-        fi
-        exit "$exitcode"
-        ;;
-esac
+    case $subcommand in
+        *)
+            cirquetest_"$subcommand" "$@"
+            exitcode=$?
+            if ((exitcode == 127)); then
+                echo "Unknown command: $subcommand" >&2
+            fi
+            exit "$exitcode"
+            ;;
+    esac
+fi
