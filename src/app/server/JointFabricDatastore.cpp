@@ -2910,9 +2910,9 @@ CHIP_ERROR JointFabricDatastore::StartAclEntrySync(NodeId nodeId, uint16_t listI
     }
 
     // The result applies only if the entry is still being added or removed as when the sync started.
-    auto sameOperation  = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
-    auto onDone         = [this, nodeId, match, sameOperation, removal, sentValue = it->ACLEntry,
-                           operation = NodeSyncOperation(nodeId)](CHIP_ERROR syncErr) {
+    auto sameOperation = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
+    auto onDone        = [this, nodeId, match, sameOperation, removal, sentValue = it->ACLEntry,
+                   operation = NodeSyncOperation(nodeId)](CHIP_ERROR syncErr) {
         VerifyOrReturn(IsCurrentNodeSyncOperation(nodeId, operation));
         if (syncErr != CHIP_NO_ERROR)
         {
@@ -2981,34 +2981,34 @@ CHIP_ERROR JointFabricDatastore::StartEntrySync(std::vector<Entry> & entries, No
                                         : Clusters::JointFabricDatastore::DatastoreStateEnum::kPending;
 
     // The result applies only if the entry is still being added or removed as when the sync started.
-    auto sameOperation  = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
-    auto onDone =
-        [this, &entries, nodeId, sameOperation, removal, revision, operation = NodeSyncOperation(nodeId)](CHIP_ERROR syncErr) {
-            VerifyOrReturn(IsCurrentNodeSyncOperation(nodeId, operation));
-            if (syncErr != CHIP_NO_ERROR)
+    auto sameOperation = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
+    auto onDone        = [this, &entries, nodeId, sameOperation, removal, revision,
+                   operation = NodeSyncOperation(nodeId)](CHIP_ERROR syncErr) {
+        VerifyOrReturn(IsCurrentNodeSyncOperation(nodeId, operation));
+        if (syncErr != CHIP_NO_ERROR)
+        {
+            // Recorded even if the entry has been marked for another sync since, which still runs: the node holds
+            // neither value, and StartEndpointGroupEntrySync holds back a group add while its key set has failed.
+            detail::MarkEntrySyncFailedIfFound(entries, sameOperation, syncErr);
+        }
+        else if (removal)
+        {
+            auto entry = std::find_if(entries.begin(), entries.end(), sameOperation);
+            if (entry != entries.end())
             {
-                // Recorded even if the entry has been marked for another sync since, which still runs: the node holds
-                // neither value, and StartEndpointGroupEntrySync holds back a group add while its key set has failed.
-                detail::MarkEntrySyncFailedIfFound(entries, sameOperation, syncErr);
+                entries.erase(entry);
             }
-            else if (removal)
-            {
-                auto entry = std::find_if(entries.begin(), entries.end(), sameOperation);
-                if (entry != entries.end())
-                {
-                    entries.erase(entry);
-                }
-            }
-            else
-            {
-                // An entry marked for another sync since has a newer value than the one the node now holds, which the
-                // queued sync sends.
-                detail::MarkEntryCommittedIfFound(entries, [&sameOperation, revision](const auto & entry) {
-                    return sameOperation(entry) && entry.syncRevision == revision;
-                });
-            }
-            FinishNodeSync(nodeId);
-        };
+        }
+        else
+        {
+            // An entry marked for another sync since has a newer value than the one the node now holds, which the
+            // queued sync sends.
+            detail::MarkEntryCommittedIfFound(entries, [&sameOperation, revision](const auto & entry) {
+                return sameOperation(entry) && entry.syncRevision == revision;
+            });
+        }
+        FinishNodeSync(nodeId);
+    };
     SetNodeSyncTimeoutHandler(nodeId, onDone);
     CHIP_ERROR startErr = mDelegate->SyncNode(nodeId, payload, std::move(onDone));
     if (startErr != CHIP_NO_ERROR)
