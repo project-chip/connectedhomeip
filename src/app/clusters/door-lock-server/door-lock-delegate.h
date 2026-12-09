@@ -232,8 +232,9 @@ public:
      * Must succeed even for unoccupied slots (userStatus == kAvailable), the
      * slot content is only populated for occupied ones.
      *
-     * @param[in] userIndex user index as on the wire (0 is the invalid index),
-     *            guaranteed within NumberOfTotalUsersSupported when valid
+     * @param[in] userIndex user index as received on the wire, with
+     *            UserIndex::IsValid() marking valid slots; guaranteed within
+     *            NumberOfTotalUsersSupported when valid
      * @param[out] user the user record
      * @retval true if the user index is within the application database
      */
@@ -246,7 +247,8 @@ public:
      * an empty name, 0 uniqueId, kAvailable status, kUnrestrictedUser type,
      * kSingle credential rule and no credentials.
      *
-     * @param[in] userIndex user index as on the wire (0 is the invalid index).
+     * @param[in] userIndex user index as on the wire, with
+     *            `UserIndex::IsValid()` marking valid slots.
      */
     virtual bool SetUser(UserIndex userIndex, FabricIndex creator, FabricIndex modifier, const CharSpan & userName,
                          uint32_t uniqueId, UserStatusEnum userStatus, UserTypeEnum userType, CredentialRuleEnum credentialRule,
@@ -254,6 +256,20 @@ public:
     {
         return false;
     }
+
+    /**
+     * @brief Remove a user record together with its credentials and schedules.
+     *
+     * The cluster clears a user through this single call and does not clear
+     * associated credentials or schedules separately. On failure, return false
+     * and leave the user, credentials, and schedules unchanged. Clearing an
+     * available slot is a no-op that returns true.
+     *
+     * @param[in] userIndex user index as received on the wire
+     * @retval true all affected records were removed (or slot was already available)
+     * @retval false all records were left unchanged
+     */
+    virtual bool ClearUser(UserIndex userIndex) { return false; }
 
     // ---- Credential storage ------------------------------------------------------
 
@@ -273,11 +289,6 @@ public:
     /**
      * @brief Create/modify/clear a credential. A status of kAvailable deletes
      * the credential (credential data may be an empty span then).
-     *
-     * When a set of credentials is deleted as part of clearing a user record,
-     * the delegate should treat the batch atomically: on a failure, restoring
-     * the already deleted credentials keeps the user record and its credential
-     * set from diverging.
      */
     virtual bool SetCredential(CredentialIndex credentialIndex, FabricIndex creator, FabricIndex modifier,
                                DlCredentialStatus credentialStatus, CredentialTypeEnum credentialType,
@@ -289,7 +300,8 @@ public:
     // ---- Schedules -----------------------------------------------------------------
     //
     // Schedule indices are carried by ScheduleIndex, user indices by UserIndex
-    // (both as on the wire, 0 means the invalid index). GetSchedule must return
+    // (both as on the wire; SlotIndex/UserIndex carry their own invalid value).
+    // GetSchedule must return
     // DlStatus::kNotFound when the requested slot is not occupied, and
     // SetSchedule clears the slot when called with DlScheduleStatus::kAvailable.
 
