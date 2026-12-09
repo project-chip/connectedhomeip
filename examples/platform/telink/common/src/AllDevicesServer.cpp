@@ -42,6 +42,9 @@
 #if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
 #include "AllDevicesAirQualitySensor.h"
 #endif
+#if ALL_DEVICES_ENABLE_THERMOSTAT
+#include "AllDevicesThermostat.h"
+#endif
 #include <device/api/Interface.h>
 #include <device/api/allocator/ConsecutiveEndpointIdAllocator.h>
 #include <device/api/allocator/EndpointIdAllocator.h>
@@ -220,6 +223,10 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
 
 #if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
     RegisterAirQualitySensors(deviceFactory, gTimerDelegate, gIdentifyDelegate);
+#endif
+
+#if ALL_DEVICES_ENABLE_THERMOSTAT
+    RegisterThermostat(deviceFactory, Server::GetInstance().GetFabricTable(), gGroupDataProvider, gTimerDelegate);
 #endif
 
 #if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
