@@ -505,6 +505,7 @@ source_set("platform_config_header") {
   sources = [ "../include/platform/CHIPDeviceConfig.h" ]
 
   deps = [ ":platform_buildconfig" ]
+  public_deps = [ "${chip_root}/src/app/icd/server:icd-server-config" ]
 }
 
 if (chip_device_platform != "none") {
