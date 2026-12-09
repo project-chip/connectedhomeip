@@ -1233,7 +1233,6 @@ jobs:
             image: ghcr.io/project-chip/chip-build:211
             volumes:
                 - /var/run/nsc/:/var/run/nsc/
-                - /nsc/bin/:/nsc/bin/:ro
             env:
                 NSC_TOKEN_FILE: ${{ env.NSC_TOKEN_FILE }}
                 NAMESPACE_ACTIONS_RESULTS_URL: ${{ env.NAMESPACE_ACTIONS_RESULTS_URL }}
@@ -1263,6 +1262,11 @@ jobs:
 
             - name: Set up a IPV6 known environment
               uses: ./.github/actions/add-ipv6
+
+            - name: Set up Namespace CLI
+              uses: namespacelabs/nscloud-setup@v0
+              env:
+                NSC_DOCKER_LOGIN: "1"
 
             - name: Download artifacts for running
               uses: namespace-actions/download-artifact@v3
