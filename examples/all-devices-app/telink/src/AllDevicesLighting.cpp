@@ -15,13 +15,27 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-#include "AllDevicesLighting.h"
-#include "AllDevicesLight.h"
 
+#include "AllDevicesLighting.h"
+#include "AllDevicesLightOutput.h"
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT
+#include <device/capabilities/on-off-load/impl/LoggingOnOffDelegate.h>
+#include <device/types/on-off-light/OnOffLight.h>
+#endif
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT
+#include <device/types/dimmable-light/DimmableLight.h>
+#endif
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+#include <device/capabilities/dimmable-load/impl/LoggingDimmableDelegate.h>
+#endif
 #if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
 #include "ColorFormat.h"
 #include <device/capabilities/color-light/impl/ColorConverter.h>
+#endif
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT
 #include <device/types/color-temperature-light/ColorTemperatureLight.h>
+#endif
+#if ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
 #include <device/types/extended-color-light/ExtendedColorLight.h>
 #endif
 #include <lib/support/CodeUtils.h>
@@ -33,6 +47,67 @@ namespace all_devices {
 namespace {
 
 Clusters::OnOffLightingCluster * gOnOffCluster = nullptr;
+
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT
+class TelinkOnOffLight : private LoggingOnOffDelegate, public OnOffLight
+{
+public:
+    explicit TelinkOnOffLight(const Context & context) : OnOffLight(*this, *this, context.identifyDelegate, context) {}
+
+private:
+    void OnOffStartup(bool on) override
+    {
+        LoggingOnOffDelegate::OnOffStartup(on);
+        SetLightOutput(on, kMaxLightLevel);
+    }
+
+    void OnOnOffChanged(bool on) override
+    {
+        LoggingOnOffDelegate::OnOnOffChanged(on);
+        SetLightOutput(on, kMaxLightLevel);
+    }
+};
+#endif
+
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT
+class TelinkDimmableLight : private LoggingDimmableDelegate, public DimmableLight
+{
+public:
+    TelinkDimmableLight(const Context & context, const Config & config) :
+        DimmableLight(context,
+                      Delegates{
+                          .onOff        = *this,
+                          .levelControl = *this,
+                          .effect       = *this,
+                          .identify     = context.identifyDelegate,
+                      },
+                      config)
+    {}
+private:
+    void OnOffStartup(bool on) override
+    {
+        LoggingOnOffDelegate::OnOffStartup(on);
+        mOn = on;
+        SetLightOutput(mOn, mLevel);
+    }
+
+    void OnOnOffChanged(bool on) override
+    {
+        LoggingOnOffDelegate::OnOnOffChanged(on);
+        mOn = on;
+        SetLightOutput(mOn, mLevel);
+    }
+
+    void OnLevelChanged(uint8_t level) override
+    {
+        LoggingDimmableDelegate::OnLevelChanged(level);
+        mLevel = level;
+        SetLightOutput(mOn, mLevel);
+    }
+    bool mOn       = false;
+    uint8_t mLevel = 0;
+};
+#endif
 
 template <typename Light, typename Getter, typename... Args>
 DeviceRegistrationEntry MakeLightingDevice(Getter getter, Args &&... args)

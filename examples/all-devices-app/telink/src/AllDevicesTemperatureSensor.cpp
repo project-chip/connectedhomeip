@@ -15,9 +15,10 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-#pragma once
 
+#include "AllDevicesTemperatureSensor.h"
 #include "SensorManagerCommon.h"
+
 #include <device/types/temperature-sensor/TemperatureSensor.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
@@ -25,6 +26,8 @@
 namespace chip {
 namespace app {
 namespace all_devices {
+
+namespace {
 
 class TelinkTemperatureSensor : public TimerContext, public TemperatureSensor
 {
@@ -36,7 +39,6 @@ public:
                               .maxMeasuredValue = DataModel::MakeNullable<int16_t>(SensorMgr().GetMaxMeasuredTempValue() * 100),
                           })
     {}
-
     ~TelinkTemperatureSensor() override { mTimerDelegate.CancelTimer(this); }
 
     CHIP_ERROR Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition = {}) override
@@ -45,7 +47,6 @@ public:
         ReturnErrorOnFailure(TemperatureSensor::Register(endpoint, provider, composition));
         return mTimerDelegate.StartTimer(this, kTemperatureMeasurementUpdateTimerPeriod);
     }
-
     void Unregister(CodeDrivenDataModelProvider & provider) override
     {
         mTimerDelegate.CancelTimer(this);
@@ -61,7 +62,6 @@ public:
             ChipLogError(AppServer, "Update of the Temperature clusters failed");
             return;
         }
-
         ChipLogProgress(AppServer, "Current temperature is (%d*0.01)°C", temperature);
         LogErrorOnFailure(TemperatureMeasurementCluster().SetMeasuredValue(DataModel::MakeNullable(temperature)));
         LogErrorOnFailure(mTimerDelegate.StartTimer(this, kTemperatureMeasurementUpdateTimerPeriod));
@@ -70,6 +70,15 @@ public:
 private:
     static constexpr System::Clock::Seconds16 kTemperatureMeasurementUpdateTimerPeriod = System::Clock::Seconds16(5);
 };
+
+} // namespace
+
+void RegisterTemperatureSensor(NoHooksDeviceFactory & deviceFactory, TimerDelegate & timerDelegate)
+{
+    deviceFactory.RegisterCreator("temperature-sensor", [&timerDelegate]() {
+        return NoHooksDeviceFactory::MakeDevice<TelinkTemperatureSensor>(timerDelegate);
+    });
+}
 
 } // namespace all_devices
 } // namespace app

@@ -56,6 +56,7 @@ target_sources(app PRIVATE
 target_sources(app PRIVATE
                src/AppTask.cpp
                src/DeviceTypeShell.cpp
+               src/AllDevicesDeviceSupport.cpp
                ${TELINK_COMMON}/common/src/AllDevicesServer.cpp
                ${TELINK_COMMON}/common/src/mainCommon.cpp
                ${TELINK_COMMON}/common/src/AppTaskCommon.cpp
@@ -71,6 +72,15 @@ target_sources(app PRIVATE
                ${TELINK_COMMON}/zephyr_ext/zephyr_pm_observer.c)
 if(ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR OR ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR OR ALL_DEVICES_ENABLE_THERMOSTAT)
   target_sources(app PRIVATE ${TELINK_COMMON}/common/src/SensorManagerCommon.cpp)
+endif()
+if(ALL_DEVICES_ENABLE_CONTACT_SENSOR)
+  target_sources(app PRIVATE src/AllDevicesContactSensor.cpp)
+endif()
+if(ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
+  target_sources(app PRIVATE src/AllDevicesTemperatureSensor.cpp)
+endif()
+if(ALL_DEVICES_ENABLE_WINDOW_COVERING)
+  target_sources(app PRIVATE src/AllDevicesWindowCovering.cpp)
 endif()
 if(ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR)
   target_sources(app PRIVATE src/AllDevicesAirQualitySensor.cpp)

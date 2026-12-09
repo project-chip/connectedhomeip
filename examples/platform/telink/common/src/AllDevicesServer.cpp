@@ -15,10 +15,9 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+
 #include "AllDevicesServer.h"
-#include "AllDevicesLight.h"
-#include "AllDevicesTemperatureSensor.h"
-#include "AllDevicesWindowCovering.h"
+#include "AllDevicesDeviceSupport.h"
 #include "AppTaskCommon.h"
 #include "FabricTableDelegate.h"
 #if CONFIG_CHIP_OTA_REQUESTOR
@@ -35,24 +34,11 @@
 #include <credentials/GroupDataProviderImpl.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <device-factory/DeviceFactory.h>
-#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
-    ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
-#include "AllDevicesLighting.h"
-#endif
-#if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
-#include "AllDevicesAirQualitySensor.h"
-#endif
-#if ALL_DEVICES_ENABLE_THERMOSTAT
-#include "AllDevicesThermostat.h"
-#endif
 #include <device/api/Interface.h>
 #include <device/api/allocator/ConsecutiveEndpointIdAllocator.h>
 #include <device/api/allocator/EndpointIdAllocator.h>
 #include <device/capabilities/identify/LoggingIdentifyDelegate.h>
 #include <device/types/root-node/RootNode.h>
-#if ALL_DEVICES_ENABLE_SMOKE_CO_ALARM
-#include <device/types/smoke-co-alarm/SmokeCoAlarm.h>
-#endif
 #include <platform/DeviceControlServer.h>
 #include <platform/DeviceInfoProvider.h>
 #include <platform/DeviceInstanceInfoProvider.h>
@@ -85,7 +71,6 @@ CommonCaseDeviceServerInitParams * gInitParams = nullptr;
 
 std::string gDeviceType;
 bool gServerStarted = false;
-
 DefaultAttributePersistenceProvider gAttributePersistenceProvider;
 DefaultSafeAttributePersistenceProvider gSafeAttributePersistenceProvider;
 Credentials::GroupDataProviderImpl gGroupDataProvider;
@@ -95,7 +80,6 @@ BindingHandler gBindingHandler;
 std::unique_ptr<CodeDrivenDataModelProvider> gDataModelProvider;
 std::unique_ptr<RootNode> gRootNodeDevice;
 std::unique_ptr<DeviceInterface> gConstructedDevice;
-BooleanStateSensor * gContactSensor = nullptr;
 #if CONFIG_CHIP_OTA_REQUESTOR
 Clusters::OTARequestorCluster * gOTARequestorCluster = nullptr;
 #endif
@@ -221,49 +205,8 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
 
     auto & deviceFactory = NoHooksDeviceFactory::GetInstance();
 
-#if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
-    RegisterAirQualitySensors(deviceFactory, gTimerDelegate, gIdentifyDelegate);
-#endif
-
-#if ALL_DEVICES_ENABLE_THERMOSTAT
-    RegisterThermostat(deviceFactory, Server::GetInstance().GetFabricTable(), gGroupDataProvider, gTimerDelegate);
-#endif
-
-#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
-    ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
-    RegisterLightingDevices(deviceFactory, gGroupDataProvider, Server::GetInstance().GetFabricTable(), gTimerDelegate,
-                            gIdentifyDelegate);
-#endif
-
-    if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
-    {
-        deviceFactory.RegisterCreator("contact-sensor", []() {
-            auto created =
-                NoHooksDeviceFactory::MakeDevice<BooleanStateSensor, DeviceRegistrationEntryOfConcreteType<BooleanStateSensor>>(
-                    gTimerDelegate, Span<const DataModel::DeviceTypeEntry>(&Device::Type::kContactSensor, 1));
-            gContactSensor = created.device.get();
-            return DeviceRegistrationEntry(std::move(created));
-        });
-    }
-
-    if constexpr (ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR)
-    {
-        deviceFactory.RegisterCreator("temperature-sensor", []() {
-            return NoHooksDeviceFactory::MakeDevice<TelinkTemperatureSensor>(gTimerDelegate);
-        });
-    }
-
-    if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING)
-    {
-        for (const auto & variant : WindowCoveringVariants())
-        {
-            deviceFactory.RegisterCreator(variant.name, [makeConfig = variant.makeConfig]() {
-                return NoHooksDeviceFactory::MakeDevice<TelinkWindowCovering>(
-                    WindowCovering::Context{ .timerDelegate = gTimerDelegate },
-                    SimulatedWindowCovering::Context{ .groupDataProvider = gGroupDataProvider }, makeConfig());
-            });
-        }
-    }
+    RegisterTelinkDevices(deviceFactory, gGroupDataProvider, Server::GetInstance().GetFabricTable(), gTimerDelegate,
+                          gIdentifyDelegate);
 
     if (!deviceFactory.IsValidDevice(gDeviceType))
     {
@@ -308,21 +251,7 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
                                                                                      static_cast<uint16_t>(gDeviceType.size())));
     }
 
-    if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING)
-    {
-        if (auto * windowCovering = TelinkWindowCovering::GetInstance(); windowCovering != nullptr)
-        {
-            windowCovering->UpdatePositionIndicators();
-        }
-    }
-
-    if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
-    {
-        if (gContactSensor != nullptr)
-        {
-            SetLightOutput(gContactSensor->BooleanState().GetStateValue(), kMaxLightLevel / 2);
-        }
-    }
+    InitTelinkDeviceHardware(gDeviceType, *gConstructedDevice);
 
     gServerStarted = true;
 
@@ -344,48 +273,9 @@ bool IsServerStarted()
 
 void HandleExampleAction(intptr_t)
 {
-#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT_SWITCH
-    if (gServerStarted && gDeviceType == "on-off-light-switch" && gConstructedDevice != nullptr)
+    if (gServerStarted && gConstructedDevice != nullptr)
     {
-        auto * lightSwitch = static_cast<OnOffLightSwitch *>(gConstructedDevice.get());
-        LogErrorOnFailure(lightSwitch->SendToggle());
-        return;
-    }
-#endif
-#if ALL_DEVICES_ENABLE_SMOKE_CO_ALARM
-    if (gServerStarted && gDeviceType == "smoke-co-alarm" && gConstructedDevice != nullptr)
-    {
-        auto * smokeCoAlarm = static_cast<SmokeCoAlarm *>(gConstructedDevice.get());
-        if (!smokeCoAlarm->GetSmokeCoAlarmCluster().RequestSelfTest())
-        {
-            ChipLogError(AppServer, "Manual self-test failed");
-        }
-        return;
-    }
-#endif
-#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
-    ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
-    if (gServerStarted)
-    {
-        HandleLightingAction();
-    }
-#endif
-#if ALL_DEVICES_ENABLE_AIR_QUALITY_SENSOR
-    if (gServerStarted)
-    {
-        HandleAirQualitySensorAction();
-    }
-#endif
-    if constexpr (ALL_DEVICES_ENABLE_CONTACT_SENSOR)
-    {
-        if (gServerStarted && gContactSensor != nullptr)
-        {
-            auto & booleanState = gContactSensor->BooleanState();
-            booleanState.SetStateValue(!booleanState.GetStateValue());
-            bool closed = booleanState.GetStateValue();
-            SetLightOutput(closed, kMaxLightLevel / 2);
-            ChipLogProgress(AppServer, "Contact state changed to %s", closed ? "CLOSED" : "OPEN");
-        }
+        HandleTelinkDeviceAction(gDeviceType, *gConstructedDevice);
     }
 }
 

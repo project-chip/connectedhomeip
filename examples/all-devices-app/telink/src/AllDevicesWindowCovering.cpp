@@ -15,14 +15,18 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-#pragma once
 
-#include "AllDevicesLight.h"
+#include "AllDevicesWindowCovering.h"
+#include "AllDevicesLightOutput.h"
+
 #include <device/types/window-covering/impl/SimulatedWindowCovering.h>
+#include <lib/support/CodeUtils.h>
 
 namespace chip {
 namespace app {
 namespace all_devices {
+
+namespace {
 
 class TelinkWindowCovering : public SimulatedWindowCovering
 {
@@ -38,7 +42,6 @@ public:
     }
 
     static TelinkWindowCovering * GetInstance() { return sInstance; }
-
     CHIP_ERROR Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition = {}) override
     {
         ReturnErrorOnFailure(SimulatedWindowCovering::Register(endpoint, provider, composition));
@@ -46,7 +49,6 @@ public:
         UpdatePositionIndicators();
         return CHIP_NO_ERROR;
     }
-
     void Unregister(CodeDrivenDataModelProvider & provider) override
     {
         sInstance = nullptr;
@@ -58,7 +60,6 @@ public:
 #endif
         SimulatedWindowCovering::Unregister(provider);
     }
-
     CHIP_ERROR HandleMovement(Clusters::WindowCovering::WindowCoveringType type) override
     {
         CHIP_ERROR err = SimulatedWindowCovering::HandleMovement(type);
@@ -67,7 +68,6 @@ public:
 #endif
         return err;
     }
-
     CHIP_ERROR HandleStopMotion() override
     {
         CHIP_ERROR err = SimulatedWindowCovering::HandleStopMotion();
@@ -76,7 +76,6 @@ public:
 #endif
         return err;
     }
-
     void OnModeChanged(BitMask<Clusters::WindowCovering::Mode> newMode) override
     {
         SimulatedWindowCovering::OnModeChanged(newMode);
@@ -90,13 +89,11 @@ public:
         }
 #endif
     }
-
     void TimerFired() override
     {
         SimulatedWindowCovering::TimerFired();
         UpdatePositionIndicators();
     }
-
     void UpdatePositionIndicators()
     {
 #if CONFIG_PWM || CONFIG_WS2812_STRIP_GPIO_TELINK
@@ -113,13 +110,11 @@ public:
         SetLightOutput(IsMoving(), kMaxLightLevel);
 #endif
     }
-
 private:
     bool IsMoving()
     {
         return WindowCoveringCluster().GetOperationalStatus().Raw() != 0;
     }
-
 #if CONFIG_PWM || CONFIG_WS2812_STRIP_GPIO_TELINK
     static void SetPositionOutput(PwmManager::EAppPwm output, Percent100ths position)
     {
@@ -130,6 +125,29 @@ private:
 
     inline static TelinkWindowCovering * sInstance = nullptr;
 };
+
+} // namespace
+
+void RegisterWindowCoveringDevices(NoHooksDeviceFactory & deviceFactory, Credentials::GroupDataProvider & groupDataProvider,
+                                   TimerDelegate & timerDelegate)
+{
+    for (const auto & variant : WindowCoveringVariants())
+    {
+        deviceFactory.RegisterCreator(variant.name, [&groupDataProvider, &timerDelegate, makeConfig = variant.makeConfig]() {
+            return NoHooksDeviceFactory::MakeDevice<TelinkWindowCovering>(
+                WindowCovering::Context{ .timerDelegate = timerDelegate },
+                SimulatedWindowCovering::Context{ .groupDataProvider = groupDataProvider }, makeConfig());
+        });
+    }
+}
+
+void UpdateWindowCoveringIndicators()
+{
+    if (auto * windowCovering = TelinkWindowCovering::GetInstance(); windowCovering != nullptr)
+    {
+        windowCovering->UpdatePositionIndicators();
+    }
+}
 
 } // namespace all_devices
 } // namespace app
