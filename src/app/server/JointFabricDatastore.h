@@ -225,7 +225,6 @@ enum RefreshState
     kRefreshingGroups,
     kRefreshingBindings,
     kFetchingGroupKeySetList,
-    kFetchingGroupKeySets,
     kRefreshingGroupKeySets,
     kRefreshingACLs,
 };
@@ -422,6 +421,7 @@ public:
             return CHIP_ERROR_NOT_IMPLEMENTED;
         }
 
+        // Not called by the datastore: a node answers KeySetRead with null epoch keys, so the result cannot be stored.
         virtual CHIP_ERROR FetchGroupKeySet(
             NodeId nodeId, uint16_t groupKeySetID,
             std::function<void(CHIP_ERROR, const app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type &)>
@@ -543,6 +543,12 @@ public:
     CHIP_ERROR AddGroupKeySetEntry(const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet);
     bool IsGroupKeySetEntryPresent(uint16_t groupKeySetId);
     CHIP_ERROR RemoveGroupKeySetEntry(uint16_t groupKeySetId);
+    /**
+     * Implements the RemoveKeySet command: removes the key set unless it is the IPK (key set 0), a group uses it, or an
+     * entry for it of a node in the NodeList is not being removed. Node entries that are being removed stay, so that
+     * RefreshNode removes the key set from their nodes.
+     */
+    CHIP_ERROR RemoveKeySet(uint16_t groupKeySetId);
     CHIP_ERROR UpdateGroupKeySetEntry(Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet);
 
     CHIP_ERROR
@@ -764,10 +770,10 @@ private:
     ForceAddGroup(const Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType & commandData);
 
     CHIP_ERROR IsNodeIDInDatastore(NodeId nodeId, size_t & index);
+    bool IsNodeInNodeList(NodeId nodeId) const;
 
     // Marks the node entries of `groupKeySetId` Pending and syncs the stored key set to their nodes.
     CHIP_ERROR UpdateNodeKeySetList(uint16_t groupKeySetId);
-    CHIP_ERROR RemoveKeySet(uint16_t groupKeySetId);
 
     CHIP_ERROR IsGroupIDInDatastore(GroupId groupId, size_t & index);
     CHIP_ERROR IsNodeIdInNodeInformationEntries(NodeId nodeId, size_t & index);
@@ -882,11 +888,10 @@ private:
     // that define CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC but don't link JointFabricDatastore.cpp.
     void ResetRefreshState()
     {
-        mRefreshingNodeId           = kUndefinedNodeId;
-        mRefreshState               = kIdle;
-        mRefreshingEndpointIndex    = 0;
-        mRefreshingGroupKeySetIndex = 0;
-        mRefreshHadFailure          = false;
+        mRefreshingNodeId        = kUndefinedNodeId;
+        mRefreshState            = kIdle;
+        mRefreshingEndpointIndex = 0;
+        mRefreshHadFailure       = false;
         mRefreshingEndpointsList.clear();
         mRefreshingBindingEntries.clear();
         mRefreshingACLEntries.clear();
@@ -947,10 +952,9 @@ private:
     // return without touching the datastore if it has changed since.
     uint32_t mSyncGeneration = 0;
 
-    NodeId mRefreshingNodeId           = kUndefinedNodeId;
-    RefreshState mRefreshState         = kIdle;
-    size_t mRefreshingEndpointIndex    = 0;
-    size_t mRefreshingGroupKeySetIndex = 0;
+    NodeId mRefreshingNodeId        = kUndefinedNodeId;
+    RefreshState mRefreshState      = kIdle;
+    size_t mRefreshingEndpointIndex = 0;
     // Set when a stage of the active refresh fails without ending it; the node is then not marked Committed.
     bool mRefreshHadFailure = false;
 

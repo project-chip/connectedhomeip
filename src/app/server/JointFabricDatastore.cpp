@@ -933,9 +933,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                         tombstone = mNodeKeySetTombstones.erase(tombstone);
                     }
 
-                    // Advance the state machine to process the group key sets.
-                    mRefreshState               = kFetchingGroupKeySets;
-                    mRefreshingGroupKeySetIndex = 0;
+                    // Only the IDs are used: key material cannot be read back from a node.
+                    mRefreshState = kRefreshingGroupKeySets;
                 }
                 else
                 {
@@ -944,69 +943,12 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     return;
                 }
 
-                // Continue the state machine to let the kFetchingGroupKeySets branch process mRefreshingGroupKeySetIDs.
                 CHIP_ERROR continueErr = ContinueRefresh();
                 if (continueErr != CHIP_NO_ERROR)
                 {
                     FinishRefresh(continueErr);
                 }
             }));
-    }
-    break;
-    case kFetchingGroupKeySets: {
-        // Request each Group Key Set from the device and transition to kRefreshingGroupKeySets once all indices are read.
-        if (mRefreshingGroupKeySetIndex < mRefreshingGroupKeySetIDs.size())
-        {
-            const uint16_t groupKeySetID = mRefreshingGroupKeySetIDs[mRefreshingGroupKeySetIndex];
-
-            return mDelegate->FetchGroupKeySet(
-                mRefreshingNodeId, groupKeySetID,
-                [this, generation = mSyncGeneration](
-                    CHIP_ERROR err, const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet) {
-                    VerifyOrReturn(generation == mSyncGeneration);
-                    if (err == CHIP_NO_ERROR)
-                    {
-                        auto it = std::find_if(
-                            mGroupKeySetList.begin(), mGroupKeySetList.end(),
-                            [&groupKeySet](
-                                const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & entry) {
-                                return entry.groupKeySetID == groupKeySet.groupKeySetID;
-                            });
-
-                        if (it == mGroupKeySetList.end())
-                        {
-                            Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
-                            mGroupKeySetList.push_back(copiedKeySet);
-                        }
-                        else
-                        {
-                            // Update existing entry
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, *it));
-                        }
-
-                        ++mRefreshingGroupKeySetIndex;
-                    }
-                    else
-                    {
-                        // Leave node as pending but tear down the refresh state.
-                        FinishRefresh(err);
-                        return;
-                    }
-
-                    // Continue fetching key sets until complete, then process mGroupKeySetList in kRefreshingGroupKeySets.
-                    CHIP_ERROR continueErr = ContinueRefresh();
-                    if (continueErr != CHIP_NO_ERROR)
-                    {
-                        FinishRefresh(continueErr);
-                    }
-                });
-        }
-
-        // No group key sets to fetch; advance the state machine to process group key sets (which will be empty) and sync to
-        // nodes.
-        mRefreshState = kRefreshingGroupKeySets;
-        return ContinueRefresh();
     }
     break;
     case kRefreshingGroupKeySets: {
@@ -1551,6 +1493,12 @@ CHIP_ERROR JointFabricDatastore::SetNode(NodeId nodeId, Clusters::JointFabricDat
     return CHIP_NO_ERROR;
 }
 
+bool JointFabricDatastore::IsNodeInNodeList(NodeId nodeId) const
+{
+    return std::any_of(mNodeInformationEntries.begin(), mNodeInformationEntries.end(),
+                       [nodeId](const auto & node) { return node.nodeID == nodeId; });
+}
+
 CHIP_ERROR JointFabricDatastore::IsNodeIDInDatastore(NodeId nodeId, size_t & index)
 {
     for (auto & entry : mNodeInformationEntries)
@@ -1750,22 +1698,24 @@ CHIP_ERROR JointFabricDatastore::UpdateNodeKeySetList(uint16_t groupKeySetId)
 
 CHIP_ERROR JointFabricDatastore::RemoveKeySet(uint16_t groupKeySetId)
 {
-    for (auto it = mNodeKeySetEntries.begin(); it != mNodeKeySetEntries.end(); ++it)
-    {
-        if (it->groupKeySetID == groupKeySetId)
-        {
-            if (it->statusEntry.state != Clusters::JointFabricDatastore::DatastoreStateEnum::kDeletePending)
-            {
-                return CHIP_IM_GLOBAL_STATUS(ConstraintError); // Cannot remove a key set that is not pending
-            }
+    VerifyOrReturnError(groupKeySetId != 0, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(IsGroupKeySetEntryPresent(groupKeySetId), CHIP_IM_GLOBAL_STATUS(NotFound));
 
-            ReturnErrorOnFailure(RemoveGroupKeySetEntry(groupKeySetId));
+    const bool usedByGroup =
+        std::any_of(mGroupInformationEntries.begin(), mGroupInformationEntries.end(), [groupKeySetId](const auto & group) {
+            return !group.groupKeySetID.IsNull() && group.groupKeySetID.Value() == groupKeySetId;
+        });
+    VerifyOrReturnError(!usedByGroup, CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
-            return CHIP_NO_ERROR;
-        }
-    }
+    // A failed removal from a node is CommitFailed with removal intent, which counts as DeletePending here. The command
+    // iterates the NodeList, so entries left by RemoveNode do not count.
+    const bool usedByNode =
+        std::any_of(mNodeKeySetEntries.begin(), mNodeKeySetEntries.end(), [this, groupKeySetId](const auto & entry) {
+            return entry.groupKeySetID == groupKeySetId && !HasRemovalIntent(entry) && IsNodeInNodeList(entry.nodeID);
+        });
+    VerifyOrReturnError(!usedByNode, CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
-    return CHIP_IM_GLOBAL_STATUS(NotFound);
+    return RemoveGroupKeySetEntry(groupKeySetId);
 }
 
 CHIP_ERROR JointFabricDatastore::AddGroup(const Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType & commandData)
@@ -2140,6 +2090,12 @@ JointFabricDatastore::RemoveGroup(const Clusters::JointFabricDatastore::Commands
     }
 
     const GroupId removedGroupId = static_cast<GroupId>(it->groupID);
+    const bool groupHasNodes =
+        std::any_of(mEndpointGroupIDEntries.begin(), mEndpointGroupIDEntries.end(), [this, removedGroupId](const auto & entry) {
+            return entry.groupID == removedGroupId && !HasRemovalIntent(entry) && IsNodeInNodeList(entry.nodeID);
+        });
+    VerifyOrReturnError(!groupHasNodes, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+
     mGroupInformationEntries.erase(it);
     RemoveGroupInformationStorage(removedGroupId);
 

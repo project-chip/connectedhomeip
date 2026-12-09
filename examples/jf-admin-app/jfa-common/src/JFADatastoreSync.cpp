@@ -51,6 +51,36 @@ using namespace chip::app::Clusters::JointFabricDatastore;
 
 JFADatastoreSync JFADatastoreSync::sJFDS;
 
+namespace {
+
+// Builds the KeySetWrite from the datastore's current entry for the key set. A key set passed to SyncNode is valid only
+// during that call, so the write is built from the datastore once the session is ready.
+CHIP_ERROR MakeKeySetWrite(uint16_t groupKeySetId, GroupKeyManagement::Commands::KeySetWrite::Type & keySetWrite)
+{
+    for (const auto & groupKeySet : Server::GetInstance().GetJointFabricDatastore().GetGroupKeySetList())
+    {
+        if (groupKeySet.groupKeySetID != groupKeySetId)
+        {
+            continue;
+        }
+        keySetWrite.groupKeySet.groupKeySetID = groupKeySet.groupKeySetID;
+        keySetWrite.groupKeySet.groupKeySecurityPolicy =
+            static_cast<decltype(keySetWrite.groupKeySet.groupKeySecurityPolicy)>(groupKeySet.groupKeySecurityPolicy);
+        keySetWrite.groupKeySet.epochKey0       = groupKeySet.epochKey0;
+        keySetWrite.groupKeySet.epochStartTime0 = groupKeySet.epochStartTime0;
+        keySetWrite.groupKeySet.epochKey1       = groupKeySet.epochKey1;
+        keySetWrite.groupKeySet.epochStartTime1 = groupKeySet.epochStartTime1;
+        keySetWrite.groupKeySet.epochKey2       = groupKeySet.epochKey2;
+        keySetWrite.groupKeySet.epochStartTime2 = groupKeySet.epochStartTime2;
+        return CHIP_NO_ERROR;
+    }
+
+    ChipLogError(Controller, "Unable to write group key set: GroupKeySetID=%u not found in datastore", groupKeySetId);
+    return CHIP_ERROR_NOT_FOUND;
+}
+
+} // namespace
+
 template <typename T>
 class DevicePairedCommand
 {
@@ -112,6 +142,13 @@ public:
                 }
 
                 objectToWrite = MakeOptional(copied);
+            }
+            else if constexpr (std::is_same_v<T, app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type>)
+            {
+                // The key bytes belong to the datastore; MakeKeySetWrite reads them when the session is ready.
+                T keySetId;
+                keySetId.groupKeySetID = object.groupKeySetID;
+                objectToWrite          = MakeOptional(keySetId);
             }
             else
             {
@@ -504,47 +541,14 @@ public:
                     else
                     {
                         // Invoke GroupKeyManagement::Commands::KeySetWrite on the device
-                        const auto groupKeySetId  = cbContext->objectToWrite.Value().groupKeySetID;
-                        const auto & groupKeySets = Server::GetInstance().GetJointFabricDatastore().GetGroupKeySetList();
-
-                        const app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type * matchedKeySet =
-                            nullptr;
-                        for (const auto & groupKeySet : groupKeySets)
-                        {
-                            if (groupKeySet.groupKeySetID == groupKeySetId)
-                            {
-                                matchedKeySet = &groupKeySet;
-                                break;
-                            }
-                        }
-
-                        if (matchedKeySet == nullptr)
-                        {
-                            ChipLogError(Controller, "Unable to sync NodeKeySet entry: GroupKeySetID=%u not found in datastore",
-                                         groupKeySetId);
-                            cbContext->Complete(CHIP_ERROR_NOT_FOUND);
-                            if (pairingCommand->mRemovalCallback)
-                            {
-                                pairingCommand->mRemovalCallback();
-                            }
-                            return;
-                        }
-
                         chip::app::Clusters::GroupKeyManagement::Commands::KeySetWrite::Type keySetWrite;
-                        keySetWrite.groupKeySet.groupKeySetID = matchedKeySet->groupKeySetID;
-                        keySetWrite.groupKeySet.groupKeySecurityPolicy =
-                            static_cast<decltype(keySetWrite.groupKeySet.groupKeySecurityPolicy)>(
-                                matchedKeySet->groupKeySecurityPolicy);
-                        keySetWrite.groupKeySet.epochKey0       = matchedKeySet->epochKey0;
-                        keySetWrite.groupKeySet.epochStartTime0 = matchedKeySet->epochStartTime0;
-                        keySetWrite.groupKeySet.epochKey1       = matchedKeySet->epochKey1;
-                        keySetWrite.groupKeySet.epochStartTime1 = matchedKeySet->epochStartTime1;
-                        keySetWrite.groupKeySet.epochKey2       = matchedKeySet->epochKey2;
-                        keySetWrite.groupKeySet.epochStartTime2 = matchedKeySet->epochStartTime2;
+                        err = MakeKeySetWrite(cbContext->objectToWrite.Value().groupKeySetID, keySetWrite);
+                        if (err == CHIP_NO_ERROR)
+                        {
+                            chip::Controller::ClusterBase groupsCluster(exchangeMgr, sessionHandle, kRootEndpointId);
 
-                        chip::Controller::ClusterBase groupsCluster(exchangeMgr, sessionHandle, kRootEndpointId);
-
-                        err = groupsCluster.InvokeCommand(keySetWrite, pairingCommand, OnCommandResponse, OnCommandFailure);
+                            err = groupsCluster.InvokeCommand(keySetWrite, pairingCommand, OnCommandResponse, OnCommandFailure);
+                        }
                     }
                 }
                 else if constexpr (std::is_same_v<
@@ -759,20 +763,13 @@ public:
                 {
                     // Invoke GroupKeyManagement::Commands::KeySetWrite on the device
                     chip::app::Clusters::GroupKeyManagement::Commands::KeySetWrite::Type keySetWrite;
-                    keySetWrite.groupKeySet.groupKeySetID = cbContext->objectToWrite.Value().groupKeySetID;
-                    keySetWrite.groupKeySet.groupKeySecurityPolicy =
-                        static_cast<decltype(keySetWrite.groupKeySet.groupKeySecurityPolicy)>(
-                            cbContext->objectToWrite.Value().groupKeySecurityPolicy);
-                    keySetWrite.groupKeySet.epochKey0       = cbContext->objectToWrite.Value().epochKey0;
-                    keySetWrite.groupKeySet.epochStartTime0 = cbContext->objectToWrite.Value().epochStartTime0;
-                    keySetWrite.groupKeySet.epochKey1       = cbContext->objectToWrite.Value().epochKey1;
-                    keySetWrite.groupKeySet.epochStartTime1 = cbContext->objectToWrite.Value().epochStartTime1;
-                    keySetWrite.groupKeySet.epochKey2       = cbContext->objectToWrite.Value().epochKey2;
-                    keySetWrite.groupKeySet.epochStartTime2 = cbContext->objectToWrite.Value().epochStartTime2;
+                    err = MakeKeySetWrite(cbContext->objectToWrite.Value().groupKeySetID, keySetWrite);
+                    if (err == CHIP_NO_ERROR)
+                    {
+                        chip::Controller::ClusterBase groupKeyMgmtCluster(exchangeMgr, sessionHandle, kRootEndpointId);
 
-                    chip::Controller::ClusterBase groupKeyMgmtCluster(exchangeMgr, sessionHandle, kRootEndpointId);
-
-                    err = groupKeyMgmtCluster.InvokeCommand(keySetWrite, pairingCommand, OnCommandResponse, OnCommandFailure);
+                        err = groupKeyMgmtCluster.InvokeCommand(keySetWrite, pairingCommand, OnCommandResponse, OnCommandFailure);
+                    }
                 }
                 else
                 {
