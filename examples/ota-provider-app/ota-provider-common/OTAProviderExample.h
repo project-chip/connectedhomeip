@@ -144,7 +144,6 @@ public:
     bool GetUserConsentNeeded() const { return mUserConsentNeeded; }
     uint16_t GetMaxBlockSize() const { return mMaxBDXBlockSize; }
     std::optional<uint16_t> GetRequestedMaxBlockSize() const { return mBdxOtaSender.GetRequestedMaxBlockSize(); }
-    std::optional<bool> GetIsTcpTransport() const { return mBdxOtaSender.GetIsTcpTransport(); }
 
     const char * GetFilePathForDesignator(const char * designator) const;
 

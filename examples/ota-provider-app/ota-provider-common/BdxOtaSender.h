@@ -37,7 +37,6 @@ public:
     void SetFileDesignatorMap(const std::unordered_map<std::string, std::string> & map) { mFileDesignatorMap = map; }
 
     std::optional<uint16_t> GetRequestedMaxBlockSize() const { return mRequestedMaxBlockSize; }
-    std::optional<bool> GetIsTcpTransport() const { return mIsTcpTransport; }
 
 protected:
     // Inherited from bdx::TransferFacilitator
@@ -63,5 +62,4 @@ private:
 
     std::optional<uint16_t> mRequestedMaxBlockSize;
     std::optional<bool> mPendingIsTcpTransport;
-    std::optional<bool> mIsTcpTransport;
 };
