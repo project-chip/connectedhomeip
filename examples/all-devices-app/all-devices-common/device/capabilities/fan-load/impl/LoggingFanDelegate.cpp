@@ -99,8 +99,8 @@ Protocols::InteractionModel::Status LoggingFanDelegate::HandleStep(FanControl::S
     {
         // Two-level fan: percentages 0 (off) and 100 are the only steps, so wrap and lowestOff cannot
         // change the result; increase turns the fan fully on, decrease turns it off.
-        return cluster.SetPercentSetting(DataModel::MakeNullable<uint8_t>(
-            aDirection == FanControl::StepDirectionEnum::kIncrease ? 100 : 0));
+        return cluster.SetPercentSetting(
+            DataModel::MakeNullable<uint8_t>(aDirection == FanControl::StepDirectionEnum::kIncrease ? 100 : 0));
     }
 
     const uint8_t speedMax  = cluster.GetSpeedMax();

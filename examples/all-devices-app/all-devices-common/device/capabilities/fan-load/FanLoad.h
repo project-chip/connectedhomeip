@@ -71,12 +71,12 @@ public:
         static constexpr FanControlConfig Defaults()
         {
             return FanControlConfig{
-                .fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
-                .speedMax        = 10,
-                .step            = true,
-                .rockSupport     = BitMask<Clusters::FanControl::RockBitmap>(Clusters::FanControl::RockBitmap::kRockLeftRight),
-                .windSupport = BitMask<Clusters::FanControl::WindBitmap>(Clusters::FanControl::WindBitmap::kSleepWind,
-                                                                    Clusters::FanControl::WindBitmap::kNaturalWind),
+                .fanModeSequence  = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
+                .speedMax         = 10,
+                .step             = true,
+                .rockSupport      = BitMask<Clusters::FanControl::RockBitmap>(Clusters::FanControl::RockBitmap::kRockLeftRight),
+                .windSupport      = BitMask<Clusters::FanControl::WindBitmap>(Clusters::FanControl::WindBitmap::kSleepWind,
+                                                                         Clusters::FanControl::WindBitmap::kNaturalWind),
                 .airflowDirection = true,
             };
         }
