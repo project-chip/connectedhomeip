@@ -807,8 +807,7 @@ public:
 
     DeviceRegistrationEntryOfConcreteType<Aggregator> CreateAggregator() override
     {
-        return { std::make_unique<Aggregator>(
-                     Aggregator::Config{ .timerDelegate = mTimerDelegate, .identifyDelegate = *this }),
+        return { std::make_unique<Aggregator>(Aggregator::Config{ .timerDelegate = mTimerDelegate, .identifyDelegate = *this }),
                  nullptr, nullptr };
     }
 
