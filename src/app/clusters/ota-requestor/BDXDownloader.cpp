@@ -85,6 +85,13 @@ void BDXDownloader::Reset()
 
 bool BDXDownloader::HasTransferTimedOut()
 {
+    // While the image processor finalizes the image asynchronously, there is no BDX traffic by design, and the finalization
+    // duration is not bounded by the transfer timeout.
+    if (mFinalizeState != FinalizeState::kNone)
+    {
+        return false;
+    }
+
     uint32_t curBlockCounter = mBdxTransfer.GetNextQueryNum();
 
     if (curBlockCounter > mPrevBlockCounter)
@@ -137,10 +144,6 @@ CHIP_ERROR BDXDownloader::BeginPrepareDownload()
 
     mPrevBlockCounter = 0;
 
-    // Note that due to the nature of this timer function, the actual time taken to detect a stalled BDX connection might be
-    // anywhere in the range of [mTimeout, 2*mTimeout)
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(mTimeout, TransferTimeoutCheckHandler, this);
-
     ReturnErrorOnFailure(mImageProcessor->PrepareDownload());
 
     SetState(State::kPreparing, OTAChangeReasonEnum::kSuccess);
@@ -154,6 +157,8 @@ CHIP_ERROR BDXDownloader::OnPreparedForDownload(CHIP_ERROR status)
 
     if (status == CHIP_NO_ERROR)
     {
+        TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(mTimeout, TransferTimeoutCheckHandler, this);
+
         SetState(State::kInProgress, OTAChangeReasonEnum::kSuccess);
 
         // Must call here because StartTransfer() should have prepared a ReceiveInit message, and now we should send it.

@@ -40,6 +40,7 @@ chip_test_suite("tests") {
   output_name = "TestOTARequestorCluster"
 
   test_sources = [
+    "TestBDXDownloadTimeout.cpp",
     "TestBDXDownloader.cpp",
     "TestDefaultOTARequestorDownload.cpp",
     "TestOTARequestorAttributes.cpp",

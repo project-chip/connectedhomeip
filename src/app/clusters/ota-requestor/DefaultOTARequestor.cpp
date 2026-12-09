@@ -23,15 +23,15 @@
 #include <app/clusters/ota-requestor/CodegenIntegrationInternal.h>
 #include <controller/CHIPCluster.h>
 #include <lib/core/CHIPEncoding.h>
+#include <messaging/ReliableMessageProtocolConfig.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/DeviceInstanceInfoProvider.h>
 #include <platform/OTAImageProcessor.h>
 #include <protocols/bdx/BdxUri.h>
 
+#include "BDXDownloadTimeout.h"
 #include "BDXDownloader.h"
 #include "DefaultOTARequestor.h"
-
-#include <algorithm>
 
 namespace chip {
 
@@ -51,26 +51,6 @@ OTARequestorInterface * globalOTARequestorInstance = nullptr;
 
 // Global callback to call when globalOTARequestorInstance is set.
 void (*gInternalOnSetRequestorInstance)(OTARequestorInterface * instance) = nullptr;
-
-// Maximum expected time for the provider to produce a BDX block.
-constexpr System::Clock::Timeout kExpectedProviderProcessingTime = System::Clock::Seconds16(2);
-
-// Number of round trips without any BDX progress that is treated as a stalled download.
-constexpr uint32_t kDownloadTimeoutRoundTrips = 2;
-
-// Lower bound on the download timeout.
-constexpr System::Clock::Timeout kMinDownloadTimeout = System::Clock::Seconds16(10);
-
-// Upper bound on the download timeout.
-constexpr System::Clock::Timeout kMaxDownloadTimeout = System::Clock::Seconds32(5 * 60);
-
-static System::Clock::Timeout ComputeDownloadTimeout(const SessionHandle & session)
-{
-    System::Clock::Timeout roundTrip = session->ComputeRoundTripTimeout(kExpectedProviderProcessingTime, true);
-    System::Clock::Timeout timeout   = std::clamp(roundTrip * kDownloadTimeoutRoundTrips, kMinDownloadTimeout, kMaxDownloadTimeout);
-
-    return timeout;
-}
 
 static void LogQueryImageResponse(const QueryImageResponse::DecodableType & response)
 {
@@ -834,6 +814,29 @@ CHIP_ERROR DefaultOTARequestor::ExtractUpdateDescription(const QueryImageRespons
     return CHIP_NO_ERROR;
 }
 
+System::Clock::Timeout DefaultOTARequestor::ComputeDownloadTimeout(const SessionHandle & session)
+{
+    const System::Clock::Timeout roundTrip =
+        session->ComputeRoundTripTimeout(kBdxExpectedProviderProcessingTime, /* isFirstMessageOnExchange = */ true);
+    if (roundTrip == System::Clock::kZero)
+    {
+        // No round trip estimate is available for this session.
+        return kBdxMaxDownloadTimeout;
+    }
+
+    // The peer can become idle before the transfer starts (e.g. while the image is being prepared), and then all
+    // retransmissions take the idle interval instead of the active one used above. A zero activity threshold makes
+    // GetRetransmissionTimeout() use the idle interval for the whole retransmission budget.
+    const ReliableMessageProtocolConfig & mrpConfig = session->GetRemoteMRPConfig();
+    const System::Clock::Timeout idleRoundTrip =
+        GetRetransmissionTimeout(mrpConfig.mActiveRetransTimeout, mrpConfig.mIdleRetransTimeout, System::Clock::kZero,
+                                 System::Clock::kZero, /* isFirstMessageOnExchange = */ true) +
+        kBdxExpectedProviderProcessingTime +
+        session->GetMessageReceiptTimeout(System::SystemClock().GetMonotonicTimestamp(), /* isFirstMessageOnExchange = */ false);
+
+    return ComputeBdxDownloadTimeout(std::max(roundTrip, idleRoundTrip));
+}
+
 CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle)
 {
     VerifyOrReturnError(mBdxDownloader != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -849,23 +852,15 @@ CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & excha
     chip::Messaging::ExchangeContext * exchangeCtx = exchangeMgr.NewContext(sessionHandle, &mBdxMessenger);
     VerifyOrReturnError(exchangeCtx != nullptr, CHIP_ERROR_NO_MEMORY);
 
-    // Time out kDownloadTimeoutSec after a message gets no response, as specified, plus the time MRP can take to deliver the
-    // message and its response. The progress timer alone checks only once per kDownloadTimeoutSec whether progress was made,
-    // so a stall could take up to twice that long to end. The progress timer gets the same timeout, so that it doesn't end
-    // the download before a response that is still within it.
-    System::Clock::Timeout downloadTimeout =
-        sessionHandle->ComputeRoundTripTimeout(kDownloadTimeoutSec, /* isFirstMessageOnExchange = */ true);
-    if (downloadTimeout == System::Clock::kZero)
-    {
-        downloadTimeout = kDownloadTimeoutSec;
-    }
+    // Time out after a message gets no response for a timeout derived from the session round trip. The progress timer alone
+    // checks only once per timeout whether progress was made, so a stall could take up to twice that long to end. The progress
+    // timer gets the same timeout, so that it doesn't end the download before a response that is still within it.
+    const System::Clock::Timeout downloadTimeout = ComputeDownloadTimeout(sessionHandle);
     exchangeCtx->SetResponseTimeout(downloadTimeout);
 
     mBdxMessenger.Init(mBdxDownloader, exchangeCtx);
     mBdxDownloader->SetMessageDelegate(&mBdxMessenger);
     mBdxDownloader->SetStateDelegate(this);
-
-    const System::Clock::Timeout downloadTimeout = ComputeDownloadTimeout(sessionHandle);
 
     CHIP_ERROR err = mBdxDownloader->SetBDXParams(initOptions, downloadTimeout);
     if (err == CHIP_NO_ERROR)

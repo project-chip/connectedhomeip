@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <optional>
 
+#include <app/clusters/ota-requestor/BDXDownloadTimeout.h>
 #include <app/clusters/ota-requestor/BDXDownloader.h>
 #include <app/clusters/ota-requestor/DefaultOTARequestor.h>
 #include <app/clusters/ota-requestor/OTARequestorDriver.h>
@@ -29,12 +30,14 @@
 #include <messaging/ExchangeContext.h>
 #include <messaging/ExchangeDelegate.h>
 #include <messaging/ReliableMessageProtocolConfig.h>
+#include <messaging/SessionParameters.h>
 #include <messaging/tests/MessagingContext.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/OTAImageProcessor.h>
 #include <protocols/bdx/BdxMessages.h>
 #include <protocols/bdx/BdxTransferSession.h>
 #include <system/SystemClock.h>
+#include <transport/SecureSession.h>
 
 using namespace chip::System::Clock::Literals;
 
@@ -44,8 +47,8 @@ namespace {
 using app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum;
 using bdx::TransferSession;
 
-// Mirrors kDownloadTimeoutSec in DefaultOTARequestor.cpp.
-constexpr System::Clock::Seconds32 kBdxTimeout = System::Clock::Seconds32(5 * 60);
+// Transfer timeout of the provider's own BDX session, which must not end a transfer before the requestor's timeouts.
+constexpr System::Clock::Seconds32 kProviderTransferTimeout = System::Clock::Seconds32(5 * 60);
 
 // Every block the provider serves is exactly this size; a shorter one would be read as the last block.
 constexpr uint16_t kBlockSize = 64;
@@ -142,7 +145,7 @@ public:
     CHIP_ERROR Init()
     {
         BitFlags<bdx::TransferControlFlags> controlFlags(bdx::TransferControlFlags::kReceiverDrive);
-        return mTransfer.WaitForTransfer(bdx::TransferRole::kSender, controlFlags, kBlockSize, kBdxTimeout);
+        return mTransfer.WaitForTransfer(bdx::TransferRole::kSender, controlFlags, kBlockSize, kProviderTransferTimeout);
     }
 
     CHIP_ERROR OnUnsolicitedMessageReceived(const PayloadHeader &, Messaging::ExchangeDelegate *& newDelegate) override
@@ -292,7 +295,7 @@ struct DownloadHarness
     TestImageProcessor processor;
     DownloadStateRecorder recorder;
     TestProvider provider;
-    // The BDX exchange's response timeout: kBdxTimeout plus the MRP round trip.
+    // The BDX exchange's response timeout, which is also the progress timeout, derived from the session round trip.
     System::Clock::Timeout responseTimeout = System::Clock::kZero;
 };
 
@@ -334,7 +337,7 @@ protected:
         h.requestor.mBdxDownloader      = &h.downloader;
         h.requestor.mFileDesignator     = "test.ota"_span;
         h.downloader.SetImageProcessorDelegate(&h.processor);
-        h.responseTimeout = GetSessionAliceToBob()->ComputeRoundTripTimeout(kBdxTimeout, /* isFirstMessageOnExchange = */ true);
+        h.responseTimeout = DownloadTimeout();
         ReturnErrorOnFailure(h.requestor.StartDownload(GetExchangeManager(), GetSessionAliceToBob()));
 
         // StartDownload makes the requestor the state delegate, which writes to cluster attributes these tests do not set up.
@@ -358,6 +361,9 @@ protected:
         DrainAndServiceIO();
         EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(bdx::MessageType::ReceiveInit));
     }
+
+    // The timeout the requestor derives for its BDX session.
+    System::Clock::Timeout DownloadTimeout() { return DefaultOTARequestor::ComputeDownloadTimeout(GetSessionAliceToBob()); }
 
     static void AdvanceClock(System::Clock::Milliseconds64 duration, DownloadHarness & h, System::Clock::Milliseconds64 step = 1_s)
     {
@@ -403,7 +409,56 @@ protected:
     }
 };
 
-TEST_F(TestDefaultOTARequestorDownload, ProviderThatStopsRespondingTimesOutAfterBdxTimeout)
+TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutCoversIdleRetransmissionsOfAPeerThatBecomesIdle)
+{
+    Transport::SecureSession * session = GetSessionAliceToBob()->AsSecureSession();
+    ASSERT_NE(session, nullptr);
+
+    // A sleepy peer: much longer idle than active retransmission interval, and a short active threshold.
+    const SessionParameters originalParams = session->GetRemoteSessionParameters();
+    SessionParameters sleepyParams         = originalParams;
+    sleepyParams.SetMRPConfig(ReliableMessageProtocolConfig(/* idleInterval = */ 2000_ms32, /* activeInterval = */ 100_ms32,
+                                                            /* activeThreshold = */ 500_ms16));
+    session->SetRemoteSessionParameters(sleepyParams);
+
+    // The timeout must cover all retransmissions of the idle peer, plus the provider processing time.
+    const System::Clock::Timeout idleBudget =
+        GetRetransmissionTimeout(100_ms32, 2000_ms32, System::Clock::kZero, System::Clock::kZero,
+                                 /* isFirstMessageOnExchange = */ true);
+    const System::Clock::Timeout minimumTimeout = ComputeBdxDownloadTimeout(idleBudget + kBdxExpectedProviderProcessingTime);
+
+    // While the peer is active, because it has just sent a message...
+    EXPECT_GE(DownloadTimeout(), minimumTimeout);
+
+    // ...and after it became idle during a long image preparation.
+    gMockClock.AdvanceMonotonic(30_s);
+    EXPECT_GE(DownloadTimeout(), minimumTimeout);
+
+    session->SetRemoteSessionParameters(originalParams);
+}
+
+TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutIsNotShorterThanRetransmissionBudgetOfALongIdlePeer)
+{
+    Transport::SecureSession * session = GetSessionAliceToBob()->AsSecureSession();
+    ASSERT_NE(session, nullptr);
+
+    // A peer with a very long idle interval: its retransmission budget exceeds the cap of the stall allowance.
+    const SessionParameters originalParams = session->GetRemoteSessionParameters();
+    SessionParameters sleepyParams         = originalParams;
+    sleepyParams.SetMRPConfig(ReliableMessageProtocolConfig(/* idleInterval = */ System::Clock::Seconds32(60),
+                                                            /* activeInterval = */ 100_ms32, /* activeThreshold = */ 500_ms16));
+    session->SetRemoteSessionParameters(sleepyParams);
+
+    const System::Clock::Timeout idleBudget = GetRetransmissionTimeout(100_ms32, System::Clock::Seconds32(60), System::Clock::kZero,
+                                                                       System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
+    ASSERT_GT(idleBudget, kBdxMaxDownloadTimeout);
+
+    EXPECT_GE(DownloadTimeout(), idleBudget + kBdxExpectedProviderProcessingTime);
+
+    session->SetRemoteSessionParameters(originalParams);
+}
+
+TEST_F(TestDefaultOTARequestorDownload, ProviderThatStopsRespondingTimesOutAfterDownloadTimeout)
 {
     DownloadHarness h;
     auto cleanup = MakeDefer([&]() { FinishDownload(h); });
@@ -413,8 +468,7 @@ TEST_F(TestDefaultOTARequestorDownload, ProviderThatStopsRespondingTimesOutAfter
     ASSERT_TRUE(h.provider.IsStalled());
     ASSERT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
 
-    // The requestor sent the unanswered BlockQuery at StalledAt(). It must keep waiting for the full BDX timeout, plus the
-    // MRP round trip...
+    // The requestor sent the unanswered BlockQuery at StalledAt(). It must keep waiting for the full download timeout...
     AdvanceClockTo(h.provider.StalledAt() + h.responseTimeout - 1_s, h);
     EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
     EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
@@ -426,7 +480,7 @@ TEST_F(TestDefaultOTARequestorDownload, ProviderThatStopsRespondingTimesOutAfter
     EXPECT_TRUE(h.processor.mAborted);
 }
 
-TEST_F(TestDefaultOTARequestorDownload, ProviderThatNeverAcceptsTimesOutOnceAfterBdxTimeout)
+TEST_F(TestDefaultOTARequestorDownload, ProviderThatNeverAcceptsTimesOutOnceAfterDownloadTimeout)
 {
     DownloadHarness h;
     auto cleanup = MakeDefer([&]() { FinishDownload(h); });
@@ -445,11 +499,11 @@ TEST_F(TestDefaultOTARequestorDownload, ProviderThatNeverAcceptsTimesOutOnceAfte
     EXPECT_EQ(h.recorder.mTimeOutCount, 1u);
     EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kIdle);
 
-    AdvanceClock(2 * kBdxTimeout, h);
+    AdvanceClock(2 * h.responseTimeout, h);
     EXPECT_EQ(h.recorder.mTimeOutCount, 1u);
 }
 
-TEST_F(TestDefaultOTARequestorDownload, LostMessagesDoNotEndTransferBeforeBdxTimeout)
+TEST_F(TestDefaultOTARequestorDownload, LostMessagesDoNotEndTransferBeforeDownloadTimeout)
 {
     DownloadHarness h;
     auto cleanup = MakeDefer([&]() { FinishDownload(h); });
@@ -458,12 +512,9 @@ TEST_F(TestDefaultOTARequestorDownload, LostMessagesDoNotEndTransferBeforeBdxTim
     ASSERT_SUCCESS(BeginDownload(h));
     System::Clock::Timestamp receiveInitSentAt = Now();
 
-    // MRP gives up on ReceiveInit within seconds, but the requestor must still wait the full BDX timeout.
-    AdvanceClock(60_s, h);
-    EXPECT_GT(GetLoopback().mDroppedMessageCount, static_cast<uint32_t>(CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS));
-    EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
-
+    // MRP gives up on ReceiveInit within seconds, but the requestor must still wait the full download timeout.
     AdvanceClockTo(receiveInitSentAt + h.responseTimeout - 1_s, h);
+    EXPECT_GT(GetLoopback().mDroppedMessageCount, static_cast<uint32_t>(CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS));
     EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
     EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
 
@@ -472,19 +523,20 @@ TEST_F(TestDefaultOTARequestorDownload, LostMessagesDoNotEndTransferBeforeBdxTim
     EXPECT_EQ(h.downloader.GetState(), OTADownloader::State::kIdle);
 }
 
-TEST_F(TestDefaultOTARequestorDownload, SlowProviderGetsFullBdxTimeoutForEachResponse)
+TEST_F(TestDefaultOTARequestorDownload, SlowProviderGetsFullDownloadTimeoutForEachResponse)
 {
     DownloadHarness h;
     auto cleanup = MakeDefer([&]() { FinishDownload(h); });
 
-    // Each response takes 240 s, inside the BDX timeout, so the timeout must apply per response, not per transfer.
-    h.provider.mResponseDelay  = 240_s;
-    h.provider.mBlocksToServe  = 3;
-    h.provider.mEofOnLastBlock = true;
+    // Each response takes 3 s less than the download timeout, so the timeout must apply per response, not per transfer.
+    const System::Clock::Milliseconds64 responseDelay = System::Clock::Milliseconds64(DownloadTimeout()) - 3_s;
+    h.provider.mResponseDelay                         = responseDelay;
+    h.provider.mBlocksToServe                         = 3;
+    h.provider.mEofOnLastBlock                        = true;
     ASSERT_SUCCESS(BeginDownload(h));
 
     // ReceiveInit and three BlockQuery messages, each answered after mResponseDelay.
-    AdvanceClock(4 * 240_s + 60_s, h, 10_s);
+    AdvanceClock(4 * responseDelay + 6_s, h);
     EXPECT_TRUE(h.recorder.mCompleted);
     EXPECT_EQ(h.recorder.mTimeOutCount, 0u);
     EXPECT_FALSE(h.processor.mAborted);
@@ -519,10 +571,10 @@ TEST_F(TestDefaultOTARequestorDownload, BlockQuerySentJustBeforeProgressCheckGet
     // The provider answers ReceiveInit just before the progress timer's first check, so the requestor's first BlockQuery
     // goes out then, and the provider never answers it. The progress timer must not end the download before that
     // BlockQuery's response timeout does.
-    h.provider.mResponseDelay = kBdxTimeout - 1_s;
+    h.provider.mResponseDelay = System::Clock::Milliseconds64(DownloadTimeout()) - 1_s;
     h.provider.mBlocksToServe = 0;
     ASSERT_SUCCESS(BeginDownload(h));
-    AdvanceClock(kBdxTimeout, h);
+    AdvanceClock(h.responseTimeout, h);
     ASSERT_EQ(h.downloader.GetState(), OTADownloader::State::kInProgress);
     const System::Clock::Timestamp blockQuerySentAt = h.provider.LastRequestAt();
     ASSERT_GT(blockQuerySentAt, System::Clock::kZero);
