@@ -851,7 +851,7 @@ class FactoryResetType(enum.Enum):
 
 def resolve_parents(path: str) -> str:
     """Return path with symlinks and `..` resolved, except for a symlink at path itself."""
-    parent, name = os.path.split(path)
+    parent, name = os.path.split(path.rstrip(os.sep) or os.sep)
     if name in ("", ".", ".."):
         return os.path.realpath(path)
     return os.path.join(os.path.realpath(parent), name)

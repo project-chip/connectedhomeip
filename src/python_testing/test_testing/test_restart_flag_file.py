@@ -735,6 +735,19 @@ class TestFactoryResetRemoval(unittest.TestCase):
         self.assertFalse(storage.exists())
         self.assertTrue(decoy.exists(), "removed the lexically normalized path")
 
+    def test_symlink_with_trailing_slash(self):
+        target = self.tmp / "unrelated-state"
+        target.mkdir()
+        (target / "chip_kvs.ini").write_text("")
+        link = self.tmp / "state-link"
+        link.symlink_to(target)
+
+        run_python_test.factory_reset_config_removal(
+            "", f"--storage-path {link}/", run_python_test.FactoryResetType.AppAndController)
+
+        self.assertFalse(link.is_symlink())
+        self.assertTrue((target / "chip_kvs.ini").exists(), "removed the contents of the symlink's target")
+
 
 if __name__ == "__main__":
     unittest.main()
