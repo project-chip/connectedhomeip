@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -30,8 +31,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 # isort: split
 
 # pylint: disable=wrong-import-position
-from pr_checker_bot import (ELIGIBILITY_COMMENT_MARKER, MERGEABLE_BACKOFF_FACTOR, MERGEABLE_RETRY_LIMIT, PrCheckerBot,  # noqa: E402
-                            PRContext, UnresolvedThread, ValidationCheck)
+from pr_checker_bot import (ELIGIBILITY_COMMENT_MARKER, MAX_DISPLAYED_CI_FAILURES, MERGEABLE_BACKOFF_FACTOR,  # noqa: E402
+                            MERGEABLE_RETRY_LIMIT, PrCheckerBot, PRContext, UnresolvedThread, ValidationCheck)
 
 
 class TestPrCheckerBot(unittest.TestCase):
@@ -1343,6 +1344,510 @@ esp32:
         self.assertIsNone(context.mergeable)
         mock_sleep.assert_not_called()
         self.mock_repo.get_pull.assert_not_called()
+
+    def _make_actions_suite_and_run(
+        self,
+        *,
+        suite_id: int,
+        run_id: int,
+        workflow_id: int,
+        name: str,
+        path: str,
+        event: str = "pull_request",
+        actor: str = "octocat",
+        status: str = "completed",
+        conclusion: str | None = "success",
+        created_at: datetime | None = None,
+        run_started_at: datetime | None = None,
+        updated_at: datetime | None = None,
+        latest_check_runs_count: int = 1,
+        html_url: str | None = None,
+    ) -> tuple[Any, Any]:
+        """Creates a matched GitHub Actions CheckSuite and PyGithub 2.3-shaped WorkflowRun."""
+        ts = created_at or datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+        suite = SimpleNamespace(
+            id=suite_id,
+            app=SimpleNamespace(name="GitHub Actions"),
+            status=status,
+            conclusion=conclusion,
+            created_at=ts,
+            latest_check_runs_count=latest_check_runs_count,
+        )
+        run = SimpleNamespace(
+            id=run_id,
+            workflow_id=workflow_id,
+            name=name,
+            path=path,
+            event=event,
+            status=status,
+            conclusion=conclusion,
+            created_at=ts,
+            run_started_at=run_started_at or ts,
+            updated_at=updated_at or run_started_at or ts,
+            html_url=html_url or f"https://github.com/dummy/repo/actions/runs/{run_id}",
+            check_suite_url=f"https://api.github.com/repos/dummy/repo/check-suites/{suite_id}",
+            raw_data={
+                "actor": {"login": actor},
+                "check_suite_id": suite_id,
+            },
+        )
+        return suite, run
+
+    def _make_passing_actions_pairs(
+        self, count: int, start_id: int = 100
+    ) -> tuple[list[Any], list[Any]]:
+        suites = []
+        runs = []
+        for i in range(count):
+            suite, run = self._make_actions_suite_and_run(
+                suite_id=start_id + i,
+                run_id=start_id + 1000 + i,
+                workflow_id=start_id + 2000 + i,
+                name=f"Build {i}",
+                path=f".github/workflows/build_{i}.yaml",
+            )
+            suites.append(suite)
+            runs.append(run)
+        return suites, runs
+
+    def test_check_ci_deduplicates_superseded_cancelled_and_failed_workflow_runs(
+        self,
+    ) -> None:
+        """Superseded cancelled/failed runs for the same workflow do not block after a newer pass."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        base_suites, base_runs = self._make_passing_actions_pairs(8)
+        t0 = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+        cancelled_suite, cancelled_run = self._make_actions_suite_and_run(
+            suite_id=501,
+            run_id=1501,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="coderabbitai[bot]",
+            conclusion="cancelled",
+            created_at=t0,
+        )
+        passed_sme_suite, passed_sme_run = self._make_actions_suite_and_run(
+            suite_id=502,
+            run_id=1502,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="coderabbitai[bot]",
+            conclusion="success",
+            created_at=t0 + timedelta(seconds=10),
+        )
+        failed_val_suite, failed_val_run = self._make_actions_suite_and_run(
+            suite_id=503,
+            run_id=1503,
+            workflow_id=9002,
+            name="PR validity",
+            path=".github/workflows/pr-validation.yaml",
+            event="pull_request",
+            conclusion="failure",
+            created_at=t0,
+        )
+        passed_val_suite, passed_val_run = self._make_actions_suite_and_run(
+            suite_id=504,
+            run_id=1504,
+            workflow_id=9002,
+            name="PR validity",
+            path=".github/workflows/pr-validation.yaml",
+            event="pull_request",
+            conclusion="success",
+            created_at=t0 + timedelta(minutes=2),
+        )
+
+        self.mock_commit.get_check_suites.return_value = base_suites + [
+            cancelled_suite,
+            passed_sme_suite,
+            failed_val_suite,
+            passed_val_suite,
+        ]
+        self.mock_repo.get_workflow_runs.return_value = base_runs + [
+            cancelled_run,
+            passed_sme_run,
+            failed_val_run,
+            passed_val_run,
+        ]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_called_once()
+
+    def test_check_ci_prefers_later_run_started_at_over_created_at(self) -> None:
+        """An older run approved and executed later supersedes a newer cancelled run."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        base_suites, base_runs = self._make_passing_actions_pairs(8)
+        approved_old_suite, approved_old_run = self._make_actions_suite_and_run(
+            suite_id=601,
+            run_id=1601,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="Copilot",
+            conclusion="success",
+            created_at=datetime(2026, 12, 8, 3, 1, tzinfo=UTC),
+            run_started_at=datetime(2026, 12, 9, 9, 36, 36, tzinfo=UTC),
+            updated_at=datetime(2026, 12, 9, 9, 37, 4, tzinfo=UTC),
+        )
+        cancelled_new_suite, cancelled_new_run = self._make_actions_suite_and_run(
+            suite_id=602,
+            run_id=1602,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="doru91",
+            conclusion="cancelled",
+            created_at=datetime(2026, 12, 9, 9, 36, 27, tzinfo=UTC),
+            run_started_at=datetime(2026, 12, 9, 9, 36, 27, tzinfo=UTC),
+            updated_at=datetime(2026, 12, 9, 9, 36, 40, tzinfo=UTC),
+        )
+
+        self.mock_commit.get_check_suites.return_value = base_suites + [
+            approved_old_suite,
+            cancelled_new_suite,
+        ]
+        self.mock_repo.get_workflow_runs.return_value = base_runs + [
+            approved_old_run,
+            cancelled_new_run,
+        ]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_called_once()
+
+    def test_check_ci_does_not_mask_different_events_for_same_workflow(self) -> None:
+        """A passing push run must not mask a failing pull_request run of the same workflow."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        base_suites, base_runs = self._make_passing_actions_pairs(8)
+        t0 = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+        pr_fail_suite, pr_fail_run = self._make_actions_suite_and_run(
+            suite_id=701,
+            run_id=1701,
+            workflow_id=9100,
+            name="Tests",
+            path=".github/workflows/tests.yaml",
+            event="pull_request",
+            conclusion="failure",
+            created_at=t0,
+        )
+        push_pass_suite, push_pass_run = self._make_actions_suite_and_run(
+            suite_id=702,
+            run_id=1702,
+            workflow_id=9100,
+            name="Tests",
+            path=".github/workflows/tests.yaml",
+            event="push",
+            conclusion="success",
+            created_at=t0 + timedelta(minutes=1),
+        )
+
+        self.mock_commit.get_check_suites.return_value = base_suites + [
+            pr_fail_suite,
+            push_pass_suite,
+        ]
+        self.mock_repo.get_workflow_runs.return_value = base_runs + [
+            pr_fail_run,
+            push_pass_run,
+        ]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_not_called()
+        comment_body = mock_pr.create_issue_comment.call_args[0][0]
+        self.assertIn("`Tests`: `failure`", comment_body)
+
+    def test_check_ci_ignores_copilot_unexecuted_sme_runs(self) -> None:
+        """Copilot action_required and 0-job expired failure runs on check_label_reviewers are ignored."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+
+        for conclusion in ("action_required", "failure"):
+            with self.subTest(conclusion=conclusion):
+                mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+                base_suites, base_runs = self._make_passing_actions_pairs(9)
+                copilot_suite, copilot_run = self._make_actions_suite_and_run(
+                    suite_id=801,
+                    run_id=1801,
+                    workflow_id=9001,
+                    name="Check SME Label Reviewers",
+                    path=".github/workflows/check_label_reviewers.yaml",
+                    event="pull_request_review",
+                    actor="Copilot",
+                    conclusion=conclusion,
+                    latest_check_runs_count=0,
+                )
+                self.mock_commit.get_check_suites.return_value = base_suites + [
+                    copilot_suite
+                ]
+                self.mock_repo.get_workflow_runs.return_value = base_runs + [
+                    copilot_run
+                ]
+
+                self.bot.check_and_process_pr(mock_pr)
+                mock_pr.merge.assert_called_once()
+
+    def test_check_ci_blocks_copilot_sme_failure_when_jobs_executed(self) -> None:
+        """A Copilot SME workflow run that actually ran jobs and failed still blocks merge."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        base_suites, base_runs = self._make_passing_actions_pairs(9)
+        copilot_suite, copilot_run = self._make_actions_suite_and_run(
+            suite_id=811,
+            run_id=1811,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="Copilot",
+            conclusion="failure",
+            latest_check_runs_count=1,
+        )
+        self.mock_commit.get_check_suites.return_value = base_suites + [copilot_suite]
+        self.mock_repo.get_workflow_runs.return_value = base_runs + [copilot_run]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_not_called()
+        comment_body = mock_pr.create_issue_comment.call_args[0][0]
+        self.assertIn("`Check SME Label Reviewers`: `failure`", comment_body)
+
+    def test_check_ci_copilot_action_required_does_not_mask_prior_sme_failure(
+        self,
+    ) -> None:
+        """A newer ignored Copilot action_required run cannot hide an earlier real SME failure."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        base_suites, base_runs = self._make_passing_actions_pairs(8)
+        t0 = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+        human_fail_suite, human_fail_run = self._make_actions_suite_and_run(
+            suite_id=821,
+            run_id=1821,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="doru91",
+            conclusion="failure",
+            created_at=t0,
+            latest_check_runs_count=1,
+        )
+        copilot_suite, copilot_run = self._make_actions_suite_and_run(
+            suite_id=822,
+            run_id=1822,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="Copilot",
+            conclusion="action_required",
+            created_at=t0 + timedelta(minutes=5),
+            latest_check_runs_count=0,
+        )
+        self.mock_commit.get_check_suites.return_value = base_suites + [
+            human_fail_suite,
+            copilot_suite,
+        ]
+        self.mock_repo.get_workflow_runs.return_value = base_runs + [
+            human_fail_run,
+            copilot_run,
+        ]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_not_called()
+        comment_body = mock_pr.create_issue_comment.call_args[0][0]
+        self.assertIn("`Check SME Label Reviewers`: `failure`", comment_body)
+
+    def test_check_ci_blocks_action_required_on_other_workflows(self) -> None:
+        """action_required on regular CI workflows (e.g. unapproved first-time PR) blocks merge."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        base_suites, base_runs = self._make_passing_actions_pairs(9)
+        tests_suite, tests_run = self._make_actions_suite_and_run(
+            suite_id=831,
+            run_id=1831,
+            workflow_id=9200,
+            name="Tests",
+            path=".github/workflows/tests.yaml",
+            event="pull_request",
+            actor="first-time-contributor",
+            conclusion="action_required",
+            latest_check_runs_count=0,
+        )
+        self.mock_commit.get_check_suites.return_value = base_suites + [tests_suite]
+        self.mock_repo.get_workflow_runs.return_value = base_runs + [tests_run]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_not_called()
+        comment_body = mock_pr.create_issue_comment.call_args[0][0]
+        self.assertIn("`Tests`: `action_required`", comment_body)
+
+    def test_check_ci_blocks_when_latest_workflow_run_is_cancelled(self) -> None:
+        """A workflow whose latest run is cancelled (with no newer replacement) blocks merge."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        base_suites, base_runs = self._make_passing_actions_pairs(8)
+        t0 = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+        pass_suite, pass_run = self._make_actions_suite_and_run(
+            suite_id=841,
+            run_id=1841,
+            workflow_id=9300,
+            name="Builds",
+            path=".github/workflows/build.yaml",
+            conclusion="success",
+            created_at=t0,
+        )
+        cancel_suite, cancel_run = self._make_actions_suite_and_run(
+            suite_id=842,
+            run_id=1842,
+            workflow_id=9300,
+            name="Builds",
+            path=".github/workflows/build.yaml",
+            conclusion="cancelled",
+            created_at=t0 + timedelta(minutes=5),
+        )
+        self.mock_commit.get_check_suites.return_value = base_suites + [
+            pass_suite,
+            cancel_suite,
+        ]
+        self.mock_repo.get_workflow_runs.return_value = base_runs + [
+            pass_run,
+            cancel_run,
+        ]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_not_called()
+        comment_body = mock_pr.create_issue_comment.call_args[0][0]
+        self.assertIn("`Builds`: `cancelled`", comment_body)
+
+    def test_check_ci_surfaces_failure_names_links_and_truncation(self) -> None:
+        """Eligibility comment lists failing statuses, workflows, suites, links, and truncates overflow."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        status_cla = SimpleNamespace(
+            context="license/cla",
+            state="pending",
+            description="Waiting for CLA",
+            target_url="https://cla.example/pr/1",
+        )
+        self.mock_commit.get_combined_status.return_value.statuses = [status_cla]
+
+        suites = []
+        runs = []
+        for i in range(MAX_DISPLAYED_CI_FAILURES + 2):
+            suite, run = self._make_actions_suite_and_run(
+                suite_id=900 + i,
+                run_id=1900 + i,
+                workflow_id=9900 + i,
+                name=f"Workflow {i:02d}",
+                path=f".github/workflows/wf_{i:02d}.yaml",
+                status="completed",
+                conclusion="failure",
+                html_url=f"https://github.com/dummy/repo/actions/runs/{1900 + i}",
+            )
+            suites.append(suite)
+            runs.append(run)
+
+        other_suite = SimpleNamespace(
+            id=999,
+            app=SimpleNamespace(name="Custom CI"),
+            status="queued",
+            conclusion=None,
+            created_at=datetime.now(UTC) - timedelta(hours=1),
+            latest_check_runs_count=0,
+        )
+        suites.append(other_suite)
+
+        self.mock_commit.get_check_suites.return_value = suites
+        self.mock_repo.get_workflow_runs.return_value = runs
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_not_called()
+        comment_body = mock_pr.create_issue_comment.call_args[0][0]
+        self.assertIn("- ❌ CI checks are pending or failed:", comment_body)
+        self.assertIn(
+            "`Custom CI (suite 999)`: `queued`",
+            comment_body,
+        )
+        self.assertIn(
+            "`license/cla`: `pending` ([Link](https://cla.example/pr/1))",
+            comment_body,
+        )
+        self.assertIn(
+            "`Workflow 00`: `failure` ([Link](https://github.com/dummy/repo/actions/runs/1900))",
+            comment_body,
+        )
+        # 1 status + 1 custom suite + (MAX_DISPLAYED_CI_FAILURES + 2) workflows = MAX_DISPLAYED_CI_FAILURES + 4 total
+        self.assertIn("... and 4 more.", comment_body)
+
+    def test_check_ci_does_not_access_raw_data_property_on_workflow_runs(self) -> None:
+        """Avoids PyGithub's WorkflowRun.raw_data property, which triggers one GET per run."""
+        files = [self.create_mock_file("src/platform/nxp/SystemTimeSupport.cpp")]
+        reviews = [self.create_mock_review("doru91", "APPROVED")]
+        mock_pr = self.create_mock_pr(1, "Test PR", "author", files, reviews)
+
+        class NoLazyFetchRun:
+            def __init__(self, template: Any) -> None:
+                for attr in (
+                    "id",
+                    "workflow_id",
+                    "name",
+                    "path",
+                    "event",
+                    "status",
+                    "conclusion",
+                    "created_at",
+                    "run_started_at",
+                    "updated_at",
+                    "html_url",
+                    "check_suite_url",
+                ):
+                    setattr(self, attr, getattr(template, attr))
+                self._rawData = template.raw_data
+
+            @property
+            def raw_data(self) -> dict[str, Any]:
+                raise AssertionError("WorkflowRun.raw_data triggers a lazy REST fetch")
+
+        base_suites, base_runs = self._make_passing_actions_pairs(9)
+        copilot_suite, copilot_run = self._make_actions_suite_and_run(
+            suite_id=851,
+            run_id=1851,
+            workflow_id=9001,
+            name="Check SME Label Reviewers",
+            path=".github/workflows/check_label_reviewers.yaml",
+            event="pull_request_review",
+            actor="Copilot",
+            conclusion="action_required",
+            latest_check_runs_count=0,
+        )
+        self.mock_commit.get_check_suites.return_value = base_suites + [copilot_suite]
+        self.mock_repo.get_workflow_runs.return_value = [
+            NoLazyFetchRun(r) for r in base_runs + [copilot_run]
+        ]
+
+        self.bot.check_and_process_pr(mock_pr)
+        mock_pr.merge.assert_called_once()
 
 
 if __name__ == "__main__":

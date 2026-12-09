@@ -41,7 +41,7 @@ jobs:
       (github.event.issue.pull_request != null && startsWith(github.event.comment.body, '/check-sme'))
     concurrency:
       group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: read
