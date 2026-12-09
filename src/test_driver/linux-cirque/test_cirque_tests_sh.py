@@ -69,23 +69,22 @@ class TestCirqueTestsSh(unittest.TestCase):
             ("1000", "docker", "docker", {"CIRQUE_USE_VENV": "0"}, 1),
         ]
         for uid, runtime, cli, extra_env, expected_rc in cases:
-            with self.subTest(uid=uid, runtime=runtime, cli=cli, extra_env=extra_env):
-                with tempfile.TemporaryDirectory() as tmp:
-                    tmp_path = Path(tmp)
-                    bin_dir = _make_isolated_bin(tmp_path)
-                    _write_executable(
-                        bin_dir / "id",
-                        f'#!/usr/bin/env bash\nif [[ "$1" = "-u" ]]; then echo "{uid}"; else /usr/bin/id "$@"; fi\n',
-                    )
-                    env = {
-                        "PATH": str(bin_dir),
-                        "HOME": str(tmp_path / "home"),
-                        "CIRQUE_CONTAINER_RUNTIME": runtime,
-                        "CONTAINER_CLI": cli,
-                    }
-                    env.update(extra_env)
-                    res = self._run_sourced("__cirquetest_should_use_venv", env=env, check=False)
-                    self.assertEqual(res.returncode, expected_rc, res.stderr)
+            with self.subTest(uid=uid, runtime=runtime, cli=cli, extra_env=extra_env), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bin_dir = _make_isolated_bin(tmp_path)
+                _write_executable(
+                    bin_dir / "id",
+                    f'#!/usr/bin/env bash\nif [[ "$1" = "-u" ]]; then echo "{uid}"; else /usr/bin/id "$@"; fi\n',
+                )
+                env = {
+                    "PATH": str(bin_dir),
+                    "HOME": str(tmp_path / "home"),
+                    "CIRQUE_CONTAINER_RUNTIME": runtime,
+                    "CONTAINER_CLI": cli,
+                }
+                env.update(extra_env)
+                res = self._run_sourced("__cirquetest_should_use_venv", env=env, check=False)
+                self.assertEqual(res.returncode, expected_rc, res.stderr)
 
     def test_docker_host_auto_resolution_for_podman(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -278,6 +277,223 @@ fi
                     f"pip3|cwd={cirque_repo}|install --break-system-packages pycodestyle==2.5.0 wheel",
                     f"make|cwd={cirque_repo}|NO_GRPC=1 CONTAINER_CLI=docker install -j",
                     f"pip3|cwd={cirque_repo}|install --break-system-packages -r requirements_nogrpc.txt",
+                ],
+            )
+
+    def test_podman_storage_conf_fallback_preserves_roots_from_podman_info(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path)
+            home_dir = tmp_path / "home"
+            conf_dir = home_dir / ".config" / "containers"
+            conf_dir.mkdir(parents=True)
+            user_conf = conf_dir / "storage.conf"
+            original_user_conf = '[storage]\ndriver = "vfs"\n'
+            user_conf.write_text(original_user_conf, encoding="utf-8")
+
+            subuid_file = tmp_path / "subuid"
+            subuid_file.write_text("testuser:100000:65536\n", encoding="utf-8")
+            log_dir = tmp_path / "logs"
+
+            _write_executable(
+                bin_dir / "id",
+                '#!/usr/bin/env bash\nif [[ "$1" = "-u" ]]; then echo "1000"; elif [[ "$1" = "-un" ]]; then echo "testuser"; else /usr/bin/id "$@"; fi\n',
+            )
+            _write_executable(
+                bin_dir / "podman",
+                '#!/usr/bin/env bash\nif [[ "$1" = "info" ]]; then echo "overlay|/var/tmp/graphroot|/var/tmp/runroot"; exit 0; fi\nexit 1\n',
+            )
+
+            env = {
+                "PATH": str(bin_dir),
+                "HOME": str(home_dir),
+                "LOG_DIR": str(log_dir),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CONTAINER_CLI": "podman",
+                "CIRQUE_SUBUID_FILE": str(subuid_file),
+                "CIRQUE_SYS_STORAGE_CONF": str(tmp_path / "missing-sys-storage.conf"),
+            }
+            res = self._run_sourced('printf "%s" "${CONTAINERS_STORAGE_CONF:-}"', env=env)
+            generated_path = Path(res.stdout)
+            self.assertTrue(generated_path.is_file(), f"missing generated storage.conf: {res.stdout}")
+            self.assertNotEqual(generated_path.resolve(), user_conf.resolve())
+            self.assertEqual(user_conf.read_text(encoding="utf-8"), original_user_conf)
+
+            content = generated_path.read_text(encoding="utf-8")
+            self.assertIn('driver = "overlay"', content)
+            self.assertIn('graphroot = "/var/tmp/graphroot"', content)
+            self.assertIn('runroot = "/var/tmp/runroot"', content)
+            self.assertIn('ignore_chown_errors = "true"', content)
+            self.assertIn('[storage.options.overlay]', content)
+
+    def test_podman_storage_conf_fallback_reads_user_conf_when_podman_info_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path)
+            home_dir = tmp_path / "home"
+            conf_dir = home_dir / ".config" / "containers"
+            conf_dir.mkdir(parents=True)
+            user_conf = conf_dir / "storage.conf"
+            original_user_conf = (
+                '[storage]\n'
+                'driver = "overlay"\n'
+                'graphroot = "/custom/graph"\n'
+                'runroot = "/custom/run"\n'
+            )
+            user_conf.write_text(original_user_conf, encoding="utf-8")
+
+            subuid_file = tmp_path / "subuid"
+            subuid_file.write_text("1000:100000:65536\n", encoding="utf-8")
+
+            _write_executable(
+                bin_dir / "id",
+                '#!/usr/bin/env bash\nif [[ "$1" = "-u" ]]; then echo "1000"; elif [[ "$1" = "-un" ]]; then echo "testuser"; else /usr/bin/id "$@"; fi\n',
+            )
+            _write_executable(bin_dir / "podman", "#!/usr/bin/env bash\nexit 1\n")
+
+            env = {
+                "PATH": str(bin_dir),
+                "HOME": str(home_dir),
+                "LOG_DIR": str(tmp_path / "logs"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CONTAINER_CLI": "podman",
+                "CIRQUE_SUBUID_FILE": str(subuid_file),
+                "CIRQUE_SYS_STORAGE_CONF": str(tmp_path / "missing-sys-storage.conf"),
+            }
+            res = self._run_sourced('printf "%s" "${CONTAINERS_STORAGE_CONF:-}"', env=env)
+            content = Path(res.stdout).read_text(encoding="utf-8")
+            self.assertEqual(user_conf.read_text(encoding="utf-8"), original_user_conf)
+            self.assertIn('driver = "overlay"', content)
+            self.assertIn('graphroot = "/custom/graph"', content)
+            self.assertIn('runroot = "/custom/run"', content)
+            self.assertIn('ignore_chown_errors = "true"', content)
+
+    def test_podman_storage_conf_fallback_skip_conditions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path)
+            home_dir = tmp_path / "home"
+            conf_dir = home_dir / ".config" / "containers"
+            conf_dir.mkdir(parents=True)
+
+            _write_executable(
+                bin_dir / "id",
+                '#!/usr/bin/env bash\nif [[ "$1" = "-u" ]]; then echo "${TEST_UID:-1000}"; elif [[ "$1" = "-un" ]]; then echo "testuser"; else /usr/bin/id "$@"; fi\n',
+            )
+
+            subuid_small = tmp_path / "subuid_small"
+            subuid_small.write_text("testuser:100000:65536\n", encoding="utf-8")
+            subuid_large = tmp_path / "subuid_large"
+            subuid_large.write_text("testuser:100000:131072\n", encoding="utf-8")
+
+            base_env = {
+                "PATH": str(bin_dir),
+                "HOME": str(home_dir),
+                "LOG_DIR": str(tmp_path / "logs"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CONTAINER_CLI": "podman",
+                "CIRQUE_SUBUID_FILE": str(subuid_small),
+                "CIRQUE_SYS_STORAGE_CONF": str(tmp_path / "missing-sys-storage.conf"),
+            }
+
+            # 1. Skipped when subuid range >= 100000.
+            res = self._run_sourced(
+                'printf "%s" "${CONTAINERS_STORAGE_CONF:-}"',
+                env=dict(base_env, CIRQUE_SUBUID_FILE=str(subuid_large)),
+            )
+            self.assertEqual(res.stdout, "")
+
+            # 2. Preserved when CONTAINERS_STORAGE_CONF is already set.
+            res = self._run_sourced(
+                'printf "%s" "${CONTAINERS_STORAGE_CONF:-}"',
+                env=dict(base_env, CONTAINERS_STORAGE_CONF="/tmp/preset-storage.conf"),
+            )
+            self.assertEqual(res.stdout, "/tmp/preset-storage.conf")
+
+            # 3. Skipped when uid == 0.
+            res = self._run_sourced(
+                'printf "%s" "${CONTAINERS_STORAGE_CONF:-}"',
+                env=dict(base_env, TEST_UID="0"),
+            )
+            self.assertEqual(res.stdout, "")
+
+            # 4. Skipped for docker runtime.
+            res = self._run_sourced(
+                'printf "%s" "${CONTAINERS_STORAGE_CONF:-}"',
+                env=dict(base_env, CIRQUE_CONTAINER_RUNTIME="docker", CONTAINER_CLI="docker"),
+            )
+            self.assertEqual(res.stdout, "")
+
+            # 5. Skipped when existing user storage.conf already sets ignore_chown_errors = "true".
+            (conf_dir / "storage.conf").write_text(
+                '[storage]\ndriver = "overlay"\n[storage.options]\nignore_chown_errors = "true"\n',
+                encoding="utf-8",
+            )
+            res = self._run_sourced('printf "%s" "${CONTAINERS_STORAGE_CONF:-}"', env=base_env)
+            self.assertEqual(res.stdout, "")
+
+    def test_ensure_image_separates_inspect_and_logs_pull_stderr_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path, extra_cmds=("id", "rm"))
+            calls_log = tmp_path / "podman_calls.log"
+            _write_executable(
+                bin_dir / "podman",
+                f"""#!/usr/bin/env bash
+echo "$*" >> "{calls_log}"
+if [[ "$1" = "image" && "$2" = "inspect" ]]; then
+    if [[ "$3" = "cached:1" ]]; then
+        echo '[{{"Id":"abc"}}]'
+        exit 0
+    fi
+    echo "Error: no such image" >&2
+    exit 1
+fi
+if [[ "$1" = "pull" ]]; then
+    if [[ "$2" = "ok:1" ]]; then
+        echo "Pulled ok:1"
+        exit 0
+    fi
+    echo "Error: lchown /usr/bin/foo: invalid argument (UID 71663)" >&2
+    exit 125
+fi
+exit 0
+""",
+            )
+            env = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "LOG_DIR": str(tmp_path / "logs"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CONTAINER_CLI": "podman",
+                "CONTAINERS_STORAGE_CONF": str(tmp_path / "storage.conf"),
+            }
+
+            # 1. Inspect hit skips pull and suppresses inspect output.
+            res_cached = self._run_sourced('__cirquetest_ensure_image "cached:1"', env=env)
+            self.assertEqual(res_cached.stdout, "")
+            self.assertEqual(res_cached.stderr, "")
+
+            # 2. Inspect miss + pull success stays quiet.
+            res_ok = self._run_sourced('__cirquetest_ensure_image "ok:1"', env=env)
+            self.assertEqual(res_ok.stdout, "")
+            self.assertEqual(res_ok.stderr, "")
+
+            # 3. Inspect miss + pull failure logs pull stderr instead of swallowing it.
+            res_fail = self._run_sourced('__cirquetest_ensure_image "bad:1"', env=env, check=False)
+            self.assertNotEqual(res_fail.returncode, 0)
+            self.assertIn("WARNING: failed to pull bad:1:", res_fail.stderr)
+            self.assertIn("lchown /usr/bin/foo: invalid argument (UID 71663)", res_fail.stderr)
+
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                calls,
+                [
+                    "image inspect cached:1",
+                    "image inspect ok:1",
+                    "pull ok:1",
+                    "image inspect bad:1",
+                    "pull bad:1",
                 ],
             )
 

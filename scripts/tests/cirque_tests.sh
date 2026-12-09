@@ -72,6 +72,130 @@ if [[ -z "${DOCKER_HOST:-}" && ("$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(bas
     export DOCKER_HOST
 fi
 
+function __cirquetest_subuid_span() {
+    local subuid_file="${CIRQUE_SUBUID_FILE:-/etc/subuid}"
+    local user_name="$1"
+    local user_uid="$2"
+    if [[ ! -r "$subuid_file" ]]; then
+        echo 0
+        return 0
+    fi
+    awk -F: -v u="$user_name" -v uid="$user_uid" '
+        /^[[:space:]]*(#|$)/ { next }
+        ($1 == u || $1 == uid) && $3 ~ /^[0-9]+$/ { sum += $3 }
+        END { print sum + 0 }
+    ' "$subuid_file"
+}
+
+function __cirquetest_storage_conf_has_ignore_chown() {
+    local conf_file="$1"
+    [[ -r "$conf_file" ]] || return 1
+    awk '
+        /^[[:space:]]*\[/ {
+            in_opt = ($0 ~ /^[[:space:]]*\[storage\.options(\.overlay)?\][[:space:]]*(#.*)?$/)
+            next
+        }
+        in_opt && /^[[:space:]]*ignore_chown_errors[[:space:]]*=[[:space:]]*"?true"?[[:space:]]*(#.*)?$/ {
+            found = 1
+            exit
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$conf_file"
+}
+
+function __cirquetest_storage_conf_get() {
+    local conf_file="$1"
+    local key="$2"
+    [[ -r "$conf_file" ]] || return 1
+    awk -v k="$key" '
+        /^[[:space:]]*\[/ {
+            in_storage = ($0 ~ /^[[:space:]]*\[storage\][[:space:]]*(#.*)?$/)
+            next
+        }
+        in_storage && $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
+            val = $0
+            sub("^[^=]*=[[:space:]]*", "", val)
+            sub(/[[:space:]]*(#.*)?$/, "", val)
+            gsub(/^["'\'']|["'\'']$/, "", val)
+            print val
+            exit
+        }
+    ' "$conf_file"
+}
+
+# Provide an isolated CONTAINERS_STORAGE_CONF fallback for rootless Podman
+# when subuid range < 100000 and existing config lacks ignore_chown_errors,
+# without mutating ~/.config/containers/storage.conf.
+function __cirquetest_configure_podman_storage() {
+    if [[ -n "${CONTAINERS_STORAGE_CONF:-}" ]]; then
+        return 0
+    fi
+    if [[ "$CIRQUE_CONTAINER_RUNTIME" != "podman" && "$(basename "$CONTAINER_CLI")" != "podman" ]]; then
+        return 0
+    fi
+    local user_uid user_name
+    user_uid=$(id -u)
+    if ((user_uid == 0)); then
+        return 0
+    fi
+    user_name=$(id -un 2>/dev/null || printf '%s' "${USER:-}")
+    local subuid_span
+    subuid_span=$(__cirquetest_subuid_span "$user_name" "$user_uid")
+    if ((subuid_span >= 100000)); then
+        return 0
+    fi
+
+    local user_storage_conf="${XDG_CONFIG_HOME:-$HOME/.config}/containers/storage.conf"
+    local sys_storage_conf="${CIRQUE_SYS_STORAGE_CONF:-/etc/containers/storage.conf}"
+    if [[ -r "$user_storage_conf" ]]; then
+        if __cirquetest_storage_conf_has_ignore_chown "$user_storage_conf"; then
+            return 0
+        fi
+    elif __cirquetest_storage_conf_has_ignore_chown "$sys_storage_conf"; then
+        return 0
+    fi
+
+    local driver="" graphroot="" runroot="" info_line=""
+    if command -v "$CONTAINER_CLI" >/dev/null 2>&1; then
+        info_line=$(CONTAINER_HOST= "$CONTAINER_CLI" info --format '{{.Store.GraphDriverName}}|{{.Store.GraphRoot}}|{{.Store.RunRoot}}' 2>/dev/null || true)
+        if [[ "$info_line" == *"|"* ]]; then
+            IFS='|' read -r driver graphroot runroot <<<"$info_line"
+        fi
+    fi
+    [[ "$driver" != "<no value>" ]] || driver=""
+    [[ "$graphroot" != "<no value>" ]] || graphroot=""
+    [[ "$runroot" != "<no value>" ]] || runroot=""
+
+    local conf_src
+    for conf_src in "$user_storage_conf" "$sys_storage_conf"; do
+        [[ -r "$conf_src" ]] || continue
+        [[ -n "$driver" ]] || driver=$(__cirquetest_storage_conf_get "$conf_src" "driver" || true)
+        [[ -n "$graphroot" ]] || graphroot=$(__cirquetest_storage_conf_get "$conf_src" "graphroot" || true)
+        [[ -n "$runroot" ]] || runroot=$(__cirquetest_storage_conf_get "$conf_src" "runroot" || true)
+    done
+    driver="${driver:-overlay}"
+
+    mkdir -p "$LOG_DIR"
+    local fallback_conf="$LOG_DIR/podman-storage.conf"
+    {
+        printf '[storage]\n'
+        printf 'driver = "%s"\n' "$driver"
+        if [[ -n "$graphroot" ]]; then
+            printf 'graphroot = "%s"\n' "$graphroot"
+        fi
+        if [[ -n "$runroot" ]]; then
+            printf 'runroot = "%s"\n' "$runroot"
+        fi
+        printf '\n[storage.options]\n'
+        printf 'ignore_chown_errors = "true"\n'
+        printf '\n[storage.options.overlay]\n'
+        printf 'ignore_chown_errors = "true"\n'
+    } >"$fallback_conf"
+    export CONTAINERS_STORAGE_CONF="$fallback_conf"
+}
+
+__cirquetest_configure_podman_storage
+
 # Sudo-free Python virtual environment resolution:
 # Prepend CIRQUE_VENV/bin to PATH whenever a Cirque venv already exists (and
 # CIRQUE_USE_VENV is not explicitly 0) so bootstrap, run_test, and Flask
@@ -405,6 +529,23 @@ function __cirquetest_bootstrap_python() {
     fi
 }
 
+function __cirquetest_ensure_image() {
+    local image="$1"
+    if "$CONTAINER_CLI" image inspect "$image" >/dev/null 2>&1; then
+        return 0
+    fi
+    local pull_err
+    pull_err=$(mktemp)
+    if "$CONTAINER_CLI" pull "$image" >/dev/null 2>"$pull_err"; then
+        rm -f "$pull_err"
+        return 0
+    fi
+    echo "WARNING: failed to pull $image:" >&2
+    cat "$pull_err" >&2
+    rm -f "$pull_err"
+    return 1
+}
+
 function cirquetest_bootstrap() {
     set -ex
 
@@ -422,7 +563,7 @@ function cirquetest_bootstrap() {
     local build_args=(--latest --build-arg "OT_BR_POSIX_CHECKOUT=$OT_BR_POSIX_CHECKOUT")
     local build_version="$base_version"
     local have_base_image=false
-    if "$CONTAINER_CLI" image inspect "$image_ref:$base_version" >/dev/null 2>&1 || "$CONTAINER_CLI" pull "$image_ref:$base_version" >/dev/null 2>&1; then
+    if __cirquetest_ensure_image "$image_ref:$base_version"; then
         have_base_image=true
     fi
 
@@ -463,7 +604,7 @@ function cirquetest_bootstrap() {
             build_args+=(--cache-from "$image_ref:$base_version")
         elif [[ "$base_version" =~ ^[0-9]+$ ]] && ((10#$base_version > 0)); then
             local prev_image="$image_ref:$((10#$base_version - 1))"
-            if "$CONTAINER_CLI" image inspect "$prev_image" >/dev/null 2>&1 || "$CONTAINER_CLI" pull "$prev_image" >/dev/null 2>&1; then
+            if __cirquetest_ensure_image "$prev_image"; then
                 build_args+=(--cache-from "$prev_image")
             fi
         fi

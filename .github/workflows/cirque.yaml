@@ -406,6 +406,7 @@ jobs:
                   sudo apt-get update
                   sudo apt-get install -y \
                     podman \
+                    crun \
                     uidmap \
                     socat \
                     psmisc \
@@ -432,6 +433,46 @@ jobs:
                       sudo apparmor_parser -R "${profile}" 2>/dev/null || true
                     fi
                   done
+                  # Ensure >=131072 subordinate UIDs/GIDs so images with high UIDs
+                  # (e.g. UID 71663 in chip-cirque-device-base) unpack without lchown errors.
+                  uid_user="$(id -un)"
+                  uid_num="$(id -u)"
+                  for kind in subuid subgid; do
+                    sub_file="/etc/${kind}"
+                    span=0
+                    if [ -f "${sub_file}" ]; then
+                      span=$(awk -F: -v u="${uid_user}" -v id="${uid_num}" \
+                        '($1 == u || $1 == id) && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${sub_file}")
+                    fi
+                    if [ "${span}" -lt 131072 ]; then
+                      if [ -f "${sub_file}" ]; then
+                        while IFS=: read -r owner start count; do
+                          if [ "${owner}" = "${uid_user}" ] || [ "${owner}" = "${uid_num}" ]; then
+                            sudo usermod "--del-${kind}s" "${start}-$((start + count - 1))" "${uid_user}" || true
+                          fi
+                        done < "${sub_file}"
+                      fi
+                      if ! sudo usermod "--add-${kind}s" "100000-231071" "${uid_user}" 2>/dev/null; then
+                        next_start=$(awk -F: '($2 + $3) > max { max = $2 + $3 } END { print (max >= 100000 ? max : 100000) }' "${sub_file}" 2>/dev/null || echo 100000)
+                        sudo usermod "--add-${kind}s" "${next_start}-$((next_start + 131071))" "${uid_user}"
+                      fi
+                    fi
+                  done
+                  podman system migrate
+                  mkdir -p "${HOME}/.config/containers"
+                  cat <<'EOF' > "${HOME}/.config/containers/storage.conf"
+                  [storage]
+                  driver = "overlay"
+                  [storage.options]
+                  ignore_chown_errors = "true"
+                  [storage.options.overlay]
+                  ignore_chown_errors = "true"
+                  EOF
+                  cat <<'EOF' > "${HOME}/.config/containers/containers.conf"
+                  [engine]
+                  runtime = "crun"
+                  exit_command_delay = 10
+                  EOF
                   XDG_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
                   SOCK="${XDG_DIR}/podman/podman.sock"
                   mkdir -p "${XDG_DIR}/podman"
@@ -442,7 +483,7 @@ jobs:
                     fi
                     sleep 0.5
                   done
-                  podman --url "unix://${SOCK}" info --format '{{.Host.Security.Rootless}}'
+                  podman --url "unix://${SOCK}" info --format '{{.Host.OCIRuntime.Name}} {{.Host.Security.Rootless}}'
                   echo "DOCKER_HOST=unix://${SOCK}" >> "$GITHUB_ENV"
 
             - name: Get Cirque Bootstrap cache key
