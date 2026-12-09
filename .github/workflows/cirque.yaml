@@ -355,7 +355,9 @@ jobs:
                      --volume /dev/pts:/dev/pts \
                      -- sh -c " \
                        git config --global --add safe.directory '*' \
-                       && scripts/tests/cirque_tests.sh run_all_tests --shard \"\$CIRQUE_SHARD/3\" \
+                       && { rc=0; scripts/tests/cirque_tests.sh run_all_tests --shard \"\$CIRQUE_SHARD/3\" || rc=\$?; \
+                            if [ -d /tmp/cirque_test_output ]; then chown -RP $(id -u):$(id -g) /tmp/cirque_test_output || true; fi; \
+                            exit \"\$rc\"; } \
                       "
 
             - name: Uploading Binaries
@@ -951,7 +953,9 @@ jobs:
                      --volume "$HOME/.android/avd:$HOME/.android/avd" \
                      -- sh -c " \
                        git config --global --add safe.directory '*' \
-                       && scripts/tests/cirque_tests.sh run_android_tests \
+                       && { rc=0; scripts/tests/cirque_tests.sh run_android_tests || rc=\$?; \
+                            if [ -d /tmp/cirque_test_output ]; then chown -RP $(id -u):$(id -g) /tmp/cirque_test_output || true; fi; \
+                            exit \"\$rc\"; } \
                       "
 
             - name: Uploading Logs
