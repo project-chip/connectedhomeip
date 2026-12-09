@@ -51,11 +51,12 @@ public:
         /// Value of the OnOff attribute when no value is stored.
         Clusters::OnOffCluster::Defaults onOffDefaults = {};
         /// Optional Media Playback attributes and commands. The Media Playback delegate must
-        /// report a FeatureMap that matches what is enabled here.
+        /// report a FeatureMap that matches what is enabled here. AvailableCommands and
+        /// ContentInfo are always enabled.
         Clusters::MediaPlaybackCluster::Config mediaPlayback = {};
     };
 
-    BasicVideoPlayer(const Context & context, const Delegates & delegates, const Config & config = {});
+    BasicVideoPlayer(const Context & context, const Delegates & delegates, const Config & config);
     ~BasicVideoPlayer() override = default;
 
     CHIP_ERROR Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition = {}) override;

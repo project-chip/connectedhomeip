@@ -22,6 +22,9 @@
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <clusters/KeypadInput/Commands.h>
 #include <clusters/KeypadInput/Ids.h>
+#include <clusters/MediaFileManagement/Attributes.h>
+#include <clusters/MediaFileManagement/Commands.h>
+#include <clusters/MediaFileManagement/Ids.h>
 #include <clusters/MediaPlayback/Attributes.h>
 #include <clusters/MediaPlayback/Commands.h>
 #include <clusters/MediaPlayback/Ids.h>
@@ -32,13 +35,19 @@
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <platform/CHIPDeviceLayer.h>
 
+#include <optional>
+#include <vector>
+
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
 using chip::Testing::ClusterTester;
 
 using KeypadInput::CECKeyCodeEnum;
+using MediaFileManagement::FileStatusEnum;
 using MediaPlayback::PlaybackStateEnum;
+using Protocols::InteractionModel::ClusterStatusCode;
+using Protocols::InteractionModel::Status;
 
 namespace {
 
@@ -155,7 +164,7 @@ TEST_F(TestBasicVideoPlayer, RegistersMandatoryClusters)
     MockOnOffDelegate onOffDelegate;
     MockMediaPlaybackDelegate mediaPlaybackDelegate;
     MockKeypadInputDelegate keypadInputDelegate;
-    BasicVideoPlayer player({ mTimerDelegate }, { onOffDelegate, mediaPlaybackDelegate, keypadInputDelegate });
+    BasicVideoPlayer player({ mTimerDelegate }, { onOffDelegate, mediaPlaybackDelegate, keypadInputDelegate }, {});
 
     ASSERT_SUCCESS(player.Register(kEndpoint, mProvider));
     ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext()));
@@ -170,6 +179,17 @@ TEST_F(TestBasicVideoPlayer, RegistersMandatoryClusters)
     EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, OnOff::Id));
     EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, MediaPlayback::Id));
     EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, KeypadInput::Id));
+    // Media File Management is optional, so the generic device type does not add it.
+    EXPECT_FALSE(HasServerCluster(mProvider, kEndpoint, MediaFileManagement::Id));
+
+    // AvailableCommands and ContentInfo are mandatory, so they are present without being configured.
+    {
+        ClusterTester tester(player.MediaPlaybackCluster());
+        MediaPlayback::Attributes::AvailableCommands::TypeInfo::DecodableType commands;
+        EXPECT_SUCCESS(tester.ReadAttribute(MediaPlayback::Attributes::AvailableCommands::Id, commands));
+        MediaPlayback::Attributes::ContentInfo::TypeInfo::DecodableType contentInfo;
+        EXPECT_SUCCESS(tester.ReadAttribute(MediaPlayback::Attributes::ContentInfo::Id, contentInfo));
+    }
 
     EXPECT_FALSE(player.OnOffCluster().GetOnOff());
     EXPECT_SUCCESS(player.OnOffCluster().SetOnOff(true));
@@ -206,7 +226,7 @@ TEST_F(TestBasicVideoPlayer, RegisterTwiceFails)
     MockOnOffDelegate onOffDelegate;
     MockMediaPlaybackDelegate mediaPlaybackDelegate;
     MockKeypadInputDelegate keypadInputDelegate;
-    BasicVideoPlayer player({ mTimerDelegate }, { onOffDelegate, mediaPlaybackDelegate, keypadInputDelegate });
+    BasicVideoPlayer player({ mTimerDelegate }, { onOffDelegate, mediaPlaybackDelegate, keypadInputDelegate }, {});
 
     ASSERT_SUCCESS(player.Register(kEndpoint, mProvider));
     EXPECT_EQ(player.Register(kEndpoint, mProvider), CHIP_ERROR_INCORRECT_STATE);
@@ -246,6 +266,86 @@ protected:
         return result.response->status;
     }
 
+    using AddFileResult = ClusterTester::InvokeResult<MediaFileManagement::Commands::AddFileResponse::DecodableType>;
+
+    AddFileResult AddFile(CharSpan name, uint64_t size, CharSpan mimeType = "video/mp4"_span)
+    {
+        ClusterTester tester(mPlayer.MediaFileManagementCluster());
+        MediaFileManagement::Commands::AddFile::Type request;
+        request.name     = name;
+        request.size     = size;
+        request.mimeType = mimeType;
+        request.imageURI = "bdx://thumbnail.jpg"_span;
+        return tester.Invoke(request);
+    }
+
+    /// Returns the status of an AddFile request that the device answered with an AddFileResponse without a FileID.
+    std::optional<FileStatusEnum> AddFileRejection(CharSpan name, uint64_t size, CharSpan mimeType = "video/mp4"_span)
+    {
+        auto result = AddFile(name, size, mimeType);
+        VerifyOrReturnValue(result.IsSuccess() && result.response.has_value(), std::nullopt);
+        VerifyOrReturnValue(result.response->fileID.IsNull(), std::nullopt);
+        return result.response->status;
+    }
+
+    /// Returns the FileID of a file that the device accepted.
+    std::optional<uint64_t> AddFileExpectSuccess(CharSpan name, uint64_t size)
+    {
+        auto result = AddFile(name, size);
+        VerifyOrReturnValue(result.IsSuccess() && result.response.has_value(), std::nullopt);
+        VerifyOrReturnValue(result.response->status == FileStatusEnum::kSuccess, std::nullopt);
+        VerifyOrReturnValue(!result.response->fileID.IsNull(), std::nullopt);
+        return result.response->fileID.Value();
+    }
+
+    std::optional<ClusterStatusCode> DeleteFile(uint64_t fileId)
+    {
+        ClusterTester tester(mPlayer.MediaFileManagementCluster());
+        MediaFileManagement::Commands::DeleteFile::Type request;
+        request.fileID = fileId;
+        return tester.Invoke(request).GetStatusCode();
+    }
+
+    uint64_t AvailableStorage()
+    {
+        ClusterTester tester(mPlayer.MediaFileManagementCluster());
+        uint64_t value = 0;
+        EXPECT_SUCCESS(tester.ReadAttribute(MediaFileManagement::Attributes::AvailableStorage::Id, value));
+        return value;
+    }
+
+    /// Returns the FileIDs in AvailableFiles, in list order.
+    std::vector<uint64_t> AvailableFileIds()
+    {
+        ClusterTester tester(mPlayer.MediaFileManagementCluster());
+        MediaFileManagement::Attributes::AvailableFiles::TypeInfo::DecodableType files;
+        std::vector<uint64_t> ids;
+        EXPECT_SUCCESS(tester.ReadAttribute(MediaFileManagement::Attributes::AvailableFiles::Id, files));
+        auto it = files.begin();
+        while (it.Next())
+        {
+            ids.push_back(it.GetValue().fileID);
+        }
+        EXPECT_SUCCESS(it.GetStatus());
+        return ids;
+    }
+
+    std::vector<uint32_t> AvailableCommands()
+    {
+        ClusterTester tester(mPlayer.MediaPlaybackCluster());
+        MediaPlayback::Attributes::AvailableCommands::TypeInfo::DecodableType commands;
+        std::vector<uint32_t> ids;
+        EXPECT_SUCCESS(tester.ReadAttribute(MediaPlayback::Attributes::AvailableCommands::Id, commands));
+        VerifyOrReturnValue(!commands.IsNull(), ids);
+        auto it = commands.Value().begin();
+        while (it.Next())
+        {
+            ids.push_back(it.GetValue());
+        }
+        EXPECT_SUCCESS(it.GetStatus());
+        return ids;
+    }
+
     PlaybackStateEnum CurrentState()
     {
         ClusterTester tester(mPlayer.MediaPlaybackCluster());
@@ -268,9 +368,9 @@ TEST_F(TestSimulatedBasicVideoPlayer, PlaybackCommandsChangeCurrentState)
     using namespace MediaPlayback::Commands;
     using MediaPlayback::StatusEnum;
 
-    // There is nothing to pause while nothing is playing.
-    EXPECT_EQ(Playback<Pause::Type>(), StatusEnum::kInvalidStateForCommand);
-    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+    // TC-MEDIAPLAYBACK-6.1 starts by sending Pause to get content that is paused at its beginning.
+    EXPECT_EQ(Playback<Pause::Type>(), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPaused);
 
     EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kSuccess);
     EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPlaying);
@@ -297,6 +397,7 @@ TEST_F(TestSimulatedBasicVideoPlayer, TurningOffStopsPlaybackAndRejectsRequests)
     // A player that is off cannot play: the commands are answered with InvalidStateForCommand
     // and the keys with InvalidKeyInCurrentState.
     EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kInvalidStateForCommand);
+    EXPECT_EQ(Playback<Pause::Type>(), StatusEnum::kInvalidStateForCommand);
     EXPECT_EQ(SendKey(CECKeyCodeEnum::kPlay), KeypadInput::StatusEnum::kInvalidKeyInCurrentState);
     EXPECT_EQ(SendKey(CECKeyCodeEnum::kUp), KeypadInput::StatusEnum::kInvalidKeyInCurrentState);
     EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
@@ -306,12 +407,34 @@ TEST_F(TestSimulatedBasicVideoPlayer, TurningOffStopsPlaybackAndRejectsRequests)
     EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kSuccess);
 }
 
+TEST_F(TestSimulatedBasicVideoPlayer, AvailableCommandsFollowOnOff)
+{
+    using namespace MediaPlayback::Commands;
+
+    EXPECT_EQ(AvailableCommands(), (std::vector<uint32_t>{ Play::Id, Pause::Id, Stop::Id }));
+
+    // No playback command is accepted while the player is off.
+    EXPECT_SUCCESS(mPlayer.OnOffCluster().SetOnOff(false));
+    EXPECT_TRUE(AvailableCommands().empty());
+
+    EXPECT_SUCCESS(mPlayer.OnOffCluster().SetOnOff(true));
+    EXPECT_EQ(AvailableCommands().size(), 3U);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, ContentInfoIsNull)
+{
+    ClusterTester tester(mPlayer.MediaPlaybackCluster());
+    MediaPlayback::Attributes::ContentInfo::TypeInfo::DecodableType contentInfo;
+    ASSERT_SUCCESS(tester.ReadAttribute(MediaPlayback::Attributes::ContentInfo::Id, contentInfo));
+    EXPECT_TRUE(contentInfo.IsNull());
+}
+
 TEST_F(TestSimulatedBasicVideoPlayer, KeysControlPlayback)
 {
     using KeypadInput::StatusEnum;
 
-    // Same rule as the Pause command: there is nothing to pause while nothing is playing.
-    EXPECT_EQ(SendKey(CECKeyCodeEnum::kPause), StatusEnum::kInvalidKeyInCurrentState);
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kPause), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPaused);
 
     EXPECT_EQ(SendKey(CECKeyCodeEnum::kPlay), StatusEnum::kSuccess);
     EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPlaying);
@@ -350,6 +473,93 @@ TEST_F(TestSimulatedBasicVideoPlayer, KeypadFeatureMapMatchesAcceptedKeys)
     EXPECT_EQ(featureMap,
               to_underlying(Feature::kNavigationKeyCodes) | to_underlying(Feature::kLocationKeys) |
                   to_underlying(Feature::kNumberKeys));
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, AddsMediaFileManagementWithoutMediaSharing)
+{
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, MediaFileManagement::Id));
+
+    ClusterTester tester(mPlayer.MediaFileManagementCluster());
+    uint32_t featureMap = 0xFFFFFFFF;
+    ASSERT_SUCCESS(tester.ReadAttribute(MediaFileManagement::Attributes::FeatureMap::Id, featureMap));
+    EXPECT_EQ(featureMap, 0U);
+
+    uint64_t totalStorage = 0;
+    ASSERT_SUCCESS(tester.ReadAttribute(MediaFileManagement::Attributes::TotalStorage::Id, totalStorage));
+    EXPECT_EQ(totalStorage, SimulatedBasicVideoPlayer::kTotalStorageBytes);
+    EXPECT_EQ(AvailableStorage(), totalStorage);
+    EXPECT_TRUE(AvailableFileIds().empty());
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, AddFileStoresDescriptionAndUsesStorage)
+{
+    constexpr uint64_t kSize = 1024;
+
+    auto fileId = AddFileExpectSuccess("movie"_span, kSize);
+    ASSERT_TRUE(fileId.has_value());
+    EXPECT_EQ(AvailableStorage(), SimulatedBasicVideoPlayer::kTotalStorageBytes - kSize);
+
+    ClusterTester tester(mPlayer.MediaFileManagementCluster());
+    MediaFileManagement::Attributes::AvailableFiles::TypeInfo::DecodableType files;
+    ASSERT_SUCCESS(tester.ReadAttribute(MediaFileManagement::Attributes::AvailableFiles::Id, files));
+    auto it = files.begin();
+    ASSERT_TRUE(it.Next());
+    EXPECT_EQ(it.GetValue().fileID, *fileId);
+    EXPECT_TRUE(it.GetValue().name.data_equal("movie"_span));
+    EXPECT_EQ(it.GetValue().size, kSize);
+    EXPECT_TRUE(it.GetValue().mimeType.data_equal("video/mp4"_span));
+    EXPECT_TRUE(it.GetValue().imageURI.data_equal("bdx://thumbnail.jpg"_span));
+    EXPECT_FALSE(it.Next());
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, AddFileRejectsRequestsItCannotStore)
+{
+    // A file without a name or without content does not describe anything to store.
+    EXPECT_EQ(AddFileRejection(""_span, 1024), FileStatusEnum::kInvalidRequest);
+    EXPECT_EQ(AddFileRejection("movie"_span, 0), FileStatusEnum::kInvalidRequest);
+
+    // Only the types listed in SupportedMimeTypes can be stored.
+    EXPECT_EQ(AddFileRejection("movie"_span, 1024, "application/zip"_span), FileStatusEnum::kUnsupportedMimeType);
+
+    EXPECT_EQ(AddFileRejection("movie"_span, SimulatedBasicVideoPlayer::kTotalStorageBytes + 1),
+              FileStatusEnum::kInsufficientStorage);
+
+    EXPECT_TRUE(AvailableFileIds().empty());
+    EXPECT_EQ(AvailableStorage(), SimulatedBasicVideoPlayer::kTotalStorageBytes);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, AddFileFailsWhenFileTableIsFull)
+{
+    for (size_t i = 0; i < SimulatedBasicVideoPlayer::kMaxStoredFiles; i++)
+    {
+        EXPECT_TRUE(AddFileExpectSuccess("movie"_span, 1).has_value());
+    }
+
+    // The bytes would fit, but there is no free entry left to describe the file.
+    EXPECT_EQ(AddFileRejection("movie"_span, 1), FileStatusEnum::kInsufficientStorage);
+    EXPECT_EQ(AvailableFileIds().size(), SimulatedBasicVideoPlayer::kMaxStoredFiles);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, DeleteFileFreesStorageAndKeepsOtherFiles)
+{
+    auto first  = AddFileExpectSuccess("first"_span, 100);
+    auto second = AddFileExpectSuccess("second"_span, 200);
+    auto third  = AddFileExpectSuccess("third"_span, 300);
+    ASSERT_TRUE(first.has_value());
+    ASSERT_TRUE(second.has_value());
+    ASSERT_TRUE(third.has_value());
+
+    EXPECT_EQ(DeleteFile(*second), ClusterStatusCode(Status::Success));
+    EXPECT_EQ(AvailableFileIds(), (std::vector<uint64_t>{ *first, *third }));
+    EXPECT_EQ(AvailableStorage(), SimulatedBasicVideoPlayer::kTotalStorageBytes - 400);
+
+    // The file is gone, so its FileID no longer names anything.
+    EXPECT_EQ(DeleteFile(*second), ClusterStatusCode(Status::NotFound));
+
+    // A FileID is not reused for a later file.
+    auto fourth = AddFileExpectSuccess("fourth"_span, 1);
+    ASSERT_TRUE(fourth.has_value());
+    EXPECT_NE(*fourth, *second);
 }
 
 } // namespace

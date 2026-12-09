@@ -123,7 +123,7 @@ To update or validate this list manually, follow these steps:
 | 77        | Level Control                                              | 8 (0x0008)    | Yes                | Yes                 |                                                      |
 | 78        | Localization Configuration                                 | 43 (0x002B)   | Yes                | No                  |                                                      |
 | 79        | Low Power                                                  | 1288 (0x0508) | No                 | No                  |                                                      |
-| 80        | Media File Management                                      | 1297 (0x0511) | No                 | No                  |                                                      |
+| 80        | Media File Management                                      | 1297 (0x0511) | Yes                | Yes                 | basic-video-player                                   |
 | 81        | Media Input                                                | 1287 (0x0507) | No                 | No                  |                                                      |
 | 82        | Media Playback                                             | 1286 (0x0506) | Yes                | Yes                 | basic-video-player                                   |
 | 83        | Messages                                                   | 151 (0x0097)  | No                 | No                  |                                                      |
@@ -203,4 +203,4 @@ To update or validate this list manually, follow these steps:
 | 157       | Window Covering                                            | 258 (0x0102)  | Yes                | Yes                 | window-covering-\*                                   |
 | 158       | Zone Management                                            | 1360 (0x0550) | Yes                | No                  |                                                      |
 | 159       | Smoke Concentration Measurement                            | 1076 (0x0434) | Yes                | Yes                 | Instance of Concentration Measurement                |
-| **Total** | **159**                                                    |               | **114**            | **82**              |                                                      |
+| **Total** | **159**                                                    |               | **115**            | **83**              |                                                      |

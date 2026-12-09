@@ -39,7 +39,12 @@ CHIP_ERROR BasicVideoPlayer::Register(EndpointId endpoint, CodeDrivenDataModelPr
     mOnOffCluster.Cluster().AddDelegate(&mDelegates.onOff);
     ReturnErrorOnFailure(provider.AddCluster(mOnOffCluster.Registration()));
 
-    mMediaPlaybackCluster.Create(endpoint, mDelegates.mediaPlayback, mConfig.mediaPlayback);
+    // The cluster class treats AvailableCommands and ContentInfo as optional, but the Media Playback
+    // cluster specification makes both mandatory since revision 3.
+    Clusters::MediaPlaybackCluster::Config mediaPlaybackConfig = mConfig.mediaPlayback;
+    mediaPlaybackConfig.optionalAttributes.Set<Clusters::MediaPlayback::Attributes::AvailableCommands::Id>()
+        .Set<Clusters::MediaPlayback::Attributes::ContentInfo::Id>();
+    mMediaPlaybackCluster.Create(endpoint, mDelegates.mediaPlayback, mediaPlaybackConfig);
     ReturnErrorOnFailure(provider.AddCluster(mMediaPlaybackCluster.Registration()));
 
     mKeypadInputCluster.Create(endpoint, mDelegates.keypadInput);

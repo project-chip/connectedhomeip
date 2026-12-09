@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <app/clusters/media-file-management-server/MediaFileManagementCluster.h>
 #include <device/types/basic-video-player/BasicVideoPlayer.h>
 
 namespace chip {
@@ -25,21 +26,41 @@ namespace app {
 ///
 /// CurrentState transitions. A blank cell means the state does not change.
 ///
-///   CurrentState | Play    | Pause    | Stop       | OnOff set to false
-///   -------------+---------+----------+------------+-------------------
-///   NotPlaying   | Playing | rejected |            |
-///   Playing      |         | Paused   | NotPlaying | NotPlaying
-///   Paused       | Playing |          | NotPlaying | NotPlaying
+///   CurrentState | Play    | Pause  | Stop       | OnOff set to false
+///   -------------+---------+--------+------------+-------------------
+///   NotPlaying   | Playing | Paused |            |
+///   Playing      |         | Paused | NotPlaying | NotPlaying
+///   Paused       | Playing |        | NotPlaying | NotPlaying
 ///
-/// Play, Pause and Stop are rejected with InvalidStateForCommand while OnOff is false.
 /// The Play, Pause and Stop keys of the Keypad Input cluster follow the same table.
+/// Play, Pause and Stop are rejected with InvalidStateForCommand while OnOff is false, and
+/// AvailableCommands is empty during that time. ContentInfo is always null: the device has
+/// no description of the content it plays.
+///
+/// The device also has the optional Media File Management cluster without the MediaSharing
+/// feature. AddFile stores only the file description: the file content is not fetched from the
+/// client. The stored files are kept in memory and are lost when the device restarts.
 class SimulatedBasicVideoPlayer : private Clusters::OnOffDelegate,
                                   private Clusters::MediaPlayback::Delegate,
+                                  private Clusters::MediaFileManagement::Delegate,
                                   public BasicVideoPlayer
 {
 public:
+    static constexpr size_t kMaxStoredFiles      = 4;
+    static constexpr uint64_t kTotalStorageBytes = 64 * 1024 * 1024;
+    static constexpr size_t kMaxFileNameLength   = 128;
+    static constexpr size_t kMaxMimeTypeLength   = 256;
+    static constexpr size_t kMaxImageUriLength   = 256;
+
     explicit SimulatedBasicVideoPlayer(const Context & context);
     ~SimulatedBasicVideoPlayer() override = default;
+
+    /// Valid only while the device is registered.
+    Clusters::MediaFileManagementCluster & MediaFileManagementCluster();
+
+protected:
+    CHIP_ERROR RegisterOptionalClusters(EndpointId endpoint, CodeDrivenDataModelProvider & provider) override;
+    void UnregisterOptionalClusters(CodeDrivenDataModelProvider & provider) override;
 
 private:
     enum class PlaybackRequest : uint8_t
@@ -64,6 +85,18 @@ private:
         SimulatedBasicVideoPlayer & mPlayer;
     };
 
+    struct StoredFile
+    {
+        uint64_t fileId    = 0;
+        uint64_t sizeBytes = 0;
+        char name[kMaxFileNameLength];
+        char mimeType[kMaxMimeTypeLength];
+        char imageUri[kMaxImageUriLength];
+        size_t nameLength     = 0;
+        size_t mimeTypeLength = 0;
+        size_t imageUriLength = 0;
+    };
+
     using PlaybackResponseHelper = CommandResponseHelper<Clusters::MediaPlayback::Commands::PlaybackResponse::Type>;
 
     // OnOffDelegate
@@ -82,6 +115,7 @@ private:
     CHIP_ERROR HandleGetAvailableAudioTracks(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
     CHIP_ERROR HandleGetActiveTextTrack(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
     CHIP_ERROR HandleGetAvailableTextTracks(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
+    CHIP_ERROR HandleGetAvailableCommands(AttributeValueEncoder & encoder) override;
 
     void HandlePlay(PlaybackResponseHelper & helper) override;
     void HandlePause(PlaybackResponseHelper & helper) override;
@@ -99,6 +133,25 @@ private:
     bool HandleDeactivateTextTrack() override { return false; }
     uint32_t GetFeatureMap(EndpointId endpoint) override { return 0; }
 
+    // MediaFileManagement::Delegate
+    uint64_t GetTotalStorage() override { return kTotalStorageBytes; }
+    uint64_t GetAvailableStorage() override;
+    CHIP_ERROR GetFileAtIndex(size_t index, Clusters::MediaFileManagement::Structs::FileDescriptionStruct::Type & file) override;
+    CHIP_ERROR GetSupportedMimeTypeAtIndex(size_t index, MutableCharSpan & mimeType) override;
+    Protocols::InteractionModel::Status
+    HandleAddFile(ScopedNodeId peer, const CharSpan & name, uint64_t size, const CharSpan & mimeType, const CharSpan & imageUri,
+                  Clusters::MediaFileManagement::Commands::AddFileResponse::Type & response) override;
+    Protocols::InteractionModel::Status HandleDeleteFile(uint64_t fileID) override;
+    Protocols::InteractionModel::Status
+    HandleRequestSharedFiles(ScopedNodeId peer, const CharSpan & clientName, uint16_t requestID,
+                             const Optional<DataModel::DecodableList<CharSpan>> & supportedMimeTypes) override;
+    Protocols::InteractionModel::Status
+    HandleGetSharedFile(ScopedNodeId peer, uint16_t responseID,
+                        Clusters::MediaFileManagement::Commands::GetSharedFileResponse::Type & response) override;
+    Protocols::InteractionModel::Status HandleOfferFile(ScopedNodeId peer, const CharSpan & clientName, const CharSpan & name,
+                                                        uint64_t size, const CharSpan & mimeType,
+                                                        const CharSpan & imageUri) override;
+
     Clusters::MediaPlayback::StatusEnum ApplyPlaybackRequest(PlaybackRequest request);
     void RespondToPlaybackRequest(PlaybackResponseHelper & helper, PlaybackRequest request);
     void SetPlaybackState(Clusters::MediaPlayback::PlaybackStateEnum state);
@@ -106,6 +159,12 @@ private:
 
     KeypadInputDelegate mKeypadInputDelegate{ *this };
     Clusters::MediaPlayback::PlaybackStateEnum mPlaybackState = Clusters::MediaPlayback::PlaybackStateEnum::kNotPlaying;
+
+    LazyRegisteredServerCluster<Clusters::MediaFileManagementCluster> mMediaFileManagementCluster;
+    /// The first mStoredFileCount entries are in use, in the order the files were added.
+    StoredFile mStoredFiles[kMaxStoredFiles];
+    size_t mStoredFileCount = 0;
+    uint64_t mNextFileId    = 1;
 };
 
 } // namespace app
