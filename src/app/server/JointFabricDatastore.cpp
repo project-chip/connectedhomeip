@@ -1841,8 +1841,9 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
     }
     VerifyOrReturnError(IsAssignableGroupCat(commandData.groupCAT), CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
-    // A CAT version of 0 is not a valid CASE Authenticated Tag.
-    VerifyOrReturnError(commandData.groupCATVersion.IsNull() || commandData.groupCATVersion.Value() != 0,
+    // A CAT version of 0 is not a valid CASE Authenticated Tag, and GroupList entries take versions up to 65534.
+    VerifyOrReturnError(commandData.groupCATVersion.IsNull() ||
+                            (commandData.groupCATVersion.Value() >= 1 && commandData.groupCATVersion.Value() <= 65534),
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
     const GroupId updatedGroupId = commandData.groupID;

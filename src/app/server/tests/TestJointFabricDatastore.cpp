@@ -3997,6 +3997,21 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatVersionZero)
     EXPECT_EQ(group.groupPermission, Privilege::kOperate);
 }
 
+// GroupList entries take CAT versions 1 to 65534, as AddGroup checks.
+TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatVersionAboveMaximum)
+{
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    SetUpCatGroup(store);
+
+    EXPECT_EQ(UpdateCatGroup(store, 0x2345, 65535, Privilege::kOperate), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 1u);
+
+    EXPECT_EQ(UpdateCatGroup(store, 0x2345, 65534, Privilege::kOperate), CHIP_NO_ERROR);
+    EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 65534u);
+}
+
 // GroupCAT values are 1 to 65534, and a group can't take the Administrator or Anchor CAT, which the specification
 // reserves.
 TEST(JointFabricDatastoreTest, UpdateGroupRejectsReservedCatAndChangesNothing)
