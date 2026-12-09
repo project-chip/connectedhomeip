@@ -1,0 +1,355 @@
+/*
+ *
+ *    Copyright (c) 2026 Project CHIP Authors
+ *
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+#include <device/types/basic-video-player/BasicVideoPlayer.h>
+#include <device/types/basic-video-player/impl/SimulatedBasicVideoPlayer.h>
+#include <pw_unit_test/framework.h>
+
+#include <app/server-cluster/testing/ClusterTester.h>
+#include <app/server-cluster/testing/TestServerClusterContext.h>
+#include <clusters/KeypadInput/Commands.h>
+#include <clusters/KeypadInput/Ids.h>
+#include <clusters/MediaPlayback/Attributes.h>
+#include <clusters/MediaPlayback/Commands.h>
+#include <clusters/MediaPlayback/Ids.h>
+#include <clusters/OnOff/Ids.h>
+#include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
+#include <devices/Types.h>
+#include <lib/support/TimerDelegateMock.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
+#include <platform/CHIPDeviceLayer.h>
+
+using namespace chip;
+using namespace chip::app;
+using namespace chip::app::Clusters;
+using chip::Testing::ClusterTester;
+
+using KeypadInput::CECKeyCodeEnum;
+using MediaPlayback::PlaybackStateEnum;
+
+namespace {
+
+constexpr EndpointId kEndpoint = 1;
+
+class MockOnOffDelegate : public OnOffDelegate
+{
+public:
+    void OnOffStartup(bool on) override {}
+    void OnOnOffChanged(bool on) override { changeCount++; }
+
+    size_t changeCount = 0;
+};
+
+class MockMediaPlaybackDelegate : public MediaPlayback::Delegate
+{
+public:
+    using ResponseHelper = CommandResponseHelper<MediaPlayback::Commands::PlaybackResponse::Type>;
+
+    PlaybackStateEnum HandleGetCurrentState() override { return PlaybackStateEnum::kNotPlaying; }
+    uint64_t HandleGetStartTime() override { return 0; }
+    uint64_t HandleGetDuration() override { return 0; }
+    CHIP_ERROR HandleGetSampledPosition(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
+    float HandleGetPlaybackSpeed() override { return 0; }
+    uint64_t HandleGetSeekRangeStart() override { return 0; }
+    uint64_t HandleGetSeekRangeEnd() override { return 0; }
+    CHIP_ERROR HandleGetActiveAudioTrack(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
+    CHIP_ERROR HandleGetAvailableAudioTracks(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
+    CHIP_ERROR HandleGetActiveTextTrack(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
+    CHIP_ERROR HandleGetAvailableTextTracks(AttributeValueEncoder & encoder) override { return encoder.EncodeNull(); }
+
+    void HandlePlay(ResponseHelper & helper) override
+    {
+        playCount++;
+        Respond(helper);
+    }
+    void HandlePause(ResponseHelper & helper) override { Respond(helper); }
+    void HandleStop(ResponseHelper & helper) override { Respond(helper); }
+    void HandleFastForward(ResponseHelper & helper, const Optional<bool> &) override { Respond(helper); }
+    void HandlePrevious(ResponseHelper & helper) override { Respond(helper); }
+    void HandleRewind(ResponseHelper & helper, const Optional<bool> &) override { Respond(helper); }
+    void HandleSkipBackward(ResponseHelper & helper, const uint64_t &) override { Respond(helper); }
+    void HandleSkipForward(ResponseHelper & helper, const uint64_t &) override { Respond(helper); }
+    void HandleSeek(ResponseHelper & helper, const uint64_t &) override { Respond(helper); }
+    void HandleNext(ResponseHelper & helper) override { Respond(helper); }
+    void HandleStartOver(ResponseHelper & helper) override { Respond(helper); }
+    bool HandleActivateAudioTrack(const CharSpan &, const uint8_t &) override { return false; }
+    bool HandleActivateTextTrack(const CharSpan &) override { return false; }
+    bool HandleDeactivateTextTrack() override { return false; }
+    uint32_t GetFeatureMap(EndpointId) override { return 0; }
+
+    size_t playCount = 0;
+
+private:
+    void Respond(ResponseHelper & helper)
+    {
+        MediaPlayback::Commands::PlaybackResponse::Type response;
+        response.status = MediaPlayback::StatusEnum::kSuccess;
+        EXPECT_SUCCESS(helper.Success(response));
+    }
+};
+
+class MockKeypadInputDelegate : public KeypadInput::Delegate
+{
+public:
+    void HandleSendKey(CommandResponseHelper<KeypadInput::Commands::SendKeyResponse::Type> & helper,
+                       const CECKeyCodeEnum & keyCode) override
+    {
+        lastKeyCode = keyCode;
+        KeypadInput::Commands::SendKeyResponse::Type response;
+        response.status = KeypadInput::StatusEnum::kSuccess;
+        EXPECT_SUCCESS(helper.Success(response));
+    }
+    uint32_t GetFeatureMap(EndpointId) override { return 0; }
+
+    CECKeyCodeEnum lastKeyCode = CECKeyCodeEnum::kUnknownEnumValue;
+};
+
+bool HasServerCluster(CodeDrivenDataModelProvider & provider, EndpointId endpoint, ClusterId cluster)
+{
+    ReadOnlyBufferBuilder<DataModel::ServerClusterEntry> builder;
+    VerifyOrReturnValue(provider.ServerClusters(endpoint, builder) == CHIP_NO_ERROR, false);
+    for (const auto & entry : builder.TakeBuffer())
+    {
+        if (entry.clusterId == cluster)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<MediaPlayback::StatusEnum> PlaybackStatus(
+    const ClusterTester::InvokeResult<MediaPlayback::Commands::PlaybackResponse::DecodableType> & result)
+{
+    VerifyOrReturnValue(result.IsSuccess() && result.response.has_value(), std::nullopt);
+    return result.response->status;
+}
+
+class TestBasicVideoPlayer : public ::testing::Test
+{
+public:
+    static void SetUpTestSuite() { ASSERT_SUCCESS(Platform::MemoryInit()); }
+    static void TearDownTestSuite() { Platform::MemoryShutdown(); }
+
+protected:
+    Testing::TestServerClusterContext mContext;
+    CodeDrivenDataModelProvider mProvider{ mContext.StorageDelegate(), mContext.AttributePersistenceProvider() };
+    TimerDelegateMock mTimerDelegate;
+};
+
+TEST_F(TestBasicVideoPlayer, RegistersMandatoryClusters)
+{
+    MockOnOffDelegate onOffDelegate;
+    MockMediaPlaybackDelegate mediaPlaybackDelegate;
+    MockKeypadInputDelegate keypadInputDelegate;
+    BasicVideoPlayer player({ mTimerDelegate }, { onOffDelegate, mediaPlaybackDelegate, keypadInputDelegate });
+
+    ASSERT_SUCCESS(player.Register(kEndpoint, mProvider));
+    ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext()));
+    EXPECT_EQ(player.GetEndpointId(), kEndpoint);
+
+    ReadOnlyBufferBuilder<DataModel::DeviceTypeEntry> deviceTypesBuilder;
+    EXPECT_SUCCESS(player.DeviceTypes(deviceTypesBuilder));
+    auto deviceTypes = deviceTypesBuilder.TakeBuffer();
+    ASSERT_EQ(deviceTypes.size(), 1U);
+    EXPECT_EQ(deviceTypes[0], Device::Type::kBasicVideoPlayer);
+
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, OnOff::Id));
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, MediaPlayback::Id));
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, KeypadInput::Id));
+
+    EXPECT_FALSE(player.OnOffCluster().GetOnOff());
+    EXPECT_SUCCESS(player.OnOffCluster().SetOnOff(true));
+    EXPECT_EQ(onOffDelegate.changeCount, 1U);
+
+    {
+        ClusterTester tester(player.MediaPlaybackCluster());
+        EXPECT_EQ(PlaybackStatus(tester.Invoke(MediaPlayback::Commands::Play::Type())), MediaPlayback::StatusEnum::kSuccess);
+        EXPECT_EQ(mediaPlaybackDelegate.playCount, 1U);
+    }
+    {
+        ClusterTester tester(player.KeypadInputCluster());
+        KeypadInput::Commands::SendKey::Type request;
+        request.keyCode = CECKeyCodeEnum::kUp;
+        EXPECT_TRUE(tester.Invoke(request).IsSuccess());
+        EXPECT_EQ(keypadInputDelegate.lastKeyCode, CECKeyCodeEnum::kUp);
+    }
+
+    player.Unregister(mProvider);
+    EXPECT_EQ(player.GetEndpointId(), kInvalidEndpointId);
+    EXPECT_FALSE(HasServerCluster(mProvider, kEndpoint, MediaPlayback::Id));
+
+    // The delegate was removed from the On/Off cluster, so registering again must not add it twice.
+    ASSERT_SUCCESS(player.Register(kEndpoint, mProvider));
+    EXPECT_SUCCESS(player.OnOffCluster().SetOnOff(false));
+    EXPECT_EQ(onOffDelegate.changeCount, 2U);
+    player.Unregister(mProvider);
+
+    EXPECT_SUCCESS(mProvider.Shutdown());
+}
+
+TEST_F(TestBasicVideoPlayer, RegisterTwiceFails)
+{
+    MockOnOffDelegate onOffDelegate;
+    MockMediaPlaybackDelegate mediaPlaybackDelegate;
+    MockKeypadInputDelegate keypadInputDelegate;
+    BasicVideoPlayer player({ mTimerDelegate }, { onOffDelegate, mediaPlaybackDelegate, keypadInputDelegate });
+
+    ASSERT_SUCCESS(player.Register(kEndpoint, mProvider));
+    EXPECT_EQ(player.Register(kEndpoint, mProvider), CHIP_ERROR_INCORRECT_STATE);
+    player.Unregister(mProvider);
+}
+
+/// Registers a SimulatedBasicVideoPlayer on a started provider and sends commands to its clusters.
+class TestSimulatedBasicVideoPlayer : public TestBasicVideoPlayer
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_SUCCESS(mPlayer.Register(kEndpoint, mProvider));
+        ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext()));
+    }
+
+    void TearDown() override
+    {
+        mPlayer.Unregister(mProvider);
+        EXPECT_SUCCESS(mProvider.Shutdown());
+    }
+
+    template <typename CommandType>
+    std::optional<MediaPlayback::StatusEnum> Playback()
+    {
+        ClusterTester tester(mPlayer.MediaPlaybackCluster());
+        return PlaybackStatus(tester.Invoke(CommandType()));
+    }
+
+    std::optional<KeypadInput::StatusEnum> SendKey(CECKeyCodeEnum keyCode)
+    {
+        ClusterTester tester(mPlayer.KeypadInputCluster());
+        KeypadInput::Commands::SendKey::Type request;
+        request.keyCode = keyCode;
+        auto result     = tester.Invoke(request);
+        VerifyOrReturnValue(result.IsSuccess() && result.response.has_value(), std::nullopt);
+        return result.response->status;
+    }
+
+    PlaybackStateEnum CurrentState()
+    {
+        ClusterTester tester(mPlayer.MediaPlaybackCluster());
+        PlaybackStateEnum state = PlaybackStateEnum::kUnknownEnumValue;
+        EXPECT_SUCCESS(tester.ReadAttribute(MediaPlayback::Attributes::CurrentState::Id, state));
+        return state;
+    }
+
+    SimulatedBasicVideoPlayer mPlayer{ { mTimerDelegate } };
+};
+
+TEST_F(TestSimulatedBasicVideoPlayer, StartsOnAndNotPlaying)
+{
+    EXPECT_TRUE(mPlayer.OnOffCluster().GetOnOff());
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, PlaybackCommandsChangeCurrentState)
+{
+    using namespace MediaPlayback::Commands;
+    using MediaPlayback::StatusEnum;
+
+    // There is nothing to pause while nothing is playing.
+    EXPECT_EQ(Playback<Pause::Type>(), StatusEnum::kInvalidStateForCommand);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+
+    EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPlaying);
+
+    EXPECT_EQ(Playback<Pause::Type>(), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPaused);
+
+    EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPlaying);
+
+    EXPECT_EQ(Playback<Stop::Type>(), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, TurningOffStopsPlaybackAndRejectsRequests)
+{
+    using namespace MediaPlayback::Commands;
+    using MediaPlayback::StatusEnum;
+
+    EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kSuccess);
+    EXPECT_SUCCESS(mPlayer.OnOffCluster().SetOnOff(false));
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+
+    // A player that is off cannot play: the commands are answered with InvalidStateForCommand
+    // and the keys with InvalidKeyInCurrentState.
+    EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kInvalidStateForCommand);
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kPlay), KeypadInput::StatusEnum::kInvalidKeyInCurrentState);
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kUp), KeypadInput::StatusEnum::kInvalidKeyInCurrentState);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+
+    EXPECT_SUCCESS(mPlayer.OnOffCluster().SetOnOff(true));
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+    EXPECT_EQ(Playback<Play::Type>(), StatusEnum::kSuccess);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, KeysControlPlayback)
+{
+    using KeypadInput::StatusEnum;
+
+    // Same rule as the Pause command: there is nothing to pause while nothing is playing.
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kPause), StatusEnum::kInvalidKeyInCurrentState);
+
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kPlay), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPlaying);
+
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kPause), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPaused);
+
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kStop), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kNotPlaying);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, NavigationAndNumberKeysLeavePlaybackUnchanged)
+{
+    using KeypadInput::StatusEnum;
+
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kPlay), StatusEnum::kSuccess);
+
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kUp), StatusEnum::kSuccess);
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kSelect), StatusEnum::kSuccess);
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kRootMenu), StatusEnum::kSuccess);
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kNumbers7), StatusEnum::kSuccess);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPlaying);
+
+    // The simulated player has no recording function.
+    EXPECT_EQ(SendKey(CECKeyCodeEnum::kRecord), StatusEnum::kUnsupportedKey);
+    EXPECT_EQ(CurrentState(), PlaybackStateEnum::kPlaying);
+}
+
+TEST_F(TestSimulatedBasicVideoPlayer, KeypadFeatureMapMatchesAcceptedKeys)
+{
+    using KeypadInput::Feature;
+
+    ClusterTester tester(mPlayer.KeypadInputCluster());
+    uint32_t featureMap = 0;
+    ASSERT_SUCCESS(tester.ReadAttribute(KeypadInput::Attributes::FeatureMap::Id, featureMap));
+    EXPECT_EQ(featureMap,
+              to_underlying(Feature::kNavigationKeyCodes) | to_underlying(Feature::kLocationKeys) |
+                  to_underlying(Feature::kNumberKeys));
+}
+
+} // namespace

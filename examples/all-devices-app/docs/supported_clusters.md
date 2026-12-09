@@ -115,7 +115,7 @@ To update or validate this list manually, follow these steps:
 | 69        | Illuminance Measurement                                    | 1024 (0x0400) | Yes                | Yes                 |                                                      |
 | 70        | Joint Fabric Administrator                                 | 1875 (0x0753) | No                 | No                  |                                                      |
 | 71        | Joint Fabric Datastore                                     | 1874 (0x0752) | No                 | No                  |                                                      |
-| 72        | Keypad Input                                               | 1289 (0x0509) | No                 | No                  |                                                      |
+| 72        | Keypad Input                                               | 1289 (0x0509) | Yes                | Yes                 | basic-video-player                                   |
 | 73        | Laundry Dryer Controls                                     | 74 (0x004A)   | No                 | No                  |                                                      |
 | 74        | Laundry Washer Controls                                    | 83 (0x0053)   | Yes                | Yes                 |                                                      |
 | 75        | Laundry Washer Mode                                        | 81 (0x0051)   | Yes                | Yes                 | Instance of Mode Base                                |
@@ -125,7 +125,7 @@ To update or validate this list manually, follow these steps:
 | 79        | Low Power                                                  | 1288 (0x0508) | No                 | No                  |                                                      |
 | 80        | Media File Management                                      | 1297 (0x0511) | No                 | No                  |                                                      |
 | 81        | Media Input                                                | 1287 (0x0507) | No                 | No                  |                                                      |
-| 82        | Media Playback                                             | 1286 (0x0506) | No                 | No                  |                                                      |
+| 82        | Media Playback                                             | 1286 (0x0506) | Yes                | Yes                 | basic-video-player                                   |
 | 83        | Messages                                                   | 151 (0x0097)  | No                 | No                  |                                                      |
 | 84        | Meter Identification                                       | 2822 (0x0B06) | No                 | No                  |                                                      |
 | 85        | Microwave Oven Control                                     | 95 (0x005F)   | Yes                | Yes                 |                                                      |
@@ -203,4 +203,4 @@ To update or validate this list manually, follow these steps:
 | 157       | Window Covering                                            | 258 (0x0102)  | Yes                | Yes                 | window-covering-\*                                   |
 | 158       | Zone Management                                            | 1360 (0x0550) | Yes                | No                  |                                                      |
 | 159       | Smoke Concentration Measurement                            | 1076 (0x0434) | Yes                | Yes                 | Instance of Concentration Measurement                |
-| **Total** | **159**                                                    |               | **112**            | **80**              |                                                      |
+| **Total** | **159**                                                    |               | **114**            | **82**              |                                                      |
