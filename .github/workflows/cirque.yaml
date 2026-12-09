@@ -433,32 +433,81 @@ jobs:
                       sudo apparmor_parser -R "${profile}" 2>/dev/null || true
                     fi
                   done
-                  # Ensure >=131072 subordinate UIDs/GIDs so images with high UIDs
+                  # Ensure >=131072 non-overlapping subordinate UIDs/GIDs so images with high UIDs
                   # (e.g. UID 71663 in chip-cirque-device-base) unpack without lchown errors.
+                  # Replace entries atomically rather than calling `usermod --del-subuids`, which
+                  # fails when the current runner user already has active processes.
                   uid_user="$(id -un)"
                   uid_num="$(id -u)"
-                  for kind in subuid subgid; do
-                    sub_file="/etc/${kind}"
-                    span=0
-                    if [ -f "${sub_file}" ]; then
-                      span=$(awk -F: -v u="${uid_user}" -v id="${uid_num}" \
-                        '($1 == u || $1 == id) && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "${sub_file}")
-                    fi
-                    if [ "${span}" -lt 131072 ]; then
-                      if [ -f "${sub_file}" ]; then
-                        while IFS=: read -r owner start count; do
-                          if [ "${owner}" = "${uid_user}" ] || [ "${owner}" = "${uid_num}" ]; then
-                            sudo usermod "--del-${kind}s" "${start}-$((start + count - 1))" "${uid_user}" || true
-                          fi
-                        done < "${sub_file}"
-                      fi
-                      if ! sudo usermod "--add-${kind}s" "100000-231071" "${uid_user}" 2>/dev/null; then
-                        next_start=$(awk -F: '($2 + $3) > max { max = $2 + $3 } END { print (max >= 100000 ? max : 100000) }' "${sub_file}" 2>/dev/null || echo 100000)
-                        sudo usermod "--add-${kind}s" "${next_start}-$((next_start + 131071))" "${uid_user}"
-                      fi
-                    fi
-                  done
-                  podman system migrate
+                  sudo python3 - "${uid_user}" "${uid_num}" <<'PY'
+                  import os
+                  import sys
+                  import tempfile
+
+                  uid_user, uid_num = sys.argv[1], sys.argv[2]
+                  min_span = 131072
+
+                  def _has_overlap(intervals):
+                      ordered = sorted(intervals)
+                      for i in range(1, len(ordered)):
+                          if ordered[i][0] < ordered[i - 1][1]:
+                              return True
+                      return False
+
+                  for path in ("/etc/subuid", "/etc/subgid"):
+                      lines = []
+                      if os.path.exists(path):
+                          with open(path, "r", encoding="utf-8") as fh:
+                              lines = fh.read().splitlines()
+
+                      kept = []
+                      user_intervals = []
+                      other_intervals = []
+                      for line in lines:
+                          stripped = line.strip()
+                          if not stripped or stripped.startswith("#"):
+                              kept.append(line)
+                              continue
+                          parts = stripped.split(":")
+                          if len(parts) < 3:
+                              kept.append(line)
+                              continue
+                          owner, start_s, count_s = parts[0], parts[1], parts[2]
+                          try:
+                              start_i, count_i = int(start_s), int(count_s)
+                              if count_i <= 0:
+                                  raise ValueError("non-positive count")
+                              interval = (start_i, start_i + count_i)
+                          except ValueError:
+                              if owner not in (uid_user, uid_num):
+                                  kept.append(line)
+                              continue
+                          if owner in (uid_user, uid_num):
+                              user_intervals.append(interval)
+                          else:
+                              kept.append(line)
+                              other_intervals.append(interval)
+
+                      user_span = sum(end - start for start, end in user_intervals)
+                      if (
+                          user_span >= min_span
+                          and not _has_overlap(user_intervals + other_intervals)
+                      ):
+                          continue
+
+                      next_start = max([100000] + [end for _, end in other_intervals])
+                      kept.append(f"{uid_user}:{next_start}:{min_span}")
+                      content = "\n".join(kept) + "\n"
+                      fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", dir="/etc")
+                      try:
+                          with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                              fh.write(content)
+                          os.chmod(tmp_path, 0o644)
+                          os.replace(tmp_path, path)
+                      finally:
+                          if os.path.exists(tmp_path):
+                              os.unlink(tmp_path)
+                  PY
                   mkdir -p "${HOME}/.config/containers"
                   cat <<'EOF' > "${HOME}/.config/containers/storage.conf"
                   [storage]
@@ -473,6 +522,8 @@ jobs:
                   runtime = "crun"
                   exit_command_delay = 10
                   EOF
+                  podman system migrate
+                  podman unshare cat /proc/self/uid_map
                   XDG_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
                   SOCK="${XDG_DIR}/podman/podman.sock"
                   mkdir -p "${XDG_DIR}/podman"
