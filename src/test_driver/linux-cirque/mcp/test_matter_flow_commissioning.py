@@ -576,6 +576,74 @@ class MatterHeaderTest(unittest.TestCase):
         self.assertEqual(uev.sublayer, 'Unsecured')
         self.assertEqual(uev.title, 'Matter Unsecured (truncated) M:13')
 
+    def test_matter_packet_dissector_ble_adv_case_insensitive_and_idempotent(self):
+        for event_id, uuids in (
+            ('adv_upper_hex', ['0xFFF6']),
+            ('adv_upper_bare', ['FFF6']),
+        ):
+            adv = fv.FlowEvent(
+                event_id=event_id,
+                timestamp=1.0,
+                layer='BT',
+                sublayer='LL',
+                stage='ADV_DISCOVERY',
+                src='Advertiser',
+                dst='Scanner/Broadcast',
+                title='LE ADV_IND',
+                summary='',
+                channel='37',
+                details={
+                    'pcap_file': 'bt_medium.pcap',
+                    'pdu_type': 'ADV_IND',
+                    'ad_service_uuids': uuids,
+                },
+            )
+            adv = matter_flow_plugin.matter_packet_dissector(adv)
+            adv = matter_flow_plugin.matter_packet_dissector(adv)
+            self.assertEqual(adv.layer, 'MATTER', event_id)
+            self.assertEqual(adv.title, 'Matter BLE Adv (0xFFF6)', event_id)
+            self.assertEqual(adv.encapsulation.count('Matter Service 0xFFF6'), 1, event_id)
+
+        # Repeated dissector passes on BTP handshake req/rsp and indication stay idempotent.
+        btp_cases = (
+            (
+                'btp_req_idem',
+                {'pcap_file': 'bt_medium.pcap', 'att_opcode': '0x12', 'att_value_hex': '656c04000000'},
+                'Matter BTP v4',
+            ),
+            (
+                'btp_rsp_idem',
+                {'pcap_file': 'bt_medium.pcap', 'att_opcode': '0x1d', 'att_value_hex': '656c04f40006'},
+                'Matter BTP v4',
+            ),
+            (
+                'btp_ind_idem',
+                {
+                    'pcap_file': 'bt_medium.pcap',
+                    'att_opcode': '0x1d',
+                    'att_value_hex': '05010203',
+                    'service_uuid': 'FFF6',
+                },
+                'Matter BTP Indication',
+            ),
+        )
+        for event_id, details, expected_encap in btp_cases:
+            ev = fv.FlowEvent(
+                event_id=event_id,
+                timestamp=1.0,
+                layer='BLE',
+                sublayer='ATT',
+                stage='GATT_CONNECT',
+                src='a',
+                dst='b',
+                title='ATT',
+                summary='',
+                details=details,
+            )
+            ev = matter_flow_plugin.matter_packet_dissector(ev)
+            ev = matter_flow_plugin.matter_packet_dissector(ev)
+            self.assertEqual(ev.encapsulation.count(expected_encap), 1, event_id)
+
 
 class MatterLogTest(unittest.TestCase):
 
@@ -766,6 +834,29 @@ class CommissioningFlowEndToEndTest(unittest.TestCase):
                     f.write(line)
             events = matter_flow_plugin.parse_log_directory(tmp)
         # Distinct sibling containers keep both events; thread-diag duplicate of aaaaaaaa is dropped.
+        self.assertEqual(len(events), 2)
+        self.assertEqual(
+            {ev.details['log_file'] for ev in events},
+            {
+                'CHIPEndDevice-1791928996-aaaaaaaa.log',
+                'CHIPEndDevice-1791928996-bbbbbbbb.log',
+            },
+        )
+
+    def test_parse_log_directory_dedupes_thread_diag_across_filename_timestamps(self):
+        line = (
+            '[1791928996.123456] [164:164] [DMG] Received command for Endpoint=0 '
+            'Cluster=0x0000_0031 Command=0x0000_0002\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (
+                'CHIPEndDevice-1791928996-aaaaaaaa.log',
+                'CHIPEndDevice-1791928997-aaaaaaaa-thread-diag.log',
+                'CHIPEndDevice-1791928996-bbbbbbbb.log',
+            ):
+                with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                    f.write(line)
+            events = matter_flow_plugin.parse_log_directory(tmp)
         self.assertEqual(len(events), 2)
         self.assertEqual(
             {ev.details['log_file'] for ev in events},

@@ -587,8 +587,9 @@ class CHIPVirtualHome:
         seen_ids = {d.get("id") for d in candidates if isinstance(d, dict)}
         for dev in getattr(self, "non_ap_devices", []) or []:
             if isinstance(dev, dict) and dev.get("id") not in seen_ids:
-                if dev.get("type") == "ThreadBorderRouter" or "Thread" in str(
-                    dev.get("capability", "")
+                cap = dev.get("capability")
+                if dev.get("type") == "ThreadBorderRouter" or (
+                    isinstance(cap, Mapping) and cap.get("Thread") is not None
                 ):
                     candidates.append(dev)
                     seen_ids.add(dev.get("id"))

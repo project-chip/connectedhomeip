@@ -159,6 +159,14 @@ def capture_evidence_tier(pcap_file: str) -> str:
     return 'wire'
 
 
+def _is_matter_ble_service_uuid(value: Any) -> bool:
+    """Returns True if `value` matches MATTER_BLE_SERVICE_UUID (with or without '0x')."""
+    if not value:
+        return False
+    norm = str(value).strip().lower().removeprefix('0x')
+    return norm == MATTER_BLE_SERVICE_UUID.removeprefix('0x')
+
+
 def matter_packet_dissector(event: FlowEvent) -> FlowEvent | None:
     """Re-labels captured link/transport events that carry Matter traffic."""
     details = event.details
@@ -176,7 +184,9 @@ def matter_packet_dissector(event: FlowEvent) -> FlowEvent | None:
             event.title = f'Matter BTP {ver_label} Handshake'
             event.summary = f'Matter BTP handshake protocol {ver_label}'
             event.stage = 'GATT_CONNECT'
-            event.encapsulation.append(f'Matter BTP {ver_label}')
+            encap = f'Matter BTP {ver_label}'
+            if encap not in event.encapsulation:
+                event.encapsulation.append(encap)
     elif att_opcode == '0x1d':  # ATT Handle Value Indication
         if len(att_value) >= 3 and att_value[:2] in BTP_HANDSHAKE_MAGIC:
             version = att_value[2] & 0x0F
@@ -185,16 +195,20 @@ def matter_packet_dissector(event: FlowEvent) -> FlowEvent | None:
             event.title = f'Matter BTP v{version} Handshake Response'
             event.summary = f'Matter BTP handshake response protocol version {version}'
             event.stage = 'GATT_CONNECT'
-            event.encapsulation.append(f'Matter BTP v{version}')
+            encap = f'Matter BTP v{version}'
+            if encap not in event.encapsulation:
+                event.encapsulation.append(encap)
         elif (
             event.sublayer == 'BTP'
-            or str(details.get('service_uuid', '')).lower() == MATTER_BLE_SERVICE_UUID
+            or _is_matter_ble_service_uuid(details.get('service_uuid'))
             or bool(details.get('btp_characteristic'))
         ):
-            event.encapsulation.append('Matter BTP Indication')
+            if 'Matter BTP Indication' not in event.encapsulation:
+                event.encapsulation.append('Matter BTP Indication')
 
-    if details.get('pdu_type') == 'ADV_IND' and (
-        MATTER_BLE_SERVICE_UUID in details.get('ad_service_uuids', [])
+    if details.get('pdu_type') == 'ADV_IND' and any(
+        _is_matter_ble_service_uuid(u)
+        for u in (details.get('ad_service_uuids') or ())
     ):
         event.layer = MATTER_LAYER
         event.title = 'Matter BLE Adv (0xFFF6)'
@@ -202,7 +216,8 @@ def matter_packet_dissector(event: FlowEvent) -> FlowEvent | None:
             'Matter Commissionable Node Advertisement (0xFFF6) on Ch'
             f' {event.channel}'
         )
-        event.encapsulation.append('Matter Service 0xFFF6')
+        if 'Matter Service 0xFFF6' not in event.encapsulation:
+            event.encapsulation.append('Matter Service 0xFFF6')
         event.replay_mcp_call = {
             'tool': 'cirque_get_radio_state',
             'arguments': {'home_id': 'current'},
@@ -589,8 +604,9 @@ def parse_log_directory(log_dir: str) -> list[FlowEvent]:
             if is_thread_diag
             else re.sub(r'\.log$', '', basename)
         )
+        node_key = re.sub(r'-\d+-', '-', stem, count=1)
         for ev in parse_log_file(log_path):
-            key = (stem, ev.timestamp, ev.title)
+            key = (node_key, ev.timestamp, ev.title)
             if is_thread_diag and key in seen:
                 continue
             if not is_thread_diag:
