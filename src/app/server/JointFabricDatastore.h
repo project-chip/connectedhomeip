@@ -28,6 +28,8 @@
 #include <lib/core/CHIPVendorIdentifiers.hpp>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/NodeId.h>
+#include <lib/support/DefaultStorageKeyAllocator.h>
+#include <lib/support/PersistentData.h>
 #include <lib/support/ReadOnlyBuffer.h>
 #include <lib/support/TypeTraits.h>
 #include <map>
@@ -249,6 +251,7 @@ struct GenericDatastoreNodeInformationEntry
     GenericDatastoreNodeInformationEntry & operator=(const GenericDatastoreNodeInformationEntry & op)
     {
         Set(op.nodeID, op.commissioningStatusEntry.state, MakeOptional(op.friendlyName));
+        commissioningStatusEntry = op.commissioningStatusEntry;
         return *this;
     }
 
@@ -440,6 +443,12 @@ public:
         }
     };
 
+    /**
+     * Binds the datastore to persistent storage. The node list is kept only in storage, so the node list APIs return
+     * CHIP_ERROR_INCORRECT_STATE until Init succeeds.
+     */
+    CHIP_ERROR Init(PersistentStorageDelegate * storageDelegate);
+
     CHIP_ERROR SetAnchorRootCA(const ByteSpan & anchorRootCA)
     {
         if (anchorRootCA.size() >= sizeof(mAnchorRootCA))
@@ -580,7 +589,22 @@ public:
     {
         return mGroupKeySetList;
     }
-    const std::vector<GenericDatastoreNodeInformationEntry> & GetNodeInformationEntries() { return mNodeInformationEntries; }
+
+    /**
+     * Calls `fn` for each entry of the node list. The entry passed to `fn` is valid only
+     * during the call. Iteration stops at the first error returned by `fn`, and that error is returned.
+     *
+     * `fn` must not modify the node list during the call (remove or add nodes).
+     */
+    CHIP_ERROR ForEachNodeEntry(const std::function<CHIP_ERROR(const GenericDatastoreNodeInformationEntry &)> & fn);
+
+    /**
+     * Copies the node list entry of `nodeId` into `entry`.
+     */
+    CHIP_ERROR GetNodeEntry(NodeId nodeId, GenericDatastoreNodeInformationEntry & entry);
+
+    CHIP_ERROR GetNodeCount(size_t & count);
+
     const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type> &
     GetAdminEntries()
     {
@@ -671,6 +695,147 @@ private:
     VendorId mAnchorVendorId                              = VendorId::NotSpecified;
     FabricIndex mAnchorFabricIndex                        = kUndefinedFabricIndex;
     Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type mDatastoreStatusEntry;
+    PersistentStorageDelegate * mStorageDelegate = nullptr;
+
+    static constexpr size_t kNodeListTlvSize = TLV::EstimateStructOverhead(sizeof(NodeId));
+
+    static constexpr size_t kMaxNodeEntryTlvSize = TLV::EstimateStructOverhead(
+        TLV::EstimateStructOverhead(sizeof(NodeId), kMaxFriendlyNameSize,
+                                    TLV::EstimateStructOverhead(sizeof(uint8_t) /*state*/, sizeof(uint32_t) /*updateTimestamp*/,
+                                                                sizeof(uint8_t) /*failureCode*/)),
+        sizeof(NodeId) /*next*/);
+
+    static_assert(kMaxNodeEntryTlvSize <= UINT16_MAX, "Node entry TLV does not fit in a single storage value");
+
+    /**
+     * The node list is a linked list in storage. The NodeListRecord holds the ID of the first node. Each NodeEntryRecord,
+     * stored under its node ID, holds the node's entry and the ID of the next node. Nodes are appended at the end.
+     */
+    struct NodeListRecord : public PersistableData<kNodeListTlvSize>
+    {
+        static constexpr TLV::Tag TagFirstEntry() { return TLV::ContextTag(1); }
+
+        NodeId firstEntry = kUndefinedNodeId;
+
+        CHIP_ERROR UpdateKey(StorageKeyName & key) const override
+        {
+            key = DefaultStorageKeyAllocator::JointFabricDatastoreNodeList();
+            return CHIP_NO_ERROR;
+        }
+
+        void Clear() override { firstEntry = kUndefinedNodeId; }
+
+        CHIP_ERROR Serialize(TLV::TLVWriter & writer) const override
+        {
+            TLV::TLVType container;
+            ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, container));
+            ReturnErrorOnFailure(writer.Put(TagFirstEntry(), firstEntry));
+            return writer.EndContainer(container);
+        }
+
+        CHIP_ERROR Deserialize(TLV::TLVReader & reader) override
+        {
+            ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+            TLV::TLVType container;
+            ReturnErrorOnFailure(reader.EnterContainer(container));
+            ReturnErrorOnFailure(reader.Next(TagFirstEntry()));
+            ReturnErrorOnFailure(reader.Get(firstEntry));
+            return reader.ExitContainer(container);
+        }
+    };
+
+    struct NodeEntryRecord : public PersistableData<kMaxNodeEntryTlvSize>
+    {
+        static constexpr TLV::Tag TagEntry() { return TLV::ContextTag(1); }
+        static constexpr TLV::Tag TagNext() { return TLV::ContextTag(2); }
+
+        explicit NodeEntryRecord(NodeId nodeId = kUndefinedNodeId) { entry.nodeID = nodeId; }
+
+        GenericDatastoreNodeInformationEntry entry;
+        NodeId next = kUndefinedNodeId;
+
+        CHIP_ERROR UpdateKey(StorageKeyName & key) const override
+        {
+            VerifyOrReturnError(entry.nodeID != kUndefinedNodeId, CHIP_ERROR_INVALID_ARGUMENT);
+            key = DefaultStorageKeyAllocator::JointFabricDatastoreNodeEntry(entry.nodeID);
+            return CHIP_NO_ERROR;
+        }
+
+        void Clear() override
+        {
+            entry.commissioningStatusEntry = {};
+            entry.Set(NullOptional);
+            next = kUndefinedNodeId;
+        }
+
+        CHIP_ERROR Serialize(TLV::TLVWriter & writer) const override
+        {
+            TLV::TLVType container;
+            ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, container));
+            ReturnErrorOnFailure(entry.Encode(writer, TagEntry()));
+            ReturnErrorOnFailure(writer.Put(TagNext(), next));
+            return writer.EndContainer(container);
+        }
+
+        CHIP_ERROR Deserialize(TLV::TLVReader & reader) override
+        {
+            ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+            TLV::TLVType container;
+            ReturnErrorOnFailure(reader.EnterContainer(container));
+
+            ReturnErrorOnFailure(reader.Next(TagEntry()));
+            Clusters::JointFabricDatastore::Structs::DatastoreNodeInformationEntryStruct::Type decoded;
+            ReturnErrorOnFailure(decoded.Decode(reader));
+            VerifyOrReturnError(decoded.nodeID == entry.nodeID, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+            entry.Set(MakeOptional(decoded.friendlyName));
+            entry.commissioningStatusEntry = decoded.commissioningStatusEntry;
+
+            ReturnErrorOnFailure(reader.Next(TagNext()));
+            ReturnErrorOnFailure(reader.Get(next));
+            return reader.ExitContainer(container);
+        }
+    };
+
+    CHIP_ERROR LoadNodeList(NodeListRecord & list);
+
+    // Loads each entry of the list starting at `firstEntry` into `record` and calls `fn(record)`, which returns a Loop.
+    template <typename F>
+    CHIP_ERROR WalkNodeList(NodeId firstEntry, NodeEntryRecord & record, F && fn);
+
+    CHIP_ERROR FindNodeEntry(const NodeListRecord & list, NodeId nodeId, NodeEntryRecord & record, NodeId & prevId);
+    CHIP_ERROR FindNodeEntry(NodeId nodeId, NodeEntryRecord & record);
+
+    void NotifyNodeListChanged();
+
+    // Defined here because ClearAllRecords calls it: Server.h reaches ClearAllRecords through OnFabricRemoved in builds
+    // that define CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC but don't link JointFabricDatastore.cpp.
+    void DeleteStoredNodeList()
+    {
+        VerifyOrReturn(mStorageDelegate != nullptr);
+
+        NodeListRecord list;
+        VerifyOrReturn(list.Load(mStorageDelegate) == CHIP_NO_ERROR);
+        // The list is deleted first, so that an interrupted clear leaves unreachable entries and no dangling link.
+        CHIP_ERROR err = list.Delete(mStorageDelegate);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "Failed to delete the node list: %" CHIP_ERROR_FORMAT, err.Format());
+            return;
+        }
+
+        NodeEntryRecord record(list.firstEntry);
+        for (size_t i = 0; i < kMaxNodes && record.entry.nodeID != kUndefinedNodeId; ++i)
+        {
+            VerifyOrReturn(record.Load(mStorageDelegate) == CHIP_NO_ERROR);
+            err = record.Delete(mStorageDelegate);
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(JointFabric, "Failed to delete node entry 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT,
+                             ChipLogValueX64(record.entry.nodeID), err.Format());
+            }
+            record.entry.nodeID = record.next;
+        }
+    }
 
     /**
      * Clears all stored records and resets anchor identity. Used by OnFabricRemoved() when the joint fabric is removed.
@@ -685,7 +850,6 @@ private:
         mGroupInformationStorage.clear();
         mEndpointFriendlyNameStorage.clear();
 
-        mNodeInformationEntries.clear();
         mGroupKeySetList.clear();
         mAdminEntries.clear();
         mGroupInformationEntries.clear();
@@ -713,10 +877,11 @@ private:
         mAnchorVendorId           = VendorId::NotSpecified;
         mAnchorFabricIndex        = kUndefinedFabricIndex;
         mDatastoreStatusEntry     = Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type{};
+
+        DeleteStoredNodeList();
     }
 
     // TODO: Persist these members to local storage
-    std::vector<GenericDatastoreNodeInformationEntry> mNodeInformationEntries;
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type> mGroupKeySetList;
     std::unordered_map<uint16_t, GroupKeySetStorage> mGroupKeySetStorage;
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type> mAdminEntries;
@@ -763,14 +928,12 @@ private:
     CHIP_ERROR
     ForceAddGroup(const Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType & commandData);
 
-    CHIP_ERROR IsNodeIDInDatastore(NodeId nodeId, size_t & index);
-
     // Marks the node entries of `groupKeySetId` Pending and syncs the stored key set to their nodes.
     CHIP_ERROR UpdateNodeKeySetList(uint16_t groupKeySetId);
     CHIP_ERROR RemoveKeySet(uint16_t groupKeySetId);
 
     CHIP_ERROR IsGroupIDInDatastore(GroupId groupId, size_t & index);
-    CHIP_ERROR IsNodeIdInNodeInformationEntries(NodeId nodeId, size_t & index);
+    CHIP_ERROR IsNodeIdInNodeInformationEntries(NodeId nodeId);
     CHIP_ERROR IsNodeIdAndEndpointInEndpointInformationEntries(NodeId nodeId, EndpointId endpointId, size_t & index);
 
     CHIP_ERROR GenerateAndAssignAUniqueListID(uint16_t & listId);
