@@ -37,6 +37,7 @@
 
 #include <lib/dnssd/platform/Dnssd.h>
 #include <platform/Linux/ExponentialBackOff.h>
+#include <platform/Linux/InterfaceAddressMonitor.h>
 #include <system/SystemLayer.h>
 
 struct AvahiWatch
@@ -59,11 +60,6 @@ struct AvahiTimeout
 };
 
 namespace chip {
-
-namespace DeviceLayer {
-struct ChipDeviceEvent;
-} // namespace DeviceLayer
-
 namespace Dnssd {
 
 class Poller
@@ -106,7 +102,7 @@ private:
     AvahiPoll mAvahiPoller;
 };
 
-class MdnsAvahi
+class MdnsAvahi : private DeviceLayer::Internal::InterfaceAddressMonitor::Delegate
 {
 public:
     MdnsAvahi(const MdnsAvahi &)             = delete;
@@ -248,7 +244,9 @@ private:
                                             const std::vector<HostAddress> & addresses);
     static CHIP_ERROR AddServiceRecords(AvahiEntryGroup * group, const ServiceGroup & serviceGroup);
 
-    static void HandlePlatformEvent(const DeviceLayer::ChipDeviceEvent * event, intptr_t context);
+    // InterfaceAddressMonitor::Delegate
+    void OnInterfaceAddressesChanged(BitFlags<DeviceLayer::Internal::InterfaceAddressChange> changes) override;
+
     void ScheduleAddressRefresh();
     static void HandleAddressRefreshTimer(System::Layer * layer, void * context);
 
@@ -290,8 +288,10 @@ private:
     std::map<std::string, HostGroup> mHostGroups;
 
     // Publishing host address records again after the interface addresses
-    // change. A refresh runs this long after the first change it covers,
-    // so that changes close together run one refresh.
+    // change, which the monitor reports from Init() to Shutdown(). A
+    // refresh runs this long after the first change it covers, so that
+    // changes close together run one refresh.
+    DeviceLayer::Internal::InterfaceAddressMonitor mAddressMonitor;
     static constexpr System::Clock::Milliseconds32 kAddressRefreshDelay = System::Clock::Milliseconds32(250);
 
     // Whether publishing the address records of a service's dedicated

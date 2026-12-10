@@ -29,7 +29,6 @@
 
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
-#include <platform/CHIPDeviceLayer.h>
 
 namespace chip {
 namespace DeviceLayer {
@@ -41,9 +40,41 @@ namespace {
 // kernel sends one to a datagram.
 constexpr size_t kReceiveBufferSize = 8192;
 
+void LogChanges(BitFlags<InterfaceAddressChange> changes)
+{
+    static constexpr struct
+    {
+        InterfaceAddressChange mChange;
+        const char * mDescription;
+    } kDescriptions[] = {
+        { InterfaceAddressChange::kIPv4Assigned, "IPv4 address assigned" },
+        { InterfaceAddressChange::kIPv4Lost, "IPv4 address lost" },
+        { InterfaceAddressChange::kIPv6Assigned, "IPv6 address assigned" },
+        { InterfaceAddressChange::kIPv6Lost, "IPv6 address lost" },
+    };
+
+    for (const auto & entry : kDescriptions)
+    {
+        if (changes.Has(entry.mChange))
+        {
+            ChipLogDetail(DeviceLayer, "Interface address change: %s", entry.mDescription);
+        }
+    }
+}
+
 } // namespace
 
-CHIP_ERROR InterfaceAddressMonitor::Init(System::LayerSockets & systemLayer)
+InterfaceAddressMonitor::~InterfaceAddressMonitor()
+{
+    // An instance with static storage duration can outlive the System
+    // layer, so only the socket is closed here.
+    if (mSocket >= 0)
+    {
+        close(mSocket);
+    }
+}
+
+CHIP_ERROR InterfaceAddressMonitor::Init(System::LayerSockets & systemLayer, Delegate & delegate)
 {
     VerifyOrReturnError(mSocket < 0, CHIP_ERROR_INCORRECT_STATE);
 
@@ -90,6 +121,7 @@ CHIP_ERROR InterfaceAddressMonitor::Init(System::LayerSockets & systemLayer)
     }
 
     mSystemLayer = &systemLayer;
+    mDelegate    = &delegate;
     mSocketWatch = watch;
     mSocket      = fd;
 
@@ -105,6 +137,7 @@ void InterfaceAddressMonitor::Shutdown()
     close(mSocket);
 
     mSystemLayer = nullptr;
+    mDelegate    = nullptr;
     mSocket      = -1;
 }
 
@@ -159,39 +192,14 @@ void InterfaceAddressMonitor::ReadChanges()
         changes.Set(GetInterfaceAddressChanges(ByteSpan(buffer, static_cast<size_t>(received))));
     }
 
-    PostChanges(changes);
-}
-
-void InterfaceAddressMonitor::PostChanges(BitFlags<InterfaceAddressChange> changes)
-{
-    static constexpr struct
+    if (!changes.HasAny())
     {
-        InterfaceAddressChange mChange;
-        InterfaceIpChangeType mType;
-        const char * mDescription;
-    } kEvents[] = {
-        { InterfaceAddressChange::kIPv4Assigned, InterfaceIpChangeType::kIpV4_Assigned, "IPv4 address assigned" },
-        { InterfaceAddressChange::kIPv4Lost, InterfaceIpChangeType::kIpV4_Lost, "IPv4 address lost" },
-        { InterfaceAddressChange::kIPv6Assigned, InterfaceIpChangeType::kIpV6_Assigned, "IPv6 address assigned" },
-        { InterfaceAddressChange::kIPv6Lost, InterfaceIpChangeType::kIpV6_Lost, "IPv6 address lost" },
-    };
-
-    for (const auto & entry : kEvents)
-    {
-        if (!changes.Has(entry.mChange))
-        {
-            continue;
-        }
-
-        ChipLogDetail(DeviceLayer, "Interface address change: %s", entry.mDescription);
-
-        ChipDeviceEvent event{};
-
-        event.Type                           = DeviceEventType::kInterfaceIpAddressChanged;
-        event.InterfaceIpAddressChanged.Type = entry.mType;
-
-        LogErrorOnFailure(PlatformMgr().PostEvent(&event));
+        return;
     }
+
+    LogChanges(changes);
+
+    mDelegate->OnInterfaceAddressesChanged(changes);
 }
 
 } // namespace Internal

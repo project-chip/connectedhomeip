@@ -28,16 +28,16 @@ namespace DeviceLayer {
 namespace Internal {
 
 /**
- *  Posts a DeviceEventType::kInterfaceIpAddressChanged event whenever
- *  the IP addresses of any of the system's network interfaces change.
+ *  Tells its delegate whenever the IP addresses of any of the system's
+ *  network interfaces change.
  *
  *  The kernel reports address changes on an rtnetlink socket, which the
  *  monitor reads on the Matter thread through the System layer. Each
- *  kind of change (see InterfaceAddressChange) read in one pass over the
- *  socket posts one event, so that a burst of changes posts at most one
- *  event of each kind. An event says only that addresses of one family
- *  were assigned or lost. A consumer reads the addresses it needs from
- *  the system.
+ *  pass over the socket tells the delegate once, with every kind of
+ *  change (see InterfaceAddressChange) read in it, so that a burst of
+ *  changes makes one call. A change says only that addresses of one
+ *  family were assigned or lost. The delegate reads the addresses it
+ *  needs from the system.
  *
  *  This reports changes that no network management implementation
  *  reports, such as the IPv6 link-local address that the kernel assigns
@@ -48,14 +48,32 @@ namespace Internal {
  *  watch one.
  *
  *  If the kernel drops notifications because the socket's receive
- *  buffer is full, the monitor cannot tell what changed, and posts an
- *  IPv4 and an IPv6 assignment, so that consumers read the addresses
- *  again.
+ *  buffer is full, the monitor cannot tell what changed, and reports an
+ *  IPv4 and an IPv6 assignment, so that the delegate reads the
+ *  addresses again.
  */
 class InterfaceAddressMonitor
 {
 public:
+    /**
+     *  Is told of interface address changes, on the Matter thread.
+     */
+    class Delegate
+    {
+    public:
+        virtual ~Delegate() = default;
+
+        /**
+         *  Called once for each pass over the socket that read at least
+         *  one change.
+         *
+         *  @param[in]  changes  The kinds of change read; never none.
+         */
+        virtual void OnInterfaceAddressesChanged(BitFlags<InterfaceAddressChange> changes) = 0;
+    };
+
     InterfaceAddressMonitor() = default;
+    ~InterfaceAddressMonitor();
 
     InterfaceAddressMonitor(const InterfaceAddressMonitor &)             = delete;
     InterfaceAddressMonitor & operator=(const InterfaceAddressMonitor &) = delete;
@@ -67,6 +85,8 @@ public:
      *  held, after the System layer is initialized.
      *
      *  @param[in]  systemLayer  The System layer that watches the socket.
+     *  @param[in]  delegate     The delegate to tell of changes, until
+     *                           Shutdown().
      *
      *  @retval  CHIP_NO_ERROR                On success.
      *  @retval  CHIP_ERROR_INCORRECT_STATE   If the monitor is already
@@ -76,7 +96,7 @@ public:
      *  @returns Any error from the System layer, if it cannot watch the
      *           socket.
      */
-    CHIP_ERROR Init(System::LayerSockets & systemLayer);
+    CHIP_ERROR Init(System::LayerSockets & systemLayer, Delegate & delegate);
 
     /**
      *  Stops watching the socket and closes it. Does nothing if the
@@ -90,9 +110,9 @@ public:
 private:
     static void HandleSocketEvents(System::SocketEvents events, intptr_t context);
     void ReadChanges();
-    static void PostChanges(BitFlags<InterfaceAddressChange> changes);
 
     System::LayerSockets * mSystemLayer   = nullptr;
+    Delegate * mDelegate                  = nullptr;
     System::SocketWatchToken mSocketWatch = 0;
     int mSocket                           = -1;
 };

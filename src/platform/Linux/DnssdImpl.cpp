@@ -360,15 +360,32 @@ CHIP_ERROR MdnsAvahi::Init(DnssdAsyncReturnCallback initCallback, DnssdAsyncRetu
     mErrorCallback      = errorCallback;
     mAsyncReturnContext = context;
 
-    // Left registered across Shutdown(), which can run from within an event
-    // handler. HandlePlatformEvent() does nothing while there is no client.
-    SuccessOrExit(error = DeviceLayer::PlatformMgr().AddEventHandler(HandlePlatformEvent, reinterpret_cast<intptr_t>(this)));
+    // Watch before creating the client, whose state callback can publish
+    // services, reading the addresses, before avahi_client_new() returns:
+    // a change after that read is then still seen. Without the monitor, the
+    // address records of a Matter hostname are read only when a service is
+    // published, as before it existed.
+    {
+        const CHIP_ERROR monitorError = mAddressMonitor.Init(DeviceLayer::SystemLayerSockets(), *this);
+
+        if (monitorError != CHIP_NO_ERROR)
+        {
+            ChipLogError(DeviceLayer,
+                         "Cannot watch interface address changes; Avahi address records will not follow them: %" CHIP_ERROR_FORMAT,
+                         monitorError.Format());
+        }
+    }
 
     mClient = avahi_client_new(mPoller.GetAvahiPoll(), AVAHI_CLIENT_NO_FAIL, HandleClientState, this, &avahiError);
     VerifyOrExit(mClient != nullptr, error = CHIP_ERROR_OPEN_FAILED);
     VerifyOrExit(avahiError == 0, error = CHIP_ERROR_OPEN_FAILED);
 
 exit:
+    if (error != CHIP_NO_ERROR)
+    {
+        mAddressMonitor.Shutdown();
+    }
+
     return error;
 }
 
@@ -394,6 +411,7 @@ MdnsAvahi::~MdnsAvahi()
 
 void MdnsAvahi::Shutdown()
 {
+    mAddressMonitor.Shutdown();
     DeviceLayer::SystemLayer().CancelTimer(HandleAddressRefreshTimer, this);
     TEMPORARY_RETURN_IGNORED StopPublish();
     LogErrorOnFailure(FinalizePublish());
@@ -488,14 +506,9 @@ void MdnsAvahi::HandleGroupState(AvahiEntryGroup * group, AvahiEntryGroupState s
     }
 }
 
-void MdnsAvahi::HandlePlatformEvent(const DeviceLayer::ChipDeviceEvent * event, intptr_t context)
+void MdnsAvahi::OnInterfaceAddressesChanged(BitFlags<DeviceLayer::Internal::InterfaceAddressChange>)
 {
-    auto * self = reinterpret_cast<MdnsAvahi *>(context);
-
-    if ((event->Type == DeviceLayer::DeviceEventType::kInterfaceIpAddressChanged) && (self->mClient != nullptr))
-    {
-        self->ScheduleAddressRefresh();
-    }
+    ScheduleAddressRefresh();
 }
 
 void MdnsAvahi::ScheduleAddressRefresh()
