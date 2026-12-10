@@ -4428,6 +4428,44 @@ TEST(JointFabricDatastoreTest, FailedCatRewriteIsRetriedAsReplaceAtRefresh)
     EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);
 }
 
+TEST(JointFabricDatastoreTest, ConfirmedValueOfTimedOutUpdateIsKeptByNextRefresh)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    SetUpCatGroup(store);
+    const NodeId v2Subject = NodeIdFromCASEAuthTag(0x2345'0002);
+    SeedAcl(store, 123, 5, Privilege::kOperate, AuthMode::kCase, { NodeIdFromCASEAuthTag(0x2345'0001) }, State::kCommitted);
+
+    delegate.deferKind = SyncKind::kAcl;
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 2, std::nullopt), CHIP_NO_ERROR);
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    delegate.deferKind.reset();
+
+    // Later syncs reach the node, the last one with the value of the update that timed out.
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 1, std::nullopt), CHIP_NO_ERROR);
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 2, std::nullopt), CHIP_NO_ERROR);
+    ASSERT_NE(FindAcl(store, 123, 5), nullptr);
+    ASSERT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);
+
+    // The node rejects the next update, so it keeps version 2.
+    delegate.completeWith[SyncKind::kAcl] = CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 3, std::nullopt), CHIP_NO_ERROR);
+    delegate.aclListToFetch                      = store.GetNodeACLList();
+    delegate.aclListToFetch[0].ACLEntry.subjects = { v2Subject };
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    const auto & written = delegate.aclListSyncs.back().second;
+    ASSERT_EQ(written.size(), 1u);
+    EXPECT_TRUE(written[0].subjects == std::vector<uint64_t>{ v2Subject });
+    ASSERT_EQ(store.GetNodeACLList().size(), 1u);
+    ASSERT_NE(FindAcl(store, 123, 5), nullptr);
+    EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);
+}
+
 // An update that reaches the node after the entry was updated again and marked for removal: the node now holds the value
 // that update sent, and the removal removes it.
 TEST(JointFabricDatastoreTest, RemovalRemovesValueLeftByInFlightUpdate)

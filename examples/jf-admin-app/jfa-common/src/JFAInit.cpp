@@ -110,4 +110,9 @@ CHIP_ERROR JFAInitialize(Server & server)
     return CHIP_NO_ERROR;
 }
 
+void JFAShutdown(Server & server)
+{
+    server.GetJointFabricDatastore().SetTimerDelegate(nullptr);
+}
+
 } // namespace chip

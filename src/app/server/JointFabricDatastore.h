@@ -297,6 +297,11 @@ public:
         return sInstance;
     }
 
+    JointFabricDatastore() = default;
+    // The deadline timer refers to the datastore that owns it, so a copy would schedule timers for the original.
+    JointFabricDatastore(const JointFabricDatastore &)             = delete;
+    JointFabricDatastore & operator=(const JointFabricDatastore &) = delete;
+
     // Inline, like DeadlineTimer::TimerFired. The deadline timer runs only while a node operation is in flight.
     ~JointFabricDatastore()
     {

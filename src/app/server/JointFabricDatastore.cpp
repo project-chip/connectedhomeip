@@ -2935,8 +2935,15 @@ CHIP_ERROR JointFabricDatastore::StartAclEntrySync(NodeId nodeId, uint16_t listI
             auto entry = std::find_if(mACLEntries.begin(), mACLEntries.end(), match);
             if (entry != mACLEntries.end())
             {
-                if (detail::AclEntryValueEquals(EncodeAccessControlEntry(entry->ACLEntry), EncodeAccessControlEntry(sentValue)))
+                const auto confirmedValue = EncodeAccessControlEntry(sentValue);
+                if (detail::AclEntryValueEquals(EncodeAccessControlEntry(entry->ACLEntry), confirmedValue))
                 {
+                    // The entry now has this value on the node, so no tombstone may remove it.
+                    mAclTombstones.erase(std::remove_if(mAclTombstones.begin(), mAclTombstones.end(),
+                                                               [nodeId, &confirmedValue](const auto & t) {
+                                                            return AclTombstoneMatches(t, nodeId, confirmedValue);
+                                                        }),
+                                                mAclTombstones.end());
                     entry->supersededValue.reset();
                     if (!HasRemovalIntent(*entry))
                     {
