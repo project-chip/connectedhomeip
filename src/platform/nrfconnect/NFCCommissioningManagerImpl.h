@@ -87,7 +87,7 @@ private:
     void _SetNFCReaderTransport(Nfc::NFCReaderTransport *) {}
 
     CHIP_ERROR SetOnboardingPayload(const char * payload, size_t payloadLength);
-    CHIP_ERROR ClearOnboardingPayload();
+    void ClearOnboardingPayload();
 
     /**
      * Platform event handler used to detect when commissioning has completed, so that
@@ -326,11 +326,15 @@ private:
     size_t mPendingResponseLe                = 0;
     bool mOutgoingContinuationPending        = false;
     Transport::PeerAddress mPeerAddress      = Transport::PeerAddress::NFC();
-    uint8_t mApduBuffer[kMaxApduSize];
-    size_t mApduLength        = 0;
-    size_t mApduFragmentCount = 0;
-    // Set when the command APDU being received exceeds mApduBuffer: its remaining fragments are dropped.
-    bool mApduOverflow = false;
+    // Separate RX and TX buffers so a Matter-thread response cannot overwrite a partially reassembled command APDU.
+    uint8_t mRxApduBuffer[kMaxApduSize];
+    uint8_t mTxApduBuffer[kMaxApduSize];
+    size_t mRxApduLength        = 0;
+    size_t mRxApduFragmentCount = 0;
+    // Set when the command APDU being received exceeds mRxApduBuffer: its remaining fragments are dropped.
+    bool mRxApduOverflow = false;
+    // True while the reader's current C-APDU is waiting for an R-APDU (including deferred poll/GET RESPONSE).
+    bool mApduResponsePending = false;
     System::PacketBufferHandle mIncomingMessage;
     uint16_t mIncomingExpectedLength = 0;
     uint16_t mIncomingReceivedLength = 0;
