@@ -19,6 +19,15 @@ get_filename_component(CHIP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/connect
 get_filename_component(TELINK_COMMON ${CHIP_ROOT}/examples/platform/telink REALPATH)
 get_filename_component(GEN_DIR ${CHIP_ROOT}/zzz_generated/ REALPATH)
 get_filename_component(ALL_DEVICES_COMMON_DIR ${CHIP_ROOT}/examples/all-devices-app/all-devices-common REALPATH)
+if("${BOARD}" MATCHES "_retention$" AND
+   "${ALL_DEVICES_ENABLED_DEVICES}" MATCHES "^(air-quality-sensor|contact-sensor|on-off-light-switch|smoke-co-alarm|temperature-sensor)$")
+  list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_SOURCE_DIR}/low_power.conf)
+  if("${ALL_DEVICES_ENABLED_DEVICES}" MATCHES "^(contact-sensor|on-off-light-switch)$")
+    list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_SOURCE_DIR}/low_power_contact_switch.conf)
+  elseif("${ALL_DEVICES_ENABLED_DEVICES}" STREQUAL "smoke-co-alarm")
+    list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_SOURCE_DIR}/low_power_smoke.conf)
+  endif()
+endif()
 include(${TELINK_COMMON}/common.cmake)
 include(${CHIP_ROOT}/config/telink/app/enable-gnu-std.cmake)
 include(${ALL_DEVICES_COMMON_DIR}/device-factory/enabled_devices.cmake)
@@ -108,7 +117,12 @@ endif()
 if(CONFIG_PWM)
 	target_sources(app PRIVATE ${TELINK_COMMON}/zephyr_ext/zephyr_pwm_pool.c)
 endif()
-
+if(CONFIG_CHIP_ENABLE_ICD_SUPPORT)
+  target_sources(app PRIVATE
+    ${ALL_DEVICES_COMMON_DIR}/device/types/root-node/features/IcdFeature.cpp
+    ${CHIP_ROOT}/src/app/clusters/icd-management-server/ICDManagementCluster.cpp
+  )
+endif()
 if(CONFIG_CHIP_OTA_REQUESTOR)
   target_sources(app PRIVATE
     ${ALL_DEVICES_COMMON_DIR}/device/types/root-node/features/OtaFeature.cpp

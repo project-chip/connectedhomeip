@@ -41,6 +41,10 @@ void AppTask::LinkLeds(LedManager & ledManager)
 #endif
 
 #if !CONFIG_PWM
+#if CONFIG_CHIP_ENABLE_APPLICATION_STATUS_LED
     ledManager.linkLed(LedManager::EAppLed_App0, 1);
+#else
+    ledManager.linkLed(LedManager::EAppLed_App0, 0);
+#endif
 #endif /* !CONFIG_PWM */
 }
