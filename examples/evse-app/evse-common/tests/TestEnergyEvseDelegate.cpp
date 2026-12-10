@@ -53,33 +53,84 @@ void RecordStateChange(const EVSECbInfo * cb, intptr_t arg)
     }
 }
 
+struct MeterReadings
+{
+    int64_t imported = 0;
+    int64_t exported = 0;
+};
+
+void ProvideMeterReadings(const EVSECbInfo * cb, intptr_t arg)
+{
+    if (cb->type == EVSECallbackType::EnergyMeterReadingRequested)
+    {
+        const auto * readings = reinterpret_cast<const MeterReadings *>(arg);
+        *cb->EnergyMeterReadingRequest.energyMeterValuePtr =
+            (cb->EnergyMeterReadingRequest.meterType == ChargingDischargingType::kCharging) ? readings->imported
+                                                                                            : readings->exported;
+    }
+}
+
 constexpr EventId kStarted = Events::EnergyTransferStarted::Id;
 constexpr EventId kStopped = Events::EnergyTransferStopped::Id;
 
 class ControllableRealTimeClock : public System::Clock::Internal::RAIIMockClock
 {
 public:
+    struct ReadStep
+    {
+        CHIP_ERROR error                                = CHIP_NO_ERROR;
+        System::Clock::Milliseconds64 advanceBeforeRead = System::Clock::kZero;
+    };
+
     CHIP_ERROR readError = CHIP_NO_ERROR;
+    std::vector<ReadStep> scriptedReads;
+    size_t readIndex = 0;
+    size_t readCount = 0;
 
     CHIP_ERROR GetClock_RealTime(System::Clock::Microseconds64 & value) override
     {
-        VerifyOrReturnError(readError == CHIP_NO_ERROR, readError);
+        ReturnErrorOnFailure(ApplyReadStep());
         return RAIIMockClock::GetClock_RealTime(value);
     }
 
     CHIP_ERROR GetClock_RealTimeMS(System::Clock::Milliseconds64 & value) override
     {
-        VerifyOrReturnError(readError == CHIP_NO_ERROR, readError);
+        ReturnErrorOnFailure(ApplyReadStep());
         return RAIIMockClock::GetClock_RealTimeMS(value);
+    }
+
+private:
+    CHIP_ERROR ApplyReadStep()
+    {
+        ++readCount;
+        if (readIndex < scriptedReads.size())
+        {
+            const ReadStep step = scriptedReads[readIndex++];
+            if (step.advanceBeforeRead != System::Clock::kZero)
+            {
+                AdvanceRealTime(step.advanceBeforeRead);
+            }
+            return step.error;
+        }
+        return readError;
     }
 };
 
 class PendingTimerDelegate : public TimerDelegateMock
 {
 public:
+    CHIP_ERROR startError              = CHIP_NO_ERROR;
+    System::Clock::Timeout lastTimeout = System::Clock::kZero;
+
     CriticalFailure StartTimer(TimerContext * context, System::Clock::Timeout timeout) override
     {
+        if (startError != CHIP_NO_ERROR)
+        {
+            mPendingContext = nullptr;
+            return startError;
+        }
         mPendingContext = context;
+        lastTimeout     = timeout;
         return TimerDelegateMock::StartTimer(context, timeout);
     }
 
@@ -173,15 +224,20 @@ protected:
         ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
         uint32_t now;
         ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+        mMeterReadings = { 1000, 2000 };
+        ASSERT_EQ(mDelegate.HwRegisterEvseCallbackHandler(ProvideMeterReadings, reinterpret_cast<intptr_t>(&mMeterReadings)),
+                  Status::Success);
         ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
         ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
         ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
         ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
-        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
         const auto deadline = DataModel::MakeNullable(now + 3600);
         ASSERT_EQ(charging ? mDelegate.EnableCharging(deadline, kMinimumCurrent_mA, kMaximumChargeCurrent_mA)
                            : mDelegate.EnableDischarging(deadline, kMaximumDischargeCurrent_mA),
                   Status::Success);
+        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+        ASSERT_EQ(mInstance.GetState(), charging ? StateEnum::kPluggedInCharging : StateEnum::kPluggedInDischarging);
+        ASSERT_EQ(TransferEvents(), (std::vector<EventId>{ kStarted }));
         ASSERT_EQ(charging ? mInstance.GetMaximumChargeCurrent() : mInstance.GetMaximumDischargeCurrent(),
                   charging ? kMaximumChargeCurrent_mA : kMaximumDischargeCurrent_mA);
 
@@ -204,6 +260,119 @@ protected:
                   expires ? SupplyStateEnum::kDisabled
                           : (charging ? SupplyStateEnum::kChargingEnabled : SupplyStateEnum::kDischargingEnabled));
         EXPECT_EQ(TransferEvents(), expires ? (std::vector<EventId>{ kStarted, kStopped }) : (std::vector<EventId>{ kStarted }));
+    }
+
+    void ExpectSingleClockObservationInTimeout(bool charging, bool firstReadFails)
+    {
+        ControllableRealTimeClock clock;
+        ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+        uint32_t now;
+        ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+        ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+
+        const auto deadline = DataModel::MakeNullable(now + 3600);
+        ASSERT_EQ(charging ? mDelegate.EnableCharging(deadline, kMinimumCurrent_mA, kMaximumChargeCurrent_mA)
+                           : mDelegate.EnableDischarging(deadline, kMaximumDischargeCurrent_mA),
+                  Status::Success);
+
+        clock.readCount = 0;
+        if (firstReadFails)
+        {
+            clock.scriptedReads = { { CHIP_ERROR_REAL_TIME_NOT_SYNCED }, { CHIP_NO_ERROR } };
+        }
+        else
+        {
+            clock.scriptedReads = { { CHIP_NO_ERROR }, { CHIP_ERROR_REAL_TIME_NOT_SYNCED } };
+        }
+
+        EXPECT_EQ(mDelegate.ScheduleCheckOnEnabledTimeout(), Status::Success);
+        EXPECT_EQ(clock.readCount, 1u);
+        EXPECT_TRUE(mTimerDelegate.HasPendingTimer());
+
+        const int64_t expectedLimit = charging ? kMaximumChargeCurrent_mA : kMaximumDischargeCurrent_mA;
+        if (firstReadFails)
+        {
+            EXPECT_EQ(charging ? mInstance.GetMaximumChargeCurrent() : mInstance.GetMaximumDischargeCurrent(), 0);
+            EXPECT_EQ(mTimerDelegate.lastTimeout, System::Clock::Seconds32(30));
+
+            mTimerDelegate.AdvanceClock(System::Clock::Seconds32(30));
+            EXPECT_EQ(clock.readCount, 2u);
+            EXPECT_EQ(charging ? mInstance.GetMaximumChargeCurrent() : mInstance.GetMaximumDischargeCurrent(), expectedLimit);
+            EXPECT_TRUE(mTimerDelegate.HasPendingTimer());
+            EXPECT_EQ(mTimerDelegate.lastTimeout, System::Clock::Seconds32(3600));
+        }
+        else
+        {
+            EXPECT_EQ(charging ? mInstance.GetMaximumChargeCurrent() : mInstance.GetMaximumDischargeCurrent(), expectedLimit);
+            EXPECT_EQ(mTimerDelegate.lastTimeout, System::Clock::Seconds32(3600));
+        }
+    }
+
+    void ExpectDemandClockFailureRecoversWithoutPostponingTimer(bool charging, bool shortenExistingTimer)
+    {
+        ControllableRealTimeClock clock;
+        ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+        uint32_t now;
+        ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+        ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInNoDemand), Status::Success);
+
+        const auto deadline = DataModel::MakeNullable(now + 3600);
+        ASSERT_EQ(charging ? mDelegate.EnableCharging(deadline, kMinimumCurrent_mA, kMaximumChargeCurrent_mA)
+                           : mDelegate.EnableDischarging(deadline, kMaximumDischargeCurrent_mA),
+                  Status::Success);
+
+        clock.readError = CHIP_ERROR_REAL_TIME_NOT_SYNCED;
+        if (shortenExistingTimer)
+        {
+            ASSERT_EQ(mDelegate.ScheduleCheckOnEnabledTimeout(), Status::Success);
+            ASSERT_EQ(mTimerDelegate.lastTimeout, System::Clock::Seconds32(30));
+            mTimerDelegate.AdvanceClock(System::Clock::Seconds32(20));
+        }
+
+        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+        EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+        EXPECT_EQ(charging ? mInstance.GetMaximumChargeCurrent() : mInstance.GetMaximumDischargeCurrent(), 0);
+        EXPECT_TRUE(TransferEvents().empty());
+        ASSERT_TRUE(mTimerDelegate.HasPendingTimer());
+
+        clock.readError = CHIP_NO_ERROR;
+        mTimerDelegate.AdvanceClock(System::Clock::Seconds32(shortenExistingTimer ? 10 : 30));
+        EXPECT_EQ(mInstance.GetState(), charging ? StateEnum::kPluggedInCharging : StateEnum::kPluggedInDischarging);
+        EXPECT_EQ(charging ? mInstance.GetMaximumChargeCurrent() : mInstance.GetMaximumDischargeCurrent(),
+                  charging ? kMaximumChargeCurrent_mA : kMaximumDischargeCurrent_mA);
+        EXPECT_EQ(TransferEvents(), (std::vector<EventId>{ kStarted }));
+    }
+
+    void ExpectExpiredDemandRaceDoesNotStartTransfer(bool charging)
+    {
+        ControllableRealTimeClock clock;
+        ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+        uint32_t now;
+        ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+        ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+        ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInNoDemand), Status::Success);
+
+        const auto deadline = DataModel::MakeNullable(now + 5);
+        ASSERT_EQ(charging ? mDelegate.EnableCharging(deadline, kMinimumCurrent_mA, kMaximumChargeCurrent_mA)
+                           : mDelegate.EnableDischarging(deadline, kMaximumDischargeCurrent_mA),
+                  Status::Success);
+        clock.AdvanceRealTime(System::Clock::Seconds32(5));
+
+        ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+        EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDisabled);
+        EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+        EXPECT_EQ(charging ? mInstance.GetMaximumChargeCurrent() : mInstance.GetMaximumDischargeCurrent(), 0);
+        EXPECT_TRUE(TransferEvents().empty());
     }
 
     void ExpectSessionStartWriteFailure(StateEnum hardwareState)
@@ -260,6 +429,7 @@ protected:
     Testing::TestServerClusterContext mClusterContext;
     std::vector<EventId> mTransferEvents;
     std::vector<StateEnum> mStateChanges; // declared before mDelegate so it outlives the registered callback
+    MeterReadings mMeterReadings;
     PendingTimerDelegate mTimerDelegate;
     EvseTargetsDelegate mTargetsDelegate;
     EnergyEvseDelegate mDelegate;
@@ -1091,6 +1261,269 @@ TEST_F(TestEnergyEvseDelegate, PendingDefaultAppliedWhenCircuitCapacityArrives)
     instance.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     delegate.CancelActiveTimers();
     delegate.SetInstance(nullptr);
+}
+
+TEST_F(TestEnergyEvseDelegate, ScheduleCheckChargingUsesSingleClockObservationWhenFirstReadFails)
+{
+    ExpectSingleClockObservationInTimeout(true, true);
+}
+
+TEST_F(TestEnergyEvseDelegate, ScheduleCheckChargingUsesSingleClockObservationWhenSecondReadFails)
+{
+    ExpectSingleClockObservationInTimeout(true, false);
+}
+
+TEST_F(TestEnergyEvseDelegate, ScheduleCheckDischargingUsesSingleClockObservationWhenFirstReadFails)
+{
+    ExpectSingleClockObservationInTimeout(false, true);
+}
+
+TEST_F(TestEnergyEvseDelegate, ScheduleCheckDischargingUsesSingleClockObservationWhenSecondReadFails)
+{
+    ExpectSingleClockObservationInTimeout(false, false);
+}
+
+TEST_F(TestEnergyEvseDelegate, ScheduleCheckOnEnabledTimeoutNullDeadlineSkipsClockRead)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::NullNullable, kMinimumCurrent_mA, kMaximumChargeCurrent_mA), Status::Success);
+    ASSERT_EQ(mDelegate.EnableDischarging(DataModel::NullNullable, kMaximumDischargeCurrent_mA), Status::Success);
+
+    clock.readCount = 0;
+    EXPECT_EQ(mDelegate.ScheduleCheckOnEnabledTimeout(), Status::Success);
+    EXPECT_EQ(clock.readCount, 0u);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), kMaximumChargeCurrent_mA);
+    EXPECT_EQ(mInstance.GetMaximumDischargeCurrent(), kMaximumDischargeCurrent_mA);
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
+}
+
+TEST_F(TestEnergyEvseDelegate, ScheduleDeadlineCheckOrDisableFailsSafeOnTimerStartFailure)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+    uint32_t now;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::MakeNullable(now + 3600), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+
+    mTimerDelegate.startError = CHIP_ERROR_NO_MEMORY;
+    EXPECT_EQ(mDelegate.ScheduleDeadlineCheckOrDisable(), Status::Failure);
+    mTimerDelegate.startError = CHIP_NO_ERROR;
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDisabled);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), 0);
+}
+
+TEST_F(TestEnergyEvseDelegate, ChargingDemandRetriesAfterClockFailureAndResumesOnRecovery)
+{
+    ExpectDemandClockFailureRecoversWithoutPostponingTimer(true, false);
+}
+
+TEST_F(TestEnergyEvseDelegate, DischargingDemandRetriesAfterClockFailureAndResumesOnRecovery)
+{
+    ExpectDemandClockFailureRecoversWithoutPostponingTimer(false, false);
+}
+
+TEST_F(TestEnergyEvseDelegate, ChargingDemandClockFailureDoesNotPostponeEarlierRetryTimer)
+{
+    ExpectDemandClockFailureRecoversWithoutPostponingTimer(true, true);
+}
+
+TEST_F(TestEnergyEvseDelegate, DischargingDemandClockFailureDoesNotPostponeEarlierRetryTimer)
+{
+    ExpectDemandClockFailureRecoversWithoutPostponingTimer(false, true);
+}
+
+TEST_F(TestEnergyEvseDelegate, DemandTimerStartFailureDuringClockLossDisablesSupply)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+    uint32_t now;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::MakeNullable(now + 3600), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+
+    // Read 1 succeeds for StartSession; read 2 fails when HandleEVDemandEvent validates the deadline.
+    clock.scriptedReads       = { { CHIP_NO_ERROR }, { CHIP_ERROR_REAL_TIME_NOT_SYNCED } };
+    mTimerDelegate.startError = CHIP_ERROR_NO_MEMORY;
+    EXPECT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Failure);
+    mTimerDelegate.startError = CHIP_NO_ERROR;
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDisabled);
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), 0);
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
+    EXPECT_TRUE(TransferEvents().empty());
+}
+
+TEST_F(TestEnergyEvseDelegate, ChargingDemandAtExactExpiryDoesNotStartTransfer)
+{
+    ExpectExpiredDemandRaceDoesNotStartTransfer(true);
+}
+
+TEST_F(TestEnergyEvseDelegate, DischargingDemandAtExactExpiryDoesNotStartTransfer)
+{
+    ExpectExpiredDemandRaceDoesNotStartTransfer(false);
+}
+
+TEST_F(TestEnergyEvseDelegate, EnableChargingWithExpiredDeadlineWhileDemandingDoesNotStartTransfer)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+    uint32_t now;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::Nullable<uint32_t>(now), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDisabled);
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), 0);
+    EXPECT_TRUE(TransferEvents().empty());
+}
+
+TEST_F(TestEnergyEvseDelegate, EnableChargingWhileDemandingWaitsForClockRecoveryAndStarts)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+    uint32_t now;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+
+    clock.readError = CHIP_ERROR_REAL_TIME_NOT_SYNCED;
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::Nullable<uint32_t>(now + 120), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kChargingEnabled);
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), 0);
+    EXPECT_TRUE(TransferEvents().empty());
+    ASSERT_TRUE(mTimerDelegate.HasPendingTimer());
+
+    clock.readError = CHIP_NO_ERROR;
+    mTimerDelegate.AdvanceClock(System::Clock::Seconds32(30));
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInCharging);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), kMaximumChargeCurrent_mA);
+    EXPECT_EQ(TransferEvents(), (std::vector<EventId>{ kStarted }));
+}
+
+TEST_F(TestEnergyEvseDelegate, EnableChargingWithExpiredDeadlineWhileDischargingEnabledDoesNotStartTransfer)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+    uint32_t now;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+    ASSERT_EQ(mDelegate.EnableDischarging(DataModel::NullNullable, kMaximumDischargeCurrent_mA), Status::Success);
+    ASSERT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDischargingEnabled);
+    ASSERT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::Nullable<uint32_t>(now), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDischargingEnabled);
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), 0);
+    EXPECT_TRUE(TransferEvents().empty());
+}
+
+TEST_F(TestEnergyEvseDelegate, EnableChargingIndefinitelyWhileDemandingStartsWithoutClock)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareChargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_SUCCESS(mInstance.SetUserMaximumChargeCurrent(kCircuitCapacity_mA));
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+
+    clock.readError = CHIP_ERROR_REAL_TIME_NOT_SYNCED;
+    clock.readCount = 0;
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::NullNullable, kMinimumCurrent_mA, kMaximumChargeCurrent_mA), Status::Success);
+    EXPECT_EQ(clock.readCount, 0u);
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInCharging);
+    EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), kMaximumChargeCurrent_mA);
+    EXPECT_EQ(TransferEvents(), (std::vector<EventId>{ kStarted }));
+}
+
+TEST_F(TestEnergyEvseDelegate, FaultRecoveryReportsPendingDischargeStartAndSamplesMeterBaseline)
+{
+    ControllableRealTimeClock clock;
+    ASSERT_SUCCESS(clock.SetClock_RealTime(System::Clock::Seconds64(1700000000)));
+    uint32_t now;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    mMeterReadings = { 1000, 5000 };
+    ASSERT_EQ(mDelegate.HwRegisterEvseCallbackHandler(ProvideMeterReadings, reinterpret_cast<intptr_t>(&mMeterReadings)),
+              Status::Success);
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInNoDemand), Status::Success);
+    ASSERT_EQ(mDelegate.EnableDischarging(DataModel::MakeNullable(now + 3600), kMaximumDischargeCurrent_mA), Status::Success);
+
+    clock.readError = CHIP_ERROR_REAL_TIME_NOT_SYNCED;
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+    ASSERT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
+    ASSERT_TRUE(TransferEvents().empty());
+
+    ASSERT_EQ(mDelegate.HwSetFault(FaultStateEnum::kOther), Status::Success);
+    clock.readError         = CHIP_NO_ERROR;
+    mMeterReadings.exported = 4200;
+
+    ASSERT_EQ(mDelegate.HwSetFault(FaultStateEnum::kNoError), Status::Success);
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDischargingEnabled);
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDischarging);
+    EXPECT_EQ(TransferEvents(), (std::vector<EventId>{ kStarted }));
+
+    mMeterReadings.exported = 3900;
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInNoDemand), Status::Success);
+    bool foundStopped = false;
+    while (auto event = mClusterContext.EventsGenerator().GetNextEvent())
+    {
+        if (event->eventOptions.mPath.mEventId == kStopped)
+        {
+            Events::EnergyTransferStopped::DecodableType data;
+            ASSERT_SUCCESS(event->GetEventData(data));
+            ASSERT_TRUE(data.energyDischarged.HasValue());
+            EXPECT_EQ(data.energyDischarged.Value(), 300);
+            foundStopped = true;
+        }
+    }
+    EXPECT_TRUE(foundStopped);
+}
+
+TEST_F(TestEnergyEvseDelegate, FaultRecoveryResumesPausedDischargeWithoutNewStartEvent)
+{
+    mMeterReadings = { 1000, 5000 };
+    ASSERT_EQ(mDelegate.HwRegisterEvseCallbackHandler(ProvideMeterReadings, reinterpret_cast<intptr_t>(&mMeterReadings)),
+              Status::Success);
+    ASSERT_EQ(mDelegate.HwSetMaxHardwareDischargeCurrentLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetCableAssemblyLimit(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mDelegate.EnableDischarging(DataModel::NullNullable, kMaximumDischargeCurrent_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetState(StateEnum::kPluggedInDemand), Status::Success);
+    ASSERT_EQ(mInstance.GetState(), StateEnum::kPluggedInDischarging);
+    ASSERT_EQ(TransferEvents(), (std::vector<EventId>{ kStarted }));
+
+    ASSERT_EQ(mDelegate.HwSetFault(FaultStateEnum::kOther), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetFault(FaultStateEnum::kNoError), Status::Success);
+
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDischargingEnabled);
+    EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDischarging);
+    EXPECT_EQ(TransferEvents(), (std::vector<EventId>{ kStarted }));
 }
 
 class TestEnergyEvseManagerLoad : public TestEnergyEvseDelegate

@@ -361,11 +361,28 @@ private:
     Status HandleFaultCleared();
     Status SetStateFromHardwareState(StateEnum newState);
 
+    enum class DeadlineValidity : uint8_t
+    {
+        kValid,
+        kExpired,
+        kIndeterminate,
+    };
+
+    static bool DeadlineNeedsClock(const DataModel::Nullable<uint32_t> & enabledUntil);
+    static DeadlineValidity EvaluateEnabledUntil(const DataModel::Nullable<uint32_t> & enabledUntil,
+                                                 std::optional<uint32_t> matterEpochSeconds);
+
     /**
      * @brief Helper functions to work out the charge & discharge limits based on conditions and settings
      */
     Status ComputeMaxChargeCurrentLimit();
     Status ComputeMaxDischargeCurrentLimit();
+    DeadlineValidity ComputeMaxChargeCurrentLimitWithClock(std::optional<uint32_t> matterEpochSeconds);
+    DeadlineValidity ComputeMaxDischargeCurrentLimitWithClock(std::optional<uint32_t> matterEpochSeconds);
+    Status ScheduleCheckOnEnabledTimeoutInternal(std::optional<uint32_t> observedTime, DeadlineValidity * outChargingValidity,
+                                                 DeadlineValidity * outDischargingValidity);
+    Status ScheduleDeadlineCheckOrDisableInternal(DeadlineValidity * outChargingValidity,
+                                                  DeadlineValidity * outDischargingValidity);
 
     class EnableDeadlineTimerContext : public chip::TimerContext
     {
@@ -391,8 +408,8 @@ private:
     EvseSession mSession = EvseSession();
 
     /* Helper variables to hold meter val since last EnergyTransferStarted event */
-    int64_t mImportedMeterValueAtEnergyTransferStart;
-    int64_t mExportedMeterValueAtEnergyTransferStart;
+    int64_t mImportedMeterValueAtEnergyTransferStart = 0;
+    int64_t mExportedMeterValueAtEnergyTransferStart = 0;
 
     /* VehicleID buffer for delegate use */
     char mVehicleIDBuf[kMaxVehicleIDBufSize];

@@ -11,9 +11,36 @@ legacy SafeAttribute scalar keys into the selected store before attribute
 restoration. Migration preserves existing destination values and retains a
 source value when its destination write fails. Migration logs failures, attempts
 the remaining scalars, and allows cluster startup to continue. Malformed source
-values are retained for diagnosis or repair. Applications registering
-`EnergyEvseCluster` directly can invoke `MigrateEnergyEvseServerStorage` before
-startup when upgrading existing devices.
+values are retained for diagnosis or repair.
+
+Applications registering `EnergyEvseCluster` directly can invoke
+`MigrateEnergyEvseServerStorage` before `Startup` when upgrading existing
+devices while holding the Matter stack lock:
+
+- When using default storage (`EnergyEvseCluster::Config::storage == nullptr`),
+  `cluster.Storage()` points to an internal `DefaultEvseStorage` whose
+  `AttributePersistenceProvider` is not bound until `Startup`. Calling
+  `ReadValue`/`WriteValue` on it before `Startup` returns
+  `CHIP_ERROR_INCORRECT_STATE`, causing migration to skip copying legacy values.
+  Initialize a temporary `DefaultEvseStorage` with the same
+  `AttributePersistenceProvider` and endpoint ID that `Startup` will use, then
+  pass it to `MigrateEnergyEvseServerStorage`:
+
+  ```cpp
+  if (auto * source = GetSafeAttributePersistenceProvider(); source != nullptr)
+  {
+      DefaultEvseStorage destination;
+      destination.Init(attributeStorage, endpointId);
+      LogErrorOnFailure(MigrateEnergyEvseServerStorage(endpointId, *source, destination));
+  }
+  ```
+
+- When using custom storage (`EnergyEvseCluster::Config::storage != nullptr`),
+  pass the already-initialized custom `EvseStorage` directly to
+  `MigrateEnergyEvseServerStorage` before `Startup`.
+
+In both cases, migration logs errors (`CHIP_ERROR_HAD_FAILURES` if any scalar
+fails), attempts the remaining keys, and allows cluster startup to continue.
 
 The cluster restores settings and SessionID without invoking change callbacks or
 rewriting storage. Settings and SessionID setters persist changes before
