@@ -201,6 +201,11 @@ protected:
         // Device migration: connect to the peer JFA-A to read its JointFabricDatastore NodeList and
         // check whether the migrated node reached Committed after RefreshNode was accepted.
         kMigrationVerifyCommit = 8,
+        // Device migration failed before the device accepted CommissioningComplete on Fabric A:
+        // connect to the peer JFA-A to remove the Pending entry added by AddPendingNode
+        // (JointFabricDatastore::RemoveNode), so a later migration of the same node is not
+        // rejected as a duplicate.
+        kMigrationRemovePendingNode = 9,
 
         // First numeric value available for subclass-defined actions. Values
         // below this are reserved by the base.
@@ -353,7 +358,21 @@ protected:
     // Invoke GeneralCommissioning::CommissioningComplete over the active CASE session, which (after
     // the kMigrationCommissioningComplete reconnect) is established on the newly installed Fabric A.
     CHIP_ERROR SendMigrationCommissioningComplete();
+    // Ends the migration of the current device. On failure, if JFA-A accepted AddPendingNode and
+    // the device never accepted CommissioningComplete on Fabric A, the Pending entry is first
+    // removed from JFA-A (best effort); CompleteCurrentMigration then runs with the original error.
     void FinishCurrentMigration(CHIP_ERROR err);
+    void CompleteCurrentMigration(CHIP_ERROR err);
+    CHIP_ERROR SendMigrationRemovePendingNode();
+    static void OnMigrationRemovePendingNodeResponse(void * context, const chip::app::DataModel::NullObjectType &);
+    static void OnMigrationRemovePendingNodeFailure(void * context, CHIP_ERROR error);
+    // Set when JFA-A accepted AddPendingNode for mMigratingNodeId.
+    bool mMigrationPendingAddedInJFAA = false;
+    // Set when the migrating device accepted CommissioningComplete on Fabric A. From then on the
+    // device really is on Fabric A, so its JFA-A entry is never removed.
+    bool mMigrationDeviceOnFabricA = false;
+    // Migration error saved while the Pending entry is being removed from JFA-A.
+    CHIP_ERROR mMigrationRemoveErr = CHIP_NO_ERROR;
 
     // Handles the immediate result of starting a device-migration step (a Send* call). When the
     // command could not be sent, no response or failure callback will ever run, so the migration of

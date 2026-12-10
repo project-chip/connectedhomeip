@@ -552,12 +552,25 @@ FinishCurrentMigration: node 0x0000000000000016 migrated successfully
 every device has been handled. If a device could not be migrated, the log shows
 `FinishCurrentMigration: migration of node 0x... failed: <error>` instead. The
 device keeps its Fabric-B credentials. If the failure happened after JFA-A
-accepted `AddPendingNode` (for example the device rejected `ArmFailSafe`), the
-node stays in the JFA-A NodeList with `State: 0` (Pending), and a later
-migration of the same node is rejected by JFA-A as a duplicate node id. Remove
-the Pending entry from the JFA-A datastore before retrying, for example from the
-jf-control-app of Ecosystem A for node 22:
-`jointfabricdatastore remove-node 22 1 1`.
+accepted `AddPendingNode` but before the device accepted `CommissioningComplete`
+on Fabric A (for example the device rejected `ArmFailSafe`), the jf-admin-app of
+Ecosystem B removes the Pending entry from the JFA-A datastore, so a later
+migration of the same node can add it again. It logs:
+
+```
+FinishCurrentMigration: removing pending node 0x0000000000000016 from JFA-A datastore
+OnMigrationRemovePendingNodeResponse: pending node 0x0000000000000016 removed from JFA-A datastore
+```
+
+The node stays in the JFA-A NodeList with `State: 0` (Pending) when this removal
+fails (`OnMigrationRemovePendingNodeFailure` or
+`Failed to establish connection to ...`), when the jf-admin-app of Ecosystem B
+restarted during the migration, or when the device accepted
+`CommissioningComplete` but the `RefreshNode` commit gave up. In the last case
+the device really is on Fabric A and only the commit is missing. Otherwise a
+later migration of the same node is rejected by JFA-A as a duplicate node id, so
+remove the Pending entry before retrying, for example from the jf-control-app of
+Ecosystem A for node 22: `jointfabricdatastore remove-node 22 1 1`.
 
 The migration can also stop before any device is handled, for example when the
 jf-admin-app of Ecosystem B cannot reach the jf-admin-app of Ecosystem A or read

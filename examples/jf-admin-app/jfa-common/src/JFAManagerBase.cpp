@@ -568,6 +568,16 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
         }
         break;
     }
+    case kMigrationRemovePendingNode: {
+        // Session established to the peer JFA-A to remove the Pending entry of a failed migration.
+        CHIP_ERROR err = jfaManager->SendMigrationRemovePendingNode();
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "SendMigrationRemovePendingNode failed: %" CHIP_ERROR_FORMAT, err.Format());
+            jfaManager->CompleteCurrentMigration(jfaManager->mMigrationRemoveErr);
+        }
+        break;
+    }
     case kRegisterNewNodeInJFADatastore: {
         // Session established to the peer JFA-A (the anchor) after this JFA-B commissioned a new
         // device into Fabric A. Register the new node in JFA-A's authoritative datastore NodeList
@@ -614,6 +624,12 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
     {
         // The device already holds its Fabric-A credentials; retry only the JFA-A datastore commit.
         jfaManager->HandleMigrationRefreshNodeFailure(error);
+        return;
+    }
+    if (jfaManager->mOnConnectedAction == kMigrationRemovePendingNode)
+    {
+        // Best effort: JFA-A unreachable, the Pending entry stays. Finish with the original error.
+        jfaManager->CompleteCurrentMigration(jfaManager->mMigrationRemoveErr);
         return;
     }
     if (jfaManager->mOnConnectedAction == kDeviceMigration || jfaManager->mOnConnectedAction == kMigrationCommissioningComplete ||
@@ -972,6 +988,11 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
             // not through CommissioningComplete. Handled explicitly to satisfy -Werror=switch.
             break;
         }
+        case kMigrationRemovePendingNode: {
+            // The Pending entry removal finalizes through OnMigrationRemovePendingNodeResponse,
+            // not through CommissioningComplete. Handled explicitly to satisfy -Werror=switch.
+            break;
+        }
         case kRegisterNewNodeInJFADatastore: {
             // Registering the new node in JFA-A's datastore finalizes through
             // OnRegisterNewNodeAddPendingResponse/FinishDatastoreCommit, not through
@@ -1246,7 +1267,9 @@ void JFAManagerBase::MigrateNextNode()
         return;
     }
 
-    mMigratingNodeId = mMigrationNodeList[mMigrationIndex];
+    mMigratingNodeId             = mMigrationNodeList[mMigrationIndex];
+    mMigrationPendingAddedInJFAA = false;
+    mMigrationDeviceOnFabricA    = false;
 
     ChipLogProgress(JointFabric, "MigrateNextNode: migrating device %u/%u, nodeId=0x" ChipLogFormatX64,
                     static_cast<unsigned>(mMigrationIndex + 1), static_cast<unsigned>(mMigrationNodeList.size()),
@@ -1312,6 +1335,7 @@ void JFAManagerBase::OnDatastoreAddPendingNodeResponse(void * context, const chi
     ChipLogProgress(JointFabric,
                     "OnDatastoreAddPendingNodeResponse: node 0x" ChipLogFormatX64 " added as pending in JFA-A datastore",
                     ChipLogValueX64(jfaManager->mMigratingNodeId));
+    jfaManager->mMigrationPendingAddedInJFAA = true;
 
     // The fabric-wide Administrator CAT was already resolved once up front (kReadAdminCAT) before
     // the migration loop started, so mAdminCAT is valid here. Proceed directly to the device
@@ -1319,12 +1343,13 @@ void JFAManagerBase::OnDatastoreAddPendingNodeResponse(void * context, const chi
     jfaManager->ContinueMigrationAfterGroupList();
 }
 
-// TODO: Make a partially migrated node retryable. If JFA-A accepted AddPendingNode and a later
-// device step failed (for example ArmFailSafe), JFA-A keeps the Pending entry while JFA-B keeps
-// its own record. On the next run JFA-A rejects AddPendingNode as a duplicate NodeId
-// (ConstraintError) and this callback skips the node without contacting the device. Resume or
-// reconcile Pending entries created by an earlier migration of the same node before retrying,
-// without bypassing the duplicate check for an unrelated node.
+// When a later device step fails before CommissioningComplete on Fabric A, FinishCurrentMigration
+// removes the Pending entry from JFA-A, so the next run can add the node again.
+// TODO: The Pending entry still stays in JFA-A when that removal fails (JFA-A unreachable) or when
+// JFA-B restarts during the migration. On the next run JFA-A then rejects AddPendingNode as a
+// duplicate NodeId (ConstraintError) and this callback skips the node without contacting the
+// device. Reconcile such Pending entries before retrying, without bypassing the duplicate check
+// for an unrelated node.
 // See https://github.com/project-chip/connectedhomeip/pull/75572#discussion_r4768712458
 void JFAManagerBase::OnDatastoreAddPendingNodeFailure(void * context, CHIP_ERROR error)
 {
@@ -1820,6 +1845,8 @@ void JFAManagerBase::OnMigrationCommissioningCompleteResponse(
 
     if (data.errorCode == GeneralCommissioning::CommissioningErrorEnum::kOk)
     {
+        // The device is now operational on Fabric A; its JFA-A entry must be kept from here on.
+        jfaManager->mMigrationDeviceOnFabricA = true;
         // The node was added as pending in the peer JFA-A's datastore (SendDatastoreAddPendingNode),
         // so it must be committed there too, not in this JFA-B's local datastore. Release the device
         // session and connect to JFA-A to send JointFabricDatastore::RefreshNode, the same way the
@@ -2140,6 +2167,61 @@ void JFAManagerBase::HandleMigrationStepResult(CHIP_ERROR err, const char * step
 
 void JFAManagerBase::FinishCurrentMigration(CHIP_ERROR err)
 {
+    if (err != CHIP_NO_ERROR && mMigrationPendingAddedInJFAA && !mMigrationDeviceOnFabricA &&
+        mPeerJFANodeId != kUndefinedNodeId && mPeerJFAFabricIndex != kUndefinedFabricIndex)
+    {
+        // The device keeps its Fabric-B credentials, so drop the Pending entry that this migration
+        // added to JFA-A. Cleared first so the removal runs at most once per device.
+        mMigrationPendingAddedInJFAA = false;
+        mMigrationRemoveErr          = err;
+        ChipLogProgress(JointFabric,
+                        "FinishCurrentMigration: removing pending node 0x" ChipLogFormatX64 " from JFA-A datastore",
+                        ChipLogValueX64(mMigratingNodeId));
+        ReleaseSession();
+        ConnectToNode(ScopedNodeId(mPeerJFANodeId, mPeerJFAFabricIndex), kMigrationRemovePendingNode);
+        return;
+    }
+    CompleteCurrentMigration(err);
+}
+
+CHIP_ERROR JFAManagerBase::SendMigrationRemovePendingNode()
+{
+    VerifyOrReturnError(mExchangeMgr != nullptr, CHIP_ERROR_UNINITIALIZED);
+
+    Clusters::JointFabricDatastore::Commands::RemoveNode::Type request;
+    request.nodeID = mMigratingNodeId;
+
+    Controller::ClusterBase cluster(*mExchangeMgr, mSessionHolder.Get().Value(), kJointFabricAdminEndpointId);
+    return cluster.InvokeCommand(request, this, OnMigrationRemovePendingNodeResponse, OnMigrationRemovePendingNodeFailure);
+}
+
+void JFAManagerBase::OnMigrationRemovePendingNodeResponse(void * context, const chip::app::DataModel::NullObjectType &)
+{
+    JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
+    VerifyOrDie(jfaManager != nullptr);
+
+    ChipLogProgress(JointFabric,
+                    "OnMigrationRemovePendingNodeResponse: pending node 0x" ChipLogFormatX64 " removed from JFA-A datastore",
+                    ChipLogValueX64(jfaManager->mMigratingNodeId));
+    jfaManager->CompleteCurrentMigration(jfaManager->mMigrationRemoveErr);
+}
+
+void JFAManagerBase::OnMigrationRemovePendingNodeFailure(void * context, CHIP_ERROR error)
+{
+    JFAManagerBase * jfaManager = static_cast<JFAManagerBase *>(context);
+    VerifyOrDie(jfaManager != nullptr);
+
+    ChipLogError(JointFabric, "OnMigrationRemovePendingNodeFailure: node 0x" ChipLogFormatX64 " still pending in JFA-A: %s",
+                 ChipLogValueX64(jfaManager->mMigratingNodeId), chip::ErrorStr(error));
+    jfaManager->CompleteCurrentMigration(jfaManager->mMigrationRemoveErr);
+}
+
+void JFAManagerBase::CompleteCurrentMigration(CHIP_ERROR err)
+{
+    mMigrationPendingAddedInJFAA = false;
+    mMigrationDeviceOnFabricA    = false;
+    mMigrationRemoveErr          = CHIP_NO_ERROR;
+
     if (err == CHIP_NO_ERROR)
     {
         ChipLogProgress(JointFabric, "FinishCurrentMigration: node 0x" ChipLogFormatX64 " migrated successfully",
