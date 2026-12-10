@@ -12173,57 +12173,7 @@
       clusters:
           # For unit tests only, does not need to be in our API.
           - TestHiddenManufacturerSpecific
-      attributes:
-          # COREMODES feature is not allowed on these clusters in the spec, but the SDK XML is wrong.
-          DeviceEnergyManagementMode:
-              - CoreModeTags
-          DishwasherMode:
-              - CoreModeTags
-          EnergyEVSEMode:
-              - CoreModeTags
-          LaundryWasherMode:
-              - CoreModeTags
-          MicrowaveOvenMode:
-              - CoreModeTags
-          OvenMode:
-              - CoreModeTags
-          RefrigeratorAndTemperatureControlledCabinetMode:
-              - CoreModeTags
-          RVCCleanMode:
-              - CoreModeTags
-          RVCRunMode:
-              - CoreModeTags
-          WaterHeaterMode:
-              - CoreModeTags
-      commands:
-          # COREMODES feature is not allowed on these clusters in the spec, but the SDK XML is wrong.
-          DeviceEnergyManagementMode:
-              - ChangeToModeByCoreTag
-          DishwasherMode:
-              - ChangeToModeByCoreTag
-          EnergyEVSEMode:
-              - ChangeToModeByCoreTag
-          LaundryWasherMode:
-              - ChangeToModeByCoreTag
-          MicrowaveOvenMode:
-              - ChangeToModeByCoreTag
-          OvenMode:
-              - ChangeToModeByCoreTag
-          RefrigeratorAndTemperatureControlledCabinetMode:
-              - ChangeToModeByCoreTag
-          RVCCleanMode:
-              - ChangeToModeByCoreTag
-          RVCRunMode:
-              - ChangeToModeByCoreTag
-          WaterHeaterMode:
-              - ChangeToModeByCoreTag
       enums:
           Globals:
               # Not a data model type at all; DCL-only
               - CertificationTypeEnum
-      bitmaps:
-          # COREMODES feature is not allowed on these clusters in the spec, but the SDK XML is wrong.
-          RVCCleanMode:
-              - Feature
-          RVCRunMode:
-              - Feature
