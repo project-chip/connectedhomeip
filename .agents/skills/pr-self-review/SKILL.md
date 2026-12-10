@@ -40,10 +40,14 @@ Trim complexity added by this diff:
 -   **Reuse SDK code**: Replace custom re-implementations with existing SDK
     types and functions (`Span`, `StringBuilder`, `ScopedBuffer`, `ObjectPool`,
     and `matter.testing` utilities).
--   **Matter embedded rules**: In core SDK and cluster C++, confirm there are no
-    STL heap containers, no `emberAf*` symbols outside `CodegenIntegration` in
-    code-driven clusters, no `TEMPORARY_RETURN_IGNORED` in new code, and no
-    newly added files missing from `BUILD.gn` or CMake lists.
+-   **Matter embedded rules**: In common core SDK and cluster C++ that may run
+    on constrained embedded devices, avoid adding auto-resizing STL containers
+    (such as `std::vector`, `std::string`, or `std::map`); they remain fine in
+    controllers, non-constrained device classes like TVs, and platform-specific
+    code when justified. Confirm there are no `emberAf*` symbols outside
+    `CodegenIntegration` in code-driven clusters, no `TEMPORARY_RETURN_IGNORED`
+    in new code, and no newly added files missing from `BUILD.gn` or CMake
+    lists.
 
 ## 3. Comments and Readability Audit
 
