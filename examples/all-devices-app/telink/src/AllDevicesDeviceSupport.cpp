@@ -28,6 +28,15 @@
     ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
 #include "AllDevicesLighting.h"
 #endif
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT
+#include <device/types/dimmable-light/DimmableLight.h>
+#endif
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT
+#include <device/types/color-temperature-light/ColorTemperatureLight.h>
+#endif
+#if ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+#include <device/types/extended-color-light/ExtendedColorLight.h>
+#endif
 #if ALL_DEVICES_ENABLE_TEMPERATURE_SENSOR
 #include "AllDevicesTemperatureSensor.h"
 #endif
@@ -43,12 +52,32 @@
 #if ALL_DEVICES_ENABLE_SMOKE_CO_ALARM
 #include <device/types/smoke-co-alarm/SmokeCoAlarm.h>
 #endif
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+#include <app/clusters/level-control/LevelControlCluster.h>
+#endif
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 namespace chip {
 namespace app {
 namespace all_devices {
+
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+namespace {
+
+void InitLightLevel(Clusters::LevelControlCluster & levelControl)
+{
+    // Initialize an undefined level after cluster startup, without overriding a restored level.
+    if (levelControl.GetCurrentLevel().IsNull())
+    {
+        const BitMask<Clusters::LevelControl::OptionsBitmap> executeIfOff(Clusters::LevelControl::OptionsBitmap::kExecuteIfOff);
+        LogErrorOnFailure(levelControl.MoveToLevel(levelControl.GetMaxLevel(), DataModel::Nullable<uint16_t>(0), executeIfOff,
+                                                   executeIfOff).GetUnderlyingError());
+    }
+}
+
+} // namespace
+#endif
 
 void RegisterTelinkDevices([[maybe_unused]] NoHooksDeviceFactory & deviceFactory,
                            [[maybe_unused]] Credentials::GroupDataProvider & groupDataProvider,
@@ -75,6 +104,24 @@ void RegisterTelinkDevices([[maybe_unused]] NoHooksDeviceFactory & deviceFactory
 
 void InitTelinkDeviceHardware([[maybe_unused]] const std::string & deviceType, [[maybe_unused]] DeviceInterface & device)
 {
+#if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT
+    if (deviceType == "dimmable-light")
+    {
+        InitLightLevel(static_cast<DimmableLight &>(device).LevelControlCluster());
+    }
+#endif
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT
+    if (deviceType == "color-temperature-light")
+    {
+        InitLightLevel(static_cast<ColorTemperatureLight &>(device).GetLevelControlCluster());
+    }
+#endif
+#if ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+    if (deviceType == "extended-color-light")
+    {
+        InitLightLevel(static_cast<ExtendedColorLight &>(device).GetLevelControlCluster());
+    }
+#endif
 #if ALL_DEVICES_ENABLE_WINDOW_COVERING
     UpdateWindowCoveringIndicators();
 #endif

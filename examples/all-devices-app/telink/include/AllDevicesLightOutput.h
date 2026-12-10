@@ -20,8 +20,8 @@
 
 #include "LEDManager.h"
 #include "PWMManager.h"
-
 #include <cstdint>
+#include <lib/support/logging/CHIPLogging.h>
 
 namespace chip {
 namespace app {
@@ -32,12 +32,16 @@ inline constexpr uint8_t kMaxLightLevel = 254;
 inline void SetLightOutput(bool on, uint8_t level)
 {
 #if CONFIG_PWM || CONFIG_WS2812_STRIP_GPIO_TELINK
-    PwmManager::getInstance().setPwm(PwmManager::EAppPwm_Red, on ? static_cast<uint32_t>(level) * 1000 / kMaxLightLevel : 0U);
+    // Match the legacy lighting and RGB output scaling.
+    const uint32_t duty = on ? static_cast<uint32_t>(level) * 1000 / UINT8_MAX : 0U;
+    auto & pwmManager = PwmManager::getInstance();
+    ChipLogProgress(AppServer, "Light output: on=%u level=%u duty=%u", static_cast<unsigned>(on),
+                    static_cast<unsigned>(level), static_cast<unsigned>(duty));
+    pwmManager.setPwm(PwmManager::EAppPwm_Red, duty);
 #else
     LedManager::getInstance().setLed(LedManager::EAppLed_App0, on && level != 0);
 #endif
 }
-
 } // namespace all_devices
 } // namespace app
 } // namespace chip
