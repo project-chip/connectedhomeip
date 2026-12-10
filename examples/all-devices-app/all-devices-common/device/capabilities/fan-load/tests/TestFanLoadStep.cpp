@@ -85,6 +85,8 @@ TEST_F(TestFanLoadStep, BoundarySemanticsWithoutMultiSpeed)
         .fabricTable         = mFabricTable,
         .timerDelegate       = mTimerDelegate,
         .includeOnOffCluster = false,
+        // Only the Step feature, so the non-MultiSpeed branch of HandleStep runs.
+        .fanControl          = FanLoad::FanControlConfig{ .step = true },
     });
     ASSERT_SUCCESS(fan.Register(kEndpoint, mProvider));
     auto & cluster = fan.FanControlCluster();
@@ -121,11 +123,11 @@ TEST_F(TestFanLoadStep, BoundarySemanticsWithoutMultiSpeed)
     EXPECT_EQ(cluster.GetPercentSetting(), DataModel::MakeNullable<uint8_t>(100));
 
     // A mid-range setting steps straight to the boundary in the requested direction.
-    ASSERT_EQ(tester.WriteAttribute(Attributes::PercentSetting::Id, static_cast<uint8_t>(50)), CHIP_NO_ERROR);
+    EXPECT_EQ(tester.WriteAttribute(Attributes::PercentSetting::Id, static_cast<uint8_t>(50)), CHIP_NO_ERROR);
     EXPECT_TRUE(Step(tester, false, false, true));
     EXPECT_EQ(cluster.GetPercentSetting(), DataModel::MakeNullable<uint8_t>(0));
 
-    ASSERT_EQ(tester.WriteAttribute(Attributes::PercentSetting::Id, static_cast<uint8_t>(50)), CHIP_NO_ERROR);
+    EXPECT_EQ(tester.WriteAttribute(Attributes::PercentSetting::Id, static_cast<uint8_t>(50)), CHIP_NO_ERROR);
     EXPECT_TRUE(Step(tester, true, false, false));
     EXPECT_EQ(cluster.GetPercentSetting(), DataModel::MakeNullable<uint8_t>(100));
 
