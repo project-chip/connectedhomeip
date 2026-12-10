@@ -45,6 +45,8 @@ public:
 
     BatteryPowerSource & GetPowerSource() { return mPowerSource; }
 
+    void Unregister(CodeDrivenDataModelProvider & provider) override;
+
     // SmokeCoAlarmDelegate
     void OnSelfTestRequested() override;
     void OnSmokeSensitivityLevelChanged(Clusters::SmokeCoAlarm::SensitivityEnum newLevel) override;
