@@ -32,6 +32,9 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     tags: [nightly, needs-followup-fixes]
+#     issues:
+#       - https://github.com/project-chip/connectedhomeip/issues/41662
 # === END CI TEST ARGUMENTS ===
 #
 
@@ -113,7 +116,7 @@ class TC_WEBRTC_1_5(MatterTestCommissionedDevice):
         await self.allocate_video_stream(endpoint=endpoint)
 
         self.step(1)
-        session_id, remote_offer_sdp = await webrtc_peer.get_remote_offer(timeout=30)
+        session_id, remote_offer_sdp = await webrtc_peer.get_remote_offer(timeout_s=30)
         asserts.assert_true(session_id >= 0, "Invalid session id")
         asserts.assert_true(len(remote_offer_sdp) > 0, "Invalid offer sdp received")
 

@@ -33,8 +33,6 @@ chip_enable_rotating_device_id = true
 chip_config_network_layer_ble = false
 
 matter_enable_tracing_support = true
-matter_log_json_payload_hex = true
-matter_log_json_payload_decode_full = true
 
 # Thread devices do not support WakeOnLan because their mac address is >48bit
 chip_enable_thread = false
