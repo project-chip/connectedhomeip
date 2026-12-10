@@ -1864,6 +1864,12 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     os_unfair_lock_assert_owner(&_lock);
 
+    // A report that was in progress when the subscription went away will never get its
+    // report end, so drop any time synchronization loss it detected. Otherwise the next
+    // report end would act on it; the new subscription's reports detect a loss again if
+    // there still is one.
+    _timeSynchronizationLossDetected = NO;
+
     if (self.suspended) {
         MTR_LOG("%@ ignoring expected subscription reset on controller suspend", self);
         [self _clearSubscriptionPoolWork];
@@ -2703,6 +2709,12 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     std::lock_guard lock(_lock);
     return [self shouldDetectTimeSynchronizationLoss];
+}
+
+- (BOOL)unitTestTimeSynchronizationLossDetected
+{
+    std::lock_guard lock(_lock);
+    return _timeSynchronizationLossDetected;
 }
 #endif
 
