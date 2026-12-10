@@ -27,9 +27,22 @@ CHIP_ERROR CopyScalar(EndpointId endpointId, AttributeId attributeId, SafeAttrib
                       EvseStorage & destination)
 {
     T value;
-    CHIP_ERROR err = destination.ReadScalarValue(attributeId, value);
-    VerifyOrReturnError(err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, err);
     ConcreteAttributePath path(endpointId, Id, attributeId);
+    CHIP_ERROR err = destination.ReadScalarValue(attributeId, value);
+    if (err == CHIP_NO_ERROR)
+    {
+        // Finish cleaning up a valid legacy key after a prior copy whose delete failed,
+        // without overwriting the existing destination or deleting malformed legacy data.
+        T sourceValue;
+        err = source.ReadScalarValue(path, sourceValue);
+        if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+        {
+            return CHIP_NO_ERROR;
+        }
+        ReturnErrorOnFailure(err);
+        return source.SafeDeleteValue(path);
+    }
+    VerifyOrReturnError(err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, err);
     err = source.ReadScalarValue(path, value);
     if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {

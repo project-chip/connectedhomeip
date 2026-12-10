@@ -17,6 +17,7 @@
  */
 
 #include <EnergyEvseManager.h>
+#include <app/SafeAttributePersistenceProvider.h>
 #include <app/server/Server.h>
 #include <platform/CHIPDeviceLayer.h>
 
@@ -44,6 +45,20 @@ bool ShouldRestoreCommand(const chip::app::DataModel::Nullable<uint32_t> & enabl
     return err != CHIP_NO_ERROR || enabledUntil.Value() > matterEpochSeconds;
 }
 
+bool HasPendingLegacyScalar(chip::EndpointId endpointId, chip::AttributeId attributeId)
+{
+    auto * source = GetSafeAttributePersistenceProvider();
+    if (source == nullptr)
+    {
+        return false;
+    }
+
+    uint8_t buffer[sizeof(int64_t)];
+    chip::MutableByteSpan value(buffer);
+    const CHIP_ERROR err = source->SafeReadValue(ConcreteAttributePath(endpointId, Id, attributeId), value);
+    return err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+}
+
 } // namespace
 
 CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
@@ -52,29 +67,26 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     EvseStorage * aProvider = &GetCluster().Storage();
     CHIP_ERROR err;
 
-    // Restore ChargingEnabledUntil value - via Instance (which owns the data).
-    // A fresh installation stays Disabled until an EnableCharging command is received.
+    // Read command deadlines and limits before updating runtime attributes so failed or incomplete
+    // restorations never leave nonzero limits or null deadlines in memory.
     DataModel::Nullable<uint32_t> tempChargingEnabledUntil;
     err                             = aProvider->ReadScalarValue(Attributes::ChargingEnabledUntil::Id, tempChargingEnabledUntil);
     bool chargingEnabledUntilStored = err == CHIP_NO_ERROR;
     if (err == CHIP_NO_ERROR)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded ChargingEnabledUntil from NVM");
-        LogErrorOnFailure(SetChargingEnabledUntil(tempChargingEnabledUntil));
     }
     else
     {
         ChipLogError(AppServer, "EVSE: Unable to restore persisted ChargingEnabledUntil value");
     }
 
-    // Restore DischargingEnabledUntil value - via Instance (which owns the data)
     DataModel::Nullable<uint32_t> tempDischargingEnabledUntil;
     err = aProvider->ReadScalarValue(Attributes::DischargingEnabledUntil::Id, tempDischargingEnabledUntil);
     bool dischargingEnabledUntilStored = err == CHIP_NO_ERROR;
     if (err == CHIP_NO_ERROR)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded DischargingEnabledUntil from NVM");
-        LogErrorOnFailure(SetDischargingEnabledUntil(tempDischargingEnabledUntil));
     }
     else
     {
@@ -87,7 +99,6 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     if (minimumChargeCurrentStored)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded MinimumChargeCurrent from NVM");
-        ReturnErrorOnFailure(SetMinimumChargeCurrent(tempMinimumChargeCurrent));
     }
     else if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
@@ -99,7 +110,6 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     int64_t maximumChargingCurrent = 0;
     err                            = aProvider->ReadScalarValue(Attributes::MaximumChargeCurrent::Id, maximumChargingCurrent);
     const bool maximumChargeCurrentStored = err == CHIP_NO_ERROR && maximumChargingCurrent >= kMinimumChargeCurrentLimit;
-    mDelegate->mMaximumChargingCurrentLimitFromCommand = maximumChargeCurrentStored ? maximumChargingCurrent : 0;
     if (!maximumChargeCurrentStored && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
         ChipLogError(AppServer, "EVSE: Unable to restore persisted charging command current limit");
@@ -108,7 +118,6 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     int64_t maximumDischargingCurrent = 0;
     err = aProvider->ReadScalarValue(Attributes::MaximumDischargeCurrent::Id, maximumDischargingCurrent);
     const bool maximumDischargeCurrentStored = err == CHIP_NO_ERROR && maximumDischargingCurrent >= kMinimumChargeCurrentLimit;
-    mDelegate->mMaximumDischargingCurrentLimitFromCommand = maximumDischargeCurrentStored ? maximumDischargingCurrent : 0;
     if (!maximumDischargeCurrentStored && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
         ChipLogError(AppServer, "EVSE: Unable to restore persisted discharging command current limit");
@@ -133,28 +142,53 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     }
     ReturnErrorOnFailure(SetSupplyState(supplyState));
 
-    // Repaired limits must not be paired with an old enabled deadline after a failed write.
+    const chip::EndpointId endpointId = mDelegate->GetEndpointId();
     const DataModel::Nullable<uint32_t> disableTime(0);
-    if (chargingEnabledUntilStored && !chargingEnabled)
+    if (chargingEnabled)
     {
-        const CHIP_ERROR deadlineError = aProvider->WriteScalarValue(Attributes::ChargingEnabledUntil::Id, disableTime);
-        LogErrorOnFailure(deadlineError);
-        if (deadlineError == CHIP_NO_ERROR)
+        LogErrorOnFailure(SetChargingEnabledUntil(tempChargingEnabledUntil));
+        ReturnErrorOnFailure(SetMinimumChargeCurrent(tempMinimumChargeCurrent));
+        mDelegate->mMaximumChargingCurrentLimitFromCommand = maximumChargingCurrent;
+    }
+    else
+    {
+        const bool chargingMigrationPending = HasPendingLegacyScalar(endpointId, Attributes::ChargingEnabledUntil::Id) ||
+            HasPendingLegacyScalar(endpointId, Attributes::MinimumChargeCurrent::Id) ||
+            HasPendingLegacyScalar(endpointId, Attributes::MaximumChargeCurrent::Id);
+        // Repaired limits must not be paired with an old enabled deadline after a failed write,
+        // unless legacy migration still holds uncopied keys that a later boot can complete.
+        if (chargingEnabledUntilStored && !chargingMigrationPending)
         {
-            LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MinimumChargeCurrent::Id, int64_t(0)));
-            LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumChargeCurrent::Id, int64_t(0)));
+            const CHIP_ERROR deadlineError = aProvider->WriteScalarValue(Attributes::ChargingEnabledUntil::Id, disableTime);
+            LogErrorOnFailure(deadlineError);
+            if (deadlineError == CHIP_NO_ERROR)
+            {
+                LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MinimumChargeCurrent::Id, int64_t(0)));
+                LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumChargeCurrent::Id, int64_t(0)));
+            }
         }
         LogErrorOnFailure(SetChargingEnabledUntil(disableTime));
         LogErrorOnFailure(SetMinimumChargeCurrent(0));
         mDelegate->mMaximumChargingCurrentLimitFromCommand = 0;
     }
-    if (dischargingEnabledUntilStored && !dischargingEnabled)
+
+    if (dischargingEnabled)
     {
-        const CHIP_ERROR deadlineError = aProvider->WriteScalarValue(Attributes::DischargingEnabledUntil::Id, disableTime);
-        LogErrorOnFailure(deadlineError);
-        if (deadlineError == CHIP_NO_ERROR)
+        LogErrorOnFailure(SetDischargingEnabledUntil(tempDischargingEnabledUntil));
+        mDelegate->mMaximumDischargingCurrentLimitFromCommand = maximumDischargingCurrent;
+    }
+    else
+    {
+        const bool dischargingMigrationPending = HasPendingLegacyScalar(endpointId, Attributes::DischargingEnabledUntil::Id) ||
+            HasPendingLegacyScalar(endpointId, Attributes::MaximumDischargeCurrent::Id);
+        if (dischargingEnabledUntilStored && !dischargingMigrationPending)
         {
-            LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumDischargeCurrent::Id, int64_t(0)));
+            const CHIP_ERROR deadlineError = aProvider->WriteScalarValue(Attributes::DischargingEnabledUntil::Id, disableTime);
+            LogErrorOnFailure(deadlineError);
+            if (deadlineError == CHIP_NO_ERROR)
+            {
+                LogErrorOnFailure(aProvider->WriteScalarValue(Attributes::MaximumDischargeCurrent::Id, int64_t(0)));
+            }
         }
         LogErrorOnFailure(SetDischargingEnabledUntil(disableTime));
         mDelegate->mMaximumDischargingCurrentLimitFromCommand = 0;
@@ -179,7 +213,15 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     }
     else if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
-        ReturnErrorOnFailure(mDelegate->InitializeUserMaximumChargeCurrent());
+        if (HasPendingLegacyScalar(endpointId, Attributes::UserMaximumChargeCurrent::Id))
+        {
+            ChipLogError(AppServer, "EVSE: deferring UserMaximumChargeCurrent default while legacy migration is pending");
+            mDelegate->mUserMaximumChargeCurrentNeedsInitialization = false;
+        }
+        else
+        {
+            ReturnErrorOnFailure(mDelegate->InitializeUserMaximumChargeCurrent());
+        }
     }
     else
     {

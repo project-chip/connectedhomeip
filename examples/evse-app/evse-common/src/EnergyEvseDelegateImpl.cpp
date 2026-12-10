@@ -104,10 +104,18 @@ Status EnergyEvseDelegate::Disable()
             SendEnergyTransferStoppedEvent(EnergyTransferStoppedReasonEnum::kEVSEStopped, mStateBeforeFault);
         }
         mStateBeforeFault = StateEnum::kUnknownEnumValue;
+        if (mPendingConnectionState.has_value())
+        {
+            SchedulePendingConnectionRetry();
+        }
         return deadlinesPersisted ? Status::Success : Status::Failure;
     }
 
     const Status status = HandleStateMachineEvent(EVSEStateMachineEvent::DisabledEvent);
+    if (mPendingConnectionState.has_value())
+    {
+        SchedulePendingConnectionRetry();
+    }
     return deadlinesPersisted ? status : Status::Failure;
 }
 
@@ -418,8 +426,15 @@ Status EnergyEvseDelegate::ScheduleCheckOnEnabledTimeoutInternal(std::optional<u
         enabledUntilTime = GetEarliestTime(GetChargingEnabledUntil(), GetDischargingEnabledUntil());
         break;
     default:
-        // In all other states the EVSE is disabled, no timer needed
-        mTimerDelegate.CancelTimer(&mEnableDeadlineTimerContext);
+        // In all other states the EVSE is disabled, no deadline timer needed
+        if (mPendingConnectionState.has_value())
+        {
+            SchedulePendingConnectionRetry();
+        }
+        else
+        {
+            mTimerDelegate.CancelTimer(&mEnableDeadlineTimerContext);
+        }
         setValidities(DeadlineValidity::kExpired, DeadlineValidity::kExpired);
         return Status::Success;
     }
@@ -444,7 +459,14 @@ Status EnergyEvseDelegate::ScheduleCheckOnEnabledTimeoutInternal(std::optional<u
     if (enabledUntilTime.IsNull())
     {
         ChipLogDetail(AppServer, "EVSE is enabled indefinitely, no timer needed");
-        mTimerDelegate.CancelTimer(&mEnableDeadlineTimerContext);
+        if (mPendingConnectionState.has_value())
+        {
+            SchedulePendingConnectionRetry();
+        }
+        else
+        {
+            mTimerDelegate.CancelTimer(&mEnableDeadlineTimerContext);
+        }
         return Status::Success;
     }
 
@@ -464,6 +486,10 @@ Status EnergyEvseDelegate::ScheduleCheckOnEnabledTimeoutInternal(std::optional<u
     {
         // Timer hasn't expired yet - schedule future check
         uint32_t delta = enabledUntilTime.Value() - *matterEpochSeconds;
+        if (mPendingConnectionState.has_value())
+        {
+            delta = std::min(delta, static_cast<uint32_t>(kPeriodicCheckIntervalRealTimeClockNotSynced_sec));
+        }
         ChipLogDetail(AppServer, "Setting EVSE Enable check timer for %lu seconds", static_cast<unsigned long>(delta));
         VerifyOrReturnValue(StartEnableDeadlineTimer(System::Clock::Seconds32(delta)) == Status::Success, Status::Failure,
                             ChipLogError(AppServer, "Failed to start EVSE check timer"));
@@ -554,8 +580,54 @@ Status EnergyEvseDelegate::ScheduleClockRevalidation()
     return StartEnableDeadlineTimer(interval);
 }
 
+Status EnergyEvseDelegate::ScheduleClockRevalidationOrDisable()
+{
+    const Status status = ScheduleClockRevalidation();
+    if (status != Status::Success)
+    {
+        // An enable with a finite deadline must not remain active after StartEnableDeadlineTimer cancelled its timer.
+        ChipLogError(AppServer, "EVSE: unable to schedule clock revalidation, disabling");
+        Disable();
+    }
+    return status;
+}
+
+void EnergyEvseDelegate::SchedulePendingConnectionRetry()
+{
+    const auto interval = System::Clock::Seconds32(kPeriodicCheckIntervalRealTimeClockNotSynced_sec);
+    if (mTimerDelegate.IsTimerActive(&mEnableDeadlineTimerContext) &&
+        mEnableDeadlineTimerDue <= mTimerDelegate.GetCurrentMonotonicTimestamp() + interval)
+    {
+        return;
+    }
+    if (StartEnableDeadlineTimer(interval) != Status::Success)
+    {
+        const auto supplyState = GetSupplyState();
+        if (supplyState == SupplyStateEnum::kChargingEnabled || supplyState == SupplyStateEnum::kDischargingEnabled ||
+            supplyState == SupplyStateEnum::kEnabled)
+        {
+            ChipLogError(AppServer, "EVSE: unable to schedule deferred connection retry while enabled, disabling");
+            Disable();
+        }
+    }
+}
+
 void EnergyEvseDelegate::EnableDeadlineTimerContext::TimerFired()
 {
+    if (mDelegate.mPendingConnectionState.has_value())
+    {
+        const StateEnum pendingConnection = *mDelegate.mPendingConnectionState;
+        if (mDelegate.HwSetState(pendingConnection) != Status::Success)
+        {
+            ChipLogError(AppServer, "EVSE: unable to complete deferred EV connection");
+            if (mDelegate.ScheduleDeadlineCheckOrDisable() != Status::Success)
+            {
+                ChipLogError(AppServer, "EVSE: unable to process enable deadline");
+            }
+        }
+        return;
+    }
+
     const auto pendingDirection = mDelegate.mPendingDemandDirection;
     Status status;
     if (mDelegate.GetState() == StateEnum::kPluggedInDemand && pendingDirection.has_value())
@@ -874,11 +946,16 @@ Status EnergyEvseDelegate::HwSetState(StateEnum newState)
         switch (mHwState)
         {
         case StateEnum::kNotPluggedIn:
-            // No change
+            if (mPendingConnectionState.has_value())
+            {
+                mPendingConnectionState.reset();
+                ScheduleDeadlineCheckOrDisable();
+            }
             break;
         case StateEnum::kPluggedInNoDemand:
         case StateEnum::kPluggedInDemand:
             /* EVSE has been unplugged now */
+            mPendingConnectionState.reset();
             mHwState = newState;
             HandleStateMachineEvent(EVSEStateMachineEvent::EVNotDetectedEvent);
             break;
@@ -896,12 +973,20 @@ Status EnergyEvseDelegate::HwSetState(StateEnum newState)
         {
         case StateEnum::kNotPluggedIn: {
             /* EV was unplugged, now is plugged in */
+            const bool hadPendingConnection = mPendingConnectionState.has_value();
+            mPendingConnectionState.reset();
             mHwState            = newState;
             const Status status = HandleStateMachineEvent(EVSEStateMachineEvent::EVPluggedInEvent);
             if (status != Status::Success)
             {
-                mHwState = StateEnum::kNotPluggedIn;
+                mHwState                = StateEnum::kNotPluggedIn;
+                mPendingConnectionState = newState;
+                SchedulePendingConnectionRetry();
                 return status;
+            }
+            if (hadPendingConnection)
+            {
+                ScheduleDeadlineCheckOrDisable();
             }
             break;
         }
@@ -925,11 +1010,14 @@ Status EnergyEvseDelegate::HwSetState(StateEnum newState)
         {
         case StateEnum::kNotPluggedIn: {
             /* EV was unplugged, now is plugged in and wants demand */
+            mPendingConnectionState.reset();
             mHwState            = newState;
             const Status status = HandleStateMachineEvent(EVSEStateMachineEvent::EVPluggedInEvent);
             if (status != Status::Success)
             {
-                mHwState = StateEnum::kNotPluggedIn;
+                mHwState                = StateEnum::kNotPluggedIn;
+                mPendingConnectionState = newState;
+                SchedulePendingConnectionRetry();
                 return status;
             }
             return HandleStateMachineEvent(EVSEStateMachineEvent::EVDemandEvent);
@@ -1372,8 +1460,9 @@ Status EnergyEvseDelegate::HandleChargingEnabledEvent()
         return Status::Failure;
     }
 
-    DeadlineValidity chargingValidity = DeadlineValidity::kExpired;
-    status                            = ScheduleDeadlineCheckOrDisableInternal(&chargingValidity, nullptr);
+    DeadlineValidity chargingValidity    = DeadlineValidity::kExpired;
+    DeadlineValidity dischargingValidity = DeadlineValidity::kExpired;
+    status                               = ScheduleDeadlineCheckOrDisableInternal(&chargingValidity, &dischargingValidity);
     VerifyOrReturnValue(status == Status::Success, status);
 
     StateEnum currentState = GetState();
@@ -1386,6 +1475,8 @@ Status EnergyEvseDelegate::HandleChargingEnabledEvent()
         const SupplyStateEnum updatedSupplyState = GetSupplyState();
         const bool chargingEnabled =
             updatedSupplyState == SupplyStateEnum::kChargingEnabled || updatedSupplyState == SupplyStateEnum::kEnabled;
+        const bool dischargingEnabled =
+            updatedSupplyState == SupplyStateEnum::kDischargingEnabled || updatedSupplyState == SupplyStateEnum::kEnabled;
         if (chargingEnabled && chargingValidity == DeadlineValidity::kValid)
         {
             LogErrorOnFailure(mCluster->SetState(StateEnum::kPluggedInCharging));
@@ -1395,6 +1486,15 @@ Status EnergyEvseDelegate::HandleChargingEnabledEvent()
         else if (chargingEnabled && chargingValidity == DeadlineValidity::kIndeterminate)
         {
             mPendingDemandDirection = ChargingDischargingType::kCharging;
+        }
+        else if (mPendingDemandDirection == ChargingDischargingType::kDischarging && dischargingEnabled)
+        {
+            if (dischargingValidity == DeadlineValidity::kValid)
+            {
+                LogErrorOnFailure(mCluster->SetState(StateEnum::kPluggedInDischarging));
+                mPendingDemandDirection.reset();
+                SendEnergyTransferStartedEvent();
+            }
         }
         else
         {
@@ -1464,6 +1564,11 @@ Status EnergyEvseDelegate::HandleDischargingEnabledEvent()
     case StateEnum::kPluggedInDischarging:
     default:
         break;
+    }
+
+    if (GetState() == StateEnum::kPluggedInDemand && mPendingDemandDirection == ChargingDischargingType::kDischarging)
+    {
+        return HandleEVDemandEvent(ChargingDischargingType::kDischarging);
     }
 
     return ScheduleDeadlineCheckOrDisable();
@@ -1665,7 +1770,7 @@ Status EnergyEvseDelegate::ComputeMaxChargeCurrentLimit()
     }
 
     const DeadlineValidity deadlineValidity = ComputeMaxChargeCurrentLimitWithClock(matterEpochSeconds);
-    return (deadlineValidity == DeadlineValidity::kIndeterminate) ? ScheduleClockRevalidation() : Status::Success;
+    return (deadlineValidity == DeadlineValidity::kIndeterminate) ? ScheduleClockRevalidationOrDisable() : Status::Success;
 }
 
 EnergyEvseDelegate::DeadlineValidity
@@ -1720,7 +1825,7 @@ Status EnergyEvseDelegate::ComputeMaxDischargeCurrentLimit()
     }
 
     const DeadlineValidity deadlineValidity = ComputeMaxDischargeCurrentLimitWithClock(matterEpochSeconds);
-    return (deadlineValidity == DeadlineValidity::kIndeterminate) ? ScheduleClockRevalidation() : Status::Success;
+    return (deadlineValidity == DeadlineValidity::kIndeterminate) ? ScheduleClockRevalidationOrDisable() : Status::Success;
 }
 
 EnergyEvseDelegate::DeadlineValidity

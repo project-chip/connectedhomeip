@@ -31,6 +31,21 @@ using namespace chip::app::Clusters::EnergyEvse::Attributes;
 
 namespace {
 
+class FailingDeleteSafeAttributePersistenceProvider : public DefaultSafeAttributePersistenceProvider
+{
+public:
+    bool failDelete = false;
+
+    CHIP_ERROR SafeDeleteValue(const ConcreteAttributePath & aPath) override
+    {
+        if (failDelete)
+        {
+            return CHIP_ERROR_PERSISTED_STORAGE_FAILED;
+        }
+        return DefaultSafeAttributePersistenceProvider::SafeDeleteValue(aPath);
+    }
+};
+
 class TestEvseStorage : public ::testing::Test
 {
 public:
@@ -240,6 +255,47 @@ TEST_F(TestEvseStorage, ClusterUsesInjectedStore)
     EXPECT_EQ(value, 20000);
     EXPECT_EQ(store.ReadScalarValue(UserMaximumChargeCurrent::Id, value), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestEvseStorage, MigrationRetriesFailedSourceDeleteWithoutOverwritingDestination)
+{
+    FailingDeleteSafeAttributePersistenceProvider retryingLegacy;
+    ASSERT_SUCCESS(retryingLegacy.Init(&context.StorageDelegate()));
+    const ConcreteAttributePath path(1, Id, UserMaximumChargeCurrent::Id);
+    ASSERT_SUCCESS(retryingLegacy.WriteScalarValue(path, int64_t(32000)));
+    retryingLegacy.failDelete = true;
+
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(1, retryingLegacy, store), CHIP_ERROR_HAD_FAILURES);
+    int64_t value = 0;
+    ASSERT_SUCCESS(store.ReadScalarValue(UserMaximumChargeCurrent::Id, value));
+    EXPECT_EQ(value, 32000);
+    value = 0;
+    ASSERT_SUCCESS(retryingLegacy.ReadScalarValue(path, value));
+    EXPECT_EQ(value, 32000);
+
+    ASSERT_SUCCESS(store.WriteScalarValue(UserMaximumChargeCurrent::Id, int64_t(16000)));
+    retryingLegacy.failDelete = false;
+    ASSERT_SUCCESS(MigrateEnergyEvseServerStorage(1, retryingLegacy, store));
+    ASSERT_SUCCESS(store.ReadScalarValue(UserMaximumChargeCurrent::Id, value));
+    EXPECT_EQ(value, 16000);
+    EXPECT_EQ(retryingLegacy.ReadScalarValue(path, value), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+}
+
+TEST_F(TestEvseStorage, MigrationPreservesMalformedSourceWhenDestinationExists)
+{
+    const ConcreteAttributePath path(1, Id, ChargingEnabledUntil::Id);
+    const uint8_t truncated[] = { 1 };
+    ASSERT_SUCCESS(store.WriteScalarValue(ChargingEnabledUntil::Id, DataModel::Nullable<uint32_t>(123)));
+    ASSERT_SUCCESS(legacy.SafeWriteValue(path, ByteSpan(truncated)));
+
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(1, legacy, store), CHIP_ERROR_HAD_FAILURES);
+    DataModel::Nullable<uint32_t> deadline;
+    ASSERT_SUCCESS(store.ReadScalarValue(ChargingEnabledUntil::Id, deadline));
+    EXPECT_EQ(deadline, DataModel::Nullable<uint32_t>(123));
+    uint8_t buffer[sizeof(uint32_t)];
+    MutableByteSpan raw(buffer);
+    ASSERT_SUCCESS(legacy.SafeReadValue(path, raw));
+    EXPECT_EQ(raw.size(), sizeof(truncated));
 }
 
 } // namespace

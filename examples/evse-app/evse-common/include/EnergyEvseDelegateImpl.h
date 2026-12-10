@@ -331,6 +331,7 @@ private:
     bool mUserMaximumChargeCurrentNeedsInitialization  = false;
 
     std::optional<ChargingDischargingType> mPendingDemandDirection;
+    std::optional<StateEnum> mPendingConnectionState;
 
     StateEnum mHwState = StateEnum::kNotPluggedIn; /* Hardware state */
 
@@ -396,6 +397,8 @@ private:
 
     Status StartEnableDeadlineTimer(System::Clock::Timeout timeout);
     Status ScheduleClockRevalidation();
+    Status ScheduleClockRevalidationOrDisable();
+    void SchedulePendingConnectionRetry();
 
     TimerDelegate & mTimerDelegate;
     EnableDeadlineTimerContext mEnableDeadlineTimerContext;
