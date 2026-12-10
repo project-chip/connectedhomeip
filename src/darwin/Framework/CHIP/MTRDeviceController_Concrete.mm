@@ -144,10 +144,10 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     dispatch_queue_t _commissioningQueue;
 
     // Session requests waiting on dns-sd resolution, each keyed by its monitor, with the block that fails the
-    // request if the controller shuts down first. Only touched on the Matter queue. Nil before startup and from
-    // shutDownCppController on, so on the Matter queue it is non-nil exactly while the controller is running.
-    // Keys and values are strong: an entry is an outstanding request that must be completed, and every end of
-    // the wait (monitor report, timeout, shutdown) removes it.
+    // request if the controller shuts down or is suspended first. Only touched on the Matter queue. Nil before
+    // startup and from shutDownCppController on, so on the Matter queue it is non-nil exactly while the controller
+    // is running. Keys and values are strong: an entry is an outstanding request that must be completed, and
+    // every end of the wait (monitor report, timeout, suspend, shutdown) removes it.
     NSMapTable<MTRDeviceConnectivityMonitor *, dispatch_block_t> * _Nullable _shutdownHandlersForDeviceConnectivityMonitors;
 #ifdef DEBUG
     NSTimeInterval _unitTestConnectivityMonitorWaitSeconds;
@@ -358,6 +358,8 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
 {
     MTRDeviceControllerFactory * factory = _factory;
     dispatch_async(_chipWorkQueue, ^{
+        [self _failSessionRequestsWaitingOnDeviceConnectivityMonitorsForSuspend];
+
         factory.operationalBrowser->ControllerDeactivated();
 
         if (self.shouldAdvertiseOperational) {
@@ -495,10 +497,30 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
 {
     assertChipStackLockedByCurrentThread();
 
-    // Calling stopMonitoring breaks the retain cycle of the monitor handler holding
-    // the monitor object, allowing the monitor object to dealloc and clean up.
     NSMapTable<MTRDeviceConnectivityMonitor *, dispatch_block_t> * shutdownHandlers = _shutdownHandlersForDeviceConnectivityMonitors;
     _shutdownHandlersForDeviceConnectivityMonitors = nil;
+    [self _stopMonitorsAndFailSessionRequests:shutdownHandlers];
+}
+
+// A suspended controller sets up no session, so a request waiting on a monitor is failed now, as a request
+// made while suspended is, instead of at the end of its wait. The controller is still running, so later
+// requests (after resume) wait in a new, empty table.
+- (void)_failSessionRequestsWaitingOnDeviceConnectivityMonitorsForSuspend
+{
+    assertChipStackLockedByCurrentThread();
+
+    NSMapTable<MTRDeviceConnectivityMonitor *, dispatch_block_t> * shutdownHandlers = _shutdownHandlersForDeviceConnectivityMonitors;
+    VerifyOrReturn(shutdownHandlers.count > 0);
+    _shutdownHandlersForDeviceConnectivityMonitors = [NSMapTable strongToStrongObjectsMapTable];
+    [self _stopMonitorsAndFailSessionRequests:shutdownHandlers];
+}
+
+- (void)_stopMonitorsAndFailSessionRequests:(NSMapTable<MTRDeviceConnectivityMonitor *, dispatch_block_t> *)shutdownHandlers
+{
+    assertChipStackLockedByCurrentThread();
+
+    // Calling stopMonitoring breaks the retain cycle of the monitor handler holding
+    // the monitor object, allowing the monitor object to dealloc and clean up.
     for (MTRDeviceConnectivityMonitor * deviceConnectivityMonitor in shutdownHandlers) {
         [deviceConnectivityMonitor stopMonitoring];
         [shutdownHandlers objectForKey:deviceConnectivityMonitor]();
@@ -1856,6 +1878,13 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
         completion(nullptr, chip::NullOptional, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INCORRECT_STATE], nil);
         return;
     }
+    // Suspend sets the flag before it queues the step that fails waiting requests, so a request that runs after
+    // that step sees the flag here.
+    if (self.suspended) {
+        MTR_LOG("%@ suspended before the connectivity monitor wait for node 0x%016llX started", self, nodeID);
+        completion(nullptr, chip::NullOptional, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INCORRECT_STATE], nil);
+        return;
+    }
 
     BOOL monitorStarted = [deviceConnectivityMonitor startMonitoringWithHandler:^{
         enqueueWorkItemOnce(NO);
@@ -1870,7 +1899,7 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
     dispatch_block_t failWorkItemOnceForShutdown = ^{
         if (workItem) {
-            MTR_LOG("%@ shut down before the connectivity monitor wait for node 0x%016llX ended", self, nodeID);
+            MTR_LOG("%@ shut down or suspended before the connectivity monitor wait for node 0x%016llX ended", self, nodeID);
             workItem = nil;
             completion(nullptr, chip::NullOptional, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INCORRECT_STATE], nil);
         }
