@@ -40,27 +40,30 @@
  *      leave the helpers unreached.
  */
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include <fuzztest/fuzztest_core.h>
 #include <gtest/gtest.h>
 
-#include <credentials/attestation_verifier/TestPAAStore.h>
 #include <credentials/tests/CHIPAttCert_test_vectors.h>
 #include <crypto/CHIPCryptoPAL.h>
-#include <crypto/tests/MlDsaAttestationChain_test_vectors.h>
-#include <lib/support/Base64.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
 
 #if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL
 #include <openssl/evp.h>
+#endif
+
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL && defined(EVP_PKEY_ML_DSA_44) && defined(EVP_PKEY_ML_DSA_65)
+#include <algorithm>
+#include <tuple>
+
+#include <crypto/tests/MlDsaAttestationChain_test_vectors.h>
+#include <lib/support/Base64.h>
 #endif
 
 #if CHIP_CRYPTO_PSA
