@@ -81,7 +81,7 @@ TEST_F(TestFanLoadStep, BoundarySemanticsWithoutMultiSpeed)
         .includeOnOffCluster = false,
     });
     ASSERT_SUCCESS(fan.Register(kEndpoint, mProvider));
-    auto & cluster  = fan.FanControlCluster();
+    auto & cluster = fan.FanControlCluster();
     ClusterTester tester(cluster);
 
     // Increase from Off lands on the top of the ladder.
