@@ -20,6 +20,8 @@ import datetime
 import enum
 import getpass
 import glob
+import importlib
+import importlib.util
 import io
 import logging
 import os
@@ -282,6 +284,39 @@ def linux_ble_thread_environment(
         yield tuple(network.app_ns.netns_cmd_wrapper), tuple(network.tool_ns.netns_cmd_wrapper)
 
 
+def load_run_environment(spec: str) -> contextlib.AbstractContextManager:
+    """Return the environment a run's `environment` argument names, for use around the run.
+
+    spec is `<path>.py:<name> [ARGS...]` or `<module>:<name> [ARGS...]`. The runner calls <name> with ARGS as strings,
+    and enters the result as a context manager before it starts the app. The context manager yields
+    (app_command_prefix, test_command_prefix): the commands, as tuples of strings, that the runner puts in front of the
+    app and test script command lines. The runner exits it after the run, not when a test restarts the app.
+    """
+    try:
+        target, *args = shlex.split(spec) or [""]
+    except ValueError as e:
+        raise click.ClickException(f"environment '{spec}' could not be parsed: {e}")
+    location, _, name = target.rpartition(":")
+    if not location or not name:
+        raise click.ClickException(f"environment '{spec}' must be <path>.py:<name> or <module>:<name>, followed by arguments")
+    try:
+        if location.endswith(".py"):
+            module_spec = importlib.util.spec_from_file_location(f"_run_environment_{pathlib.Path(location).stem}", location)
+            module = importlib.util.module_from_spec(module_spec)
+            sys.modules[module_spec.name] = module
+            try:
+                module_spec.loader.exec_module(module)
+            except BaseException:
+                del sys.modules[module_spec.name]
+                raise
+        else:
+            module = importlib.import_module(location)
+        factory = getattr(module, name)
+    except (ImportError, OSError, AttributeError) as e:
+        raise click.ClickException(f"environment '{spec}' could not be loaded: {e}")
+    return factory(*args)
+
+
 @click.command()
 @click.option("--app", type=click.Path(exists=True), default=None,
               help='Path to local application to use, omit to use external apps.')
@@ -318,6 +353,8 @@ def linux_ble_thread_environment(
 @click.option("--app-filter", type=str, default=None, help="Run only for the specified app(s). Comma separated.")
 @click.option("--pre-existing-fabric", is_flag=True, default=False,
               help="Commission app to a chip-tool fabric and open a commissioning window before running test script.")
+@click.option("--environment", type=str, default=None,
+              help="Environment to set up around the run, as <path>.py:<name> or <module>:<name>, followed by arguments.")
 @click.option("--internal-inside-unshare", hidden=True, is_flag=True, default=False,
               help="Internal re-exec marker. ensure_namespace_availability passes it after entering a private "
                    "mount namespace, so the re-executed runner does not create another. Local and CI runs use "
@@ -326,7 +363,7 @@ def main(app: str, factory_reset: bool, factory_reset_app_only: bool, app_args: 
          app_ready_pattern: str, app_stdin_pipe: str, script: str, script_args: str,
          script_gdb: bool, quiet: bool, load_from_env: str | None, run: tuple[str, ...], tags: tuple[str, ...],
          ip_packet_capture: bool, ip_packet_capture_dir: pathlib.Path, app_filter: str | None, pre_existing_fabric: bool,
-         internal_inside_unshare: bool) -> None:
+         environment: str | None, internal_inside_unshare: bool) -> None:
     """Run the configured Matter Python test."""
     if run and tags:
         raise click.BadOptionUsage("tags", "--run and --tag can't be combined: --run names the runs whatever their tags.")
@@ -352,6 +389,7 @@ def main(app: str, factory_reset: bool, factory_reset_app_only: bool, app_args: 
                 script_args=script_args,
                 script_gdb=script_gdb,
                 pre_existing_fabric=pre_existing_fabric,
+                environment=environment,
             )
         ]
 
@@ -396,6 +434,11 @@ def main(app: str, factory_reset: bool, factory_reset_app_only: bool, app_args: 
             run.pre_existing_fabric = pre_existing_fabric
 
     runs_with_commissioning_args = [(run, *run_commissioning_args(run)) for run in runs]
+    for run, method, _, _, _ in runs_with_commissioning_args:
+        if run.environment and bool(run.app) and method in (CommissioningMethod.BLE_WIFI, CommissioningMethod.BLE_THREAD):
+            label = "BLE-WiFi" if method == CommissioningMethod.BLE_WIFI else "BLE-Thread"
+            raise click.ClickException(
+                f"Run '{run.run}' can't name an environment: {label} commissioning sets up its own")
     uses_linux_isolated_env = any(
         bool(run.app) and method in (CommissioningMethod.BLE_WIFI, CommissioningMethod.BLE_THREAD)
         for run, method, _, _, _ in runs_with_commissioning_args
@@ -413,13 +456,15 @@ def main(app: str, factory_reset: bool, factory_reset_app_only: bool, app_args: 
         log.info("Executing '%s' '%s'", run.py_script_path.split('/')[-1], run.run)
         if SLOW_TAG in run.tags:
             log.warning("SLOW run '%s' is executing. Be patient...", run.run)
-        if bool(run.app) and commissioning_method == CommissioningMethod.BLE_WIFI:
-            environment = linux_ble_wifi_environment(wifi_ssid, wifi_passphrase)
+        if run.environment:
+            run_environment = load_run_environment(run.environment)
+        elif bool(run.app) and commissioning_method == CommissioningMethod.BLE_WIFI:
+            run_environment = linux_ble_wifi_environment(wifi_ssid, wifi_passphrase)
         elif bool(run.app) and commissioning_method == CommissioningMethod.BLE_THREAD:
-            environment = linux_ble_thread_environment(thread_dataset_hex)
+            run_environment = linux_ble_thread_environment(thread_dataset_hex)
         else:
-            environment = contextlib.nullcontext(((), ()))
-        with environment as (app_command_prefix, test_command_prefix):
+            run_environment = contextlib.nullcontext(((), ()))
+        with run_environment as (app_command_prefix, test_command_prefix):
             main_impl(run.app, run.factory_reset, run.factory_reset_app_only, run.app_args or "", run.app_ready_pattern,
                       run.app_stdin_pipe, run.py_script_path, run.script_args or "", run.script_gdb, ip_packet_capture,
                       ip_packet_capture_dir, run_timeout(run), run.quiet, run.run, run.pre_existing_fabric,
@@ -805,20 +850,27 @@ def main_impl(app: str, factory_reset: bool, factory_reset_app_only: bool, app_a
                     log.warning("Failed to clean up flag file '%s': %r", path, e)
 
 
+# Where factory reset looks for app and controller state.
+FACTORY_RESET_TMP_DIR = "/tmp"
+
+
+def factory_reset_tmp_paths() -> typing.Generator[str, None, None]:
+    """Yield the app and controller state files and directories in FACTORY_RESET_TMP_DIR."""
+    # Preserve runner-owned control files and sockets.
+    runner_files = ('chip_test_restart_app', 'chip-dbus-')
+    yield from (f for f in glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'chip*'))
+                if not os.path.basename(f).startswith(runner_files))
+    yield from glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'repl*'))
+    yield from glob.glob(os.path.join(FACTORY_RESET_TMP_DIR, 'openthread-simulation', '*.flash'))
+
+
 class FactoryResetType(enum.Enum):
     """Type of factory reset to perform."""
     AppOnly = 0
     AppAndController = 1
 
-    def config_files(self, app_args: str, script_args: str) -> typing.Generator[str, None, None]:
-        """Yield paths of config/storage files to remove for this reset type."""
-
-        # App config files and KVS. Preserve runner-owned control files and sockets.
-        runner_files = ('chip_test_restart_app', 'chip-dbus-')
-        yield from (f for f in glob.glob('/tmp/chip*') if not os.path.basename(f).startswith(runner_files))
-        yield from glob.glob('/tmp/repl*')
-        yield from glob.glob('/tmp/openthread-simulation/*.flash')
-
+    def storage_files(self, app_args: str, script_args: str) -> typing.Generator[str, None, None]:
+        """Yield the storage files named in the app and script arguments to remove for this reset type."""
         if match := re.search(r"--KVS (?P<path>[^ ]+)", app_args):
             yield match.group("path")
 
@@ -828,22 +880,22 @@ class FactoryResetType(enum.Enum):
                 yield match.group("path")
 
 
-# The tv-app's media store
-TV_APP_MEDIA_DIR = "/tmp/chip-media-files"
-
-
 def factory_reset_config_removal(app_args: str, script_args: str, reset_type: FactoryResetType = None):
-    """Handles app factory reset requests by removing configuration and storage files."""
-    for path in reset_type.config_files(app_args, script_args):
-        log.info("Removing config/storage file, path: '%s'...", path)
+    """Handles app factory reset requests by removing configuration and storage files and directories.
 
-        # Targets the specific tv-app media directory if found, which
-        # unlink can't remove, so using shutil.rmtree instead.
-        if path == TV_APP_MEDIA_DIR:
+    Only state in FACTORY_RESET_TMP_DIR is removed recursively. A directory passed as e.g. --storage-path makes the
+    reset fail instead.
+    """
+    for path in factory_reset_tmp_paths():
+        log.info("Removing config/storage file, path: '%s'...", path)
+        if os.path.isdir(path) and not os.path.islink(path):
             with contextlib.suppress(FileNotFoundError):
                 shutil.rmtree(path)
         else:
             pathlib.Path(path).unlink(missing_ok=True)
+    for path in reset_type.storage_files(app_args, script_args):
+        log.info("Removing config/storage file, path: '%s'...", path)
+        pathlib.Path(path).unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

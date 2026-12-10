@@ -22,6 +22,7 @@
 #include <app/data-model/Encode.h>
 #include <app/data-model/FabricScoped.h>
 #include <lib/core/TLV.h>
+#include <lib/support/CodeUtils.h>
 
 namespace chip {
 namespace app {
@@ -37,7 +38,7 @@ namespace DataModel {
  *
  */
 template <typename T>
-struct List : public Span<T>
+struct CHIP_LIFETIME_VIEW List : public Span<T>
 {
     //
     // The following 'using' statements are needed to make visible

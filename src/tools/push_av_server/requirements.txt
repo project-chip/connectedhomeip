@@ -1,6 +1,9 @@
 zeroconf
 cryptography
 fastapi
+# opentelemetry-api 1.46.0 breaks FastAPI's _logs.get_logger() call
+# (open-telemetry/opentelemetry-python#6017, fastapi/fastapi#16870).
+opentelemetry-api!=1.46.0
 jinja2
 # We are currently patching hypercorn to add support for the TLS ASGI extension
 # As such updating its version should be linked to an update to the associated patch file

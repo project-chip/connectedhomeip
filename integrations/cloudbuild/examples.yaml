@@ -33,6 +33,7 @@ steps:
               ./scripts/build/build_examples.py
               --enable-flashbundle
               --target linux-x64-all-devices-ipv6only-no-ble-no-wifi-rpc-asan-clang-test
+              --target linux-x64-all-devices-ipv6only-rpc-asan-clang-test
               --target esp32-m5stack-all-devices-ipv6only-rpc
               build
               --create-archives /workspace/artifacts/
