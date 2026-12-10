@@ -1303,8 +1303,7 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             setup_pincode=provider_setup_pincode,
             discriminator=provider_discriminator,
             port=provider_port,
-            extra_args=['--app-pipe', self.provider_app_pipe, '--app-pipe-out',
-                        self.provider_app_pipe_out, '--userConsentNeeded'],
+            extra_args= self.named_pipe_arguments + ['--userConsentNeeded'],
             kvs_path=self.KVS_PATH,
             log_file=self._next_provider_log_path(),
         )
@@ -1786,10 +1785,10 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         notify_command = {"Name": "GetNotifyUpdateAppliedStatus", "Cluster": "OtaSoftwareUpdateProvider",
                           "Endpoint": self.get_endpoint()}
         step_number_s10 = "[STEP_10]"
-        # Pool the named pipe result in a acceptable time period.
-        pool_command_timeout_sec = 300
+        # Pool the named pipe result in an acceptable time period.
+        poll_command_timeout_sec = 300
         poll_command_interval_sec = 5
-        pool_command_deadline = time.time() + pool_command_timeout_sec
+        poll_command_deadline = time.time() + poll_command_timeout_sec
         attempt = 0
         received_software_version = None
         received_update_token = None
@@ -1806,18 +1805,17 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                 # If was not able to read the pipe, just continue
                 logger.info("%s - TimeoutError not able to read from named pipe.", step_number_s10)
             else:
-                # Retrieved data check if is valida data.
+                # Check if retrieved data is valid
                 if received_update_token is not None and len(received_update_token) > 0 and received_software_version is not None and received_software_version > 0:
                     logger.info("%s - Retrieved data from named pipe at Attempt #%d", step_number_s10, attempt)
                     break
-            finally:
-                # Wait some time to then try again.
-                remaining = pool_command_deadline - time.time()
-                if remaining <= 0:
-                    logger.warning(
-                        '%s: Step #10.1 - Unable to read the named pipe after %d seconds on Attempt #%s', step_number_s10, pool_command_timeout_sec, attempt)
-                    break
-                await asyncio.sleep(min(poll_command_interval_sec, remaining))
+            # Wait some time to then try again.
+            remaining = poll_command_deadline - time.time()
+            if remaining <= 0:
+                logger.warning(
+                    '%s: Step #10.1 - Unable to read the named pipe after %d seconds on Attempt #%s', step_number_s10, poll_command_timeout_sec, attempt)
+                break
+            await asyncio.sleep(min(poll_command_interval_sec, remaining))
 
         # Compare the UpdateToken and Software Version with previously stored values.
         asserts.assert_equal(
@@ -1847,7 +1845,6 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                                  "BootReason is not SoftwareUpdateCompleted")
         else:
             logger.info("%s Attribute BootReason (optional) from GeneralDiagnostics not found. Skipping step.", step_number_s11)
-            self.mark_current_step_skipped()
 
         self.step(12)
         # Read the VersionApplied event: once the device is back and idle, it must be in the
