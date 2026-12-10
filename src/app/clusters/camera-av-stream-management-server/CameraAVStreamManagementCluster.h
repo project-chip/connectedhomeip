@@ -387,7 +387,7 @@ class CameraAVStreamManagementCluster : public DefaultServerCluster
 {
 public:
     /**
-     * Initial default values for mutable attributes used when no persisted value exists in storage.
+     * Initial attribute values (used as defaults when no persisted value exists in storage).
      */
     struct DefaultAttributeValues
     {
@@ -480,7 +480,7 @@ public:
         /** Indicates the priority ranking of the available streams. */
         std::vector<Globals::StreamUsageEnum> streamUsagePriorities;
 
-        /** Initial default values for mutable attributes when not present in persistent storage. */
+        /** Initial attribute values (used as defaults when no persisted value exists in storage). */
         DefaultAttributeValues defaultAttributeValues = {};
     };
 

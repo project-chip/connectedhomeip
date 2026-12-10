@@ -183,6 +183,32 @@ CHIP_ERROR CameraAVStreamManagementCluster::ValidateConfiguration() const
                          mPath.mEndpointId));
     }
 
+    if (SupportsOptAttr(OptionalAttribute::kImageRotation))
+    {
+        VerifyOrReturnError(mImageRotation <= kMaxImageRotationDegrees, CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default ImageRotation %u (max %u)",
+                                         mPath.mEndpointId, mImageRotation, kMaxImageRotationDegrees));
+    }
+
+    if (HasFeature(Feature::kSpeaker))
+    {
+        VerifyOrReturnError(mSpeakerMaxLevel <= kMaxSpeakerLevel && mSpeakerMinLevel <= mSpeakerMaxLevel &&
+                                mSpeakerVolumeLevel >= mSpeakerMinLevel && mSpeakerVolumeLevel <= mSpeakerMaxLevel,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default speaker levels (min=%u, vol=%u, max=%u)",
+                                         mPath.mEndpointId, mSpeakerMinLevel, mSpeakerVolumeLevel, mSpeakerMaxLevel));
+    }
+
+    if (HasFeature(Feature::kAudio))
+    {
+        VerifyOrReturnError(mMicrophoneMaxLevel <= kMaxMicrophoneLevel && mMicrophoneMinLevel <= mMicrophoneMaxLevel &&
+                                mMicrophoneVolumeLevel >= mMicrophoneMinLevel && mMicrophoneVolumeLevel <= mMicrophoneMaxLevel,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl,
+                                         "CameraAVStreamMgmt[ep=%d]: Invalid default microphone levels (min=%u, vol=%u, max=%u)",
+                                         mPath.mEndpointId, mMicrophoneMinLevel, mMicrophoneVolumeLevel, mMicrophoneMaxLevel));
+    }
+
     return CHIP_NO_ERROR;
 }
 
@@ -1467,12 +1493,22 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
     // Load SpeakerVolumeLevel
     {
         const uint8_t defaultValue = mSpeakerVolumeLevel;
+        uint8_t loadedValue        = defaultValue;
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::SpeakerVolumeLevel::Id),
-                mSpeakerVolumeLevel, defaultValue))
+                loadedValue, defaultValue))
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded SpeakerVolumeLevel as %u", mPath.mEndpointId,
-                          mSpeakerVolumeLevel);
+            if (loadedValue >= mSpeakerMinLevel && loadedValue <= mSpeakerMaxLevel)
+            {
+                mSpeakerVolumeLevel = loadedValue;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded SpeakerVolumeLevel as %u", mPath.mEndpointId,
+                              mSpeakerVolumeLevel);
+            }
+            else
+            {
+                ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Persisted SpeakerVolumeLevel %u outside [%u, %u]. Keeping default %u",
+                             mPath.mEndpointId, loadedValue, mSpeakerMinLevel, mSpeakerMaxLevel, mSpeakerVolumeLevel);
+            }
         }
         else
         {
@@ -1500,12 +1536,23 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
     // Load MicrophoneVolumeLevel
     {
         const uint8_t defaultValue = mMicrophoneVolumeLevel;
+        uint8_t loadedValue        = defaultValue;
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::MicrophoneVolumeLevel::Id),
-                mMicrophoneVolumeLevel, defaultValue))
+                loadedValue, defaultValue))
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded MicrophoneVolumeLevel as %u", mPath.mEndpointId,
-                          mMicrophoneVolumeLevel);
+            if (loadedValue >= mMicrophoneMinLevel && loadedValue <= mMicrophoneMaxLevel)
+            {
+                mMicrophoneVolumeLevel = loadedValue;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded MicrophoneVolumeLevel as %u", mPath.mEndpointId,
+                              mMicrophoneVolumeLevel);
+            }
+            else
+            {
+                ChipLogError(Zcl,
+                             "CameraAVStreamMgmt[ep=%d]: Persisted MicrophoneVolumeLevel %u outside [%u, %u]. Keeping default %u",
+                             mPath.mEndpointId, loadedValue, mMicrophoneMinLevel, mMicrophoneMaxLevel, mMicrophoneVolumeLevel);
+            }
         }
         else
         {
@@ -1534,11 +1581,21 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
     // Load ImageRotation
     {
         const uint16_t defaultValue = mImageRotation;
+        uint16_t loadedValue        = defaultValue;
         if (attrPersistence.LoadNativeEndianValue<uint16_t>(
-                ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::ImageRotation::Id),
-                mImageRotation, defaultValue))
+                ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::ImageRotation::Id), loadedValue,
+                defaultValue))
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded ImageRotation as %u", mPath.mEndpointId, mImageRotation);
+            if (loadedValue <= kMaxImageRotationDegrees)
+            {
+                mImageRotation = loadedValue;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded ImageRotation as %u", mPath.mEndpointId, mImageRotation);
+            }
+            else
+            {
+                ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Persisted ImageRotation %u exceeds %u. Keeping default %u",
+                             mPath.mEndpointId, loadedValue, kMaxImageRotationDegrees, mImageRotation);
+            }
         }
         else
         {

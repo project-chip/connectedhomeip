@@ -960,6 +960,56 @@ CameraAVStreamManager::PersistentAttributesLoadedCallback()
 {
     ChipLogDetail(Camera, "Successfully loaded persistent attributes");
 
+    // Push restored scalar attributes and priorities to the HAL before allocated streams start.
+    auto & hal = mCameraDeviceHAL->GetCameraHALInterface();
+    if (hal.GetCameraSupportsHDR())
+    {
+        OnAttributeChanged(HDRModeEnabled::Id);
+    }
+    if (hal.GetCameraSupportsSoftPrivacy())
+    {
+        OnAttributeChanged(SoftRecordingPrivacyModeEnabled::Id);
+        OnAttributeChanged(SoftLivestreamPrivacyModeEnabled::Id);
+    }
+    if (hal.GetCameraSupportsNightVision())
+    {
+        OnAttributeChanged(NightVision::Id);
+    }
+    // Sync the restored global viewport to the HAL without notifying DPTZ, which already
+    // loaded its own persisted per-stream viewports during startup.
+    const auto & viewport = GetCameraAVStreamManagementCluster()->GetViewport();
+    hal.SetViewport(viewport);
+    for (VideoStream & stream : hal.GetAvailableVideoStreams())
+    {
+        hal.SetViewport(stream, viewport);
+    }
+    if (hal.HasSpeaker())
+    {
+        OnAttributeChanged(SpeakerMuted::Id);
+        OnAttributeChanged(SpeakerVolumeLevel::Id);
+    }
+    if (hal.HasMicrophone())
+    {
+        OnAttributeChanged(MicrophoneMuted::Id);
+        OnAttributeChanged(MicrophoneVolumeLevel::Id);
+    }
+    if (hal.HasLocalStorage())
+    {
+        OnAttributeChanged(LocalVideoRecordingEnabled::Id);
+        OnAttributeChanged(LocalSnapshotRecordingEnabled::Id);
+    }
+    if (hal.HasStatusLight())
+    {
+        OnAttributeChanged(StatusLightEnabled::Id);
+    }
+    if (hal.GetCameraSupportsImageControl())
+    {
+        OnAttributeChanged(ImageRotation::Id);
+        OnAttributeChanged(ImageFlipHorizontal::Id);
+        OnAttributeChanged(ImageFlipVertical::Id);
+    }
+    OnStreamUsagePrioritiesChanged();
+
     CHIP_ERROR err = AllocatedVideoStreamsLoaded();
     if (err != CHIP_NO_ERROR)
     {
