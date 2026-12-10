@@ -38,6 +38,18 @@ class PushAvStreamTransportServer;
  * @brief Defines interfaces for implementing application-specific logic for the PushAvStreamTransport Delegate.
  *
  * This class provides interfaces for command handling and loading of allocated streams.
+ *
+ * The server persists CurrentConnections after AllocatePushTransport(), ModifyPushTransport(), SetTransportStatus() or
+ * UpdateMotionZoneOptions() succeeds. If storing fails, the command fails and the server undoes the change in the delegate
+ * with a second call, so the delegate's transports match CurrentConnections:
+ *
+ * | Succeeded call          | Undone by                                                  |
+ * |-------------------------|------------------------------------------------------------|
+ * | AllocatePushTransport   | DeallocatePushTransport for the same connectionID          |
+ * | ModifyPushTransport     | ModifyPushTransport with the previous options              |
+ * | SetTransportStatus      | SetTransportStatus with the previous status, for the       |
+ * |                         | transports whose status changed                            |
+ * | UpdateMotionZoneOptions | UpdateMotionZoneOptions with the previous options          |
  */
 class PushAvStreamTransportDelegate
 {
