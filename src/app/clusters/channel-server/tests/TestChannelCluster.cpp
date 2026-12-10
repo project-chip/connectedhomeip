@@ -192,7 +192,8 @@ TEST_F(TestChannelCluster, AttributeListWithoutFeaturesOrOptionalAttributes)
 TEST_F(TestChannelCluster, AttributeListFollowsFeaturesAndOptionalAttributes)
 {
     mDelegate.featureMap = to_underlying(Feature::kLineupInfo);
-    EXPECT_TRUE(IsAttributesListEqualTo(mCluster, { Attributes::Lineup::kMetadataEntry, Attributes::CurrentChannel::kMetadataEntry }));
+    EXPECT_TRUE(
+        IsAttributesListEqualTo(mCluster, { Attributes::Lineup::kMetadataEntry, Attributes::CurrentChannel::kMetadataEntry }));
 
     mDelegate.featureMap = kAllFeatures;
     EXPECT_TRUE(IsAttributesListEqualTo(mCluster,

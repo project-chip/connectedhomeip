@@ -80,9 +80,8 @@ DataModel::ActionReturnStatus ChannelCluster::ReadAttribute(const DataModel::Rea
     }
 }
 
-std::optional<DataModel::ActionReturnStatus> ChannelCluster::InvokeCommand(const DataModel::InvokeRequest & request,
-                                                                           TLV::TLVReader & input_arguments,
-                                                                           CommandHandler * handler)
+std::optional<DataModel::ActionReturnStatus>
+ChannelCluster::InvokeCommand(const DataModel::InvokeRequest & request, TLV::TLVReader & input_arguments, CommandHandler * handler)
 {
     using namespace Channel::Commands;
 
