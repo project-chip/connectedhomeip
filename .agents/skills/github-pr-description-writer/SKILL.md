@@ -147,8 +147,8 @@ Match `.github/PULL_REQUEST_TEMPLATE.md` (`###` headings, not `####`):
 ```markdown
 ### Summary
 
-Cancel the transition timer when `WindowCoveringDevice` unregisters so a
-pending timer callback cannot fire against a destroyed device instance.
+Cancel the transition timer when `WindowCoveringDevice` unregisters so a pending
+timer callback cannot fire against a destroyed device instance.
 
 During dynamic endpoint teardown, `Unregister()` removes the clusters without
 stopping the active simulation timer. When the timer later expires on the Matter
