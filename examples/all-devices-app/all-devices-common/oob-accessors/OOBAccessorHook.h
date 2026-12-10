@@ -20,7 +20,7 @@
 #include <utility>
 
 #include <device/api/Interface.h>
-#include <device/types/ambient-context-sensor/OOBAccessors.h>
+#include <device/types/ambient-context-sensor/impl/OOBAccessors.h>
 #include <device/types/boolean-state-sensor/OOBAccessors.h>
 #include <device/types/closure-controller/OOBAccessors.h>
 #include <device/types/dimmable-light/OOBAccessors.h>
