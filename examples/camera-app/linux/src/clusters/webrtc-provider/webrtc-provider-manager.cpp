@@ -455,16 +455,21 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
 
     WebrtcTransport * transport = GetTransport(args.sessionId);
+    if (transport == nullptr && mWebrtcTransportMap.size() >= kMaxConcurrentWebRTCSessions)
+    {
+        ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
+                        kMaxConcurrentWebRTCSessions);
+        return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
+    }
+
+    std::vector<ICEServerInfo> iceServers;
+    if (args.iceServers.HasValue())
+    {
+        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
+    }
+
     if (transport == nullptr)
     {
-        // Check resource availability before inserting a new session slot.
-        if (mWebrtcTransportMap.size() >= kMaxConcurrentWebRTCSessions)
-        {
-            ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
-                            kMaxConcurrentWebRTCSessions);
-            return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
-        }
-
         mWebrtcTransportMap[args.sessionId]                            = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
         mSessionIdMap[ScopedNodeId(args.peerNodeId, args.fabricIndex)] = args.sessionId;
         transport                                                      = mWebrtcTransportMap[args.sessionId].get();
@@ -483,10 +488,19 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
         outSession.videoStreams.SetValue(
             DataModel::List<const uint16_t>(storedArgs.videoStreams.data(), storedArgs.videoStreams.size()));
     }
+    else
+    {
+        outSession.videoStreams.ClearValue();
+    }
+
     if (!storedArgs.audioStreams.empty())
     {
         outSession.audioStreams.SetValue(
             DataModel::List<const uint16_t>(storedArgs.audioStreams.data(), storedArgs.audioStreams.size()));
+    }
+    else
+    {
+        outSession.audioStreams.ClearValue();
     }
 
     // Store SFrameConfig in Transport base class if provided for later use in frame encryption
@@ -498,8 +512,6 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
 
     if (args.iceServers.HasValue())
     {
-        std::vector<ICEServerInfo> iceServers;
-        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
         transport->SetICEServers(iceServers);
     }
     else
