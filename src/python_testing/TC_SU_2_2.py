@@ -1303,7 +1303,7 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             setup_pincode=provider_setup_pincode,
             discriminator=provider_discriminator,
             port=provider_port,
-            extra_args= self.named_pipe_arguments + ['--userConsentNeeded'],
+            extra_args=self.named_pipe_arguments + ['--userConsentNeeded'],
             kvs_path=self.KVS_PATH,
             log_file=self._next_provider_log_path(),
         )
