@@ -454,22 +454,22 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
     requestArgs.audioStreams          = audioStreams;
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
 
-    WebrtcTransport * transport = GetTransport(args.sessionId);
-    if (transport == nullptr && mWebrtcTransportMap.size() >= kMaxConcurrentWebRTCSessions)
-    {
-        ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
-                        kMaxConcurrentWebRTCSessions);
-        return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
-    }
-
     std::vector<ICEServerInfo> iceServers;
     if (args.iceServers.HasValue())
     {
         ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
     }
 
+    WebrtcTransport * transport = GetTransport(args.sessionId);
     if (transport == nullptr)
     {
+        if (mWebrtcTransportMap.size() >= kMaxConcurrentWebRTCSessions)
+        {
+            ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
+                            kMaxConcurrentWebRTCSessions);
+            return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
+        }
+
         mWebrtcTransportMap[args.sessionId]                            = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
         mSessionIdMap[ScopedNodeId(args.peerNodeId, args.fabricIndex)] = args.sessionId;
         transport                                                      = mWebrtcTransportMap[args.sessionId].get();
@@ -1091,7 +1091,7 @@ void WebRTCProviderManager::CleanupSession(uint16_t sessionId)
     // Remove from session maps
     mSessionIdMap.erase(ScopedNodeId(args.peerNodeId, args.fabricIndex));
 
-    // Remove the CurrentSessions entry before destroying the transport that backs its stream lists.
+    // Delegate-initiated teardown (timeout, privacy mode, over-limit SolicitOffer) does not go through cluster EndSession.
     if (mWebRTCTransportProvider != nullptr)
     {
         mWebRTCTransportProvider->RemoveSession(sessionId);
