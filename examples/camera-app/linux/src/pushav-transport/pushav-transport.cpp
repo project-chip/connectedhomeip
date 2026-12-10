@@ -64,7 +64,8 @@ void NotifyTransportStartedOnChipThread(intptr_t arg)
 PushAVTransport::PushAVTransport(const TransportOptionsStruct & transportOptions, chip::EndpointId endpointId,
                                  const uint16_t connectionID, AudioStreamStruct & audioStreamParams,
                                  VideoStreamStruct & videoStreamParams) :
-    mAudioStreamParams(audioStreamParams), mVideoStreamParams(videoStreamParams)
+    mAudioStreamParams(audioStreamParams),
+    mVideoStreamParams(videoStreamParams)
 {
     mEndpointId                        = endpointId;
     mConnectionID                      = connectionID;
