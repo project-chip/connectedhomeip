@@ -255,7 +255,7 @@ void NFCCommissioningManagerImpl::HandleSecureSessionEstablished(const ChipDevic
 
     SessionLock lock;
     mBlockMatterAidSelection = true;
-    TEMPORARY_RETURN_IGNORED ClearOnboardingPayload();
+    ClearOnboardingPayload();
     ChipLogProgress(DeviceLayer,
                     "NFC PASE session established: blocking NFC commissioning until fail-safe completes or commissioning succeeds");
 }
@@ -330,8 +330,8 @@ void NFCCommissioningManagerImpl::PauseNfcTagEmulationForFailSafe()
 
 bool NFCCommissioningManagerImpl::IsSessionIdle() const
 {
-    return mSelectedApplication == SelectedApplication::kNone && !mOutgoingContinuationPending && mApduLength == 0 &&
-        mApduFragmentCount == 0 && !mAwaitingApplicationResponse && mOutgoingMessage.IsNull();
+    return mSelectedApplication == SelectedApplication::kNone && !mOutgoingContinuationPending && mRxApduLength == 0 &&
+        mRxApduFragmentCount == 0 && !mAwaitingApplicationResponse && mOutgoingMessage.IsNull();
 }
 
 void NFCCommissioningManagerImpl::_Shutdown()
@@ -389,9 +389,10 @@ void NFCCommissioningManagerImpl::ResetSessionState(bool notifyAborted)
     mSelectedFile                = SelectedFile::kNone;
     mPendingResponseLe           = 0;
     mOutgoingContinuationPending = false;
-    mApduLength                  = 0;
-    mApduFragmentCount           = 0;
-    mApduOverflow                = false;
+    mRxApduLength                = 0;
+    mRxApduFragmentCount         = 0;
+    mRxApduOverflow              = false;
+    mApduResponsePending         = false;
     ResetIncomingMessage();
     mOutgoingMessage             = nullptr;
     mOutgoingOffset              = 0;
@@ -430,7 +431,7 @@ CHIP_ERROR NFCCommissioningManagerImpl::SetOnboardingPayload(const char * payloa
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR NFCCommissioningManagerImpl::ClearOnboardingPayload()
+void NFCCommissioningManagerImpl::ClearOnboardingPayload()
 {
     SessionLock lock;
 
@@ -439,7 +440,6 @@ CHIP_ERROR NFCCommissioningManagerImpl::ClearOnboardingPayload()
     mNdefFileLength       = 2;
     mHasOnboardingPayload = false;
     ChipLogDetail(DeviceLayer, "NFC onboarding payload cleared");
-    return CHIP_NO_ERROR;
 }
 
 // ===== start implement virtual methods on NfcApplicationDelegate.
@@ -476,11 +476,13 @@ CHIP_ERROR NFCCommissioningManagerImpl::SendToNfcTag(const Transport::PeerAddres
     mOutgoingOffset              = 0;
     mOutgoingContinuationPending = false;
 
-    if (SendOutgoingMessageChunk(mPendingResponseLe) != 0)
+    // Send immediately only when a C-APDU is still waiting for its R-APDU; otherwise the reader must poll (lc == 0).
+    if (mApduResponsePending)
     {
-        mOutgoingMessage = nullptr;
-        mOutgoingOffset  = 0;
-        return CHIP_ERROR_INTERNAL;
+        if (SendOutgoingMessageChunk(mPendingResponseLe) != 0)
+        {
+            return CHIP_ERROR_INTERNAL;
+        }
     }
     return CHIP_NO_ERROR;
 }
@@ -573,62 +575,63 @@ void NFCCommissioningManagerImpl::HandleDataIndication(const uint8_t * data, siz
 {
     SessionLock lock;
 
-    if (!mApduOverflow && mApduLength + dataLength > sizeof(mApduBuffer))
+    if (!mRxApduOverflow && mRxApduLength + dataLength > sizeof(mRxApduBuffer))
     {
         ChipLogError(DeviceLayer, "Incoming APDU exceeds maximum size of %u bytes, dropping it",
-                     static_cast<unsigned int>(sizeof(mApduBuffer)));
-        mApduLength        = 0;
-        mApduFragmentCount = 0;
-        mApduOverflow      = true;
+                     static_cast<unsigned int>(sizeof(mRxApduBuffer)));
+        mRxApduLength        = 0;
+        mRxApduFragmentCount = 0;
+        mRxApduOverflow      = true;
     }
 
-    if (mApduOverflow)
+    if (mRxApduOverflow)
     {
         // The NFC stack expects a single response, after the last fragment of the command.
         if ((flags & NFC_T4T_DI_FLAG_MORE) == 0)
         {
-            mApduOverflow = false;
+            mRxApduOverflow = false;
             SendStatusResponse(kSwWrongLength1, kSwWrongLength2);
         }
         return;
     }
 
-    memcpy(&mApduBuffer[mApduLength], data, dataLength);
-    mApduLength += dataLength;
-    ++mApduFragmentCount;
+    memcpy(&mRxApduBuffer[mRxApduLength], data, dataLength);
+    mRxApduLength += dataLength;
+    ++mRxApduFragmentCount;
 
     if (flags & NFC_T4T_DI_FLAG_MORE)
     {
         ChipLogDetail(DeviceLayer, "NFC DATA_IND fragment #%u: %u byte(s), MORE data expected, running total %u byte(s)",
-                      static_cast<unsigned int>(mApduFragmentCount), static_cast<unsigned int>(dataLength),
-                      static_cast<unsigned int>(mApduLength));
+                      static_cast<unsigned int>(mRxApduFragmentCount), static_cast<unsigned int>(dataLength),
+                      static_cast<unsigned int>(mRxApduLength));
         return;
     }
 
-    size_t apduLength    = mApduLength;
-    size_t fragmentCount = mApduFragmentCount;
-    mApduLength          = 0;
-    mApduFragmentCount   = 0;
-    ProcessCommandApdu(mApduBuffer, apduLength, fragmentCount);
+    size_t apduLength    = mRxApduLength;
+    size_t fragmentCount = mRxApduFragmentCount;
+    mRxApduLength        = 0;
+    mRxApduFragmentCount = 0;
+    ProcessCommandApdu(mRxApduBuffer, apduLength, fragmentCount);
 }
 
 // ===== APDU layer
 
 void NFCCommissioningManagerImpl::ProcessCommandApdu(const uint8_t * apdu, size_t apduLength, size_t fragmentCount)
 {
-    constexpr size_t kMaxSnapshotBytes = 32;
-    uint8_t snapshot[kMaxSnapshotBytes];
-    size_t snapshotLength = std::min(apduLength, kMaxSnapshotBytes);
-    memcpy(snapshot, apdu, snapshotLength);
-
     if (apduLength < 4)
     {
         SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
 #ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+        constexpr size_t kMaxSnapshotBytes = 32;
+        uint8_t snapshot[kMaxSnapshotBytes];
+        size_t snapshotLength = std::min(apduLength, kMaxSnapshotBytes);
+        memcpy(snapshot, apdu, snapshotLength);
         LogApduHex("Received command APDU (too short)", snapshot, snapshotLength);
 #endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
         return;
     }
+
+    mApduResponsePending = true;
 
     switch (apdu[1] /* INS */)
     {
@@ -652,6 +655,10 @@ void NFCCommissioningManagerImpl::ProcessCommandApdu(const uint8_t * apdu, size_
     ChipLogDetail(DeviceLayer, "Reassembled from %u ISO-DEP fragment(s)", static_cast<unsigned int>(fragmentCount));
 
 #ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+    constexpr size_t kMaxSnapshotBytes = 32;
+    uint8_t snapshot[kMaxSnapshotBytes];
+    size_t snapshotLength = std::min(apduLength, kMaxSnapshotBytes);
+    memcpy(snapshot, apdu, snapshotLength);
     LogApduHex("Received command APDU", snapshot, snapshotLength);
 #endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
 }
@@ -913,7 +920,13 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
         // A polling TRANSPORT command carries no data.
         if (lc == 0)
         {
-            if (!mOutgoingMessage.IsNull())
+            if (mOutgoingContinuationPending)
+            {
+                ChipLogDetail(DeviceLayer,
+                              "Rejecting polling TRANSPORT while a multi-chunk response awaits GET RESPONSE");
+                SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
+            }
+            else if (!mOutgoingMessage.IsNull())
             {
                 ChipLogDetail(DeviceLayer, "Serving pending outgoing message in response to a polling TRANSPORT command");
                 SendOutgoingMessageChunk(le);
@@ -1011,7 +1024,7 @@ void NFCCommissioningManagerImpl::SendStatusResponse(uint8_t sw1, uint8_t sw2)
 
 int NFCCommissioningManagerImpl::SendDataResponse(const uint8_t * data, size_t dataLength, uint8_t sw1, uint8_t sw2)
 {
-    if (dataLength + 2 > sizeof(mApduBuffer))
+    if (dataLength + 2 > sizeof(mTxApduBuffer))
     {
         ChipLogError(DeviceLayer, "Response APDU payload of %u bytes doesn't fit in the APDU buffer",
                      static_cast<unsigned int>(dataLength));
@@ -1022,17 +1035,21 @@ int NFCCommissioningManagerImpl::SendDataResponse(const uint8_t * data, size_t d
 
     if (data != nullptr && dataLength > 0)
     {
-        memcpy(mApduBuffer, data, dataLength);
+        memcpy(mTxApduBuffer, data, dataLength);
     }
-    mApduBuffer[dataLength]     = sw1;
-    mApduBuffer[dataLength + 1] = sw2;
+    mTxApduBuffer[dataLength]     = sw1;
+    mTxApduBuffer[dataLength + 1] = sw2;
 
-    int err = nfc_t4t_response_pdu_send(mApduBuffer, dataLength + 2);
+    int err = nfc_t4t_response_pdu_send(mTxApduBuffer, dataLength + 2);
     ChipLogDetail(DeviceLayer, "Sent response APDU: SW=%02X%02X, %u byte(s) of data, result=%d", sw1, sw2,
                   static_cast<unsigned int>(dataLength), err);
     if (err)
     {
         ChipLogError(DeviceLayer, "nfc_t4t_response_pdu_send() failed: %d", err);
+    }
+    else
+    {
+        mApduResponsePending = false;
     }
     return err;
 }
