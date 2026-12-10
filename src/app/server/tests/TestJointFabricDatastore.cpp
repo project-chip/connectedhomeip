@@ -4006,10 +4006,10 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatVersionAboveMaximum)
     SetUpCatGroup(store);
 
     EXPECT_EQ(UpdateCatGroup(store, 0x2345, 65535, Privilege::kOperate), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 1u);
+    EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(1));
 
     EXPECT_EQ(UpdateCatGroup(store, 0x2345, 65534, Privilege::kOperate), CHIP_NO_ERROR);
-    EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 65534u);
+    EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(65534));
 }
 
 // GroupCAT values are 1 to 65534, and a group can't take the Administrator or Anchor CAT, which the specification
@@ -4119,7 +4119,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsUnknownPermissionAndChangesNoth
     EXPECT_EQ(UpdateCatGroup(store, std::nullopt, 2, Privilege::kUnknownEnumValue), CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
     const auto & group = store.GetGroupEntries()[0];
-    EXPECT_EQ(group.groupCATVersion.Value(), 1u);
+    EXPECT_TRUE(group.groupCATVersion == static_cast<uint16_t>(1));
     EXPECT_EQ(group.groupPermission, Privilege::kOperate);
     EXPECT_TRUE(delegate.syncCalls.empty());
 }
@@ -4168,10 +4168,10 @@ TEST(JointFabricDatastoreTest, UpdateGroupIncrementsAdminCatGroupVersion)
     ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 2, Privilege::kAdminister), CHIP_NO_ERROR);
 
     const auto & group = store.GetGroupEntries()[0];
-    EXPECT_EQ(group.groupCAT.Value(), kAdminCATIdentifier);
-    EXPECT_EQ(group.groupCATVersion.Value(), 2u);
+    EXPECT_TRUE(group.groupCAT == kAdminCATIdentifier);
+    EXPECT_TRUE(group.groupCATVersion == static_cast<uint16_t>(2));
     EXPECT_EQ(group.groupPermission, Privilege::kAdminister);
-    EXPECT_EQ(group.groupKeySetID.Value(), 0u);
+    EXPECT_TRUE(group.groupKeySetID == static_cast<uint16_t>(0));
     const auto * entry = FindAcl(store, 123, 5);
     ASSERT_NE(entry, nullptr);
     EXPECT_TRUE(entry->ACLEntry.subjects ==
@@ -4219,7 +4219,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupKeepsAnchorCatGroupVersion)
         const auto aclBefore = FindAcl(store, 123, 5)->ACLEntry.subjects;
 
         EXPECT_EQ(UpdateCatGroup(store, std::nullopt, version, std::nullopt), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-        EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 1u);
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(1));
         EXPECT_TRUE(FindAcl(store, 123, 5)->ACLEntry.subjects == aclBefore);
         EXPECT_TRUE(delegate.syncCalls.empty());
     }
@@ -4234,7 +4234,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupKeepsAnchorCatGroupVersion)
     update.groupCATVersion.SetNonNull(static_cast<uint16_t>(1));
     ASSERT_EQ(store.UpdateGroup(update), CHIP_NO_ERROR);
     ExpectCharSpanEquals(store.GetGroupEntries()[0].friendlyName, "anchor");
-    EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 1u);
+    EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(1));
     EXPECT_TRUE(delegate.syncCalls.empty());
 }
 
@@ -4272,7 +4272,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupAcceptsStoredVersionOfReservedCatGroup
 
     const auto & group = store.GetGroupEntries()[0];
     ExpectCharSpanEquals(group.friendlyName, "admins");
-    EXPECT_EQ(group.groupCATVersion.Value(), 1u);
+    EXPECT_TRUE(group.groupCATVersion == static_cast<uint16_t>(1));
     EXPECT_TRUE(FindAcl(store, 123, 5)->ACLEntry.subjects == aclBefore);
     EXPECT_TRUE(delegate.syncCalls.empty());
 }
@@ -4332,9 +4332,9 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsOtherChangesToReservedCatGroupA
         EXPECT_EQ(store.UpdateGroup(update), CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
         const auto & group = store.GetGroupEntries()[0];
-        EXPECT_EQ(group.groupCAT.Value(), kAdminCATIdentifier);
-        EXPECT_EQ(group.groupCATVersion.Value(), 3u);
-        EXPECT_EQ(group.groupKeySetID.Value(), 0u);
+        EXPECT_TRUE(group.groupCAT == kAdminCATIdentifier);
+        EXPECT_TRUE(group.groupCATVersion == static_cast<uint16_t>(3));
+        EXPECT_TRUE(group.groupKeySetID == static_cast<uint16_t>(0));
         EXPECT_EQ(group.groupPermission, Privilege::kAdminister);
         EXPECT_TRUE(delegate.syncCalls.empty());
     }
