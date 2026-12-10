@@ -648,6 +648,11 @@ CHIP_ERROR BLEManagerImpl::SendWriteRequest(BLE_CONNECTION_OBJECT conId, const C
     const struct peer_chr * chr;
     int rc;
     const struct peer * peer = peer_find(conId);
+    if (peer == nullptr)
+    {
+        ChipLogError(Ble, "SendWriteRequest: no peer for connection %u", conId);
+        return BLE_ERROR_GATT_WRITE_FAILED;
+    }
 
     chr = peer_chr_find_uuid(peer, (ble_uuid_t *) (&ShortUUID_CHIPoBLEService), (ble_uuid_t *) (&UUID128_CHIPoBLEChar_RX));
     if (chr == nullptr)
