@@ -86,7 +86,7 @@ TEST_F(TestFanLoadStep, BoundarySemanticsWithoutMultiSpeed)
         .timerDelegate       = mTimerDelegate,
         .includeOnOffCluster = false,
         // Only the Step feature, so the non-MultiSpeed branch of HandleStep runs.
-        .fanControl          = FanLoad::FanControlConfig{ .step = true },
+        .fanControl = FanLoad::FanControlConfig{ .step = true },
     });
     ASSERT_SUCCESS(fan.Register(kEndpoint, mProvider));
     auto & cluster = fan.FanControlCluster();
