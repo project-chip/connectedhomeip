@@ -76,9 +76,9 @@ constexpr uint8_t kCapabilityContainer[] = {
     kNdefFileId[0],
     kNdefFileId[1],
     static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) >> 8),
-    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) &0xFF), // Max NDEF file size
-    0x00,                                                                           // Read access granted
-    0xFF,                                                                           // Write access denied
+    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) & 0xFF), // Max NDEF file size
+    0x00,                                                                            // Read access granted
+    0xFF,                                                                            // Write access denied
 };
 
 // ISO/IEC 7816-4 status words used below
@@ -915,15 +915,14 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
     size_t le                = hasLe ? DecodeShortLe(apdu[5 + lc]) : 256;
     bool chained             = (cla & kClaChainingBit) != 0;
 
-    if (mAwaitingApplicationResponse)
+    if (mAwaitingApplicationResponse || !mOutgoingMessage.IsNull())
     {
         // A polling TRANSPORT command carries no data.
         if (lc == 0)
         {
             if (mOutgoingContinuationPending)
             {
-                ChipLogDetail(DeviceLayer,
-                              "Rejecting polling TRANSPORT while a multi-chunk response awaits GET RESPONSE");
+                ChipLogDetail(DeviceLayer, "Rejecting polling TRANSPORT while a multi-chunk response awaits GET RESPONSE");
                 SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
             }
             else if (!mOutgoingMessage.IsNull())
