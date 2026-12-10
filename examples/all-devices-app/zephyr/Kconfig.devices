@@ -50,6 +50,9 @@ config ALL_DEVICES_DEVICE_CLOSURE
 config ALL_DEVICES_DEVICE_CLOSURE_CONTROLLER
 	bool "Closure controller"
 
+config ALL_DEVICES_DEVICE_COLOR_DIMMER_SWITCH
+	bool "Color dimmer switch"
+
 config ALL_DEVICES_DEVICE_COLOR_TEMPERATURE_LIGHT
 	bool "Color temperature light"
 
@@ -71,6 +74,9 @@ config ALL_DEVICES_DEVICE_DIMMABLE_LIGHT
 config ALL_DEVICES_DEVICE_DIMMABLE_PLUG_IN_UNIT
 	bool "Dimmable plug-in unit"
 
+config ALL_DEVICES_DEVICE_DIMMER_SWITCH
+	bool "Dimmer switch"
+
 config ALL_DEVICES_DEVICE_DISHWASHER
 	bool "Dishwasher"
 
@@ -82,6 +88,9 @@ config ALL_DEVICES_DEVICE_ELECTRICAL_ENERGY_TARIFF
 
 config ALL_DEVICES_DEVICE_ELECTRICAL_SENSOR
 	bool "Electrical sensor"
+
+config ALL_DEVICES_DEVICE_ELECTRICAL_SURGE_PROTECTOR
+	bool "Electrical surge protector"
 
 config ALL_DEVICES_DEVICE_EXTENDED_COLOR_LIGHT
 	bool "Extended color light"
@@ -208,5 +217,7 @@ config ALL_DEVICES_DEVICE_WATER_VALVE
 
 config ALL_DEVICES_DEVICE_WINDOW_COVERING
 	bool "WindowCovering"
-
+	
+config ALL_DEVICES_DEVICE_WINDOW_COVERING_CONTROLLER
+	bool "Window covering controller"
 endmenu

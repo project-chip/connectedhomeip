@@ -144,7 +144,7 @@ public:
         DrainAndServiceIO();
         mRegistry.Clear();
         mBindingHandler.Shutdown();
-        GetFabricTable().RemoveFabricDelegate(&mBindingManager);
+        mBindingManager.Shutdown();
         mCASESessionManager.Shutdown();
         Credentials::SetGroupDataProvider(nullptr);
         mGroupDataProvider.Finish();

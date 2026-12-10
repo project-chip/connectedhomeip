@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 app_config_dependent_sources = [
-  "BDXDownloader.cpp",
-  "BDXDownloader.h",
   "CodegenIntegration.cpp",
   "CodegenIntegration.h",
   "CodegenIntegrationInternal.h",

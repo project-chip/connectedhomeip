@@ -511,6 +511,9 @@ TEST_F(TestCodeDrivenDataModelProvider, EndpointWithEmptyStaticData)
 
 TEST_F(TestCodeDrivenDataModelProvider, AddClusterFailsIfEndpointExists)
 {
+    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 100), 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
@@ -520,10 +523,7 @@ TEST_F(TestCodeDrivenDataModelProvider, AddClusterFailsIfEndpointExists)
     mOwnedRegistrations.push_back(std::make_unique<EndpointInterfaceRegistration>(*mEndpointStorage.back(), endpointEntry1));
     ASSERT_EQ(localProvider.AddEndpoint(*mOwnedRegistrations.back()), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 100), 1, {});
     ASSERT_EQ(testCluster.startupCallCount, 0);
-
-    static ServerClusterRegistration registration(testCluster);
     EXPECT_EQ(localProvider.AddCluster(registration), CHIP_ERROR_INCORRECT_STATE);
     EXPECT_EQ(testCluster.startupCallCount, 0);
 
@@ -532,14 +532,14 @@ TEST_F(TestCodeDrivenDataModelProvider, AddClusterFailsIfEndpointExists)
 
 TEST_F(TestCodeDrivenDataModelProvider, AddClusterDoesntStartCluster)
 {
+    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 100), 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 100), 1, {});
     ASSERT_EQ(testCluster.startupCallCount, 0);
-
-    static ServerClusterRegistration registration(testCluster);
     EXPECT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
     EXPECT_EQ(testCluster.startupCallCount, 0);
 
@@ -548,24 +548,25 @@ TEST_F(TestCodeDrivenDataModelProvider, AddClusterDoesntStartCluster)
 
 TEST_F(TestCodeDrivenDataModelProvider, AddClusterWithEmptyPathFails)
 {
+    MockServerCluster testCluster({}, 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster({}, 1, {});
-    static ServerClusterRegistration registration(testCluster);
     EXPECT_EQ(localProvider.AddCluster(registration), CHIP_ERROR_INVALID_ARGUMENT);
 }
 
 TEST_F(TestCodeDrivenDataModelProvider, ClusterStartupNotCalledWhenAddingToNonStartedProviderThenCalledOnProviderStartup)
 {
+    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 101), 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
 
-    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 101), 1, {});
     ASSERT_EQ(testCluster.startupCallCount, 0);
-
-    static ServerClusterRegistration registration(testCluster);
     ASSERT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
     EXPECT_EQ(testCluster.startupCallCount, 0);
 
@@ -583,12 +584,13 @@ TEST_F(TestCodeDrivenDataModelProvider, ClusterStartupNotCalledWhenAddingToNonSt
 
 TEST_F(TestCodeDrivenDataModelProvider, RemoveClusterFailsIfEndpointExists)
 {
+    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 102), 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 102), 1, {});
-    static ServerClusterRegistration registration(testCluster);
     ASSERT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
 
     auto endpoint = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
@@ -604,12 +606,13 @@ TEST_F(TestCodeDrivenDataModelProvider, RemoveClusterFailsIfEndpointExists)
 
 TEST_F(TestCodeDrivenDataModelProvider, RemoveClusterSucceedsIfEndpointRemoved)
 {
+    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 102), 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 102), 1, {});
-    static ServerClusterRegistration registration(testCluster);
     ASSERT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
 
     auto endpoint = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
@@ -626,11 +629,12 @@ TEST_F(TestCodeDrivenDataModelProvider, RemoveClusterSucceedsIfEndpointRemoved)
 
 TEST_F(TestCodeDrivenDataModelProvider, ClusterShutdownNotCalledWhenRemovingFromNonStartedProvider)
 {
+    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 103), 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
 
-    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 103), 1, {});
-    static ServerClusterRegistration registration(testCluster);
     ASSERT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
     ASSERT_EQ(testCluster.startupCallCount, 0);
     ASSERT_EQ(testCluster.shutdownCallCount, 0);
@@ -1013,12 +1017,13 @@ TEST_F(TestCodeDrivenDataModelProvider, AddDuplicateEndpointId)
 
 TEST_F(TestCodeDrivenDataModelProvider, AddEndpointStartsClusterWithMultipleEndpoints)
 {
+    MockServerCluster testCluster({ { 1, 100 }, { 2, 100 } }, 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster({ { 1, 100 }, { 2, 100 } }, 1, {});
-    static ServerClusterRegistration registration(testCluster);
     ASSERT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
     ASSERT_EQ(testCluster.startupCallCount, 0);
 
@@ -1039,12 +1044,13 @@ TEST_F(TestCodeDrivenDataModelProvider, AddEndpointStartsClusterWithMultipleEndp
 
 TEST_F(TestCodeDrivenDataModelProvider, RemoveEndpointShutsDownClusterWithMultipleEndpoints)
 {
+    MockServerCluster testCluster({ { 1, 100 }, { 2, 100 } }, 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster({ { 1, 100 }, { 2, 100 } }, 1, {});
-    static ServerClusterRegistration registration(testCluster);
     ASSERT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
 
     auto endpoint1 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
@@ -1069,12 +1075,13 @@ TEST_F(TestCodeDrivenDataModelProvider, RemoveEndpointShutsDownClusterWithMultip
 
 TEST_F(TestCodeDrivenDataModelProvider, RemoveEndpointThenRemoveClusterCallsShutdownOnce)
 {
+    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 102), 1, {});
+    ServerClusterRegistration registration(testCluster);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
     ASSERT_EQ(localProvider.Startup(mContext), CHIP_NO_ERROR);
 
-    MockServerCluster testCluster(ConcreteClusterPath(endpointEntry1.id, 102), 1, {});
-    static ServerClusterRegistration registration(testCluster);
     ASSERT_EQ(localProvider.AddCluster(registration), CHIP_NO_ERROR);
 
     auto endpoint = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());
@@ -1092,15 +1099,16 @@ TEST_F(TestCodeDrivenDataModelProvider, RemoveEndpointThenRemoveClusterCallsShut
 
 TEST_F(TestCodeDrivenDataModelProvider, StartupOnlyStartsClustersWithRegisteredEndpoints)
 {
+    MockServerCluster clusterWithRegisteredEndpoint(ConcreteClusterPath(endpointEntry1.id, 100), 1, {});
+    ServerClusterRegistration registration1(clusterWithRegisteredEndpoint);
+
+    MockServerCluster clusterWithoutRegisteredEndpoint(ConcreteClusterPath(endpointEntry2.id, 200), 1, {});
+    ServerClusterRegistration registration2(clusterWithoutRegisteredEndpoint);
+
     CodeDrivenDataModelProvider localProvider(mServerClusterTestContext.StorageDelegate(),
                                               mServerClusterTestContext.AttributePersistenceProvider());
 
-    MockServerCluster clusterWithRegisteredEndpoint(ConcreteClusterPath(endpointEntry1.id, 100), 1, {});
-    static ServerClusterRegistration registration1(clusterWithRegisteredEndpoint);
     ASSERT_EQ(localProvider.AddCluster(registration1), CHIP_NO_ERROR);
-
-    MockServerCluster clusterWithoutRegisteredEndpoint(ConcreteClusterPath(endpointEntry2.id, 200), 1, {});
-    static ServerClusterRegistration registration2(clusterWithoutRegisteredEndpoint);
     ASSERT_EQ(localProvider.AddCluster(registration2), CHIP_NO_ERROR);
 
     auto endpoint1 = std::make_unique<SpanEndpoint>(SpanEndpoint::Builder().Build());

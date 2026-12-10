@@ -2639,7 +2639,7 @@ PIXIT.RVCRUNM.MODE_CHANGE_FAIL=0
 PIXIT.RVCRUNM.MODE_CHANGE_OK=0
 
 # These are the RVC PICS for the all-clustrs-app.
-# These PICS are commented out because the yaml tests are being run against the rvc-app.
+# These PICS are commented out because the RVC tests are being run against the all-devices-app.
 # RVCCLEANM.S=1
 # RVCCLEANM.S.A0000=1
 # RVCCLEANM.S.A0001=1

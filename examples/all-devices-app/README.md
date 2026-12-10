@@ -86,16 +86,19 @@ The application supports the following device types (specified via the
 -   `closure-no-ps-no-sp-simulated`
 -   `closure-simulated`
 -   `closure-window`
+-   `color-dimmer-switch`
 -   `commissioning-proxy`
 -   `contact-sensor`
 -   `cooktop`
 -   `device-energy-management`
 -   `dimmable-light`
 -   `dimmable-plug-in-unit`
+-   `dimmer-switch`
 -   `dishwasher-simulated`
 -   `doorbell`
 -   `electrical-energy-tariff`
 -   `electrical-sensor-simulated`
+-   `electrical-surge-protector`
 -   `extractor-hood`
 -   `fan`
 -   `fan-no-onoff`
@@ -155,6 +158,7 @@ The application supports the following device types (specified via the
 -   `water-valve`
 -   `window-covering`
 -   `window-covering-awning`
+-   `window-covering-controller`
 -   `window-covering-curtain`
 -   `window-covering-pergola`
 -   `window-covering-shutter`
