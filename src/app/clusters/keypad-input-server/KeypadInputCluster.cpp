@@ -57,6 +57,8 @@ std::optional<DataModel::ActionReturnStatus> KeypadInputCluster::InvokeCommand(c
     case Commands::SendKey::Id: {
         Commands::SendKey::DecodableType data;
         ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        // Decoding maps every value that CECKeyCodeEnum does not define to kUnknownEnumValue.
+        VerifyOrReturnValue(data.keyCode != CECKeyCodeEnum::kUnknownEnumValue, Status::ConstraintError);
 
         CommandResponseHelper<Commands::SendKeyResponse::Type> responder(handler, request.path);
         mDelegate.HandleSendKey(responder, data.keyCode);
