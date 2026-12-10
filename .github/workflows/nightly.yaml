@@ -78,7 +78,7 @@ jobs:
               run: |
                 echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache" >> $GITHUB_ENV
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             - name: Checkout submodules & Bootstrap
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
@@ -274,7 +274,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
 
             # NOTE: we need bootstrap to be able to use ASAN symbolizer and get ASAN Stack traces
             - name: Checkout submodules & Bootstrap
@@ -289,8 +289,13 @@ jobs:
             - name: Set up a IPV6 known envionment
               uses: ./.github/actions/add-ipv6
 
+            - name: Set up Namespace CLI
+              uses: namespacelabs/nscloud-setup@v0
+              env:
+                NSC_DOCKER_LOGIN: "1"
+
             - name: Download artifacts for running
-              uses: namespace-actions/download-artifact@v2
+              uses: namespace-actions/download-artifact@v3
               with:
                 name: repl-build-data
 
@@ -343,7 +348,7 @@ jobs:
 
             - name: Upload JUnit XML Results
               if: always() && matrix.filter != ''
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               with:
                   name: junit-results-${{ matrix.filter }}
                   path: out/junit-results/${{ matrix.filter }}-results.xml
@@ -395,6 +400,39 @@ jobs:
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
 
+    # See docs/ci-cd/host_unit_tests.md for which unit-test configurations run on PRs, pushes and nightly.
+    nightly_asan_packetbuffer_pool:
+        name: Nightly ASAN Unit Tests - PacketBuffer Pool
+        if: github.actor != 'restyled-io[bot]'
+        timeout-minutes: 90
+        runs-on: ubuntu-latest
+        container:
+            image: ghcr.io/project-chip/chip-build:215
+            options: --privileged
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Checkout submodules & Bootstrap
+              uses: ./.github/actions/checkout-submodules-and-bootstrap
+              with:
+                  platform: linux
+            - name: ASAN unit tests - PacketBuffer pool
+              run: |
+                  ./scripts/run_in_build_env.sh \
+                    "./scripts/build/build_examples.py --target linux-x64-tests-asan-clang-packetbuffer-pool build" \
+                    && rm -rf out/linux-x64-tests-asan-clang-packetbuffer-pool
+            - name: ASAN unit tests - PacketBuffer pool, TCP off
+              run: |
+                  ./scripts/run_in_build_env.sh \
+                    "./scripts/build/build_examples.py --target linux-x64-tests-asan-clang-no-tcp-packetbuffer-pool build" \
+                    && rm -rf out/linux-x64-tests-asan-clang-no-tcp-packetbuffer-pool
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
     nightly_repl_tests_report:
         name: Nightly REPL Tests - Test Report
         needs: nightly_repl_tests_linux_run
@@ -410,7 +448,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
 
             # The gh-pages Allure history is handled several times over on this
             # runner (checkout, history copy, deploy clone), so free up disk first.
@@ -433,7 +471,7 @@ jobs:
                   annotate_only: true
 
             - name: Checkout gh-pages for Allure history
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
               with:
                   ref: gh-pages
                   path: gh-pages
@@ -451,7 +489,7 @@ jobs:
                       --report-name "Nightly CI Tests"
 
             - name: Upload Allure Report
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               with:
                   name: allure-report-nightly
                   path: allure-report
@@ -561,3 +599,9 @@ jobs:
               uses: ./.github/actions/notify-slack-failure
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    nightly_network_manager_openwrt:
+        name: Nightly Network Manager - OpenWrt Tests
+        if: github.actor != 'restyled-io[bot]'
+        uses: ./.github/workflows/network-manager-openwrt.yaml
+        secrets: inherit

@@ -62,9 +62,7 @@ Davis, CA 95616, USA
     <revision revision="1" summary="Initial revision"/>
   </revisionHistory>
   <clusterIds>
-    <clusterId id="0x00A1" name="Electrical Alarm">
-      <provisionalConform/>
-    </clusterId>
+    <clusterId id="0x00A1" name="Electrical Alarm"/>
   </clusterIds>
   <classification hierarchy="derived" baseCluster="Alarm Base" role="utility" picsCode="ESALM" scope="Endpoint"/>
   <features>

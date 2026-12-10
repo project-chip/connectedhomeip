@@ -31,6 +31,8 @@
 #include <protocols/interaction_model/StatusCode.h>
 
 #include <gst/gst.h>
+#include <map>
+#include <mutex>
 
 #define STREAM_GST_DEST_IP "127.0.0.1"
 #define VIDEO_STREAM_GST_DEST_PORT 5000
@@ -48,8 +50,8 @@ static constexpr uint32_t kMaxEncodedPixelRate       = 248832000; // 1080p at 12
 static constexpr uint8_t kMicrophoneMinLevel         = 1;
 static constexpr uint8_t kMicrophoneMaxLevel         = 254;  // Spec constraint
 static constexpr uint8_t kMicrophoneMaxChannelCount  = 8;    // Spec Constraint in AudioStreamAllocate
-static constexpr uint16_t kMinResolutionWidth        = 640;  // Low VGA resolution
-static constexpr uint16_t kMinResolutionHeight       = 480;  // Low VGA resolution
+static constexpr uint16_t kMinResolutionWidth        = 640;  // 360p resolution
+static constexpr uint16_t kMinResolutionHeight       = 360;  // 360p resolution
 static constexpr uint16_t k720pResolutionWidth       = 1280; // 720p resolution
 static constexpr uint16_t k720pResolutionHeight      = 720;  // 720p resolution
 static constexpr uint16_t kMaxResolutionWidth        = 1920; // 1080p resolution
@@ -59,7 +61,7 @@ static constexpr uint16_t kMaxVideoFrameRate         = 120;
 static constexpr uint16_t k60fpsVideoFrameRate       = 60;
 static constexpr uint16_t k30fpsVideoFrameRate       = 30;
 static constexpr uint16_t kMinVideoFrameRate         = 15;
-static constexpr uint32_t kMinBitRateBps             = 10000;   // 10 kbps
+static constexpr uint32_t kMinBitRateBps             = 500000;  // 500 kbps
 static constexpr uint32_t kMaxBitRateBps             = 2000000; // 2 mbps
 static constexpr uint32_t kKeyFrameIntervalMsec      = 4000;    // 4 sec; recommendation from Spec
 static constexpr uint16_t kVideoSensorWidthPixels    = 1920;    // 1080p resolution
@@ -344,6 +346,20 @@ public:
 
     CameraError RemoveZoneTrigger(uint16_t zoneId) override;
 
+    CameraError SetPrivacyZone(uint16_t zoneId,
+                               const chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage & zone) override;
+
+    CameraError RemovePrivacyZone(uint16_t zoneId) override;
+
+    CameraError ClearPrivacyZones() override;
+
+    bool ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration = nullptr);
+
+    uint64_t GetPrivacyZoneGeneration() const;
+
+    void DistributeVideoIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t videoStreamID, int64_t timestamp,
+                                            uint64_t bufferGen);
+
     bool GetCameraSupportsPerZoneDetect() override { return true; }
     bool IsValidAnalysisZone(uint16_t zoneId) override;
 
@@ -374,12 +390,12 @@ public:
     CameraError StartAudioPlaybackStream();
     CameraError StopAudioPlaybackStream();
 
-    // Timestamp handling for video and audio streams
-    std::map<uint16_t, int64_t> mVideoStreamPtsOffsetMs;
-    std::map<uint16_t, int64_t> mAudioStreamPtsOffsetMs;
+    int64_t ComputeVideoStreamPtsMs(uint16_t videoStreamID, GstClockTime rawPts);
+    int64_t ComputeAudioStreamPtsMs(uint16_t audioStreamID, GstClockTime rawPts);
+    void HandleCapturePipelineRuntimeError(GstElement * faultedPipeline);
+    void HandleBranchRuntimeError(GstElement * faultedPipeline, GstElement * faultedBranch);
 
 private:
-    int videoDeviceFd            = -1;
     std::string mVideoDevicePath = kDefaultVideoDevicePath;
     std::vector<VideoStream> mVideoStreams;       // Vector to hold available video streams
     std::vector<AudioStream> mAudioStreams;       // Vector to hold available audio streams
@@ -393,13 +409,19 @@ private:
                                snapshotStreamAllocateArgs,
                            uint16_t & outStreamID);
 
-    GstElement * CreateVideoPipeline(const std::string & device, int width, int height, int framerate, CameraError & error);
+    GstElement * CreateCameraCapturePipeline(const std::string & device, CameraError & error);
+    GstElement * CreateVideoBranchBin(uint16_t streamID, int width, int height, int framerate, uint32_t maxBitRateBps,
+                                      uint16_t keyFrameIntervalMs, CameraError & error);
+    GstElement * CreateSnapshotBranchBin(uint16_t streamID, int width, int height, int quality, int frameRate, CameraError & error);
+    CameraError AttachStreamBranch(GstElement * branchBin, CameraError startFailedError);
+    CameraError DetachStreamBranch(GstElement * branchBin, CameraError stopFailedError);
+    bool HasActiveStreamBranches() const;
+    CameraError StopCameraCapturePipeline(CameraError stopFailedError = CameraError::SUCCESS);
+    void UpdateCurrentVideoFrameRate();
+    void RestartVideoStreamAfterFault(uint16_t streamID);
+
     GstElement * CreateAudioPipeline(const std::string & device, int channels, int sampleRate, int bitRate, CameraError & error);
     GstElement * CreateAudioPlaybackPipeline(CameraError & error);
-
-    GstElement * CreateSnapshotPipeline(const std::string & device, int width, int height, int quality, int frameRate,
-                                        CameraError & error);
-    CameraError SetV4l2Control(uint32_t controlId, int value);
 
     bool MatchClosestSnapshotParams(const VideoResolutionStruct & requested, VideoResolutionStruct & outResolution,
                                     chip::app::Clusters::CameraAvStreamManagement::ImageCodecEnum & outCodec);
@@ -420,11 +442,19 @@ private:
     uint8_t mZoom = chip::app::Clusters::CameraAvSettingsUserLevelManagement::kDefaultZoom;
     // Use a standard 1080p aspect ratio
     chip::app::Clusters::Globals::Structs::ViewportStruct::Type mViewport = { 0, 0, 1920, 1080 };
-    uint16_t mCurrentVideoFrameRate                                       = k30fpsVideoFrameRate;
-    bool mHDREnabled                                                      = false;
-    bool mSpeakerMuted                                                    = false;
-    bool mMicrophoneMuted                                                 = false;
-    bool mHardPrivacyModeOn                                               = false;
+    uint16_t mCurrentVideoFrameRate                                       = 0;
+    std::map<uint16_t, uint16_t> mActiveVideoStreamFrameRates;
+    // Parameters of each video stream's last start, used to restart it once after a runtime error.
+    struct VideoStreamRestartState
+    {
+        VideoStreamStruct params;
+        uint8_t restarts = 0; // automatic restarts since the last client-initiated start
+    };
+    std::map<uint16_t, VideoStreamRestartState> mVideoStreamRestartStates;
+    bool mHDREnabled        = false;
+    bool mSpeakerMuted      = false;
+    bool mMicrophoneMuted   = false;
+    bool mHardPrivacyModeOn = false;
     chip::app::Clusters::CameraAvStreamManagement::TriStateAutoEnum mNightVision =
         chip::app::Clusters::CameraAvStreamManagement::TriStateAutoEnum::kOff;
     bool mSoftRecordingPrivacyModeEnabled  = false;
@@ -447,8 +477,22 @@ private:
     std::vector<StreamUsageEnum> mStreamUsagePriorities = { StreamUsageEnum::kLiveView, StreamUsageEnum::kRecording,
                                                             StreamUsageEnum::kAnalysis };
 
+    // Shared camera capture pipeline and tee element for concurrent video and snapshot streams
+    GstElement * mCameraPipeline = nullptr;
+    GstElement * mCameraTee      = nullptr;
+    std::recursive_mutex mPipelineMutex;
+
     // Audio playback pipeline specific members
     GstElement * mAudioPlaybackPipeline = nullptr;
+
+    // Timestamp handling for video and audio streams (guarded by mPtsOffsetMutex, never acquired before mPipelineMutex)
+    std::mutex mPtsOffsetMutex;
+    std::map<uint16_t, int64_t> mVideoStreamPtsOffsetMs;
+    std::map<uint16_t, int64_t> mAudioStreamPtsOffsetMs;
+
+    mutable std::mutex mPrivacyZonesMutex;
+    std::map<uint16_t, chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage> mPrivacyZones;
+    uint64_t mPrivacyZoneGeneration = 0;
 };
 
 } // namespace Camera

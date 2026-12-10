@@ -50,7 +50,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
+              uses: actions/checkout@v7.0.1
             - name: Checkout submodules & Bootstrap
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
@@ -351,7 +351,7 @@ jobs:
                      --factoryreset \
                   '
             - name: Uploading core files
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-core-linux-java-controller
@@ -359,7 +359,7 @@ jobs:
                   # Cores are big; don't hold on to them too long.
                   retention-days: 5
             - name: Uploading objdir for debugging
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@v7.0.2
               if: ${{ failure() && !env.ACT }}
               with:
                   name: crash-objdir-linux-java-controller

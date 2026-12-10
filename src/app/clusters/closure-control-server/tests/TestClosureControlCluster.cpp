@@ -412,6 +412,44 @@ TEST_F(TestClosureControlCluster, TestSetCountdownTimeFromDelegateAndRead)
     EXPECT_EQ(mockDelegate.GetCountdownTimeValue(), countdownTime);
 }
 
+TEST_F(TestClosureControlCluster, TestSetCountdownTimeFromDelegateReporting)
+{
+    auto setFromDelegate = [this](ElapsedS value) {
+        EXPECT_EQ(mCluster.SetCountdownTimeFromDelegate(DataModel::MakeNullable<ElapsedS>(value)), CHIP_NO_ERROR);
+        EXPECT_EQ(mCluster.GetCountdownTime().Value(), value);
+    };
+    auto expectDirty = [this](bool expected) {
+        EXPECT_EQ(mClusterTester.IsAttributeDirty(Attributes::CountdownTime::Id), expected);
+        mClusterTester.GetDirtyList().clear();
+    };
+
+    // null -> value
+    setFromDelegate(5);
+    expectDirty(true);
+
+    // value -> 0
+    setFromDelegate(0);
+    expectDirty(true);
+
+    // 0 -> value
+    setFromDelegate(10);
+    expectDirty(true);
+
+    // increase
+    setFromDelegate(40);
+    expectDirty(true);
+
+    // Decreases from the passage of time must not be reported.
+    setFromDelegate(39);
+    expectDirty(false);
+    setFromDelegate(38);
+    expectDirty(false);
+
+    // value -> null
+    EXPECT_EQ(mCluster.SetCountdownTimeFromDelegate(DataModel::NullNullable), CHIP_NO_ERROR);
+    expectDirty(true);
+}
+
 TEST_F(TestClosureControlCluster, TestSetOverallCurrentStateFeatureValidation)
 {
     ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate).WithPositioning());

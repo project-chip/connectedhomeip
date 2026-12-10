@@ -437,6 +437,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 #ifdef DEBUG
 @protocol MTRDeviceUnitTestDelegate <MTRDeviceDelegate>
 - (void)unitTestReportBeginForDevice:(MTRDevice *)device;
+- (void)unitTestReportBeginOnMatterQueueForDevice:(MTRDevice *)device;
 - (void)unitTestReportEndForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSetUpSubscriptionForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSkipExpectedValuesForWrite:(MTRDevice *)device;
@@ -2073,24 +2074,37 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     assertChipStackLockedByCurrentThread();
 
-    std::lock_guard lock(_lock);
+#ifdef DEBUG
+    id firstTestDelegate;
+#endif
+    {
+        std::lock_guard lock(_lock);
 
-    _receivingReport = YES;
-    if (_state != MTRDeviceStateReachable) {
-        [self _changeState:MTRDeviceStateReachable];
+        _receivingReport = YES;
+        if (_state != MTRDeviceStateReachable) {
+            [self _changeState:MTRDeviceStateReachable];
+        }
+
+        // If we currently don't have an established subscription, this must be a
+        // priming report.
+        _receivingPrimingReport = !HaveSubscriptionEstablishedRightNow(_internalDeviceState);
+
+        // For unit testing only
+#ifdef DEBUG
+        [self _callDelegatesWithBlock:^(id testDelegate) {
+            if ([testDelegate respondsToSelector:@selector(unitTestReportBeginForDevice:)]) {
+                [testDelegate unitTestReportBeginForDevice:self];
+            }
+        }];
+        firstTestDelegate = [_delegateManager firstDelegate];
+#endif
     }
 
-    // If we currently don't have an established subscription, this must be a
-    // priming report.
-    _receivingPrimingReport = !HaveSubscriptionEstablishedRightNow(_internalDeviceState);
-
-    // For unit testing only
 #ifdef DEBUG
-    [self _callDelegatesWithBlock:^(id testDelegate) {
-        if ([testDelegate respondsToSelector:@selector(unitTestReportBeginForDevice:)]) {
-            [testDelegate unitTestReportBeginForDevice:self];
-        }
-    }];
+    // Called without _lock held, because the test delegate may block here until other threads have run.
+    if ([firstTestDelegate respondsToSelector:@selector(unitTestReportBeginOnMatterQueueForDevice:)]) {
+        [firstTestDelegate unitTestReportBeginOnMatterQueueForDevice:self];
+    }
 #endif
 }
 
@@ -4068,12 +4082,13 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     }];
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
-            dispatch_async(queue, ^{
-                completion(values, error);
-            });
+            // Remove a failed invoke's expected values first, so its completion sees the cached value.
             if (error && expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
             }
+            dispatch_async(queue, ^{
+                completion(values, error);
+            });
             workCompletion(MTRAsyncWorkComplete);
         };
 
@@ -5197,8 +5212,8 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
                     *shouldReportValue = YES;
                     *attributeValueToReport = cachedValue;
                     *previousValue = previousExpectedValue[MTRDeviceExpectedValueFieldValueIndex];
-                    _expectedValueCache[attributePath] = nil;
                 }
+                _expectedValueCache[attributePath] = nil;
             }
         }
     } else {

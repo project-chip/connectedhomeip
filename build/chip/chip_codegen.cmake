@@ -66,7 +66,8 @@ function(chip_codegen TARGET_NAME)
         add_custom_command(
             OUTPUT ${OUT_NAMES}
             COMMAND "${Python3_EXECUTABLE}" -X utf8 "${CHIP_ROOT}/scripts/codegen.py"
-            ARGS "--generator" "${ARG_GENERATOR}"
+            ARGS "--no-format"
+                 "--generator" "${ARG_GENERATOR}"
                  "--output-dir" "${GEN_FOLDER}"
                  "--expected-outputs" "${GEN_FOLDER}/expected.outputs"
                  "${ARG_INPUT}"

@@ -16,11 +16,13 @@
  *    limitations under the License.
  */
 
+#include <atomic>
 #include <cstdlib>
 #include <string>
 
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/PlatformManager.h>
+#include <platform/ScopedSignalHandler.h>
 
 #include <app/InteractionModelEngine.h>
 #include <app/clusters/network-commissioning/network-commissioning.h>
@@ -345,6 +347,7 @@ static constexpr uint8_t kWiFiStartCheckAttempts    = WIFI_START_CHECK_ATTEMPTS;
 
 namespace {
 AppMainLoopImplementation * gMainLoopImplementation = nullptr;
+std::atomic<bool> gMainLoopStopRequested{ false };
 
 // To hold SPAKE2+ verifier, discriminator, passcode
 LinuxCommissionableDataProvider gCommissionableDataProvider;
@@ -368,6 +371,10 @@ void EventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
 
 void StopMainEventLoop()
 {
+    if (gMainLoopStopRequested.exchange(true))
+    {
+        return;
+    }
     if (gMainLoopImplementation != nullptr)
     {
         gMainLoopImplementation->SignalSafeStopMainLoop();
@@ -375,7 +382,8 @@ void StopMainEventLoop()
     else
     {
         Server::GetInstance().GenerateShutDownEvent();
-        TEMPORARY_RETURN_IGNORED SystemLayer().ScheduleLambda([]() { TEMPORARY_RETURN_IGNORED PlatformMgr().StopEventLoopTask(); });
+        CHIP_ERROR stopErr = SystemLayer().ScheduleLambda([]() { LogErrorOnFailure(PlatformMgr().StopEventLoopTask()); });
+        LogErrorOnFailure(stopErr);
     }
 }
 
@@ -388,7 +396,7 @@ void Cleanup()
     // TODO(16968): Lifecycle management of storage-using components like GroupDataProvider, etc
 }
 
-void StopSignalHandler(int /* signal */)
+void OnTerminationSignal(int /* signal */)
 {
 #if defined(ENABLE_CHIP_SHELL)
     Engine::Root().StopMainLoop();
@@ -864,6 +872,7 @@ chip::CommonCaseDeviceServerInitParams & ChipLinuxDefaultServerInitParams()
 void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplementation * impl)
 {
     gMainLoopImplementation = impl;
+    gMainLoopStopRequested  = false;
 
 #if CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
     if (LinuxDeviceOptions::GetInstance().tcVersion.HasValue() && LinuxDeviceOptions::GetInstance().tcRequired.HasValue())
@@ -1088,33 +1097,7 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
 
     ApplicationInit();
 
-#if CHIP_DEVICE_LAYER_TARGET_DARWIN
-#if CHIP_SYSTEM_CONFIG_USE_DISPATCH
-    auto & platformMgr = chip::DeviceLayer::PlatformMgrImpl();
-    platformMgr.RegisterSignalHandler(SIGINT, ^{
-        StopSignalHandler(SIGINT);
-    });
-
-    platformMgr.RegisterSignalHandler(SIGTERM, ^{
-        StopSignalHandler(SIGTERM);
-    });
-#else
-    // NOTE: For some reason, on Darwin, the signal handler is not called if the signal is
-    //       registered with sigaction() call and TSAN is enabled. The problem seems to be
-    //       related with the dispatch_semaphore_wait() function in the RunEventLoop() method.
-    //       If this call is commented out, the signal handler is called as expected...
-    // NOLINTBEGIN(bugprone-signal-handler)
-    signal(SIGINT, StopSignalHandler);
-    signal(SIGTERM, StopSignalHandler);
-    // NOLINTEND(bugprone-signal-handler)
-#endif
-#else
-    struct sigaction sa                        = {};
-    sa.sa_handler                              = StopSignalHandler;
-    sa.sa_flags                                = SA_RESETHAND;
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
-#endif
+    DeviceLayer::ScopedSignalHandler stopOnSignal({ SIGINT, SIGTERM }, OnTerminationSignal);
 
     // This message is used as a marker for when the application process has started.
     // See: scripts/tests/chiptest/test_definition.py
@@ -1130,17 +1113,15 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     {
         DeviceLayer::PlatformMgr().RunEventLoop();
     }
-    gMainLoopImplementation = nullptr;
+    stopOnSignal.Disarm();
+    gMainLoopStopRequested = true;
 
     ApplicationShutdown();
 
 #if defined(ENABLE_CHIP_SHELL)
     shellThread.join();
 #endif
-
-#if CHIP_DEVICE_LAYER_TARGET_DARWIN && CHIP_SYSTEM_CONFIG_USE_DISPATCH
-    platformMgr.UnregisterAllSignalHandlers();
-#endif
+    gMainLoopImplementation = nullptr;
 
     Server::GetInstance().Shutdown();
 

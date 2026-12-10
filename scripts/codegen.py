@@ -23,12 +23,15 @@ with PythonPath('py_matter_idl', relative_to=__file__):
     from matter.idl.generators.storage import FileSystemGeneratorStorage, GeneratorStorage
     from matter.idl.matter_idl_parser import CreateParser
 
+import http.client
 import logging
 import os.path
+import shutil
 import subprocess
 import sys
 import tempfile
-import traceback
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -42,6 +45,84 @@ except ImportError:
     _has_coloredlogs = False
 
 log = logging.getLogger(__name__)
+
+KTFMT_VERSION = "0.58"
+KTFMT_JAR_NAME = f"ktfmt-{KTFMT_VERSION}-with-dependencies.jar"
+KTFMT_JAR_URL = f"https://repo1.maven.org/maven2/com/facebook/ktfmt/{KTFMT_VERSION}/{KTFMT_JAR_NAME}"
+KTFMT_DOWNLOAD_ATTEMPTS = 4
+KTFMT_DOWNLOAD_TIMEOUT_SECONDS = 30
+KTFMT_RETRY_INITIAL_DELAY_SECONDS = 2.0
+
+
+def download_file_with_retry(
+    url: str,
+    dest: Path,
+    max_attempts: int = KTFMT_DOWNLOAD_ATTEMPTS,
+    timeout: float = KTFMT_DOWNLOAD_TIMEOUT_SECONDS,
+    initial_delay: float = KTFMT_RETRY_INITIAL_DELAY_SECONDS,
+    sleep_fn=time.sleep,
+) -> Path:
+    """Downloads url to dest, retrying transient HTTP and network errors."""
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+
+    # Maven Central rejects default urllib user-agent with HTTP 403.
+    request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response, open(dest, "wb") as out_file:
+                shutil.copyfileobj(response, out_file)
+                headers = getattr(response, "headers", None)
+                content_length = headers.get("Content-Length") if headers is not None else None
+                if content_length is not None:
+                    try:
+                        expected_length = int(content_length)
+                    except ValueError as exc:
+                        raise http.client.HTTPException(f"Invalid Content-Length header: {content_length!r}") from exc
+                    actual_length = out_file.tell()
+                    if actual_length < expected_length:
+                        raise urllib.error.ContentTooShortError(
+                            f"retrieval incomplete: got only {actual_length} out of {expected_length} bytes",
+                            (dest.as_posix(), headers),
+                        )
+            return dest
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+            dest.unlink(missing_ok=True)
+            if attempt == max_attempts:
+                log.error("Failed to download '%s' after %d attempts: %s", url, max_attempts, exc)
+                raise
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+            delay = initial_delay * (2 ** (attempt - 1))
+            log.warning(
+                "Download of '%s' failed (attempt %d/%d): %s; retrying in %.1fs",
+                url,
+                attempt,
+                max_attempts,
+                exc,
+                delay,
+            )
+            sleep_fn(delay)
+
+    raise AssertionError("unreachable")
+
+
+def format_kotlin_files(paths: list[str]) -> None:
+    """Formats generated Kotlin files in place using ktfmt."""
+    log.info("Prettifying %d kotlin files:", len(paths))
+    for name in paths:
+        log.info("    '%s'", name)
+
+    with tempfile.TemporaryDirectory(prefix='ktfmt') as tmpdir:
+        jar_path = download_file_with_retry(KTFMT_JAR_URL, Path(tmpdir) / KTFMT_JAR_NAME)
+        subprocess.check_call(['java', '-jar', jar_path.as_posix(), '--google-style'] + paths)
+
+
+def format_cpp_files(paths: list[str]) -> None:
+    """Formats generated C/C++ files in place using clang-format."""
+    log.debug("Formatting cpp_files: '%s'", paths)
+    subprocess.check_call([getClangFormatBinary(), "-i"] + paths)
 
 
 class ListGeneratedFilesStorage(GeneratorStorage):
@@ -101,31 +182,15 @@ __LOG_LEVELS__ = logging.getLevelNamesMapping()
     type=click.Path(exists=True),
     default=None,
     help='A file containing all expected outputs. Script will fail if outputs do not match')
+@click.option(
+    '--format/--no-format',
+    'format_output',
+    default=True,
+    help='Format generated Kotlin and C/C++ files (default: enabled)')
 @click.argument(
     'idl_path',
     type=click.Path(exists=True))
-def main(log_level, generator, option, output_dir, dry_run, name_only, expected_outputs, idl_path):
-
-    def formatKotlinFiles(paths):
-        try:
-            log.info("Prettifying %d kotlin files:", len(paths))
-            for name in paths:
-                log.info("    '%s'", name)
-
-            VERSION = "0.58"
-            JAR_NAME = f"ktfmt-{VERSION}-with-dependencies.jar"
-            jar_url = f"https://repo1.maven.org/maven2/com/facebook/ktfmt/{VERSION}/{JAR_NAME}"
-
-            # ensure we have some headers otherwise maven seems to 403 us
-            opener = urllib.request.build_opener()
-            opener.addheaders = [('User-agent', 'Mozilla/5.0')]
-            urllib.request.install_opener(opener)
-
-            with tempfile.TemporaryDirectory(prefix='ktfmt') as tmpdir:
-                path, _ = urllib.request.urlretrieve(jar_url, Path(tmpdir).joinpath(JAR_NAME).as_posix())
-                subprocess.check_call(['java', '-jar', path, '--google-style'] + paths)
-        except Exception:
-            traceback.print_exc()
+def main(log_level, generator, option, output_dir, dry_run, name_only, expected_outputs, format_output, idl_path):
     """
     Parses MATTER IDL files (.matter) and performs SDK code generation
     as set up by the program arguments.
@@ -174,30 +239,24 @@ def main(log_level, generator, option, output_dir, dry_run, name_only, expected_
     generator = CodeGenerator.FromString(generator).Create(storage, idl=idl_tree, plugin_module=plugin_module, **extra_args)
     generator.render(dry_run)
 
-    outputs = [os.path.join(output_dir, name) for name in storage.generated_paths if name]
+    if format_output and not dry_run and not name_only:
+        outputs = [os.path.join(output_dir, name) for name in storage.generated_paths if name]
 
-    # Split output files by extension,
-    name_dict = {}
-    for name in outputs:
-        _, extension = os.path.splitext(name)
-        name_dict[extension] = name_dict.get(extension, []) + [name]
+        # Split output files by extension.
+        name_dict = {}
+        for name in outputs:
+            _, extension = os.path.splitext(name)
+            name_dict.setdefault(extension, []).append(name)
 
-    if name_dict.get('.kt', []):
-        try:
-            log.debug("Formatting kt_files: '%s'", name_dict['.kt'])
-        except Exception:
-            traceback.print_exc()
-        formatKotlinFiles(name_dict['.kt'])
+        if kt_files := name_dict.get('.kt'):
+            log.debug("Formatting kt_files: '%s'", kt_files)
+            format_kotlin_files(kt_files)
 
-    cpp_files = []
-    for ext in [".h", ".cpp", ".c", ".hpp"]:
-        cpp_files.extend(name_dict.get(ext, []))
-    if cpp_files:
-        try:
-            log.debug("Formatting cpp_files: '%s'", cpp_files)
-            subprocess.check_call([getClangFormatBinary(), "-i"] + cpp_files)
-        except Exception:
-            traceback.print_exc()
+        cpp_files = []
+        for ext in [".h", ".cpp", ".c", ".hpp"]:
+            cpp_files.extend(name_dict.get(ext, []))
+        if cpp_files:
+            format_cpp_files(cpp_files)
 
     if expected_outputs:
         with open(expected_outputs) as fin:

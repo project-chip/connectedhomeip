@@ -28,6 +28,18 @@ CHIP_ERROR BridgedDeviceTranslator::TranslateAndExecute(EndpointId endpointId, c
         {
             return CHIP_ERROR_INVALID_ARGUMENT;
         }
+        if (json.isMember("DeviceInterfaceId") &&
+            (!json["DeviceInterfaceId"].isString() || json["DeviceInterfaceId"].asString().empty()))
+        {
+            return CHIP_ERROR_INVALID_ARGUMENT;
+        }
+
+        constexpr size_t kEndpointTag          = 1;
+        constexpr size_t kDeviceTypeTag        = 2;
+        constexpr size_t kDeviceInterfaceIdTag = 3;
+
+        const std::string device            = json["Device"].asString();
+        const std::string deviceInterfaceId = json.isMember("DeviceInterfaceId") ? json["DeviceInterfaceId"].asString() : "";
 
         // Do not use "EndpointId", just accept "AggregatorEndpointId" for meaning clarity
         if (json.isMember("AggregatorEndpointId"))
@@ -41,30 +53,39 @@ CHIP_ERROR BridgedDeviceTranslator::TranslateAndExecute(EndpointId endpointId, c
             endpointId = kInvalidEndpointId;
         }
 
-        const std::string device = json["Device"].asString();
-        return DispatchStringAction(registry, "AddBridgedDevice"_span, endpointId, CharSpan(device.data(), device.size()));
+        TlvMessageBuffer message(device.size() + deviceInterfaceId.size());
+        TLV::TLVType outerType;
+        ReturnErrorOnFailure(message.Writer().StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outerType));
+        ReturnErrorOnFailure(message.Writer().Put(TLV::ContextTag(kEndpointTag), endpointId));
+        ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(kDeviceTypeTag), CharSpan(device.data(), device.size())));
+        ReturnErrorOnFailure(message.Writer().PutString(TLV::ContextTag(kDeviceInterfaceIdTag),
+                                                        CharSpan(deviceInterfaceId.data(), deviceInterfaceId.size())));
+        ReturnErrorOnFailure(message.Writer().EndContainer(outerType));
+
+        ByteSpan payload;
+        ReturnErrorOnFailure(message.Finalize(payload));
+        return registry.HandleAction("AddBridgedDevice"_span, payload);
     }
     if (action == "RemoveBridgedDevice")
     {
-        auto deviceInterfaceId = ExtractUInt<uint16_t>(json, "DeviceInterfaceId");
-        if (!deviceInterfaceId.has_value())
+        if (!json.isMember("DeviceInterfaceId") || !json["DeviceInterfaceId"].isString() ||
+            json["DeviceInterfaceId"].asString().empty())
         {
             return CHIP_ERROR_INVALID_ARGUMENT;
         }
+        const std::string deviceInterfaceId = json["DeviceInterfaceId"].asString();
 
-        // Manually encode TLV data.
-        // DispatchAction() will encode endpointId with Tag(1), but we do not use it, so we don't want it to even be encoded.
-        uint8_t buffer[64];
-        TLV::TLVWriter writer;
-        writer.Init(buffer, sizeof(buffer));
+        TlvMessageBuffer message(deviceInterfaceId.size());
 
         TLV::TLVType outerType;
-        ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outerType));
-        ReturnErrorOnFailure(writer.Put(TLV::ContextTag(1), deviceInterfaceId.value()));
-        ReturnErrorOnFailure(writer.EndContainer(outerType));
-        ReturnErrorOnFailure(writer.Finalize());
+        ReturnErrorOnFailure(message.Writer().StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outerType));
+        ReturnErrorOnFailure(
+            message.Writer().PutString(TLV::ContextTag(1), CharSpan(deviceInterfaceId.data(), deviceInterfaceId.size())));
+        ReturnErrorOnFailure(message.Writer().EndContainer(outerType));
 
-        return registry.HandleAction("RemoveBridgedDevice"_span, ByteSpan(buffer, writer.GetLengthWritten()));
+        ByteSpan payload;
+        ReturnErrorOnFailure(message.Finalize(payload));
+        return registry.HandleAction("RemoveBridgedDevice"_span, payload);
     }
     return CHIP_ERROR_NOT_FOUND;
 }

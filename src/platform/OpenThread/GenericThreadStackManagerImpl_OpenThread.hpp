@@ -53,11 +53,11 @@
 #endif
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MDNS
-#include <lib/dnssd/ServiceNaming.h>
 #include <openthread/mdns.h>
 #endif // CHIP_DEVICE_CONFIG_ENABLE_THREAD_MDNS
 
 #include <lib/core/CHIPEncoding.h>
+#include <lib/dnssd/ServiceNaming.h>
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/FixedBufferAllocator.h>
@@ -870,16 +870,18 @@ CHIP_ERROR GenericThreadStackManagerImpl_OpenThread<ImplClass>::ConfigureThreadS
 #endif // CHIP_DEVICE_CONFIG_ENABLE_THREAD_SRP_CLIENT
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MDNS
-    uint8_t macBuffer[ConfigurationManager::kPrimaryMACAddressLength];
-    MutableByteSpan mac(macBuffer);
-    char hostname[chip::Dnssd::kHostNameMaxLength + 1] = "";
+    {
+        uint8_t macBuffer[ConfigurationManager::kPrimaryMACAddressLength];
+        MutableByteSpan mac(macBuffer);
+        char hostname[chip::Dnssd::kHostNameMaxLength + 1] = "";
 
-    err = DeviceLayer::ConfigurationMgr().GetPrimaryMACAddress(mac);
-    SuccessOrExit(err);
-    err = chip::Dnssd::MakeHostName(hostname, sizeof(hostname), mac);
-    SuccessOrExit(err);
-    otErr = otMdnsSetLocalHostName(mOTInst, hostname);
-    VerifyOrExit(otErr == OT_ERROR_NONE, err = MapOpenThreadError(otErr));
+        err = DeviceLayer::ConfigurationMgr().GetPrimaryMACAddress(mac);
+        SuccessOrExit(err);
+        err = chip::Dnssd::MakeHostName(hostname, sizeof(hostname), mac);
+        SuccessOrExit(err);
+        otErr = otMdnsSetLocalHostName(mOTInst, hostname);
+        VerifyOrExit(otErr == OT_ERROR_NONE, err = MapOpenThreadError(otErr));
+    }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_THREAD_MDNS
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD_AUTOSTART
@@ -1703,6 +1705,10 @@ CHIP_ERROR GenericThreadStackManagerImpl_OpenThread<ImplClass>::FromOtDnsRespons
     DnsServiceTxtEntries & serviceTxtEntries, otError error)
 {
     char protocol[chip::Dnssd::kDnssdProtocolTextMaxSize + 1];
+
+    // For a subtype browse, OpenThread returns the queried name "<subtype>._sub.<type>.<protocol>...".
+    // Skip the subtype so that <type> and <protocol> are read below; the subtype may also be too long for mType.
+    serviceType = chip::Dnssd::SkipServiceSubtypeLabels(serviceType);
 
     ReturnErrorOnFailure(ReadDomainNameComponent(serviceType, mdnsService.mType));
     ReturnErrorOnFailure(ReadDomainNameComponent(serviceType, protocol));

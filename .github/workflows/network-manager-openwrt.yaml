@@ -1,0 +1,123 @@
+# Copyright (c) 2026 Project CHIP Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Network Manager - OpenWrt Tests
+
+on:
+    push:
+        branches:
+            - master
+        paths:
+            - "examples/network-manager-app/**"
+            - "src/app/clusters/thread-border-router-management-server/**"
+            - "src/app/clusters/wifi-network-management-server/**"
+            - "scripts/tests/run_python_test.py"
+            - ".github/workflows/network-manager-openwrt.yaml"
+    pull_request:
+        paths:
+            - "examples/network-manager-app/**"
+            - "src/app/clusters/thread-border-router-management-server/**"
+            - "src/app/clusters/wifi-network-management-server/**"
+            - "scripts/tests/run_python_test.py"
+            - ".github/workflows/network-manager-openwrt.yaml"
+    workflow_dispatch:
+    workflow_call:
+
+# Not github.workflow: that is the caller's name when called, e.g. from nightly.yaml, which uses the same pattern.
+concurrency:
+    group: ${{ github.ref }}-network-manager-openwrt-${{ (github.event_name == 'pull_request' && github.event.number) || (github.event_name == 'workflow_dispatch' && github.run_number) || github.sha }}
+    cancel-in-progress: true
+
+env:
+    CHIP_LOG_TIMESTAMPS: false
+
+jobs:
+    rootfs:
+        name: Build OpenWrt rootfs
+
+        if: github.actor != 'restyled-io[bot]'
+
+        # The action runs the OpenWrt SDK in docker, so this job can't run in the chip-build container.
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  path: connectedhomeip
+            - name: Build the rootfs
+              id: rootfs
+              uses: project-chip/matter-openwrt/.github/actions/netman-ci-rootfs@655e23ba7290ae0dbe325a1a7941085ee878caea # 2026-12-01
+              with:
+                  chip-path: connectedhomeip
+            - name: Upload the rootfs
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: openwrt-rootfs
+                  path: ${{ steps.rootfs.outputs.rootfs }}
+                  retention-days: 5
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./connectedhomeip/.github/actions/notify-slack-failure
+              with:
+                  slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    test:
+        name: Run OpenWrt tests
+        needs: rootfs
+
+        runs-on: ubuntu-latest
+
+        container:
+            image: ghcr.io/project-chip/chip-build:215
+            # The tests run the app in a chroot in its own mount namespace.
+            options: >-
+                --privileged
+                --sysctl net.ipv6.conf.all.disable_ipv6=0
+                --sysctl net.ipv4.conf.all.forwarding=0
+                --sysctl net.ipv6.conf.all.forwarding=0
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Checkout submodules & Bootstrap
+              uses: ./.github/actions/checkout-submodules-and-bootstrap
+              with:
+                  platform: linux
+                  bootstrap-log-name: bootstrap-logs-linux-network-manager-openwrt
+            - name: Set up a IPV6 known environment
+              uses: ./.github/actions/add-ipv6
+            - name: Build python env
+              run: scripts/run_in_build_env.sh './scripts/build_python.sh --install_virtual_env out/venv'
+            - name: Download the rootfs
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              with:
+                  name: openwrt-rootfs
+                  path: out/netman-ci-rootfs
+            - name: Unpack the rootfs
+              run: |
+                  examples/network-manager-app/linux/tests/run-in-rootfs --unpack \
+                      out/netman-ci-rootfs/netman-ci-rootfs.tar.gz out/netman-ci-rootfs/rootfs
+                  echo "OPENWRT_ROOTFS: $PWD/out/netman-ci-rootfs/rootfs" >/tmp/test_env.yaml
+            - name: Run tests
+              run: |
+                  for test in examples/network-manager-app/linux/tests/Test*.py; do
+                      scripts/run_in_python_env.sh out/venv \
+                          "./scripts/tests/run_python_test.py --load-from-env /tmp/test_env.yaml --script $test"
+                  done
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                  slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
