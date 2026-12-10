@@ -31,9 +31,51 @@ include(${CMAKE_CURRENT_LIST_DIR}/third_party/connectedhomeip/examples/common/cm
 # - config/esp32/components: Provides the 'chip' component (GN build wrapper)
 set(EXTRA_COMPONENT_DIRS
     "${CMAKE_CURRENT_LIST_DIR}/third_party/connectedhomeip/config/esp32/components"
+    "${CMAKE_CURRENT_LIST_DIR}/third_party/connectedhomeip/examples/common"
+    "${CMAKE_CURRENT_LIST_DIR}/third_party/connectedhomeip/examples/platform/esp32/led_widget"
 )
 
-project(chip-all-devices-app)
+# The ESP-Mosaico BSP comes from the checkout ESP_MOSAICO_BSP_PATH points at;
+# main/CMakeLists.txt insists on it for the Mosaico.
+if(${IDF_TARGET} STREQUAL "esp32s31")
+    set(ESP_MOSAICO_BSP_ROOT "$ENV{ESP_MOSAICO_BSP_PATH}")
+    if(EXISTS "${ESP_MOSAICO_BSP_ROOT}/components/esp-mosaico-bsp/CMakeLists.txt")
+        list(APPEND EXTRA_COMPONENT_DIRS
+            "${ESP_MOSAICO_BSP_ROOT}/components/esp-mosaico-bsp"
+            "${ESP_MOSAICO_BSP_ROOT}/components/mosaico_boot_splash"
+        )
+    endif()
+endif()
+
+if(${IDF_TARGET} STREQUAL "esp32")
+    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/third_party/connectedhomeip/examples/common/m5stack-tft/repo/components")
+else()
+    # screen-framework draws through the vendored TFT library, which only builds
+    # for the ESP32.  "main" implicitly requires every discovered component, so
+    # the framework has to be excluded rather than just left unused: its headers
+    # pull in tft.h as soon as CONFIG_HAVE_DISPLAY is set, whichever renderer
+    # that display happens to use.
+    list(APPEND EXCLUDE_COMPONENTS screen-framework)
+endif()
+
+# Compute project (output binary) name from the device selection.
+# ALL_DEVICES_ENABLED_DEVICES and ALL_DEVICES_APP_NAME may be passed as -D flags;
+# this mirrors the three-way logic in enabled_devices.cmake / enabled_devices.gni.
+if(ALL_DEVICES_APP_NAME)
+    set(_all_devices_project_name "${ALL_DEVICES_APP_NAME}")
+elseif(ALL_DEVICES_ENABLED_DEVICES)
+    set(_all_devices_project_name "example-device-app")
+else()
+    set(_all_devices_project_name "all-devices-app")
+endif()
+
+# NOTE: esp_example.sh build wants to find the output name and generally uses
+#       the result of parsing `project(<NAME>)`. This does NOT work here, so we
+#       provide the comments below for choices to use.
+#
+# esp_example:project_name_choice: all-devices-app
+# esp_example:project_name_choice: example-device-app
+project(${_all_devices_project_name})
 
 # C++17 is required for the code-driven data model.
 idf_build_set_property(CXX_COMPILE_OPTIONS "-std=gnu++17;-Os;-DCHIP_HAVE_CONFIG_H" APPEND)
@@ -50,5 +92,10 @@ idf_build_set_property(COMPILE_OPTIONS "-Wno-error=maybe-uninitialized" APPEND)
 
 # -Werror=uninitialized will cause an error in "src/lib/support/LambdaBridge.h"
 idf_build_set_property(COMPILE_OPTIONS "-Wno-error=uninitialized" APPEND)
+
+# Designated initializers that leave trailing members to their defaults are used
+# throughout the code-driven data model. GCC 16 (ESP-IDF 6.2) warns on them under
+# -Wextra; the GN build of the CHIP library already passes this flag.
+idf_build_set_property(COMPILE_OPTIONS "-Wno-missing-field-initializers" APPEND)
 
 flashing_script()

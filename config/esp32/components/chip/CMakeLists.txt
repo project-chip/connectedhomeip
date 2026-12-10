@@ -31,7 +31,11 @@ endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/ota-image.cmake)
 
-set(CHIP_REQUIRE_COMPONENTS esp_eth freertos lwip bt mbedtls fatfs app_update console openthread nvs_flash spi_flash mdns)
+# wpa_supplicant is here for esp_eap_client.h, which the Wi-Fi PDC support in
+# src/platform/ESP32 needs. It is listed unconditionally because the requirements have to be
+# identical during CMake's early expansion pass, where CONFIG_* is not yet available.
+set(CHIP_REQUIRE_COMPONENTS esp_eth freertos lwip bt mbedtls fatfs app_update console openthread nvs_flash spi_flash mdns
+                            wpa_supplicant)
 
 if (NOT CMAKE_BUILD_EARLY_EXPANSION)
     if (CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE)
@@ -84,7 +88,6 @@ if (IDF_VERSION_MAJOR GREATER_EQUAL 6)
     chip_gn_arg_append("chip_crypto"                    "\"psa\"")
     # keep using older mbedTLS APIs for spake2p, PSA driver for PSA_ALG_SPAKE2P_MATTER is not yet available in mbedtls v4.x
     chip_gn_arg_append("chip_crypto_spake2p"            "\"mbedtls\"")
-    chip_gn_arg_bool("chip_crypto_psa_aead_single_part" "true")
 endif()
 
 # If ccache was enabled by IDF and the ccache executable was found,
@@ -192,6 +195,9 @@ elseif(CONFIG_CHIP_MEM_ALLOC_MODE_DEFAULT)
 endif()
 
 if(CONFIG_ENABLE_PW_RPC)
+    # ESP-IDF headers use GCC extensions such as #include_next that fail under
+    # -Wpedantic in pw_build.internal_strict_warnings.
+    set(pw_build_WARNINGS pw_build.strict_warnings CACHE STRING "" FORCE)
     string(APPEND chip_gn_args "import(\"//build_overrides/pigweed.gni\")\n")
     chip_gn_arg_append("remove_default_configs"             "[\"//third_party/connectedhomeip/third_party/pigweed/repo/pw_build:toolchain_cpp_standard\"]")
     chip_gn_arg_append("chip_build_pw_rpc_lib"              "true")
@@ -260,6 +266,15 @@ if (CONFIG_ENABLE_MATTER_OVER_THREAD)
     endif()
 else()
     chip_gn_arg_append("chip_enable_thread"                     "false")
+endif()
+
+if (CONFIG_CHIP_USE_OT_ENDPOINT)
+    chip_gn_arg_append("chip_system_config_use_openthread_inet_endpoints" "true")
+    chip_gn_arg_append("chip_openthread_target"                  "\"//:openthread\"")
+    chip_gn_arg_append("chip_with_lwip"                         "false")
+else()
+    chip_gn_arg_append("chip_system_config_use_openthread_inet_endpoints" "false")
+    chip_gn_arg_append("chip_with_lwip"                         "true")
 endif()
 
 if (CONFIG_OPENTHREAD_FTD)
@@ -340,6 +355,10 @@ if (CONFIG_USE_ESP32_ECDSA_PERIPHERAL)
     chip_gn_arg_append("chip_use_esp32_ecdsa_peripheral" "true")
 endif()
 
+if (CONFIG_SECURE_ENABLE_TEE)
+    chip_gn_arg_append("chip_enable_esp32_tee" "true")
+endif()
+
 if (CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS)
     target_include_directories(${COMPONENT_LIB} INTERFACE "${CHIP_ROOT}/src/tracing/esp32_diagnostics/include")
 endif()
@@ -354,6 +373,10 @@ endif()
 
 if (CONFIG_CHIP_ENABLE_GROUPCAST)
 chip_gn_arg_bool("chip_config_enable_groupcast" CONFIG_CHIP_ENABLE_GROUPCAST)
+endif()
+
+if (CONFIG_CHIP_DEVICE_ENABLE_THREAD_MESHCOP)
+chip_gn_arg_bool("chip_device_config_enable_thread_meshcop" CONFIG_CHIP_DEVICE_ENABLE_THREAD_MESHCOP)
 endif()
 
 set(args_gn_input "${CMAKE_CURRENT_BINARY_DIR}/args.gn.in")
@@ -372,6 +395,17 @@ set(filter_out "-DHAVE_CONFIG_H" "-DIDF_VER=\\\"${idf_ver}\\\"" )
 list(APPEND filter_out "-Iconfig")
 idf_build_get_property(config_dir CONFIG_DIR)
 target_compile_options(${COMPONENT_LIB} PRIVATE "-I${config_dir}")
+
+# GN generates dependencies with -MMD. Some ESP-IDF system headers include
+# sdkconfig.h before Matter's platform configuration headers do, which causes
+# GCC to omit sdkconfig.h from the dependency file. Force it to be included
+# first so Kconfig changes rebuild the affected Matter sources.
+target_compile_options(${COMPONENT_LIB} PRIVATE "-include${config_dir}/sdkconfig.h")
+
+if (CONFIG_CHIP_USE_OT_ENDPOINT)
+    idf_component_get_property(openthread_dir openthread COMPONENT_DIR)
+    target_compile_options(${COMPONENT_LIB} PRIVATE "-I${openthread_dir}/private_include")
+endif()
 
 if(filter_out)
     set(filter_arg "--filter-out=${filter_out}")
@@ -450,6 +484,32 @@ target_include_directories(${COMPONENT_LIB} PRIVATE
     "${freertos_dir}/include/freertos"
     "${freertos_dir}/FreeRTOS-Kernel/include/freertos")
 
+# ESP32TEEOpKey.cpp / ESP32TEEOperationalKeystore.cpp (and, on the PBKDF2 DAC path,
+# ESP32SecureCertDACProvider.cpp) include esp_tee_sec_storage.h, owned by the tee_sec_storage
+# component (an esp_tee subproject component that is not in this component's REQUIRES). The
+# operational keystore is compiled whenever CONFIG_SECURE_ENABLE_TEE is set, so add the include
+# dir to the gn compile path under that condition. A config-gated PRIV_REQUIRES is unreliable
+# here: CONFIG_* is unset during IDF's early-expansion pass when REQUIRES is resolved, so inject
+# the dir directly instead.
+if (CONFIG_SECURE_ENABLE_TEE)
+    # tee_sec_storage lives under esp_tee/subproject and is NOT auto-discovered just because
+    # CONFIG_SECURE_ENABLE_TEE is set; the app must add it to the build (the bundled lighting-app
+    # does this from EXTRA_COMPONENT_DIRS when its sdkconfig defaults enable TEE). Check the build's
+    # component list first and fail with an actionable message if it is absent: calling
+    # idf_component_get_property on an undiscovered component aborts with a bare
+    # "Failed to resolve component 'tee_sec_storage'" that hides the real cause.
+    idf_build_get_property(build_components BUILD_COMPONENTS)
+    if (NOT "tee_sec_storage" IN_LIST build_components)
+        message(FATAL_ERROR
+                "CONFIG_SECURE_ENABLE_TEE is set but the 'tee_sec_storage' component was not found. "
+                "Add it to the application's EXTRA_COMPONENT_DIRS, e.g. "
+                "\"$ENV{IDF_PATH}/components/esp_tee/subproject/components/tee_sec_storage\" "
+                "(see examples/lighting-app/esp32/CMakeLists.txt).")
+    endif()
+    idf_component_get_property(tee_sec_storage_dir tee_sec_storage COMPONENT_DIR)
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${tee_sec_storage_dir}/include")
+endif()
+
 target_include_directories(${COMPONENT_LIB} INTERFACE
     "${CHIP_ROOT}/src/platform/ESP32"
     "${CHIP_ROOT}/src/platform/OpenThread"
@@ -475,12 +535,13 @@ elseif("mdns" IN_LIST build_components)
     list(APPEND matter_requires mdns)
 endif()
 
-if (CONFIG_OPENTHREAD_BORDER_ROUTER)
-    list(APPEND matter_requires espressif__esp_rcp_update)
-endif()
-
 if (CONFIG_SEC_CERT_DAC_PROVIDER)
     list(APPEND matter_requires espressif__esp_secure_cert_mgr)
+endif()
+
+if (CONFIG_SECURE_ENABLE_TEE)
+    # Links esp_tee_sec_storage_* used by the operational keystore and the PBKDF2 TEE-DAC path.
+    list(APPEND matter_requires tee_sec_storage)
 endif()
 
 if (CONFIG_ENABLE_ENCRYPTED_OTA)
@@ -491,8 +552,10 @@ if (CONFIG_ENABLE_DELTA_OTA)
     list(APPEND matter_requires espressif__esp_delta_ota)
 endif()
 
-add_prebuilt_library(matterlib "${CMAKE_CURRENT_BINARY_DIR}/lib/libCHIP.a"
-                     REQUIRES ${matter_requires})
+if(NOT TARGET matterlib)
+    add_prebuilt_library(matterlib "${CMAKE_CURRENT_BINARY_DIR}/lib/libCHIP.a"
+                         REQUIRES ${matter_requires})
+endif()
 
 target_link_libraries(${COMPONENT_LIB} INTERFACE -Wl,--start-group
                                                 ${chip_libraries}

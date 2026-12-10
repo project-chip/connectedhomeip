@@ -19,16 +19,51 @@
 #include <clusters/push-av-stream-transport/push-av-stream-manager.h>
 #include <ctime>
 #include <filesystem>
+#include <lib/support/CHIPMem.h>
+#include <lib/support/DefaultStorageKeyAllocator.h>
+#include <platform/KeyValueStoreManager.h>
+#include <platform/PlatformManager.h>
 #include <pushav-transport.h>
 #include <time.h>
 
 using namespace chip::app::Clusters::PushAvStreamTransport;
+using chip::DeviceLayer::PersistedStorage::KeyValueStoreMgr;
 
-PushAVTransport::PushAVTransport(const TransportOptionsStruct & transportOptions, const uint16_t connectionID,
-                                 AudioStreamStruct & audioStreamParams, VideoStreamStruct & videoStreamParams) :
+namespace {
+
+// Connection IDs are unique only within one Push AV Stream Transport cluster, so the key includes its endpoint.
+chip::StorageKeyName SessionNumberKey(chip::EndpointId endpointId, uint16_t connectionID)
+{
+    return chip::StorageKeyName::Formatted("cam/pavst/%x/%x/sn", endpointId, connectionID);
+}
+
+struct TransportStartedEvent
+{
+    chip::app::Clusters::PushAvStreamTransportServer * server;
+    uint16_t connectionID;
+    TransportTriggerTypeEnum triggerType;
+    chip::Optional<TriggerActivationReasonEnum> activationReason;
+    uint64_t sessionNumber;
+};
+
+// Runs on the CHIP thread through PlatformMgr().ScheduleWork(); takes ownership of the TransportStartedEvent.
+void NotifyTransportStartedOnChipThread(intptr_t arg)
+{
+    auto * event = reinterpret_cast<TransportStartedEvent *>(arg);
+    event->server->NotifyTransportStarted(event->connectionID, event->triggerType, event->activationReason,
+                                          chip::MakeOptional(event->sessionNumber));
+    chip::Platform::Delete(event);
+}
+
+} // namespace
+
+PushAVTransport::PushAVTransport(const TransportOptionsStruct & transportOptions, chip::EndpointId endpointId,
+                                 const uint16_t connectionID, AudioStreamStruct & audioStreamParams,
+                                 VideoStreamStruct & videoStreamParams) :
     mAudioStreamParams(audioStreamParams),
     mVideoStreamParams(videoStreamParams)
 {
+    mEndpointId                        = endpointId;
     mConnectionID                      = connectionID;
     mTransportStatus                   = TransportStatusEnum::kInactive;
     mBlindStartTime                    = std::chrono::steady_clock::time_point();
@@ -49,6 +84,24 @@ PushAVTransport::PushAVTransport(const TransportOptionsStruct & transportOptions
 
     std::filesystem::path outputPath = std::filesystem::path("/tmp") / uniqueDirName;
     mClipInfo.mOutputPath            = outputPath.string();
+
+    if (!CanPersistSessionNumber())
+    {
+        ChipLogError(Camera, "Transport[%u] has no endpoint, SessionNumber is not persisted", connectionID);
+        return;
+    }
+
+    uint64_t storedSessionNumber = 0;
+
+    CHIP_ERROR err = KeyValueStoreMgr().Get(SessionNumberKey(endpointId, connectionID).KeyName(), &storedSessionNumber);
+    if (err == CHIP_NO_ERROR)
+    {
+        mSessionNumber = storedSessionNumber;
+    }
+    else if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        ChipLogError(Camera, "Transport[%u] Failed to load SessionNumber: %" CHIP_ERROR_FORMAT, connectionID, err.Format());
+    }
 }
 
 const char * GetAudioCodecName(int codecId)
@@ -152,9 +205,8 @@ CHIP_ERROR PushAVTransport::ConfigureRecorderSettings(const TransportOptionsStru
     }
 
     // Codecs are valid, proceed with configuration
-    mClipInfo.mHasAudio      = (transportOptions.audioStreams.HasValue() || transportOptions.audioStreamID.HasValue());
-    mClipInfo.mHasVideo      = (transportOptions.videoStreams.HasValue() || transportOptions.videoStreamID.HasValue());
-    mSessionStartedTimestamp = std::chrono::system_clock::time_point();
+    mClipInfo.mHasAudio = (transportOptions.audioStreams.HasValue() || transportOptions.audioStreamID.HasValue());
+    mClipInfo.mHasVideo = (transportOptions.videoStreams.HasValue() || transportOptions.videoStreamID.HasValue());
 
     mClipInfo.mUrl         = std::string(transportOptions.url.data(), transportOptions.url.size());
     mClipInfo.mTriggerType = static_cast<int>(transportOptions.triggerOptions.triggerType);
@@ -177,10 +229,11 @@ CHIP_ERROR PushAVTransport::ConfigureRecorderSettings(const TransportOptionsStru
     }
     if (transportOptions.containerOptions.CMAFContainerOptions.HasValue())
     {
-        mClipInfo.mTrackName         = std::string(transportOptions.containerOptions.CMAFContainerOptions.Value().trackName.data(),
-                                                   transportOptions.containerOptions.CMAFContainerOptions.Value().trackName.size());
-        mClipInfo.mChunkDurationMs   = transportOptions.containerOptions.CMAFContainerOptions.Value().chunkDuration;
-        mClipInfo.mSegmentDurationMs = transportOptions.containerOptions.CMAFContainerOptions.Value().segmentDuration;
+        const auto & cmafOptions     = transportOptions.containerOptions.CMAFContainerOptions.Value();
+        mClipInfo.mTrackName         = std::string(cmafOptions.trackName.Value().data(), cmafOptions.trackName.Value().size());
+        mClipInfo.mChunkDurationMs   = cmafOptions.chunkDuration;
+        mClipInfo.mSegmentDurationMs = cmafOptions.segmentDuration;
+        mClipInfo.mUploadManifest    = cmafOptions.CMAFInterface != CMAFInterfaceEnum::kInterface1;
     }
 
     mTransportTriggerType = transportOptions.triggerOptions.triggerType;
@@ -261,8 +314,9 @@ CHIP_ERROR PushAVTransport::ConfigureRecorderSettings(const TransportOptionsStru
 
     PrintTransportSettings(mClipInfo, mAudioInfo, mVideoInfo);
     UpdateSendFlags();
-    ChipLogProgress(Camera, "Transport[%u] Session[%lu] ConfigureRecorderSettings success - Track=%s HasVideo=%s HasAudio=%s",
-                    mConnectionID, mSessionNumber, mClipInfo.mTrackName.c_str(), mClipInfo.mHasVideo ? "true" : "false",
+    ChipLogProgress(Camera,
+                    "Transport[%u] Session[%" PRIu64 "] ConfigureRecorderSettings success - Track=%s HasVideo=%s HasAudio=%s",
+                    mConnectionID, mSessionNumber.load(), mClipInfo.mTrackName.c_str(), mClipInfo.mHasVideo ? "true" : "false",
                     mClipInfo.mHasAudio ? "true" : "false");
 
     return CHIP_NO_ERROR;
@@ -272,14 +326,13 @@ void PushAVTransport::InitializeRecorder()
 {
     if (mRecorder.get() == nullptr)
     {
-        mSessionStartedTimestamp = std::chrono::system_clock::time_point();
         mClipInfo.mSessionNumber = mSessionNumber;
         mRecorder                = std::make_unique<PushAVClipRecorder>(mClipInfo, mAudioInfo, mVideoInfo, mUploader.get());
         mRecorder->SetFabricIndex(mFabricIndex);
         mRecorder->SetPushAvStreamTransportServer(mPushAvStreamTransportServer);
         mRecorder->SetConnectionInfo(mConnectionID, mTransportTriggerType,
                                      chip::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum>());
-        ChipLogProgress(Camera, "PushAVTransport, Initialize Recorder done !!! FabricIdx: %u Session Id: %ld", mFabricIndex,
+        ChipLogProgress(Camera, "PushAVTransport, Initialize Recorder done !!! FabricIdx: %u Session Id: %" PRId64 "", mFabricIndex,
                         mClipInfo.mSessionNumber);
     }
     else
@@ -292,6 +345,11 @@ PushAVTransport::~PushAVTransport()
 {
     mCanSendVideo = false;
     mCanSendAudio = false;
+
+    if (mRecorder)
+    {
+        mRecorder->mDeinitializeRecorder = true;
+    }
 
     mRecorder.reset();
     mUploader.reset();
@@ -343,10 +401,7 @@ bool PushAVTransport::HandleTriggerDetected()
     if (!mPreviousActivationByManualTrigger && !mCurrentActivationByManualTrigger &&
         InBlindPeriod(mBlindStartTime, mClipInfo.mBlindDurationS, now))
     {
-        ChipLogError(Camera,
-                     "PushAVTransport command/motion transport trigger received but ignored due to blind period. Clip duration "
-                     "[%d seconds]",
-                     mRecorder->mClipInfo.mMotionDetectedDurationS);
+        ChipLogError(Camera, "PushAVTransport command/motion transport trigger received but ignored due to blind period");
         return false;
     }
 
@@ -388,17 +443,20 @@ bool PushAVTransport::HandleTriggerDetected()
     // Use the current motion detected duration which represents when this recording session will end
     mBlindStartTime = mClipInfo.mActivationTime + std::chrono::seconds(mClipInfo.mMotionDetectedDurationS);
 
-    if (mRecorder.get() != nullptr)
     {
-        mRecorder->mClipInfo.mMotionDetectedDurationS = mClipInfo.mMotionDetectedDurationS;
-        if (!mRecorder->GetRecorderStatus())
+        std::lock_guard<std::mutex> lock(mRecorderMutex);
+        if (mRecorder.get() != nullptr)
         {
-            mRecorder->SetConnectionInfo(mConnectionID, mTransportTriggerType, mActivationReason);
-            // Initiate recording if the recorder is not currently recording
-            StartRecordingAndStreaming();
+            mRecorder->mClipInfo.mMotionDetectedDurationS = mClipInfo.mMotionDetectedDurationS;
+            if (!mRecorder->GetRecorderStatus())
+            {
+                mRecorder->SetConnectionInfo(mConnectionID, mTransportTriggerType, mActivationReason);
+                // Initiate recording if the recorder is not currently recording
+                StartRecordingAndStreaming();
+            }
         }
+        return true;
     }
-    return true;
 }
 
 void PushAVTransport::StartRecordingAndStreaming()
@@ -409,23 +467,79 @@ void PushAVTransport::StartRecordingAndStreaming()
         mManager->ResetTransportSinkStateForTransport(this);
     }
 
-    mRecorder->mClipInfo.mSessionNumber = mClipInfo.mSessionNumber;
+    mRecorder->WaitForWorkerExit();
+    uint64_t sessionNumber = StartNewSession();
+    // A recorder that fails at once queues PushTransportEnd for this session, so Begin is queued before it starts.
+    if (mTransportStatus == TransportStatusEnum::kActive)
+    {
+        ChipLogDetail(Camera, "Ready to stream");
+        GeneratePushTransportBeginEvent(sessionNumber);
+    }
     mRecorder->Start();
     mStreaming = true;
     UpdateSendFlags();
-    if (IsStreaming() && (mTransportTriggerType != TransportTriggerTypeEnum::kCommand))
+}
+
+uint64_t PushAVTransport::StartNewSession()
+{
+    uint64_t sessionNumber              = ++mSessionNumber;
+    mSessionStartedTimestamp            = std::chrono::system_clock::now();
+    mClipInfo.mSessionNumber            = sessionNumber;
+    mRecorder->mClipInfo.mSessionNumber = sessionNumber;
+
+    if (CanPersistSessionNumber())
     {
-        ChipLogDetail(Camera, "Ready to stream");
-        GeneratePushTransportBeginEvent();
+        // A failed write is only logged. After a reboot the transport then starts from the last stored number, or from 1 if
+        // none was stored, so output folders and session numbers from before the reboot can be reused.
+        CHIP_ERROR err = KeyValueStoreMgr().Put(SessionNumberKey(mEndpointId, mConnectionID).KeyName(), sessionNumber);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Camera, "Transport[%u] Failed to persist SessionNumber %" PRIu64 ": %" CHIP_ERROR_FORMAT, mConnectionID,
+                         sessionNumber, err.Format());
+        }
+    }
+
+    ChipLogProgress(Camera, "Transport[%u] Session[%" PRIu64 "] SESSION_STARTED Track=%s", mConnectionID, sessionNumber,
+                    mClipInfo.mTrackName.c_str());
+    return sessionNumber;
+}
+
+void PushAVTransport::ClearPersistedSessionNumber()
+{
+    VerifyOrReturn(CanPersistSessionNumber());
+
+    CHIP_ERROR err = KeyValueStoreMgr().Delete(SessionNumberKey(mEndpointId, mConnectionID).KeyName());
+    if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        ChipLogError(Camera, "Transport[%u] Failed to delete SessionNumber: %" CHIP_ERROR_FORMAT, mConnectionID, err.Format());
     }
 }
 
-void PushAVTransport::GeneratePushTransportBeginEvent()
+void PushAVTransport::GeneratePushTransportBeginEvent(uint64_t sessionNumber)
 {
+    ChipLogProgress(
+        Camera, "GeneratePushTransportBeginEvent: connectionID=%u, triggerType=%u, mCurrentActivationByManualTrigger=%s",
+        mConnectionID, static_cast<uint16_t>(mTransportTriggerType), mCurrentActivationByManualTrigger ? "true" : "false");
+
     if (mPushAvStreamTransportServer != nullptr)
     {
-        // mActivationReason is optional - if not set, it defaults to empty value
-        mPushAvStreamTransportServer->NotifyTransportStarted(mConnectionID, mTransportTriggerType, mActivationReason);
+        // Posted to the CHIP event queue, like PushTransportEnd, so the events are reported in the order they happen even
+        // when a session starts on the media thread.
+        auto * event = chip::Platform::New<TransportStartedEvent>(TransportStartedEvent{
+            mPushAvStreamTransportServer, mConnectionID, mTransportTriggerType, mActivationReason, sessionNumber });
+
+        CHIP_ERROR err = CHIP_ERROR_NO_MEMORY;
+        if (event != nullptr)
+        {
+            err = chip::DeviceLayer::PlatformMgr().ScheduleWork(NotifyTransportStartedOnChipThread,
+                                                                reinterpret_cast<intptr_t>(event));
+        }
+        if (err != CHIP_NO_ERROR)
+        {
+            chip::Platform::Delete(event);
+            ChipLogError(Camera, "Failed to schedule PushTransportBegin for connection %u: %" CHIP_ERROR_FORMAT, mConnectionID,
+                         err.Format());
+        }
     }
     else
     {
@@ -482,12 +596,13 @@ void PushAVTransport::TriggerTransport(TriggerActivationReasonEnum activationRea
     ChipLogProgress(Camera, "PushAVTransport trigger transport, activation reason: [%u], ZoneIds count: [%zu], Sensitivity: [%d]",
                     (uint16_t) activationReason, zoneIds.size(), sensitivity);
 
-    // Handle edge case where zoneIds is empty
-    if (zoneIds.empty())
-    {
-        ChipLogProgress(Camera, "PushAVTransport trigger transport ignored - empty zoneIds list provided");
-        return;
-    }
+    // Handle edge case where zoneIds is empty - commenting this out for now. This logic is NOT per spec, and empty set
+    // of zoneIds simply means the entire frame, it is entirely valid.
+    // if (zoneIds.empty())
+    // {
+    //     ChipLogProgress(Camera, "PushAVTransport trigger transport ignored - empty zoneIds list provided");
+    //     return;
+    // }
 
     // For a single motion event with multiple zones, we need to check if any zone should trigger
     bool shouldProcessTrigger = false;
@@ -507,7 +622,8 @@ void PushAVTransport::TriggerTransport(TriggerActivationReasonEnum activationRea
     mActivationReason                 = chip::MakeOptional(activationReason);
 
     // Check if trigger should be processed based on transport type
-    if (mTransportTriggerType == TransportTriggerTypeEnum::kCommand)
+    if ((mTransportTriggerType == TransportTriggerTypeEnum::kCommand) ||
+        (mTransportTriggerType == TransportTriggerTypeEnum::kAmbientContext))
     {
         shouldProcessTrigger = true;
     }
@@ -568,6 +684,12 @@ void PushAVTransport::SetTLSCert(std::vector<uint8_t> bufferRootCert, std::vecto
     mCertBuffer.mClientCertBuffer       = bufferClientCert;
     mCertBuffer.mClientKeyBuffer        = bufferClientCertKey;
     mCertBuffer.mIntermediateCertBuffer = bufferIntermediateCerts;
+
+    // An active transport's uploader has its own copy of the certificates.
+    if (mUploader)
+    {
+        mUploader->setCertificateBuffer(mCertBuffer);
+    }
 }
 
 void PushAVTransport::SetTransportStatus(TransportStatusEnum status)
@@ -590,8 +712,10 @@ void PushAVTransport::SetTransportStatus(TransportStatusEnum status)
             mUploader->setCertificatePath(mCertPath);
             mUploader->Start();
         }
-        InitializeRecorder();
-
+        {
+            std::lock_guard<std::mutex> lock(mRecorderMutex);
+            InitializeRecorder();
+        }
         if (mTransportTriggerType == TransportTriggerTypeEnum::kContinuous)
         {
             mClipInfo.mMotionDetectedDurationS = 0;
@@ -631,7 +755,10 @@ void PushAVTransport::SetTransportStatus(TransportStatusEnum status)
         ChipLogProgress(Camera, "PushAVTransport transport status change requested to inactive");
         mStreaming = false; // Stop streaming
         UpdateSendFlags();
-        mRecorder.reset();
+        {
+            std::lock_guard<std::mutex> lock(mRecorderMutex);
+            mRecorder.reset();
+        }
         ChipLogProgress(Camera, "Recorder destruction done");
         // Clear activationTime for manual triggers when setting status to inactive
         if (mCurrentActivationByManualTrigger)
@@ -666,7 +793,8 @@ bool PushAVTransport::CanSendPacketsToRecorder()
 
     CheckAndUpdateSession();
 
-    if (mRecorder->mDeinitializeRecorder.load())
+    std::lock_guard<std::mutex> lock(mRecorderMutex);
+    if (mRecorder && mRecorder->mDeinitializeRecorder.load())
     {
         ChipLogProgress(Camera, "Current clip is completed, Next clip will start on trigger");
         mRecorder.reset(); // Redundant cleanup to make sure no dangling pointer left
@@ -758,15 +886,18 @@ CHIP_ERROR PushAVTransport::ModifyPushTransport(const TransportOptionsStorage & 
     {
         mStreaming = false;
         UpdateSendFlags();
-        mRecorder.reset();
-        InitializeRecorder();
+        {
+            std::lock_guard<std::mutex> lock(mRecorderMutex);
+            mRecorder.reset();
+            InitializeRecorder();
+        }
     }
     return CHIP_NO_ERROR;
 }
 
 bool PushAVTransport::GetBusyStatus()
 {
-    return (mUploader.get() != nullptr && mUploader->GetUploadQueueSize() > 0);
+    return (mUploader.get() != nullptr && mUploader->HasPendingUploads());
 }
 
 uint16_t PushAVTransport::GetPreRollLength()
@@ -776,36 +907,31 @@ uint16_t PushAVTransport::GetPreRollLength()
 
 void PushAVTransport::CheckAndUpdateSession()
 {
-    auto now = std::chrono::system_clock::now();
-
-    if (mSessionStartedTimestamp == std::chrono::system_clock::time_point())
-    {
-        mSessionStartedTimestamp = now;
-        mSessionNumber++;
-        ChipLogProgress(Camera, "Transport[%u] Session[%lu] SESSION_STARTED: First session initialized for Track=%s", mConnectionID,
-                        mSessionNumber, mClipInfo.mTrackName.c_str());
-        return;
-    }
-
-    auto elapsed = std::chrono::duration_cast<std::chrono::minutes>(now - mSessionStartedTimestamp).count();
+    auto elapsed =
+        std::chrono::duration_cast<std::chrono::minutes>(std::chrono::system_clock::now() - mSessionStartedTimestamp).count();
     if (elapsed >= kMaxSessionDurationMinutes)
     {
-        mSessionStartedTimestamp = now;
-
-        ChipLogProgress(Camera,
-                        "Transport[%u] Session[%lu] SESSION_INCREMENTED: Session duration limit reached (%d min). New session "
-                        "started. Track=%s",
-                        mConnectionID, mSessionNumber, kMaxSessionDurationMinutes, mClipInfo.mTrackName.c_str());
+        ChipLogProgress(
+            Camera, "Transport[%u] Session[%" PRIu64 "] Session duration limit reached (%d min). Starting a new session. Track=%s",
+            mConnectionID, mSessionNumber.load(), kMaxSessionDurationMinutes, mClipInfo.mTrackName.c_str());
         mStreaming = false;
         UpdateSendFlags();
-        mRecorder.reset();
 
+        // Held until the new recorder runs, so a trigger cannot see it stopped and start a second session.
+        std::lock_guard<std::mutex> lock(mRecorderMutex);
+        mRecorder.reset();
         InitializeRecorder();
+        uint64_t sessionNumber = StartNewSession();
+
         auto elapsedSeconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
                                                                                mRecorder->mClipInfo.mActivationTime)
                                   .count();
         mRecorder->mClipInfo.mElapsedTimeS = static_cast<uint16_t>(elapsedSeconds);
 
+        if (mTransportStatus == TransportStatusEnum::kActive)
+        {
+            GeneratePushTransportBeginEvent(sessionNumber);
+        }
         mRecorder->Start();
         mStreaming = true;
         UpdateSendFlags();

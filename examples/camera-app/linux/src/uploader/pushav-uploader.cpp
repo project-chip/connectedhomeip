@@ -18,6 +18,9 @@
 
 #include "pushav-uploader.h"
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -29,36 +32,85 @@
 #include <sys/stat.h>
 #include <vector>
 
+namespace {
+
+bool IsManifestFile(const std::string & path)
+{
+    const std::filesystem::path extension = std::filesystem::path(path).extension();
+    return extension == ".mpd" || extension == ".upload";
+}
+
+bool IsPastDeadline(std::optional<std::chrono::steady_clock::time_point> deadline)
+{
+    return deadline.has_value() && std::chrono::steady_clock::now() >= *deadline;
+}
+
+/// curl progress callback. clientp points to the uploader's shutdown deadline. A non-zero return makes curl stop the transfer
+/// with CURLE_ABORTED_BY_CALLBACK.
+int AbortTransferAfterShutdownDeadline(void * clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+    const auto * shutdownDeadline = static_cast<const std::atomic<std::chrono::steady_clock::time_point> *>(clientp);
+    return std::chrono::steady_clock::now() >= shutdownDeadline->load() ? 1 : 0;
+}
+
+} // namespace
+
 PushAVUploader::PushAVUploader() : mIsRunning(false) {}
 
 PushAVUploader::~PushAVUploader()
 {
-    std::pair<std::string, std::string> lastUploadJob;
+    const auto deadline = std::chrono::steady_clock::now() + kDrainTimeout;
+    // Files upload in queue order, because a manifest describes the segments queued before it. A manifest queued last keeps
+    // kMinDrainTransferTime at the end of the drain, so a slow backlog drops segments rather than that manifest.
+    auto earlierFilesDeadline = deadline;
     {
         std::lock_guard<std::mutex> lock(mQueueMutex);
-        while (mAvData.size() > 1)
+        mAcceptingData = false;
+        if (!mAvData.empty() && IsManifestFile(mAvData.back().first))
         {
-            mAvData.pop();
-        }
-
-        if (!mAvData.empty())
-        {
-            lastUploadJob = std::move(mAvData.front());
-            mAvData.pop();
+            earlierFilesDeadline = deadline - kMinDrainTransferTime;
         }
     }
+    mShutdownDeadline = earlierFilesDeadline;
 
-    if (!lastUploadJob.first.empty() && !lastUploadJob.second.empty())
-    {
-        const std::filesystem::path filePath(lastUploadJob.first);
-
-        if (filePath.extension() == ".mpd")
-        {
-            UploadData(lastUploadJob);
-        }
-    }
-
+    // Join the worker first so that no other thread is in UploadData while the queue is drained here.
     Stop();
+
+    std::vector<std::pair<std::string, std::string>> uploadJobs;
+    {
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        while (!mAvData.empty())
+        {
+            uploadJobs.push_back(std::move(mAvData.front()));
+            mAvData.pop();
+        }
+    }
+
+    const bool hasTrailingManifest = !uploadJobs.empty() && IsManifestFile(uploadJobs.back().first);
+    const size_t earlierFileCount  = hasTrailingManifest ? uploadJobs.size() - 1 : uploadJobs.size();
+    for (size_t i = 0; i < earlierFileCount; ++i)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= earlierFilesDeadline)
+        {
+            ChipLogError(Camera, "Uploader drain deadline passed, dropping %zu queued files, first dropped: %s",
+                         earlierFileCount - i, uploadJobs[i].first.c_str());
+            break;
+        }
+        if (!uploadJobs[i].first.empty() && !uploadJobs[i].second.empty())
+        {
+            // Split the time left across the files left, so that one slow transfer cannot use the whole budget.
+            const auto filesLeft = static_cast<std::chrono::steady_clock::rep>(earlierFileCount - i);
+            const auto share     = std::max((earlierFilesDeadline - now) / filesLeft, kMinDrainTransferTime);
+            UploadData(std::move(uploadJobs[i]), std::min(earlierFilesDeadline, now + share));
+        }
+    }
+
+    if (hasTrailingManifest && !uploadJobs.back().second.empty())
+    {
+        mShutdownDeadline = deadline;
+        UploadData(std::move(uploadJobs.back()), deadline);
+    }
 }
 
 // Helper function to convert certificate from DER format to PEM format
@@ -190,6 +242,7 @@ void PushAVUploader::ProcessQueue()
             {
                 uploadJob = std::move(mAvData.front());
                 mAvData.pop();
+                mUploadInProgress = true;
             }
         }
         if (!uploadJob.first.empty() && !uploadJob.second.empty())
@@ -200,6 +253,9 @@ void PushAVUploader::ProcessQueue()
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
+
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        mUploadInProgress = false;
     }
 }
 
@@ -228,6 +284,11 @@ void PushAVUploader::AddUploadData(const std::string & filename, const std::stri
 {
     ChipLogProgress(Camera, "Added file name %s to queue", filename.c_str());
     std::lock_guard<std::mutex> lock(mQueueMutex);
+    if (!mAcceptingData)
+    {
+        ChipLogError(Camera, "Uploader is shutting down, not queuing %s", filename.c_str());
+        return;
+    }
     auto data = std::make_pair(filename, url);
     mAvData.push(data);
 }
@@ -318,33 +379,50 @@ std::string ProcessM4SUploadPath(std::string path, const std::vector<std::string
         }
     }
 
-    // Update segment number by adding 1000
-    const auto segmentPos = result.find("segment_");
-    if (segmentPos != std::string::npos)
+    // FFmpeg names segment files starting from 0001, but the spec requires segment
+    // numbering to start from 1001. Add offset of 1000 to convert file segment
+    // numbers to spec-compliant segment numbers in the upload path.
+    // e.g., segment_0001.m4s on disk -> segment_1001.m4s on server
+    const std::string segPrefix = "segment_";
+    const auto segPos           = result.find(segPrefix);
+    if (segPos != std::string::npos)
     {
-        const auto numberStart = segmentPos + 8;
-        const auto m4sPos      = result.find(".m4s", numberStart);
-
-        if (m4sPos != std::string::npos && (m4sPos - numberStart) >= 4 && (m4sPos - numberStart) <= 5)
+        const auto numStart = segPos + segPrefix.length();
+        const auto numEnd   = result.find(".m4s", numStart);
+        if (numEnd != std::string::npos)
         {
-            const auto numberStr = result.substr(numberStart, 4);
-            char * endPtr;
-            const long originalNumber = std::strtol(numberStr.c_str(), &endPtr, 10);
-
-            if (endPtr == numberStr.c_str() || *endPtr != '\0' || originalNumber > INT_MAX || originalNumber < INT_MIN)
+            std::string numStr = result.substr(numStart, numEnd - numStart);
+            bool valid         = !numStr.empty();
+            for (char c : numStr)
             {
-                ChipLogError(Camera, "Invalid segment number format: %s", numberStr.c_str());
+                if (!std::isdigit(static_cast<unsigned char>(c)))
+                {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid)
+            {
+                char * endPtr = nullptr;
+                long segNum   = std::strtol(numStr.c_str(), &endPtr, 10);
+                // Per spec, SegmentNumber is uint16 (range 1001-65535). In practice,
+                // SegmentNumber will never exceed 9999 due to session duration limits
+                // (5 min max / 500ms min segment duration = ~600 segments max per session).
+                // Verify the parsed value is non-negative and that adding the +1000 offset
+                // won't exceed the spec's uint16 type limit.
+                if (endPtr == numStr.c_str() || segNum < 0 || segNum > UINT16_MAX - 1000)
+                {
+                    ChipLogError(Camera, "Segment number out of range: %s", numStr.c_str());
+                    return path;
+                }
+                segNum += 1000; // Offset: 1 -> 1001, 2 -> 1002, etc.
+                result.replace(numStart, numEnd - numStart, std::to_string(segNum));
+            }
+            else
+            {
+                ChipLogError(Camera, "Failed to parse segment number from path: %s", result.c_str());
                 return path;
             }
-
-            auto newNumber = static_cast<int>(originalNumber) + 1000;
-            if (newNumber > 9999)
-            {
-                ChipLogError(Camera, "Segment number overflow: %d", newNumber);
-                newNumber = 0;
-            }
-            const auto newNumberStr = std::string(4 - std::to_string(newNumber).length(), '0') + std::to_string(newNumber);
-            result.replace(numberStart, 4, newNumberStr);
         }
     }
 
@@ -352,7 +430,25 @@ std::string ProcessM4SUploadPath(std::string path, const std::vector<std::string
     return result;
 }
 
-void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
+CURLcode PushAVUploader::PerformUpload(CURL * curl, std::optional<std::chrono::steady_clock::time_point> deadline)
+{
+    if (deadline.has_value())
+    {
+        const auto remainingMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now()).count();
+        if (remainingMs <= 0)
+        {
+            ChipLogError(Camera, "Uploader drain deadline passed, skipping upload attempt");
+            return CURLE_OPERATION_TIMEDOUT;
+        }
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(remainingMs));
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(remainingMs));
+    }
+    return curl_easy_perform(curl);
+}
+
+void PushAVUploader::UploadData(std::pair<std::string, std::string> data,
+                                std::optional<std::chrono::steady_clock::time_point> deadline)
 {
     CURL * curl = curl_easy_init();
     if (!curl)
@@ -365,6 +461,7 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     if (!file)
     {
         ChipLogError(Camera, "Failed to open file %s", data.first.c_str());
+        curl_easy_cleanup(curl);
         return;
     }
     file.seekg(0, std::ios::end);
@@ -375,18 +472,13 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     {
         ChipLogError(Camera, "Failed to read file into buffer");
         file.close();
+        curl_easy_cleanup(curl);
         return;
     }
     file.close();
 
     PushAvUploadInfo upload;
-    upload.mData = (char *) std::malloc(size);
-    if (!upload.mData)
-    {
-        ChipLogError(Camera, "Failed to allocate memory for upload data");
-        return;
-    }
-    memcpy(upload.mData, buffer.data(), size);
+    upload.mData                = buffer.data();
     upload.mSize                = static_cast<long>(size);
     upload.mBytesRead           = 0;
     struct curl_slist * headers = nullptr;
@@ -397,7 +489,19 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     // Extract file extension from full path using std::filesystem
     std::filesystem::path filePath(data.first);
     std::filesystem::path extension = filePath.extension();
-    if (extension == ".mpd")
+    // .upload files are MPD snapshots named <manifest>.<snapshot number>.upload, uploaded as <manifest>
+    bool isUploadMpd    = (extension == ".upload");
+    bool isMpdExtension = (extension == ".mpd");
+    if (isUploadMpd)
+    {
+        const std::filesystem::path manifestPath = filePath.parent_path() / filePath.stem().stem();
+        if (manifestPath.extension() == ".mpd")
+        {
+            contentType = "application/dash+xml";
+            fullPath    = manifestPath.string();
+        }
+    }
+    else if (isMpdExtension)
     {
         contentType = "application/dash+xml"; // Manifest file
     }
@@ -424,6 +528,7 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     std::string rootCertPEM;
     std::string clientCertPEM;
     std::string derKeyToPemstr;
+    PushAVCertBuffer certBuffer;
     std::error_code ec;
     size_t sessionPos;
     CURLcode res;
@@ -452,7 +557,7 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_URL, fullUrl.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2_0);
-    curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
+    // curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, true);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(size));
@@ -461,17 +566,22 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     // TODO: The logic to provide DER-formatted certificates and keys in memory (blob) format to curl is currently unstable. As a
     // temporary workaround, PEM-format files are being provided as input to curl.
 
-    rootCertPEM   = DerCertToPem(mCertBuffer.mRootCertBuffer);
-    clientCertPEM = DerCertToPem(mCertBuffer.mClientCertBuffer);
-    if (!mCertBuffer.mIntermediateCertBuffer.empty())
+    {
+        std::lock_guard<std::mutex> lock(mCertMutex);
+        certBuffer = mCertBuffer;
+    }
+
+    rootCertPEM   = DerCertToPem(certBuffer.mRootCertBuffer);
+    clientCertPEM = DerCertToPem(certBuffer.mClientCertBuffer);
+    if (!certBuffer.mIntermediateCertBuffer.empty())
     {
         clientCertPEM.append("\n"); // Add newline separator between certs in PEM format
     }
-    for (size_t i = 0; i < mCertBuffer.mIntermediateCertBuffer.size(); ++i)
+    for (size_t i = 0; i < certBuffer.mIntermediateCertBuffer.size(); ++i)
     {
-        clientCertPEM.append(DerCertToPem(mCertBuffer.mIntermediateCertBuffer[i]) + "\n");
+        clientCertPEM.append(DerCertToPem(certBuffer.mIntermediateCertBuffer[i]) + "\n");
     }
-    derKeyToPemstr = ConvertECDSAPrivateKey_DER_to_PEM(mCertBuffer.mClientKeyBuffer);
+    derKeyToPemstr = ConvertECDSAPrivateKey_DER_to_PEM(certBuffer.mClientKeyBuffer);
 
     SaveCertToFile(rootCertPEM, "/tmp/root.pem");
     SaveCertToFile(clientCertPEM, "/tmp/dev.pem");
@@ -483,9 +593,9 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     curl_easy_setopt(curl, CURLOPT_SSLCERT, "/tmp/dev.pem");
     curl_easy_setopt(curl, CURLOPT_SSLKEY, "/tmp/dev.key");
 
-    //  curl_blob rootBlob   = { mCertBuffer.mRootCertBuffer.data(), mCertBuffer.mRootCertBuffer.size(), CURL_BLOB_COPY };
-    //  curl_blob clientBlob = { mCertBuffer.mClientCertBuffer.data(), mCertBuffer.mClientCertBuffer.size(), CURL_BLOB_COPY };
-    //  curl_blob keyBlob    = { mCertBuffer.mClientKeyBuffer.data(), mCertBuffer.mClientKeyBuffer.size(), CURL_BLOB_COPY };
+    //  curl_blob rootBlob   = { certBuffer.mRootCertBuffer.data(), certBuffer.mRootCertBuffer.size(), CURL_BLOB_COPY };
+    //  curl_blob clientBlob = { certBuffer.mClientCertBuffer.data(), certBuffer.mClientCertBuffer.size(), CURL_BLOB_COPY };
+    //  curl_blob keyBlob    = { certBuffer.mClientKeyBuffer.data(), certBuffer.mClientKeyBuffer.size(), CURL_BLOB_COPY };
 
     // curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &rootBlob);
     // curl_easy_setopt(curl, CURLOPT_SSLCERT_BLOB, &clientBlob);
@@ -499,13 +609,23 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
     curl_easy_setopt(curl, CURLOPT_READFUNCTION, PushAvUploadCb);
     curl_easy_setopt(curl, CURLOPT_READDATA, &upload);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, AbortTransferAfterShutdownDeadline);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, static_cast<void *>(&mShutdownDeadline));
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 
-    res = curl_easy_perform(curl);
+    res = PerformUpload(curl, deadline);
 
-    if (res != CURLE_OK)
+    if (res != CURLE_OK && (IsPastDeadline(deadline) || IsPastShutdownDeadline()))
+    {
+        ChipLogError(Camera, "CURL upload failed [%s] %s, deadline passed, not retrying", data.first.c_str(),
+                     curl_easy_strerror(res));
+    }
+    else if (res != CURLE_OK)
     {
         ChipLogError(Camera, "CURL upload failed [%s] %s, retrying...", data.first.c_str(), curl_easy_strerror(res));
-        res = curl_easy_perform(curl);
+        // The failed attempt may have sent part of the file, so the retry starts again from the beginning.
+        upload.mBytesRead = 0;
+        res               = PerformUpload(curl, deadline);
 
         if (res != CURLE_OK)
         {
@@ -518,7 +638,9 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
         ChipLogDetail(Camera, "CURL uploaded file  %s size: %zu", data.first.c_str(), static_cast<size_t>(size));
     }
 
-    if (extension != ".mpd")
+    // Delete file after upload, except for .mpd files which are kept (FFmpeg may still be writing).
+    // .upload files (modified MPD snapshots) are always deleted after upload.
+    if (!isMpdExtension || isUploadMpd)
     {
         if (!std::filesystem::remove(data.first, ec))
         {
@@ -532,11 +654,6 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data)
     }
 
 cleanup:
-    if (upload.mData)
-    {
-        std::free(upload.mData);
-        upload.mData = nullptr;
-    }
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
 }

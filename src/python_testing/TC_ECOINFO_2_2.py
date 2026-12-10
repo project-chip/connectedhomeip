@@ -31,7 +31,7 @@
 #       --commissioning-method on-network
 #       --discriminator 1234
 #       --passcode 20202021
-#       --string-arg th_server_app_path:${ALL_CLUSTERS_APP}
+#       --string-arg th_server_app_path:${ALL_DEVICES_APP}
 #       --string-arg dut_fsa_stdin_pipe:dut-fsa-stdin
 #       --trace-to json:${TRACE_TEST_JSON}.json
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
@@ -48,7 +48,7 @@
 #       --discriminator 1234
 #       --passcode 20202021
 #       --bool-arg unified_fabric_sync_app:true
-#       --string-arg th_server_app_path:${ALL_CLUSTERS_APP}
+#       --string-arg th_server_app_path:${ALL_DEVICES_APP}
 #       --string-arg dut_fsa_stdin_pipe:dut-fsa-stdin
 #       --trace-to json:${TRACE_TEST_JSON}.json
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
@@ -69,7 +69,7 @@ from matter.interaction_model import Status
 from matter.testing.apps import AppServerSubprocess
 from matter.testing.commissioning import SetupParameters
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 log = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ log = logging.getLogger(__name__)
 _DEVICE_TYPE_AGGREGATOR = 0x000E
 
 
-class TC_ECOINFO_2_2(MatterBaseTest):
+class TC_ECOINFO_2_2(MatterTestCommissionedDevice):
 
     def setup_class(self):
         super().setup_class()
@@ -136,7 +136,7 @@ class TC_ECOINFO_2_2(MatterBaseTest):
 
     def steps_TC_ECOINFO_2_2(self) -> list[TestStep]:
         return [
-            TestStep(0, "Commission DUT if not done", is_commissioning=True),
+            TestStep(0, "Commission DUT if not done"),
             TestStep(1, "Prepare"),
             TestStep("1a", "Read root endpoint's PartsList"),
             TestStep("1b", "For each endpoint in 1a read DeviceType list confirming aggregator endpoint exists"),
@@ -160,24 +160,25 @@ class TC_ECOINFO_2_2(MatterBaseTest):
 
     @async_test_body
     async def test_TC_ECOINFO_2_2(self):
-        dev_ctrl = self.default_controller
-        dut_node_id = self.dut_node_id
-
         # Commissioning - done
         self.step(0)
 
         self.step(1)
         self.step("1a")
-        root_node_endpoint = 0
-        root_part_list = await dev_ctrl.ReadAttribute(dut_node_id, [(root_node_endpoint, Clusters.Descriptor.Attributes.PartsList)])
+        ROOT_NODE_ENDPOINT = 0
+        parts_list_1a = await self.read_single_attribute_check_success(
+            cluster=Clusters.Descriptor,
+            attribute=Clusters.Descriptor.Attributes.PartsList,
+            endpoint=ROOT_NODE_ENDPOINT)
 
         self.step("1b")
-        set_of_endpoints_step_1 = set(root_part_list[root_node_endpoint]
-                                      [Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList])
+        set_of_endpoints_step_1 = set(parts_list_1a)
         list_of_aggregator_endpoints = []
         for endpoint in set_of_endpoints_step_1:
-            device_type_list_read = await dev_ctrl.ReadAttribute(dut_node_id, [(endpoint, Clusters.Descriptor.Attributes.DeviceTypeList)])
-            device_type_list = device_type_list_read[endpoint][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]
+            device_type_list = await self.read_single_attribute_check_success(
+                cluster=Clusters.Descriptor,
+                attribute=Clusters.Descriptor.Attributes.DeviceTypeList,
+                endpoint=endpoint)
             for device_type in device_type_list:
                 if device_type.deviceType == _DEVICE_TYPE_AGGREGATOR:
                     list_of_aggregator_endpoints.append(endpoint)
@@ -197,12 +198,14 @@ class TC_ECOINFO_2_2(MatterBaseTest):
                 self.dut_fsa_stdin.write(f"pairing onnetwork 2 {self.th_server_setup_params.passcode}\n")
             self.dut_fsa_stdin.flush()
             # Wait for the commissioning to complete.
-            await asyncio.sleep(5)
+            await asyncio.sleep(20)
 
         self.step("2b")
-        root_part_list_step_2 = await dev_ctrl.ReadAttribute(dut_node_id, [(root_node_endpoint, Clusters.Descriptor.Attributes.PartsList)])
-        set_of_endpoints_step_2 = set(
-            root_part_list_step_2[root_node_endpoint][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList])
+        parts_list_2b = await self.read_single_attribute_check_success(
+            cluster=Clusters.Descriptor,
+            attribute=Clusters.Descriptor.Attributes.PartsList,
+            endpoint=ROOT_NODE_ENDPOINT)
+        set_of_endpoints_step_2 = set(parts_list_2b)
 
         asserts.assert_true(set_of_endpoints_step_2.issuperset(set_of_endpoints_step_1), "Expected only new endpoints to be added")
         unique_endpoints_set = set_of_endpoints_step_2 - set_of_endpoints_step_1
@@ -211,8 +214,6 @@ class TC_ECOINFO_2_2(MatterBaseTest):
         self.step("2c")
         newly_added_endpoint = list(unique_endpoints_set)[0]
         await self.read_single_attribute_check_success(
-            dev_ctrl=dev_ctrl,
-            node_id=dut_node_id,
             endpoint=newly_added_endpoint,
             cluster=Clusters.EcosystemInformation,
             attribute=Clusters.EcosystemInformation.Attributes.DeviceDirectory,
@@ -220,8 +221,6 @@ class TC_ECOINFO_2_2(MatterBaseTest):
 
         self.step("2d")
         await self.read_single_attribute_check_success(
-            dev_ctrl=dev_ctrl,
-            node_id=dut_node_id,
             endpoint=newly_added_endpoint,
             cluster=Clusters.EcosystemInformation,
             attribute=Clusters.EcosystemInformation.Attributes.LocationDirectory,
@@ -243,9 +242,11 @@ class TC_ECOINFO_2_2(MatterBaseTest):
             await asyncio.sleep(2)
 
         self.step("3b")
-        root_part_list_step_3 = await dev_ctrl.ReadAttribute(dut_node_id, [(root_node_endpoint, Clusters.Descriptor.Attributes.PartsList)])
-        set_of_endpoints_step_3 = set(
-            root_part_list_step_3[root_node_endpoint][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList])
+        parts_list_3b = await self.read_single_attribute_check_success(
+            cluster=Clusters.Descriptor,
+            attribute=Clusters.Descriptor.Attributes.PartsList,
+            endpoint=ROOT_NODE_ENDPOINT)
+        set_of_endpoints_step_3 = set(parts_list_3b)
 
         asserts.assert_equal(set_of_endpoints_step_3, set_of_endpoints_step_1,
                              "Expected set of endpoints after removal to be identical to when test started")
@@ -253,8 +254,6 @@ class TC_ECOINFO_2_2(MatterBaseTest):
         self.step("3c")
         newly_added_endpoint = list(unique_endpoints_set)[0]
         await self.read_single_attribute_expect_error(
-            dev_ctrl=dev_ctrl,
-            node_id=dut_node_id,
             error=Status.UnsupportedEndpoint,
             endpoint=newly_added_endpoint,
             cluster=Clusters.EcosystemInformation,
@@ -263,8 +262,6 @@ class TC_ECOINFO_2_2(MatterBaseTest):
 
         self.step("3d")
         await self.read_single_attribute_expect_error(
-            dev_ctrl=dev_ctrl,
-            node_id=dut_node_id,
             error=Status.UnsupportedEndpoint,
             endpoint=newly_added_endpoint,
             cluster=Clusters.EcosystemInformation,

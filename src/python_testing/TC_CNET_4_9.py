@@ -15,23 +15,47 @@
 #    limitations under the License.
 #
 
+# See https://github.com/project-chip/connectedhomeip/blob/master/docs/testing/python.md#defining-the-ci-test-arguments
+# for details about the block below.
+
+# === BEGIN CI TEST ARGUMENTS ===
+# test-runner-runs:
+#   run1:
+#     app: ${ALL_DEVICES_BLE_WIFI_APP}
+#     factory-reset: true
+#     quiet: true
+#     app-ready-pattern: "APP STATUS: Starting event loop"
+#     app-args: --discriminator 3840 --KVS /tmp/cnet_4_9_kvs --ble-controller 0 --wifi --interface-id -1
+#     script-args: >
+#       --storage-path /tmp/cnet_4_9_admin_storage.json
+#       --commissioning-method ble-wifi
+#       --discriminator 3840
+#       --passcode 20202021
+#       --dut-node-id 0x12344321
+#       --endpoint 0
+#       --ble-controller 1
+#       --wifi-ssid MatterAP
+#       --wifi-passphrase MatterAPPassword
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+# === END CI TEST ARGUMENTS ===
+
 import logging
 
-import test_plan_support
 from mobly import asserts
+from support_modules import test_plan_support
 
 import matter.clusters as Clusters
 import matter.testing.matchers as matchers
 from matter.clusters.Types import NullValue
 from matter.testing.decorators import has_feature, run_if_endpoint_matches
 from matter.testing.matter_asserts import assert_non_empty_string, is_valid_bool_value
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 log = logging.getLogger(__name__)
 
 
-class TC_CNET_4_9(MatterBaseTest):
+class TC_CNET_4_9(MatterTestCommissionedDevice):
     """
     [TC-CNET-4.9] [Wi-Fi] Verification for RemoveNetwork Command [DUT-Server].
     Example Usage:
@@ -47,7 +71,7 @@ class TC_CNET_4_9(MatterBaseTest):
     def steps_TC_CNET_4_9(self):
         return [
             TestStep("Precondition", test_plan_support.commission_if_required(
-            ), "DUT is commissioned on wifi network provided in --wifi-ssid parameter; TH can communicate with the DUT", is_commissioning=True),
+            ), "DUT is commissioned on wifi network provided in --wifi-ssid parameter; TH can communicate with the DUT"),
             TestStep(1, "TH sends ArmFailSafe command to the DUT with ExpiryLengthSeconds set to 900.",
                      "Verify that DUT sends ArmFailSafeResponse command to the TH."),
             TestStep(2, "TH reads the Networks attribute list from the DUT on all endpoints (all network commissioning clusters).",
@@ -101,7 +125,7 @@ class TC_CNET_4_9(MatterBaseTest):
                      "Verify that DUT sends CommissioningCompleteResponse with the ErrorCode field set to OK (0)")
         ]
 
-    def def_TC_CNET_4_9(self):
+    def desc_TC_CNET_4_9(self):
         return '[TC-CNET-4.9] [Wi-Fi] Verification for RemoveNetwork Command [DUT-Server]'
 
     def pics_TC_CNET_4_9(self):
@@ -133,12 +157,12 @@ class TC_CNET_4_9(MatterBaseTest):
         connected_network_count = {}
         networks_dict = await self.read_single_attribute_all_endpoints(cluster=Clusters.NetworkCommissioning, attribute=Clusters.NetworkCommissioning.Attributes.Networks)
 
-        log.info(f"Networks by endpoint: {networks_dict}")
+        log.info("Networks by endpoint: %s", networks_dict)
 
         # Verify that there is a single connected network across ALL network commissioning clusters
         for ep in networks_dict:
-            connected_network_count[ep] = sum((x.connected for x in networks_dict[ep]))
-            log.info(f"Connected networks count by endpoint: {connected_network_count}")
+            connected_network_count[ep] = sum(x.connected for x in networks_dict[ep])
+            log.info("Connected networks count by endpoint: %s", connected_network_count)
             asserts.assert_equal(sum(connected_network_count.values()), 1,
                                  "Verify that only one entry has connected status as TRUE across ALL endpoints")
 
@@ -201,7 +225,7 @@ class TC_CNET_4_9(MatterBaseTest):
         # Verify that the Networks attribute list has 'NumNetworks' - 1 entries
         expected_num_networks = num_networks - 1
 
-        log.info(f"Network: {networks_after_removal}")
+        log.info("Network: %s", networks_after_removal)
 
         asserts.assert_equal(len(networks_after_removal), expected_num_networks,
                              f"Networks attribute list has {len(networks_after_removal)} entries instead of NumNetworks -1: {expected_num_networks} entries")
@@ -273,7 +297,7 @@ class TC_CNET_4_9(MatterBaseTest):
         # NetworkID is the hex representation of the ASCII values for the value provided in the `--wifi-ssid` parameter
         # Connected is of type bool and has the value true
 
-        log.info(f"Networks: {networks}")
+        log.info("Networks: %s", networks)
 
         for network in networks:
             asserts.assert_equal(network.networkID, ssid.encode(
@@ -325,7 +349,7 @@ class TC_CNET_4_9(MatterBaseTest):
 
         networks = await self.read_single_attribute_check_success(cluster=Clusters.NetworkCommissioning, attribute=Clusters.NetworkCommissioning.Attributes.Networks)
 
-        log.info(f"Networks: {networks}")
+        log.info("Networks: %s", networks)
 
         # Verify that the Networks attribute list has 'NumNetworks' - 1 entries and does NOT contain an entry with the NetworkID value provided in the `--wifi-ssid` parameter
         asserts.assert_equal(len(networks), num_networks - 1,

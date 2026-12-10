@@ -38,15 +38,16 @@ jobs:
             BUILD_TYPE: gn_cc32xx
 
         runs-on: ubuntu-latest
-        if: github.actor != 'restyled-io[bot]'
+        # Disabled until this platform moves to Mbed TLS 3.x: https://github.com/project-chip/connectedhomeip/issues/75278
+        if: false && github.actor != 'restyled-io[bot]'
 
         container:
-            image: ghcr.io/project-chip/chip-build-ti:181
+            image: ghcr.io/project-chip/chip-build-ti:215
             volumes:
                 - "/tmp/bloat_reports:/tmp/bloat_reports"
         steps:
             - name: Checkout
-              uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - name: Checkout submodules & Bootstrap
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
@@ -61,7 +62,7 @@ jobs:
               run: |
                   scripts/run_in_build_env.sh "\
                       ./scripts/build/build_examples.py  \
-                      --target cc32xx-lock --target cc32xx-air-purifier build \
+                      --target cc32xx-lock build \
                       --copy-artifacts-to out/artifacts \
                   "
             - name: Get lock app size stats
@@ -71,15 +72,13 @@ jobs:
                     out/artifacts/cc32xx-lock/chip-CC3235SF_LAUNCHXL-lock-example.out \
                     /tmp/bloat_reports/
 
-            - name: Get air purifier app size stats
-              run: |
-                  .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
-                    cc32xx CC3235SF_LAUNCHXL air-purifier \
-                    out/artifacts/cc32xx-air-purifier/chip-CC3235SF_LAUNCHXL-air-purifier-example.out \
-                    /tmp/bloat_reports/
-
             - name: Uploading Size Reports
               uses: ./.github/actions/upload-size-reports
               if: ${{ !env.ACT }}
               with:
                 platform-name: cc32xx
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}

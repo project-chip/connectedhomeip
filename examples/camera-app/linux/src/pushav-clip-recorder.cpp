@@ -17,16 +17,19 @@
  */
 
 #include "pushav-clip-recorder.h"
+#include <climits>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <lib/support/CHIPMem.h>
+#include <lib/support/CodeUtils.h>
+#include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/PlatformManager.h>
 #include <regex>
 #include <sys/stat.h>
 
-constexpr int kSegmentIdOffset       = 1000;
 constexpr int kMPDDefaultStartNumber = 1001;
 constexpr int kInitialSegmentId      = 1;
 
@@ -65,7 +68,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
     mClipInfo.mClipStartPTS = 0;
     mMetadataSet            = false;
     mDeinitializeRecorder   = false;
-    mUploadMPD              = true;
+    mUploadMPD              = mClipInfo.mUploadManifest;
     mCurrentClipStartPts    = AV_NOPTS_VALUE;
     currentPts              = AV_NOPTS_VALUE;
 
@@ -96,19 +99,32 @@ PushAVClipRecorder::~PushAVClipRecorder()
 {
     ChipLogDetail(Camera, "PushAVClipRecorder destructor called for sessionID: %" PRIu64 " Track name: %s",
                   mClipInfo.mSessionNumber, mClipInfo.mTrackName.c_str());
-    Stop();
+
+    // Ensure recording is properly stopped to send PushTransportEnd event
+    if (GetRecorderStatus())
+    {
+        Stop();
+    }
+
+    // Wait for the worker thread to finish if it's still running
     if (mWorkerThread.joinable())
     {
+        ChipLogProgress(Camera, "Waiting for worker thread to complete for connection %u", mConnectionID);
         mWorkerThread.join();
+        ChipLogProgress(Camera, "Worker thread completed for connection %u", mConnectionID);
     }
 
     std::filesystem::path mpdPath = mUploadFileBasePath / "index.mpd";
-    if (IsFileReadyForUpload(mpdPath))
+    if (mClipInfo.mUploadManifest && IsFileReadyForUpload(mpdPath))
     {
-        UpdateMPDParams(mpdPath);
-        ChipLogProgress(Camera, "Uploading final MPD: %s for track: %s, sessionID: %lu, connectionID: %u", mpdPath.c_str(),
-                        mClipInfo.mTrackName.c_str(), mClipInfo.mSessionNumber, mConnectionID);
-        CheckAndUploadFile(mpdPath.string());
+        const std::optional<std::string> finalMpdPath = UpdateMPDParams(mpdPath.string());
+        // Add SegmentTimeline to the MPD per spec
+        if (finalMpdPath.has_value() && FinalizeMPD(*finalMpdPath))
+        {
+            ChipLogProgress(Camera, "Uploading final MPD: %s for track: %s, sessionID: %" PRIu64 ", connectionID: %u",
+                            finalMpdPath->c_str(), mClipInfo.mTrackName.c_str(), mClipInfo.mSessionNumber, mConnectionID);
+            CheckAndUploadFile(*finalMpdPath);
+        }
     }
 }
 
@@ -116,7 +132,7 @@ bool PushAVClipRecorder::EnsureDirectoryExists(const std::string & path)
 {
     // Base output path
     std::filesystem::path basePath(path);
-    mUploadFileBasePath = basePath / ("session_" + std::to_string(mClipInfo.mSessionNumber));
+    std::filesystem::path uploadFileBasePath = basePath / ("session_" + std::to_string(mClipInfo.mSessionNumber));
 
     // Helper lambda to ensure a directory exists and is writable, creating it with mode 0755
     auto ensure = [&](const std::filesystem::path & p) -> bool {
@@ -160,19 +176,28 @@ bool PushAVClipRecorder::EnsureDirectoryExists(const std::string & path)
     }
 
     // Clean up previous session directory if it exists
-    std::filesystem::remove_all(mUploadFileBasePath);
+    std::filesystem::remove_all(uploadFileBasePath);
 
     // Create session and track directories
-    if (!ensure(mUploadFileBasePath))
+    if (!ensure(uploadFileBasePath))
     {
-        ChipLogError(Camera, "Failed to ensure session directory exists: %s", mUploadFileBasePath.c_str());
+        ChipLogError(Camera, "Failed to ensure session directory exists: %s", uploadFileBasePath.c_str());
         return false;
     }
 
+    // Only update the member variable after all operations succeed
+    mUploadFileBasePath = uploadFileBasePath;
     return true;
 }
 
 namespace {
+
+// SegmentTimeline <S> element format strings
+// Single segment: <S t="0" d="360000" />
+static constexpr char kSingleSegmentFmt[] = "%s    <S t=\"0\" d=\"%lld\" />";
+// Repeated segments: <S t="0" d="360000" r="2" />
+static constexpr char kRepeatedSegmentFmt[] = "%s    <S t=\"0\" d=\"%lld\" r=\"%lld\" />";
+
 int ReadPacket(void * opaque, uint8_t * buf, int bufSize)
 {
     struct BufferData * bd = (struct BufferData *) opaque;
@@ -182,7 +207,9 @@ int ReadPacket(void * opaque, uint8_t * buf, int bufSize)
     }
 
     if (!bufSize)
+    {
         return AVERROR_EOF;
+    }
 
     /* copy internal buffer data to buf */
     memcpy(buf, bd->mPtr, static_cast<size_t>(bufSize));
@@ -191,6 +218,122 @@ int ReadPacket(void * opaque, uint8_t * buf, int bufSize)
 
     return bufSize;
 }
+
+/**
+ * @brief Writes a vector of lines to a file, preserving the original newline convention.
+ *
+ * Each line is written as-is, with '\n' inserted between lines (not after the last one).
+ *
+ * @param filePath  Path to the output file
+ * @param lines     Lines to write
+ * @return true if writing succeeded, false on failure
+ */
+bool WriteLinesToFile(const std::string & filePath, const std::vector<std::string> & lines)
+{
+    std::ofstream outFile(filePath);
+    if (!outFile)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+        outFile << lines[i];
+        if (i < lines.size() - 1)
+        {
+            outFile << "\n";
+        }
+    }
+    outFile.close();
+    return outFile.good();
+}
+
+/**
+ * @brief Parses a quoted XML attribute value as a long integer.
+ *
+ * Searches for `attrName="` in `haystack` starting from `searchStart`,
+ * extracts the value between the quotes, and parses it with strtol.
+ *
+ * @param haystack      The string to search in
+ * @param attrName      The attribute name (e.g. "timescale" or "duration")
+ * @param searchStart   Position in haystack to start searching from
+ * @param outValue      Output: the parsed value (only valid on success)
+ * @return true if the attribute was found and successfully parsed as a non-negative long
+ */
+bool ParseXmlAttributeLong(const std::string & haystack, const char * attrName, size_t searchStart, long & outValue)
+{
+    std::string searchStr = std::string(attrName) + "=\"";
+    size_t attrPos        = haystack.find(searchStr, searchStart);
+    if (attrPos == std::string::npos)
+    {
+        return false;
+    }
+    size_t valStart = attrPos + searchStr.length();
+    size_t valEnd   = haystack.find("\"", valStart);
+    if (valEnd == std::string::npos)
+    {
+        return false;
+    }
+    std::string valStr = haystack.substr(valStart, valEnd - valStart);
+    char * endPtr      = nullptr;
+    long val           = std::strtol(valStr.c_str(), &endPtr, 10);
+    if (endPtr != valStr.c_str() && *endPtr == '\0' && val >= 0)
+    {
+        outValue = val;
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Appends SegmentTimeline <S> elements to the output line vector.
+ *
+ * Generates the DASH SegmentTimeline entries for a given stream.
+ * For a single segment, emits: <S t="0" d="duration" />
+ * For multiple segments, emits: <S t="0" d="duration" r="repeatCount" />
+ *
+ * Example output (3 segments, timescale=90000, 4s each):
+ *   <SegmentTimeline>
+ *       <S t="0" d="360000" r="2" />
+ *   </SegmentTimeline>
+ *
+ * @param outputLines     Vector to append lines to
+ * @param indent          Whitespace indent for the current SegmentTemplate
+ * @param segDurationTs   Segment duration in timescale units
+ * @param segCount        Number of segments in the timeline
+ */
+void AppendSegmentTimeline(std::vector<std::string> & outputLines, const std::string & indent, int64_t segDurationTs, int segCount)
+{
+    outputLines.push_back(indent + "<SegmentTimeline>");
+    chip::StringBuilder<128> sb;
+    if (segCount == 1)
+    {
+        sb.AddFormat(kSingleSegmentFmt, indent.c_str(), static_cast<long long>(segDurationTs));
+    }
+    else
+    {
+        sb.AddFormat(kRepeatedSegmentFmt, indent.c_str(), static_cast<long long>(segDurationTs),
+                     static_cast<long long>(segCount - 1));
+    }
+    outputLines.push_back(sb.c_str());
+    outputLines.push_back(indent + "</SegmentTimeline>");
+}
+
+struct TransportStoppedEvent
+{
+    chip::app::Clusters::PushAvStreamTransportServer * server;
+    uint16_t connectionID;
+    chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum triggerType;
+    uint64_t sessionNumber;
+};
+
+// Runs on the CHIP thread through PlatformMgr().ScheduleWork(); takes ownership of the TransportStoppedEvent.
+void NotifyTransportStoppedOnChipThread(intptr_t arg)
+{
+    auto * event = reinterpret_cast<TransportStoppedEvent *>(arg);
+    event->server->NotifyTransportStopped(event->connectionID, event->triggerType, chip::MakeOptional(event->sessionNumber));
+    chip::Platform::Delete(event);
+}
+
 } // namespace
 
 bool PushAVClipRecorder::IsH264IFrame(const uint8_t * data, unsigned int length)
@@ -248,15 +391,13 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
         ChipLogError(Camera, "ERROR: AVPacket allocation failed!");
         return nullptr;
     }
-    packet->data = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(size)));
-    if (!packet->data)
+    if (av_new_packet(packet, size) < 0)
     {
         ChipLogError(Camera, "ERROR: AVPacket data allocation failed!");
         av_packet_free(&packet);
         return nullptr;
     }
     memcpy(packet->data, data, static_cast<size_t>(size));
-    packet->size = size;
 
     if (isVideo)
     {
@@ -266,7 +407,7 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
                 mClipInfo.mClipStartPTS = timestampMs;
             packet->flags = AV_PKT_FLAG_KEY;
 
-            ChipLogProgress(Camera, "Found I-frame at timestamp: %ld ms", timestampMs);
+            ChipLogProgress(Camera, "Found I-frame at timestamp: %" PRId64 " ms", timestampMs);
         }
 
         if (mClipInfo.mHasVideo && mClipInfo.mClipStartPTS == 0)
@@ -327,6 +468,7 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
 
     if (packet->pts < 0)
     {
+        av_packet_free(&packet);
         return nullptr;
     }
 
@@ -347,10 +489,7 @@ void PushAVClipRecorder::Start()
         mDeinitializeRecorder = true;
     }
 
-    if (mWorkerThread.joinable())
-    {
-        mWorkerThread.join();
-    }
+    WaitForWorkerExit();
 
     SetRecorderStatus(true);
     mWorkerThread = std::thread(&PushAVClipRecorder::StartClipRecording, this);
@@ -358,52 +497,72 @@ void PushAVClipRecorder::Start()
                     mClipInfo.mTrackName.c_str());
 }
 
+void PushAVClipRecorder::WaitForWorkerExit()
+{
+    if (mWorkerThread.joinable())
+    {
+        mWorkerThread.join();
+    }
+}
+
 void PushAVClipRecorder::Stop()
 {
+    mDeinitializeRecorder = true;
+    // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
+    const uint64_t sessionNumber = mClipInfo.mSessionNumber;
     if (GetRecorderStatus())
     {
-        // Call the cluster server's NotifyTransportStopped method asynchronously to prevent blocking
+        SetRecorderStatus(false);
+
+        // The event is posted to the CHIP event queue, which runs work in order, so this End is reported before the Begin of
+        // any session started after it.
         if (mPushAvStreamTransportServer != nullptr)
         {
-            ChipLogProgress(Camera, "PushAVClipRecorder::Stop - Scheduling async cluster server API call for connection %u",
-                            mConnectionID);
+            auto * event = chip::Platform::New<TransportStoppedEvent>(
+                TransportStoppedEvent{ mPushAvStreamTransportServer, mConnectionID, mTriggerType, sessionNumber });
 
-            uint16_t connectionID = mConnectionID;
-            auto triggerType      = mTriggerType;
-            auto * server         = mPushAvStreamTransportServer;
-
-            std::thread([server, connectionID, triggerType]() {
-                ChipLogProgress(Camera, "Async thread: Calling NotifyTransportStopped for connection %u", connectionID);
-                chip::DeviceLayer::PlatformMgr().LockChipStack();
-                server->NotifyTransportStopped(connectionID, triggerType);
-                chip::DeviceLayer::PlatformMgr().UnlockChipStack();
-                ChipLogProgress(Camera, "Async thread: NotifyTransportStopped completed for connection %u", connectionID);
-            }).detach();
+            CHIP_ERROR err = CHIP_ERROR_NO_MEMORY;
+            if (event != nullptr)
+            {
+                err = chip::DeviceLayer::PlatformMgr().ScheduleWork(NotifyTransportStoppedOnChipThread,
+                                                                    reinterpret_cast<intptr_t>(event));
+            }
+            if (err != CHIP_NO_ERROR)
+            {
+                chip::Platform::Delete(event);
+                ChipLogError(
+                    Camera, "PushAVClipRecorder::Stop - Failed to schedule PushTransportEnd for connection %u: %" CHIP_ERROR_FORMAT,
+                    mConnectionID, err.Format());
+            }
         }
         else
         {
             ChipLogError(Camera, "PushAVClipRecorder::Stop - Cluster server reference is null for connection %u", mConnectionID);
         }
 
-        SetRecorderStatus(false);
-        mCondition.notify_one();
-        while (!mVideoQueue.empty())
         {
-            av_packet_free(&mVideoQueue.front());
-            mVideoQueue.pop();
-        }
-        while (!mAudioQueue.empty())
-        {
-            av_packet_free(&mAudioQueue.front());
-            mAudioQueue.pop();
+            std::lock_guard<std::mutex> lock(mQueueMutex);
+            while (!mVideoQueue.empty())
+            {
+                AVPacket * packet = mVideoQueue.front();
+                mVideoQueue.pop();
+                av_packet_free(&packet);
+            }
+            while (!mAudioQueue.empty())
+            {
+                AVPacket * packet = mAudioQueue.front();
+                mAudioQueue.pop();
+                av_packet_free(&packet);
+            }
         }
     }
     else
     {
         ChipLogError(Camera, "Error recording is not running");
     }
-    mDeinitializeRecorder = true;
-    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", mClipInfo.mSessionNumber,
+    mCondition.notify_all();
+
+    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", sessionNumber,
                     mClipInfo.mTrackName.c_str());
 }
 
@@ -452,7 +611,7 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
     double segSeconds = static_cast<double>(mClipInfo.mSegmentDurationMs) / 1000.0;
     // Set DASH/CMAF options
     av_opt_set(mFormatContext->priv_data, "increment_tc", "1", 0);
-    av_opt_set(mFormatContext->priv_data, "use_timeline", "1", 0);
+    av_opt_set(mFormatContext->priv_data, "use_timeline", "0", 0);
 
     if (mClipInfo.mChunkDurationMs == 0)
     {
@@ -469,9 +628,8 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
     av_opt_set(mFormatContext->priv_data, "media_seg_name", mediaSegPattern.c_str(), 0);
     av_opt_set_int(mFormatContext->priv_data, "use_template", 1, 0);
     av_dict_set_int(&options, "dash_segment_type", 1, 0);
-    av_dict_set_int(&options, "use_timeline", 1, 0);
+    av_dict_set_int(&options, "use_timeline", 0, 0);
     av_dict_set(&options, "strict", "experimental", 0);
-    av_dict_set(&options, "start_number", std::to_string(kSegmentIdOffset).c_str(), 0);
     if (mClipInfo.mHasVideo && (AddStreamToOutput(AVMEDIA_TYPE_VIDEO) == RecorderStatus::kFail))
     {
         ChipLogError(Camera, "ERROR: adding video stream to output");
@@ -526,7 +684,9 @@ RecorderStatus PushAVClipRecorder::StartClipRecording()
         {
             ChipLogError(Camera, "Error processing buffers and writing");
             result = RecorderStatus::kFail;
+            lock.unlock(); // Unlock before calling Stop() to avoid deadlock
             Stop();
+            break;
         }
         else if (status == RecorderStatus::kWarning)
         {
@@ -586,10 +746,41 @@ RecorderStatus PushAVClipRecorder::AddStreamToOutput(AVMediaType type)
 #endif
 
         mAudioEncoderContext->bit_rate              = mAudioInfo.mBitRate;
-        mAudioEncoderContext->sample_fmt            = audioCodec->sample_fmts[0];
         mAudioEncoderContext->time_base             = (AVRational){ 1, mAudioInfo.mSampleRate };
         mAudioEncoderContext->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-        AVDictionary * opts                         = NULL;
+
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+        const AVSampleFormat * sampleFmts = nullptr;
+        int numSampleFmts                 = 0;
+        if (avcodec_get_supported_config(mAudioEncoderContext, audioCodec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
+                                         reinterpret_cast<const void **>(&sampleFmts), &numSampleFmts) < 0)
+        {
+            ChipLogError(Camera, "Error: Failed to query supported audio sample formats");
+            return RecorderStatus::kFail;
+        }
+        if (sampleFmts == nullptr)
+        {
+            // FFmpeg sets out_configs to nullptr when all sample formats are supported.
+            mAudioEncoderContext->sample_fmt = AV_SAMPLE_FMT_FLTP;
+        }
+        else if (numSampleFmts > 0)
+        {
+            mAudioEncoderContext->sample_fmt = sampleFmts[0];
+        }
+        else
+        {
+            ChipLogError(Camera, "Error: Audio encoder reports no supported sample formats");
+            return RecorderStatus::kFail;
+        }
+#else
+        if (audioCodec->sample_fmts == nullptr || audioCodec->sample_fmts[0] == AV_SAMPLE_FMT_NONE)
+        {
+            ChipLogError(Camera, "Error: Audio encoder reports no supported sample formats");
+            return RecorderStatus::kFail;
+        }
+        mAudioEncoderContext->sample_fmt = audioCodec->sample_fmts[0];
+#endif
+        AVDictionary * opts = NULL;
         av_dict_set(&opts, "strict", "experimental", 0);
         if (avcodec_open2(mAudioEncoderContext, audioCodec, &opts) < 0)
         {
@@ -650,21 +841,57 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
 
     if (mMetadataSet == false)
     {
-        std::string initSegName  = "#__$RepresentationID$__#.init";
-        std::string mediaSegName = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
-        mInputFormatContext      = avformat_alloc_context();
-        int64_t avioCtxBufferSize =
-            (static_cast<int64_t>(mVideoInfo.mBitRate + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
-        uint8_t * mAvioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
-        struct BufferData data       = { 0 };
-        data.mPtr                    = static_cast<uint8_t *>(pkt->data);
-        data.mSize                   = static_cast<size_t>(pkt->size);
-        mInputFormatContext->pb =
-            avio_alloc_context(mAvioContextBuffer, avioCtxBufferSize, 0, &data, &ReadPacket, nullptr, nullptr);
-        mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+        std::string initSegName        = "#__$RepresentationID$__#.init";
+        std::string mediaSegName       = "#__$RepresentationID$__#segment_$Number%04d$.m4s";
+        struct BufferData data         = {};
+        AVIOContext * inputAvioContext = nullptr;
+        // Declared after data so the custom AVIOContext is freed before data leaves scope.
+        auto cleanupInput = chip::ScopeExit([&] {
+            if (mInputFormatContext)
+            {
+                avformat_close_input(&mInputFormatContext);
+            }
+            if (inputAvioContext)
+            {
+                av_freep(&inputAvioContext->buffer);
+                avio_context_free(&inputAvioContext);
+            }
+        });
 
         if (mClipInfo.mHasVideo)
         {
+            int64_t avioCtxBufferSize =
+                ((static_cast<int64_t>(mVideoInfo.mBitRate) + mAudioInfo.mBitRate) * mClipInfo.mSegmentDurationMs) / (8 * 1000);
+            if (avioCtxBufferSize <= 0 || avioCtxBufferSize > INT_MAX)
+            {
+                ChipLogError(Camera, "Error: Invalid AVIO context buffer size: %" PRId64, avioCtxBufferSize);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext = avformat_alloc_context();
+            if (!mInputFormatContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate input format context");
+                return RecorderStatus::kFail;
+            }
+            uint8_t * avioContextBuffer = static_cast<uint8_t *>(av_malloc(static_cast<size_t>(avioCtxBufferSize)));
+            if (!avioContextBuffer)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context buffer");
+                return RecorderStatus::kFail;
+            }
+            data.mPtr  = static_cast<uint8_t *>(pkt->data);
+            data.mSize = static_cast<size_t>(pkt->size);
+            inputAvioContext =
+                avio_alloc_context(avioContextBuffer, static_cast<int>(avioCtxBufferSize), 0, &data, &ReadPacket, nullptr, nullptr);
+            if (!inputAvioContext)
+            {
+                ChipLogError(Camera, "Error: Failed to allocate AVIO context");
+                av_free(avioContextBuffer);
+                return RecorderStatus::kFail;
+            }
+            mInputFormatContext->pb    = inputAvioContext;
+            mInputFormatContext->flags = AVFMT_FLAG_CUSTOM_IO;
+
             if (avformat_open_input(&mInputFormatContext, "", nullptr, nullptr) < 0)
             {
                 ChipLogError(Camera, "Error: Failed to open input format for video");
@@ -700,7 +927,15 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
     if (pkt->pts == AV_NOPTS_VALUE && pkt->dts == AV_NOPTS_VALUE)
     {
         ChipLogError(Camera, "Warning packet has no valid timestamps");
-        av_packet_unref(pkt);
+        av_packet_free(&pkt);
+        if (useVideo)
+        {
+            mVideoQueue.pop();
+        }
+        else
+        {
+            mAudioQueue.pop();
+        }
         return RecorderStatus::kSuccess;
     }
 
@@ -770,13 +1005,13 @@ void PushAVClipRecorder::CleanupOutput()
     ChipLogProgress(Camera, "Cleanup completed");
 }
 
-void PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
+std::optional<std::string> PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
 {
     std::ifstream inFile(mpdPath);
     if (!inFile)
     {
         ChipLogError(Camera, "ERROR: Failed to open MPD file for reading: %s", mpdPath.c_str());
-        return;
+        return std::nullopt;
     }
 
     // Define the exact pattern to find
@@ -804,9 +1039,9 @@ void PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
 
             if (startNumberStart != std::string::npos && startNumberEnd != std::string::npos)
             {
-                // Replace the entire pattern
+                // Replace the entire pattern - use $Number$ (no zero-padding) per spec: segment_<SegmentNumber>.m4s
                 replacement = "initialization=\"" + streamName + "/" + streamName + ".init\" media=\"" + streamName +
-                    "/segment_$Number%04d$.m4s\" startNumber=\"" + std::to_string(kMPDDefaultStartNumber) + "\"";
+                    "/segment_$Number$.m4s\" startNumber=\"" + std::to_string(kMPDDefaultStartNumber) + "\"";
 
                 line.replace(pos, startNumberEnd - pos + 1, replacement);
                 foundAndReplaced = true;
@@ -820,29 +1055,201 @@ void PushAVClipRecorder::UpdateMPDParams(const std::string & mpdPath)
     }
     inFile.close();
 
-    // Write the modified lines back to the file
-    if (foundAndReplaced)
+    if (!foundAndReplaced)
     {
-        std::ofstream outFile(mpdPath);
-        if (!outFile)
+        ChipLogProgress(Camera, "Pattern not found in MPD file, snapshot is unchanged: %s", mpdPath.c_str());
+    }
+
+    const std::string snapshotPath = mpdPath + "." + std::to_string(mManifestSnapshotCount++) + ".upload";
+    if (!WriteLinesToFile(snapshotPath, lines))
+    {
+        ChipLogError(Camera, "ERROR: Failed to write upload MPD file: %s", snapshotPath.c_str());
+        return std::nullopt;
+    }
+    ChipLogProgress(Camera, "Wrote upload MPD file: %s", snapshotPath.c_str());
+    return snapshotPath;
+}
+
+bool PushAVClipRecorder::FinalizeMPD(const std::string & mpdPath)
+{
+    std::ifstream inFile(mpdPath);
+    if (!inFile)
+    {
+        ChipLogError(Camera, "ERROR: Failed to open MPD file for finalization: %s", mpdPath.c_str());
+        return false;
+    }
+
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(inFile, line))
+    {
+        lines.push_back(line);
+    }
+    inFile.close();
+
+    // Track segment counts per stream for SegmentTimeline generation.
+    // mUploadSegmentID[i] is the next segment number to upload, so count = mUploadSegmentID[i] - kInitialSegmentId.
+    std::vector<int> segmentCounts;
+    segmentCounts.reserve(mUploadSegmentID.size());
+    for (int id : mUploadSegmentID)
+    {
+        segmentCounts.push_back(id - kInitialSegmentId);
+    }
+
+    if (segmentCounts.empty())
+    {
+        ChipLogProgress(Camera, "FinalizeMPD: No segments to add to timeline for %s", mpdPath.c_str());
+        return true;
+    }
+
+    // Add SegmentTimeline to each SegmentTemplate.
+    //
+    // After av_write_trailer, the MPD is already static with type="static",
+    // mediaPresentationDuration, and no minimumUpdatePeriod/suggestedPresentationDelay.
+    // The only missing piece is the SegmentTimeline inside each SegmentTemplate.
+    //
+    // Example transformation (self-closing SegmentTemplate with 3 segments):
+    //   Before:
+    //     <SegmentTemplate timescale="90000" duration="360000" ... />
+    //   After:
+    //     <SegmentTemplate timescale="90000" duration="360000" ...>
+    //       <SegmentTimeline>
+    //           <S t="0" d="360000" r="2" />
+    //       </SegmentTimeline>
+    //     </SegmentTemplate>
+    bool modified = false;
+    std::vector<std::string> outputLines;
+    size_t streamIdx = 0;
+
+    bool inSegmentTemplate = false;
+    std::string templateIndent;
+    int64_t timescale     = 90000;
+    int64_t segDurationTs = 0;
+
+    for (size_t i = 0; i < lines.size(); i++)
+    {
+        std::string currentLine = lines[i];
+
+        if (!inSegmentTemplate)
         {
-            ChipLogError(Camera, "ERROR: Failed to open MPD file for writing: %s", mpdPath.c_str());
-            return;
+            size_t stPos = currentLine.find("<SegmentTemplate");
+            if (stPos != std::string::npos)
+            {
+                inSegmentTemplate = true;
+                timescale         = 90000;
+                segDurationTs     = 0;
+                templateIndent.clear();
+                for (char c : currentLine)
+                {
+                    if (c == ' ' || c == '\t')
+                    {
+                        templateIndent += c;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
         }
 
-        for (size_t i = 0; i < lines.size(); ++i)
+        if (inSegmentTemplate)
         {
-            outFile << lines[i];
-            if (i < lines.size() - 1) // Don't add newline after last line
-                outFile << "\n";
+            // Parse timescale and duration attributes from the current line
+            long parsedVal = 0;
+            if (ParseXmlAttributeLong(currentLine, "timescale", 0, parsedVal))
+            {
+                timescale = parsedVal;
+            }
+            if (ParseXmlAttributeLong(currentLine, "duration", 0, parsedVal))
+            {
+                segDurationTs = parsedVal;
+            }
+
+            size_t selfClosePos = currentLine.find("/>");
+            size_t closeTagPos  = currentLine.find("</SegmentTemplate>");
+
+            if (selfClosePos != std::string::npos && (closeTagPos == std::string::npos || selfClosePos < closeTagPos))
+            {
+                // Self-closing tag: <SegmentTemplate ... />
+                // Replace /> with >, insert SegmentTimeline, then close with </SegmentTemplate>
+                if (segDurationTs == 0 && streamIdx < segmentCounts.size())
+                {
+                    segDurationTs = (static_cast<int64_t>(mClipInfo.mSegmentDurationMs) * timescale) / 1000;
+                }
+
+                int segCount = (streamIdx < segmentCounts.size()) ? segmentCounts[streamIdx] : 0;
+                if (segCount > 0 && segDurationTs > 0)
+                {
+                    currentLine.replace(selfClosePos, 2, ">");
+                    outputLines.push_back(currentLine);
+                    AppendSegmentTimeline(outputLines, templateIndent, segDurationTs, segCount);
+                    outputLines.push_back(templateIndent + "</SegmentTemplate>");
+                    modified = true;
+                }
+                else
+                {
+                    outputLines.push_back(currentLine);
+                }
+                inSegmentTemplate = false;
+                streamIdx++;
+            }
+            else if (closeTagPos != std::string::npos)
+            {
+                // Explicit close tag: <SegmentTemplate ...>...</SegmentTemplate>
+                // Insert SegmentTimeline before the closing tag.
+                //
+                // Example transformation (3 segments):
+                //   Before:
+                //     <SegmentTemplate timescale="90000" duration="360000" ...>
+                //     </SegmentTemplate>
+                //   After:
+                //     <SegmentTemplate timescale="90000" duration="360000" ...>
+                //       <SegmentTimeline>
+                //           <S t="0" d="360000" r="2" />
+                //       </SegmentTimeline>
+                //     </SegmentTemplate>
+                if (segDurationTs == 0 && streamIdx < segmentCounts.size())
+                {
+                    segDurationTs = (static_cast<int64_t>(mClipInfo.mSegmentDurationMs) * timescale) / 1000;
+                }
+
+                int segCount = (streamIdx < segmentCounts.size()) ? segmentCounts[streamIdx] : 0;
+                if (segCount > 0 && segDurationTs > 0)
+                {
+                    AppendSegmentTimeline(outputLines, templateIndent, segDurationTs, segCount);
+                    modified = true;
+                }
+                outputLines.push_back(currentLine);
+                inSegmentTemplate = false;
+                streamIdx++;
+            }
+            else
+            {
+                outputLines.push_back(currentLine);
+            }
         }
-        outFile.close();
-        ChipLogProgress(Camera, "Successfully updated stream info in MPD file: %s", mpdPath.c_str());
+        else
+        {
+            outputLines.push_back(currentLine);
+        }
+    }
+
+    // Write the modified MPD
+    if (modified)
+    {
+        if (!WriteLinesToFile(mpdPath, outputLines))
+        {
+            ChipLogError(Camera, "ERROR: Failed to write finalized MPD file: %s", mpdPath.c_str());
+            return false;
+        }
+        ChipLogProgress(Camera, "FinalizeMPD: Successfully finalized MPD: %s", mpdPath.c_str());
     }
     else
     {
-        ChipLogProgress(Camera, "Pattern not found in MPD file, no changes made: %s", mpdPath.c_str());
+        ChipLogProgress(Camera, "FinalizeMPD: No modifications needed for %s", mpdPath.c_str());
     }
+    return true;
 }
 
 bool PushAVClipRecorder::IsFileReadyForUpload(const std::filesystem::path & path) const
@@ -912,8 +1319,8 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
     {
         ChipLogDetail(Camera, "Clip record completed, finalizing clip for sessionID: %" PRIu64 " Track name: %s, Reason: %s",
                       mClipInfo.mSessionNumber, mClipInfo.mTrackName.c_str(), reasonStr);
-        Stop();
-        mCurrentClipStartPts = AV_NOPTS_VALUE;
+        mDeinitializeRecorder = true;
+        mCurrentClipStartPts  = AV_NOPTS_VALUE;
     }
 
     //  Helper function for safe path formatting using std::filesystem
@@ -944,9 +1351,12 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
     {
         if (IsFileReadyForUpload(mpdPath))
         {
-            UpdateMPDParams(mpdPath.string());
-            CheckAndUploadFile(mpdPath.string());
-            mUploadMPD = false; // Reset flag after successful upload
+            const std::optional<std::string> snapshotPath = UpdateMPDParams(mpdPath.string());
+            if (snapshotPath.has_value())
+            {
+                CheckAndUploadFile(*snapshotPath);
+            }
+            mUploadMPD = false;
         }
         else
         {
@@ -979,7 +1389,7 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
             mUploadSegmentID[i]++;
             // For testing purpose
 #ifdef TEST_UPLOAD_MPD_AFTER_EVERY_SEGMENT
-            mUploadMPD = true;
+            mUploadMPD = mClipInfo.mUploadManifest;
 #endif
             segment_path = make_segment_path(i, mUploadSegmentID[i]);
         }
@@ -989,8 +1399,11 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
 #ifdef TEST_UPLOAD_MPD_AFTER_EVERY_SEGMENT
     if (IsFileReadyForUpload(mpdPath) && mUploadMPD)
     {
-        UpdateMPDParams(mpdPath.string());
-        CheckAndUploadFile(mpdPath.string());
+        const std::optional<std::string> snapshotPath = UpdateMPDParams(mpdPath.string());
+        if (snapshotPath.has_value())
+        {
+            CheckAndUploadFile(*snapshotPath);
+        }
         mUploadMPD = false;
     }
 #endif

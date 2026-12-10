@@ -24,6 +24,8 @@ def main(clang: bool, build_dir: str, cross_compile_cpu_type: str | None,
     # Generate build files in build_dir
     cmake_cmd = [
         "cmake",
+        "-G",
+        "Ninja",
         "-S",
         str(repo_dir),
         "-B",
@@ -31,7 +33,9 @@ def main(clang: bool, build_dir: str, cross_compile_cpu_type: str | None,
         "-DUSE_GNUTLS=0",
         "-DUSE_NICE=0",
         "-DCMAKE_BUILD_TYPE=Release",
-        "-DCMAKE_CXX_FLAGS=-Wno-shadow",
+        # libdatachannel's configuration.cpp uses std::transform without
+        # including <algorithm>, which fails with LLVM 24's libc++.
+        "-DCMAKE_CXX_FLAGS=-Wno-shadow -include algorithm",
     ]
 
     # Default compilers
@@ -81,6 +85,18 @@ def main(clang: bool, build_dir: str, cross_compile_cpu_type: str | None,
                     [
                         "-DCMAKE_C_COMPILER_TARGET=aarch64-linux-gnu",
                         "-DCMAKE_CXX_COMPILER_TARGET=aarch64-linux-gnu",
+                    ]
+                )
+        elif cross_compile_cpu_type == "arm":
+            sysroot = SysRootPath("SYSROOT_ARMHF")
+            cmake_cmd.append(f"-DCMAKE_SYSROOT={sysroot}")
+
+            if clang:
+                # These defines are not used by gcc
+                cmake_cmd.extend(
+                    [
+                        "-DCMAKE_C_COMPILER_TARGET=armv7-unknown-linux-gnueabihf",
+                        "-DCMAKE_CXX_COMPILER_TARGET=armv7-unknown-linux-gnueabihf",
                     ]
                 )
         else:

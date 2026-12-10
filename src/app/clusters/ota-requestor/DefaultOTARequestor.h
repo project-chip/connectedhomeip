@@ -41,6 +41,12 @@ class DefaultOTARequestor : public OTARequestorInterface, public BDXDownloader::
 public:
     DefaultOTARequestor() : mOnConnectedCallback(OnConnected, this), mOnConnectionFailureCallback(OnConnectionFailure, this) {}
 
+    // mUpdateToken / mFileDesignator span into this object's own buffers, so a copy would alias the
+    // source's. Forbid copying explicitly, pinning the invariant to the buffers rather than to the
+    // Callback members.
+    DefaultOTARequestor(const DefaultOTARequestor &)             = delete;
+    DefaultOTARequestor & operator=(const DefaultOTARequestor &) = delete;
+
     //////////// OTARequestorInterface Implementation ///////////////
     void Reset(void) override;
 
@@ -87,6 +93,9 @@ public:
     // cleared, UpdateState is reset to Idle
     void CancelImageUpdate() override;
 
+    // Aborts an in-flight OTA bound to the removed fabric and clears its persisted state.
+    void OnFabricRemoved(FabricIndex fabricIndex) override;
+
     // Clear all entries with the specified fabric index in the default OTA provider list
     CHIP_ERROR ClearDefaultOtaProviderList(FabricIndex fabricIndex) override;
 
@@ -118,13 +127,15 @@ public:
     //////////// DefaultOTARequestor public APIs ///////////////
 
     /**
-     * Called to perform some initialization. Note that some states that must be initalized in the CHIP context will be deferred to
+     * Called to perform some initialization. Note that some states that must be initialized in the CHIP context will be deferred to
      * InitState.
      */
     CHIP_ERROR Init(Server & server, OTARequestorStorage & storage, OTARequestorDriver & driver, BDXDownloader & downloader,
                     OTARequestorAttributes & attributes, DefaultOTARequestorEventGenerator & eventGenerator);
 
 private:
+    friend class TestDefaultOTARequestorDownload;
+
     using QueryImageResponseDecodableType  = app::Clusters::OtaSoftwareUpdateProvider::Commands::QueryImageResponse::DecodableType;
     using ApplyUpdateResponseDecodableType = app::Clusters::OtaSoftwareUpdateProvider::Commands::ApplyUpdateResponse::DecodableType;
 
@@ -168,13 +179,13 @@ private:
                 return CHIP_NO_ERROR;
             }
 
-            mDownloader->OnMessageReceived(payloadHeader, std::move(payload));
-
             // For a receiver using BDX Protocol, all received messages will require a response except for a StatusReport
             if (!payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
             {
                 ec->WillSendMessage();
             }
+
+            mDownloader->OnMessageReceived(payloadHeader, std::move(payload));
 
             return CHIP_NO_ERROR;
         }
@@ -210,8 +221,8 @@ private:
         }
 
     private:
-        chip::Messaging::ExchangeContext * mExchangeCtx;
-        chip::BDXDownloader * mDownloader;
+        chip::Messaging::ExchangeContext * mExchangeCtx = nullptr;
+        chip::BDXDownloader * mDownloader               = nullptr;
     };
 
     /**

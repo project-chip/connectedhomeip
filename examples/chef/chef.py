@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# Copyright (c) 2020 Project CHIP Authors
+# Copyright (c) 2020-2026 Project CHIP Authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -22,7 +22,8 @@ import shutil
 import sys
 import tarfile
 import textwrap
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any
 
 import constants
 import stateful_shell
@@ -34,12 +35,13 @@ TermColors = constants.TermColors
 shell = stateful_shell.StatefulShell()
 
 _CHEF_SCRIPT_PATH = os.path.abspath(os.path.dirname(__file__))
-_REPO_BASE_PATH = os.path.join(_CHEF_SCRIPT_PATH, "../../")
+_REPO_BASE_PATH = next(filter(lambda p: (p / 'SPECIFICATION_VERSION').is_file(), Path(__file__).parents))
 _DEVICE_FOLDER = os.path.join(_CHEF_SCRIPT_PATH, "devices")
 _DEVICE_LIST = [file[:-4]
                 for file in os.listdir(_DEVICE_FOLDER) if file.endswith(".zap") and file != 'template.zap']
 _CICD_CONFIG_FILE_NAME = os.path.join(_CHEF_SCRIPT_PATH, "cicd_config.json")
 _CD_STAGING_DIR = os.path.join(_CHEF_SCRIPT_PATH, "staging")
+_MERGED_DEVICE_NAME = "merged_device"
 _EXCLUDE_DEVICE_FROM_LINUX_CI = [
     "noip_rootnode_dimmablelight_bCwGYSDpoe",  # Broken.
     "rootnode_genericswitch_2dfff6e516",  # not actively developed,
@@ -105,14 +107,7 @@ def load_config() -> None:
     return config
 
 
-def check_python_version() -> None:
-    if sys.version_info[0] < 3:
-        flush_print('Must use Python 3. Current version is ' +
-                    str(sys.version_info[0]))
-        exit(1)
-
-
-def load_cicd_config() -> Dict[str, Any]:
+def load_cicd_config() -> dict[str, Any]:
     with open(_CICD_CONFIG_FILE_NAME) as config_file:
         return json.loads(config_file.read())
 
@@ -275,7 +270,6 @@ def bundle_telink(device_name: str) -> None:
 
 def main() -> int:
 
-    check_python_version()
     config = load_config()
     cicd_config = load_cicd_config()
 
@@ -392,8 +386,8 @@ def main() -> int:
                             "Uses specified target from -t. Chef exits after completion."),
                       dest="ci", action="store_true")
     parser.add_option("", "--ci_linux",
-                      help=("Builds Chef Examples defined in cicd_config under ci_allow_list_linux. "
-                            "Devices are built without -c for faster compilation."),
+                      help=("Builds all non-excluded Chef Examples on Linux for CI. "
+                            "Devices are merged into a single binary for faster compilation."),
                       dest="ci_linux", action="store_true")
     parser.add_option("", "--cpu_type",
                       help="CPU type to compile for. Linux only.",
@@ -434,14 +428,47 @@ def main() -> int:
     #
 
     if options.ci_linux:
-        for device_name in _DEVICE_LIST:
-            if device_name in _EXCLUDE_DEVICE_FROM_LINUX_CI:
-                continue
+        target_devices = sorted(
+            set(_DEVICE_LIST) - set(_EXCLUDE_DEVICE_FROM_LINUX_CI)
+        )
+        zap_files = []
+        for device_name in target_devices:
+            if device_name not in _DEVICE_LIST:
+                flush_print(
+                    f"{device_name} in Linux CI list but not {_DEVICE_FOLDER}!")
+                exit(1)
+            zap_files.append(os.path.join(_DEVICE_FOLDER, f"{device_name}.zap"))
+
+        merged_zap_path = os.path.join(
+            _DEVICE_FOLDER, f"{_MERGED_DEVICE_NAME}.zap"
+        )
+        merged_matter_path = os.path.join(
+            _DEVICE_FOLDER, f"{_MERGED_DEVICE_NAME}.matter"
+        )
+        merged_meta_path = os.path.join(
+            _DEVICE_FOLDER, f"{_MERGED_DEVICE_NAME}_meta.yaml"
+        )
+        try:
+            flush_print(
+                f"Merging {len(target_devices)} Chef devices into {_MERGED_DEVICE_NAME}",
+                with_border=True,
+            )
+            zap_file_parser.merge_zap_files(zap_files, merged_zap_path)
+            shell.run_cmd(f"source {_REPO_BASE_PATH}/scripts/activate.sh")
+            shell.run_cmd(
+                f"{_REPO_BASE_PATH}/scripts/tools/zap/generate.py {merged_zap_path}"
+            )
             shell.run_cmd(f"cd {_CHEF_SCRIPT_PATH}")
-            command = f"./chef.py -br -d {device_name} -t linux"
+            command = f"./chef.py -br -d {_MERGED_DEVICE_NAME} -t linux"
+            if any(re.search(_ICD_DEVICE_PATTERN, d) for d in target_devices):
+                command += " -I"
             flush_print(f"Building {command}", with_border=True)
             shell.run_cmd(command)
-            bundle("linux", device_name)
+            bundle("linux", _MERGED_DEVICE_NAME)
+        finally:
+            for path in (merged_zap_path, merged_matter_path, merged_meta_path):
+                if os.path.exists(path):
+                    os.remove(path)
         exit(0)
 
     #
@@ -539,7 +566,7 @@ def main() -> int:
         shell.run_cmd(
             f"export ZEPHYR_BASE={config['nrfconnect']['ZEPHYR_BASE']}")
         shell.run_cmd(
-            f'source {config["nrfconnect"]["ZEPHYR_BASE"]}/zephyr-env.sh')
+            f'source {config["nrfconnect"]["ZEPHYR_BASE"]}/../.zephyrrc')
         # QUIRK:
         # When the Zephyr SDK is installed as a part of the NCS toolchain, the build system will use
         # build tools from the NCS toolchain, but it will not update the PATH and LD_LIBRARY_PATH
@@ -847,6 +874,7 @@ def main() -> int:
                         CHEF_FLAGS += -DCONFIG_DEVICE_VENDOR_ID={options.vid}
                         CHEF_FLAGS += -DCONFIG_DEVICE_PRODUCT_ID={options.pid}
                         CHEF_FLAGS += -DCHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION_STRING=\"{options.pid}\"
+                        CHEF_FLAGS += -DCONFIG_CHEF_SAMPLE_NAME=\\"{options.sample_device_type_name}\\"
                         """
                     ))
                 if options.do_clean:
@@ -886,6 +914,8 @@ def main() -> int:
                  f'"CONFIG_ENABLE_PW_RPC={int(options.do_rpc)}", '
                  f'"CHIP_DEVICE_CONFIG_DEVICE_PRODUCT_NAME=\\"{str(options.pname)}\\""]'),
                 'chip_app_data_model_target = "//:chef-data-model"',
+                'shell_use_all_clusters_data_model = false',
+                'matter_enable_tracing_support = true',
             ])
 
             uname_resp = shell.run_cmd("uname -m", return_cmd_output=True)

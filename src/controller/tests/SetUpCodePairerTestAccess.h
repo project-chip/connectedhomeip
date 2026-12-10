@@ -43,7 +43,17 @@ public:
     NodeId GetRemoteId() const { return mPairer->mRemoteId; }
     void SetRemoteId(NodeId id) { mPairer->mRemoteId = id; }
 
+#if CHIP_SUPPORT_THREAD_MESHCOP
+    bool HasThreadMeshcopCommissionParams() const { return mPairer->mThreadMeshcopCommissionParams.HasValue(); }
+#endif
+
     CHIP_ERROR GetLastPASEError() const { return mPairer->mLastPASEError; }
+
+    size_t GetDiscoveredParametersCount() const { return mPairer->mDiscoveredParameters.size(); }
+    const Controller::SetUpCodePairerParameters & FrontDiscoveredParameters() const
+    {
+        return mPairer->mDiscoveredParameters.front();
+    }
 
     bool HasCurrentPASEParameters() const { return mPairer->mCurrentPASEParameters.HasValue(); }
     void SetCurrentPASEParameters(const Controller::SetUpCodePairerParameters & params)
@@ -52,6 +62,21 @@ public:
     }
 
     void ExpectPASEEstablishment() { mPairer->ExpectPASEEstablishment(); }
+
+    void SetSetupPayload(const SetupPayload & payload) { mPairer->mSetupPayloads = { payload }; }
+
+#if CONFIG_NETWORK_LAYER_BLE
+    void CallOnDiscoveredDeviceOverBle(BLE_CONNECTION_OBJECT connObj, std::optional<uint16_t> longDiscriminator)
+    {
+        mPairer->OnDiscoveredDeviceOverBle(connObj, longDiscriminator);
+    }
+#endif
+
+    void NotifyCommissionableDeviceDiscovered(const Dnssd::CommonResolutionData & resolutionData,
+                                              std::optional<uint16_t> matchedLongDiscriminator)
+    {
+        mPairer->NotifyCommissionableDeviceDiscovered(resolutionData, matchedLongDiscriminator);
+    }
 
     void CallOnPairingComplete(CHIP_ERROR error) { mPairer->OnPairingComplete(error, std::nullopt, std::nullopt); }
 

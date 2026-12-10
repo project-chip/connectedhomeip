@@ -24,6 +24,7 @@
 
 #include "WiFiPAFEndPoint.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -147,10 +148,22 @@ CHIP_ERROR WiFiPAFEndPoint::HandleConnectComplete()
     CHIP_ERROR err = CHIP_NO_ERROR;
 
     mState = kState_Connected;
-    // Cancel the connect timer.
-    StopConnectTimer();
+    // Cancel connect and receive-connection timers.
+    if (mRole == kWiFiPafRole_Subscriber)
+    {
+        StopConnectTimer();
+    }
+    else
+    {
+        StopReceiveConnectionTimer();
+    }
+
+    // Arm ongoing idle session supervision to ensure upper-layer commissioning
+    // (Phase 2 PASE handshake) initiates within a reasonable deadline.
+    LogErrorOnFailure(StartAckReceivedTimer());
 
     // We've successfully completed the PAF transport protocol handshake, so let the application know we're open for business.
+
     if (mWiFiPafLayer != nullptr)
     {
         // Indicate connect complete to next-higher layer.
@@ -182,6 +195,10 @@ void WiFiPAFEndPoint::DoClose(uint8_t flags, CHIP_ERROR err)
         if (mRole == kWiFiPafRole_Subscriber)
         {
             StopConnectTimer();
+        }
+        else
+        {
+            StopReceiveConnectionTimer();
         }
 
         // Free the packets in re-order queue if ones exist
@@ -228,7 +245,11 @@ void WiFiPAFEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR 
     mSendQueue = nullptr;
     // Clear the session information
     ChipLogProgress(WiFiPAF, "Shutdown PAF session (%u, %u)", mSessionInfo.id, mSessionInfo.role);
-    TEMPORARY_RETURN_IGNORED mWiFiPafLayer->mWiFiPAFTransport->WiFiPAFCloseSession(mSessionInfo);
+    // Reported after the end point is freed, which clears these.
+    const WiFiPafRole closedRole     = mSessionInfo.role;
+    const uint32_t closedId          = mSessionInfo.id;
+    WiFiPAFLayer * pafLayer          = mWiFiPafLayer;
+    const CHIP_ERROR closeSessionErr = mWiFiPafLayer->mWiFiPAFTransport->WiFiPAFCloseSession(mSessionInfo);
     memset(&mSessionInfo, 0, sizeof(mSessionInfo));
     // Fire application's close callback if we haven't already, and it's not suppressed.
     if (oldState != kState_Closing && (flags & kWiFiPAFCloseFlag_SuppressCallback) == 0)
@@ -257,6 +278,11 @@ void WiFiPAFEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR 
         }
     }
     ClearAll();
+
+    if (closedRole == kWiFiPafRole_Publisher && closeSessionErr == CHIP_NO_ERROR)
+    {
+        pafLayer->OnPublisherSessionClosed(closedId);
+    }
 }
 
 void WiFiPAFEndPoint::DoCloseCallback(uint8_t state, uint8_t flags, CHIP_ERROR err)
@@ -277,7 +303,9 @@ void WiFiPAFEndPoint::Free()
 
     // Cancel all timers.
     StopConnectTimer();
+    StopReceiveConnectionTimer();
     StopAckReceivedTimer();
+
     StopSendAckTimer();
     StopWaitResourceTimer();
 
@@ -327,6 +355,7 @@ CHIP_ERROR WiFiPAFEndPoint::Init(WiFiPAFLayer * WiFiPafLayer, WiFiPAFSession & S
     mReceiveWindowMaxSize    = 0;
     mSendQueue               = nullptr;
     mAckToSend               = nullptr;
+    ItemsInReorderQueue      = 0;
 
     ChipLogDebugWiFiPAFEndPoint(WiFiPAF, "initialized local rx window, size = %u", mLocalReceiveWindowSize);
 
@@ -693,6 +722,7 @@ CHIP_ERROR WiFiPAFEndPoint::HandleCapabilitiesRequestReceived(PacketBufferHandle
     }
 
     // Select fragment size for connection based on MTU.
+    VerifyOrReturnError(mtu >= WiFiPAFTP::sMinFragmentSize, WIFIPAF_ERROR_INVALID_FRAGMENT_SIZE);
     resp.mFragmentSize = std::min(static_cast<uint16_t>(mtu), WiFiPAFTP::sMaxFragmentSize);
 
     // Select local and remote max receive window size based on local resources available for both incoming writes
@@ -752,7 +782,7 @@ CHIP_ERROR WiFiPAFEndPoint::HandleCapabilitiesResponseReceived(PacketBufferHandl
     // Decode PAFTP capabilities response.
     ReturnErrorOnFailure(PAFTransportCapabilitiesResponseMessage::Decode(data, resp));
 
-    VerifyOrReturnError(resp.mFragmentSize > 0, WIFIPAF_ERROR_INVALID_FRAGMENT_SIZE);
+    VerifyOrReturnError(resp.mFragmentSize >= WiFiPAFTP::sMinFragmentSize, WIFIPAF_ERROR_INVALID_FRAGMENT_SIZE);
 
     ChipLogProgress(WiFiPAF, "Publisher chose PAFTP version %d; subscriber expected between %d and %d",
                     resp.mSelectedProtocolVersion, CHIP_PAF_TRANSPORT_PROTOCOL_MIN_SUPPORTED_VERSION,
@@ -780,8 +810,9 @@ CHIP_ERROR WiFiPAFEndPoint::HandleCapabilitiesResponseReceived(PacketBufferHandl
         mState = kState_Aborting;
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
-    mRemoteReceiveWindowSize = mLocalReceiveWindowSize = mReceiveWindowMaxSize = resp.mWindowSize;
-    ChipLogProgress(WiFiPAF, "local and remote recv window size = %u", resp.mWindowSize);
+    mRemoteReceiveWindowSize = mLocalReceiveWindowSize = mReceiveWindowMaxSize =
+        std::min(resp.mWindowSize, static_cast<uint8_t>(PAF_MAX_RECEIVE_WINDOW_SIZE));
+    ChipLogProgress(WiFiPAF, "local and remote recv window size = %u", mReceiveWindowMaxSize);
 
     // Shrink local receive window counter by 1, since connect handshake indication requires acknowledgement.
     mLocalReceiveWindowSize = static_cast<SequenceNumber_t>(mLocalReceiveWindowSize - 1);
@@ -824,11 +855,10 @@ SequenceNumber_t WiFiPAFEndPoint::AdjustRemoteReceiveWindow(SequenceNumber_t las
 
 CHIP_ERROR WiFiPAFEndPoint::GetPktSn(Encoding::LittleEndian::Reader & reader, uint8_t * pHead, SequenceNumber_t & seqNum)
 {
-    CHIP_ERROR err;
     BitFlags<WiFiPAFTP::HeaderFlags> rx_flags;
     size_t SnOffset = 0;
     SequenceNumber_t * pSn;
-    err = reader.Read8(rx_flags.RawStorage()).StatusCode();
+    ReturnErrorOnFailure(reader.Read8(rx_flags.RawStorage()).StatusCode());
     if (rx_flags.Has(WiFiPAFTP::HeaderFlags::kHankshake))
     {
         // Handkshake message => No ack/sn
@@ -844,6 +874,7 @@ CHIP_ERROR WiFiPAFEndPoint::GetPktSn(Encoding::LittleEndian::Reader & reader, ui
     {
         SnOffset += kTransferProtocolAckSize;
     }
+    VerifyOrReturnError(SnOffset + sizeof(seqNum) <= reader.OctetsRead() + reader.Remaining(), CHIP_ERROR_MESSAGE_INCOMPLETE);
     pSn    = pHead + SnOffset;
     seqNum = *pSn;
 
@@ -878,6 +909,7 @@ CHIP_ERROR WiFiPAFEndPoint::DebugPktAckSn(const PktDirect_t PktDirect, Encoding:
         pAct = pHead + kTransferProtocolHeaderFlagsSize;
         SnOffset += kTransferProtocolAckSize;
     }
+    VerifyOrExit(SnOffset + sizeof(*pSn) <= reader.OctetsRead() + reader.Remaining(), err = CHIP_ERROR_MESSAGE_INCOMPLETE);
     pSn = pHead + SnOffset;
     if (pAct == nullptr)
     {
@@ -959,8 +991,9 @@ CHIP_ERROR WiFiPAFEndPoint::Receive(PacketBufferHandle && data)
         }
         // Consume the saved packets
         ChipLogProgress(WiFiPAF, "Rx processing from the re-order queue [%u]", qidx);
-        err = RxPacketProcess(std::move(ReorderQueue[qidx]));
+        PacketBufferHandle pkt = std::move(ReorderQueue[qidx]);
         ItemsInReorderQueue--;
+        ReturnErrorOnFailure(RxPacketProcess(std::move(pkt)));
     }
     // Has reached the 1st hole in the queue => move the rest items forward
     // Note: It's to continue => No need to reinit "i"
@@ -1158,6 +1191,16 @@ CHIP_ERROR WiFiPAFEndPoint::StartConnectTimer()
     return CHIP_NO_ERROR;
 }
 
+CHIP_ERROR WiFiPAFEndPoint::StartReceiveConnectionTimer()
+{
+    const CHIP_ERROR timerErr = mWiFiPafLayer->mSystemLayer->StartTimer(System::Clock::Milliseconds32(PAFTP_CONN_RSP_TIMEOUT_MS),
+                                                                        HandleReceiveConnectionTimeout, this);
+    ReturnErrorOnFailure(timerErr);
+    mTimerStateFlags.Set(TimerStateFlag::kReceiveConnectionTimerRunning);
+
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR WiFiPAFEndPoint::StartAckReceivedTimer()
 {
     if (!mTimerStateFlags.Has(TimerStateFlag::kAckReceivedTimerRunning))
@@ -1224,6 +1267,13 @@ void WiFiPAFEndPoint::StopConnectTimer()
     mTimerStateFlags.Clear(TimerStateFlag::kConnectTimerRunning);
 }
 
+void WiFiPAFEndPoint::StopReceiveConnectionTimer()
+{
+    // Cancel any existing receive-connection timer.
+    mWiFiPafLayer->mSystemLayer->CancelTimer(HandleReceiveConnectionTimeout, this);
+    mTimerStateFlags.Clear(TimerStateFlag::kReceiveConnectionTimerRunning);
+}
+
 void WiFiPAFEndPoint::StopAckReceivedTimer()
 {
     // Cancel any existing ack-received timer.
@@ -1255,6 +1305,19 @@ void WiFiPAFEndPoint::HandleConnectTimeout(chip::System::Layer * systemLayer, vo
         ChipLogError(WiFiPAF, "connect handshake timed out, closing ep %p", ep);
         ep->mTimerStateFlags.Clear(TimerStateFlag::kConnectTimerRunning);
         ep->DoClose(kWiFiPAFCloseFlag_AbortTransmission, WIFIPAF_ERROR_CONNECT_TIMED_OUT);
+    }
+}
+
+void WiFiPAFEndPoint::HandleReceiveConnectionTimeout(chip::System::Layer * systemLayer, void * appState)
+{
+    WiFiPAFEndPoint * ep = static_cast<WiFiPAFEndPoint *>(appState);
+
+    // Check for event-based timer race condition.
+    if (ep->mTimerStateFlags.Has(TimerStateFlag::kReceiveConnectionTimerRunning))
+    {
+        ChipLogError(WiFiPAF, "receive handshake timed out, closing ep %p", ep);
+        ep->mTimerStateFlags.Clear(TimerStateFlag::kReceiveConnectionTimerRunning);
+        ep->DoClose(kWiFiPAFCloseFlag_SuppressCallback | kWiFiPAFCloseFlag_AbortTransmission, WIFIPAF_ERROR_RECEIVE_TIMED_OUT);
     }
 }
 
@@ -1312,8 +1375,37 @@ void WiFiPAFEndPoint::HandleWaitResourceTimeout(chip::System::Layer * systemLaye
 
 void WiFiPAFEndPoint::ClearAll()
 {
-    memset(reinterpret_cast<uint8_t *>(this), 0, sizeof(WiFiPAFEndPoint));
-    return;
+    // Return the end point to the free state the pool relies on (GetFree()/Find() key off
+    // mWiFiPafLayer == nullptr). The endpoint owns ref-counted PacketBufferHandles (mSendQueue,
+    // mAckToSend, ReorderQueue and buffers inside mPafTP); release those explicitly, then reset
+    // the trivially-copyable state. Any owning member added here later must be released too.
+    mSendQueue = nullptr;
+    mAckToSend = nullptr;
+    for (auto & queued : ReorderQueue)
+    {
+        queued = nullptr;
+    }
+    ItemsInReorderQueue = 0;
+    mPafTP.ClearRxPacket();
+    mPafTP.ClearTxPacket();
+
+    mWiFiPafLayer           = nullptr;
+    mOnPafSubscribeComplete = nullptr;
+    mOnPafSubscribeError    = nullptr;
+    mAppState               = nullptr;
+    OnMessageReceived       = nullptr;
+    OnConnectionClosed      = nullptr;
+
+    mState = kState_Closed;
+    mRole  = kWiFiPafRole_Publisher;
+    mRxAck = 0;
+    mConnStateFlags.ClearAll();
+    mTimerStateFlags.ClearAll();
+    mLocalReceiveWindowSize  = 0;
+    mRemoteReceiveWindowSize = 0;
+    mReceiveWindowMaxSize    = 0;
+    mResourceWaitCount       = 0;
+    mSessionInfo             = WiFiPAFSession{};
 }
 
 } /* namespace WiFiPAF */

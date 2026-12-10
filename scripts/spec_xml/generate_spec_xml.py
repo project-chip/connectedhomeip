@@ -22,15 +22,16 @@ import shlex
 import subprocess
 import sys
 import textwrap
-import typing
+from collections.abc import Callable
 from pathlib import Path
 
 import click
 import paths
 from lxml import etree
 
-from matter.testing.conformance import EMPTY_CLUSTER_GLOBAL_ATTRIBUTES, ConformanceDecision
+from matter.testing.conformance import ConformanceDecision, EmptyClusterGlobalAttributes
 from matter.testing.spec_parsing import build_xml_clusters, build_xml_device_types
+from matter.tlv import uint
 
 log = logging.getLogger(__name__)
 
@@ -46,21 +47,46 @@ except ModuleNotFoundError:
 
 
 CURRENT_IN_PROGRESS_DEFINES = [
-    "ambient-context-sensor",
-    "ambientsensing",
-    "cameras",
-    "cameras-image-rotation",
-    "groupcast",
+    "access-closure",
+    "add-core-modes",
+    "add-humidity-controller",
+    "ambientsensorfusion",
+    "ambientsensingunion",
+    "audio-messages",
+    "camera-av-analytics",
+    "cameras-remote-zones",
+    "CurrentHue-scenable",
+    "deprecate-im-revision-field",
+    "device-location",
+    "electrical-sensor-alarm",
+    "energy-auxswitch-device-type",
+    "energy-electrical-protection",
+    "groups-soft-deprecation",
     "hrap-pdc",
-    "hrap-tbrd",
-    "hvac-thermostat-events",
-    "hvac-thermostat-suggestions",
-    "improved-capabilities-tcr",
-    "partitioned-crl",
-    "security-sensor-events-tcr",
-    "tcr-smokeco-unmounted-state",
-    "temperature-alarm",
-    "thread-commissioning",
+    "hrap-proxy",
+    "humidistat",
+    "hvac-critical-protection",
+    "nv-persist-updates",
+    "octstr-length-limit",
+    "onoff-q-improvement",
+    "pqc",
+    "predictive-occupancy",
+    "q-phase-3",
+    "powerrange",
+    "pqc",
+    "proximity-ranging",
+    "encrypted-advertising-data",
+    "remove-nonvolatile-PS",
+    "resource-medium",
+    "scenes-fixes",
+    "smoke-concentration-tcr",
+    "streaming-casting-speakers",
+    "tariff-externalid",
+    "thermostat-min-setpoint-duration",
+    "thermostat-sensors",
+    "tstatmode",
+    "uwb-ranging",
+    "obsolete",  # Needed for compatibility
 ]
 
 
@@ -169,6 +195,134 @@ def main(scraper, spec_root, output_dir, dry_run, include_in_progress, skip_scra
         generate_data_model_xmls_gni.generate_dm_gni_file()
 
 
+def _extract_compiled_adocs(make_output: str) -> list[str]:
+    """Extracts compiled .adoc include targets from `make PRINT_FILENAMES=1` output."""
+    targets = []
+    for raw_line in make_output.splitlines():
+        line = raw_line.strip()
+        # print_includes.rb emits one raw include target path per line (no spaces or log prefixes).
+        if line and line.endswith('.adoc') and not any(ch.isspace() for ch in line) and ':' not in line:
+            targets.append(line)
+    return targets
+
+
+def _has_legacy_book_targets(spec_root: str) -> bool:
+    """Returns True if the spec Makefile defines separate pre-unified book targets."""
+    makefile_path = Path(spec_root) / 'Makefile'
+    if not makefile_path.is_file():
+        return False
+    makefile_text = makefile_path.read_text(encoding='utf-8', errors='replace')
+    return 'pdf-appclusters-book:' in makefile_text
+
+
+def _classify_includes_by_spec_dir(targets: list[str], spec_root: str) -> tuple[set[str], set[str], set[str]]:
+    """Fallback classifier that resolves include targets against `<spec_root>/src`."""
+    src_dir = (Path(spec_root) / 'src').resolve()
+    dir_stack = [src_dir]
+    cluster_files: set[str] = set()
+    device_type_files: set[str] = set()
+    namespace_files: set[str] = set()
+
+    for target in targets:
+        resolved: Path | None = None
+        while dir_stack:
+            candidate = (dir_stack[-1] / target).resolve()
+            if candidate.is_file():
+                resolved = candidate
+                break
+            if len(dir_stack) == 1:
+                break
+            dir_stack.pop()
+
+        if resolved is None:
+            continue
+
+        if resolved.parent != dir_stack[-1]:
+            dir_stack.append(resolved.parent)
+
+        try:
+            rel_parts = resolved.relative_to(src_dir).parts
+        except ValueError:
+            continue
+
+        if not rel_parts or 'images' in rel_parts:
+            continue
+
+        basename = resolved.name
+        if rel_parts[0] == 'device_types':
+            device_type_files.add(basename)
+        elif rel_parts[0] == 'namespaces':
+            namespace_files.add(basename)
+        elif rel_parts[0] in ('app_clusters', 'data_model', 'service_device_management', 'tls'):
+            cluster_files.add(basename)
+
+    return cluster_files, device_type_files, namespace_files
+
+
+def _parse_unified_spec_includes(main_out: str, spec_root: str) -> tuple[set[str], set[str], set[str]]:
+    """Splits single-document `PRINT_FILENAMES=1` output into cluster, device type, and namespace sets."""
+    targets = _extract_compiled_adocs(main_out)
+    cluster_files: set[str] = set()
+    device_type_files: set[str] = set()
+    namespace_files: set[str] = set()
+
+    # Core and appclusters both feed cluster XMLs (matching legacy main_out + cluster_out).
+    current_section = 'clusters'
+    saw_device_library = False
+    saw_namespaces = False
+
+    for target in targets:
+        basename = os.path.basename(target)
+        if basename == 'appclusters.adoc':
+            current_section = 'clusters'
+            continue
+        if basename == 'device_library.adoc':
+            current_section = 'device_types'
+            saw_device_library = True
+            continue
+        if basename == 'standard_namespaces.adoc':
+            current_section = 'namespaces'
+            saw_namespaces = True
+            continue
+        if basename in ('Security_Requirements.adoc', 'appendix.adoc'):
+            current_section = 'other'
+            continue
+
+        if current_section == 'clusters':
+            cluster_files.add(basename)
+        elif current_section == 'device_types':
+            device_type_files.add(basename)
+        elif current_section == 'namespaces':
+            namespace_files.add(basename)
+
+    if not saw_device_library or not saw_namespaces:
+        log.warning(
+            "Expected unified spec section markers not found in make output; "
+            "falling back to spec directory resolution under '%s'",
+            spec_root,
+        )
+        return _classify_includes_by_spec_dir(targets, spec_root)
+
+    return cluster_files, device_type_files, namespace_files
+
+
+def _remove_uncompiled_files(
+    directory: str,
+    compiled_adocs: set[str],
+    skip_predicate: Callable[[str], bool] | None = None,
+) -> None:
+    """Removes generated XML files whose corresponding .adoc file was not compiled into the spec."""
+    for filename in os.listdir(directory):
+        if not filename.endswith('.xml'):
+            continue
+        if skip_predicate is not None and skip_predicate(filename):
+            continue
+        adoc = os.path.basename(filename).replace('.xml', '.adoc')
+        if adoc not in compiled_adocs:
+            log.info("Removing '%s' as it was not in the generated spec document", adoc)
+            os.remove(os.path.join(directory, filename))
+
+
 def scrape_all(scraper, spec_root, output_dir, dry_run, include_in_progress, pre_1_2):
     log.info('Scraping main spec - this may take several seconds')
     cmd = [scraper, 'dm', '--dmRoot', output_dir, '--specRoot', spec_root, '--force']
@@ -189,44 +343,42 @@ def scrape_all(scraper, spec_root, output_dir, dry_run, include_in_progress, pre
 
     log.info('Generating main spec to get file include list - this may take a few minutes')
     main_out = make_asciidoc('pdf', include_in_progress, spec_root, dry_run)
-    log.info("Generating cluster spec to get file include list - this may take a few minutes")
-    cluster_out = make_asciidoc('pdf-appclusters-book', include_in_progress, spec_root, dry_run)
-    log.info("Generating device type library to get file include list - this may take a few minutes")
-    device_type_files = make_asciidoc('pdf-devicelibrary-book', include_in_progress, spec_root, dry_run)
-    log.info("Generating namespaces to get file include list - this may take a few minutes")
-    namespace_files = make_asciidoc('pdf-standardnamespaces-book', include_in_progress, spec_root, dry_run)
+    main_basenames = {os.path.basename(t) for t in _extract_compiled_adocs(main_out)}
 
-    cluster_files = main_out + cluster_out
+    if 'device_library.adoc' not in main_basenames and _has_legacy_book_targets(spec_root):
+        log.info("Generating cluster spec to get file include list - this may take a few minutes")
+        cluster_out = make_asciidoc('pdf-appclusters-book', include_in_progress, spec_root, dry_run)
+        log.info("Generating device type library to get file include list - this may take a few minutes")
+        device_type_out = make_asciidoc('pdf-devicelibrary-book', include_in_progress, spec_root, dry_run)
+        log.info("Generating namespaces to get file include list - this may take a few minutes")
+        namespace_out = make_asciidoc('pdf-standardnamespaces-book', include_in_progress, spec_root, dry_run)
+
+        cluster_files = main_basenames | {os.path.basename(t) for t in _extract_compiled_adocs(cluster_out)}
+        device_type_files = {os.path.basename(t) for t in _extract_compiled_adocs(device_type_out)}
+        namespace_files = {os.path.basename(t) for t in _extract_compiled_adocs(namespace_out)}
+    else:
+        cluster_files, device_type_files, namespace_files = _parse_unified_spec_includes(main_out, spec_root)
 
     # Remove all the files that weren't compiled into the spec
     clusters_output_dir = os.path.join(output_dir, 'clusters')
     device_types_output_dir = os.path.abspath(os.path.join(output_dir, 'device_types'))
     namespaces_output_dir = os.path.abspath(os.path.join(output_dir, 'namespaces'))
-    for filename in os.listdir(clusters_output_dir):
-        # There are a couple of clusters that appear in the same adoc file and they have prefixes.
-        # Look for these specifically.
-        # For 1.5 onward, we should separate these.
-        if "Label-Cluster" in filename or "bridge-clusters" in filename:
-            continue
-        adoc = os.path.basename(filename).replace('.xml', '.adoc')
-        if adoc not in cluster_files:
-            log.info("Removing '%s' as it was not in the generated spec document", adoc)
-            os.remove(os.path.join(clusters_output_dir, filename))
 
-    for filename in os.listdir(device_types_output_dir):
-        # Closures also has multiple device types in one file, should fix this, but for now a workaround:
-        if filename.startswith('ClosureBaseDeviceTypes'):
-            continue
-        adoc = os.path.basename(filename).replace('.xml', '.adoc')
-        if adoc not in device_type_files:
-            log.info("Removing '%s' as it was not in the generated spec document", adoc)
-            os.remove(os.path.join(device_types_output_dir, filename))
-
-    for filename in os.listdir(namespaces_output_dir):
-        adoc = os.path.basename(filename).replace('.xml', '.adoc')
-        if adoc not in namespace_files:
-            log.info("Removing '%s' as it was not in the generated spec document", adoc)
-            os.remove(os.path.join(namespaces_output_dir, filename))
+    # There are a couple of clusters that appear in the same adoc file and they have prefixes.
+    # Look for these specifically.
+    # For 1.5 onward, we should separate these.
+    _remove_uncompiled_files(
+        clusters_output_dir,
+        cluster_files,
+        skip_predicate=lambda f: "Label-Cluster" in f or "bridge-clusters" in f,
+    )
+    # Closures also has multiple device types in one file, should fix this, but for now a workaround:
+    _remove_uncompiled_files(
+        device_types_output_dir,
+        device_type_files,
+        skip_predicate=lambda f: f.startswith('ClosureBaseDeviceTypes'),
+    )
+    _remove_uncompiled_files(namespaces_output_dir, namespace_files)
 
 
 def cleanup_old_spec_dms(output_dir):
@@ -246,7 +398,7 @@ def cleanup_old_spec_dms(output_dir):
         filename = os.path.join(output_dir, 'device_types', 'DoorLock.xml')
         if not os.path.exists(filename):
             return
-        with open(filename, 'rt+') as file:
+        with open(filename, "r+") as file:
             tree = etree.parse(file)
             root = tree.getroot()
             for feature_tag in root.iter('feature'):
@@ -300,7 +452,7 @@ def cleanup_old_spec_dms(output_dir):
         filename = os.path.join(output_dir, 'device_types', 'BaseDeviceType.xml')
         if not os.path.exists(filename):
             return
-        with open(filename, 'rt+') as file:
+        with open(filename, "r+") as file:
             tree = etree.parse(file)
             root = tree.getroot()
             if root.find('clusters') is None:
@@ -323,7 +475,7 @@ def cleanup_old_spec_dms(output_dir):
         filename = os.path.join(output_dir, 'device_types', 'RootNodeDeviceType.xml')
         if not os.path.exists(filename):
             return
-        with open(filename, 'rt+') as file:
+        with open(filename, "r+") as file:
             tree = etree.parse(file)
             root = tree.getroot()
             for tag in root.iter('feature'):
@@ -345,14 +497,14 @@ def dump_versions(scraper, spec_root, output_dir):
     out = subprocess.run(['git', 'rev-parse', 'HEAD'],
                          capture_output=True, encoding="utf8", cwd=spec_root)
     sha = out.stdout
-    with open(sha_file, 'wt', encoding='utf8') as output:
+    with open(sha_file, "w", encoding='utf8') as output:
         output.write(sha)
     cmd = ['git', 'show-ref',  '--tags']
     out = subprocess.run(cmd, capture_output=True, encoding="utf-8", cwd=spec_root)
     tags = out.stdout.splitlines()
     tag = [t for t in tags if sha.strip() in t]
     if tag:
-        with open(tag_file, 'wt', encoding='utf8') as output:
+        with open(tag_file, "w", encoding='utf8') as output:
             output.write(f'{tag[0].split("/")[-1]}\n')
     else:
         log.warning("WARNING: no tag found for sha '%s'", sha)
@@ -364,7 +516,7 @@ def dump_versions(scraper, spec_root, output_dir):
     out = subprocess.run([scraper, version_cmd],
                          capture_output=True, encoding="utf8")
     version = out.stdout
-    with open(scraper_file, "wt", encoding='utf8') as output:
+    with open(scraper_file, "w", encoding='utf8') as output:
         output.write(f'alchemy {version}')
 
 
@@ -380,9 +532,9 @@ def dump_json_ids(output_dir):
     device_types, _ = build_xml_device_types(Path(device_types_output_dir))
 
     def write_json(elements: dict, path: str) -> None:
-        json_dict = {id: c.name for id, c in sorted(elements.items())}
+        json_dict = {element_id: c.name for element_id, c in sorted(elements.items())}
 
-        with open(path, "wt+") as outfile:
+        with open(path, "w+") as outfile:
             json.dump(json_dict, outfile, indent=4)
             outfile.write('\n')
     write_json(clusters, clusters_json_file)
@@ -407,51 +559,50 @@ def dump_ids_from_data_model_dirs():
     data_model_dirs = [d for d in os.listdir(data_model_path) if os.path.isdir(os.path.join(data_model_path, d))]
     # Don't include master right now - it's in progress, not official
     data_model_dirs = sorted([d for d in data_model_dirs if 'master' not in d])
-    for dir in data_model_dirs:
-        clusters, _ = build_xml_clusters(Path(os.path.join(data_model_path, dir, 'clusters')))
-        device_types, _ = build_xml_device_types(Path(os.path.join(data_model_path, dir, 'device_types')))
+    for data_model_dir in data_model_dirs:
+        clusters, _ = build_xml_clusters(Path(os.path.join(data_model_path, data_model_dir, 'clusters')))
+        device_types, _ = build_xml_device_types(Path(os.path.join(data_model_path, data_model_dir, 'device_types')))
 
         def cluster_support_str(c):
             return "P" if c.is_provisional else "C"
 
-        version_clusters[dir] = {id: cluster_support_str(c) for id, c in clusters.items()}
+        version_clusters[data_model_dir] = {k: cluster_support_str(c) for k, c in clusters.items()}
 
         # Update the PICS Codes
-        for id, c in clusters.items():
-            if id not in pics_code_clusters:
-                pics_code_clusters[id] = c.pics
-            elif pics_code_clusters[id] != c.pics:
-                log.warning("PICS Code is inconsistent among different versions of the spec for cluster ID #%s!", id)
-
+        for k, c in clusters.items():
+            if k in pics_code_clusters and pics_code_clusters[k] != c.pics:
+                log.warning("PICS Code is inconsistent among different versions of the spec for cluster ID #%s!", k)
+            pics_code_clusters[k] = c.pics
         # Device types don't currently have provisional markings in the spec
         # But a device type can't be certified if it has mandatory clusters that are provisional
         # TODO: create provisional
 
         def device_type_support_str(d):
-            log.info("checking device type for '%s' for '%s'", d.name, dir)
-            dt_server_mandatory = [id for id, requirement in d.server_clusters.items() if requirement.conformance(
-                EMPTY_CLUSTER_GLOBAL_ATTRIBUTES).decision == ConformanceDecision.MANDATORY]
+            log.info("checking device type for '%s' for '%s'", d.name, data_model_dir)
+            dt_assessment = EmptyClusterGlobalAttributes(device_type_revision=uint(d.revision))
+            dt_server_mandatory = [k for k, requirement in d.server_clusters.items() if requirement.conformance(
+                dt_assessment).decision == ConformanceDecision.MANDATORY]
             server_provisional = [clusters[c].name for c in dt_server_mandatory if clusters[c].is_provisional]
-            dt_client_mandatory = [id for id, requirement in d.client_clusters.items(
-            ) if requirement.conformance(EMPTY_CLUSTER_GLOBAL_ATTRIBUTES).decision == ConformanceDecision.MANDATORY]
+            dt_client_mandatory = [k for k, requirement in d.client_clusters.items(
+            ) if requirement.conformance(dt_assessment).decision == ConformanceDecision.MANDATORY]
             client_provisional = [clusters[c].name for c in dt_client_mandatory if clusters[c].is_provisional]
             if server_provisional or client_provisional:
                 log.info("Found provisional mandatory clusters server:'%s' "
                          "client: '%s' in device type '%s' for revision '%s'",
-                         server_provisional, client_provisional, d.name, dir)
+                         server_provisional, client_provisional, d.name, data_model_dir)
                 return "P"
             return "C"
 
-        version_device_types[dir] = {id: device_type_support_str(d) for id, d in device_types.items()}
+        version_device_types[data_model_dir] = {k: device_type_support_str(d) for k, d in device_types.items()}
 
-        all_clusters.update({id: c.name for id, c in clusters.items()})
-        all_device_types.update({id: d.name for id, d in device_types.items()})
+        all_clusters.update({k: c.name for k, c in clusters.items()})
+        all_device_types.update({k: d.name for k, d in device_types.items()})
 
     def print_out_ids(filename: Path,
                       spec_section: str,
                       id_to_name: IdToNameDict,
                       supported: dict[str, IdToSupportedDict],
-                      pics_codes: typing.Optional[IdToPICSCodeDict] = None):
+                      pics_codes: IdToPICSCodeDict | None = None):
         header = f'# List of currently defined spec {spec_section}\n'
         header += 'This file was **AUTOMATICALLY** generated by `python scripts/generate_spec_xml.py`. DO NOT EDIT BY HAND!\n\n'
         table = '''
@@ -493,32 +644,27 @@ def dump_ids_from_data_model_dirs():
             hashes += f'{"-" * pics_code_len}|'
 
         version_len: dict[str, int] = {}
-        for dir in supported:
-            tag_path = os.path.join(paths.get_data_model_path(), dir, 'spec_tag')
-            try:
-                with open(tag_path, "r") as tag_file:
-                    version = tag_file.read().strip()
-            except FileNotFoundError:
-                version = dir
+        for version_dir in supported:
+            version = version_dir
             title += f'{version}|'
-            version_len[dir] = len(version)
-            hashes += f'{"-" * version_len[dir]}|'
+            version_len[version_dir] = len(version)
+            hashes += f'{"-" * version_len[version_dir]}|'
         table_header = f'{title}\n{hashes}\n'
 
         lines = []
-        for id, name in sorted(id_to_name.items()):
-            hex_id = f'0x{id:04X}'
-            line = f'|{id:<{dec_len}}|{hex_id:<{hex_len}}|{name:<{name_len}}|'
+        for element_id, name in sorted(id_to_name.items()):
+            hex_id = f'0x{element_id:04X}'
+            line = f'|{element_id:<{dec_len}}|{hex_id:<{hex_len}}|{name:<{name_len}}|'
 
             # Add PICS code (only for clusters)
             if pics_codes is not None:
-                line += f'{pics_codes[id]:<{pics_code_len}}|'
+                line += f'{pics_codes[element_id]:<{pics_code_len}}|'
 
-            for dir in supported:
+            for version_dir in supported:
                 try:
-                    line += f'{supported[dir][id]:<{version_len[dir]}}|'
+                    line += f'{supported[version_dir][element_id]:<{version_len[version_dir]}}|'
                 except KeyError:
-                    line += f'{" " * version_len[dir]}|'
+                    line += f'{" " * version_len[version_dir]}|'
             lines.append(line)
 
         with open(filename, 'w') as fout:

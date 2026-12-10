@@ -21,14 +21,14 @@
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
 #   run1:
-#     app: ${CHIP_RVC_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json --app-pipe /tmp/rvccleanm_2_2_fifo
+#     app: ${ALL_DEVICES_APP}
+#     app-args: --discriminator 1234 --KVS kvs1 --device robotic-vacuum-cleaner --trace-to json:${TRACE_APP}.json --app-pipe /tmp/rvccleanm_2_2_fifo
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
 #       --discriminator 1234
 #       --passcode 20202021
-#       --PICS examples/rvc-app/rvc-common/pics/rvc-app-pics-values
+#       --PICS examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner/pics/robotic-vacuum-cleaner-pics-values
 #       --app-pipe /tmp/rvccleanm_2_2_fifo
 #       --endpoint 1
 #       --trace-to json:${TRACE_TEST_JSON}.json
@@ -44,7 +44,7 @@ from mobly import asserts
 import matter.clusters as Clusters
 import matter.testing.matchers as matchers
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import default_matter_test_main
 
 
@@ -56,7 +56,7 @@ class RvcStatusEnum(enum.IntEnum):
     InvalidInMode = 0x3
 
 
-class TC_RVCCLEANM_2_2(MatterBaseTest):
+class TC_RVCCLEANM_2_2(MatterTestCommissionedDevice):
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -115,7 +115,7 @@ class TC_RVCCLEANM_2_2(MatterBaseTest):
 
         # Ensure that the device is in the correct state
         if self.is_ci:
-            self.write_to_app_pipe({"Name": "Reset"})
+            self.write_to_app_pipe({"Name": "Reset", "EndpointId": self.endpoint})
 
         self.print_step(
             2, "Manually put the device in a state in which the RVC Run Mode cluster’s CurrentMode attribute is set to a mode without the Idle mode tag.")

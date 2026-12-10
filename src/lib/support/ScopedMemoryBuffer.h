@@ -136,7 +136,7 @@ public:
  * For a single element RAII with dtor, use Platform::UniquePtr<>
  */
 template <typename T, class MemoryManagement = Impl::PlatformMemoryManagement>
-class ScopedMemoryBuffer : public Impl::ScopedMemoryBufferBase<MemoryManagement>
+class CHIP_LIFETIME_OWNER ScopedMemoryBuffer : public Impl::ScopedMemoryBufferBase<MemoryManagement>
 {
     friend class Impl::ScopedMemoryBufferBase<MemoryManagement>;
 
@@ -145,11 +145,11 @@ public:
 
     static_assert(std::is_trivially_destructible<T>::value, "Destructors won't get run");
 
-    T * Get() { return static_cast<T *>(Base::Ptr()); }
-    T & operator[](size_t index) { return Get()[index]; }
+    T * Get() CHIP_LIFETIME_BOUND { return static_cast<T *>(Base::Ptr()); }
+    T & operator[](size_t index) CHIP_LIFETIME_BOUND { return Get()[index]; }
 
-    const T * Get() const { return static_cast<const T *>(Base::Ptr()); }
-    const T & operator[](size_t index) const { return Get()[index]; }
+    const T * Get() const CHIP_LIFETIME_BOUND { return static_cast<const T *>(Base::Ptr()); }
+    const T & operator[](size_t index) const CHIP_LIFETIME_BOUND { return Get()[index]; }
 
     /**
      * Releases the underlying buffer.
@@ -158,14 +158,14 @@ public:
      */
     CHECK_RETURN_VALUE T * Release() { return static_cast<T *>(Base::Release()); }
 
-    ScopedMemoryBuffer & Calloc(size_t elementCount)
+    ScopedMemoryBuffer & Calloc(size_t elementCount) CHIP_LIFETIME_BOUND
     {
         Base::Calloc(elementCount, sizeof(T));
         ExecuteConstructors(elementCount);
         return *this;
     }
 
-    ScopedMemoryBuffer & Alloc(size_t elementCount)
+    ScopedMemoryBuffer & Alloc(size_t elementCount) CHIP_LIFETIME_BOUND
     {
         Base::Alloc(elementCount * sizeof(T));
         ExecuteConstructors(elementCount);
@@ -205,7 +205,7 @@ private:
  * Use for RAII to auto-free after use.
  */
 template <typename T>
-class ScopedMemoryBufferWithSize : public ScopedMemoryBuffer<T>
+class CHIP_LIFETIME_OWNER ScopedMemoryBufferWithSize : public ScopedMemoryBuffer<T>
 {
 public:
     ScopedMemoryBufferWithSize() {}
@@ -225,8 +225,8 @@ public:
     // return the size as count of elements
     inline size_t AllocatedSize() const { return mCount; }
 
-    chip::Span<T> Span() { return chip::Span<T>(this->Get(), AllocatedSize()); }
-    chip::Span<const T> Span() const { return chip::Span<T>(this->Get(), AllocatedSize()); }
+    chip::Span<T> Span() CHIP_LIFETIME_BOUND { return chip::Span<T>(this->Get(), AllocatedSize()); }
+    chip::Span<const T> Span() const CHIP_LIFETIME_BOUND { return chip::Span<const T>(this->Get(), AllocatedSize()); }
 
     void Free()
     {
@@ -246,8 +246,9 @@ public:
         return buffer;
     }
 
-    ScopedMemoryBufferWithSize & Calloc(size_t elementCount)
+    ScopedMemoryBufferWithSize & Calloc(size_t elementCount) CHIP_LIFETIME_BOUND
     {
+        mCount = 0;
         ScopedMemoryBuffer<T>::Calloc(elementCount);
         if (this->Get() != nullptr)
         {
@@ -256,8 +257,9 @@ public:
         return *this;
     }
 
-    ScopedMemoryBufferWithSize & Alloc(size_t elementCount)
+    ScopedMemoryBufferWithSize & Alloc(size_t elementCount) CHIP_LIFETIME_BOUND
     {
+        mCount = 0;
         ScopedMemoryBuffer<T>::Alloc(elementCount);
         if (this->Get() != nullptr)
         {
@@ -269,9 +271,10 @@ public:
     // Allow creating ScopedMemoryBufferWithSize from Span, so we
     // don't have to reinvent it in various places.
     template <class U, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible_v<U *, T *>>>
-    ScopedMemoryBufferWithSize & CopyFromSpan(const chip::Span<const U> & span)
+    ScopedMemoryBufferWithSize & CopyFromSpan(const chip::Span<const U> & span) CHIP_LIFETIME_BOUND
     {
         static_assert(std::is_trivially_copyable_v<U>, "Span<const U> must be trivially copyable");
+        static_assert(sizeof(T) == sizeof(U), "Cannot copy between types of different sizes");
 
         if (span.size() == 0)
         {
@@ -283,7 +286,7 @@ public:
 
         if (AllocatedSize() > 0)
         {
-            memcpy(ScopedMemoryBuffer<T>::Get(), span.data(), AllocatedSize());
+            memcpy(ScopedMemoryBuffer<T>::Get(), span.data(), AllocatedSize() * sizeof(U));
         }
 
         return *this;

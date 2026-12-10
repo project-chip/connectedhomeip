@@ -17,18 +17,23 @@
 
 #include "EventHandlerLibShell.h"
 #include "AppTask.h"
+#include "RefrigeratorConfig.h"
 #include "lib/shell/Engine.h"
 #include "lib/shell/commands/Help.h"
 
 #include "app/server/Server.h"
 #include "platform/CHIPDeviceLayer.h"
+#include <clusters/RefrigeratorAlarm/Events.h>
+#include <lib/support/CHIPArgParser.hpp>
 #include <lib/support/CodeUtils.h>
 
-constexpr uint8_t kRefEndpointId = 1;
+constexpr chip::EndpointId kRefEndpointId = REFRIGERATOR_ENDPOINT;
 
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
+using namespace chip::app::Clusters::RefrigeratorAlarm;
+using chip::Protocols::InteractionModel::Status;
 using Shell::Engine;
 using Shell::shell_command_t;
 using Shell::streamer_get;
@@ -107,7 +112,7 @@ CHIP_ERROR RefrigeratorAlarmSuppressHandler(int argc, char ** argv)
 
     RefrigeratorAlarmEventData * data = Platform::New<RefrigeratorAlarmEventData>();
     data->eventState                  = RefrigeratorAlarm::Events::Notify::Fields::kMask;
-    data->doorState                   = static_cast<AlarmBitmap>(0);
+    data->doorState                   = static_cast<RefrigeratorAlarm::AlarmBitmap>(0);
 
     return DeviceLayer::PlatformMgr().ScheduleWork(EventWorkerFunction, reinterpret_cast<intptr_t>(data));
 }
@@ -125,19 +130,16 @@ CHIP_ERROR RefrigeratorDoorEventHandler(int argc, char ** argv)
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
 
-    // Check if the argument is a valid integer
-    if (argv[0] == nullptr || !std::all_of(argv[0], argv[0] + strlen(argv[0]), ::isdigit))
+    int32_t value = 0;
+    if (argv[0] == nullptr || argv[0][0] == '\0' || !ArgParser::ParseInt(argv[0], value) || value < 0)
     {
         ChipLogError(Shell, "Invalid argument: Input must be a valid integer.");
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
 
-    // Convert the argument to an integer
-    int value = std::stoi(argv[0]); // Safe to use now, as we validated the input earlier
-
     RefrigeratorAlarmEventData * data = Platform::New<RefrigeratorAlarmEventData>();
     data->eventState                  = RefrigeratorAlarm::Events::Notify::Fields::kState;
-    data->doorState                   = static_cast<AlarmBitmap>(value);
+    data->doorState                   = static_cast<RefrigeratorAlarm::AlarmBitmap>(value);
 
     return DeviceLayer::PlatformMgr().ScheduleWork(EventWorkerFunction, reinterpret_cast<intptr_t>(data));
 }
@@ -149,6 +151,9 @@ CHIP_ERROR RefrigeratorDoorEventHandler(int argc, char ** argv)
 
 CHIP_ERROR RegisterRefrigeratorEvents()
 {
+    // Supported is a fixed attribute: it is loaded from the ZAP default (kDoorOpen) when the
+    // code-driven RefrigeratorAlarm cluster is created. No runtime SetSupportedValue here.
+
     static const shell_command_t sRefrigeratorSubCommands[] = {
         { &RefrigeratorHelpHandler, "help", "Usage: refrigeratoralarm <subcommand>" },
         { &EventRefrigeratorCommandHandler, "event", " Usage: refrigeratoralarm event <subcommand>" },
@@ -186,15 +191,40 @@ void EventWorkerFunction(intptr_t context)
 
     switch (data->eventState)
     {
+    // "suppress" clears the Mask attribute (disables all enabled alarms). AlarmBase also trims
+    // State when Mask shrinks.
     case RefrigeratorAlarm::Events::Notify::Fields::kMask: {
         RefrigeratorAlarmEventData * alarmData = reinterpret_cast<RefrigeratorAlarmEventData *>(context);
-        RefrigeratorAlarmServer::Instance().SetMaskValue(kRefEndpointId, alarmData->doorState);
+        BitMask<AlarmMap> mask(alarmData->doorState);
+        if (RefrigeratorAlarmServer::Instance().SetMaskValue(kRefEndpointId, mask) != Status::Success)
+        {
+            ChipLogError(Zcl, "Failed to set refrigerator alarm mask value");
+        }
         break;
     }
 
+    // "door-state-change" simulates a State update. AlarmBase requires every set bit in State to
+    // be enabled in Mask and Supported, so a door-open (non-zero) update sets Mask first. This
+    // also re-enables monitoring after "suppress" left Mask at zero. A door-close (zero) update
+    // only clears State so Mask stays enabled, unlike "suppress".
     case RefrigeratorAlarm::Events::Notify::Fields::kState: {
         RefrigeratorAlarmEventData * alarmData = reinterpret_cast<RefrigeratorAlarmEventData *>(context);
-        RefrigeratorAlarmServer::Instance().SetStateValue(kRefEndpointId, alarmData->doorState);
+        BitMask<AlarmMap> doorState(alarmData->doorState);
+        if (doorState.Raw() != 0)
+        {
+            if (RefrigeratorAlarmServer::Instance().SetMaskValue(kRefEndpointId, doorState) != Status::Success)
+            {
+                ChipLogError(Zcl, "Failed to set refrigerator alarm mask value");
+            }
+            else if (RefrigeratorAlarmServer::Instance().SetStateValue(kRefEndpointId, doorState) != Status::Success)
+            {
+                ChipLogError(Zcl, "Failed to set refrigerator alarm state value");
+            }
+        }
+        else if (RefrigeratorAlarmServer::Instance().SetStateValue(kRefEndpointId, doorState) != Status::Success)
+        {
+            ChipLogError(Zcl, "Failed to set refrigerator alarm state value");
+        }
         break;
     }
 

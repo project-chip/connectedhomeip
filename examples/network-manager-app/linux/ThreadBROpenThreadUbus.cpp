@@ -39,16 +39,22 @@ CHIP_ERROR OpenThreadUbusBorderRouterDelegate::Init(AttributeChangeCallback * at
 {
     mAttributeChangeCallback = attributeChangeCallback;
 
+    // The cluster uses Init() for two opposite things: Startup() passes the
+    // callback, and Shutdown() passes nullptr to detach it. The second runs on
+    // the way down, by which point ApplicationShutdown() has already stopped
+    // the ubus manager -- and registering a watch on a stopped manager is a
+    // VerifyOrDie. Detaching is not a fresh initialisation, so stop here.
+    VerifyOrReturnValue(attributeChangeCallback != nullptr, CHIP_NO_ERROR);
+
     mOtbr.SetResolvedCallback([](UbusWatch & watch, void * appState) {
         auto * self = static_cast<decltype(this)>(appState);
-        ubus_invoke(&self->mUbusManager.Context(), watch.ObjectID(), "status", nullptr,
-                    ([](ubus_request * req, int type, blob_attr * msg) {
-                        static_cast<decltype(this)>(req->priv)->OnDataReceived(msg, false);
-                    }),
-                    self, kInvokeTimeout);
+        ubus_invoke(
+            &self->mUbusManager.Context(), watch.ObjectID(), "status", nullptr,
+            ([](ubus_request * req, int type, blob_attr * msg) { static_cast<decltype(this)>(req->priv)->OnDataReceived(msg); }),
+            self, kInvokeTimeout);
     });
     mOtbr.SetNotificationCallback([](UbusWatch & watch, void * appState, ubus_request_data * req, const char * notification,
-                                     blob_attr * msg) { static_cast<decltype(this)>(appState)->OnDataReceived(msg, true); });
+                                     blob_attr * msg) { static_cast<decltype(this)>(appState)->OnDataReceived(msg); });
     mUbusManager.Register(mOtbr);
 
     return CHIP_NO_ERROR;
@@ -56,7 +62,7 @@ CHIP_ERROR OpenThreadUbusBorderRouterDelegate::Init(AttributeChangeCallback * at
 
 void OpenThreadUbusBorderRouterDelegate::GetBorderRouterName(MutableCharSpan & borderRouterName)
 {
-    CopyCharSpanToMutableCharSpan("OpenThread BorderRouter"_span, borderRouterName);
+    CopyCharSpanToMutableCharSpanWithTruncation("OpenThread BorderRouter"_span, borderRouterName);
 }
 
 CHIP_ERROR OpenThreadUbusBorderRouterDelegate::GetBorderAgentId(MutableByteSpan & borderAgentId)
@@ -116,7 +122,13 @@ exit:
     callback->OnActivateDatasetComplete(sequenceNum, err);
 }
 
-void OpenThreadUbusBorderRouterDelegate::OnDataReceived(blob_attr * msg, bool notification)
+void OpenThreadUbusBorderRouterDelegate::ReportAttributeChanged(AttributeId attributeId)
+{
+    VerifyOrReturn(mAttributeChangeCallback != nullptr);
+    mAttributeChangeCallback->ReportAttributeChanged(attributeId);
+}
+
+void OpenThreadUbusBorderRouterDelegate::OnDataReceived(blob_attr * msg)
 {
     BlobMsgField<ByteSpan, CHIP_CTST("BorderAgentId")> borderAgentID;
     BlobMsgField<ByteSpan, CHIP_CTST("ActiveDataset")> activeDataset;
@@ -128,6 +140,7 @@ void OpenThreadUbusBorderRouterDelegate::OnDataReceived(blob_attr * msg, bool no
         ChipLogProgress(AppServer, "Received OTBR BorderAgentId");
         memcpy(mBorderAgentID, borderAgentID->data(), sizeof(mBorderAgentID));
         mBorderAgentIDValid = true;
+        ReportAttributeChanged(BorderAgentID::Id);
     }
 
     if (activeDataset.has_value())
@@ -138,10 +151,8 @@ void OpenThreadUbusBorderRouterDelegate::OnDataReceived(blob_attr * msg, bool no
             ChipLogProgress(AppServer, "Received OTBR ActiveDataset (size = %lu)",
                             static_cast<unsigned long>(activeDataset->size()));
             mActiveDataset = dataset;
-            if (notification)
-            {
-                mAttributeChangeCallback->ReportAttributeChanged(ActiveDatasetTimestamp::Id);
-            }
+            ReportAttributeChanged(ActiveDatasetTimestamp::Id);
+            ReportAttributeChanged(InterfaceEnabled::Id);
         }
     }
 

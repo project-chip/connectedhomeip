@@ -69,6 +69,8 @@ CHIP_ERROR DeviceControllerFactory::Init(FactoryInitParams params)
     mCertificateValidityPolicy = params.certificateValidityPolicy;
     mSessionResumptionStorage  = params.sessionResumptionStorage;
     mEnableServerInteractions  = params.enableServerInteractions;
+    mEnableTCPServer           = params.enableTCPServer;
+    mPreventDnssdPortOverwrite = params.preventDnssdPortOverwrite;
     mDataModelProvider         = params.dataModelProvider;
 
     // Initialize the system state. Note that it is left in a somewhat
@@ -96,6 +98,8 @@ CHIP_ERROR DeviceControllerFactory::ReinitSystemStateIfNecessary()
     params.interfaceId               = mInterfaceId;
     params.fabricIndependentStorage  = mFabricIndependentStorage;
     params.enableServerInteractions  = mEnableServerInteractions;
+    params.enableTCPServer           = mEnableTCPServer;
+    params.preventDnssdPortOverwrite = mPreventDnssdPortOverwrite;
     params.groupDataProvider         = mSystemState->GetGroupDataProvider();
     params.sessionKeystore           = mSystemState->GetSessionKeystore();
     params.fabricTable               = mSystemState->Fabrics();
@@ -136,7 +140,7 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
     auto tcpListenParams = Transport::TcpListenParameters(stateParams.tcpEndPointManager)
                                .SetAddressType(IPAddressType::kIPv6)
                                .SetListenPort(params.listenPort)
-                               .SetServerListenEnabled(false); // Initialize as a TCP Client
+                               .SetServerListenEnabled(params.enableTCPServer);
 #endif
 
     if (params.dataModelProvider == nullptr)
@@ -172,43 +176,45 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
     // The logic below expects IPv6 to be at index 0 of this tuple. Keep that logic in sync with
     // this code.
     //
-    ReturnErrorOnFailure(stateParams.transportMgr->Init(Transport::UdpListenParameters(stateParams.udpEndPointManager)
-                                                            .SetAddressType(Inet::IPAddressType::kIPv6)
-                                                            .SetListenPort(params.listenPort)
+    ReturnErrorOnFailure(
+        stateParams.transportMgr->Init(Transport::UdpListenParameters(stateParams.udpEndPointManager)
+                                           .SetAddressType(Inet::IPAddressType::kIPv6)
+                                           .SetListenPort(params.listenPort)
 #if INET_CONFIG_ENABLE_IPV4
-                                                            ,
-                                                        //
-                                                        // The logic below expects IPv4 to be at index 1 of this tuple,
-                                                        // if it's enabled. Keep that logic in sync with this code.
-                                                        //
-                                                        Transport::UdpListenParameters(stateParams.udpEndPointManager)
-                                                            .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                            .SetListenPort(params.listenPort)
+                                           ,
+                                       //
+                                       // The logic below expects IPv4 to be at index 1 of this tuple,
+                                       // if it's enabled. Keep that logic in sync with this code.
+                                       //
+                                       Transport::OptionalTransport(Transport::UdpListenParameters(stateParams.udpEndPointManager)
+                                                                        .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                                        .SetListenPort(params.listenPort))
 #endif
 #if CONFIG_NETWORK_LAYER_BLE
-                                                            ,
-                                                        Transport::BleListenParameters(stateParams.bleLayer)
+                                           ,
+                                       Transport::BleListenParameters(stateParams.bleLayer)
 #endif
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
-                                                            ,
-                                                        tcpListenParams
+                                           ,
+                                       tcpListenParams
 #if INET_CONFIG_ENABLE_IPV4
-                                                        ,
-                                                        Transport::TcpListenParameters(stateParams.tcpEndPointManager)
-                                                            .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                            .SetListenPort(params.listenPort)
-                                                            .SetServerListenEnabled(false)
+                                       ,
+                                       Transport::OptionalTransport(Transport::TcpListenParameters(stateParams.tcpEndPointManager)
+                                                                        .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                                        .SetListenPort(params.listenPort)
+                                                                        .SetServerListenEnabled(params.enableTCPServer))
 #endif
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
-                                                            ,
-                                                        Transport::WiFiPAFListenParameters()
+                                           ,
+                                       Transport::WiFiPAFListenParameters()
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_NFC_BASED_COMMISSIONING
-                                                            ,
-                                                        Transport::NfcListenParameters(nullptr)
+                                           ,
+                                       Transport::NfcListenParameters(nullptr)
 #endif
-                                                            ));
+                                           ,
+                                       Transport::ProxyListenParameters(stateParams.systemLayer)));
 
     // TODO(#16231): All the new'ed state above/below in this method is never properly released or null-checked!
     stateParams.sessionMgr                = chip::Platform::New<SessionManager>();
@@ -279,6 +285,20 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
 
     ReturnErrorOnFailure(Dnssd::Resolver::Instance().Init(stateParams.udpEndPointManager));
 
+    SessionParameters localSessionParams;
+#if INET_CONFIG_ENABLE_TCP_ENDPOINT
+    {
+        uint16_t supportedTransports = static_cast<uint16_t>(SessionParameters::SupportedTransport::kTcpClient);
+        if (params.enableTCPServer)
+        {
+            supportedTransports |= static_cast<uint16_t>(SessionParameters::SupportedTransport::kTcpServer);
+        }
+        localSessionParams.SetSupportedTransports(supportedTransports);
+        localSessionParams.SetMaxTCPPayloadSize(CHIP_SYSTEM_CONFIG_MAX_LARGE_BUFFER_SIZE_BYTES -
+                                                SessionParameters::kTCPFramingHeaderSize);
+    }
+#endif
+
     if (params.enableServerInteractions)
     {
         stateParams.caseServer = chip::Platform::New<CASEServer>();
@@ -287,16 +307,20 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
         ReturnErrorOnFailure(stateParams.caseServer->ListenForSessionEstablishment(
             stateParams.exchangeMgr, stateParams.sessionMgr, stateParams.fabricTable, sessionResumptionStorage,
             stateParams.certificateValidityPolicy, stateParams.groupDataProvider));
+        stateParams.caseServer->SetLocalSessionParameters(localSessionParams);
 
-        // Our IPv6 transport is at index 0.
-        app::DnssdServer::Instance().SetSecuredIPv6Port(
-            stateParams.transportMgr->GetTransport().GetImplAtIndex<0>().GetBoundPort());
+        if (!params.preventDnssdPortOverwrite)
+        {
+            // Our IPv6 transport is at index 0.
+            app::DnssdServer::Instance().SetSecuredIPv6Port(
+                stateParams.transportMgr->GetTransport().GetImplAtIndex<0>().GetBoundPort());
 
 #if INET_CONFIG_ENABLE_IPV4
-        // If enabled, our IPv4 transport is at index 1.
-        app::DnssdServer::Instance().SetSecuredIPv4Port(
-            stateParams.transportMgr->GetTransport().GetImplAtIndex<1>().GetBoundPort());
+            // If enabled, our IPv4 transport is at index 1.
+            app::DnssdServer::Instance().SetSecuredIPv4Port(
+                stateParams.transportMgr->GetTransport().GetImplAtIndex<1>().GetBoundPort());
 #endif // INET_CONFIG_ENABLE_IPV4
+        }
 
         if (params.interfaceId)
         {
@@ -333,6 +357,7 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
         // the then-current value.
         .mrpLocalConfig            = NullOptional,
         .minimumLITBackoffInterval = params.minimumLITBackoffInterval,
+        .localSessionParams        = localSessionParams,
     };
 
     CASESessionManagerConfig sessionManagerConfig = {

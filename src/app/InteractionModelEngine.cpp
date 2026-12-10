@@ -46,6 +46,7 @@
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/Global.h>
 #include <lib/core/TLVUtilities.h>
+#include <lib/support/AutoRelease.h>
 #include <lib/support/CHIPFaultInjection.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/FibonacciUtils.h>
@@ -85,8 +86,8 @@ bool MayHaveAccessibleEventPathForEndpointAndCluster(DataModel::Provider * aProv
         DataModel::EventEntry eventInfo;
         if (aProvider->EventInfo(
                 {
-                    aEventPath.mEndpointId,
-                    aEventPath.mClusterId,
+                    path.mEndpointId,
+                    path.mClusterId,
                     aEventPath.mEventId,
                 },
                 eventInfo) != CHIP_NO_ERROR)
@@ -165,26 +166,45 @@ bool IsAccessibleAttributeEntry(const ConcreteAttributePath & path, const Access
     return (Access::GetAccessControl().Check(subjectDescriptor, requestPath, privilege) == CHIP_NO_ERROR);
 }
 
-} // namespace
-
-class AutoReleaseSubscriptionInfoIterator
+#if CHIP_CONFIG_ENABLE_READ_CLIENT
+// Pre-fetches GetNextClient() before each loop body runs so the body may safely
+// destroy or unlink the current ReadClient (assuming other ReadClients remain untouched).
+class ReadClientList
 {
 public:
-    AutoReleaseSubscriptionInfoIterator(SubscriptionResumptionStorage::SubscriptionInfoIterator * iterator) : mIterator(iterator){};
-    ~AutoReleaseSubscriptionInfoIterator()
+    class Iterator
     {
-        if (mIterator)
-        {
-            mIterator->Release();
-        }
-    }
+    public:
+        explicit Iterator(ReadClient * current) : mCurrent(current), mNext(current != nullptr ? current->GetNextClient() : nullptr)
+        {}
 
-    explicit operator bool() const { return mIterator != nullptr; }
-    SubscriptionResumptionStorage::SubscriptionInfoIterator * operator->() const { return mIterator; }
+        ReadClient * operator*() const { return mCurrent; }
+
+        Iterator & operator++()
+        {
+            mCurrent = mNext;
+            mNext    = (mCurrent != nullptr) ? mCurrent->GetNextClient() : nullptr;
+            return *this;
+        }
+
+        bool operator!=(const Iterator & other) const { return mCurrent != other.mCurrent; }
+
+    private:
+        ReadClient * mCurrent;
+        ReadClient * mNext;
+    };
+
+    explicit ReadClientList(ReadClient * head) : mHead(head) {}
+
+    Iterator begin() const { return Iterator(mHead); }
+    Iterator end() const { return Iterator(nullptr); }
 
 private:
-    SubscriptionResumptionStorage::SubscriptionInfoIterator * mIterator;
+    ReadClient * mHead;
 };
+#endif // CHIP_CONFIG_ENABLE_READ_CLIENT
+
+} // namespace
 
 using Protocols::InteractionModel::Status;
 
@@ -205,6 +225,8 @@ CHIP_ERROR InteractionModelEngine::Init(Messaging::ExchangeManager * apExchangeM
     VerifyOrReturnError(apFabricTable != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(apExchangeMgr != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(reportScheduler != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    // Before anything else changes, so that a call rejected for a different EventManagement leaves a running engine as it was.
+    ReturnErrorOnFailure(mReportingEngine.Init((eventManagement != nullptr) ? eventManagement : &EventManagement::GetInstance()));
 
     mState                          = State::kInitializing;
     mpExchangeMgr                   = apExchangeMgr;
@@ -215,9 +237,6 @@ CHIP_ERROR InteractionModelEngine::Init(Messaging::ExchangeManager * apExchangeM
 
     ReturnErrorOnFailure(mpFabricTable->AddFabricDelegate(this));
     ReturnErrorOnFailure(mpExchangeMgr->RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, this));
-
-    TEMPORARY_RETURN_IGNORED mReportingEngine.Init((eventManagement != nullptr) ? eventManagement
-                                                                                : &EventManagement::GetInstance());
 
     StatusIB::RegisterErrorFormatter();
 
@@ -263,12 +282,10 @@ void InteractionModelEngine::Shutdown()
     // at destruction time, they won't attempt to reach back here to remove themselves
     // from this list.
     //
-    for (auto * readClient = mpActiveReadClientList; readClient != nullptr;)
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
         readClient->mpImEngine = nullptr;
-        auto * tmpClient       = readClient->GetNextClient();
         readClient->SetNextClient(nullptr);
-        readClient = tmpClient;
     }
 
     //
@@ -299,6 +316,17 @@ void InteractionModelEngine::Shutdown()
     //
     // mpFabricTable    = nullptr;
     // mpExchangeMgr    = nullptr;
+
+    // Shutdown the data model provider and mark it as needing re-startup so that
+    // SetDataModelProvider() with the same pointer re-calls Startup() on the next
+    // Server::Init() cycle. We keep the pointer (rather than nulling it) so the
+    // provider remains accessible between Shutdown() and the next Init().
+    if (mDataModelProvider != nullptr)
+    {
+        ChipLogProgress(InteractionModel, "Shutting down data model provider %p", mDataModelProvider);
+        LogErrorOnFailure(mDataModelProvider->Shutdown());
+        mDataModelProviderNeedsStartup = true;
+    }
 
     mState = State::kUninitialized;
 }
@@ -401,17 +429,14 @@ uint32_t InteractionModelEngine::GetNumActiveWriteHandlers() const
 CHIP_ERROR InteractionModelEngine::ShutdownSubscription(const ScopedNodeId & aPeerNodeId, SubscriptionId aSubscriptionId)
 {
     assertChipStackLockedByCurrentThread();
-    for (auto * readClient = mpActiveReadClientList; readClient != nullptr;)
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        // Grab the next client now, because we might be about to delete readClient.
-        auto * nextClient = readClient->GetNextClient();
         if (readClient->IsSubscriptionType() && readClient->IsMatchingSubscriptionId(aSubscriptionId) &&
-            readClient->GetFabricIndex() == aPeerNodeId.GetFabricIndex() && readClient->GetPeerNodeId() == aPeerNodeId.GetNodeId())
+            readClient->GetPeerScopedId() == aPeerNodeId)
         {
             readClient->Close(CHIP_NO_ERROR);
             return CHIP_NO_ERROR;
         }
-        readClient = nextClient;
     }
 
     return CHIP_ERROR_KEY_NOT_FOUND;
@@ -451,10 +476,8 @@ void InteractionModelEngine::ShutdownMatchingSubscriptions(const Optional<Fabric
 {
     // This is assuming that ReadClient::Close will not affect any other
     // ReadClients in the list.
-    for (auto * readClient = mpActiveReadClientList; readClient != nullptr;)
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        // Grab the next client now, because we might be about to delete readClient.
-        auto * nextClient = readClient->GetNextClient();
         if (readClient->IsSubscriptionType())
         {
             bool fabricMatches = !aFabricIndex.HasValue() || (aFabricIndex.Value() == readClient->GetFabricIndex());
@@ -464,7 +487,6 @@ void InteractionModelEngine::ShutdownMatchingSubscriptions(const Optional<Fabric
                 readClient->Close(CHIP_NO_ERROR);
             }
         }
-        readClient = nextClient;
     }
 }
 #endif // CHIP_CONFIG_ENABLE_READ_CLIENT
@@ -593,7 +615,7 @@ Status InteractionModelEngine::OnInvokeCommandRequest(Messaging::ExchangeContext
                                                       bool aIsTimedInvoke)
 {
     // TODO(#30453): Refactor CommandResponseSender's constructor to accept an exchange context parameter.
-    CommandResponseSender * commandResponder = mCommandResponderObjs.CreateObject(this, this);
+    CommandResponseSender * commandResponder = mCommandResponderObjs.CreateObject(this, this, mReportScheduler);
     if (commandResponder == nullptr)
     {
         ChipLogProgress(InteractionModel, "no resource for Invoke interaction");
@@ -1004,37 +1026,34 @@ Status InteractionModelEngine::OnUnsolicitedReportData(Messaging::ExchangeContex
     VerifyOrReturnError(report.GetSubscriptionId(&subscriptionId) == CHIP_NO_ERROR, Status::InvalidAction);
     VerifyOrReturnError(report.ExitContainer() == CHIP_NO_ERROR, Status::InvalidAction);
 
-    ReadClient * foundSubscription = nullptr;
-    for (auto * readClient = mpActiveReadClientList; readClient != nullptr; readClient = readClient->GetNextClient())
+    const ScopedNodeId peer = apExchangeContext->GetSessionHandle()->GetPeer();
+
+    // OnUnsolicitedMessageFromPublisher() may call OnDone() and destroy ReadClients in mpActiveReadClientList.
+    // A separate first pass finishes all notifications before the second pass looks up the target subscription.
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        auto peer = apExchangeContext->GetSessionHandle()->GetPeer();
-        if (readClient->GetFabricIndex() != peer.GetFabricIndex() || readClient->GetPeerNodeId() != peer.GetNodeId())
+        if (readClient->GetPeerScopedId() == peer)
+        {
+            readClient->OnUnsolicitedMessageFromPublisher();
+        }
+    }
+
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
+    {
+        if (readClient->GetPeerScopedId() != peer)
         {
             continue;
         }
-
-        // Notify Subscriptions about incoming communication from node
-        readClient->OnUnsolicitedMessageFromPublisher();
-
         if (!readClient->IsSubscriptionActive())
         {
             continue;
         }
-
         if (!readClient->IsMatchingSubscriptionId(subscriptionId))
         {
             continue;
         }
 
-        if (!foundSubscription)
-        {
-            foundSubscription = readClient;
-        }
-    }
-
-    if (foundSubscription)
-    {
-        foundSubscription->OnUnsolicitedReportData(apExchangeContext, std::move(aPayload));
+        readClient->OnUnsolicitedReportData(apExchangeContext, std::move(aPayload));
         return Status::Success;
     }
 
@@ -1111,18 +1130,11 @@ CHIP_ERROR InteractionModelEngine::OnMessageReceived(Messaging::ExchangeContext 
         auto & testing = Groupcast::GetTesting();
         if (testing.IsEnabled() && testing.IsFabricUnderTest(apExchangeContext->GetSessionHandle()->GetFabricIndex()))
         {
-            Clusters::Groupcast::Events::GroupcastTesting::Type event;
             if ((testing.GetTestResultEnum() == Groupcast::Testing::Result::kSuccess) && (status != Status::Success))
             {
                 testing.SetTestResult(Groupcast::Testing::Result::kGeneralError);
             }
-            // Convert to event type
-            testing.ToEventType(event);
-            testing.Clear();
-            // Generate event
-            DataModel::EventsGenerator & eventGenerator = EventManagement::GetInstance();
-            eventGenerator.GenerateEvent(event, kRootEndpointId);
-            eventGenerator.ScheduleUrgentEventDeliverySync();
+            testing.NotifyDelegate();
         }
     }
 
@@ -1143,37 +1155,28 @@ void InteractionModelEngine::OnResponseTimeout(Messaging::ExchangeContext * ec)
 #if CHIP_CONFIG_ENABLE_READ_CLIENT
 void InteractionModelEngine::OnActiveModeNotification(ScopedNodeId aPeer, uint64_t aMonitoredSubject)
 {
-    for (ReadClient * pListItem = mpActiveReadClientList; pListItem != nullptr;)
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        auto pNextItem = pListItem->GetNextClient();
-        // It is possible that pListItem is destroyed by the app in OnActiveModeNotification.
-        // Get the next item before invoking `OnActiveModeNotification`.
         CATValues cats;
 
-        TEMPORARY_RETURN_IGNORED mpFabricTable->FetchCATs(pListItem->GetFabricIndex(), cats);
-        if (ScopedNodeId(pListItem->GetPeerNodeId(), pListItem->GetFabricIndex()) == aPeer &&
+        TEMPORARY_RETURN_IGNORED mpFabricTable->FetchCATs(readClient->GetFabricIndex(), cats);
+        if (readClient->GetPeerScopedId() == aPeer &&
             (cats.CheckSubjectAgainstCATs(aMonitoredSubject) ||
-             aMonitoredSubject == mpFabricTable->FindFabricWithIndex(pListItem->GetFabricIndex())->GetNodeId()))
+             aMonitoredSubject == mpFabricTable->FindFabricWithIndex(readClient->GetFabricIndex())->GetNodeId()))
         {
-            pListItem->OnActiveModeNotification();
+            readClient->OnActiveModeNotification();
         }
-        pListItem = pNextItem;
     }
 }
 
 void InteractionModelEngine::OnPeerTypeChange(ScopedNodeId aPeer, ReadClient::PeerType aType)
 {
-    // TODO: Follow up to use a iterator function to avoid copy/paste here.
-    for (ReadClient * pListItem = mpActiveReadClientList; pListItem != nullptr;)
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        // It is possible that pListItem is destroyed by the app in OnPeerTypeChange.
-        // Get the next item before invoking `OnPeerTypeChange`.
-        auto pNextItem = pListItem->GetNextClient();
-        if (ScopedNodeId(pListItem->GetPeerNodeId(), pListItem->GetFabricIndex()) == aPeer)
+        if (readClient->GetPeerScopedId() == aPeer)
         {
-            pListItem->OnPeerTypeChange(aType);
+            readClient->OnPeerTypeChange(aType);
         }
-        pListItem = pNextItem;
     }
 }
 
@@ -1611,12 +1614,10 @@ void InteractionModelEngine::RemoveReadClient(ReadClient * apReadClient)
 
 size_t InteractionModelEngine::GetNumActiveReadClients()
 {
-    ReadClient * pListItem = mpActiveReadClientList;
-    size_t count           = 0;
+    size_t count = 0;
 
-    while (pListItem)
+    for ([[maybe_unused]] auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        pListItem = pListItem->GetNextClient();
         count++;
     }
 
@@ -1625,16 +1626,12 @@ size_t InteractionModelEngine::GetNumActiveReadClients()
 
 bool InteractionModelEngine::InActiveReadClientList(ReadClient * apReadClient)
 {
-    ReadClient * pListItem = mpActiveReadClientList;
-
-    while (pListItem)
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        if (pListItem == apReadClient)
+        if (readClient == apReadClient)
         {
             return true;
         }
-
-        pListItem = pListItem->GetNextClient();
     }
 
     return false;
@@ -1851,10 +1848,7 @@ Protocols::InteractionModel::Status InteractionModelEngine::ValidateCommandCanBe
     if (testing.IsEnabled() && testing.IsFabricUnderTest(request.GetAccessingFabricIndex()))
     {
         testing.SetAccessAllowed(Status::Success == accessStatus);
-        if (!testing.GetAccessAllowed().ValueOr(false))
-        {
-            testing.SetTestResult(Groupcast::Testing::Result::kFailedAuth);
-        }
+        testing.SetTestResult(Groupcast::Testing::Result::kSuccess);
     }
     VerifyOrReturnValue(accessStatus == Status::Success, accessStatus);
 
@@ -1948,20 +1942,31 @@ DataModel::Provider * InteractionModelEngine::SetDataModelProvider(DataModel::Pr
     // Altering data model should not be done while IM is actively handling requests.
     VerifyOrDie(mReadHandlers.begin() == mReadHandlers.end());
 
+    DataModel::Provider * oldModel = mDataModelProvider;
+
     if (model == mDataModelProvider)
     {
-        // no-op, just return
-        return model;
-    }
-
-    DataModel::Provider * oldModel = mDataModelProvider;
-    if (oldModel != nullptr)
-    {
-        oldModel->UnregisterAttributeChangeListener(mReportingEngine);
-        CHIP_ERROR err = oldModel->Shutdown();
-        if (err != CHIP_NO_ERROR)
+        if (!mDataModelProviderNeedsStartup)
         {
-            ChipLogError(InteractionModel, "Failure on interaction model shutdown: %" CHIP_ERROR_FORMAT, err.Format());
+            // Same provider, already running — no-op.
+            return model;
+        }
+        // Same provider but it was shut down (e.g. Server restart cycle).
+        // Don't call Shutdown() again — just proceed to re-call Startup() below.
+        ChipLogProgress(InteractionModel, "Re-starting data model provider %p (server restart cycle)", model);
+    }
+    else if (oldModel != nullptr)
+    {
+        // Different provider replacing the current one — shut down the old one first.
+        oldModel->UnregisterAttributeChangeListener(mReportingEngine);
+        if (!mDataModelProviderNeedsStartup)
+        {
+            // Only shut down if not already shut down by InteractionModelEngine::Shutdown().
+            CHIP_ERROR err = oldModel->Shutdown();
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(InteractionModel, "Failure on interaction model shutdown: %" CHIP_ERROR_FORMAT, err.Format());
+            }
         }
     }
 
@@ -1977,8 +1982,12 @@ DataModel::Provider * InteractionModelEngine::SetDataModelProvider(DataModel::Pr
         {
             ChipLogError(InteractionModel, "Failure on interaction model startup: %" CHIP_ERROR_FORMAT, err.Format());
         }
-        // Register to the new model
-        mDataModelProvider->RegisterAttributeChangeListener(mReportingEngine);
+        mDataModelProviderNeedsStartup = false;
+        // Register to the new model (skip if same provider — already registered)
+        if (model != oldModel)
+        {
+            mDataModelProvider->RegisterAttributeChangeListener(mReportingEngine);
+        }
     }
 
     return oldModel;
@@ -2092,20 +2101,12 @@ void InteractionModelEngine::OnFabricRemoved(const FabricTable & fabricTable, Fa
     });
 
 #if CHIP_CONFIG_ENABLE_READ_CLIENT
-    for (auto * readClient = mpActiveReadClientList; readClient != nullptr;)
+    for (auto * readClient : ReadClientList(mpActiveReadClientList))
     {
-        // ReadClient::Close may delete the read client so that readClient->GetNextClient() will be use-after-free.
-        // We need save readClient as nextReadClient before closing.
         if (readClient->GetFabricIndex() == fabricIndex)
         {
             ChipLogProgress(InteractionModel, "Fabric removed, deleting obsolete read client with FabricIndex: %u", fabricIndex);
-            auto * nextReadClient = readClient->GetNextClient();
             readClient->Close(CHIP_ERROR_IM_FABRIC_DELETED, false);
-            readClient = nextReadClient;
-        }
-        else
-        {
-            readClient = readClient->GetNextClient();
         }
     }
 #endif // CHIP_CONFIG_ENABLE_READ_CLIENT
@@ -2184,8 +2185,8 @@ void InteractionModelEngine::ResumeSubscriptionsTimerCallback(System::Layer * ap
     bool resumedSubscriptions                  = false;
 #endif // CHIP_CONFIG_SUBSCRIPTION_TIMEOUT_RESUMPTION
     SubscriptionResumptionStorage::SubscriptionInfo subscriptionInfo;
-    AutoReleaseSubscriptionInfoIterator iterator(imEngine->mpSubscriptionResumptionStorage->IterateSubscriptions());
-    VerifyOrReturn(iterator, ChipLogError(InteractionModel, "Failed to allocate subscription resumption iterator"));
+    AutoRelease iterator(imEngine->mpSubscriptionResumptionStorage->IterateSubscriptions());
+    VerifyOrReturn(!iterator.IsNull(), ChipLogError(InteractionModel, "Failed to allocate subscription resumption iterator"));
     while (iterator->Next(subscriptionInfo))
     {
         // If subscription happens between reboot and this timer callback, it's already live and should skip resumption

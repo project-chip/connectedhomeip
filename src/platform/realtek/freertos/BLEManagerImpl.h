@@ -45,7 +45,7 @@ private:
     // ===== Members that implement the BLEManager internal interface.
 
     CHIP_ERROR _Init(void);
-    void _Shutdown() {}
+    void _Shutdown();
     bool _IsAdvertisingEnabled(void);
     CHIP_ERROR _SetAdvertisingEnabled(bool val);
     bool _IsAdvertising(void);
@@ -72,6 +72,7 @@ private:
     // ===== Members that implement virtual methods on BleApplicationDelegate.
 
     void NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId) override;
+    void CheckNonConcurrentBleClosing() override;
 
     // ===== Members for internal use by the following friends.
 
@@ -88,10 +89,10 @@ private:
         kFastAdvertisingEnabled   = 0x0002,
         kAdvertising              = 0x0004,
         kRestartAdvertising       = 0x0008,
-        kAMEBABLEStackInitialized = 0x0010,
+        kBLEStackInitialized      = 0x0010,
         kDeviceNameSet            = 0x0020,
-        kAdvertisingRefreshNeeded = 0x030,
-        kAdvertisingConfigured    = 0x040,
+        kAdvertisingRefreshNeeded = 0x0040,
+        kAdvertisingConfigured    = 0x0080,
     };
     BitFlags<BLEManagerImpl::Flags> mFlags;
 
@@ -119,6 +120,9 @@ private:
     uint16_t mTXCharCCCDAttrHandle;
     uint16_t mSubscribedConIds[kMaxConnections];
     char mDeviceName[kMaxDeviceNameLength + 1];
+#if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
+    System::PacketBufferHandle c3CharDataBufferHandle;
+#endif
     CHIP_ERROR MapBLEError(int bleErr);
 
     void DriveBLEState(void);
@@ -146,6 +150,7 @@ private:
     BLEManagerImpl::CHIPoBLEConState * GetConnectionState(uint8_t connectionHandle, bool allocate);
 
 #if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
+    CHIP_ERROR PrepareC3CharData();
     void HandleC3CharRead(TBTCONFIG_CALLBACK_DATA * p_data);
 #endif
     static CHIP_ERROR HandleGapMsg(T_IO_MSG * p_gap_msg);

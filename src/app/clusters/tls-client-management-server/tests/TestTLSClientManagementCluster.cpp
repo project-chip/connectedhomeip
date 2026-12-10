@@ -26,6 +26,7 @@
 #include <app/server-cluster/testing/AttributeTesting.h>
 #include <app/server-cluster/testing/ClusterTester.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
+#include <app/server-cluster/testing/ValidateGlobalAttributes.h>
 #include <credentials/FabricTable.h>
 #include <lib/support/ReadOnlyBuffer.h>
 
@@ -160,6 +161,7 @@ public:
 
     std::vector<MockEndpoint> endpoints;
     uint16_t nextEndpointID = 1;
+    uint32_t provisionCount = 0;
 
     CHIP_ERROR provisionError = CHIP_NO_ERROR;
     Protocols::InteractionModel::ClusterStatusCode provisionStatus =
@@ -210,6 +212,7 @@ public:
     ProvisionEndpoint(EndpointId matterEndpoint, FabricIndex fabric,
                       const Commands::ProvisionEndpoint::DecodableType & provisionReq, uint16_t & endpointID) override
     {
+        ++provisionCount;
         if (provisionError != CHIP_NO_ERROR)
         {
             return Protocols::InteractionModel::ClusterStatusCode::ClusterSpecificFailure(StatusCodeEnum::kRootCertificateNotFound);
@@ -343,6 +346,15 @@ TEST_F(TestTLSClientManagementCluster, TestAcceptedCommands)
     EXPECT_TRUE(EqualAcceptedCommandSets(listBuilder.TakeBuffer(), expectedListBuilder.TakeBuffer()));
 }
 
+TEST_F(TestTLSClientManagementCluster, TestGeneratedCommands)
+{
+    ASSERT_TRUE(IsGeneratedCommandsListEqualTo(mCluster,
+                                               {
+                                                   Commands::ProvisionEndpointResponse::Id,
+                                                   Commands::FindEndpointResponse::Id,
+                                               }));
+}
+
 TEST_F(TestTLSClientManagementCluster, TestReadMaxProvisioned)
 {
     uint8_t maxProvisioned = 0;
@@ -376,9 +388,9 @@ TEST_F(TestTLSClientManagementCluster, TestReadProvisionedEndpointsEmpty)
 TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointSuccess)
 {
     Commands::ProvisionEndpoint::Type request;
-    const char * hostnameStr = "example.com";
-    request.hostname         = ByteSpan(reinterpret_cast<const uint8_t *>(hostnameStr), strlen(hostnameStr));
-    request.caid             = 1;
+    request.hostname = ByteSpan::fromCharSpan("example.com"_span);
+    request.caid     = 1;
+    request.port     = 443;
     request.ccdid.SetNull();
 
     auto result = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(request);
@@ -394,13 +406,27 @@ TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointSuccess)
     EXPECT_EQ(mMockDelegate.endpoints[0].endpointID, 1);
 }
 
+TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointRejectsZeroPort)
+{
+    Commands::ProvisionEndpoint::Type request;
+    request.hostname = ByteSpan::fromCharSpan("example.com"_span);
+    request.port     = 0;
+    request.caid     = 1;
+    request.ccdid.SetNull();
+
+    auto result = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(request);
+    EXPECT_EQ(mMockDelegate.provisionCount, 0u);
+    ASSERT_TRUE(result.status.has_value() &&
+                result.status->GetStatusCode().GetStatus() == Protocols::InteractionModel::Status::ConstraintError);
+}
+
 TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointConstraintErrors)
 {
     // Test hostname too short
     Commands::ProvisionEndpoint::Type request;
-    const char * shortHostname = "abc";
-    request.hostname           = ByteSpan(reinterpret_cast<const uint8_t *>(shortHostname), 3);
-    request.caid               = 1;
+    request.hostname = ByteSpan::fromCharSpan("abc"_span);
+    request.caid     = 1;
+    request.port     = 443;
     request.ccdid.SetNull();
 
     auto result = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(request);
@@ -411,19 +437,18 @@ TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointConstraintErrors)
     }
 
     // Test invalid CAID
-    const char * validHostname = "example.com";
-    request.hostname           = ByteSpan(reinterpret_cast<const uint8_t *>(validHostname), strlen(validHostname));
-    request.caid               = 256; // exceeds kMaxRootCertId
-    result                     = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(request);
+    request.hostname = ByteSpan::fromCharSpan("example.com"_span);
+    request.caid     = 65535; // exceeds kMaxRootCertId
+    result           = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(request);
     EXPECT_FALSE(result.IsSuccess());
 }
 
 TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointRootCertNotFound)
 {
     Commands::ProvisionEndpoint::Type request;
-    const char * exampleHostname = "example.com";
-    request.hostname             = ByteSpan(reinterpret_cast<const uint8_t *>(exampleHostname), strlen(exampleHostname));
-    request.caid                 = 99; // Not in mock cert table
+    request.hostname = ByteSpan::fromCharSpan("example.com"_span);
+    request.caid     = 99; // Not in mock cert table
+    request.port     = 443;
     request.ccdid.SetNull();
 
     auto result = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(request);
@@ -438,9 +463,9 @@ TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointRootCertNotFound)
 TEST_F(TestTLSClientManagementCluster, TestProvisionEndpointClientCertNotFound)
 {
     Commands::ProvisionEndpoint::Type request;
-    const char * hostnameForClientTest = "example.com";
-    request.hostname = ByteSpan(reinterpret_cast<const uint8_t *>(hostnameForClientTest), strlen(hostnameForClientTest));
+    request.hostname = ByteSpan::fromCharSpan("example.com"_span);
     request.caid     = 1;
+    request.port     = 443;
     request.ccdid.SetNonNull(99); // Not in mock cert table
 
     auto result = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(request);
@@ -451,9 +476,9 @@ TEST_F(TestTLSClientManagementCluster, TestFindEndpointSuccess)
 {
     // First provision an endpoint
     Commands::ProvisionEndpoint::Type provisionReq;
-    const char * hostnameForFind = "example.com";
-    provisionReq.hostname        = ByteSpan(reinterpret_cast<const uint8_t *>(hostnameForFind), strlen(hostnameForFind));
-    provisionReq.caid            = 1;
+    provisionReq.hostname = ByteSpan::fromCharSpan("example.com"_span);
+    provisionReq.caid     = 1;
+    provisionReq.port     = 443;
     provisionReq.ccdid.SetNull();
 
     auto provisionResult = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(provisionReq);
@@ -476,9 +501,7 @@ TEST_F(TestTLSClientManagementCluster, TestFindEndpointSuccess)
     if (findResult.response.has_value())
     {
         EXPECT_EQ(findResult.response.value().endpoint.endpointID, provisionedID);
-        const char * expectedHostname = "example.com";
-        EXPECT_TRUE(findResult.response.value().endpoint.hostname.data_equal(
-            ByteSpan(reinterpret_cast<const uint8_t *>(expectedHostname), strlen(expectedHostname))));
+        EXPECT_TRUE(findResult.response.value().endpoint.hostname.data_equal(provisionReq.hostname));
     }
 }
 
@@ -512,9 +535,9 @@ TEST_F(TestTLSClientManagementCluster, TestRemoveEndpointSuccess)
 {
     // First provision an endpoint
     Commands::ProvisionEndpoint::Type provisionReq;
-    const char * hostnameForRemove = "example.com";
-    provisionReq.hostname          = ByteSpan(reinterpret_cast<const uint8_t *>(hostnameForRemove), strlen(hostnameForRemove));
-    provisionReq.caid              = 1;
+    provisionReq.hostname = ByteSpan::fromCharSpan("example.com"_span);
+    provisionReq.caid     = 1;
+    provisionReq.port     = 443;
     provisionReq.ccdid.SetNull();
 
     auto provisionResult = mClusterTester.Invoke<Commands::ProvisionEndpoint::Type>(provisionReq);
@@ -538,6 +561,15 @@ TEST_F(TestTLSClientManagementCluster, TestRemoveEndpointSuccess)
 
     // Verify it was removed
     EXPECT_EQ(mMockDelegate.endpoints.size(), 0u);
+}
+
+TEST_F(TestTLSClientManagementCluster, TestDelegateReportsProvisionedEndpointsChange)
+{
+    // Changes made through the delegate outside this cluster's commands, such as a ReferenceCount update by Push AV
+    // Stream Transport, are reported through the delegate.
+    mClusterTester.GetDirtyList().clear();
+    mMockDelegate.NotifyProvisionedEndpointsChanged();
+    EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::ProvisionedEndpoints::Id));
 }
 
 TEST_F(TestTLSClientManagementCluster, TestRemoveEndpointNotFound)

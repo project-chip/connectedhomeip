@@ -40,6 +40,24 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#   run2:
+#     app: ${ALL_DEVICES_APP}
+#     app-args: >
+#       --device solar-power:1
+#       --discriminator 1234
+#       --KVS kvs1
+#       --trace-to json:${TRACE_APP}.json
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --commissioning-method on-network
+#       --discriminator 1234
+#       --passcode 20202021
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+#       --endpoint 3
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
 # === END CI TEST ARGUMENTS ===
 
 """Define Matter test case TC_DEM_2_1."""
@@ -48,18 +66,18 @@
 import logging
 
 from mobly import asserts
-from TC_DEMTestBase import DEMTestBase
+from support_modules.dem_testbase import DEMTestBase
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 log = logging.getLogger(__name__)
 
 
-class TC_DEM_2_1(MatterBaseTest, DEMTestBase):
+class TC_DEM_2_1(MatterTestCommissionedDevice, DEMTestBase):
     """Implementation of test case TC_DEM_2_1."""
 
     def desc_TC_DEM_2_1(self) -> str:
@@ -75,8 +93,7 @@ class TC_DEM_2_1(MatterBaseTest, DEMTestBase):
     def steps_TC_DEM_2_1(self) -> list[TestStep]:
         """Execute the test steps."""
         return [
-            TestStep("1", "Commissioning, already done",
-                     is_commissioning=True),
+            TestStep("1", "Commissioning, already done"),
             TestStep("2", "TH reads from the DUT FeatureMap attribute.",
                      "Store the value as FeatureMap."),
             TestStep("3", "TH reads from the DUT ESAType attribute.",
@@ -111,7 +128,7 @@ class TC_DEM_2_1(MatterBaseTest, DEMTestBase):
         # Get the feature map for later
         self.step("2")
         feature_map = await self.read_dem_attribute_expect_success(attribute="FeatureMap")
-        log.info(f"FeatureMap: {feature_map}")
+        log.info("FeatureMap: %s", feature_map)
 
         self.step("3")
         esa_type = await self.read_dem_attribute_expect_success(attribute="ESAType")
@@ -135,7 +152,7 @@ class TC_DEM_2_1(MatterBaseTest, DEMTestBase):
 
         self.step("5")
         esa_state = await self.read_dem_attribute_expect_success(attribute="ESAState")
-        log.info(f"ESAState is {esa_state}")
+        log.info("ESAState is %s", esa_state)
         asserts.assert_is_instance(esa_state, Clusters.DeviceEnergyManagement.Enums.ESAStateEnum)
 
         self.step("6")
@@ -166,7 +183,7 @@ class TC_DEM_2_1(MatterBaseTest, DEMTestBase):
         self.step("8")
         if Clusters.DeviceEnergyManagement.Bitmaps.Feature.kPowerAdjustment & feature_map:
             power_adjustment_capability = await self.read_dem_attribute_expect_success(attribute="PowerAdjustmentCapability")
-            log.info(f"PowerAdjustmentCapability is {power_adjustment_capability}")
+            log.info("PowerAdjustmentCapability is %s", power_adjustment_capability)
 
             if power_adjustment_capability is not NullValue:
                 asserts.assert_is_instance(power_adjustment_capability,
@@ -185,7 +202,7 @@ class TC_DEM_2_1(MatterBaseTest, DEMTestBase):
         if Clusters.DeviceEnergyManagement.Bitmaps.Feature.kPowerForecastReporting & feature_map or \
                 Clusters.DeviceEnergyManagement.Bitmaps.Feature.kStateForecastReporting & feature_map:
             forecast = await self.read_dem_attribute_expect_success(attribute="Forecast")
-            log.info(f"Forecast is {forecast}")
+            log.info("Forecast is %s", forecast)
 
             if forecast is not NullValue:
                 asserts.assert_is_instance(forecast,
@@ -198,7 +215,7 @@ class TC_DEM_2_1(MatterBaseTest, DEMTestBase):
                 Clusters.DeviceEnergyManagement.Bitmaps.Feature.kForecastAdjustment & feature_map or \
                 Clusters.DeviceEnergyManagement.Bitmaps.Feature.kConstraintBasedAdjustment & feature_map:
             opt_out_state = await self.read_dem_attribute_expect_success(attribute="OptOutState")
-            log.info(f"OptOutState is {opt_out_state.name}:{opt_out_state}")
+            log.info("OptOutState is %s:%s", opt_out_state.name, opt_out_state)
 
 
 if __name__ == "__main__":

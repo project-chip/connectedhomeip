@@ -3,6 +3,7 @@
 -   [Joint Fabric Guide](#joint-fabric-guide)
     -   [Joint Fabric Example Applications](#joint-fabric-example-applications)
         -   [Building the Example Application](#building-the-example-application)
+        -   [JF Datastore Node List Persistence](#jf-datastore-node-list-persistence)
     -   [Bootstrap Joint Fabric Demo on Linux](#bootstrap-joint-fabric-demo-on-linux)
         -   [Initialize Ecosystem A (Vendor ID = 0xFFF1)](#initialize-ecosystem-a-vendor-id--0xfff1)
         -   [Initialize Ecosystem B (Vendor ID = 0xFFF2)](#initialize-ecosystem-b-vendor-id--0xfff2)
@@ -48,6 +49,27 @@ jf-admin-app that finalizes the commissioning.
 -   Building the Joint Fabric Admin Application
 
     [jf-admin-app](https://github.com/project-chip/connectedhomeip/tree/master/examples/jf-admin-app/linux/README.md)
+
+### JF Datastore Node List Persistence
+
+jf-admin-app keeps the node list of the JF Datastore Cluster in persistent
+storage, so the list is restored after a reboot. During standard (non-JCM)
+commissioning, jf-admin-app adds the commissionee to the node list as `Pending`.
+After `CommissioningComplete` succeeds, jf-admin-app refreshes the node. If
+commissioning fails, jf-admin-app removes the node.
+
+The node list is stored as a linked list, with one TLV-encoded storage entry per
+node:
+
+| Storage key         | Content                                                                    |
+| ------------------- | -------------------------------------------------------------------------- |
+| `g/jfds/nl`         | Node ID of the first node in the list                                      |
+| `g/jfds/n/<NodeId>` | Node entry (node ID, friendly name, commissioning status) and next node ID |
+
+`<NodeId>` is the 64-bit node ID written as 16 uppercase hex digits. On Linux,
+these keys are stored in the file passed with `--KVS` (for example `jfa_a_kvs`).
+Deleting that file clears the node list. It also deletes the admin app's fabric
+entries, so the admin app must be commissioned again.
 
 ## Bootstrap Joint Fabric Demo on Linux
 
@@ -154,6 +176,40 @@ jf-admin-app has been installed:
 
 A `Subjects` field equal to `18446744065119551489` (`FFFFFFFDFFFF0001` in hex)
 should be found.
+
+Note: Standard commissioning allows the jf-admin-app to populate the Joint
+Fabric Datastore node list in persistent memory. This allows
+`jointfabricdatastore read node-list` to report nodes even after a reset of the
+jf-admin-app.
+
+Note: Passing `--regular true` to the `pairing` command makes the jf-control-app
+complete the whole commissioning itself and no ownership transfer to the
+jf-admin-app takes place, so the commissioned node is not added to the Joint
+Fabric Datastore node list and nothing is persisted for it on the jf-admin-app
+side.
+
+To check what is in the Joint Fabric Datastore, read the node list from the
+jf-control-app:
+
+```
+>>> jointfabricdatastore read node-list 1 1
+```
+
+The jf-admin-app should respond with data similar to the following:
+
+```
+[1796374144.646] [2721:2723] [TOO] Endpoint: 1 Cluster: 0x0000_0752 Attribute 0x0000_0006 DataVersion: 2818820348
+[1796374144.648] [2721:2723] [TOO]   NodeList: 1 entries
+[1796374144.653] [2721:2723] [TOO]     [1]: {
+[1796374144.653] [2721:2723] [TOO]       NodeID: 2
+[1796374144.653] [2721:2723] [TOO]       FriendlyName: node-0x0000000000000002
+[1796374144.653] [2721:2723] [TOO]       CommissioningStatusEntry: {
+[1796374144.653] [2721:2723] [TOO]         State: 0
+[1796374144.653] [2721:2723] [TOO]         UpdateTimestamp: 0
+[1796374144.653] [2721:2723] [TOO]         FailureCode: 0
+[1796374144.653] [2721:2723] [TOO]        }
+[1796374144.653] [2721:2723] [TOO]      }
+```
 
 ### Initialize Ecosystem B (Vendor ID = 0xFFF2)
 
@@ -279,6 +335,12 @@ On the Ecosystem A Joint Fabric Controller application
 ```
 pairing code 10 [manual pairing code] --jcm true
 ```
+
+Note: Joint Commissioning is triggered explicitly with `--jcm true`. This is the
+only path that performs the peer Administrator ICAC trust verification (peer
+Admin ICAC public key and trusted ICAC key). A regular commissioning (without
+`--jcm true`) skips this verification and relies on the standard commissioning
+procedure to perform the ownership transfer to the jf-admin-app.
 
 ## Unit Testing Joint Fabric
 

@@ -20,9 +20,25 @@
 #
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
-#   run1:
-#     app: ${ALL_CLUSTERS_APP}
+#   run1: # Ember app: tests the codegen Level Control code, which all-devices-app does not build. See
+#     # https://github.com/project-chip/connectedhomeip/issues/74797
+#     # TODO: replace with a lighting-app build that has UniqueID once CI builds one
+#     app: ${LIGHTING_APP_NO_UNIQUE_ID}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --commissioning-method on-network
+#       --discriminator 1234
+#       --passcode 20202021
+#       --endpoint 1
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
+#   run2:
+#     app: ${ALL_DEVICES_APP}
+#     app-args: --discriminator 1234 --KVS kvs1 --device dimmable-light --trace-to json:${TRACE_APP}.json
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
@@ -37,16 +53,16 @@
 # === END CI TEST ARGUMENTS ===
 
 from mobly import asserts
-from TC_GC_common import is_groupcast_on_root_node
+from support_modules.gc_common import is_groupcast_on_root_node
 
 import matter.clusters as Clusters
 from matter.interaction_model import Status
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 
-class TC_LVL_9_1(MatterBaseTest):
+class TC_LVL_9_1(MatterTestCommissionedDevice):
 
     def desc_TC_LVL_9_1(self) -> str:
         """Returns a description of this test"""
@@ -58,10 +74,11 @@ class TC_LVL_9_1(MatterBaseTest):
 
     def steps_TC_LVL_9_1(self) -> list[TestStep]:
         return [
-            TestStep("0", "Commissioning, already done", is_commissioning=True),
+            TestStep("0", "Commissioning, already done"),
             TestStep("0a", "TH sends KeySetWrite command in the GroupKeyManagement cluster to DUT. EpochKey0 only."),
             TestStep("0b", "If the Groupcast cluster is enabled on the root node, skip this step. Otherwise, TH binds GroupIds 0x0001, with GroupKeySetID 0x01a1 in the GroupKeyMap attribute of GroupKeyManagement cluster."),
-            TestStep("0c", "If the Groupcast cluster is enabled on the RootNode endpoint, the TH sends Groupcast LeaveGroup command with GroupID field as 0 to DUT. Otherwise, TH sends a RemoveAllGroups command to DUT."),
+            TestStep("0c", "If the Groupcast cluster is enabled on the RootNode endpoint, the TH reads the Groupcast membership attribute on the DUT."),
+            TestStep("0d", "If the Groupcast cluster is enabled on the RootNode endpoint, the TH sends Groupcast LeaveGroup command with GroupID field as 0 to DUT. Otherwise, TH sends a RemoveAllGroups command to DUT."),
             TestStep("1a", "If the Groupcast cluster is enabled on the RootNode endpoint, the TH sends Groupcast JoinGroup command with GroupID 1, Endpoints set with the EndpointId where LevelControl cluster is enabled and KeySetID 0x01a1 to DUT. Otherwise, TH sends AddGroup command to DUT, with the GroupID field set to 1."),
             TestStep("1b", "TH sends a RemoveAllScenes command to DUT with the GroupID field set to 1."),
             TestStep("1c", "TH sends a GetSceneMembership command to DUT with the GroupID field set to 1."),
@@ -106,15 +123,29 @@ class TC_LVL_9_1(MatterBaseTest):
             result = await self.TH1.WriteAttribute(self.dut_node_id, [(0, Clusters.GroupKeyManagement.Attributes.GroupKeyMap(mapping_structs))])
             asserts.assert_equal(result[0].Status, Status.Success, "GroupKeyMap write failed")
 
+        membership = None
         self.step("0c")
         if self.groupcast_enabled:
-            # Check if there are any groups on the DUT.
-            membership = await self.read_single_attribute_check_success(endpoint=0, cluster=Clusters.Groupcast, attribute=Clusters.Groupcast.Attributes.Membership)
+            membership = await self.read_single_attribute_check_success(
+                endpoint=0,
+                cluster=Clusters.Groupcast,
+                attribute=Clusters.Groupcast.Attributes.Membership
+            )
+
+        self.step("0d")
+        if self.groupcast_enabled:
             if membership:
-                # LeaveGroup with groupID 0 will leave all groups on the fabric.
-                await self.TH1.SendCommand(self.dut_node_id, 0, Clusters.Groupcast.Commands.LeaveGroup(groupID=0))
+                await self.TH1.SendCommand(
+                    self.dut_node_id,
+                    0,
+                    Clusters.Groupcast.Commands.LeaveGroup(groupID=0)
+                )
         else:
-            await self.TH1.SendCommand(self.dut_node_id, self.matter_test_config.endpoint, Clusters.Groups.Commands.RemoveAllGroups())
+            await self.TH1.SendCommand(
+                self.dut_node_id,
+                self.matter_test_config.endpoint,
+                Clusters.Groups.Commands.RemoveAllGroups()
+            )
 
         self.step("1a")
         if self.groupcast_enabled:
@@ -197,15 +228,13 @@ class TC_LVL_9_1(MatterBaseTest):
         await self.TH1.SendCommand(self.dut_node_id, self.matter_test_config.endpoint, Clusters.ScenesManagement.Commands.RecallScene(self.kGroup1, 0x02))
 
         self.step("5b")
-        current_level = await self.read_single_attribute_check_success(cluster, attributes.CurrentLevel)
-        asserts.assert_equal(current_level, 0x64, "CurrentLevel should be 0x64 after RecallScene 0x02")
+        await self.poll_until_attributes_in_range(cluster, [(attributes.CurrentLevel, 0x64, 0x64)])
 
         self.step("6a")
         await self.TH1.SendCommand(self.dut_node_id, self.matter_test_config.endpoint, Clusters.ScenesManagement.Commands.RecallScene(self.kGroup1, 0x01))
 
         self.step("6b")
-        current_level = await self.read_single_attribute_check_success(cluster, attributes.CurrentLevel)
-        asserts.assert_equal(current_level, min_level, "CurrentLevel should equal MinLevel after RecallScene 0x01")
+        await self.poll_until_attributes_in_range(cluster, [(attributes.CurrentLevel, min_level, min_level)])
 
 
 if __name__ == "__main__":

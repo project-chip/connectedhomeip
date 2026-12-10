@@ -54,20 +54,23 @@ CHIP_ERROR GetRef(ParserT aParser, Optional<uint16_t> & aRef, bool commandRefReq
 
 } // namespace
 
-CommandSender::CommandSender(Callback * apCallback, Messaging::ExchangeManager * apExchangeMgr, bool aIsTimedRequest,
-                             bool aSuppressResponse, bool aAllowLargePayload) :
+CommandSender::CommandSender(Callback * apCallback, Messaging::ExchangeManager * apExchangeMgr,
+                             const OptionalSessionHandleRef & aSession, bool aIsTimedRequest, bool aSuppressResponse,
+                             bool aAllowLargePayload) :
     mExchangeCtx(*this),
-    mCallbackHandle(apCallback), mpExchangeMgr(apExchangeMgr), mSuppressResponse(aSuppressResponse), mTimedRequest(aIsTimedRequest),
-    mAllowLargePayload(aAllowLargePayload)
+    mCallbackHandle(apCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession), mSuppressResponse(aSuppressResponse),
+    mTimedRequest(aIsTimedRequest), mAllowLargePayload(aAllowLargePayload)
 {
     assertChipStackLockedByCurrentThread();
 }
 
 CommandSender::CommandSender(ExtendableCallback * apExtendableCallback, Messaging::ExchangeManager * apExchangeMgr,
-                             bool aIsTimedRequest, bool aSuppressResponse, bool aAllowLargePayload) :
+                             const OptionalSessionHandleRef & aSession, bool aIsTimedRequest, bool aSuppressResponse,
+                             bool aAllowLargePayload) :
     mExchangeCtx(*this),
-    mCallbackHandle(apExtendableCallback), mpExchangeMgr(apExchangeMgr), mSuppressResponse(aSuppressResponse),
-    mTimedRequest(aIsTimedRequest), mUseExtendableCallback(true), mAllowLargePayload(aAllowLargePayload)
+    mCallbackHandle(apExtendableCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession),
+    mSuppressResponse(aSuppressResponse), mTimedRequest(aIsTimedRequest), mUseExtendableCallback(true),
+    mAllowLargePayload(aAllowLargePayload)
 {
     assertChipStackLockedByCurrentThread();
 #if CHIP_CONFIG_COMMAND_SENDER_BUILTIN_SUPPORT_FOR_BATCHED_COMMANDS
@@ -82,8 +85,10 @@ CommandSender::~CommandSender()
 
 CHIP_ERROR CommandSender::AllocateBuffer()
 {
+    ReturnErrorOnFailure(mRequestSession.Validate());
     if (!mBufferAllocated)
     {
+        VerifyOrReturnError(!(mRequestSession.IsGroupSession() && mTimedRequest), CHIP_ERROR_INVALID_ARGUMENT);
         mCommandMessageWriter.Reset();
 
         System::PacketBufferHandle commandPacket;
@@ -110,7 +115,12 @@ CHIP_ERROR CommandSender::AllocateBuffer()
         ReturnErrorOnFailure(
             mInvokeRequestBuilder.GetWriter()->ReserveBuffer(reservedSize + Crypto::CHIP_CRYPTO_AEAD_MIC_LENGTH_BYTES));
 
-        mInvokeRequestBuilder.SuppressResponse(mSuppressResponse).TimedRequest(mTimedRequest);
+        RequestFlagsOptions flags;
+        flags.suppressResponse = mSuppressResponse;
+        flags.timedRequest     = mTimedRequest;
+        flags.peerRevision     = mRequestSession.GetPeerInteractionModelRevision();
+        flags.isGroupcast      = mRequestSession.IsGroupSession();
+        mInvokeRequestBuilder.RequestFlags(flags);
         ReturnErrorOnFailure(mInvokeRequestBuilder.GetError());
 
         mInvokeRequestBuilder.CreateInvokeRequests(/* aReserveEndBuffer = */ true);
@@ -124,7 +134,9 @@ CHIP_ERROR CommandSender::AllocateBuffer()
 
 CHIP_ERROR CommandSender::SendCommandRequestInternal(const SessionHandle & session, Optional<System::Clock::Timeout> timeout)
 {
+    ReturnErrorOnFailure(mRequestSession.CheckSession(session));
     VerifyOrReturnError(mState == State::AddedCommand, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!session->IsGroupSession(), CHIP_ERROR_INVALID_MESSAGE_TYPE);
 
     ReturnErrorOnFailure(Finalize(mPendingInvokeData));
 
@@ -145,7 +157,12 @@ CHIP_ERROR CommandSender::SendCommandRequestInternal(const SessionHandle & sessi
         return CHIP_NO_ERROR;
     }
 
-    return SendInvokeRequest();
+    CHIP_ERROR err = SendInvokeRequest();
+    if (err == CHIP_NO_ERROR && mSuppressResponse)
+    {
+        Close();
+    }
+    return err;
 }
 
 #if CONFIG_BUILD_FOR_HOST_UNIT_TEST
@@ -174,12 +191,23 @@ CHIP_ERROR CommandSender::SendCommandRequest(const SessionHandle & session, Opti
             mTimedRequest, mTimedInvokeTimeoutMs.HasValue());
         return CHIP_ERROR_INCORRECT_STATE;
     }
+
+    if (mTimedRequest && mSuppressResponse)
+    {
+        ChipLogError(DataManagement, "TimedRequest cannot be sent with SuppressResponse");
+        return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+
     return SendCommandRequestInternal(session, timeout);
 }
 
 CHIP_ERROR CommandSender::SendGroupCommandRequest(const SessionHandle & session)
 {
+    ReturnErrorOnFailure(mRequestSession.CheckSession(session));
     VerifyOrReturnError(mState == State::AddedCommand, CHIP_ERROR_INCORRECT_STATE);
+    // Needed when no session was passed at construction.
+    VerifyOrReturnError(session->GetSessionType() == Transport::Session::SessionType::kGroupOutgoing, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(!mTimedRequest && !mTimedInvokeTimeoutMs.HasValue(), CHIP_ERROR_INVALID_ARGUMENT);
 
     ReturnErrorOnFailure(Finalize(mPendingInvokeData));
 
@@ -201,8 +229,17 @@ CHIP_ERROR CommandSender::SendInvokeRequest()
     using namespace Protocols::InteractionModel;
     using namespace Messaging;
 
-    ReturnErrorOnFailure(
-        mExchangeCtx->SendMessage(MsgType::InvokeCommandRequest, std::move(mPendingInvokeData), SendMessageFlags::kExpectResponse));
+    SendFlags sendFlags;
+    sendFlags.Set(SendMessageFlags::kExpectResponse, !mSuppressResponse);
+
+    ReturnErrorOnFailure(mExchangeCtx->SendMessage(MsgType::InvokeCommandRequest, std::move(mPendingInvokeData), sendFlags));
+
+    if (mSuppressResponse)
+    {
+        // No response, so we can immediately terminate
+        return CHIP_NO_ERROR;
+    }
+
     MoveToState(State::AwaitingResponse);
 
     return CHIP_NO_ERROR;
@@ -348,6 +385,9 @@ CHIP_ERROR CommandSender::ProcessInvokeResponse(System::PacketBufferHandle && pa
 
 void CommandSender::OnResponseTimeout(Messaging::ExchangeContext * apExchangeContext)
 {
+    // TimedInvoke requires a StatusResponse. So it is wrong to send a TimedInvoke with SuppressResponse.
+    // If the invoke is not TimedRequest and users set SuppressResponse, a timer would NOT be triggered and
+    // OnResponseTimeout would never be called. So we can safely report error without checking mSuppressResponse here.
     ChipLogProgress(DataManagement, "Time out! failed to receive invoke command response from Exchange: " ChipLogFormatExchange,
                     ChipLogValueExchange(apExchangeContext));
 
@@ -373,7 +413,9 @@ void CommandSender::Close()
 {
     mSuppressResponse = false;
     mTimedRequest     = false;
+    mDelayReportData.reset();
     MoveToState(State::AwaitingDestruction);
+    mRequestSession.Release();
     OnDoneCallback();
 }
 
@@ -509,6 +551,13 @@ CHIP_ERROR CommandSender::SetCommandSenderConfig(CommandSender::ConfigParameters
     {
         VerifyOrReturnError(aConfigParams.remoteMaxPathsPerInvoke == 1, CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE);
     }
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR CommandSender::SetFallbackPeerInteractionModelRevision(std::optional<uint16_t> aFallbackRevision)
+{
+    VerifyOrReturnError(!mBufferAllocated, CHIP_ERROR_INCORRECT_STATE);
+    mRequestSession.SetFallbackPeerInteractionModelRevision(aFallbackRevision);
     return CHIP_NO_ERROR;
 }
 
@@ -648,6 +697,10 @@ CHIP_ERROR CommandSender::Finalize(System::PacketBufferHandle & commandPacket)
 {
     VerifyOrReturnError(mState == State::AddedCommand, CHIP_ERROR_INCORRECT_STATE);
     ReturnErrorOnFailure(mInvokeRequestBuilder.GetInvokeRequests().EndOfInvokeRequests());
+    if (mDelayReportData.has_value())
+    {
+        mInvokeRequestBuilder.DelayReport(mDelayReportData.value());
+    }
     ReturnErrorOnFailure(mInvokeRequestBuilder.EndOfInvokeRequestMessage());
     return mCommandMessageWriter.Finalize(&commandPacket);
 }

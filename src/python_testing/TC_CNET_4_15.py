@@ -17,22 +17,43 @@
 # See https://github.com/project-chip/connectedhomeip/blob/master/docs/testing/python.md#defining-the-ci-test-arguments
 # for details about the block below.
 
+# === BEGIN CI TEST ARGUMENTS ===
+# test-runner-runs:
+#   run1:
+#     app: ${ALL_DEVICES_BLE_WIFI_APP}
+#     factory-reset: true
+#     quiet: true
+#     app-ready-pattern: "APP STATUS: Starting event loop"
+#     app-args: --discriminator 3840 --KVS /tmp/cnet_4_15_kvs --ble-controller 0 --wifi --interface-id -1
+#     script-args: >
+#       --storage-path /tmp/cnet_4_15_admin_storage.json
+#       --commissioning-method ble-wifi
+#       --discriminator 3840
+#       --passcode 20202021
+#       --dut-node-id 0x12344321
+#       --endpoint 0
+#       --ble-controller 1
+#       --wifi-ssid MatterAP
+#       --wifi-passphrase MatterAPPassword
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+# === END CI TEST ARGUMENTS ===
+
 import logging
 
 from mobly import asserts
 
 import matter.clusters as Clusters
 from matter.testing.decorators import has_feature, run_if_endpoint_matches
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 log = logging.getLogger(__name__)
 
 
-class TC_CNET_4_15(MatterBaseTest):
+class TC_CNET_4_15(MatterTestCommissionedDevice):
     def steps_TC_CNET_4_15(self):
         return [
-            TestStep("precondition", "DUT is commissioned", is_commissioning=True),
+            TestStep("precondition", "DUT is commissioned"),
             TestStep(1, 'TH sends ArmFailSafe command to the DUT with the ExpiryLengthSeconds field set to 900'),
             TestStep(2, 'TH sends RemoveNetwork Command to the DUT with NetworkID field set to '
                      'PIXIT.CNET.WIFI_2ND_ACCESSPOINT_SSID, which does not match the provisioned network, '
@@ -65,7 +86,7 @@ class TC_CNET_4_15(MatterBaseTest):
             )
         )
         # Log response structure
-        log.info(f"ArmFailSafe response: {send_arm}")
+        log.info("ArmFailSafe response: %s", send_arm)
         # Verify that DUT sends ArmFailSafeResponse command with success status
         asserts.assert_equal(
             send_arm.errorCode,
@@ -79,15 +100,14 @@ class TC_CNET_4_15(MatterBaseTest):
         # Use a random SSID that is unlikely to exist, to avoid requiring testers to set a PIXIT flag
         network_id = b"NON_EXISTENT_SSID_12345"
 
-        log.info(f"Attempting to remove network with ID: {network_id}")
+        log.info("Attempting to remove network with ID: %s", network_id)
 
-        read_networks = await self.read_single_attribute(
-            dev_ctrl=self.default_controller,
-            node_id=self.dut_node_id,
-            endpoint=0,
-            attribute=cnet.Attributes.Networks
+        read_networks = await self.read_single_attribute_check_success(
+            cluster=cnet,
+            attribute=cnet.Attributes.Networks,
+            endpoint=0
         )
-        log.info(f"Current networks on device: {read_networks}")
+        log.info("Current networks on device: %s", read_networks)
 
         send_remove = await self.send_single_cmd(
             cmd=cnet.Commands.RemoveNetwork(
@@ -96,7 +116,7 @@ class TC_CNET_4_15(MatterBaseTest):
             )
         )
         # Log complete response object structure for debugging
-        log.info(f"RemoveNetwork complete response object: {vars(send_remove)}")
+        log.info("RemoveNetwork complete response object: %s", vars(send_remove))
 
         # Verify NetworkConfigResponse has NetworkIDNotFound status
         asserts.assert_equal(
@@ -115,7 +135,7 @@ class TC_CNET_4_15(MatterBaseTest):
             )
         )
         # Log complete response object structure for debugging
-        log.info(f"ConnectNetwork complete response object: {vars(send_connect)}")
+        log.info("ConnectNetwork complete response object: %s", vars(send_connect))
 
         # Verify ConnectNetworkResponse has NetworkIDNotFound status
         asserts.assert_equal(

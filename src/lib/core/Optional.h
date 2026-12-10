@@ -43,6 +43,9 @@ inline constexpr NullOptionalType NullOptional{};
 /**
  * Pairs an object with a boolean value to determine if the object value
  * is actually valid or not.
+ *
+ * @note Despite the `constexpr` keywords throughout the class, this class is not a literal type and thus cannot be used in
+ * compile-time contexts. This is mainly because of the use of placement new.
  */
 template <class T>
 class Optional
@@ -140,7 +143,7 @@ public:
 
     /// Constructs the contained value in-place
     template <class... Args>
-    constexpr T & Emplace(Args &&... args)
+    constexpr T & Emplace(Args &&... args) CHIP_LIFETIME_BOUND
     {
         if (mValueHolder.mHasValue)
         {
@@ -196,14 +199,14 @@ public:
     }
 
     /** Gets the current value of the optional. Valid IFF `HasValue`. */
-    T & Value() &
+    T & Value() & CHIP_LIFETIME_BOUND
     {
         VerifyOrDie(HasValue());
         return mValueHolder.mValue.mData;
     }
 
     /** Gets the current value of the optional. Valid IFF `HasValue`. */
-    const T & Value() const &
+    const T & Value() const & CHIP_LIFETIME_BOUND
     {
         VerifyOrDie(HasValue());
         return mValueHolder.mValue.mData;
@@ -211,7 +214,10 @@ public:
 
     /** Gets the current value of the optional if the optional has a value;
         otherwise returns the provided default value. */
-    const T & ValueOr(const T & defaultValue) const { return HasValue() ? Value() : defaultValue; }
+    const T & ValueOr(const T & defaultValue CHIP_LIFETIME_BOUND) const CHIP_LIFETIME_BOUND
+    {
+        return HasValue() ? Value() : defaultValue;
+    }
 
     /** Checks if the optional contains a value or not */
     constexpr bool HasValue() const { return mValueHolder.mHasValue; }

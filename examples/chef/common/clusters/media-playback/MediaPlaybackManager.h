@@ -30,7 +30,7 @@ class MediaPlaybackManager : public chip::app::Clusters::MediaPlayback::Delegate
     using Feature              = chip::app::Clusters::MediaPlayback::Feature;
 
 public:
-    MediaPlaybackManager(chip::EndpointId endpoint) : mEndpoint(endpoint){};
+    MediaPlaybackManager(chip::EndpointId endpoint);
 
     chip::app::Clusters::MediaPlayback::PlaybackStateEnum HandleGetCurrentState() override;
     uint64_t HandleGetStartTime() override;
@@ -68,27 +68,36 @@ public:
     bool HandleDeactivateTextTrack() override;
 
     uint32_t GetFeatureMap(chip::EndpointId endpoint) override;
-    uint16_t GetClusterRevision(chip::EndpointId endpoint) override;
 
 protected:
     chip::EndpointId mEndpoint;
+    chip::app::Clusters::MediaPlayback::PlaybackStateEnum mCurrentState;
+    float mPlaybackSpeed;
     // NOTE: it does not make sense to have default state of playing with a speed of 0, but
     // the CI test cases expect these values, and need to be fixed.
-    PlaybackPositionType mPlaybackPosition       = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
-    TrackType mActiveAudioTrack                  = { chip::CharSpan("activeAudioTrackId_0", 20),
-                                                     chip::app::DataModel::Nullable<TrackAttributesType>(
-                                        { chip::CharSpan("languageCode1", 13),
-                                                           chip::Optional<chip::app::DataModel::Nullable<chip::CharSpan>>(
-                                              { chip::app::DataModel::MakeNullable(chip::CharSpan("displayName1", 12)) }) }) };
+    PlaybackPositionType mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
+    TrackType mActiveAudioTrack            = {
+        chip::CharSpan("activeAudioTrackId_0", 20),
+        chip::app::DataModel::Nullable<TrackAttributesType>(
+            { chip::CharSpan("languageCode1", 13),
+                         chip::Optional<chip::app::DataModel::Nullable<
+                  chip::app::DataModel::List<const chip::app::Clusters::MediaPlayback::CharacteristicEnum>>>(),
+                         chip::Optional<chip::app::DataModel::Nullable<chip::CharSpan>>(
+                  { chip::app::DataModel::MakeNullable(chip::CharSpan("displayName1", 12)) }) })
+    };
     std::vector<TrackType> mAvailableAudioTracks = {
         { chip::CharSpan("activeAudioTrackId_0", 20),
           chip::app::DataModel::Nullable<TrackAttributesType>(
               { chip::CharSpan("languageCode1", 13),
+                chip::Optional<chip::app::DataModel::Nullable<
+                    chip::app::DataModel::List<const chip::app::Clusters::MediaPlayback::CharacteristicEnum>>>(),
                 chip::Optional<chip::app::DataModel::Nullable<chip::CharSpan>>(
                     { chip::app::DataModel::MakeNullable(chip::CharSpan("displayName1", 12)) }) }) },
         { chip::CharSpan("activeAudioTrackId_1", 20),
           chip::app::DataModel::Nullable<TrackAttributesType>(
               { chip::CharSpan("languageCode2", 13),
+                chip::Optional<chip::app::DataModel::Nullable<
+                    chip::app::DataModel::List<const chip::app::Clusters::MediaPlayback::CharacteristicEnum>>>(),
                 chip::Optional<chip::app::DataModel::Nullable<chip::CharSpan>>(
                     { chip::app::DataModel::MakeNullable(chip::CharSpan("displayName2", 12)) }) }) }
     };
@@ -97,11 +106,15 @@ protected:
         { chip::CharSpan("activeTextTrackId_0", 19),
           chip::app::DataModel::Nullable<TrackAttributesType>(
               { chip::CharSpan("languageCode1", 13),
+                chip::Optional<chip::app::DataModel::Nullable<
+                    chip::app::DataModel::List<const chip::app::Clusters::MediaPlayback::CharacteristicEnum>>>(),
                 chip::Optional<chip::app::DataModel::Nullable<chip::CharSpan>>(
                     { chip::app::DataModel::MakeNullable(chip::CharSpan("displayName1", 12)) }) }) },
         { chip::CharSpan("activeTextTrackId_1", 19),
           chip::app::DataModel::Nullable<TrackAttributesType>(
               { chip::CharSpan("languageCode2", 13),
+                chip::Optional<chip::app::DataModel::Nullable<
+                    chip::app::DataModel::List<const chip::app::Clusters::MediaPlayback::CharacteristicEnum>>>(),
                 chip::Optional<chip::app::DataModel::Nullable<chip::CharSpan>>(
                     { chip::app::DataModel::MakeNullable(chip::CharSpan("displayName2", 12)) }) }) }
     };
@@ -116,5 +129,4 @@ protected:
 private:
     static constexpr uint32_t mDynamicEndpointFeatureMap =
         chip::BitMask<Feature, uint32_t>(Feature::kAdvancedSeek, Feature::kVariableSpeed).Raw();
-    static constexpr uint16_t kClusterRevision = 2;
 };

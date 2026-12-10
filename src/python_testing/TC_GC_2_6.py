@@ -20,8 +20,8 @@
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
 #   run1:
-#     app: ${ALL_CLUSTERS_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
+#     app: ${ALL_DEVICES_APP}
+#     app-args: --device on-off-light:1 --discriminator 1234 --KVS kvs1 --groupcast
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
@@ -40,25 +40,25 @@ import random
 import secrets
 
 from mobly import asserts
-from TC_GC_common import get_feature_map, valid_endpoints_list
+from support_modules.gc_common import get_feature_map, valid_endpoints_list
 
 import matter.clusters as Clusters
 from matter import ChipDeviceCtrl
 from matter.interaction_model import InteractionModelError, Status
 from matter.testing.decorators import has_cluster, run_if_endpoint_matches
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 logger = logging.getLogger(__name__)
 
 
-class TC_GC_2_6(MatterBaseTest):
+class TC_GC_2_6(MatterTestCommissionedDevice):
     def desc_TC_GC_2_6(self):
         return "[TC-GC-2.6] Capacity & MaxMembershipCount enforcement with DUT as Server - PROVISIONAL"
 
     def steps_TC_GC_2_6(self):
         return [
-            TestStep("1a", "Commission DUT to TH (can be skipped if done in a preceding test)", is_commissioning=True),
+            TestStep("1a", "Commission DUT to TH (can be skipped if done in a preceding test)"),
             TestStep("1b", "Commission DUT to TH2 (can be skipped if done in a preceding test)"),
             TestStep("1c", "TH removes any existing group and KeySetID on the DUT"),
             TestStep(2, "Join group G1 generating a new key. JoinGroup (GroupID=G1, Endpoints='see notes', KeySetID=K1, Key=InputKey1)"),
@@ -69,6 +69,7 @@ class TC_GC_2_6(MatterBaseTest):
             TestStep(7, "On F2, join group G1 generating a new key. TH2 sends command JoinGroup (GroupID=G1, Endpoints='see notes', KeySetID=K1, Key=InputKey1)"),
             TestStep(8, "On F2, iteratively Join groups using a new GroupId and assigning KeySetID K1 every time until the total group count combining all DUT groups on both fabrics = M_max. TH2 sends command JoinGroup (GroupID=Gi, Endpoints='see notes', KeySetID=K1)"),
             TestStep(9, "On F2, attempt to join 1 additional group. TH2 sends command JoinGroup (GroupID=Gi+1, Endpoints='see notes', KeySetID=K1)"),
+            TestStep(10, "Cleanup: Remove F2"),
         ]
 
     def pics_TC_GC_2_6(self) -> list[str]:
@@ -93,7 +94,8 @@ class TC_GC_2_6(MatterBaseTest):
         self.discriminatorTH2 = random.randint(0, 4095)
         # Create TH2 controller
         th2_certificate_authority = self.certificate_authority_manager.NewCertificateAuthority()
-        th2_fabric_admin = th2_certificate_authority.NewFabricAdmin(vendorId=0xFFF1, fabricId=self.th1.fabricId + 1)
+        fabric_index_2 = self.th1.fabricId + 1
+        th2_fabric_admin = th2_certificate_authority.NewFabricAdmin(vendorId=0xFFF1, fabricId=fabric_index_2)
         self.th2 = th2_fabric_admin.NewController(nodeId=2, useTestCommissioner=True)
 
         # Open commissioning window on TH1
@@ -204,6 +206,15 @@ class TC_GC_2_6(MatterBaseTest):
         except InteractionModelError as e:
             asserts.assert_equal(e.status, Status.ResourceExhausted,
                                  f"Send JoinGroup command error should be {Status.ResourceExhausted} instead of {e.status}")
+
+        self.step(10)
+        # Use TH1 to remove TH2's fabric
+        logger.info("Cleaning up: Removing TH2 fabric at index %s", self.th2.fabricId)
+        await self.th1.SendCommand(
+            nodeId=self.dut_node_id,
+            endpoint=0,
+            payload=Clusters.OperationalCredentials.Commands.RemoveFabric(fabricIndex=self.th2.fabricId)
+        )
 
 
 if __name__ == "__main__":

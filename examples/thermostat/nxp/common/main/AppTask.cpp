@@ -21,12 +21,13 @@
 #include "AppTask.h"
 #include "CHIPDeviceManager.h"
 #include "ICDUtil.h"
+#include "thermostat-delegate-impl.h"
+#include "thermostat-hold-delegate-impl.h"
+#include "thermostat-sensors-delegate-impl.h"
+#include "thermostat-setpoints-delegate-impl.h"
 #include <app/InteractionModelEngine.h>
+#include <app/clusters/thermostat-server/CodegenIntegration.h>
 #include <app/util/attribute-storage.h>
-
-#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-#include "BLEApplicationManager.h"
-#endif
 
 using namespace chip;
 
@@ -35,12 +36,13 @@ void ThermostatApp::AppTask::PreInitMatterStack()
     ChipLogProgress(DeviceLayer, "Welcome to NXP thermostat Demo App");
 }
 
+// Thermostat codegen delegates for endpoint 1
+static chip::app::Clusters::Thermostat::ThermostatDelegate gThermostatDelegate(1);
+static chip::app::Clusters::Thermostat::ThermostatSetpointsDelegate gSetpointsDelegate(1);
+static chip::app::Clusters::Thermostat::ThermostatHoldDelegate gHoldDelegate(1);
+static chip::app::Clusters::Thermostat::ThermostatSensorsDelegate gSensorsDelegate(1);
 void ThermostatApp::AppTask::PostInitMatterStack()
 {
-#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-    /* BLEApplicationManager implemented per platform or left blank */
-    chip::NXP::App::BleAppMgr().Init();
-#endif
     chip::app::InteractionModelEngine::GetInstance()->RegisterReadHandlerAppCallback(&chip::NXP::App::GetICDUtil());
 }
 
@@ -49,6 +51,14 @@ ThermostatApp::AppTask & ThermostatApp::AppTask::GetDefaultInstance()
 {
     static ThermostatApp::AppTask sAppTask;
     return sAppTask;
+}
+
+void MatterThermostatClusterInitCallback(chip::EndpointId endpointId)
+{
+    using namespace chip::app::Clusters::Thermostat;
+    // Register only heating and cooling interfaces; the concrete delegate also implements AutoMode.
+    ServerInit(endpointId, gThermostatDelegate, static_cast<ThermostatHeatingSetpoints::Delegate &>(gSetpointsDelegate),
+               static_cast<ThermostatCoolingSetpoints::Delegate &>(gSetpointsDelegate), gHoldDelegate, gSensorsDelegate);
 }
 
 chip::NXP::App::AppTaskBase & chip::NXP::App::GetAppTask()

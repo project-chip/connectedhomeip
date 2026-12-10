@@ -57,17 +57,17 @@ DataModel::ActionReturnStatus SoftwareDiagnosticsServerCluster::ReadAttribute(co
     switch (request.path.mAttributeId)
     {
     case Attributes::CurrentHeapFree::Id: {
-        uint64_t value;
+        uint64_t value = 0;
         CHIP_ERROR err = mDiagnosticDataProvider.GetCurrentHeapFree(value);
         return EncodeValue(value, err, encoder);
     }
     case Attributes::CurrentHeapUsed::Id: {
-        uint64_t value;
+        uint64_t value = 0;
         CHIP_ERROR err = mDiagnosticDataProvider.GetCurrentHeapUsed(value);
         return EncodeValue(value, err, encoder);
     }
     case Attributes::CurrentHeapHighWatermark::Id: {
-        uint64_t value;
+        uint64_t value = 0;
         CHIP_ERROR err = mDiagnosticDataProvider.GetCurrentHeapHighWatermark(value);
         return EncodeValue(value, err, encoder);
     }
@@ -186,15 +186,18 @@ CHIP_ERROR SoftwareDiagnosticsServerCluster::Attributes(const ConcreteClusterPat
 
     AttributeListBuilder listBuilder(builder);
 
-    static constexpr DataModel::AttributeEntry optionalEntries[] = {
-        //
-        Attributes::ThreadMetrics::kMetadataEntry,            //
-        Attributes::CurrentHeapFree::kMetadataEntry,          //
-        Attributes::CurrentHeapUsed::kMetadataEntry,          //
-        Attributes::CurrentHeapHighWatermark::kMetadataEntry, //
+    AttributeListBuilder::OptionalAttributeEntry optionalAttributeEntries[] = {
+        { mOptionalAttributeSet.IsSet(Attributes::ThreadMetrics::Id), Attributes::ThreadMetrics::kMetadataEntry },
+
+        { mOptionalAttributeSet.IsSet(Attributes::CurrentHeapFree::Id), Attributes::CurrentHeapFree::kMetadataEntry },
+
+        { mOptionalAttributeSet.IsSet(Attributes::CurrentHeapUsed::Id), Attributes::CurrentHeapUsed::kMetadataEntry },
+
+        { mOptionalAttributeSet.IsSet(Attributes::CurrentHeapHighWatermark::Id) && mDiagnosticDataProvider.SupportsWatermarks(),
+          Attributes::CurrentHeapHighWatermark::kMetadataEntry },
     };
 
-    return listBuilder.Append(Span(Attributes::kMandatoryMetadata), Span(optionalEntries), mOptionalAttributeSet);
+    return listBuilder.Append(Span(Attributes::kMandatoryMetadata), Span(optionalAttributeEntries));
 }
 
 } // namespace Clusters

@@ -110,13 +110,13 @@ CHIP_ERROR WiFiPAFBase::WiFiPAFMessageSend(WiFiPAFSession & TxInfo, PacketBuffer
 CHIP_ERROR WiFiPAFBase::WiFiPAFCloseSession(WiFiPAFSession & SessionInfo)
 {
     VerifyOrReturnError(mWiFiPAFLayer->GetWiFiPAFState() != State::kNotReady, CHIP_ERROR_INCORRECT_STATE);
-    TEMPORARY_RETURN_IGNORED DeviceLayer::ConnectivityMgr().WiFiPAFShutdown(SessionInfo.id, SessionInfo.role);
+    CHIP_ERROR err = DeviceLayer::ConnectivityMgr().WiFiPAFShutdown(SessionInfo.id, SessionInfo.role);
     mWiFiPAFLayer->SetWiFiPAFState(State::kInitialized);
 
-    return CHIP_NO_ERROR;
+    return err;
 }
 
-bool WiFiPAFBase::WiFiPAFResourceAvailable(void)
+bool WiFiPAFBase::WiFiPAFResourceAvailable()
 {
     return DeviceLayer::ConnectivityMgr().WiFiPAFResourceAvailable();
 }

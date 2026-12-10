@@ -19,12 +19,16 @@
 #include <lib/core/StringBuilderAdapters.h>
 #include <pw_unit_test/framework.h>
 
+#include <access/AccessControl.h>
 #include <access/examples/PermissiveAccessControlDelegate.h>
+#include <app-common/zap-generated/cluster-objects.h>
 #include <app/ConcreteAttributePath.h>
 #include <app/ConcreteEventPath.h>
 #include <app/InteractionModelEngine.h>
 #include <app/MessageDef/AttributeReportIBs.h>
 #include <app/MessageDef/EventDataIB.h>
+#include <app/MessageDef/StatusIB.h>
+#include <app/WriteClient.h>
 #include <app/reporting/tests/MockReportScheduler.h>
 #include <app/tests/AppTestContext.h>
 #include <app/tests/test-interaction-model-api.h>
@@ -51,6 +55,12 @@ using namespace chip::Testing;
 constexpr AttributeId kTestUnsupportedAttributeId = 77;
 constexpr AttributeId kTestAttributeId            = 4;
 
+// Each differs from {kTestEndpointId, kTestClusterId, kTestAttributeId} in one field and exists in TestMockNodeConfig(), so a
+// write to it reaches the ACL check instead of failing as an unsupported path.
+constexpr EndpointId kOtherEndpointId   = kTestDeniedEndpointId; // endpoint with kTestClusterId / kTestAttributeId
+constexpr ClusterId kOtherClusterId     = kTestDeniedClusterId2; // cluster on kTestEndpointId with kTestAttributeId
+constexpr AttributeId kOtherAttributeId = 1;                     // attribute 1 of kTestClusterId on kTestEndpointId
+
 const MockNodeConfig & TestMockNodeConfig()
 {
     using namespace chip::app;
@@ -58,6 +68,12 @@ const MockNodeConfig & TestMockNodeConfig()
 
     // clang-format off
     static const MockNodeConfig config({
+        MockEndpointConfig(kRootEndpointId, {
+            MockClusterConfig(chip::app::Clusters::AccessControl::Id, {
+                ClusterRevision::Id, FeatureMap::Id,
+                chip::app::Clusters::AccessControl::Attributes::Acl::Id,
+            }),
+        }),
         MockEndpointConfig(kTestEndpointId, {
             MockClusterConfig(kTestClusterId, {
                 ClusterRevision::Id, FeatureMap::Id, 1, 2, kTestAttributeId
@@ -137,10 +153,22 @@ public:
 class TestWriteClientCallback : public WriteClient::Callback
 {
 public:
-    void ResetCounter() { mOnSuccessCalled = mOnErrorCalled = mOnDoneCalled = 0; }
+    void ResetCounter()
+    {
+        mOnSuccessCalled = mOnErrorCalled = mOnDoneCalled = 0;
+        mFirstStatus                                      = StatusIB();
+        mFirstPath                                        = ConcreteDataAttributePath();
+        mLastPath                                         = ConcreteDataAttributePath();
+    }
     void OnResponse(const WriteClient * apWriteClient, const ConcreteDataAttributePath & path, StatusIB status) override
     {
-        mStatus = status;
+        if (mOnSuccessCalled == 0)
+        {
+            mFirstStatus = status;
+            mFirstPath   = path;
+        }
+        mLastPath = path;
+        mStatus   = status;
         mOnSuccessCalled++;
     }
     void OnError(const WriteClient * apWriteClient, CHIP_ERROR chipError) override
@@ -154,6 +182,9 @@ public:
     int mOnSuccessCalled = 0;
     int mOnErrorCalled   = 0;
     int mOnDoneCalled    = 0;
+    StatusIB mFirstStatus;
+    ConcreteDataAttributePath mFirstPath;
+    ConcreteDataAttributePath mLastPath;
     StatusIB mStatus;
     StatusIB mLastErrorReason;
     CHIP_ERROR mError = CHIP_NO_ERROR;
@@ -182,6 +213,9 @@ public:
         AppContext::TearDown();
         InteractionModelEngine::GetInstance()->SetDataModelProvider(mOldProvider);
     }
+
+protected:
+    void ExpectSecondWriteDeniedAfterRevoke(const AttributePathParams & firstPath, const AttributePathParams & secondPath);
 
 private:
     chip::app::DataModel::Provider * mOldProvider = nullptr;
@@ -330,7 +364,7 @@ TEST_F(TestAclAttribute, AccessDeniedPrecedenceOverUnsupportedEndpoint_Write)
         EXPECT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()),
                   CHIP_NO_ERROR);
 
-        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, Optional<uint16_t>::Missing());
+        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
 
         AttributePathParams attributePathParams;
         attributePathParams.mEndpointId  = kTestUnsupportedEndpointId;
@@ -370,7 +404,7 @@ TEST_F(TestAclAttribute, AccessDeniedPrecedenceOverUnsupportedEndpoint_Write)
         EXPECT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()),
                   CHIP_NO_ERROR);
 
-        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, Optional<uint16_t>::Missing());
+        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
 
         AttributePathParams attributePathParams;
         attributePathParams.mEndpointId  = kTestUnsupportedEndpointId;
@@ -413,7 +447,7 @@ TEST_F(TestAclAttribute, AccessDeniedPrecedenceOverUnsupportedCluster_Write)
         EXPECT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()),
                   CHIP_NO_ERROR);
 
-        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, Optional<uint16_t>::Missing());
+        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
 
         AttributePathParams attributePathParams;
         attributePathParams.mEndpointId  = kTestDeniedEndpointId;
@@ -453,7 +487,7 @@ TEST_F(TestAclAttribute, AccessDeniedPrecedenceOverUnsupportedCluster_Write)
         EXPECT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()),
                   CHIP_NO_ERROR);
 
-        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, Optional<uint16_t>::Missing());
+        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
 
         AttributePathParams attributePathParams;
         attributePathParams.mEndpointId  = kTestEndpointId;
@@ -496,7 +530,7 @@ TEST_F(TestAclAttribute, AccessDeniedPrecedenceOverUnsupportedAttribute_Write)
         EXPECT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()),
                   CHIP_NO_ERROR);
 
-        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, Optional<uint16_t>::Missing());
+        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
 
         AttributePathParams attributePathParams;
         attributePathParams.mEndpointId  = kTestDeniedEndpointId;
@@ -536,7 +570,7 @@ TEST_F(TestAclAttribute, AccessDeniedPrecedenceOverUnsupportedAttribute_Write)
         EXPECT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()),
                   CHIP_NO_ERROR);
 
-        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, Optional<uint16_t>::Missing());
+        app::WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
 
         AttributePathParams attributePathParams;
         attributePathParams.mEndpointId  = kTestEndpointId;
@@ -564,6 +598,185 @@ TEST_F(TestAclAttribute, AccessDeniedPrecedenceOverUnsupportedAttribute_Write)
 
         engine->Shutdown();
     }
+}
+
+namespace {
+
+// Simulates the writer losing privilege between the ReplaceAll and AppendItem AttributeDataIBs of a legacy-encoded ACL list write:
+// allows the first two Check() calls (kView pre-check + actual write privilege for the first AttributeDataIB), then revokes the
+// writer's privilege.
+class WriterRevokedAfterFirstAttributeDataIBDelegate : public AccessControl::Delegate
+{
+public:
+    CHIP_ERROR Check(const SubjectDescriptor &, const chip::Access::RequestPath &, Privilege) override
+    {
+        // WriteHandler::CheckWriteAllowed checks kView, then the write privilege.
+        static constexpr uint8_t kChecksPerWrite = 2;
+
+        mCheckCount++;
+        if (mWriterRevoked)
+        {
+            return CHIP_ERROR_ACCESS_DENIED;
+        }
+
+        if (mCheckCount == kChecksPerWrite)
+        {
+            // First AttributeDataIB has been fully checked; simulate writer losing privilege that the following call to
+            // WriteHandler::CheckWriteAccess (without the WriteHandler cache) would deny.
+            mWriterRevoked = true;
+        }
+        return CHIP_NO_ERROR;
+    }
+
+    uint8_t mCheckCount = 0;
+    bool mWriterRevoked = false;
+};
+
+} // namespace
+
+// Legacy-encoded ACL list write produces, in one WriteRequestMessage:
+//   #1 ReplaceAll([])  — empties ACL, removing the writer's own admin entry
+//   #2 AppendItem(item) — same path; its ACL re-check would be denied if not for
+//                         the WriteHandler mLastSuccessfullyWrittenPath cache.
+// This test asserts mStatus.mStatus == Success to guard the cache: if anyone removes
+// it, this test fails and signals that legacy-encoded ACL writes are broken.
+TEST_F(TestAclAttribute, LegacyEncodingCacheReuseDuringWrite)
+{
+    using namespace Protocols::InteractionModel;
+
+    WriterRevokedAfterFirstAttributeDataIBDelegate aclDelegate;
+    Access::GetAccessControl().Finish();
+    EXPECT_SUCCESS(Access::GetAccessControl().Init(&aclDelegate, gDeviceTypeResolver));
+
+    auto * engine = InteractionModelEngine::GetInstance();
+
+    TestWriteClientCallback callback;
+    WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
+
+    // Encode Attribute
+    uint8_t tlvBuf[64];
+    TLV::TLVWriter tlvWriter;
+    tlvWriter.Init(tlvBuf, sizeof(tlvBuf));
+    TLV::TLVType arrayType;
+    EXPECT_SUCCESS(tlvWriter.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Array, arrayType));
+    {
+        TLV::TLVType structType;
+        EXPECT_SUCCESS(tlvWriter.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, structType));
+        EXPECT_SUCCESS(tlvWriter.EndContainer(structType));
+    }
+    EXPECT_SUCCESS(tlvWriter.EndContainer(arrayType));
+    EXPECT_SUCCESS(tlvWriter.Finalize());
+
+    // Send Write Request
+    TLV::TLVReader tlvReader;
+    tlvReader.Init(tlvBuf, tlvWriter.GetLengthWritten());
+    EXPECT_SUCCESS(tlvReader.Next());
+    ConcreteDataAttributePath aclPath(kRootEndpointId, Clusters::AccessControl::Id, Clusters::AccessControl::Attributes::Acl::Id);
+    EXPECT_SUCCESS(
+        writeClient.PutPreencodedAttribute(aclPath, tlvReader, WriteClient::TestListEncodingOverride::kForceLegacyEncoding));
+    EXPECT_SUCCESS(writeClient.SendWriteRequest(GetSessionBobToAlice()));
+    DrainAndServiceIO();
+
+    EXPECT_EQ(callback.mOnDoneCalled, 1);
+
+    // Two calls to OnResponse: one for the ReplaceAll, one for the AppendItem.
+    EXPECT_EQ(callback.mOnSuccessCalled, 2);
+
+    // Last AttributeStatusIB is the AppendItem; cache (mLastSuccessfullyWrittenPath) makes its re-check pass.
+    EXPECT_EQ(callback.mStatus.mStatus, Status::Success);
+
+    EXPECT_EQ(aclDelegate.mCheckCount, 2);
+    EXPECT_TRUE(aclDelegate.mWriterRevoked);
+
+    Access::GetAccessControl().Finish();
+}
+
+// A cached write grant must apply only to its exact path; any other path is re-checked against the current ACL.
+void TestAclAttribute::ExpectSecondWriteDeniedAfterRevoke(const AttributePathParams & firstPath,
+                                                          const AttributePathParams & secondPath)
+{
+    using namespace Protocols::InteractionModel;
+
+    WriterRevokedAfterFirstAttributeDataIBDelegate aclDelegate;
+    Access::GetAccessControl().Finish();
+    EXPECT_SUCCESS(Access::GetAccessControl().Init(&aclDelegate, gDeviceTypeResolver));
+
+    auto * engine = InteractionModelEngine::GetInstance();
+
+    TestWriteClientCallback callback;
+    WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
+    EXPECT_SUCCESS(writeClient.EncodeAttribute(firstPath, static_cast<uint8_t>(1)));
+    EXPECT_SUCCESS(writeClient.EncodeAttribute(secondPath, static_cast<uint8_t>(2)));
+    EXPECT_SUCCESS(writeClient.SendWriteRequest(GetSessionBobToAlice()));
+    DrainAndServiceIO();
+
+    EXPECT_EQ(callback.mOnDoneCalled, 1);
+    EXPECT_EQ(callback.mOnErrorCalled, 0);
+    EXPECT_EQ(callback.mOnSuccessCalled, 2);
+    EXPECT_EQ(callback.mFirstStatus.mStatus, Status::Success);
+    EXPECT_EQ(callback.mStatus.mStatus, Status::UnsupportedAccess);
+    EXPECT_EQ(callback.mFirstPath.mEndpointId, firstPath.mEndpointId);
+    EXPECT_EQ(callback.mFirstPath.mClusterId, firstPath.mClusterId);
+    EXPECT_EQ(callback.mFirstPath.mAttributeId, firstPath.mAttributeId);
+    EXPECT_EQ(callback.mLastPath.mEndpointId, secondPath.mEndpointId);
+    EXPECT_EQ(callback.mLastPath.mClusterId, secondPath.mClusterId);
+    EXPECT_EQ(callback.mLastPath.mAttributeId, secondPath.mAttributeId);
+    EXPECT_TRUE(aclDelegate.mWriterRevoked);
+    // The UnsupportedAccess above comes from WriterRevokedAfterFirstAttributeDataIBDelegate, not from the path. Exactly 3 checks:
+    // 2 for the first write, then the second write's kView check, which is denied. A cache hit would make it 2.
+    EXPECT_EQ(aclDelegate.mCheckCount, 3);
+
+    Access::GetAccessControl().Finish();
+}
+
+// Two scalar writes to the same path: the second reuses the first write's grant even though the writer was revoked in between,
+// so the cache applies to ordinary attribute writes and not only to legacy-encoded ACL list writes.
+TEST_F(TestAclAttribute, WriteCacheReusesGrantForSamePathScalarWrite)
+{
+    using namespace Protocols::InteractionModel;
+
+    WriterRevokedAfterFirstAttributeDataIBDelegate aclDelegate;
+    Access::GetAccessControl().Finish();
+    EXPECT_SUCCESS(Access::GetAccessControl().Init(&aclDelegate, gDeviceTypeResolver));
+
+    auto * engine = InteractionModelEngine::GetInstance();
+
+    const AttributePathParams path(kTestEndpointId, kTestClusterId, kTestAttributeId);
+    TestWriteClientCallback callback;
+    WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
+    EXPECT_SUCCESS(writeClient.EncodeAttribute(path, static_cast<uint8_t>(1)));
+    EXPECT_SUCCESS(writeClient.EncodeAttribute(path, static_cast<uint8_t>(2)));
+    EXPECT_SUCCESS(writeClient.SendWriteRequest(GetSessionBobToAlice()));
+    DrainAndServiceIO();
+
+    EXPECT_EQ(callback.mOnDoneCalled, 1);
+    EXPECT_EQ(callback.mOnErrorCalled, 0);
+    EXPECT_EQ(callback.mOnSuccessCalled, 2);
+    EXPECT_EQ(callback.mFirstStatus.mStatus, Status::Success);
+    EXPECT_EQ(callback.mStatus.mStatus, Status::Success);
+    EXPECT_TRUE(aclDelegate.mWriterRevoked);
+    // 2 checks for the first write; the second write hits the cache and is not checked.
+    EXPECT_EQ(aclDelegate.mCheckCount, 2);
+
+    Access::GetAccessControl().Finish();
+}
+
+TEST_F(TestAclAttribute, WriteCacheDoesNotLeakAcrossDifferentEndpoint)
+{
+    ExpectSecondWriteDeniedAfterRevoke(AttributePathParams(kTestEndpointId, kTestClusterId, kTestAttributeId),
+                                       AttributePathParams(kOtherEndpointId, kTestClusterId, kTestAttributeId));
+}
+
+TEST_F(TestAclAttribute, WriteCacheDoesNotLeakAcrossDifferentCluster)
+{
+    ExpectSecondWriteDeniedAfterRevoke(AttributePathParams(kTestEndpointId, kTestClusterId, kTestAttributeId),
+                                       AttributePathParams(kTestEndpointId, kOtherClusterId, kTestAttributeId));
+}
+
+TEST_F(TestAclAttribute, WriteCacheDoesNotLeakAcrossDifferentAttribute)
+{
+    ExpectSecondWriteDeniedAfterRevoke(AttributePathParams(kTestEndpointId, kTestClusterId, kTestAttributeId),
+                                       AttributePathParams(kTestEndpointId, kTestClusterId, kOtherAttributeId));
 }
 
 } // namespace app

@@ -22,7 +22,7 @@ from jinja2 import Template
 from mobly import asserts
 
 import matter.clusters as Clusters
-from matter.testing.conformance import EMPTY_CLUSTER_GLOBAL_ATTRIBUTES, conformance_allowed
+from matter.testing.conformance import EmptyClusterGlobalAttributes, conformance_allowed
 from matter.testing.device_conformance_tests import DeviceConformanceTests, get_supersets
 from matter.testing.runner import default_matter_test_main
 from matter.testing.spec_parsing import (PrebuiltDataModelDirectory, XmlDeviceType, build_xml_clusters, build_xml_device_types,
@@ -39,18 +39,20 @@ def run_against_all_spec_revisions(body):
 
 
 class TestSpecParsingDeviceType(DeviceConformanceTests):
+    requires_dut = False
+
     def _create_xmls(self, revision: PrebuiltDataModelDirectory):
         print(f"-------------- Testing against spec revision {revision.dirname}")
         self.xml_clusters, self.xml_cluster_problems = build_xml_clusters(revision)
         self.xml_device_types, self.xml_device_types_problems = build_xml_device_types(revision)
         # Let's just build a dictionary of device types to IDs because I need them and we don't have codegen
-        self.dt_ids = {re.sub('[ -/]*', '', dt.name.lower()): id for id, dt in self.xml_device_types.items()}
+        self.dt_ids = {re.sub('[ -/]*', '', dt.name.lower()): tid for tid, dt in self.xml_device_types.items()}
 
     # This just tests that the prebuilt specs can be parsed without failures
 
     @run_against_all_spec_revisions
     def test_spec_device_parsing(self):
-        for id, d in self.xml_device_types.items():
+        for _, d in self.xml_device_types.items():
             print(str(d))
 
     def teardown_test(self):
@@ -59,6 +61,7 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
             print(self.problems)
 
     def setup_class(self):
+        super().setup_class()
         self.device_type_id = 0xBBEF
         self.revision = 2
         self.classification_class = "simple"
@@ -111,7 +114,6 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
                                     </clusters>
                                     </deviceType>""")
         # We're going to use the real cluster stuff so I don't need to write new XML. Device type uses Identify and Groups.
-        super().setup_class()
 
     def test_device_type_clusters(self):
         xml = self.template.render(device_type_id=self.device_type_id, revision=self.revision, classification_class=self.classification_class,
@@ -124,9 +126,9 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
         asserts.assert_equal(device_type[self.device_type_id].revision, self.revision, "Unexpected revision")
         asserts.assert_equal(len(device_type[self.device_type_id].server_clusters),
                              len(self.clusters), "Unexpected number of clusters")
-        for id, name in self.clusters.items():
-            asserts.assert_equal(device_type[self.device_type_id].server_clusters[id].name, name, "Incorrect cluster name")
-            asserts.assert_equal(str(device_type[self.device_type_id].server_clusters[id].conformance),
+        for cid, name in self.clusters.items():
+            asserts.assert_equal(device_type[self.device_type_id].server_clusters[cid].name, name, "Incorrect cluster name")
+            asserts.assert_equal(str(device_type[self.device_type_id].server_clusters[cid].conformance),
                                  'M', 'Incorrect cluster conformance')
 
     def test_no_clusters(self):
@@ -430,21 +432,21 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
 
     @run_against_all_spec_revisions
     def test_all_device_types(self):
-        for id in self.xml_device_types:
-            self.create_good_device(id)
+        for tid in self.xml_device_types:
+            self.create_good_device(tid)
             success, problems = self.check_device_type(fail_on_extra_clusters=True)
             for p in problems:
                 print(p)
-            asserts.assert_false(problems, f"Unexpected problems on device type {id}")
-            asserts.assert_true(success, f"Unexpected failure on device type {id}")
+            asserts.assert_false(problems, f"Unexpected problems on device type {tid}")
+            asserts.assert_true(success, f"Unexpected failure on device type {tid}")
 
     @run_against_all_spec_revisions
     def test_disallowed_cluster(self):
-        for id, dt in self.xml_device_types.items():
+        for tid, dt in self.xml_device_types.items():
             expected_problems = 0
-            self.create_good_device(id)
+            self.create_good_device(tid)
             for cluster_id, cluster in dt.server_clusters.items():
-                if not conformance_allowed(cluster.conformance(EMPTY_CLUSTER_GLOBAL_ATTRIBUTES), False):
+                if not conformance_allowed(cluster.conformance(EmptyClusterGlobalAttributes(device_type_revision=uint(dt.revision))), False):
                     self.endpoints[1][Clusters.Descriptor][Clusters.Descriptor.Attributes.ServerList].append(cluster_id)
                     expected_problems += 1
             if expected_problems == 0:
@@ -455,6 +457,24 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
             asserts.assert_equal(len(problems), expected_problems, "Unexpected number of problems")
             asserts.assert_false(success, "Unexpected success running test that should fail")
 
+    def test_revision_gated_cluster(self):
+        # In the 1.7 spec, Scenes Management is mandatory on a Dimmable Light from device type revision 3, and disallowed below it.
+        self._create_xmls(PrebuiltDataModelDirectory.k1_7)
+        dimmable_light_id = 0x0101
+        self.create_good_device(dimmable_light_id)
+        descriptor = self.endpoints[1][Clusters.Descriptor]
+        asserts.assert_in(Clusters.ScenesManagement.id, descriptor[Clusters.Descriptor.Attributes.ServerList],
+                          "Scenes Management is missing from a current revision Dimmable Light")
+        success, problems = self.check_device_type(fail_on_extra_clusters=True)
+        asserts.assert_true(success, f"Unexpected problems on a current revision Dimmable Light: {problems}")
+
+        descriptor[Clusters.Descriptor.Attributes.DeviceTypeList] = [
+            Clusters.Descriptor.Structs.DeviceTypeStruct(deviceType=dimmable_light_id, revision=2)]
+        success, problems = self.check_device_type(fail_on_extra_clusters=True)
+        asserts.assert_false(success, "Scenes Management was accepted on a revision 2 Dimmable Light")
+        asserts.assert_equal(len(problems), 1, f"Unexpected number of problems: {problems}")
+        asserts.assert_equal(problems[0].location.cluster_id, Clusters.ScenesManagement.id, "Problem is not on Scenes Management")
+
     def test_spec_files(self):
         one_two, one_two_problems = build_xml_device_types(PrebuiltDataModelDirectory.k1_2)
         one_three, one_three_problems = build_xml_device_types(PrebuiltDataModelDirectory.k1_3)
@@ -464,6 +484,8 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
         one_five, one_five_problems = build_xml_device_types(PrebuiltDataModelDirectory.k1_5)
         one_five_one, one_five_one_problems = build_xml_device_types(PrebuiltDataModelDirectory.k1_5_1)
         one_six, one_six_problems = build_xml_device_types(PrebuiltDataModelDirectory.k1_6)
+        one_six_one, one_six_one_problems = build_xml_device_types(PrebuiltDataModelDirectory.k1_6_1)
+        one_seven, one_seven_problems = build_xml_device_types(PrebuiltDataModelDirectory.k1_7)
         self.problems.extend(one_two_problems)
         self.problems.extend(one_three_problems)
         self.problems.extend(one_four_problems)
@@ -472,6 +494,8 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
         self.problems.extend(one_five_problems)
         self.problems.extend(one_five_one_problems)
         self.problems.extend(one_six_problems)
+        self.problems.extend(one_six_one_problems)
+        self.problems.extend(one_seven_problems)
 
         asserts.assert_equal(len(one_two_problems), 0, "Problems found when parsing 1.2 spec")
         asserts.assert_equal(len(one_three_problems), 0, "Problems found when parsing 1.3 spec")
@@ -481,6 +505,8 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
         asserts.assert_equal(len(one_five_problems), 0, "Problems found when parsing 1.5 spec")
         asserts.assert_equal(len(one_five_one_problems), 0, "Problems found when parsing 1.5.1 spec")
         asserts.assert_equal(len(one_six_problems), 0, "Problems found when parsing 1.6 spec")
+        asserts.assert_equal(len(one_six_one_problems), 0, "Problems found when parsing 1.6.1 spec")
+        asserts.assert_equal(len(one_seven_problems), 0, "Problems found when parsing 1.7 spec")
 
         # Current ballot has a bunch of problems related to IDs being allocated for closures and TBR. These should all
         # mention ID-TBD as the id, so let's pull those out for now and make sure there are no UNKNOWN problems.
@@ -516,6 +542,8 @@ class TestSpecParsingDeviceType(DeviceConformanceTests):
                              set(), "There are some 1.5 device types that are unexpectedly not included in the 1.5.1 spec")
         asserts.assert_equal(set(one_five_one.keys())-set(one_six.keys()),
                              set(), "There are some 1.5.1 device types that are unexpectedly not included in the 1.6 spec")
+        asserts.assert_equal(set(one_six_one.keys())-set(one_seven.keys()),
+                             set(), "There are some 1.6.1 device types that are unexpectedly not included in the 1.7 spec")
 
     @run_against_all_spec_revisions
     def test_application_device_type_on_root(self):

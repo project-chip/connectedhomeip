@@ -18,6 +18,20 @@
 #import <Matter/Matter.h>
 #import <XCTest/XCTest.h>
 
+// Archives like NSKeyedArchiver, but writes replacementValue in place of the object for replacedKey,
+// to simulate an archive that was corrupted after it was written.
+@interface MTRSetupPayloadReplacingArchiver : NSKeyedArchiver
+@property (nonatomic, copy) NSString * replacedKey;
+@property (nonatomic, strong) id replacementValue;
+@end
+
+@implementation MTRSetupPayloadReplacingArchiver
+- (void)encodeObject:(id)object forKey:(NSString *)key
+{
+    [super encodeObject:([key isEqualToString:self.replacedKey] ? self.replacementValue : object) forKey:key];
+}
+@end
+
 @interface MTRSetupPayloadTests : XCTestCase
 
 @end
@@ -139,6 +153,65 @@
 
     XCTAssertNil(payload);
     XCTAssertNotNil(error);
+}
+
+- (void)testManualParser_ChecksumError
+{
+    // Make sure that a checksum failure in payload parsing results in MTRErrorCodeIntegrityCheckFailed
+    NSString * validCode = @"641286075300001000016";
+    NSString * badChecksumCode = @"641286075300001000017";
+
+    NSError * validError;
+    MTRSetupPayload * validPayload = [MTRSetupPayload setupPayloadWithOnboardingPayload:validCode error:&validError];
+    XCTAssertNil(validError);
+    XCTAssertNotNil(validPayload);
+
+    NSError * error;
+    XCTAssertNil([MTRSetupPayload setupPayloadWithOnboardingPayload:badChecksumCode error:&error]);
+    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+    XCTAssertEqual(error.code, MTRErrorCodeIntegrityCheckFailed);
+
+    error = nil;
+    MTRManualSetupPayloadParser * parser = [[MTRManualSetupPayloadParser alloc] initWithDecimalStringRepresentation:badChecksumCode];
+    XCTAssertNil([parser populatePayload:&error]);
+    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+    XCTAssertEqual(error.code, MTRErrorCodeIntegrityCheckFailed);
+
+    XCTAssertNil([MTRSetupPayload setupPayloadWithOnboardingPayload:badChecksumCode error:nil]);
+    XCTAssertNil([parser populatePayload:nil]);
+}
+
+- (void)testManualParser_InvalidPasscodeError
+{
+    // Valid check digit, but passcode 11111111 is not allowed.
+    NSString * invalidPasscodeCode = @"35191106788";
+
+    NSError * error;
+    XCTAssertNil([MTRSetupPayload setupPayloadWithOnboardingPayload:invalidPasscodeCode error:&error]);
+    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
+
+    XCTAssertNil([[MTRSetupPayload alloc] initWithPayload:invalidPasscodeCode]);
+    XCTAssertNil([[MTRSetupPayload alloc] initWithPayload:@"641286075300001000017"]);
+}
+
+- (void)testQRCodeParser_InvalidCharacterError
+{
+    NSString * badCharacterCode = @"MT:M5L90MP500K64J0000?";
+
+    NSError * error;
+    XCTAssertNil([MTRSetupPayload setupPayloadWithOnboardingPayload:badCharacterCode error:&error]);
+    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+    XCTAssertEqual(error.code, MTRErrorCodeInvalidIntegerValue);
+
+    error = nil;
+    MTRQRCodeSetupPayloadParser * parser = [[MTRQRCodeSetupPayloadParser alloc] initWithBase38Representation:badCharacterCode];
+    XCTAssertNil([parser populatePayload:&error]);
+    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+    XCTAssertEqual(error.code, MTRErrorCodeInvalidIntegerValue);
+
+    XCTAssertNil([MTRSetupPayload setupPayloadWithOnboardingPayload:badCharacterCode error:nil]);
+    XCTAssertNil([parser populatePayload:nil]);
 }
 
 - (void)testQRCodeParser
@@ -451,6 +524,35 @@
         // output from the decoded and original objects.
         XCTAssertEqualObjects([decoded qrCodeString:NULL], [payload qrCodeString:NULL]);
         XCTAssertEqualObjects(decoded.manualEntryCode, payload.manualEntryCode);
+    }
+}
+
+- (void)testSecureCodingRejectsCorruptedQRCode
+{
+    // encodeWithCoder: always writes a QR code that initWithCoder: can parse, so one that doesn't parse
+    // means the archive was corrupted. Decoding it fails instead of producing a payload.
+    for (NSString * string in @[
+             @"MT:M5L90MP500K64J00000",
+             @"MT:M5L90MP500K64J00000*M5L90MP500OC8010000",
+         ]) {
+        NSError * error;
+        MTRSetupPayload * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:string error:&error];
+        XCTAssertNotNil(payload, @"Error: %@", error);
+
+        for (NSString * corruptedQRCode in @[ @"MT:not a setup payload", @"MT:not a setup payload*nor is this" ]) {
+            MTRSetupPayloadReplacingArchiver * archiver = [[MTRSetupPayloadReplacingArchiver alloc] initRequiringSecureCoding:YES];
+            archiver.replacedKey = @"qr";
+            archiver.replacementValue = corruptedQRCode;
+            [archiver encodeObject:payload forKey:NSKeyedArchiveRootObjectKey];
+            [archiver finishEncoding];
+
+            error = nil;
+            MTRSetupPayload * decoded = [NSKeyedUnarchiver unarchivedObjectOfClass:MTRSetupPayload.class fromData:archiver.encodedData error:&error];
+            XCTAssertNil(decoded, @"%@ archived with QR code %@", string, corruptedQRCode);
+            XCTAssertNotNil(error, @"%@ archived with QR code %@", string, corruptedQRCode);
+            XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain);
+            XCTAssertEqual(error.code, NSCoderReadCorruptError);
+        }
     }
 }
 

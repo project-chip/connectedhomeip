@@ -31,6 +31,9 @@
 #include <platform/CHIPDeviceLayer.h>
 #include <stddef.h>
 #include <system/TimeSource.h>
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
+#include <transport/TransportMgrBase.h>
+#endif
 
 namespace chip {
 namespace app {
@@ -84,6 +87,10 @@ public:
     // Set the commissioning mode provider to use.  Null provider will mean we
     // assume the commissioning mode is kDisabled.
     void SetCommissioningModeProvider(CommissioningModeProvider * provider) { mCommissioningModeProvider = provider; }
+
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
+    void SetTransportMgrBase(TransportMgrBase * transportMgr) { mTransportMgr = transportMgr; }
+#endif
 
 #if CHIP_DEVICE_CONFIG_ENABLE_EXTENDED_DISCOVERY
     /// Sets the extended discovery timeout. Value will be persisted across reboots
@@ -158,6 +165,8 @@ public:
     void OnEnterIdleMode() override{};
 
 private:
+    friend class DnssdServerTestAccess;
+
     /// Overloaded utility method for commissioner and commissionable advertisement
     /// This method is used for both commissioner discovery and commissionable node discovery since
     /// they share many fields.
@@ -186,13 +195,21 @@ private:
     //
     bool HaveOperationalCredentials();
 
-    // Check whether the secured IPv4 port matches the secured IPv6 port.  If it
-    // does not, we should not advertise our IPv4 bits, because we can only
-    // advertise one port number.
+    bool HasSecuredIPv4Port() const
+    {
+#if INET_CONFIG_ENABLE_IPV4
+        return mSecuredIPv4Port != 0;
+#else
+        return false;
+#endif // INET_CONFIG_ENABLE_IPV4
+    }
+
+    // Check whether IPv4 is bound and matches the secured IPv6 port. If not,
+    // do not advertise IPv4 because only one port number can be advertised.
     bool SecuredIPv4PortMatchesIPv6Port() const
     {
 #if INET_CONFIG_ENABLE_IPV4
-        return mSecuredIPv4Port == mSecuredIPv6Port;
+        return HasSecuredIPv4Port() && (mSecuredIPv4Port == mSecuredIPv6Port);
 #else
         return false;
 #endif // INET_CONFIG_ENABLE_IPV4
@@ -220,6 +237,7 @@ private:
     Optional<uint16_t> mEphemeralDiscriminator;
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
+    TransportMgrBase * mTransportMgr = nullptr;
     // This holds the rendezvous announcement over Thread MeshCoP
     chip::System::PacketBufferHandle mThreadRendezvousAnnouncement;
 #endif

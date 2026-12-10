@@ -44,19 +44,20 @@
 #     quiet: true
 # === END CI TEST ARGUMENTS ===
 
-import asyncio
 import os
-import signal
 
 from mobly import asserts
 
 from matter import ChipDeviceCtrl
+from matter.testing.apps import AppServerSubprocess
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissioner
 from matter.testing.runner import TestStep, default_matter_test_main
 
 
-class TC_DA_1_9(MatterBaseTest):
+class TC_DA_1_9(MatterTestCommissioner):
+    disable_wildcard_subscription = True
+
     def setup_class(self):
         super().setup_class()
 
@@ -187,67 +188,63 @@ class TC_DA_1_9(MatterBaseTest):
         for idx, test_case in enumerate(test_vectors):
             self.step(idx + 1)
 
-            # Clean up any existing KVS files
-            proc = await asyncio.create_subprocess_shell("rm -f all-clusters-kvs*")
-            await proc.wait()
-
-            # Create log files for this test case
             log_path = os.path.join(self.matter_test_config.logs_path, 'TC_DA_1_9')
             os.makedirs(log_path, exist_ok=True)
             app_log_file_name = os.path.join(log_path, f"{test_case['name']}_app.log")
 
-            with open(app_log_file_name, 'w') as app_log_file:
-                # Start the all-clusters-app with appropriate DAC provider
-                app_args = '--trace_decode 1 --KVS all-clusters-kvs'
-                if test_case['dac_provider']:
-                    dac_provider_path = os.path.join(self.dac_provider_base_path, test_case['dac_provider'])
-                    app_args += f' --dac_provider {dac_provider_path}'
+            extra_args = ['--trace_decode', '1']
+            if test_case['dac_provider']:
+                dac_provider_path = os.path.join(self.dac_provider_base_path, test_case['dac_provider'])
+                extra_args.extend(['--dac_provider', dac_provider_path])
 
-                if test_case['discriminator']:
-                    discriminator = test_case['discriminator']
-                    app_args += f' --discriminator {discriminator}'
-
-                # Run the all-clusters-app in background
-                app_process = await asyncio.create_subprocess_exec(self.app_path, *app_args.split(),
-                                                                   stdout=app_log_file, stderr=app_log_file)
-
-                revocation_set = os.path.join(self.revocation_set_base_path, test_case['revocation_set'])
-                # Prompt user with instructions
-                prompt_msg = (
-                    f"\nPlease commission the DUT with:\n"
-                    f"  Manual Pairing Code: '{test_case['manual_pairing_code']}'\n"
-                    f"  Revocation Set: {revocation_set}\n\n"
-                    f"Input 'Y' if DUT successfully commissions without any warnings\n"
-                    f"Input 'N' if commissioner warns about commissioning the non-genuine device, "
-                    f"Or Commissioning fails with device appropriate attestation error\n"
+            with open(app_log_file_name, 'wb') as app_log_file:
+                app_process = AppServerSubprocess(
+                    self.app_path,
+                    storage_dir=log_path,
+                    discriminator=test_case['discriminator'],
+                    passcode=20202021,
+                    extra_args=extra_args,
+                    f_stdout=app_log_file,
+                    f_stderr=app_log_file,
                 )
+                try:
+                    app_process.start(expected_output="===== APP STATUS: Starting event loop =====", timeout=30)
 
-                if self.is_pics_sdk_ci_only:
-                    try:
-                        self.default_controller.SetDACRevocationSetPath(revocation_set)
-                        await self.default_controller.CommissionWithCode(
-                            setupPayload=test_case['manual_pairing_code'],
-                            nodeId=1,
-                            discoveryType=ChipDeviceCtrl.DiscoveryType.DISCOVERY_NETWORK_ONLY,
-                        )
-                        resp = 'Y'
-                    except Exception:
-                        resp = 'N'
-                else:
-                    resp = self.wait_for_user_input(prompt_msg)
+                    revocation_set = os.path.join(self.revocation_set_base_path, test_case['revocation_set'])
+                    prompt_msg = (
+                        f"\nPlease commission the DUT with:\n"
+                        f"  Manual Pairing Code: '{test_case['manual_pairing_code']}'\n"
+                        f"  Revocation Set: {revocation_set}\n\n"
+                        f"Input 'Y' if DUT successfully commissions without any warnings\n"
+                        f"Input 'N' if commissioner warns about commissioning the non-genuine device, "
+                        f"Or Commissioning fails with device appropriate attestation error\n"
+                    )
 
-                commissioning_success = resp.lower() == 'y'
+                    if self.is_pics_sdk_ci_only:
+                        try:
+                            self.default_controller.SetDACRevocationSetPath(revocation_set)
+                            await self.default_controller.CommissionWithCode(
+                                setupPayload=test_case['manual_pairing_code'],
+                                nodeId=1,
+                                discoveryType=ChipDeviceCtrl.DiscoveryType.DISCOVERY_NETWORK_ONLY,
+                            )
+                            resp = 'Y'
+                        except Exception:
+                            resp = 'N'
+                    else:
+                        resp = self.wait_for_user_input(prompt_msg)
+                finally:
+                    app_process.terminate()
 
-                app_process.send_signal(signal.SIGTERM.value)
-                await app_process.wait()
+            asserts.assert_is_not_none(resp, "No response received from commissioning prompt")
+            commissioning_success = resp.lower() == 'y'
 
-                # Verify results
-                asserts.assert_equal(
-                    commissioning_success,
-                    test_case['expects_commissioning_success'],
-                    f"Commissioning {'succeeded' if commissioning_success else 'failed'} when it should "
-                    f"have {'succeeded' if test_case['expects_commissioning_success'] else 'failed'}"
-                )
+            asserts.assert_equal(
+                commissioning_success,
+                test_case['expects_commissioning_success'],
+                f"Commissioning {'succeeded' if commissioning_success else 'failed'} when it should "
+                f"have {'succeeded' if test_case['expects_commissioning_success'] else 'failed'}"
+            )
 
 
 if __name__ == "__main__":

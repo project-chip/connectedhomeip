@@ -144,9 +144,22 @@ void OTAImageProcessorImpl::HandleFinalize(intptr_t context)
     }
 
     imageProcessor->mOfs.close();
-    TEMPORARY_RETURN_IGNORED imageProcessor->ReleaseBlock();
+    CHIP_ERROR status = imageProcessor->mOfs.fail() ? CHIP_ERROR_WRITE_FAILED : CHIP_NO_ERROR;
+    LogErrorOnFailure(imageProcessor->ReleaseBlock());
 
-    ChipLogProgress(SoftwareUpdate, "OTA image downloaded to %s", imageProcessor->mImageFile);
+    if (status == CHIP_NO_ERROR)
+    {
+        ChipLogProgress(SoftwareUpdate, "OTA image downloaded to %s", imageProcessor->mImageFile);
+    }
+    else
+    {
+        ChipLogError(SoftwareUpdate, "Failed to close OTA image file %s", imageProcessor->mImageFile);
+    }
+
+    if (imageProcessor->mDownloader != nullptr)
+    {
+        LogErrorOnFailure(imageProcessor->mDownloader->OnFinalized(status));
+    }
 }
 
 void OTAImageProcessorImpl::HandleApply(intptr_t context)

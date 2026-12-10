@@ -48,17 +48,18 @@ public:
 
     enum : uint8_t
     {
-        kChannel         = 0,
-        kPanId           = 1,
-        kExtendedPanId   = 2,
-        kNetworkName     = 3,
-        kPSKc            = 4,
-        kMasterKey       = 5,
-        kMeshLocalPrefix = 7,
-        kSecurityPolicy  = 12,
-        kActiveTimestamp = 14,
-        kDelayTimer      = 52,
-        kChannelMask     = 53,
+        kChannel          = 0,
+        kPanId            = 1,
+        kExtendedPanId    = 2,
+        kNetworkName      = 3,
+        kPSKc             = 4,
+        kMasterKey        = 5,
+        kMeshLocalPrefix  = 7,
+        kSecurityPolicy   = 12,
+        kActiveTimestamp  = 14,
+        kPendingTimestamp = 51,
+        kDelayTimer       = 52,
+        kChannelMask      = 53,
     };
 
     size_t GetSize() const
@@ -190,6 +191,21 @@ bool OperationalDatasetView::IsCommissioned() const
     return Has(ThreadTLV::kPanId) && Has(ThreadTLV::kMasterKey) && Has(ThreadTLV::kExtendedPanId) && Has(ThreadTLV::kChannel);
 }
 
+bool OperationalDatasetView::IsComplete() const
+{
+    static constexpr uint8_t kRequiredTypes[] = {
+        ThreadTLV::kActiveTimestamp, ThreadTLV::kChannel,         ThreadTLV::kChannelMask,
+        ThreadTLV::kExtendedPanId,   ThreadTLV::kMeshLocalPrefix, ThreadTLV::kMasterKey,
+        ThreadTLV::kNetworkName,     ThreadTLV::kPanId,           ThreadTLV::kPSKc,
+        ThreadTLV::kSecurityPolicy,
+    };
+    for (uint8_t type : kRequiredTypes)
+    {
+        VerifyOrReturnValue(Has(type), false);
+    }
+    return true;
+}
+
 CHIP_ERROR OperationalDatasetView::GetActiveTimestamp(uint64_t & aActiveTimestamp) const
 {
     const ThreadTLV * tlv = Locate(ThreadTLV::kActiveTimestamp);
@@ -297,6 +313,15 @@ CHIP_ERROR OperationalDatasetView::GetSecurityPolicy(uint32_t & aSecurityPolicy)
     VerifyOrReturnError(tlv != nullptr, CHIP_ERROR_TLV_TAG_NOT_FOUND);
     VerifyOrReturnError(tlv->GetLength() == sizeof(aSecurityPolicy), CHIP_ERROR_INVALID_TLV_ELEMENT);
     tlv->Get32(aSecurityPolicy);
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR OperationalDatasetView::GetPendingTimestamp(uint64_t & aPendingTimestamp) const
+{
+    const ThreadTLV * tlv = Locate(ThreadTLV::kPendingTimestamp);
+    VerifyOrReturnError(tlv != nullptr, CHIP_ERROR_TLV_TAG_NOT_FOUND);
+    VerifyOrReturnError(tlv->GetLength() == sizeof(aPendingTimestamp), CHIP_ERROR_INVALID_TLV_ELEMENT);
+    tlv->Get64(aPendingTimestamp);
     return CHIP_NO_ERROR;
 }
 
@@ -488,6 +513,15 @@ CHIP_ERROR OperationalDataset::SetSecurityPolicy(uint32_t aSecurityPolicy)
     return CHIP_NO_ERROR;
 }
 
+CHIP_ERROR OperationalDataset::SetPendingTimestamp(uint64_t aPendingTimestamp)
+{
+    static_assert(sizeof(aPendingTimestamp) <= kMaxDatasetElementLength);
+    ThreadTLV * tlv = InsertOrReplace(ThreadTLV::kPendingTimestamp, sizeof(aPendingTimestamp));
+    VerifyOrReturnError(tlv != nullptr, CHIP_ERROR_NO_MEMORY);
+    tlv->Set64(aPendingTimestamp);
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR OperationalDataset::SetDelayTimer(uint32_t aDelayMillis)
 {
     static_assert(sizeof(aDelayMillis) <= kMaxDatasetElementLength);
@@ -495,6 +529,12 @@ CHIP_ERROR OperationalDataset::SetDelayTimer(uint32_t aDelayMillis)
     VerifyOrReturnError(tlv != nullptr, CHIP_ERROR_NO_MEMORY);
     tlv->Set32(aDelayMillis);
     return CHIP_NO_ERROR;
+}
+
+void OperationalDataset::Clear()
+{
+    memset(mBuffer, 0, sizeof(mBuffer));
+    mData = ByteSpan(mBuffer, 0);
 }
 
 } // namespace Thread
