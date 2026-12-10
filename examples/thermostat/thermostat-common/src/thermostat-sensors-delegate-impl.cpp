@@ -171,8 +171,7 @@ ThermostatSensorsDelegate::GetPendingSensorScheduleTransitionAtIndex(size_t inde
     return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
 }
 
-std::optional<System::Clock::Milliseconds16> ThermostatSensorsDelegate::GetMaxAtomicWriteTimeout(
-    chip::AttributeId attributeId)
+std::optional<System::Clock::Milliseconds16> ThermostatSensorsDelegate::GetMaxAtomicWriteTimeout(chip::AttributeId attributeId)
 {
     if (attributeId == Attributes::SensorSchedule::Id)
     {
