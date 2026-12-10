@@ -94,9 +94,6 @@ namespace Ble {
 
 CHIP_ERROR BLEEndPoint::StartConnect()
 {
-    VerifyOrReturnError(mBle != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    ScopedRef ref(*this);
-
     CHIP_ERROR err = CHIP_NO_ERROR;
     BleTransportCapabilitiesRequestMessage req;
     PacketBufferHandle buf;
@@ -116,7 +113,6 @@ CHIP_ERROR BLEEndPoint::StartConnect()
     memset(&req, 0, sizeof(req));
 
     req.mMtu = mBle->mPlatformDelegate->GetMTU(mConnObj);
-    VerifyOrExit(mState == kState_Connecting, err = CHIP_ERROR_INCORRECT_STATE);
 
     req.mWindowSize = BLE_MAX_RECEIVE_WINDOW_SIZE;
 
@@ -133,8 +129,7 @@ CHIP_ERROR BLEEndPoint::StartConnect()
     err = StartConnectTimer();
     SuccessOrExit(err);
 
-    // Stash request buffer in mSendQueue before SendWrite so a re-entrant write confirmation
-    // can free it in HandleHandshakeConfirmationReceived.
+    // Queue before SendWrite because write confirmation can arrive before SendWrite returns.
     QueueTx(std::move(buf), kType_Data);
 
     // Send BLE transport capabilities request to peripheral via GATT write.
@@ -202,19 +197,10 @@ CHIP_ERROR BLEEndPoint::HandleReceiveConnectionComplete()
 
 void BLEEndPoint::HandleSubscribeReceived()
 {
-    ScopedRef ref(*this);
     CHIP_ERROR err = CHIP_NO_ERROR;
 
     VerifyOrExit(mState == kState_Connecting || mState == kState_Aborting, err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(!mSendQueue.IsNull(), err = CHIP_ERROR_INCORRECT_STATE);
-
-    // Shrink remote receive window and start the ack timer before SendIndication so a re-entrant
-    // confirmation or peer packet sees consistent state.
-    mRemoteReceiveWindowSize = static_cast<SequenceNumber_t>(mRemoteReceiveWindowSize - 1);
-    ChipLogDebugBleEndPoint(Ble, "decremented remote rx window, new size = %u", mRemoteReceiveWindowSize);
-
-    err = StartAckReceivedTimer();
-    SuccessOrExit(err);
 
     // Send BTP capabilities response to peripheral via GATT indication.
     // Add reference to message fragment for duration of platform's GATT indication attempt. CHIP retains partial
@@ -230,12 +216,20 @@ void BLEEndPoint::HandleSubscribeReceived()
         ExitNow();
     }
 
+    // Shrink remote receive window counter by 1, since we've sent an indication which requires acknowledgement.
+    mRemoteReceiveWindowSize = static_cast<SequenceNumber_t>(mRemoteReceiveWindowSize - 1);
+    ChipLogDebugBleEndPoint(Ble, "decremented remote rx window, new size = %u", mRemoteReceiveWindowSize);
+
+    // Start ack recvd timer for handshake indication.
+    err = StartAckReceivedTimer();
+    SuccessOrExit(err);
+
     ChipLogDebugBleEndPoint(Ble, "got subscribe, sent indication w/ capabilities response");
 
-    // If SendIndication succeeds, mSendQueue is freed on indication confirmation, or on close in case of
+    // If SendIndication returns true, mSendQueue is freed on indication confirmation, or on close in case of
     // connection error.
 
-    if (mState == kState_Connecting)
+    if (mState != kState_Aborting)
     {
         // If peripheral accepted the BTP connection, its end point must enter the connected state here, i.e. before it
         // receives a GATT confirmation for the capabilities response indication. This behavior is required to handle the
@@ -245,7 +239,7 @@ void BLEEndPoint::HandleSubscribeReceived()
         // the corresponding message fragment.
         err = HandleReceiveConnectionComplete();
         SuccessOrExit(err);
-    } // Else State == kState_Aborting (closes on indication confirmation) or already kState_Closed.
+    } // Else State == kState_Aborting, so we'll close end point when indication confirmation received.
 
 exit:
     if (err != CHIP_NO_ERROR)
@@ -256,7 +250,6 @@ exit:
 
 void BLEEndPoint::HandleSubscribeComplete()
 {
-    ScopedRef ref(*this);
     ChipLogProgress(Ble, "subscribe complete, ep = %p", this);
     mConnStateFlags.Clear(ConnectionStateFlag::kGattOperationInFlight);
 
@@ -312,8 +305,6 @@ void BLEEndPoint::DoClose(uint8_t flags, CHIP_ERROR err)
     if ((mState != kState_Closed && mState != kState_Closing) ||
         (mState == kState_Closing && (flags & kBleCloseFlag_AbortTransmission)))
     {
-        ScopedRef ref(*this);
-
         // Cancel Connect and ReceiveConnect timers if they are running.
         // Check role first to avoid needless iteration over timer pool.
         if (mRole == kBleRole_Central)
@@ -358,7 +349,6 @@ void BLEEndPoint::DoClose(uint8_t flags, CHIP_ERROR err)
 
 void BLEEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR err)
 {
-    ScopedRef ref(*this);
     mState = kState_Closed;
 
     // Ensure transmit queue is empty and set to NULL.
@@ -375,11 +365,6 @@ void BLEEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR err)
         mBleTransport->OnEndPointConnectionClosed(this, err);
     }
 
-    if (mConnStateFlags.Has(ConnectionStateFlag::kFreed))
-    {
-        return;
-    }
-
     // If underlying BLE connection has closed, connection object is invalid, so just free the end point and return.
     if (err == BLE_ERROR_REMOTE_DEVICE_DISCONNECTED || err == BLE_ERROR_APP_CLOSED_CONNECTION)
     {
@@ -394,16 +379,6 @@ void BLEEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR err)
             StopAckReceivedTimer();
             StopSendAckTimer();
 
-            // Start the unsubscribe timer before the platform downcall so a re-entrant completion
-            // or unsubscribe error cancels it cleanly instead of having it started after Free().
-            err = StartUnsubscribeTimer();
-            if (err != CHIP_NO_ERROR)
-            {
-                Free();
-                return;
-            }
-            mConnStateFlags.Set(ConnectionStateFlag::kGattOperationInFlight);
-
             // Indicate close of chipConnection to peripheral via GATT unsubscribe. Keep end point allocated until
             // unsubscribe completes or times out, so platform doesn't close underlying BLE connection before
             // we're really sure the unsubscribe request has been sent.
@@ -415,8 +390,22 @@ void BLEEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR err)
                 // If unsubscribe fails, release BLE connection and free end point immediately.
                 Free();
             }
+            else if (mConnObj != BLE_CONNECTION_UNINITIALIZED)
+            {
+                // Unsubscribe request was sent successfully, and a confirmation wasn't spontaneously generated or
+                // received in the downcall to UnsubscribeCharacteristic, so set timer for the unsubscribe to complete.
+                err = StartUnsubscribeTimer();
+
+                if (err != CHIP_NO_ERROR)
+                {
+                    Free();
+                }
+
+                // Mark unsubscribe GATT operation in progress.
+                mConnStateFlags.Set(ConnectionStateFlag::kGattOperationInFlight);
+            }
         }
-        else // mRole == kBleRole_Peripheral, OR mConnStateFlags.Has(ConnectionStateFlag::kDidBeginSubscribe) == false...
+        else // mRole == kBleRole_Peripheral, OR mTimerStateFlags.Has(ConnectionStateFlag::kDidBeginSubscribe) == false...
         {
             Free();
         }
@@ -449,53 +438,49 @@ void BLEEndPoint::ReleaseBleConnection()
 {
     if (mConnObj != BLE_CONNECTION_UNINITIALIZED)
     {
-        // Clear mConnObj before the delegate downcall so a re-entrant callback cannot match this
-        // endpoint in the pool or release the same BLE connection twice.
-        BLE_CONNECTION_OBJECT connObj = mConnObj;
-        mConnObj                      = BLE_CONNECTION_UNINITIALIZED;
-
         if (mConnStateFlags.Has(ConnectionStateFlag::kAutoClose))
         {
             ChipLogProgress(Ble, "Auto-closing end point's BLE connection.");
-            LogErrorOnFailure(mBle->mPlatformDelegate->CloseConnection(connObj));
+            TEMPORARY_RETURN_IGNORED mBle->mPlatformDelegate->CloseConnection(mConnObj);
         }
         else
         {
             ChipLogProgress(Ble, "Releasing end point's BLE connection back to application.");
-            mBle->mApplicationDelegate->NotifyChipConnectionClosed(connObj);
+            mBle->mApplicationDelegate->NotifyChipConnectionClosed(mConnObj);
         }
+
+        // Never release the same BLE connection twice.
+        mConnObj = BLE_CONNECTION_UNINITIALIZED;
     }
 }
 
 void BLEEndPoint::Free()
 {
-    if (mConnStateFlags.Has(ConnectionStateFlag::kFreed))
-    {
-        return;
-    }
-    mConnStateFlags.Set(ConnectionStateFlag::kFreed);
-    mState = kState_Closed;
+    // Release BLE connection. Will close connection if AutoClose enabled for this end point. Otherwise, informs
+    // application that CHIP is done with this BLE connection, and application makes decision about whether to close
+    // and clean up or retain connection.
+    ReleaseBleConnection();
 
-    // Clear buffers, timers, and callbacks before releasing the underlying BLE connection so
-    // re-entrant callbacks observe a torn-down endpoint.
-    mSendQueue = nullptr;
+    // Clear fragmentation and reassembly engine's Tx and Rx buffers. Counters will be reset by next engine init.
     FreeBtpEngine();
+
+    // Clear pending ack buffer, if any.
     mAckToSend = nullptr;
 
+    // Cancel all timers.
     StopConnectTimer();
     StopReceiveConnectionTimer();
     StopAckReceivedTimer();
     StopSendAckTimer();
     StopUnsubscribeTimer();
 
+    // Clear callbacks.
     OnConnectComplete  = nullptr;
     OnMessageReceived  = nullptr;
     OnConnectionClosed = nullptr;
 
-    // Release BLE connection. Will close connection if AutoClose enabled for this end point. Otherwise, informs
-    // application that CHIP is done with this BLE connection, and application makes decision about whether to close
-    // and clean up or retain connection.
-    ReleaseBleConnection();
+    // Clear handle to underlying BLE connection.
+    mConnObj = BLE_CONNECTION_UNINITIALIZED;
 
     // Release the AddRef() that happened when the end point was allocated.
     Release();
@@ -573,8 +558,7 @@ void BLEEndPoint::Release()
 
 CHIP_ERROR BLEEndPoint::SendCharacteristic(PacketBufferHandle && buf)
 {
-    // Decrement remote receive window before the platform downcall so a re-entrant confirmation or
-    // peer ACK sees the updated window rather than having its adjustment overwritten on return.
+    // Decrement before sending because confirmation or a peer ack may arrive before the downcall returns.
     mRemoteReceiveWindowSize = static_cast<SequenceNumber_t>(mRemoteReceiveWindowSize - 1);
     ChipLogDebugBleEndPoint(Ble, "decremented remote rx window, new size = %u", mRemoteReceiveWindowSize);
 
@@ -608,8 +592,6 @@ void BLEEndPoint::QueueTx(PacketBufferHandle && data, PacketType_t type)
 
 CHIP_ERROR BLEEndPoint::Send(PacketBufferHandle && data)
 {
-    VerifyOrReturnError(mBle != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    ScopedRef ref(*this);
     ChipLogDebugBleEndPoint(Ble, "entered Send");
 
     CHIP_ERROR err = CHIP_NO_ERROR;
@@ -694,13 +676,11 @@ CHIP_ERROR BLEEndPoint::SendNextMessage()
      */
     if (sentAck)
     {
-        // Stop send-ack timer before SendCharacteristic so re-entrant sends do not piggyback a
-        // duplicate ack and re-entrant receives can start a fresh timer.
+        // If sent piggybacked ack, stop send-ack timer.
         StopSendAckTimer();
     }
 
-    // Start ack received timer before SendCharacteristic so a re-entrant peer ack can stop or
-    // restart it without failing or leaving a stale timer running.
+    // Start ack received timer, if it's not already running.
     ReturnErrorOnFailure(StartAckReceivedTimer());
 
     return SendCharacteristic(mBtpEngine.BorrowTxPacket());
@@ -721,9 +701,11 @@ CHIP_ERROR BLEEndPoint::ContinueMessageSend()
 
     if (sentAck)
     {
+        // If sent piggybacked ack, stop send-ack timer.
         StopSendAckTimer();
     }
 
+    // Start ack received timer, if it's not already running.
     ReturnErrorOnFailure(StartAckReceivedTimer());
 
     return SendCharacteristic(mBtpEngine.BorrowTxPacket());
@@ -731,7 +713,6 @@ CHIP_ERROR BLEEndPoint::ContinueMessageSend()
 
 CHIP_ERROR BLEEndPoint::HandleHandshakeConfirmationReceived()
 {
-    ScopedRef ref(*this);
     ChipLogDebugBleEndPoint(Ble, "entered HandleHandshakeConfirmationReceived");
 
     CHIP_ERROR err     = CHIP_NO_ERROR;
@@ -745,8 +726,7 @@ CHIP_ERROR BLEEndPoint::HandleHandshakeConfirmationReceived()
 
     if (mRole == kBleRole_Central)
     {
-        // Set subscribe state before the platform downcall so a re-entrant HandleSubscribeComplete
-        // clears kGattOperationInFlight without being overwritten on return.
+        // Set subscribe flags before the downcall because HandleSubscribeComplete may run before it returns.
         mConnStateFlags.Set(ConnectionStateFlag::kDidBeginSubscribe);
         mConnStateFlags.Set(ConnectionStateFlag::kGattOperationInFlight);
 
@@ -802,7 +782,6 @@ exit:
 
 CHIP_ERROR BLEEndPoint::HandleFragmentConfirmationReceived()
 {
-    ScopedRef ref(*this);
     CHIP_ERROR err = CHIP_NO_ERROR;
 
     ChipLogDebugBleEndPoint(Ble, "entered HandleFragmentConfirmationReceived");
@@ -890,8 +869,6 @@ CHIP_ERROR BLEEndPoint::DoSendStandAloneAck()
 {
     ChipLogDebugBleEndPoint(Ble, "entered DoSendStandAloneAck; sending stand-alone ack");
 
-    // Encode stand-alone ack and update state before SendCharacteristic so a re-entrant
-    // confirmation frees mAckToSend instead of re-sending it.
     ReturnErrorOnFailure(mBtpEngine.EncodeStandAloneAck(mAckToSend));
     ReturnErrorOnFailure(StartAckReceivedTimer());
 
@@ -1016,7 +993,6 @@ CHIP_ERROR BLEEndPoint::HandleCapabilitiesRequestReceived(PacketBufferHandle && 
     else // Otherwise, retrieve it via the platform delegate...
     {
         mtu = mBle->mPlatformDelegate->GetMTU(mConnObj);
-        VerifyOrReturnError(mState == kState_Connecting, CHIP_ERROR_INCORRECT_STATE);
     }
 
     // Select fragment size for connection based on ATT MTU.
@@ -1147,8 +1123,6 @@ SequenceNumber_t BLEEndPoint::AdjustRemoteReceiveWindow(SequenceNumber_t lastRec
 
 CHIP_ERROR BLEEndPoint::Receive(PacketBufferHandle && data)
 {
-    VerifyOrReturnError(mBle != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    ScopedRef ref(*this);
     ChipLogDebugBleEndPoint(Ble, "+++++++++++++++++++++ entered receive");
     CHIP_ERROR err               = CHIP_NO_ERROR;
     SequenceNumber_t receivedAck = 0;
@@ -1264,11 +1238,6 @@ CHIP_ERROR BLEEndPoint::Receive(PacketBufferHandle && data)
         // Restart message transmission if it was previously paused due to window exhaustion.
         err = DriveSending();
         SuccessOrExit(err);
-
-        if (mState == kState_Closed)
-        {
-            ExitNow();
-        }
     }
 
     // The previous DriveSending() might have generated a piggyback acknowledgement if there was
@@ -1292,11 +1261,6 @@ CHIP_ERROR BLEEndPoint::Receive(PacketBufferHandle && data)
             ChipLogDebugBleEndPoint(Ble, "sending immediate ack");
             err = DriveStandAloneAck();
             SuccessOrExit(err);
-
-            if (mState == kState_Closed)
-            {
-                ExitNow();
-            }
         }
         else
         {
@@ -1316,8 +1280,8 @@ CHIP_ERROR BLEEndPoint::Receive(PacketBufferHandle && data)
 
         ChipLogDebugBleEndPoint(Ble, "reassembled whole msg, len = %u", static_cast<unsigned>(full_packet->DataLength()));
 
-        // If we have a message received callback, and end point is still connected...
-        if (mBleTransport != nullptr && mState == kState_Connected)
+        // If we have a message received callback, and end point is not closing...
+        if (mBleTransport != nullptr && mState != kState_Closing)
         {
             // Pass received message up the stack.
             mBleTransport->OnEndPointMessageReceived(this, std::move(full_packet));
@@ -1335,30 +1299,21 @@ exit:
 
 CHIP_ERROR BLEEndPoint::SendWrite(PacketBufferHandle && buf)
 {
-    ScopedRef ref(*this);
     mConnStateFlags.Set(ConnectionStateFlag::kGattOperationInFlight);
 
     auto err = mBle->mPlatformDelegate->SendWriteRequest(mConnObj, &CHIP_BLE_SVC_ID, &CHIP_BLE_CHAR_1_UUID, std::move(buf));
-    if (err != CHIP_NO_ERROR)
-    {
-        mConnStateFlags.Clear(ConnectionStateFlag::kGattOperationInFlight);
-        ChipLogError(Ble, "Send write request failed: %" CHIP_ERROR_FORMAT, err.Format());
-    }
+    VerifyOrReturnError(err == CHIP_NO_ERROR, err,
+                        ChipLogError(Ble, "Send write request failed: %" CHIP_ERROR_FORMAT, err.Format()));
 
     return err;
 }
 
 CHIP_ERROR BLEEndPoint::SendIndication(PacketBufferHandle && buf)
 {
-    ScopedRef ref(*this);
     mConnStateFlags.Set(ConnectionStateFlag::kGattOperationInFlight);
 
     auto err = mBle->mPlatformDelegate->SendIndication(mConnObj, &CHIP_BLE_SVC_ID, &CHIP_BLE_CHAR_2_UUID, std::move(buf));
-    if (err != CHIP_NO_ERROR)
-    {
-        mConnStateFlags.Clear(ConnectionStateFlag::kGattOperationInFlight);
-        ChipLogError(Ble, "Send indication failed: %" CHIP_ERROR_FORMAT, err.Format());
-    }
+    VerifyOrReturnError(err == CHIP_NO_ERROR, err, ChipLogError(Ble, "Send indication failed: %" CHIP_ERROR_FORMAT, err.Format()));
 
     return err;
 }
@@ -1515,7 +1470,6 @@ void BLEEndPoint::HandleSendAckTimeout(chip::System::Layer * systemLayer, void *
     // Check for event-based timer race condition.
     if (ep->mTimerStateFlags.Has(TimerStateFlag::kSendAckTimerRunning))
     {
-        ScopedRef ref(*ep);
         ep->mTimerStateFlags.Clear(TimerStateFlag::kSendAckTimerRunning);
 
         // If previous stand-alone ack isn't still in flight...
