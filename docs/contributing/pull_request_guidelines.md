@@ -11,13 +11,16 @@ following items are met (and see below for details)
     -   Change focuses on a single aspect/bug/feature
     -   Strongly prefer small PRs (even if several of them are needed to achieve
         final goal)
+    -   Avoid speculative abstractions, extra flags, and unrelated cleanups
 -   [ ] Change is well tested
     -   testing is described in `### Testing` section in the pull request
         summary (please include instructions and commands to test your PR)
     -   Strongly prefer automated tests to manual tests
 -   [ ] Good Pull request summary/description
-    -   Summary contains sufficient context for reviewers including links to
-        relevant test plan and / or specification changes
+    -   Explains why (spec/test-plan link, caller need, or root cause) rather
+        than listing per-file changes
+    -   Uses Problem/Solution framing for bug fixes only; describes features and
+        refactors directly
     -   Summary contains flash/ram overhead if changing core/common parts
 -   [ ] CI should pass (i.e. green or yellow/waiting for review)
 -   [ ] Avoid force-pushes and squashing commits. By keeping your PR commit
@@ -75,12 +78,17 @@ reviewer time and prefer small patches.
 Patch size generally considers "updated" code, however we do not consider test
 file changes (it is common for test files to be larger than the implementation)
 nor generated files (generally files in `zzz_generated`, `*.matter` files or
-files under a `/generated/` folder like for darwin/kotlin/java/python)
+files under a `/generated/` folder like for darwin/kotlin/java/python). Even so,
+keep test diffs focused on real behavior and edge cases rather than padding PRs
+with large mock-mirroring suites that test internal wiring.
 
 Change things that are related (e.g. code and documentation and tests), however
 do not combine unrelated changes (like unrelated documentation typo fixes,
 fixing multiple issues in one PR, implementing a full app without first having
-the skeleton app).
+the skeleton app). Keep the implementation minimal: avoid speculative flags,
+unused abstraction layers, and defensive checks between internal callers for
+invariants already enforced at module boundaries. Split large multi-part
+features into independently buildable PRs.
 
 ### Testing
 
@@ -90,7 +98,8 @@ on. However this also means that a justification of "other code that is similar
 has no tests, so this code needs no tests" does not apply. We require unit
 testing for new code unless it is impossible to add unit tests (e.g. platform
 drivers/integration and even then consider if test abstractions are possible in
-some way).
+some way). Focus tests on observable behavior, invariants, and error or boundary
+cases rather than asserting exact internal mock calls or private wiring.
 
 Add testing details in a `### Testing` heading in the pull request summary -
 there is a CI bot that checks for this. Within this section add the following
@@ -114,7 +123,7 @@ details:
 -   Trivial/obvious change
 
     In rare cases the change is trivial (e.g. fixing a typo in a `Readme.md`).
-    Scripts still require a `#### Testing` section however you can be brief like
+    Scripts still require a `### Testing` section however you can be brief like
     `N/A` or `checked new URL opens`. Note that these cases are rare - e.g.
     fixing a typo in an ID still requires some description on how you checked
     that the new ID takes effect.
@@ -135,21 +144,24 @@ the PR clear:
 Reviewers are likely to have less context than someone actively working on a PR.
 Provide sufficient information for a reviewer to understand the change. Include:
 
--   a `TLDR` of the change content. This is a judgment call on details,
-    generally you should include what was changed and why. If the change is
-    trivial/short, this can be very short (i.e. "fixed typos" is perfectly
-    acceptable, however if changing 100-1000s of lines, the areas of changes
-    should be explained)
--   If a crash/error is fixed, explain the root cause and if the fix is not
-    obvious (again, judgment call), explain why the given approach was taken.
--   Help the reviewer out with any notable information (specific platform
-    issues, extra thoughts or requests for feedback or gotchas on tricky code,
-    followup work or PR dependencies)
--   brief information on **WHY** the change was made. Avoid just saying "Fix
-    compile error" but rather add a example of the error seen and under what
-    command. Avoid `Fixes #1234` as that requires the reviewer to open another
-    issue and hope that the issue is well described. Have a brief description of
-    the problem and fix anyway, even with an issue link.
+-   A concise summary of what changed and **why**. If the change is trivial, one
+    sentence is enough ("fixed typos"). For larger changes, describe intent,
+    behavior, and architectural tradeoffs rather than reciting the diff.
+-   **Real "why", not tautologies**: State what drives the change, such as a
+    spec or test-plan requirement, a caller or consumer need, a bug root cause,
+    or a dependency for follow-up work. Saying "we lacked X so we added X" does
+    not explain why X is needed. Avoid just saying "Fix compile error" (include
+    an example error and command) and avoid bare `Fixes #1234` without
+    summarizing the context inline.
+-   **No forced Problem/Solution framing**: Use Problem/Solution structure for
+    bug fixes, explaining the root cause, failure mode, and why the chosen fix
+    works. For new features, spec additions, and refactors, state directly what
+    is added or changed and why.
+-   **Do not recite the diff**: Avoid "Summary of Changes" lists that enumerate
+    edited files, classes, or mechanical edits, and do not translate code lines
+    into prose. Describe the final net diff, not intermediate review iterations.
+-   Notable reviewer context: specific platform issues, tradeoffs, requests for
+    feedback, gotchas on tricky code, follow-up work, or PR series position.
 -   Review context:
     -   If updating based on a test plan or spec issue, include the test plan or
         issue PR that this depends on.
@@ -163,9 +175,6 @@ Provide sufficient information for a reviewer to understand the change. Include:
     this information.
 -   TIP: use the syntax of `Fixes #....` to mark issues completed on PR merge or
     use `#...` to reference issues that are addressed.
--   TIP: prefer adding some brief description (especially about the content of
-    the changes) instead of just referencing an issue (helps reviewers get
-    context faster without extra clicks).
 
 ### PR updates post review
 
