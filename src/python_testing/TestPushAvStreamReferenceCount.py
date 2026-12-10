@@ -83,9 +83,12 @@ class TestPushAvStreamReferenceCount(MatterTestCommissionedDevice, PAVSTTestBase
 
     @async_test_body
     async def teardown_test(self):
-        await self.check_and_delete_all_push_av_transports(self.get_endpoint(), pavst.Attributes)
-        await self.postcondition_remove_tls_endpoint(self.tlsEndpointId)
-        super().teardown_test()
+        # Every transport in this test uses tlsEndpointId, and the TLS cleanup makes each one Inactive before deallocating
+        # it, so an Active transport with queued uploads cannot fail the cleanup with BUSY.
+        try:
+            await self.postcondition_remove_tls_endpoint(self.tlsEndpointId)
+        finally:
+            super().teardown_test()
 
     async def read_reference_counts(self, videoStreamID: int, audioStreamID: int) -> tuple[int, int]:
         """Returns the ReferenceCount of the given video and audio streams."""
