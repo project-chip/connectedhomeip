@@ -1263,8 +1263,13 @@ jobs:
             - name: Set up a IPV6 known environment
               uses: ./.github/actions/add-ipv6
 
+            - name: Set up Namespace CLI
+              uses: namespacelabs/nscloud-setup@v0
+              env:
+                NSC_DOCKER_LOGIN: "1"
+
             - name: Download artifacts for running
-              uses: namespace-actions/download-artifact@v2
+              uses: namespace-actions/download-artifact@v3
               with:
                 name: repl-build-data
 
