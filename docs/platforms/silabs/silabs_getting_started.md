@@ -77,7 +77,6 @@ offers extra sample applications for different device-types
                 <li> <a href="../../../examples/pump-app/silabs/README.md">Pump App</a></li>
                 <li> <a href="../../../examples/smoke-co-alarm-app/silabs/README.md">Smoke & CO Alarm App</a></li>
                 <li> <a href="../../../examples/thermostat/silabs/README.md">Thermostat App</a></li>
-                <li> <a href="../../../examples/air-quality-sensor-app/silabs/README.md">Air Quality Sensor App</a></li>
                 <li> <a href="../../../examples/closure-app/silabs/README.md">Closure App</a></li>
                 <li> <a href="../../../examples/evse-app/silabs/README.md">EVSE App</a></li>
                 <li> <a href="../../../examples/water-heater-app/silabs/README.md">Water Heater App</a></li>

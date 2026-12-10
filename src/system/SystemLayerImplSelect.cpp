@@ -683,8 +683,10 @@ void LayerImplSelect::HandleEvents()
 
     if (mSelectResult >= 0)
     {
-        for (auto & source : mSources)
+        auto sourceIter = mSources.begin();
+        while (sourceIter != mSources.end())
         {
+            auto & source = *sourceIter++; // advance before calling out, in case ProcessEvents removes this source
             source.ProcessEvents(mSelected.mReadSet, mSelected.mWriteSet, mSelected.mErrorSet);
         }
     }

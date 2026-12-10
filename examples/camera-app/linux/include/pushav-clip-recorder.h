@@ -27,6 +27,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <string>
 #include <thread>
@@ -109,6 +110,7 @@ public:
         std::string mTrackName;                                ///< Track name for segmented files
         std::string mUrl;                                      ///< URL for uploading clips;
         int mTriggerType;                                      ///< Recording trigger type
+        bool mUploadManifest = true;                           ///< Upload index.mpd manifests
         std::chrono::steady_clock::time_point mActivationTime; ///< Time when the recording started
         uint16_t mMotionDetectedDurationS;                     ///< Current motion detected duration
         uint16_t mPreviousMotionDetectedDurationS;             ///< Previous duration before augmentation
@@ -285,7 +287,7 @@ private:
     int64_t mLastVideoPts        = 0;
     int64_t mLastAudioPts        = 0;
     bool mMetadataSet            = false;
-    bool mUploadMPD              = false;
+    bool mUploadMPD              = false; ///< True while the start manifest has not been uploaded
     bool firstSegmentReady       = false;
 
     std::vector<int> mUploadSegmentID;
@@ -301,6 +303,7 @@ private:
     chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum mTriggerType;
     chip ::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum> mReasonType;
     std::filesystem::path mUploadFileBasePath;
+    uint32_t mManifestSnapshotCount = 0; ///< Number of manifest snapshots written, used to give each one its own file name
 
     /// @name Internal Methods
     /// @{
@@ -327,14 +330,18 @@ private:
     bool IsFileReadyForUpload(const std::filesystem::path & path) const;
 
     /**
-     * @brief Updates MPD parameters including startNumber and stream paths.
+     * @brief Writes an upload snapshot of the MPD with startNumber and stream paths updated.
      *
      * This function reads an MPD file, finds the startNumber attribute and stream paths,
      * and replaces them with appropriate values for the current streams.
      *
-     * @param mpdPath Path to the MPD file to update
+     * FFmpeg keeps rewriting the MPD during recording, and the uploader deletes a snapshot after sending it, so every
+     * call writes a new file named `<mpdPath>.<snapshot number>.upload`. The uploader sends that file as `<mpdPath>`.
+     *
+     * @param mpdPath Path to the MPD file written by FFmpeg
+     * @return The snapshot path, or std::nullopt if the MPD could not be read or the snapshot could not be written
      */
-    void UpdateMPDParams(const std::string & mpdPath);
+    std::optional<std::string> UpdateMPDParams(const std::string & mpdPath);
 
     /**
      * @brief Inserts SegmentTimeline into each SegmentTemplate in the MPD.
@@ -355,20 +362,9 @@ private:
      *     </SegmentTemplate>
      *
      * @param mpdPath Path to the MPD file to finalize
+     * @return true if the file at mpdPath is ready to upload, false if it could not be read or written
      */
-    void FinalizeMPD(const std::string & mpdPath);
-
-    /**
-     * @brief Gets the path to the upload-ready MPD file (.upload snapshot if it exists).
-     *
-     * UpdateMPDParams() writes modified content to a .upload file to avoid the FFmpeg
-     * overwrite race condition. This helper returns the .upload path if it exists,
-     * otherwise falls back to the original MPD path.
-     *
-     * @param mpdPath Path to the original MPD file
-     * @return The .upload path if it exists, otherwise the original MPD path
-     */
-    std::string GetUploadMpdPath(const std::filesystem::path & mpdPath) const;
+    bool FinalizeMPD(const std::string & mpdPath);
 
     /**
      * @brief Determines if H.264 data contains an I-frame (IDR frame).

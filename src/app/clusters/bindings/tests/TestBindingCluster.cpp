@@ -95,6 +95,44 @@ TEST_F(TestBindingCluster, RejectsReservedGroupId)
     }
 }
 
+TEST_F(TestBindingCluster, GroupOnlyReplaceAllAfterShutdownPreservesBindings)
+{
+    constexpr EndpointId kEndpoint = 1;
+    constexpr FabricIndex kFabric  = chip::Testing::kTestFabricIndex;
+    TestPersistentStorageDelegate storage;
+    Binding::Manager manager;
+    auto & table = manager.GetBindingTable();
+    table.SetPersistentStorage(&storage);
+    ASSERT_SUCCESS(table.Add(Binding::TableEntry::ForGroup(kFabric, 1, kEndpoint, 6)));
+    ASSERT_SUCCESS(table.Add(Binding::TableEntry::ForGroup(kFabric, 2, kEndpoint, 6)));
+    manager.Shutdown();
+    BindingCluster cluster(
+        BindingCluster::Context{ .bindingTable = table, .bindingManager = manager, .platformManager = DeviceLayer::PlatformMgr() },
+        kEndpoint);
+    chip::Testing::ClusterTester tester(cluster);
+    TargetStructType replacement{ .group = MakeOptional(static_cast<GroupId>(3)), .fabricIndex = kFabric };
+    const app::DataModel::List<const TargetStructType> bindings(&replacement, 1);
+    EXPECT_EQ(tester.WriteAttribute(Binding::Attributes::Binding::Id, bindings, chip::Testing::ListWritingPattern::ReplaceAll)
+                  .GetUnderlyingError(),
+              CHIP_ERROR_INCORRECT_STATE);
+    ASSERT_EQ(table.Size(), 2u);
+    Binding::Table stored;
+    stored.SetPersistentStorage(&storage);
+    ASSERT_SUCCESS(stored.LoadFromStorage());
+    ASSERT_EQ(stored.Size(), 2u);
+    auto persisted = stored.begin();
+    for (auto it = table.begin(); it != table.end(); ++it, ++persisted)
+    {
+        ASSERT_NE(persisted, stored.end());
+        EXPECT_EQ(*persisted, *it);
+    }
+    EXPECT_EQ(persisted, stored.end());
+    EXPECT_EQ(table.begin()->groupId, 1);
+    auto second = table.begin();
+    ++second;
+    EXPECT_EQ(second->groupId, 2);
+}
+
 TEST_F(TestBindingCluster, NotifiesAttributeChangedOnWrite)
 {
     constexpr EndpointId kEndpoint = 1;
