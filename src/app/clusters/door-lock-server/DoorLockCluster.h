@@ -334,11 +334,10 @@ private:
     DataModel::ActionReturnStatus HandleSetUser(const DataModel::InvokeRequest & request,
                                                 const Commands::SetUser::DecodableType & commandData);
     /// Sends GetUserResponse via handler and returns nullopt, or returns an error status.
-    std::optional<DataModel::ActionReturnStatus> HandleGetUser(const DataModel::InvokeRequest & request,
-                                                               UserIndex userIndex, CommandHandler * handler);
+    std::optional<DataModel::ActionReturnStatus> HandleGetUser(const DataModel::InvokeRequest & request, UserIndex userIndex,
+                                                               CommandHandler * handler);
     /// Returns the command status; this command never carries a cluster-specific code.
-    Protocols::InteractionModel::Status
-    HandleClearUser(const DataModel::InvokeRequest & request, UserIndex userIndex);
+    Protocols::InteractionModel::Status HandleClearUser(const DataModel::InvokeRequest & request, UserIndex userIndex);
     // ---- Command helpers (ported from the ember implementation) -----------------
 
     /// True when the user management feature is enabled (also required for

@@ -730,7 +730,6 @@ public:
         return true;
     }
 
-
     bool SetUser(UserIndex userIndex, FabricIndex creator, FabricIndex modifier, const CharSpan & userName, uint32_t uniqueId,
                  UserStatusEnum userStatus, UserTypeEnum userType, CredentialRuleEnum credentialRule,
                  const CredentialStruct * credentials, size_t totalCredentials) override
@@ -1383,7 +1382,7 @@ TEST_F(TestDoorLockClusterStorage, GetUserReportsFailureWhenALaterSlotLookupFail
     request.userStatus     = DataModel::Nullable<UserStatusEnum>(UserStatusEnum::kOccupiedEnabled);
     request.userType       = DataModel::Nullable<UserTypeEnum>(UserTypeEnum::kUnrestrictedUser);
     request.credentialRule = DataModel::Nullable<CredentialRuleEnum>(CredentialRuleEnum::kSingle);
-    auto create = tester.Invoke(Commands::SetUser::Id, request);
+    auto create            = tester.Invoke(Commands::SetUser::Id, request);
     ASSERT_TRUE(create.IsSuccess());
     ExpectLockUserChangeEvent(tester, DataOperationTypeEnum::kAdd, 1);
 
