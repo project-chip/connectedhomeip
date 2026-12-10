@@ -80,7 +80,7 @@ class SoftwareUpdateBaseTest(MatterBaseTest):
                 # The test was able to retrieve the value then break
                 break
             except (FileNotFoundError, TimeoutError) as e:
-                log.warning("%s - %s", test_step , e)
+                log.warning("%s - %s", test_step, e)
                 remaining = pipe_deadline - time.time()
                 if remaining <= 0:
                     asserts.fail(f"{test_step} - Unable to retrieve the data after {pipe_poll_timeout_sec} seconds")
@@ -102,8 +102,8 @@ class SoftwareUpdateBaseTest(MatterBaseTest):
         response_data = self.read_from_app_pipe(self.provider_app_pipe_out)
         query_image_request_count = response_data["Payload"]["QueryImageRequestCount"]
         log.info("%s Response from provider named pipe obtained. Current QueryImageRequestCount is: %d",
-                test_step, query_image_request_count)
-        return query_image_request_count    
+                 test_step, query_image_request_count)
+        return query_image_request_count
 
     def start_test_budget_clock(self, safety_margin_sec: float = 30.0) -> None:
         """Record the overall time budget of the running test body.
