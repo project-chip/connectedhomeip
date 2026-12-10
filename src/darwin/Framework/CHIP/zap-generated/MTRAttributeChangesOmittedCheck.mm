@@ -1637,15 +1637,6 @@ static BOOL AttributeHasChangesOmittedQualityInSampleMEICluster(AttributeId aAtt
     }
     }
 }
-static BOOL AttributeHasChangesOmittedQualityInTestHiddenManufacturerSpecificCluster(AttributeId aAttributeId)
-{
-    using namespace Clusters::TestHiddenManufacturerSpecific;
-    switch (aAttributeId) {
-    default: {
-        return NO;
-    }
-    }
-}
 
 BOOL MTRAttributeHasChangesOmittedQuality(ClusterId aClusterId, AttributeId aAttributeId)
 {
@@ -2108,9 +2099,6 @@ BOOL MTRAttributeHasChangesOmittedQuality(ClusterId aClusterId, AttributeId aAtt
     }
     case Clusters::SampleMei::Id: {
         return AttributeHasChangesOmittedQualityInSampleMEICluster(aAttributeId);
-    }
-    case Clusters::TestHiddenManufacturerSpecific::Id: {
-        return AttributeHasChangesOmittedQualityInTestHiddenManufacturerSpecificCluster(aAttributeId);
     }
     default: {
         return NO;
