@@ -64,8 +64,7 @@ void NotifyTransportStartedOnChipThread(intptr_t arg)
 PushAVTransport::PushAVTransport(const TransportOptionsStruct & transportOptions, chip::EndpointId endpointId,
                                  const uint16_t connectionID, AudioStreamStruct & audioStreamParams,
                                  VideoStreamStruct & videoStreamParams) :
-    mAudioStreamParams(audioStreamParams),
-    mVideoStreamParams(videoStreamParams)
+    mAudioStreamParams(audioStreamParams), mVideoStreamParams(videoStreamParams)
 {
     mEndpointId                        = endpointId;
     mConnectionID                      = connectionID;
@@ -532,6 +531,11 @@ bool PushAVTransport::HandleTriggerDetected(
 void PushAVTransport::StartRecordingAndStreamingLocked()
 {
     VerifyOrReturn(mRecorder != nullptr && mUploader != nullptr);
+    if (mPausedForPrivacy.load())
+    {
+        ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy, not starting a recording", mConnectionID);
+        return;
+    }
 
     if (mRecorder->GetRecorderStatus() || mRecorder->mDeinitializeRecorder.load())
     {
@@ -912,16 +916,63 @@ void PushAVTransport::SetTransportStatus(TransportStatusEnum status)
     }
 }
 
+void PushAVTransport::SetPausedForPrivacy(bool paused)
+{
+    if (mPausedForPrivacy.load() == paused)
+    {
+        return;
+    }
+
+    if (paused)
+    {
+        ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy", mConnectionID);
+        std::lock_guard<std::mutex> lock(mRecorderMutex);
+        mPausedForPrivacy.store(true);
+        mStreaming.store(false);
+        UpdateSendFlags();
+        if (mRecorder != nullptr)
+        {
+            mRecorder.reset();
+            InitializeRecorder();
+        }
+        mCurrentActivationByManualTrigger = false;
+        mActivationReason                 = chip::NullOptional;
+        return;
+    }
+
+    ChipLogProgress(Camera, "PushAVTransport[%u] resumed after privacy", mConnectionID);
+    mPausedForPrivacy.store(false);
+    if (mTransportStatus.load() != TransportStatusEnum::kActive || mTransportTriggerType != TransportTriggerTypeEnum::kContinuous)
+    {
+        return;
+    }
+
+    // Reset transport sink state outside mRecorderMutex so lock ordering remains mConnectionsMutex -> mBufferMutex ->
+    // mRecorderMutex.
+    if (mManager != nullptr)
+    {
+        mManager->ResetTransportSinkStateForTransport(this);
+    }
+
+    std::lock_guard<std::mutex> lock(mRecorderMutex);
+    InitializeRecorder();
+    mCurrentActivationByManualTrigger  = false;
+    mActivationReason                  = chip::NullOptional;
+    mClipInfo.mMotionDetectedDurationS = 0;
+    mClipInfo.mElapsedTimeS            = 0;
+    StartRecordingAndStreamingLocked();
+}
+
 void PushAVTransport::UpdateSendFlags()
 {
-    bool canSend = mStreaming.load() && (mTransportStatus.load() == TransportStatusEnum::kActive);
+    bool canSend = IsStreaming();
     mCanSendVideo.store(canSend && mClipInfo.mHasVideo);
     mCanSendAudio.store(canSend && mClipInfo.mHasAudio);
 }
 
 bool PushAVTransport::IsStreaming() const
 {
-    return mStreaming.load() && (mTransportStatus.load() == TransportStatusEnum::kActive);
+    return mStreaming.load() && (mTransportStatus.load() == TransportStatusEnum::kActive) && !mPausedForPrivacy.load();
 }
 
 void PushAVTransport::PushPacketToRecorder(const chip::ByteSpan & data, int64_t timestampMs, bool isVideo)

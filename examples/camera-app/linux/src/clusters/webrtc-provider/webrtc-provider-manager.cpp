@@ -1016,7 +1016,7 @@ void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::Exchang
         // Determine the end reason - check if it's due to privacy mode or resource exhaustion
         WebRTCEndReasonEnum endReason = WebRTCEndReasonEnum::kOutOfResources;
 
-        if (self->mSoftLiveStreamPrivacyEnabled)
+        if (self->mSoftLiveStreamPrivacyEnabled || self->mHardPrivacyModeOn)
         {
             endReason = WebRTCEndReasonEnum::kPrivacyMode;
         }
@@ -1091,27 +1091,37 @@ void WebRTCProviderManager::LiveStreamPrivacyModeChanged(bool privacyModeEnabled
 
     if (privacyModeEnabled)
     {
-        WebrtcTransport * transport = nullptr;
-        uint16_t sessionId          = 0;
-        for (auto & mapEntry : mWebrtcTransportMap)
-        {
-            sessionId = mapEntry.first;
-
-            transport = (WebrtcTransport *) mapEntry.second.get();
-
-            if (transport == nullptr)
-            {
-                continue;
-            }
-
-            transport->MoveToState(WebrtcTransport::State::SendingEnd);
-
-            ScheduleEndSend(sessionId);
-        }
+        EndAllSessionsForPrivacy();
     }
     else
     {
         ChipLogProgress(Camera, "Privacy mode is disabled");
+    }
+}
+
+void WebRTCProviderManager::HardPrivacyModeChanged(bool hardPrivacyModeOn)
+{
+    mHardPrivacyModeOn = hardPrivacyModeOn;
+
+    if (hardPrivacyModeOn)
+    {
+        EndAllSessionsForPrivacy();
+    }
+}
+
+void WebRTCProviderManager::EndAllSessionsForPrivacy()
+{
+    for (auto & mapEntry : mWebrtcTransportMap)
+    {
+        WebrtcTransport * transport = (WebrtcTransport *) mapEntry.second.get();
+        if (transport == nullptr)
+        {
+            continue;
+        }
+
+        transport->StopMedia();
+        transport->MoveToState(WebrtcTransport::State::SendingEnd);
+        ScheduleEndSend(mapEntry.first);
     }
 }
 

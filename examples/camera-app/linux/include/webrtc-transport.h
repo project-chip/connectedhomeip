@@ -23,6 +23,7 @@
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/ScopedNodeId.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -73,6 +74,10 @@ public:
     const char * GetStateStr() const;
 
     State GetState() { return mState; }
+
+    // Stops delivering media at once, before the session is ended and torn down. The End command needs a CASE session to the
+    // requestor, which may never be established, so a privacy mode cannot wait for it.
+    void StopMedia() { mMediaStopped = true; }
 
     // Send video data for a given stream ID
     void SendVideo(const chip::ByteSpan & data, int64_t timestamp, uint16_t videoStreamID) override;
@@ -139,6 +144,7 @@ public:
 private:
     CommandType mCommandType = CommandType::kUndefined;
     State mState             = State::Idle;
+    std::atomic<bool> mMediaStopped{ false };
 
     bool mSendICECandidatesAfterAnswer = false;
 

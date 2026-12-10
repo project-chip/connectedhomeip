@@ -80,6 +80,7 @@ void PreRollBuffer::PushBufferToTransport()
             // Setting to 0 effectively disables the timestamp filter
             minTimeToDeliver = 0;
         }
+        minTimeToDeliver = std::max(minTimeToDeliver, sink->earliestDeliverableTimeMs);
 
         for (const std::string & streamKey : streamKeys)
         {
@@ -151,6 +152,15 @@ void PreRollBuffer::SetSinkPreBufferLength(BufferSink * sink, int64_t preBufferL
     if (sink != nullptr)
     {
         sink->requestedPreBufferLengthMs = preBufferLengthMs;
+    }
+}
+
+void PreRollBuffer::DropBufferedFrames(BufferSink * sink)
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    if (sink != nullptr)
+    {
+        sink->earliestDeliverableTimeMs = NowMs();
     }
 }
 

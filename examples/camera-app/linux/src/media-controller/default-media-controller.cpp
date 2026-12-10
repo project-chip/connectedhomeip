@@ -196,3 +196,15 @@ void DefaultMediaController::ResetTransportSinkState(Transport * transport)
         ChipLogError(Camera, "ResetTransportSinkState: Transport not registered");
     }
 }
+
+void DefaultMediaController::DropBufferedFrames(Transport * transport)
+{
+    std::lock_guard<std::mutex> lock(mConnectionsMutex);
+    auto it = mSinkMap.find(transport);
+    if (it == mSinkMap.end() || it->second == nullptr)
+    {
+        ChipLogError(Camera, "DropBufferedFrames: Transport not registered");
+        return;
+    }
+    mPreRollBuffer.DropBufferedFrames(it->second.get());
+}
