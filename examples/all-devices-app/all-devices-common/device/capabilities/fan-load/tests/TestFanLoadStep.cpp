@@ -34,10 +34,20 @@ using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::FanControl;
+using namespace chip::Testing;
 
 namespace {
 
 constexpr EndpointId kEndpoint = 1;
+
+// LoggingFan keeps FanLoad::Register/Unregister protected, so the test exposes them on a subclass.
+class TestLoggingFan : public LoggingFan
+{
+public:
+    using LoggingFan::LoggingFan;
+    using FanLoad::Register;
+    using FanLoad::Unregister;
+};
 
 // A fan with only the STEP feature: a two-level ladder with steps 0 and 100. The boundary
 // semantics of LoggingFanDelegate::HandleStep's non-MultiSpeed path mirror the sequences
@@ -51,7 +61,6 @@ public:
     void SetUp() override
     {
         ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext()));
-        ASSERT_SUCCESS(mGroupDataProvider.Init(&mContext.StorageDelegate()));
     }
 
     void TearDown() override { EXPECT_SUCCESS(mProvider.Shutdown()); }
@@ -74,7 +83,7 @@ protected:
 
 TEST_F(TestFanLoadStep, BoundarySemanticsWithoutMultiSpeed)
 {
-    LoggingFan fan(FanLoad::Context{
+    TestLoggingFan fan(FanLoad::Context{
         .groupDataProvider   = mGroupDataProvider,
         .fabricTable         = mFabricTable,
         .timerDelegate       = mTimerDelegate,
