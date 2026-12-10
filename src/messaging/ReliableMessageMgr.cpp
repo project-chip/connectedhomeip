@@ -210,6 +210,10 @@ void ReliableMessageMgr::ExecuteActions()
                 }
                 session->NotifySessionHang();
             }
+            else
+            {
+                ec->OnRetransmitFailure();
+            }
 
             // Do not StartTimer, we will schedule the timer at the end of the timer handler.
             mRetransTable.ReleaseObject(entry);

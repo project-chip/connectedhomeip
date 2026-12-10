@@ -467,6 +467,37 @@ void ExchangeContext::HandleResponseTimeout(System::Layer * aSystemLayer, void *
     ec->NotifyResponseTimeout(/* aCloseIfNeeded = */ true);
 }
 
+void ExchangeContext::OnRetransmitFailure()
+{
+    VerifyOrReturn(mFlags.Has(Flags::kFlagShortenResponseWaitOnRetransmitFailure));
+    VerifyOrReturn(IsResponseExpected() && mSession);
+
+    System::Layer * lSystemLayer = mExchangeMgr->GetSessionManager()->SystemLayer();
+    VerifyOrReturn(lSystemLayer != nullptr);
+
+    // The peer may have received the message and lost only our acks: its response can still arrive on its own
+    // retransmissions, so keep waiting for as long as those could take.
+    System::Clock::Timeout lateResponseWait =
+        mSession->ComputeRoundTripTimeout(System::Clock::kZero, /* isFirstMessageOnExchange = */ false);
+
+    // A remaining time of zero means no response timer is running, so there is nothing to shorten.
+    System::Clock::Timeout remaining = lSystemLayer->GetRemainingTime(HandleResponseTimeout, this);
+    VerifyOrReturn(remaining > lateResponseWait);
+
+    // StartTimer replaces the running response timer.
+    CHIP_ERROR err = lSystemLayer->StartTimer(lateResponseWait, HandleResponseTimeout, this);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(ExchangeManager, "Failed to shorten the response timer for " ChipLogFormatExchange ": %" CHIP_ERROR_FORMAT,
+                     ChipLogValueExchange(this), err.Format());
+        return;
+    }
+
+    ChipLogProgress(ExchangeManager,
+                    "Retransmissions ran out for " ChipLogFormatExchange "; waiting %" PRIu32 " ms for a late response",
+                    ChipLogValueExchange(this), static_cast<uint32_t>(lateResponseWait.count()));
+}
+
 void ExchangeContext::NotifyResponseTimeout(bool aCloseIfNeeded)
 {
     // Grab the value of WaitingForResponseOrAck() before we mess with our state.

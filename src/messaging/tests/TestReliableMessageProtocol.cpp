@@ -84,6 +84,11 @@ public:
         GetSessionAliceToBob()->AsSecureSession()->SetRemoteSessionParameters(GetLocalMRPConfig().ValueOr(GetDefaultMRPConfig()));
         GetSessionBobToAlice()->AsSecureSession()->SetRemoteSessionParameters(GetLocalMRPConfig().ValueOr(GetDefaultMRPConfig()));
     }
+
+protected:
+    // A response that the peer sends after our MRP has given up on the request (only our acks were lost) still arrives on
+    // the peer's own retransmissions, whether or not the sending exchange shortens its wait on retransmit failure.
+    void RunApplicationResponseDelayed(System::Clock::Timeout responseTimeout, bool shortenResponseWaitOnRetransmitFailure);
 };
 
 class MockAppDelegate : public UnsolicitedMessageHandler, public ExchangeDelegate
@@ -2154,7 +2159,8 @@ TEST_F(TestReliableMessageProtocol, CheckGetBackoffAdditionalTime)
     CheckGetBackoffImpl(System::Clock::Seconds32(1));
 }
 
-TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayed)
+void TestReliableMessageProtocol::RunApplicationResponseDelayed(System::Clock::Timeout responseTimeout,
+                                                                bool shortenResponseWaitOnRetransmitFailure)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
 
@@ -2198,7 +2204,8 @@ TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayed)
     // Ensure the retransmit table is empty right now
     EXPECT_EQ(rm->TestGetCountRetransTable(), 0);
 
-    exchange->SetResponseTimeout(5000_ms32);
+    exchange->SetShortenResponseWaitOnRetransmitFailure(shortenResponseWaitOnRetransmitFailure);
+    exchange->SetResponseTimeout(responseTimeout);
     err = exchange->SendMessage(Echo::MsgType::EchoRequest, std::move(buffer), SendMessageFlags::kExpectResponse);
     EXPECT_EQ(err, CHIP_NO_ERROR);
     DrainAndServiceIO();
@@ -2315,6 +2322,60 @@ TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayed)
     err = GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Echo::MsgType::EchoRequest, &removedHandler);
     EXPECT_EQ(err, CHIP_NO_ERROR);
     EXPECT_EQ(removedHandler, &mockReceiver);
+}
+
+TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayed)
+{
+    RunApplicationResponseDelayed(5000_ms32, /* shortenResponseWaitOnRetransmitFailure = */ false);
+}
+
+TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayedWithShortenedWait)
+{
+    // A response timeout long enough that the wait is actually shortened when MRP gives up on the request.
+    RunApplicationResponseDelayed(System::Clock::Seconds16(30), /* shortenResponseWaitOnRetransmitFailure = */ true);
+}
+
+TEST_F(TestReliableMessageProtocol, CheckResponseWaitShortenedWhenRetransmitsRunOut)
+{
+    // Short MRP intervals on both sides, so retransmissions run out, and the shortened wait ends, within a second.
+    SetMRPMode(MRPMode::kResponsive);
+
+    chip::System::PacketBufferHandle buffer = chip::MessagePacketBuffer::NewWithData(PAYLOAD, sizeof(PAYLOAD));
+    ASSERT_FALSE(buffer.IsNull());
+
+    MockAppDelegate mockSender(*this);
+    ExchangeContext * exchange = NewExchangeToAlice(&mockSender);
+    ASSERT_NE(exchange, nullptr);
+
+    ReliableMessageMgr * rm = GetExchangeManager().GetReliableMessageMgr();
+    ASSERT_NE(rm, nullptr);
+
+    // The request and all its retransmissions are lost.
+    auto & loopback               = GetLoopback();
+    loopback.mSentMessageCount    = 0;
+    loopback.mNumMessagesToDrop   = UINT32_MAX;
+    loopback.mDroppedMessageCount = 0;
+
+    exchange->SetShortenResponseWaitOnRetransmitFailure(true);
+    exchange->SetResponseTimeout(System::Clock::Seconds16(30));
+    EXPECT_EQ(exchange->SendMessage(Echo::MsgType::EchoRequest, std::move(buffer), SendMessageFlags::kExpectResponse),
+              CHIP_NO_ERROR);
+    DrainAndServiceIO();
+    EXPECT_EQ(rm->TestGetCountRetransTable(), 1);
+
+    // MRP gives up.  The exchange keeps waiting a little, for a response the peer might still retransmit to us.
+    GetIOContext().DriveIOUntil(5000_ms32, [&] { return rm->TestGetCountRetransTable() == 0; });
+    EXPECT_EQ(rm->TestGetCountRetransTable(), 0);
+    EXPECT_FALSE(mockSender.mResponseTimedOut);
+
+    // It does not wait out the rest of the 30 s response timeout.
+    GetIOContext().DriveIOUntil(5000_ms32, [&] { return mockSender.mResponseTimedOut; });
+    EXPECT_TRUE(mockSender.mResponseTimedOut);
+    EXPECT_FALSE(mockSender.IsOnMessageReceivedCalled);
+
+    loopback.mNumMessagesToDrop   = 0;
+    loopback.mDroppedMessageCount = 0;
+    SetMRPMode(MRPMode::kDefault);
 }
 
 TEST_F(TestReliableMessageProtocol, CheckApplicationResponseNeverComes)
