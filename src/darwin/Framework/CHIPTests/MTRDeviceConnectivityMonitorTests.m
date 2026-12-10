@@ -1603,4 +1603,93 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
 #endif
 }
 
+#pragma mark - Controller suspend with session requests waiting on a monitor
+
+#ifdef DEBUG
+- (void)assertIsInvalidStateError:(id)error
+{
+    XCTAssertTrue([error isKindOfClass:NSError.class], @"%@", error);
+    if ([error isKindOfClass:NSError.class]) {
+        XCTAssertEqualObjects([error domain], MTRErrorDomain);
+        XCTAssertEqual([error code], MTRErrorCodeInvalidState);
+    }
+}
+#endif
+
+- (void)test053_ControllerSuspendCompletesARequestWaitingOnTheMonitorWithAnError
+{
+#ifdef DEBUG
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    [controller unitTestSetConnectivityMonitorWaitSeconds:kLongMonitorWaitSeconds];
+    NSNumber * nodeID = @(0x1053);
+    [self deviceWithNodeID:nodeID controller:controller usesThread:YES];
+    NSUInteger countBefore = [MTRDeviceConnectivityMonitor unitTestActiveMonitorCount];
+    NSMutableArray * errors = [NSMutableArray array];
+    [self requestSessionForNodeID:nodeID controller:controller errors:errors];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) ([MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] == countBefore + 1); } timeout:kPromptSeconds description:@"session request waits on its connectivity monitor"]);
+    XCTAssertEqual([controller unitTestSessionRequestsWaitingOnConnectivityMonitorCount], 1);
+
+    [controller suspend];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) (errors.count > 0); } timeout:kPromptSeconds description:@"waiting session request completed by controller suspend, not at the end of its monitor wait"]);
+    XCTAssertEqual(errors.count, 1, @"%@", errors);
+    [self assertIsInvalidStateError:errors.firstObject];
+    XCTAssertEqual([controller unitTestSessionRequestsWaitingOnConnectivityMonitorCount], 0);
+    XCTAssertEqual([MTRDeviceConnectivityMonitor unitTestActiveMonitorCount], countBefore, @"suspend stops the monitor the request waited on");
+    XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, 0, @"nothing is queued to connect on a suspended controller");
+    XCTAssertTrue(controller.running);
+    [controller resume];
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
+- (void)test054_RequestCompletedBySuspendIsNotCompletedAgainByTheMonitorTimeout
+{
+#ifdef DEBUG
+    MTRDeviceController * controller = [self controllerWithShortMonitorWait];
+    NSNumber * nodeID = @(0x1054);
+    [self deviceWithNodeID:nodeID controller:controller usesThread:YES];
+    NSUInteger countBefore = [MTRDeviceConnectivityMonitor unitTestActiveMonitorCount];
+    NSMutableArray * errors = [NSMutableArray array];
+    [self requestSessionForNodeID:nodeID controller:controller errors:errors];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) ([MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] == countBefore + 1); } timeout:kPromptSeconds description:@"session request waits on its connectivity monitor"]);
+
+    [controller suspend];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) (errors.count > 0); } timeout:kPromptSeconds description:@"waiting session request completed by controller suspend"]);
+    XCTAssertTrue([self stays:^{ return (BOOL) (errors.count == 1 && controller.concurrentSubscriptionPool.itemCount == 0); } duration:kMonitorWaitSeconds + 1], @"completed once, and not queued again when the monitor wait times out: %@", errors);
+    [self assertIsInvalidStateError:errors.firstObject];
+    [controller resume];
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
+- (void)test055_SessionRequestAfterSuspendAndResumeWaitsOnTheMonitorAgain
+{
+#ifdef DEBUG
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    [controller unitTestSetConnectivityMonitorWaitSeconds:kLongMonitorWaitSeconds];
+    NSNumber * suspendedNodeID = @(0x1055);
+    NSNumber * resumedNodeID = @(0x1056);
+    [self deviceWithNodeID:suspendedNodeID controller:controller usesThread:YES];
+    [self deviceWithNodeID:resumedNodeID controller:controller usesThread:YES];
+    NSUInteger countBefore = [MTRDeviceConnectivityMonitor unitTestActiveMonitorCount];
+    NSMutableArray * suspendedErrors = [NSMutableArray array];
+    [self requestSessionForNodeID:suspendedNodeID controller:controller errors:suspendedErrors];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) ([MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] == countBefore + 1); } timeout:kPromptSeconds description:@"session request waits on its connectivity monitor"]);
+
+    [controller suspend];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) (suspendedErrors.count > 0); } timeout:kPromptSeconds description:@"waiting session request completed by controller suspend"]);
+    [controller resume];
+
+    NSMutableArray * resumedErrors = [NSMutableArray array];
+    [self requestSessionForNodeID:resumedNodeID controller:controller errors:resumedErrors];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) ([MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] == countBefore + 1); } timeout:kPromptSeconds description:@"session request after resume waits on its connectivity monitor"]);
+    XCTAssertTrue([self stays:^{ return (BOOL) (resumedErrors.count == 0 && suspendedErrors.count == 1); } duration:1], @"%@ %@", suspendedErrors, resumedErrors);
+    XCTAssertEqual([controller unitTestSessionRequestsWaitingOnConnectivityMonitorCount], 1, @"only the request made after resume is waiting");
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
 @end
