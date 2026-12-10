@@ -51,22 +51,6 @@ void HeapObjectPoolExitHandling::ExitHandler()
 
 namespace internal {
 
-namespace {
-
-struct ConstLambdaContext
-{
-    void * context;
-    Loop (*lambda)(void * context, const void * object);
-};
-
-Loop ConstLambdaTrampoline(void * context, void * object)
-{
-    auto * constContext = static_cast<ConstLambdaContext *>(context);
-    return constContext->lambda(constContext->context, object);
-}
-
-} // namespace
-
 StaticAllocatorBitmap::StaticAllocatorBitmap(void * storage, std::atomic<tBitChunkType> * usage, size_t capacity,
                                              size_t elementSize) :
     StaticAllocatorBase(capacity),
@@ -143,12 +127,6 @@ Loop StaticAllocatorBitmap::ForEachActiveObjectInner(void * context, Lambda lamb
     return Loop::Finish;
 }
 
-Loop StaticAllocatorBitmap::ForEachActiveObjectInner(void * context, ConstLambda lambda) const
-{
-    ConstLambdaContext constContext{ context, lambda };
-    return const_cast<StaticAllocatorBitmap *>(this)->ForEachActiveObjectInner(&constContext, ConstLambdaTrampoline);
-}
-
 size_t StaticAllocatorBitmap::FirstActiveIndex()
 {
     size_t idx = 0;
@@ -223,12 +201,6 @@ Loop HeapObjectList::ForEachNode(void * context, Lambda lambda)
     --mIterationDepth;
     CleanupDeferredReleases();
     return result;
-}
-
-Loop HeapObjectList::ForEachNode(void * context, ConstLambda lambda) const
-{
-    ConstLambdaContext constContext{ context, lambda };
-    return const_cast<HeapObjectList *>(this)->ForEachNode(&constContext, ConstLambdaTrampoline);
 }
 
 void HeapObjectList::CleanupDeferredReleases()
