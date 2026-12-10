@@ -107,6 +107,33 @@ private:
     void AddRef();
     void Release();
 
+    // Keeps mBle non-null and prevents pool reallocation while a stack frame is unwinding past a delegate downcall.
+    class ScopedRef
+    {
+    public:
+        explicit ScopedRef(BLEEndPoint & endPoint) : mEndPoint(endPoint)
+        {
+            if (mEndPoint.mBle != nullptr)
+            {
+                mEndPoint.AddRef();
+                mRetained = true;
+            }
+        }
+        ~ScopedRef()
+        {
+            if (mRetained)
+            {
+                mEndPoint.Release();
+            }
+        }
+        ScopedRef(const ScopedRef &)             = delete;
+        ScopedRef & operator=(const ScopedRef &) = delete;
+
+    private:
+        BLEEndPoint & mEndPoint;
+        bool mRetained = false;
+    };
+
     // Private data members:
     enum class ConnectionStateFlag : uint8_t
     {
@@ -115,8 +142,9 @@ private:
         kCapabilitiesMsgReceived  = 0x04, // Capabilities request or response message received.
         kDidBeginSubscribe        = 0x08, // GATT subscribe request sent; must unsubscribe on close.
         kStandAloneAckInFlight    = 0x10, // Stand-alone ack in flight, awaiting GATT confirmation.
-        kGattOperationInFlight    = 0x20  // GATT write, indication, subscribe, or unsubscribe in flight,
+        kGattOperationInFlight    = 0x20, // GATT write, indication, subscribe, or unsubscribe in flight,
                                           // awaiting GATT confirmation.
+        kFreed = 0x40                     // Free() has run for this endpoint lifecycle; guards against double release.
     };
 
     enum class TimerStateFlag : uint8_t
