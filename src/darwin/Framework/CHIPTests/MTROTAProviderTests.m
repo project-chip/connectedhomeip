@@ -1229,21 +1229,12 @@ static BOOL sStackInitRan = NO;
             [blockQueryExpectation fulfill];
         });
     };
+    // The single block is not a valid OTA image, so the transfer ends with an error and the requestor does not ask to
+    // apply it.
     sOTAProviderDelegate.transferEndHandler = ^(NSNumber * nodeID, MTRDeviceController * controller, MTRMetrics * metrics, NSError * _Nullable error) {
         sOTAProviderDelegate.transferEndHandler = nil;
         transferEndFlow = MTRMetrics.currentFlowID ?: NSNull.null;
         [transferEndExpectation fulfill];
-    };
-    // The single block ends the image, so the requestor asks to apply it; discontinue the update. Wait for that
-    // request below so the teardown block cannot clear this handler before it arrives.
-    XCTestExpectation * applyUpdateRequestExpectation =
-        [self expectationWithDescription:@"handleApplyUpdateRequestForNodeID called"];
-    sOTAProviderDelegate.applyUpdateRequestHandler = ^(NSNumber * nodeID, MTRDeviceController * controller,
-        MTROTASoftwareUpdateProviderClusterApplyUpdateRequestParams * params, ApplyUpdateRequestCompletion completion) {
-        sOTAProviderDelegate.applyUpdateRequestHandler = nil;
-        [sOTAProviderDelegate respondToApplyUpdateRequestWithAction:MTROTASoftwareUpdateProviderApplyUpdateActionDiscontinue
-                                                         completion:completion];
-        [applyUpdateRequestExpectation fulfill];
     };
 
     [self addTeardownBlock:^{
@@ -1251,13 +1242,12 @@ static BOOL sStackInitRan = NO;
         sOTAProviderDelegate.transferBeginHandler = nil;
         sOTAProviderDelegate.blockQueryHandler = nil;
         sOTAProviderDelegate.transferEndHandler = nil;
-        sOTAProviderDelegate.applyUpdateRequestHandler = nil;
     }];
     XCTestExpectation * announceResponseExpectation = [self announceProviderToDevice:device];
     [self waitForExpectations:@[ queryExpectation, transferBeginExpectation, blockQueryExpectation, transferEndExpectation ]
                       timeout:kTimeoutWithUpdateInSeconds
                  enforceOrder:YES];
-    [self waitForExpectations:@[ announceResponseExpectation, applyUpdateRequestExpectation ] timeout:kTimeoutInSeconds];
+    [self waitForExpectations:@[ announceResponseExpectation ] timeout:kTimeoutInSeconds];
     sOTAProviderDelegate.queryImageHandler = nil;
 
     XCTAssertTrue([transferBeginFlow isKindOfClass:NSUUID.class], @"%@", transferBeginFlow);
@@ -1384,18 +1374,11 @@ static BOOL sStackInitRan = NO;
             [blockQueryExpectation fulfill];
         });
     };
+    // The single block is not a valid OTA image, so the transfer ends with an error and the requestor does not ask to
+    // apply it.
     sOTAProviderDelegate.transferEndHandler = ^(NSNumber * nodeID, MTRDeviceController * controller, MTRMetrics * metrics, NSError * _Nullable error) {
         sOTAProviderDelegate.transferEndHandler = nil;
         [transferEndExpectation fulfill];
-    };
-    XCTestExpectation * applyUpdateRequestExpectation =
-        [self expectationWithDescription:@"handleApplyUpdateRequestForNodeID called"];
-    sOTAProviderDelegate.applyUpdateRequestHandler = ^(NSNumber * nodeID, MTRDeviceController * controller,
-        MTROTASoftwareUpdateProviderClusterApplyUpdateRequestParams * params, ApplyUpdateRequestCompletion completion) {
-        sOTAProviderDelegate.applyUpdateRequestHandler = nil;
-        [sOTAProviderDelegate respondToApplyUpdateRequestWithAction:MTROTASoftwareUpdateProviderApplyUpdateActionDiscontinue
-                                                         completion:completion];
-        [applyUpdateRequestExpectation fulfill];
     };
 
     StartCapturingLogLines();
@@ -1405,13 +1388,12 @@ static BOOL sStackInitRan = NO;
         sOTAProviderDelegate.transferBeginHandler = nil;
         sOTAProviderDelegate.blockQueryHandler = nil;
         sOTAProviderDelegate.transferEndHandler = nil;
-        sOTAProviderDelegate.applyUpdateRequestHandler = nil;
     }];
     XCTestExpectation * announceResponseExpectation = [self announceProviderToDevice:device];
     [self waitForExpectations:@[ queryExpectation, transferBeginExpectation, blockQueryExpectation, transferEndExpectation ]
                       timeout:kTimeoutWithUpdateInSeconds
                  enforceOrder:YES];
-    [self waitForExpectations:@[ announceResponseExpectation, applyUpdateRequestExpectation ] timeout:kTimeoutInSeconds];
+    [self waitForExpectations:@[ announceResponseExpectation ] timeout:kTimeoutInSeconds];
     MTRSetLogCallback(0, nil);
     sOTAProviderDelegate.queryImageHandler = nil;
 
