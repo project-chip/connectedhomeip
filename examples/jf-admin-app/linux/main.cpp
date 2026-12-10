@@ -36,7 +36,10 @@ void ApplicationInit()
     SuccessOrDie(JFAInitialize(Server::GetInstance()));
 }
 
-void ApplicationShutdown() {}
+void ApplicationShutdown()
+{
+    JFAShutdown(Server::GetInstance());
+}
 
 #ifdef __NuttX__
 // NuttX requires the main function to be defined with C-linkage. However, marking

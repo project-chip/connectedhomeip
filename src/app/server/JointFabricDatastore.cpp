@@ -387,6 +387,24 @@ void JointFabricDatastore::MarkRefreshWriteFailed(std::vector<Entry> & entries, 
     }
 }
 
+void JointFabricDatastore::SetTimerDelegate(TimerDelegate * timerDelegate)
+{
+    if (mTimerDelegate != nullptr)
+    {
+        mTimerDelegate->CancelTimer(&mDeadlineTimer);
+    }
+    mTimerDelegate          = timerDelegate;
+    mDeadlineTimer.mOnFired = [](JointFabricDatastore & datastore) { datastore.EndTimedOutNodeOperations(); };
+    VerifyOrReturn(mTimerDelegate != nullptr);
+
+    const System::Clock::Timestamp deadline = mTimerDelegate->GetCurrentMonotonicTimestamp() + kNodeOperationTimeout;
+    for (auto & nodeQueue : mNodeSyncQueues)
+    {
+        nodeQueue.second.deadline = deadline;
+    }
+    ScheduleDeadlineTimer();
+}
+
 CHIP_ERROR JointFabricDatastore::RefreshNode(NodeId nodeId)
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -394,8 +412,8 @@ CHIP_ERROR JointFabricDatastore::RefreshNode(NodeId nodeId)
     VerifyOrReturnError(mRefreshState == kIdle, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(IsNodeSyncIdle(nodeId), CHIP_IM_GLOBAL_STATUS(Busy));
 
-    mNodeSyncQueues[nodeId].inFlight = true;
-    mRefreshingNodeId                = nodeId;
+    StartNodeSyncOperation(mNodeSyncQueues[nodeId]);
+    mRefreshingNodeId = nodeId;
 
     CHIP_ERROR err = ContinueRefresh();
     if (err != CHIP_NO_ERROR)
@@ -407,6 +425,10 @@ CHIP_ERROR JointFabricDatastore::RefreshNode(NodeId nodeId)
 
 CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 {
+    if (auto queue = mNodeSyncQueues.find(mRefreshingNodeId); queue != mNodeSyncQueues.end())
+    {
+        RestartNodeOperationDeadline(queue->second);
+    }
 
     switch (mRefreshState)
     {
@@ -422,10 +444,10 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
         ReturnErrorOnFailure(mDelegate->FetchEndpointList(
             mRefreshingNodeId,
-            [this, generation = mSyncGeneration](
+            [this, refresh = NodeSyncOperation(mRefreshingNodeId)](
                 CHIP_ERROR err,
                 const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type> & endpoints) {
-                VerifyOrReturn(generation == mSyncGeneration);
+                VerifyOrReturn(IsCurrentRefresh(refresh));
                 if (err == CHIP_NO_ERROR)
                 {
                     // Store the fetched endpoints for processing in the next state.
@@ -517,11 +539,11 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
             ReturnErrorOnFailure(mDelegate->FetchEndpointGroupList(
                 mRefreshingNodeId, currentEndpointId,
-                [this, currentEndpointId, generation = mSyncGeneration](
+                [this, currentEndpointId, refresh = NodeSyncOperation(mRefreshingNodeId)](
                     CHIP_ERROR err,
                     const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreGroupInformationEntryStruct::Type> &
                         endpointGroups) {
-                    VerifyOrReturn(generation == mSyncGeneration);
+                    VerifyOrReturn(IsCurrentRefresh(refresh));
                     if (err == CHIP_NO_ERROR)
                     {
                         // Convert endpointGroups to mEndpointGroupIDEntries for this specific endpoint
@@ -712,11 +734,11 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
             ReturnErrorOnFailure(mDelegate->FetchEndpointBindingList(
                 mRefreshingNodeId, currentEndpointId,
-                [this, currentEndpointId, generation = mSyncGeneration](
+                [this, currentEndpointId, refresh = NodeSyncOperation(mRefreshingNodeId)](
                     CHIP_ERROR err,
                     const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type> &
                         endpointBindings) {
-                    VerifyOrReturn(generation == mSyncGeneration);
+                    VerifyOrReturn(IsCurrentRefresh(refresh));
                     if (err == CHIP_NO_ERROR)
                     {
                         // Convert endpointBindings to mEndpointBindingEntries
@@ -838,8 +860,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
         const NodeId refreshingNodeId = mRefreshingNodeId;
         CHIP_ERROR bindingSyncErr     = mDelegate->SyncNode(
             mRefreshingNodeId, mRefreshingBindingEntries,
-            [this, refreshingNodeId, generation = mSyncGeneration](CHIP_ERROR syncErr) {
-                VerifyOrReturn(generation == mSyncGeneration);
+            [this, refreshingNodeId, refresh = NodeSyncOperation(mRefreshingNodeId)](CHIP_ERROR syncErr) {
+                VerifyOrReturn(IsCurrentRefresh(refresh));
                 if (syncErr != CHIP_NO_ERROR)
                 {
                     ChipLogError(AppServer,
@@ -901,8 +923,9 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
     break;
     case kFetchingGroupKeySetList: {
         ReturnErrorOnFailure(mDelegate->FetchGroupKeySetList(
-            mRefreshingNodeId, [this, generation = mSyncGeneration](CHIP_ERROR err, const std::vector<uint16_t> & groupKeySets) {
-                VerifyOrReturn(generation == mSyncGeneration);
+            mRefreshingNodeId,
+            [this, refresh = NodeSyncOperation(mRefreshingNodeId)](CHIP_ERROR err, const std::vector<uint16_t> & groupKeySets) {
+                VerifyOrReturn(IsCurrentRefresh(refresh));
                 if (err == CHIP_NO_ERROR)
                 {
                     // Store the fetched group key sets for processing in the next state.
@@ -961,9 +984,9 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
             return mDelegate->FetchGroupKeySet(
                 mRefreshingNodeId, groupKeySetID,
-                [this, generation = mSyncGeneration](
+                [this, refresh = NodeSyncOperation(mRefreshingNodeId)](
                     CHIP_ERROR err, const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet) {
-                    VerifyOrReturn(generation == mSyncGeneration);
+                    VerifyOrReturn(IsCurrentRefresh(refresh));
                     if (err == CHIP_NO_ERROR)
                     {
                         auto it = std::find_if(
@@ -1069,33 +1092,32 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
             entryToRemove.nodeID            = nodeIdToErase;
             entryToRemove.groupKeySetID     = groupKeySetIdToErase;
             entryToRemove.statusEntry.state = Clusters::JointFabricDatastore::DatastoreStateEnum::kDeletePending;
-            CHIP_ERROR syncErr =
-                mDelegate->SyncNode(nodeIdToErase, entryToRemove,
-                                    [this, nodeIdToErase, stillRemoving, generation = mSyncGeneration](CHIP_ERROR innerErr) {
-                                        VerifyOrReturn(generation == mSyncGeneration);
-                                        // An add that cancelled the removal while it was in flight owns the entry now.
-                                        if (innerErr == CHIP_NO_ERROR)
-                                        {
-                                            auto erased =
-                                                std::find_if(mNodeKeySetEntries.begin(), mNodeKeySetEntries.end(), stillRemoving);
-                                            if (erased != mNodeKeySetEntries.end())
-                                            {
-                                                mNodeKeySetEntries.erase(erased);
-                                            }
-                                        }
-                                        else
-                                        {
-                                            detail::MarkEntrySyncFailedIfFound(mNodeKeySetEntries, stillRemoving, innerErr);
-                                            MarkRefreshFailed(nodeIdToErase, innerErr);
-                                        }
+            CHIP_ERROR syncErr              = mDelegate->SyncNode(
+                nodeIdToErase, entryToRemove,
+                [this, nodeIdToErase, stillRemoving, refresh = NodeSyncOperation(mRefreshingNodeId)](CHIP_ERROR innerErr) {
+                    VerifyOrReturn(IsCurrentRefresh(refresh));
+                    // An add that cancelled the removal while it was in flight owns the entry now.
+                    if (innerErr == CHIP_NO_ERROR)
+                    {
+                        auto erased = std::find_if(mNodeKeySetEntries.begin(), mNodeKeySetEntries.end(), stillRemoving);
+                        if (erased != mNodeKeySetEntries.end())
+                        {
+                            mNodeKeySetEntries.erase(erased);
+                        }
+                    }
+                    else
+                    {
+                        detail::MarkEntrySyncFailedIfFound(mNodeKeySetEntries, stillRemoving, innerErr);
+                        MarkRefreshFailed(nodeIdToErase, innerErr);
+                    }
 
-                                        ++mRefreshingNodeKeySetDeletionIndex;
-                                        CHIP_ERROR continueErr = ContinueRefresh();
-                                        if (continueErr != CHIP_NO_ERROR)
-                                        {
-                                            FinishRefresh(continueErr);
-                                        }
-                                    });
+                    ++mRefreshingNodeKeySetDeletionIndex;
+                    CHIP_ERROR continueErr = ContinueRefresh();
+                    if (continueErr != CHIP_NO_ERROR)
+                    {
+                        FinishRefresh(continueErr);
+                    }
+                });
             if (syncErr != CHIP_NO_ERROR)
             {
                 ChipLogError(AppServer,
@@ -1205,9 +1227,9 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
         // Request ACL List from the device and transition to kRefreshingACLs.
         ReturnErrorOnFailure(mDelegate->FetchACLList(
             mRefreshingNodeId,
-            [this, generation = mSyncGeneration](
+            [this, refresh = NodeSyncOperation(mRefreshingNodeId)](
                 CHIP_ERROR err, const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreACLEntryStruct::Type> & acls) {
-                VerifyOrReturn(generation == mSyncGeneration);
+                VerifyOrReturn(IsCurrentRefresh(refresh));
                 if (err == CHIP_NO_ERROR)
                 {
                     // The kRefreshingACLs triage drops the node's entries whose sync failed for good, other than updates
@@ -1445,8 +1467,9 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
         const NodeId refreshingNodeId = mRefreshingNodeId;
         CHIP_ERROR syncErr            = mDelegate->SyncNode(
             mRefreshingNodeId, mRefreshingACLEntries,
-            [this, refreshingNodeId, writtenValues = std::move(writtenValues), generation = mSyncGeneration](CHIP_ERROR innerErr) {
-                VerifyOrReturn(generation == mSyncGeneration);
+            [this, refreshingNodeId, writtenValues = std::move(writtenValues),
+             refresh = NodeSyncOperation(mRefreshingNodeId)](CHIP_ERROR innerErr) {
+                VerifyOrReturn(IsCurrentRefresh(refresh));
                 if (innerErr != CHIP_NO_ERROR)
                 {
                     ChipLogError(AppServer,
@@ -2697,7 +2720,7 @@ CHIP_ERROR JointFabricDatastore::RunOrQueueNodeSync(NodeId nodeId, std::function
         queue.waiting.push_back(std::move(start));
         return CHIP_NO_ERROR;
     }
-    queue.inFlight = true;
+    StartNodeSyncOperation(queue);
     return start();
 }
 
@@ -2711,10 +2734,12 @@ void JointFabricDatastore::FinishNodeSync(NodeId nodeId)
     if (it->second.waiting.empty())
     {
         mNodeSyncQueues.erase(it);
+        ScheduleDeadlineTimer();
         return;
     }
     auto next = std::move(it->second.waiting.front());
     it->second.waiting.pop_front();
+    StartNodeSyncOperation(it->second);
     // A failure to start is recorded on the entry by the operation itself.
     LogErrorOnFailure(next());
 }
@@ -2722,6 +2747,128 @@ void JointFabricDatastore::FinishNodeSync(NodeId nodeId)
 bool JointFabricDatastore::IsNodeSyncIdle(NodeId nodeId) const
 {
     return mNodeSyncQueues.find(nodeId) == mNodeSyncQueues.end();
+}
+
+void JointFabricDatastore::StartNodeSyncOperation(NodeSyncQueue & queue)
+{
+    queue.inFlight  = true;
+    queue.onTimeout = nullptr;
+    // 0 means no operation.
+    queue.operation = ++mLastNodeSyncOperation != 0 ? mLastNodeSyncOperation : ++mLastNodeSyncOperation;
+    RestartNodeOperationDeadline(queue);
+}
+
+void JointFabricDatastore::SetNodeSyncTimeoutHandler(NodeId nodeId, std::function<void(CHIP_ERROR)> onTimeout)
+{
+    auto nodeQueue = mNodeSyncQueues.find(nodeId);
+    if (nodeQueue != mNodeSyncQueues.end())
+    {
+        nodeQueue->second.onTimeout = std::move(onTimeout);
+    }
+}
+
+void JointFabricDatastore::RestartNodeOperationDeadline(NodeSyncQueue & queue)
+{
+    VerifyOrReturn(mTimerDelegate != nullptr);
+    queue.deadline = mTimerDelegate->GetCurrentMonotonicTimestamp() + kNodeOperationTimeout;
+    ScheduleDeadlineTimer();
+}
+
+uint32_t JointFabricDatastore::NodeSyncOperation(NodeId nodeId) const
+{
+    auto it = mNodeSyncQueues.find(nodeId);
+    return (it == mNodeSyncQueues.end() || !it->second.inFlight) ? 0 : it->second.operation;
+}
+
+bool JointFabricDatastore::IsCurrentNodeSyncOperation(NodeId nodeId, uint32_t operation) const
+{
+    return operation != 0 && NodeSyncOperation(nodeId) == operation;
+}
+
+bool JointFabricDatastore::IsCurrentRefresh(uint32_t operation) const
+{
+    return mRefreshingNodeId != kUndefinedNodeId && IsCurrentNodeSyncOperation(mRefreshingNodeId, operation);
+}
+
+void JointFabricDatastore::ScheduleDeadlineTimer()
+{
+    VerifyOrReturn(mTimerDelegate != nullptr);
+    mTimerDelegate->CancelTimer(&mDeadlineTimer);
+
+    std::optional<System::Clock::Timestamp> earliest;
+    for (const auto & nodeQueue : mNodeSyncQueues)
+    {
+        if (nodeQueue.second.inFlight && (!earliest.has_value() || nodeQueue.second.deadline < *earliest))
+        {
+            earliest = nodeQueue.second.deadline;
+        }
+    }
+    VerifyOrReturn(earliest.has_value());
+
+    const System::Clock::Timestamp now = mTimerDelegate->GetCurrentMonotonicTimestamp();
+    const System::Clock::Timeout timeout =
+        *earliest > now ? std::chrono::duration_cast<System::Clock::Timeout>(*earliest - now) : System::Clock::Timeout(0);
+    LogErrorOnFailure(mTimerDelegate->StartTimer(&mDeadlineTimer, timeout));
+}
+
+void JointFabricDatastore::EndTimedOutNodeOperations()
+{
+    VerifyOrReturn(mTimerDelegate != nullptr);
+    const System::Clock::Timestamp now = mTimerDelegate->GetCurrentMonotonicTimestamp();
+
+    std::vector<NodeId> timedOut;
+    for (const auto & nodeQueue : mNodeSyncQueues)
+    {
+        if (nodeQueue.second.inFlight && nodeQueue.second.deadline <= now)
+        {
+            timedOut.push_back(nodeQueue.first);
+        }
+    }
+
+    for (const NodeId nodeId : timedOut)
+    {
+        // Ending one node's operation can start that node's next queued operation, with a new deadline.
+        auto nodeQueue = mNodeSyncQueues.find(nodeId);
+        if (nodeQueue == mNodeSyncQueues.end() || !nodeQueue->second.inFlight || nodeQueue->second.deadline > now)
+        {
+            continue;
+        }
+
+        MarkNodePending(nodeId);
+        if (nodeId == mRefreshingNodeId)
+        {
+            FinishRefresh(CHIP_ERROR_TIMEOUT);
+        }
+        else
+        {
+            ChipLogError(AppServer, "Sync of node 0x" ChipLogFormatX64 " timed out; the node is Pending until its next refresh",
+                         ChipLogValueX64(nodeId));
+            auto onTimeout              = std::move(nodeQueue->second.onTimeout);
+            nodeQueue->second.onTimeout = nullptr;
+            if (onTimeout)
+            {
+                onTimeout(CHIP_ERROR_TIMEOUT);
+            }
+            else
+            {
+                FinishNodeSync(nodeId);
+            }
+        }
+    }
+    ScheduleDeadlineTimer();
+}
+
+void JointFabricDatastore::MarkNodePending(NodeId nodeId)
+{
+    size_t index = 0;
+    VerifyOrReturn(IsNodeIDInDatastore(nodeId, index) == CHIP_NO_ERROR);
+    auto & status = mNodeInformationEntries[index].commissioningStatusEntry;
+    VerifyOrReturn(status.state != Clusters::JointFabricDatastore::DatastoreStateEnum::kPending);
+    status.state = Clusters::JointFabricDatastore::DatastoreStateEnum::kPending;
+    for (Listener * listener = mListeners; listener != nullptr; listener = listener->mNext)
+    {
+        listener->MarkNodeListChanged();
+    }
 }
 
 bool JointFabricDatastore::HasNodeSyncCapacity(NodeId nodeId, size_t count) const
@@ -2763,44 +2910,58 @@ CHIP_ERROR JointFabricDatastore::StartAclEntrySync(NodeId nodeId, uint16_t listI
     }
 
     // The result applies only if the entry is still being added or removed as when the sync started.
-    auto sameOperation  = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
-    CHIP_ERROR startErr = mDelegate->SyncNode(
-        nodeId, payload, superseded,
-        [this, nodeId, match, sameOperation, removal, sentValue = it->ACLEntry, generation = mSyncGeneration](CHIP_ERROR syncErr) {
-            VerifyOrReturn(generation == mSyncGeneration);
-            if (syncErr != CHIP_NO_ERROR)
+    auto sameOperation = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
+    auto onDone        = [this, nodeId, match, sameOperation, removal, sentValue = it->ACLEntry,
+                   operation = NodeSyncOperation(nodeId)](CHIP_ERROR syncErr) {
+        VerifyOrReturn(IsCurrentNodeSyncOperation(nodeId, operation));
+        if (syncErr != CHIP_NO_ERROR)
+        {
+            detail::MarkEntrySyncFailedIfFound(mACLEntries, sameOperation, syncErr);
+            if (syncErr == CHIP_ERROR_TIMEOUT && !removal)
             {
-                detail::MarkEntrySyncFailedIfFound(mACLEntries, sameOperation, syncErr);
+                // The write may still reach the node. If the entry no longer has this value at the next refresh, the
+                // refresh removes the value from the node instead of adopting it.
+                PushTombstone(mAclTombstones, AclTombstone{ nodeId, sentValue, std::nullopt }, kMaxACLs);
             }
-            else if (removal)
+        }
+        else if (removal)
+        {
+            mACLEntries.erase(std::remove_if(mACLEntries.begin(), mACLEntries.end(), sameOperation), mACLEntries.end());
+        }
+        else
+        {
+            // The node now holds the value sent here, also if the entry was marked for removal meanwhile: its
+            // removal must remove that value, not the one this sync replaced.
+            auto entry = std::find_if(mACLEntries.begin(), mACLEntries.end(), match);
+            if (entry != mACLEntries.end())
             {
-                mACLEntries.erase(std::remove_if(mACLEntries.begin(), mACLEntries.end(), sameOperation), mACLEntries.end());
-            }
-            else
-            {
-                // The node now holds the value sent here, also if the entry was marked for removal meanwhile: its
-                // removal must remove that value, not the one this sync replaced.
-                auto entry = std::find_if(mACLEntries.begin(), mACLEntries.end(), match);
-                if (entry != mACLEntries.end())
+                const auto confirmedValue = EncodeAccessControlEntry(sentValue);
+                if (detail::AclEntryValueEquals(EncodeAccessControlEntry(entry->ACLEntry), confirmedValue))
                 {
-                    if (detail::AclEntryValueEquals(EncodeAccessControlEntry(entry->ACLEntry), EncodeAccessControlEntry(sentValue)))
+                    // The entry now has this value on the node, so no tombstone may remove it.
+                    mAclTombstones.erase(std::remove_if(mAclTombstones.begin(), mAclTombstones.end(),
+                                                               [nodeId, &confirmedValue](const auto & t) {
+                                                            return AclTombstoneMatches(t, nodeId, confirmedValue);
+                                                        }),
+                                                mAclTombstones.end());
+                    entry->supersededValue.reset();
+                    if (!HasRemovalIntent(*entry))
                     {
-                        entry->supersededValue.reset();
-                        if (!HasRemovalIntent(*entry))
-                        {
-                            entry->statusEntry.state       = Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted;
-                            entry->statusEntry.failureCode = 0;
-                        }
-                    }
-                    else
-                    {
-                        // Changed while this sync was in flight: the queued sync replaces or removes the value sent here.
-                        entry->supersededValue = sentValue;
+                        entry->statusEntry.state       = Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted;
+                        entry->statusEntry.failureCode = 0;
                     }
                 }
+                else
+                {
+                    // Changed while this sync was in flight: the queued sync replaces or removes the value sent here.
+                    entry->supersededValue = sentValue;
+                }
             }
-            FinishNodeSync(nodeId);
-        });
+        }
+        FinishNodeSync(nodeId);
+    };
+    SetNodeSyncTimeoutHandler(nodeId, onDone);
+    CHIP_ERROR startErr = mDelegate->SyncNode(nodeId, payload, superseded, std::move(onDone));
     if (startErr != CHIP_NO_ERROR)
     {
         detail::MarkEntrySyncFailedIfFound(mACLEntries, sameOperation, startErr);
@@ -2827,35 +2988,36 @@ CHIP_ERROR JointFabricDatastore::StartEntrySync(std::vector<Entry> & entries, No
                                         : Clusters::JointFabricDatastore::DatastoreStateEnum::kPending;
 
     // The result applies only if the entry is still being added or removed as when the sync started.
-    auto sameOperation  = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
-    CHIP_ERROR startErr = mDelegate->SyncNode(
-        nodeId, payload,
-        [this, &entries, nodeId, sameOperation, removal, revision, generation = mSyncGeneration](CHIP_ERROR syncErr) {
-            VerifyOrReturn(generation == mSyncGeneration);
-            if (syncErr != CHIP_NO_ERROR)
+    auto sameOperation = [match, removal](const auto & entry) { return match(entry) && HasRemovalIntent(entry) == removal; };
+    auto onDone        = [this, &entries, nodeId, sameOperation, removal, revision,
+                   operation = NodeSyncOperation(nodeId)](CHIP_ERROR syncErr) {
+        VerifyOrReturn(IsCurrentNodeSyncOperation(nodeId, operation));
+        if (syncErr != CHIP_NO_ERROR)
+        {
+            // Recorded even if the entry has been marked for another sync since, which still runs: the node holds
+            // neither value, and StartEndpointGroupEntrySync holds back a group add while its key set has failed.
+            detail::MarkEntrySyncFailedIfFound(entries, sameOperation, syncErr);
+        }
+        else if (removal)
+        {
+            auto entry = std::find_if(entries.begin(), entries.end(), sameOperation);
+            if (entry != entries.end())
             {
-                // Recorded even if the entry has been marked for another sync since, which still runs: the node holds
-                // neither value, and StartEndpointGroupEntrySync holds back a group add while its key set has failed.
-                detail::MarkEntrySyncFailedIfFound(entries, sameOperation, syncErr);
+                entries.erase(entry);
             }
-            else if (removal)
-            {
-                auto entry = std::find_if(entries.begin(), entries.end(), sameOperation);
-                if (entry != entries.end())
-                {
-                    entries.erase(entry);
-                }
-            }
-            else
-            {
-                // An entry marked for another sync since has a newer value than the one the node now holds, which the
-                // queued sync sends.
-                detail::MarkEntryCommittedIfFound(entries, [&sameOperation, revision](const auto & entry) {
-                    return sameOperation(entry) && entry.syncRevision == revision;
-                });
-            }
-            FinishNodeSync(nodeId);
-        });
+        }
+        else
+        {
+            // An entry marked for another sync since has a newer value than the one the node now holds, which the
+            // queued sync sends.
+            detail::MarkEntryCommittedIfFound(entries, [&sameOperation, revision](const auto & entry) {
+                return sameOperation(entry) && entry.syncRevision == revision;
+            });
+        }
+        FinishNodeSync(nodeId);
+    };
+    SetNodeSyncTimeoutHandler(nodeId, onDone);
+    CHIP_ERROR startErr = mDelegate->SyncNode(nodeId, payload, std::move(onDone));
     if (startErr != CHIP_NO_ERROR)
     {
         detail::MarkEntrySyncFailedIfFound(entries, sameOperation, startErr);

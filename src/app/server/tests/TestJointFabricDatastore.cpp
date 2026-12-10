@@ -1,6 +1,7 @@
 #include "app/server/JointFabricDatastore.h"
 
 #include <lib/core/CASEAuthTag.h>
+#include <lib/support/TimerDelegateMock.h>
 #include <protocols/interaction_model/StatusCode.h>
 #include <pw_unit_test/framework.h>
 
@@ -283,8 +284,22 @@ public:
                                  std::function<void(CHIP_ERROR, const std::vector<EndpointEntryType> &)> onSuccess) override
     {
         ++fetchEndpointListCalls;
+        if (holdEndpointFetches)
+        {
+            heldEndpointFetches.push_back(std::move(onSuccess));
+            return CHIP_NO_ERROR;
+        }
         onSuccess(CHIP_NO_ERROR, endpointsToFetch);
         return CHIP_NO_ERROR;
+    }
+
+    // Runs the held endpoint fetch at `index`, as a successful fetch of endpointsToFetch.
+    void RunHeldEndpointFetch(size_t index)
+    {
+        ASSERT_LT(index, heldEndpointFetches.size());
+        auto callback = std::move(heldEndpointFetches[index]);
+        heldEndpointFetches.erase(heldEndpointFetches.begin() + static_cast<std::ptrdiff_t>(index));
+        callback(CHIP_NO_ERROR, endpointsToFetch);
     }
 
     CHIP_ERROR FetchEndpointGroupList(NodeId nodeId, EndpointId endpointId,
@@ -400,6 +415,8 @@ public:
     std::vector<datastore::ACLEntryStruct> aclListToFetch;
     std::map<EndpointId, std::vector<GroupId>> groupsToFetch;
     std::vector<EndpointEntryType> endpointsToFetch;
+    bool holdEndpointFetches = false; // FetchEndpointList holds its callback instead of running it
+    std::vector<std::function<void(CHIP_ERROR, const std::vector<EndpointEntryType> &)>> heldEndpointFetches;
     std::vector<uint16_t> fetchedGroupKeySetIDs;
     GroupKeySetType fetchedGroupKeySet;
     EpochKey epochKey0            = kEpochKeyA;
@@ -3388,6 +3405,307 @@ TEST(JointFabricDatastoreTest, SyncQueuedDuringRefreshRunsAfterIt)
     EXPECT_TRUE(store.GetNodeACLList().empty());
 }
 
+State NodeState(JointFabricDatastore & store, NodeId nodeId)
+{
+    for (const auto & node : store.GetNodeInformationEntries())
+    {
+        if (node.nodeID == nodeId)
+        {
+            return node.commissioningStatusEntry.state;
+        }
+    }
+    return State::kUnknownEnumValue;
+}
+
+// Only one refresh runs at a time. A refresh step whose callback does not come within kNodeOperationTimeout ends the
+// refresh, leaving its node Pending, so that other nodes can be refreshed.
+TEST(JointFabricDatastoreTest, RefreshEndsWhenStepTimesOut)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+
+    delegate.holdEndpointFetches = true;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    EXPECT_EQ(store.RefreshNode(456), CHIP_ERROR_INCORRECT_STATE);
+
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout - System::Clock::Seconds32(1));
+    EXPECT_EQ(store.RefreshNode(456), CHIP_ERROR_INCORRECT_STATE);
+
+    timer.AdvanceClock(System::Clock::Seconds32(1));
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+
+    delegate.holdEndpointFetches = false;
+    EXPECT_EQ(store.RefreshNode(456), CHIP_NO_ERROR);
+    EXPECT_EQ(NodeState(store, 456), State::kCommitted);
+}
+
+// A callback of a refresh that ended at its deadline does not advance the refresh running now.
+TEST(JointFabricDatastoreTest, CallbackOfTimedOutRefreshIsIgnored)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+
+    delegate.holdEndpointFetches = true;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    ASSERT_EQ(store.RefreshNode(456), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.heldEndpointFetches.size(), 2u);
+
+    delegate.RunHeldEndpointFetch(0); // node 123's
+    EXPECT_EQ(delegate.fetchAclListCalls, 0);
+    EXPECT_EQ(NodeState(store, 456), State::kPending);
+
+    delegate.RunHeldEndpointFetch(0); // node 456's
+    EXPECT_EQ(delegate.fetchAclListCalls, 1);
+    EXPECT_EQ(NodeState(store, 456), State::kCommitted);
+}
+
+// A single-entry sync whose callback does not come within kNodeOperationTimeout frees the node's sync queue, and its
+// entry is left for the next refresh. Its callback, if it comes later, does nothing.
+TEST(JointFabricDatastoreTest, NodeSyncEndsWhenItTimesOut)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    SeedAcl(store, 123, 5, Privilege::kView, AuthMode::kCase, { 0x1111 }, State::kCommitted);
+    SeedAcl(store, 123, 6, Privilege::kView, AuthMode::kCase, { 0x2222 }, State::kCommitted);
+
+    delegate.deferKind = SyncKind::kAcl;
+    ASSERT_EQ(store.RemoveACLFromNode(5, 123), CHIP_NO_ERROR);
+    ASSERT_EQ(store.RemoveACLFromNode(6, 123), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.deferred.size(), 1u);
+    EXPECT_EQ(store.RefreshNode(123), CHIP_IM_GLOBAL_STATUS(Busy));
+
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    ASSERT_EQ(delegate.deferred.size(), 2u); // the removal of entry 6 started
+    // A timeout is recorded as a failed sync with the recoverable FailureCode TIMEOUT, and keeps the removal intent.
+    ASSERT_NE(FindAcl(store, 123, 5), nullptr);
+    EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitFailed);
+    EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.failureCode, to_underlying(Protocols::InteractionModel::Status::Timeout));
+    EXPECT_TRUE(FindAcl(store, 123, 5)->pendingRemoval);
+
+    delegate.RunDeferred(0); // the removal of entry 5 completes late
+    ASSERT_NE(FindAcl(store, 123, 5), nullptr);
+    EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitFailed);
+    EXPECT_TRUE(FindAcl(store, 123, 5)->pendingRemoval);
+    EXPECT_EQ(store.RefreshNode(123), CHIP_IM_GLOBAL_STATUS(Busy));
+
+    delegate.RunDeferred(0); // the removal of entry 6
+    EXPECT_EQ(FindAcl(store, 123, 6), nullptr);
+    delegate.deferKind.reset();
+    EXPECT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+}
+
+// The write of a timed-out ACL add can still reach the node after its entry was removed. The next refresh removes that
+// value instead of adopting it as an entry added outside the datastore.
+TEST(JointFabricDatastoreTest, TimedOutAclAddIsRemovedByNextRefresh)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+
+    JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType aclEntry;
+    aclEntry.privilege = Privilege::kAdminister;
+    aclEntry.authMode  = AuthMode::kCase;
+    delegate.deferKind = SyncKind::kAcl;
+    ASSERT_EQ(store.AddACLToNode(123, aclEntry), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.deferred.size(), 1u);
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    ASSERT_EQ(store.GetNodeACLList().size(), 1u);
+    EXPECT_EQ(store.GetNodeACLList()[0].statusEntry.state, State::kCommitFailed);
+
+    delegate.deferKind.reset();
+    ASSERT_EQ(store.RemoveACLFromNode(store.GetNodeACLList()[0].listID, 123), CHIP_NO_ERROR);
+    EXPECT_TRUE(store.GetNodeACLList().empty());
+
+    // The timed-out write lands after the removal.
+    datastore::ACLEntryStruct lateValue;
+    lateValue.ACLEntry.privilege = Privilege::kAdminister;
+    lateValue.ACLEntry.authMode  = AuthMode::kCase;
+    delegate.aclListToFetch      = { lateValue };
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_FALSE(delegate.aclListSyncs.empty());
+    EXPECT_TRUE(delegate.aclListSyncs.back().second.empty());
+    EXPECT_TRUE(store.GetNodeACLList().empty());
+}
+
+// A key set write that timed out is CommitFailed, so the group add queued behind it waits for RefreshNode, as after any
+// failed key set write.
+TEST(JointFabricDatastoreTest, TimedOutKeySetWriteHoldsBackGroupAdd)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddEndpointOneToRefresh(store, delegate);
+    AddGroupTen(store, 55);
+
+    delegate.deferKind = SyncKind::kNodeKeySet;
+    ASSERT_EQ(store.AddGroupIDToEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.deferred.size(), 1u);
+
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    EXPECT_EQ(store.GetNodeKeySetList()[0].statusEntry.state, State::kCommitFailed);
+    EXPECT_EQ(store.GetNodeKeySetList()[0].statusEntry.failureCode, to_underlying(Protocols::InteractionModel::Status::Timeout));
+    EXPECT_FALSE(delegate.hasLastEndpointGroupSync);
+    EXPECT_EQ(store.GetEndpointGroupIDList()[0].statusEntry.state, State::kPending);
+}
+
+// The node may still apply the writes of an operation that timed out, so the node is set Pending. Its next refresh
+// rewrites its ACL list in full.
+TEST(JointFabricDatastoreTest, NodeSyncTimeoutSetsNodePending)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.SetNode(123, State::kCommitted), CHIP_NO_ERROR);
+    SeedAcl(store, 123, 5, Privilege::kView, AuthMode::kCase, { 0x1111 }, State::kCommitted);
+
+    delegate.deferKind = SyncKind::kAcl;
+    ASSERT_EQ(store.RemoveACLFromNode(5, 123), CHIP_NO_ERROR);
+    EXPECT_EQ(NodeState(store, 123), State::kCommitted);
+
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+}
+
+TEST(JointFabricDatastoreTest, RefreshTimeoutSetsNodePending)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_EQ(NodeState(store, 123), State::kCommitted);
+
+    delegate.holdEndpointFetches = true;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+}
+
+// kNodeOperationTimeout applies to each step of a refresh, not to the whole refresh.
+TEST(JointFabricDatastoreTest, RefreshDeadlineRestartsAtEachStep)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    const auto stepTime = JointFabricDatastore::kNodeOperationTimeout - System::Clock::Seconds32(20);
+
+    delegate.holdEndpointFetches = true;
+    delegate.deferKind           = SyncKind::kAclList;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    timer.AdvanceClock(stepTime);
+    delegate.RunHeldEndpointFetch(0);
+    ASSERT_EQ(delegate.deferred.size(), 1u); // the refresh's ACL write
+
+    timer.AdvanceClock(stepTime);
+    EXPECT_EQ(store.RefreshNode(456), CHIP_ERROR_INCORRECT_STATE);
+    delegate.RunDeferred();
+    EXPECT_EQ(NodeState(store, 123), State::kCommitted);
+}
+
+TEST(JointFabricDatastoreTest, RemovingAnchorFabricCancelsDeadlineTimer)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    store.SetAnchorFabricIndex(1);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    delegate.holdEndpointFetches = true;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    EXPECT_TRUE(timer.IsTimerActive(nullptr));
+
+    store.OnFabricRemoved(1);
+    EXPECT_FALSE(timer.IsTimerActive(nullptr));
+}
+
+// An operation that started before the timer was set gets a full kNodeOperationTimeout from SetTimerDelegate.
+TEST(JointFabricDatastoreTest, TimerSetDuringOperationGivesItFullDeadline)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    timer.AdvanceClock(System::Clock::Seconds32(1000));
+    delegate.holdEndpointFetches = true;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    store.SetTimerDelegate(&timer);
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout - System::Clock::Seconds32(1));
+    EXPECT_EQ(store.RefreshNode(456), CHIP_ERROR_INCORRECT_STATE);
+
+    timer.AdvanceClock(System::Clock::Seconds32(1));
+    delegate.holdEndpointFetches = false;
+    EXPECT_EQ(store.RefreshNode(456), CHIP_NO_ERROR);
+}
+
+TEST(JointFabricDatastoreTest, ReplacingTimerCancelsPreviousTimer)
+{
+    TimerDelegateMock first;
+    TimerDelegateMock second;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&first);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    delegate.holdEndpointFetches = true;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    EXPECT_TRUE(first.IsTimerActive(nullptr));
+
+    store.SetTimerDelegate(&second);
+    EXPECT_FALSE(first.IsTimerActive(nullptr));
+    EXPECT_TRUE(second.IsTimerActive(nullptr));
+}
+
+TEST(JointFabricDatastoreTest, DestroyingDatastoreCancelsDeadlineTimer)
+{
+    TimerDelegateMock timer;
+    TrackingDelegate delegate;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+        store.SetTimerDelegate(&timer);
+        ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+        delegate.holdEndpointFetches = true;
+        ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+        EXPECT_TRUE(timer.IsTimerActive(nullptr));
+    }
+    EXPECT_FALSE(timer.IsTimerActive(nullptr));
+}
+
 TEST(JointFabricDatastoreTest, QueuedSyncForErasedEntryFinishesQuietly)
 {
     JointFabricDatastore store;
@@ -4105,6 +4423,44 @@ TEST(JointFabricDatastoreTest, FailedCatRewriteIsRetriedAsReplaceAtRefresh)
     const auto & written = delegate.aclListSyncs.back().second;
     ASSERT_EQ(written.size(), 1u);
     EXPECT_TRUE(written[0].subjects == std::vector<uint64_t>{ newSubject });
+    ASSERT_EQ(store.GetNodeACLList().size(), 1u);
+    ASSERT_NE(FindAcl(store, 123, 5), nullptr);
+    EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);
+}
+
+TEST(JointFabricDatastoreTest, ConfirmedValueOfTimedOutUpdateIsKeptByNextRefresh)
+{
+    TimerDelegateMock timer;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    store.SetTimerDelegate(&timer);
+    SetUpCatGroup(store);
+    const NodeId v2Subject = NodeIdFromCASEAuthTag(0x2345'0002);
+    SeedAcl(store, 123, 5, Privilege::kOperate, AuthMode::kCase, { NodeIdFromCASEAuthTag(0x2345'0001) }, State::kCommitted);
+
+    delegate.deferKind = SyncKind::kAcl;
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 2, std::nullopt), CHIP_NO_ERROR);
+    timer.AdvanceClock(JointFabricDatastore::kNodeOperationTimeout);
+    delegate.deferKind.reset();
+
+    // Later syncs reach the node, the last one with the value of the update that timed out.
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 1, std::nullopt), CHIP_NO_ERROR);
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 2, std::nullopt), CHIP_NO_ERROR);
+    ASSERT_NE(FindAcl(store, 123, 5), nullptr);
+    ASSERT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);
+
+    // The node rejects the next update, so it keeps version 2.
+    delegate.completeWith[SyncKind::kAcl] = CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    ASSERT_EQ(UpdateCatGroup(store, std::nullopt, 3, std::nullopt), CHIP_NO_ERROR);
+    delegate.aclListToFetch                      = store.GetNodeACLList();
+    delegate.aclListToFetch[0].ACLEntry.subjects = { v2Subject };
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    const auto & written = delegate.aclListSyncs.back().second;
+    ASSERT_EQ(written.size(), 1u);
+    EXPECT_TRUE(written[0].subjects == std::vector<uint64_t>{ v2Subject });
     ASSERT_EQ(store.GetNodeACLList().size(), 1u);
     ASSERT_NE(FindAcl(store, 123, 5), nullptr);
     EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);

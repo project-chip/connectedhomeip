@@ -38,4 +38,8 @@ namespace chip {
 // this call.
 CHIP_ERROR JFAInitialize(Server & server);
 
+// Removes the timer delegate that JFAInitialize gave the Server's datastore, because that delegate may be destroyed at
+// exit before the Server. Call it before Server::Shutdown().
+void JFAShutdown(Server & server);
+
 } // namespace chip
