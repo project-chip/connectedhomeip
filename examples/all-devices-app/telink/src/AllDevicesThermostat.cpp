@@ -62,16 +62,16 @@ public:
         if (err != CHIP_NO_ERROR)
         {
             ChipLogError(AppServer, "Update of the Temperature clusters failed");
-            return;
         }
-
-        ChipLogProgress(AppServer, "Current temperature is (%d*0.01)°C", temperature);
-        auto status = ThermostatCluster().SetLocalTemperature(DataModel::MakeNullable(temperature));
-        if (status != Protocols::InteractionModel::Status::Success)
+        else
         {
-            ChipLogError(AppServer, "Failed to set local temperature: %u", to_underlying(status));
+            ChipLogProgress(AppServer, "Current temperature is (%d*0.01)°C", temperature);
+            auto status = ThermostatCluster().SetLocalTemperature(DataModel::MakeNullable(temperature));
+            if (status != Protocols::InteractionModel::Status::Success)
+            {
+                ChipLogError(AppServer, "Failed to set local temperature: %u", to_underlying(status));
+            }
         }
-
         LogErrorOnFailure(mTimerDelegate.StartTimer(this, kThermostatUpdateTimerPeriod));
     }
 

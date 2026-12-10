@@ -45,7 +45,12 @@ public:
     {
         ReturnErrorOnFailure(SensorMgr().Init());
         ReturnErrorOnFailure(TemperatureSensor::Register(endpoint, provider, composition));
-        return mTimerDelegate.StartTimer(this, kTemperatureMeasurementUpdateTimerPeriod);
+        CHIP_ERROR err = mTimerDelegate.StartTimer(this, kTemperatureMeasurementUpdateTimerPeriod);
+        if (err != CHIP_NO_ERROR)
+        {
+            TemperatureSensor::Unregister(provider);
+        }
+        return err;
     }
     void Unregister(CodeDrivenDataModelProvider & provider) override
     {
@@ -60,10 +65,12 @@ public:
         if (err != CHIP_NO_ERROR)
         {
             ChipLogError(AppServer, "Update of the Temperature clusters failed");
-            return;
         }
-        ChipLogProgress(AppServer, "Current temperature is (%d*0.01)°C", temperature);
-        LogErrorOnFailure(TemperatureMeasurementCluster().SetMeasuredValue(DataModel::MakeNullable(temperature)));
+        else
+        {
+            ChipLogProgress(AppServer, "Current temperature is (%d*0.01)°C", temperature);
+            LogErrorOnFailure(TemperatureMeasurementCluster().SetMeasuredValue(DataModel::MakeNullable(temperature)));
+        }
         LogErrorOnFailure(mTimerDelegate.StartTimer(this, kTemperatureMeasurementUpdateTimerPeriod));
     }
 

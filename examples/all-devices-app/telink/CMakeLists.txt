@@ -13,8 +13,8 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 #
-cmake_minimum_required(VERSION 3.20)
 
+cmake_minimum_required(VERSION 3.20)
 get_filename_component(CHIP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/connectedhomeip REALPATH)
 get_filename_component(TELINK_COMMON ${CHIP_ROOT}/examples/platform/telink REALPATH)
 get_filename_component(GEN_DIR ${CHIP_ROOT}/zzz_generated/ REALPATH)
@@ -49,10 +49,10 @@ project(chip-telink-all-devices-app-example)
 set(ALL_DEVICES_DEFAULT_DEVICE "" CACHE STRING "Device type to start on first boot")
 if(ALL_DEVICES_DEFAULT_DEVICE)
   target_compile_definitions(app PRIVATE ALL_DEVICES_DEFAULT_DEVICE="${ALL_DEVICES_DEFAULT_DEVICE}")
-else()
-  if(_device_count EQUAL 1)
-    target_compile_definitions(app PRIVATE ALL_DEVICES_DEFAULT_DEVICE="${ALL_DEVICES_ENABLED_DEVICES}")
-  endif()
+elseif(_device_count EQUAL 1)
+  target_compile_definitions(app PRIVATE ALL_DEVICES_DEFAULT_DEVICE="${ALL_DEVICES_ENABLED_DEVICES}")
+elseif(NOT CONFIG_CHIP_LIB_SHELL)
+  message(FATAL_ERROR "All Devices requires ALL_DEVICES_DEFAULT_DEVICE or a single-device build when the CHIP shell is disabled")
 endif()
 
 target_include_directories(app PRIVATE
