@@ -50,8 +50,6 @@ extern "C" {
 #define IS_H264_FRAME_NALU_HEAD(frame)                                                                                             \
     (((frame)[0] == 0x00) && ((frame)[1] == 0x00) && (((frame)[2] == 0x01) || (((frame)[2] == 0x00) && ((frame)[3] == 0x01))))
 
-AVDictionary * options = NULL;
-
 PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStruct & aAudioInfo, VideoInfoStruct & aVideoInfo,
                                        PushAVUploader * aUploader) :
     mClipInfo(aClipInfo),
@@ -627,9 +625,6 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
     av_opt_set(mFormatContext->priv_data, "init_seg_name", initSegPattern.c_str(), 0);
     av_opt_set(mFormatContext->priv_data, "media_seg_name", mediaSegPattern.c_str(), 0);
     av_opt_set_int(mFormatContext->priv_data, "use_template", 1, 0);
-    av_dict_set_int(&options, "dash_segment_type", 1, 0);
-    av_dict_set_int(&options, "use_timeline", 0, 0);
-    av_dict_set(&options, "strict", "experimental", 0);
     if (mClipInfo.mHasVideo && (AddStreamToOutput(AVMEDIA_TYPE_VIDEO) == RecorderStatus::kFail))
     {
         ChipLogError(Camera, "ERROR: adding video stream to output");
@@ -650,7 +645,13 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
         }
     }
 
-    if (avformat_write_header(mFormatContext, &options) < 0)
+    AVDictionary * options = nullptr;
+    av_dict_set_int(&options, "dash_segment_type", 1, 0);
+    av_dict_set_int(&options, "use_timeline", 0, 0);
+    av_dict_set(&options, "strict", "experimental", 0);
+    int writeHeaderResult = avformat_write_header(mFormatContext, &options);
+    av_dict_free(&options);
+    if (writeHeaderResult < 0)
     {
         ChipLogError(Camera, "Error: writing output header");
         return RecorderStatus::kFail;
