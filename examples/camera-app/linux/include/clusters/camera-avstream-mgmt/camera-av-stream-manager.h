@@ -115,6 +115,8 @@ public:
     void SetCameraDeviceHAL(CameraDeviceInterface * aCameraDevice);
 
 private:
+    void SyncAttributeToHAL(AttributeId attributeId);
+
     CHIP_ERROR AllocatedVideoStreamsLoaded();
 
     CHIP_ERROR AllocatedAudioStreamsLoaded();

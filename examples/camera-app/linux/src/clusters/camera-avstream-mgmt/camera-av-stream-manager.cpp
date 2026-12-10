@@ -698,101 +698,101 @@ void CameraAVStreamManager::OnStreamUsagePrioritiesChanged()
         GetCameraAVStreamManagementCluster()->GetStreamUsagePriorities());
 }
 
-void CameraAVStreamManager::OnAttributeChanged(AttributeId attributeId)
+void CameraAVStreamManager::SyncAttributeToHAL(AttributeId attributeId)
 {
-    ChipLogProgress(Camera, "Attribute changed for AttributeId = " ChipLogFormatMEI, ChipLogValueMEI(attributeId));
+    auto & hal    = mCameraDeviceHAL->GetCameraHALInterface();
+    auto * server = GetCameraAVStreamManagementCluster();
 
     switch (attributeId)
     {
     case HDRModeEnabled::Id: {
-
-        mCameraDeviceHAL->GetCameraHALInterface().SetHDRMode(GetCameraAVStreamManagementCluster()->GetHDRModeEnabled());
+        hal.SetHDRMode(server->GetHDRModeEnabled());
         break;
     }
     case SoftRecordingPrivacyModeEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSoftRecordingPrivacyModeEnabled(
-            GetCameraAVStreamManagementCluster()->GetSoftRecordingPrivacyModeEnabled());
+        hal.SetSoftRecordingPrivacyModeEnabled(server->GetSoftRecordingPrivacyModeEnabled());
         break;
     }
     case SoftLivestreamPrivacyModeEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSoftLivestreamPrivacyModeEnabled(
-            GetCameraAVStreamManagementCluster()->GetSoftLivestreamPrivacyModeEnabled());
+        hal.SetSoftLivestreamPrivacyModeEnabled(server->GetSoftLivestreamPrivacyModeEnabled());
         break;
     }
     case HardPrivacyModeOn::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetHardPrivacyMode(GetCameraAVStreamManagementCluster()->GetHardPrivacyModeOn());
+        hal.SetHardPrivacyMode(server->GetHardPrivacyModeOn());
         break;
     }
     case NightVision::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetNightVision(GetCameraAVStreamManagementCluster()->GetNightVision());
+        hal.SetNightVision(server->GetNightVision());
         break;
     }
     case NightVisionIllum::Id: {
         break;
     }
     case Viewport::Id: {
-        // Update the device default
-        mCameraDeviceHAL->GetCameraHALInterface().SetViewport(GetCameraAVStreamManagementCluster()->GetViewport());
-
-        // Update the per stream viewports on the camera
-        for (VideoStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableVideoStreams())
+        const auto & viewport = server->GetViewport();
+        hal.SetViewport(viewport);
+        for (VideoStream & stream : hal.GetAvailableVideoStreams())
         {
-            mCameraDeviceHAL->GetCameraHALInterface().SetViewport(stream, GetCameraAVStreamManagementCluster()->GetViewport());
+            hal.SetViewport(stream, viewport);
         }
-
-        // Inform DPTZ (the server) that the camera default viewport has changed
-        mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().DefaultViewportUpdated(
-            GetCameraAVStreamManagementCluster()->GetViewport());
         break;
     }
     case SpeakerMuted::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSpeakerMuted(GetCameraAVStreamManagementCluster()->GetSpeakerMuted());
+        hal.SetSpeakerMuted(server->GetSpeakerMuted());
         break;
     }
     case SpeakerVolumeLevel::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSpeakerVolume(GetCameraAVStreamManagementCluster()->GetSpeakerVolumeLevel());
+        hal.SetSpeakerVolume(server->GetSpeakerVolumeLevel());
         break;
     }
     case MicrophoneMuted::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetMicrophoneMuted(GetCameraAVStreamManagementCluster()->GetMicrophoneMuted());
+        hal.SetMicrophoneMuted(server->GetMicrophoneMuted());
         break;
     }
     case MicrophoneVolumeLevel::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetMicrophoneVolume(
-            GetCameraAVStreamManagementCluster()->GetMicrophoneVolumeLevel());
+        hal.SetMicrophoneVolume(server->GetMicrophoneVolumeLevel());
         break;
     }
     case LocalVideoRecordingEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetLocalVideoRecordingEnabled(
-            GetCameraAVStreamManagementCluster()->GetLocalVideoRecordingEnabled());
+        hal.SetLocalVideoRecordingEnabled(server->GetLocalVideoRecordingEnabled());
         break;
     }
     case LocalSnapshotRecordingEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetLocalSnapshotRecordingEnabled(
-            GetCameraAVStreamManagementCluster()->GetLocalSnapshotRecordingEnabled());
+        hal.SetLocalSnapshotRecordingEnabled(server->GetLocalSnapshotRecordingEnabled());
         break;
     }
     case StatusLightEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetStatusLightEnabled(
-            GetCameraAVStreamManagementCluster()->GetStatusLightEnabled());
+        hal.SetStatusLightEnabled(server->GetStatusLightEnabled());
         break;
     }
     case ImageRotation::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetImageRotation(GetCameraAVStreamManagementCluster()->GetImageRotation());
+        hal.SetImageRotation(server->GetImageRotation());
         break;
     }
     case ImageFlipHorizontal::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetImageFlipHorizontal(
-            GetCameraAVStreamManagementCluster()->GetImageFlipHorizontal());
+        hal.SetImageFlipHorizontal(server->GetImageFlipHorizontal());
         break;
     }
     case ImageFlipVertical::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetImageFlipVertical(
-            GetCameraAVStreamManagementCluster()->GetImageFlipVertical());
+        hal.SetImageFlipVertical(server->GetImageFlipVertical());
         break;
     }
     default:
         ChipLogProgress(Camera, "Unknown Attribute with AttributeId = " ChipLogFormatMEI, ChipLogValueMEI(attributeId));
+    }
+}
+
+void CameraAVStreamManager::OnAttributeChanged(AttributeId attributeId)
+{
+    ChipLogProgress(Camera, "Attribute changed for AttributeId = " ChipLogFormatMEI, ChipLogValueMEI(attributeId));
+
+    SyncAttributeToHAL(attributeId);
+
+    if (attributeId == Viewport::Id)
+    {
+        // Notify DPTZ only on runtime changes; startup sync must not overwrite DPTZ's persisted per-stream viewports.
+        mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().DefaultViewportUpdated(
+            GetCameraAVStreamManagementCluster()->GetViewport());
     }
 }
 
@@ -960,55 +960,39 @@ CameraAVStreamManager::PersistentAttributesLoadedCallback()
 {
     ChipLogDetail(Camera, "Successfully loaded persistent attributes");
 
-    // Push restored scalar attributes and priorities to the HAL before allocated streams start.
+    // LoadPersistentAttributes() does not report which keys differed from defaults,
+    // so push all enabled persisted attributes to the HAL before starting streams.
     auto & hal = mCameraDeviceHAL->GetCameraHALInterface();
-    if (hal.GetCameraSupportsHDR())
+    struct AttributeSyncEntry
     {
-        OnAttributeChanged(HDRModeEnabled::Id);
-    }
-    if (hal.GetCameraSupportsSoftPrivacy())
+        bool enabled;
+        AttributeId id;
+    };
+    const AttributeSyncEntry attributesToSync[] = {
+        { hal.GetCameraSupportsHDR(), HDRModeEnabled::Id },
+        { hal.GetCameraSupportsSoftPrivacy(), SoftRecordingPrivacyModeEnabled::Id },
+        { hal.GetCameraSupportsSoftPrivacy(), SoftLivestreamPrivacyModeEnabled::Id },
+        { hal.GetCameraSupportsNightVision(), NightVision::Id },
+        { true, Viewport::Id },
+        { hal.HasSpeaker(), SpeakerMuted::Id },
+        { hal.HasSpeaker(), SpeakerVolumeLevel::Id },
+        { hal.HasMicrophone(), MicrophoneMuted::Id },
+        { hal.HasMicrophone(), MicrophoneVolumeLevel::Id },
+        { hal.HasLocalStorage(), LocalVideoRecordingEnabled::Id },
+        { hal.HasLocalStorage(), LocalSnapshotRecordingEnabled::Id },
+        { hal.HasStatusLight(), StatusLightEnabled::Id },
+        { hal.GetCameraSupportsImageControl(), ImageRotation::Id },
+        { hal.GetCameraSupportsImageControl(), ImageFlipHorizontal::Id },
+        { hal.GetCameraSupportsImageControl(), ImageFlipVertical::Id },
+    };
+    for (const auto & entry : attributesToSync)
     {
-        OnAttributeChanged(SoftRecordingPrivacyModeEnabled::Id);
-        OnAttributeChanged(SoftLivestreamPrivacyModeEnabled::Id);
+        if (entry.enabled)
+        {
+            SyncAttributeToHAL(entry.id);
+        }
     }
-    if (hal.GetCameraSupportsNightVision())
-    {
-        OnAttributeChanged(NightVision::Id);
-    }
-    // Sync the restored global viewport to the HAL without notifying DPTZ, which already
-    // loaded its own persisted per-stream viewports during startup.
-    const auto & viewport = GetCameraAVStreamManagementCluster()->GetViewport();
-    hal.SetViewport(viewport);
-    for (VideoStream & stream : hal.GetAvailableVideoStreams())
-    {
-        hal.SetViewport(stream, viewport);
-    }
-    if (hal.HasSpeaker())
-    {
-        OnAttributeChanged(SpeakerMuted::Id);
-        OnAttributeChanged(SpeakerVolumeLevel::Id);
-    }
-    if (hal.HasMicrophone())
-    {
-        OnAttributeChanged(MicrophoneMuted::Id);
-        OnAttributeChanged(MicrophoneVolumeLevel::Id);
-    }
-    if (hal.HasLocalStorage())
-    {
-        OnAttributeChanged(LocalVideoRecordingEnabled::Id);
-        OnAttributeChanged(LocalSnapshotRecordingEnabled::Id);
-    }
-    if (hal.HasStatusLight())
-    {
-        OnAttributeChanged(StatusLightEnabled::Id);
-    }
-    if (hal.GetCameraSupportsImageControl())
-    {
-        OnAttributeChanged(ImageRotation::Id);
-        OnAttributeChanged(ImageFlipHorizontal::Id);
-        OnAttributeChanged(ImageFlipVertical::Id);
-    }
-    OnStreamUsagePrioritiesChanged();
+    hal.SetStreamUsagePriorities(GetCameraAVStreamManagementCluster()->GetStreamUsagePriorities());
 
     CHIP_ERROR err = AllocatedVideoStreamsLoaded();
     if (err != CHIP_NO_ERROR)
