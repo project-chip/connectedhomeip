@@ -46,6 +46,7 @@ cgen = Clusters.GeneralCommissioning
 
 class TC_CNET_4_23_2(MatterTestCommissionedDevice):
     disable_wildcard_subscription = True
+
     @staticmethod
     def _assert_debug_text(debug_text, max_bytes: int | None = None) -> None:
         if not debug_text:
