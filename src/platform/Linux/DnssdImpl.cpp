@@ -548,19 +548,21 @@ void MdnsAvahi::RefreshHostAddresses()
 
     bool restartNeeded = mPublishDeferred;
 
-    for (auto hostgroups_it = mHostGroups.begin(); !restartNeeded && (hostgroups_it != mHostGroups.end()); ++hostgroups_it)
+    for (const auto & [key, hostGroup] : mHostGroups)
     {
-        const std::string & key = hostgroups_it->first;
-        HostGroup & hostGroup   = hostgroups_it->second;
-        std::vector<HostAddress> addresses;
+        if (restartNeeded)
+        {
+            break;
+        }
 
+        std::vector<HostAddress> addresses;
         CHIP_ERROR error = GetHostAddresses(hostGroup.mInterfaceId, hostGroup.mAddressType, addresses);
 
         if ((error == CHIP_NO_ERROR) && addresses.empty())
         {
             ChipLogProgress(DeviceLayer, "No address left for host %s", key.c_str());
             restartNeeded = true;
-            continue;
+            break;
         }
 
         if (error == CHIP_NO_ERROR)
@@ -573,6 +575,7 @@ void MdnsAvahi::RefreshHostAddresses()
             ChipLogError(DeviceLayer, "Cannot refresh address records for host %s: %" CHIP_ERROR_FORMAT, key.c_str(),
                          error.Format());
             restartNeeded = true;
+            break;
         }
     }
 
