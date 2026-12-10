@@ -114,6 +114,16 @@ protected:
     size_t mICACBufferLen         = 0;
     bool mCommissionerInitialized = false;
 
+    // Returns the fabric whose NOC carries both the Administrator and Anchor CATs, or nullptr if there is none.
+    const FabricInfo * GetJointFabric();
+
+    // Sets the manager and datastore anchor state, starts commissioner mode for the joint fabric (if enabled), and
+    // adds the default datastore entries if they are missing.
+    void RestoreJointFabricState(const FabricInfo & fabricInfo);
+
+    // Adds the datastore entries for the local JFA.
+    void AddDefaultDatastoreEntries(const FabricInfo & fabricInfo);
+
     void ConnectToNode(ScopedNodeId scopedNodeId, OnConnectedAction onConnectedAction);
     CHIP_ERROR SendCommissioningComplete();
     CHIP_ERROR AnnounceJointFabricAdministrator();
@@ -128,6 +138,8 @@ protected:
     OnSendICACSRRequestResponse(void * context,
                                 const app::Clusters::JointFabricAdministrator::Commands::ICACCSRResponse::DecodableType & icaccsr);
     static void OnSendICACSRRequestFailure(void * context, CHIP_ERROR error);
+
+    static void RemovePendingNodeOnFailure(OnConnectedAction action, NodeId nodeId);
 
     void ReleaseSession();
 };
