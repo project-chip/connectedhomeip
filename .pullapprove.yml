@@ -329,6 +329,19 @@ groups:
             request: 0
             required: 1
 
+    # Kept separate so Darwin PRs need only 1 Apple approval and non-Apple
+    # ZAP-regen PRs do not block on Apple review.
+    folder-reviewers-apple-generated:
+        type: required
+        conditions:
+            - "files.include('src/darwin/Framework/CHIP/zap-generated/*') or \
+              files.include('zzz_generated/darwin-framework-tool/*')"
+        requirements:
+            - "len(groups.approved.include('shared-reviewers-apple')) >= 1 or \
+              len(groups.approved.include('shared-reviewers-*')) >= 2"
+        reviews:
+            required: 0
+
     ############################################################
     #  Base Required Reviewers. If PR touches a path not covered
     #  by any folder specific review requirements.
@@ -347,8 +360,8 @@ groups:
               .exclude('integrations/cloudbuild/*')\
               .exclude('src/darwin/*')\
               .exclude('src/platform/Darwin/*')\
-              .exclude('examples/darwin-framework-tool/*') or \
-              files.include('src/darwin/Framework/CHIP/zap-generated/*')"
+              .exclude('examples/darwin-framework-tool/*')\
+              .exclude('zzz_generated/darwin-framework-tool/*')"
         requirements:
             - len(groups.approved.include('shared-reviewers-*')) >= 2
         reviews:
