@@ -88,8 +88,9 @@ Each ecosystem runs one jf-control-app (JFC) and one jf-admin-app (JFA):
 
 -   **jf-control-app (JFC)** is the commissioner and the PKI provider of its
     ecosystem. It runs the commissioning steps up to NOC issuance, and it signs
-    certificates on request of its JFA: the ICAC CSR of the peer administrator
-    (JFC-A), and the NOCs of devices migrated into Fabric A (JFC-B).
+    certificates on request of its JFA: JFC-A cross-signs the ICAC CSR of the
+    peer administrator (JFA-B, with the key pair held by JFC-B), and JFC-B
+    issues the Fabric-A NOCs of devices migrated into Fabric A.
 -   **jf-admin-app (JFA)** is the administrator. It hosts the Joint Fabric
     Administrator cluster and the Joint Fabric Datastore cluster, finalizes
     commissioning after JFC transfers ownership, and drives the JCM exchange
