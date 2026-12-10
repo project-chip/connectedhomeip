@@ -44,9 +44,9 @@ constexpr EndpointId kEndpoint = 1;
 class TestLoggingFan : public LoggingFan
 {
 public:
-    using LoggingFan::LoggingFan;
     using FanLoad::Register;
     using FanLoad::Unregister;
+    using LoggingFan::LoggingFan;
 };
 
 // A fan with only the STEP feature: a two-level ladder with steps 0 and 100. The boundary
@@ -58,10 +58,7 @@ public:
     static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
     static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 
-    void SetUp() override
-    {
-        ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext()));
-    }
+    void SetUp() override { ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext())); }
 
     void TearDown() override { EXPECT_SUCCESS(mProvider.Shutdown()); }
 
