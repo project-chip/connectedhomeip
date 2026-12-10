@@ -41,7 +41,7 @@ State what drives the change:
 "We do not have X, so this PR adds X" is not a why. Skip the motivation only
 when the change is genuinely self-evident (for example, fixing a typo).
 
-### No Forced Problem/Solution Framing
+### Match Structure to the Change
 
 -   Use Problem/Solution structure only for bug fixes, where the failure mode
     and root cause are the point.
@@ -132,7 +132,7 @@ Match `.github/PULL_REQUEST_TEMPLATE.md` (`###` headings, not `####`):
 
 | Anti-pattern          | Bad                                                                              | Better                                                                                     |
 | --------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Forced framing        | `Problem: Cluster X lacks attribute Y. Solution: Add attribute Y.`               | `Add attribute Y to Cluster X to match Matter spec PR #1234.`                              |
+| Feature as a problem  | `Problem: Cluster X lacks attribute Y. Solution: Add attribute Y.`               | `Add attribute Y to Cluster X to match Matter spec PR #1234.`                              |
 | Circular why          | `We had no FooParser, so this PR adds FooParser.`                                | `Extract Foo TLV decoding so the server cluster and Python test harness share one parser.` |
 | Diff recitation       | `Changes: Edited A.h, added helper in A.cpp, updated BUILD.gn, added 5 tests.`   | `Validate SRV target host name length before copying into the fixed host buffer.`          |
 | Expression recitation | `Check if len > kMaxLen and return CHIP_ERROR_BUFFER_TOO_SMALL before CopySpan.` | `Reject SRV records whose target host name exceeds the DNS label limit.`                   |

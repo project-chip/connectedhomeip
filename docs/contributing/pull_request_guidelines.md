@@ -153,8 +153,8 @@ Provide sufficient information for a reviewer to understand the change. Include:
     not explain why X is needed. Avoid just saying "Fix compile error" (include
     an example error and command) and avoid bare `Fixes #1234` without
     summarizing the context inline.
--   **No forced Problem/Solution framing**: Use Problem/Solution structure for
-    bug fixes, explaining the root cause, failure mode, and why the chosen fix
+-   **Match structure to the change**: Use Problem/Solution structure for bug
+    fixes, explaining the root cause, failure mode, and why the chosen fix
     works. For new features, spec additions, and refactors, state directly what
     is added or changed and why.
 -   **Do not recite the diff**: Avoid "Summary of Changes" lists that enumerate
