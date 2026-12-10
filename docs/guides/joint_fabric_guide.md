@@ -681,6 +681,89 @@ datastore reads (`jointfabricdatastore read node-list 1 1` and
 jf-admin-app of Ecosystem B and is no longer reachable from jf-control-app of
 Ecosystem B.
 
+### Add a new device from Ecosystem B after JCM
+
+Once JCM is done, a device commissioned by jf-control-app of Ecosystem B joins
+the Joint Fabric (Fabric A) directly. The jf-admin-app of Ecosystem B then
+registers it in the datastore of the anchor jf-admin-app of Ecosystem A, so both
+controllers can see and control it.
+
+-   Start a third lighting-app with its own port and KVS file
+
+```
+$ cd ~/connectedhomeip/examples/lighting-app/linux/out/debug
+$ rm -rf light_b2_kvs && touch light_b2_kvs
+$ ./chip-lighting-app --capabilities 0x4 --passcode 11022077 --discriminator 3842 --secured-device-port 5600 --KVS light_b2_kvs
+```
+
+On the Ecosystem B Joint Fabric Controller application
+
+-   Commission the lighting-app as node 33
+
+```
+>>> pairing onnetwork-long 33 11022077 3842 --regular true
+```
+
+Wait for the jf-admin-app of Ecosystem B to log:
+
+```
+OnCommissioningCompleteResponse: registering new node 0x0000000000000021 in anchor JFA-A datastore (peer 0x0000000000000001)
+...
+FinishDatastoreCommit: new node 0x0000000000000021 Committed in JFA-A
+```
+
+If the last line reports `not committed in JFA-A: <error>` instead, the node is
+still in the JFA-A NodeList as Pending.
+
+-   Read the Joint Fabric Datastore node list
+
+On either Joint Fabric Controller application, read the node list of the anchor
+jf-admin-app (node 1):
+
+```
+>>> jointfabricdatastore read node-list 1 1
+```
+
+The new lighting-app is listed together with the two lighting-apps from before:
+
+```
+[TOO]   NodeList: 3 entries
+...
+[TOO]     [3]: {
+[TOO]       NodeID: 33
+[TOO]       FriendlyName: node-0x0000000000000021
+[TOO]       CommissioningStatusEntry: {
+[TOO]         State: 1
+[TOO]         UpdateTimestamp: 0
+[TOO]         FailureCode: 0
+[TOO]        }
+[TOO]      }
+```
+
+-   Control the new lighting-app from both controllers
+
+On the Ecosystem A Joint Fabric Controller application:
+
+```
+>>> onoff toggle 33 1
+```
+
+On the Ecosystem B Joint Fabric Controller application:
+
+```
+>>> onoff toggle 33 1
+```
+
+Both commands should succeed. To check that the new lighting-app was
+commissioned into Fabric A and not into the original Fabric B, compare its
+`FabricID` and `RootPublicKey` with the ones of the migrated lighting-app
+(node 22):
+
+```
+>>> operationalcredentials read fabrics 33 0
+>>> operationalcredentials read fabrics 22 0
+```
+
 ## Unit Testing Joint Fabric
 
 To enable Joint Fabric related unit tests please use the following command:
