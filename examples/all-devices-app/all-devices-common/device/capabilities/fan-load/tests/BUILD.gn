@@ -28,10 +28,10 @@ if (chip_build_tests) {
     public_deps = [
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/fan:logging",
       "${chip_root}/src/app/server-cluster/testing",
+      "${chip_root}/src/credentials",
       "${chip_root}/src/data-model-providers/codedriven",
       "${chip_root}/src/lib/support:testing",
       "${chip_root}/src/lib/support:timer-delegate-mock",
-      "${chip_root}/src/credentials",
       "${chip_root}/src/platform",
     ]
   }
