@@ -32,8 +32,9 @@ struct BufferSink
     int64_t requestedPreBufferLengthMs; // 0 means live only
     int64_t minKeyframeIntervalMs;
     Transport * transport;
-    int64_t registrationTimeMs;  // Time when sink was registered, used for first frame delivery
-    bool hasDeliveredFirstFrame; // Track if we've successfully delivered at least one frame
+    int64_t registrationTimeMs;            // Time when sink was registered, used for first frame delivery
+    bool hasDeliveredFirstFrame;           // Track if we've successfully delivered at least one frame
+    int64_t earliestDeliverableTimeMs = 0; // Frames received before this time are never delivered
 };
 
 struct PreRollFrame
@@ -54,6 +55,8 @@ public:
     void DeregisterTransportFromBuffer(BufferSink * sink);
     void SetSinkPreBufferLength(BufferSink * sink, int64_t preBufferLengthMs);
     int64_t ResetSinkState(BufferSink * sink);
+    // Frames received before this call are never delivered to the sink.
+    void DropBufferedFrames(BufferSink * sink);
     void ClearVideoBuffers()
     {
         std::lock_guard<std::mutex> lock(mBufferMutex);

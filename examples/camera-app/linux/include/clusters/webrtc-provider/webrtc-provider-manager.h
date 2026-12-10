@@ -99,7 +99,11 @@ public:
 
     void LiveStreamPrivacyModeChanged(bool privacyModeEnabled);
 
+    // HardPrivacyModeOn pauses all streams, so turning it on ends every session with reason PrivacyMode.
+    void HardPrivacyModeChanged(bool hardPrivacyModeOn);
+
 private:
+    void EndAllSessionsForPrivacy();
     std::string ExtractMidFromSdp(const std::string & sdp, const std::string & mediaType);
 
     void ScheduleOfferSend(uint16_t sessionId);
@@ -167,6 +171,7 @@ private:
     CameraDeviceInterface * mCameraDevice = nullptr;
 
     bool mSoftLiveStreamPrivacyEnabled = false;
+    bool mHardPrivacyModeOn            = false;
 
     struct ConnectionTimeoutContext
     {

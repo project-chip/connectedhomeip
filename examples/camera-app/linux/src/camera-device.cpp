@@ -2444,6 +2444,9 @@ CameraError CameraDevice::SetHardPrivacyMode(bool hardPrivacyMode)
     ChipLogProgress(Camera, "SetHardPrivacyMode: Setting hard privacy mode to %s", hardPrivacyMode ? "true" : "false");
     mHardPrivacyModeOn = hardPrivacyMode;
 
+    mWebRTCProviderManager.HardPrivacyModeChanged(hardPrivacyMode);
+    mPushAVTransportManager.PrivacyModesChanged();
+
     return CameraError::SUCCESS;
 }
 
@@ -2481,8 +2484,7 @@ CameraError CameraDevice::SetSoftRecordingPrivacyModeEnabled(bool softRecordingP
 {
     mSoftRecordingPrivacyModeEnabled = softRecordingPrivacyMode;
 
-    // Notify the PushAVManager about change
-    mPushAVTransportManager.RecordingStreamPrivacyModeChanged(softRecordingPrivacyMode);
+    mPushAVTransportManager.PrivacyModesChanged();
 
     return CameraError::SUCCESS;
 }
@@ -2491,8 +2493,8 @@ CameraError CameraDevice::SetSoftLivestreamPrivacyModeEnabled(bool softLivestrea
 {
     mSoftLivestreamPrivacyModeEnabled = softLivestreamPrivacyMode;
 
-    // Notify WebRTCProviderManager about change
     mWebRTCProviderManager.LiveStreamPrivacyModeChanged(softLivestreamPrivacyMode);
+    mPushAVTransportManager.PrivacyModesChanged();
 
     return CameraError::SUCCESS;
 }
