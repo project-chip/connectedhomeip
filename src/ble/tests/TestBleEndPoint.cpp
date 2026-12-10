@@ -312,12 +312,12 @@ TEST_F(TestBleEndPoint, StartConnectWithReEntrantWriteConfirmation)
     mSkipManualWriteConfirmation = true;
     mOnSendWriteRequest          = [this](BLE_CONNECTION_OBJECT connObj, const ChipBleUUID * svcId, const ChipBleUUID * charId,
                                  System::PacketBufferHandle) {
-        mOnSendWriteRequest = nullptr;
         EXPECT_TRUE(mBleLayer.HandleWriteConfirmation(connObj, svcId, charId));
         return CHIP_NO_ERROR;
     };
 
     ASSERT_SUCCESS(CompleteCentralHandshake(ep));
+    mOnSendWriteRequest = nullptr;
     EXPECT_EQ(mSubscribeCalls, 1);
     EXPECT_EQ(mConnectCompleteCalls, 1);
     EXPECT_EQ(ep->mState, BLEEndPoint::kState_Connected);
@@ -414,11 +414,29 @@ TEST_F(TestBleEndPoint, SendWithReEntrantPeerAckKeepsWindowAndAckTimerConsistent
     ASSERT_FALSE(ack1.IsNull());
     EXPECT_TRUE(mBleLayer.HandleIndicationReceived(mPendingConnObj, &CHIP_BLE_SVC_ID, &CHIP_BLE_CHAR_2_UUID, std::move(ack1)));
 
-    mOnSendWriteRequest = [this](BLE_CONNECTION_OBJECT connObj, const ChipBleUUID * svcId, const ChipBleUUID * charId,
-                                 System::PacketBufferHandle) {
+    // Send a single-fragment message (seq 2) with a re-entrant peer ACK so a post-downcall
+    // window decrement leaves the remote receive window one slot short for the burst below.
+    bool injectFullAck  = true;
+    mOnSendWriteRequest = [this, &nextPeerSeq, &injectFullAck](BLE_CONNECTION_OBJECT connObj, const ChipBleUUID * svcId,
+                                                               const ChipBleUUID * charId, System::PacketBufferHandle buf) {
+        SequenceNumber_t txSeq = 0;
+        EXPECT_TRUE(ExtractTxSequenceNumber(buf, txSeq));
         EXPECT_TRUE(mBleLayer.HandleWriteConfirmation(connObj, svcId, charId));
+        if (injectFullAck)
+        {
+            injectFullAck                  = false;
+            System::PacketBufferHandle ack = MakeStandAloneAckBtpPacket(txSeq, nextPeerSeq++);
+            EXPECT_FALSE(ack.IsNull());
+            EXPECT_TRUE(mBleLayer.HandleIndicationReceived(connObj, &CHIP_BLE_SVC_ID, &CHIP_BLE_CHAR_2_UUID, std::move(ack)));
+        }
         return CHIP_NO_ERROR;
     };
+
+    System::PacketBufferHandle singleMsg = System::PacketBufferHandle::New(4);
+    ASSERT_FALSE(singleMsg.IsNull());
+    singleMsg->SetDataLength(4);
+    ASSERT_SUCCESS(ep->Send(std::move(singleMsg)));
+
     int writesBeforeBurst = mWriteCount;
     constexpr int kBurst  = BLE_MAX_RECEIVE_WINDOW_SIZE - 1;
     for (int i = 0; i < kBurst; i++)
