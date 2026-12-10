@@ -458,6 +458,29 @@ TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutIsNotShorterThanRetransmi
     session->SetRemoteSessionParameters(originalParams);
 }
 
+TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutIgnoresIdleIntervalOfAPeerWithoutMRP)
+{
+    Transport::SecureSession * session = GetSessionAliceToBob()->AsSecureSession();
+    ASSERT_NE(session, nullptr);
+
+    // A long advertised idle interval, which MRP would wait for, but which doesn't apply over TCP.
+    const SessionParameters originalParams    = session->GetRemoteSessionParameters();
+    const Transport::PeerAddress originalPeer = session->GetPeerAddress();
+    SessionParameters sleepyParams            = originalParams;
+    sleepyParams.SetMRPConfig(ReliableMessageProtocolConfig(/* idleInterval = */ System::Clock::Seconds32(60),
+                                                            /* activeInterval = */ 100_ms32, /* activeThreshold = */ 500_ms16));
+    session->SetRemoteSessionParameters(sleepyParams);
+    session->SetPeerAddress(Transport::PeerAddress::TCP(originalPeer.GetIPAddress(), originalPeer.GetPort()));
+    ASSERT_FALSE(session->AllowsMRP());
+
+    const System::Clock::Timeout roundTrip =
+        session->ComputeRoundTripTimeout(kBdxExpectedProviderProcessingTime, /* isFirstMessageOnExchange = */ true);
+    EXPECT_EQ(DownloadTimeout(), ComputeBdxDownloadTimeout(roundTrip));
+
+    session->SetPeerAddress(originalPeer);
+    session->SetRemoteSessionParameters(originalParams);
+}
+
 TEST_F(TestDefaultOTARequestorDownload, ProviderThatStopsRespondingTimesOutAfterDownloadTimeout)
 {
     DownloadHarness h;

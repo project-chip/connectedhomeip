@@ -824,6 +824,12 @@ System::Clock::Timeout DefaultOTARequestor::ComputeDownloadTimeout(const Session
         return kBdxMaxDownloadTimeout;
     }
 
+    // Without MRP (e.g. over TCP), the round trip already includes the transport timeouts, and the MRP intervals don't apply.
+    if (!session->AllowsMRP())
+    {
+        return ComputeBdxDownloadTimeout(roundTrip);
+    }
+
     // The peer can become idle before the transfer starts (e.g. while the image is being prepared), and then all
     // retransmissions take the idle interval instead of the active one used above. A zero activity threshold makes
     // GetRetransmissionTimeout() use the idle interval for the whole retransmission budget.
