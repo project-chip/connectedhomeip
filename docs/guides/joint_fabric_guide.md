@@ -3,6 +3,7 @@
 -   [Joint Fabric Guide](#joint-fabric-guide)
     -   [Joint Fabric Example Applications](#joint-fabric-example-applications)
         -   [Building the Example Application](#building-the-example-application)
+        -   [JF Datastore Node List Persistence](#jf-datastore-node-list-persistence)
     -   [Bootstrap Joint Fabric Demo on Linux](#bootstrap-joint-fabric-demo-on-linux)
         -   [Initialize Ecosystem A (Vendor ID = 0xFFF1)](#initialize-ecosystem-a-vendor-id--0xfff1)
         -   [Initialize Ecosystem B (Vendor ID = 0xFFF2)](#initialize-ecosystem-b-vendor-id--0xfff2)
@@ -48,6 +49,27 @@ jf-admin-app that finalizes the commissioning.
 -   Building the Joint Fabric Admin Application
 
     [jf-admin-app](https://github.com/project-chip/connectedhomeip/tree/master/examples/jf-admin-app/linux/README.md)
+
+### JF Datastore Node List Persistence
+
+jf-admin-app keeps the node list of the JF Datastore Cluster in persistent
+storage, so the list is restored after a reboot. During standard (non-JCM)
+commissioning, jf-admin-app adds the commissionee to the node list as `Pending`.
+After `CommissioningComplete` succeeds, jf-admin-app refreshes the node. If
+commissioning fails, jf-admin-app removes the node.
+
+The node list is stored as a linked list, with one TLV-encoded storage entry per
+node:
+
+| Storage key         | Content                                                                    |
+| ------------------- | -------------------------------------------------------------------------- |
+| `g/jfds/nl`         | Node ID of the first node in the list                                      |
+| `g/jfds/n/<NodeId>` | Node entry (node ID, friendly name, commissioning status) and next node ID |
+
+`<NodeId>` is the 64-bit node ID written as 16 uppercase hex digits. On Linux,
+these keys are stored in the file passed with `--KVS` (for example `jfa_a_kvs`).
+Deleting that file clears the node list. It also deletes the admin app's fabric
+entries, so the admin app must be commissioned again.
 
 ## Bootstrap Joint Fabric Demo on Linux
 
