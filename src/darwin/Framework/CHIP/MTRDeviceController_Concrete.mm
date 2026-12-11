@@ -763,10 +763,7 @@ static void SetStartupError(NSError * __autoreleasing * error, CHIP_ERROR errorC
             }
 
             for (NSData * cdSigningCert in startupParams.certificationDeclarationCertificates) {
-                errorCode = cdTrustStore->AddTrustedKey(AsByteSpan(cdSigningCert));
-                if ([self checkForStartError:errorCode logMsg:kDeviceControllerErrorCDCertStoreInit]) {
-                    return;
-                }
+                RETURN_SAFELY_IGNORED cdTrustStore->AddTrustedKey(AsByteSpan(cdSigningCert));
             }
         }
 

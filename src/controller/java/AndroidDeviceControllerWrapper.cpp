@@ -722,7 +722,7 @@ CHIP_ERROR AndroidDeviceControllerWrapper::UpdateAttestationTrustStoreBridge(job
             ReturnErrorOnFailure(JniReferences::GetInstance().GetListItem(cdTrustKeys, i, jTrustKey));
             VerifyOrReturnError(jTrustKey != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
             JniByteArray jniTrustKey(env, static_cast<jbyteArray>(jTrustKey));
-            ReturnErrorOnFailure(cdTrustStore->AddTrustedKey(jniTrustKey.byteSpan()));
+            RETURN_SAFELY_IGNORED cdTrustStore->AddTrustedKey(jniTrustKey.byteSpan());
         }
     }
 
