@@ -244,8 +244,8 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     JointFabric::FinalizeFabricSelectionInput selection;
     selection.reportedCompressedFabricId = commissionedCompressedFabricId;
     selection.reportedFabricIndex        = (commissionedCompressedFabricId != kUndefinedCompressedFabricId)
-        ? FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId)
-        : kUndefinedFabricIndex;
+               ? FindFabricIndexByCompressedFabricId(commissionedCompressedFabricId)
+               : kUndefinedFabricIndex;
 
     FabricIndex finalizeFabricIndex = kUndefinedFabricIndex;
     CHIP_ERROR selectErr            = JointFabric::SelectFinalizeFabricIndex(selection, finalizeFabricIndex);
@@ -949,7 +949,7 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
             if (jfaManager->mNewNodeAddedLocally)
             {
                 jfaManager->mNewNodeAddedLocally = false;
-                CHIP_ERROR refreshErr = Server::GetInstance().GetJointFabricDatastore().RefreshNode(jfaManager->mNodeId);
+                CHIP_ERROR refreshErr            = Server::GetInstance().GetJointFabricDatastore().RefreshNode(jfaManager->mNodeId);
                 if (refreshErr == CHIP_NO_ERROR)
                 {
                     ChipLogProgress(JointFabric,
@@ -1271,8 +1271,7 @@ void JFAManagerBase::StartDeviceMigration()
     if (listErr != CHIP_NO_ERROR)
     {
         // Migrate the nodes read so far; the others keep their Fabric-B credentials.
-        ChipLogError(JointFabric, "StartDeviceMigration: reading the local NodeList failed: %" CHIP_ERROR_FORMAT,
-                     listErr.Format());
+        ChipLogError(JointFabric, "StartDeviceMigration: reading the local NodeList failed: %" CHIP_ERROR_FORMAT, listErr.Format());
     }
 
     // Resolve the anchor (Fabric A) fabric id so JFC-B can bind issued NOCs to the correct fabric.
@@ -2229,15 +2228,14 @@ void JFAManagerBase::HandleMigrationStepResult(CHIP_ERROR err, const char * step
 
 void JFAManagerBase::FinishCurrentMigration(CHIP_ERROR err)
 {
-    if (err != CHIP_NO_ERROR && mMigrationPendingAddedInJFAA && !mMigrationDeviceOnFabricA &&
-        mPeerJFANodeId != kUndefinedNodeId && mPeerJFAFabricIndex != kUndefinedFabricIndex)
+    if (err != CHIP_NO_ERROR && mMigrationPendingAddedInJFAA && !mMigrationDeviceOnFabricA && mPeerJFANodeId != kUndefinedNodeId &&
+        mPeerJFAFabricIndex != kUndefinedFabricIndex)
     {
         // The device keeps its Fabric-B credentials, so drop the Pending entry that this migration
         // added to JFA-A. Cleared first so the removal runs at most once per device.
         mMigrationPendingAddedInJFAA = false;
         mMigrationRemoveErr          = err;
-        ChipLogProgress(JointFabric,
-                        "FinishCurrentMigration: removing pending node 0x" ChipLogFormatX64 " from JFA-A datastore",
+        ChipLogProgress(JointFabric, "FinishCurrentMigration: removing pending node 0x" ChipLogFormatX64 " from JFA-A datastore",
                         ChipLogValueX64(mMigratingNodeId));
         ReleaseSession();
         ConnectToNode(ScopedNodeId(mPeerJFANodeId, mPeerJFAFabricIndex), kMigrationRemovePendingNode);

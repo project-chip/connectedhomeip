@@ -669,8 +669,8 @@ Ecosystem A, together with its cross-signed ICAC:
 [TOO]      }
 ```
 
--   Check that the ICAC of the jf-admin-app of Ecosystem B is cross-signed by the
-    RCAC of Ecosystem A
+-   Check that the ICAC of the jf-admin-app of Ecosystem B is cross-signed by
+    the RCAC of Ecosystem A
 
 Read the RCAC of Ecosystem A from the anchor jf-admin-app (node 1):
 
@@ -792,8 +792,8 @@ On the Ecosystem B Joint Fabric Controller application:
 
 Both commands should succeed. To check that the new lighting-app was
 commissioned into Fabric A and not into the original Fabric B, compare its
-`FabricID` and `RootPublicKey` with the ones of the migrated lighting-app
-(node 22):
+`FabricID` and `RootPublicKey` with the ones of the migrated lighting-app (node
+22):
 
 ```
 >>> operationalcredentials read fabrics 33 0

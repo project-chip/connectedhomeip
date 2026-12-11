@@ -996,10 +996,9 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
         // Nothing to add and nothing to remove: skip the Binding write. The node may not even
         // implement the Binding cluster, and an unneeded write would leave the node Pending.
         const bool hasBindingRemovals =
-            std::any_of(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(),
-                        [refreshingNodeId](const auto & entry) {
-                            return entry.nodeID == refreshingNodeId && HasRemovalIntent(entry);
-                        });
+            std::any_of(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(), [refreshingNodeId](const auto & entry) {
+                return entry.nodeID == refreshingNodeId && HasRemovalIntent(entry);
+            });
         if (mRefreshingBindingEntries.empty() && !hasBindingRemovals)
         {
             mRefreshState = kFetchingGroupKeySetList;
@@ -1013,8 +1012,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                 if (syncErr != CHIP_NO_ERROR)
                 {
                     ChipLogError(AppServer,
-                                     "Failed syncing bindings during refresh for node 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT,
-                                     ChipLogValueX64(refreshingNodeId), syncErr.Format());
+                                 "Failed syncing bindings during refresh for node 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT,
+                                 ChipLogValueX64(refreshingNodeId), syncErr.Format());
                     MarkRefreshWriteFailed(mEndpointBindingEntries, refreshingNodeId, syncErr);
                     MarkRefreshFailed(refreshingNodeId, syncErr);
                 }
@@ -1038,11 +1037,11 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     // The node no longer holds the entries being removed that the write left out. A removal
                     // requested while the write was in flight is still queued and runs after the refresh.
                     mEndpointBindingEntries.erase(std::remove_if(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(),
-                                                                     [this, refreshingNodeId](const auto & entry) {
+                                                                 [this, refreshingNodeId](const auto & entry) {
                                                                      return entry.nodeID == refreshingNodeId &&
                                                                          HasRemovalIntent(entry) && !InRefreshWrite(entry);
                                                                  }),
-                                                      mEndpointBindingEntries.end());
+                                                  mEndpointBindingEntries.end());
                 }
 
                 if (mRefreshingNodeId != refreshingNodeId)

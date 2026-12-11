@@ -101,8 +101,7 @@ CHIP_ERROR PairingCommand::RunCommand()
     // After JCM, commands run on the jf-fabric-a identity, whose storage has no AnchorNodeId: the
     // stored value is a node of the original fabric. Installed JF materials mean this controller
     // has joined an anchored Fabric A, so the anchor counts as commissioned.
-    const bool jfMaterialsPresent =
-        static_cast<ExampleCredentialIssuerCommands *>(mCredIssuerCmds)->HasJFMaterials();
+    const bool jfMaterialsPresent = static_cast<ExampleCredentialIssuerCommands *>(mCredIssuerCmds)->HasJFMaterials();
     const bool anchorCommissioned = (anchorNodeId != chip::kUndefinedNodeId) || jfMaterialsPresent;
 
     // Check if the Anchor Administrator is not already commissioned.
@@ -968,8 +967,7 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
         ctx->mRequestId = requestOptions.request_id;
         // On success the worker owns ctx. If the work is not scheduled, no acknowledgment is sent and
         // JFA-B ends its wait with a timeout, so only the context has to be freed here.
-        CHIP_ERROR scheduleErr =
-            DeviceLayer::PlatformMgr().ScheduleWork(InstallJFMaterialsWork, reinterpret_cast<intptr_t>(ctx));
+        CHIP_ERROR scheduleErr = DeviceLayer::PlatformMgr().ScheduleWork(InstallJFMaterialsWork, reinterpret_cast<intptr_t>(ctx));
         if (scheduleErr != CHIP_NO_ERROR)
         {
             ChipLogError(JointFabric, "OnGetStreamOnNext: scheduling JF materials installation failed: %" CHIP_ERROR_FORMAT,
@@ -1021,8 +1019,7 @@ void OnGetStreamOnNext(const RequestOptions & requestOptions)
     if (options)
     {
         // On success the worker owns options; otherwise free it here.
-        CHIP_ERROR scheduleErr =
-            DeviceLayer::PlatformMgr().ScheduleWork(GenerateReplyWork, reinterpret_cast<intptr_t>(options));
+        CHIP_ERROR scheduleErr = DeviceLayer::PlatformMgr().ScheduleWork(GenerateReplyWork, reinterpret_cast<intptr_t>(options));
         if (scheduleErr != CHIP_NO_ERROR)
         {
             ChipLogError(JointFabric, "OnGetStreamOnNext: scheduling the reply failed: %" CHIP_ERROR_FORMAT, scheduleErr.Format());
