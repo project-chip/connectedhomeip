@@ -20,14 +20,14 @@ source_set("energy-evse-server") {
     "EnergyEvseCluster.h",
     "EnergyEvseDelegate.h",
     "EnergyEvseTestEventTriggerHandler.h",
-    "EvseStorage.cpp",
-    "EvseStorage.h",
     "MigrateEnergyEvseServerStorage.cpp",
     "MigrateEnergyEvseServerStorage.h",
   ]
 
   public_deps = [
+    "${chip_root}/src/app:attribute-persistence",
     "${chip_root}/src/app/data-model-provider",
+    "${chip_root}/src/app/persistence:migration",
     "${chip_root}/src/app/server",
     "${chip_root}/src/app/server-cluster",
     "${chip_root}/zzz_generated/app-common/clusters/EnergyEvse",

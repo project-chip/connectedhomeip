@@ -74,5 +74,7 @@ src/app/clusters/push-av-stream-transport-server/MigratePushAvStreamTransportSer
 src/app/clusters/push-av-stream-transport-server/MigratePushAvStreamTransportServerStorage.h
 
 # EnergyEvse migration
+src/app/clusters/energy-evse-server/CodegenIntegration.cpp
 src/app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.cpp
 src/app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.h
+src/app/clusters/energy-evse-server/tests/TestEnergyEvseClusterBackwardsCompatibility.cpp

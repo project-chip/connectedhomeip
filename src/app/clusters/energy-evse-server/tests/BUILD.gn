@@ -21,10 +21,7 @@ import("${chip_root}/build/chip/chip_test_suite.gni")
 chip_test_suite("tests") {
   output_name = "TestEnergyEvseCluster"
 
-  test_sources = [
-    "TestEnergyEvseCluster.cpp",
-    "TestEvseStorage.cpp",
-  ]
+  test_sources = [ "TestEnergyEvseCluster.cpp" ]
 
   sources = [
     "MockEvseDelegate.cpp",
@@ -37,8 +34,8 @@ chip_test_suite("tests") {
     "${chip_root}/src/app/clusters/energy-evse-server",
     "${chip_root}/src/app/data-model-provider/tests:encode-decode",
     "${chip_root}/src/app/server-cluster/testing",
+    "${chip_root}/src/app/server-cluster/testing:testing",
     "${chip_root}/src/lib/support",
-    "${chip_root}/src/lib/support:testing",
   ]
 }
 
@@ -65,8 +62,8 @@ chip_test_suite("tests-backwards-compatibility") {
     "${chip_root}/src/app/clusters/energy-evse-server",
     "${chip_root}/src/app/data-model-provider/tests:encode-decode",
     "${chip_root}/src/app/server-cluster/testing",
+    "${chip_root}/src/app/server-cluster/testing:testing",
     "${chip_root}/src/data-model-providers/codegen/tests:mock_model",
     "${chip_root}/src/lib/support",
-    "${chip_root}/src/lib/support:testing",
   ]
 }

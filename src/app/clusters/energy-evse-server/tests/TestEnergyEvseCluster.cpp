@@ -21,12 +21,14 @@
 #include <app/clusters/energy-evse-server/Constants.h>
 #include <app/clusters/energy-evse-server/EnergyEvseCluster.h>
 #include <app/clusters/energy-evse-server/tests/MockEvseDelegate.h>
+#include <app/persistence/AttributePersistence.h>
 #include <app/server-cluster/testing/ClusterTester.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <app/server-cluster/testing/ValidateGlobalAttributes.h>
 #include <clusters/EnergyEvse/Attributes.h>
 #include <clusters/EnergyEvse/Commands.h>
 #include <clusters/EnergyEvse/Metadata.h>
+#include <lib/support/DefaultStorageKeyAllocator.h>
 #include <system/SystemClock.h>
 
 using namespace chip;
@@ -1286,6 +1288,129 @@ TEST_F(TestEnergyEvseCluster, TestTargetsCommands)
     EXPECT_EQ(mockDelegate.GetTotalTargetsCount(), 0u);
     EXPECT_EQ(mockDelegate.GetDaysWithTargets(), 0u);
 
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+// =============================================================================
+// Persistent Attribute Tests
+// =============================================================================
+
+TEST_F(TestEnergyEvseCluster, TestPersistentAttributesRoundTrip)
+{
+    TestServerClusterContext context;
+    BitMask<Feature> features(Feature::kChargingPreferences);
+    BitMask<OptionalAttributes> optionalAttrs(OptionalAttributes::kSupportsUserMaximumChargingCurrent,
+                                              OptionalAttributes::kSupportsRandomizationWindow,
+                                              OptionalAttributes::kSupportsApproximateEvEfficiency);
+    EnergyEvseCluster::OptionalCommandSet optionalCmds;
+
+    {
+        MockEvseDelegate mockDelegate;
+        EnergyEvseCluster cluster(EnergyEvseCluster::Config(kTestEndpointId, mockDelegate, features, optionalAttrs, optionalCmds));
+        mockDelegate.SetCluster(cluster);
+        ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+        ClusterTester tester(cluster);
+        EXPECT_TRUE(tester.WriteAttribute(UserMaximumChargeCurrent::Id, static_cast<int64_t>(24000)).IsSuccess());
+        EXPECT_TRUE(tester.WriteAttribute(RandomizationDelayWindow::Id, static_cast<uint32_t>(120)).IsSuccess());
+        EXPECT_TRUE(tester.WriteAttribute(ApproximateEVEfficiency::Id, DataModel::Nullable<uint16_t>(185)).IsSuccess());
+        EXPECT_EQ(cluster.SetSessionID(DataModel::Nullable<uint32_t>(42u)), CHIP_NO_ERROR);
+
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    {
+        MockEvseDelegate mockDelegate;
+        EnergyEvseCluster cluster(EnergyEvseCluster::Config(kTestEndpointId, mockDelegate, features, optionalAttrs, optionalCmds));
+        mockDelegate.SetCluster(cluster);
+        ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+        EXPECT_EQ(cluster.GetUserMaximumChargeCurrent(), 24000);
+        EXPECT_EQ(cluster.GetRandomizationDelayWindow(), 120u);
+        ASSERT_FALSE(cluster.GetApproximateEVEfficiency().IsNull());
+        EXPECT_EQ(cluster.GetApproximateEVEfficiency().Value(), 185u);
+        ASSERT_FALSE(cluster.GetSessionID().IsNull());
+        EXPECT_EQ(cluster.GetSessionID().Value(), 42u);
+
+        EXPECT_EQ(cluster.SetApproximateEVEfficiency(DataModel::NullNullable), CHIP_NO_ERROR);
+        EXPECT_EQ(cluster.SetSessionID(DataModel::NullNullable), CHIP_NO_ERROR);
+
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    {
+        MockEvseDelegate mockDelegate;
+        EnergyEvseCluster cluster(EnergyEvseCluster::Config(kTestEndpointId, mockDelegate, features, optionalAttrs, optionalCmds));
+        mockDelegate.SetCluster(cluster);
+        ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+        EXPECT_TRUE(cluster.GetApproximateEVEfficiency().IsNull());
+        EXPECT_TRUE(cluster.GetSessionID().IsNull());
+
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
+TEST_F(TestEnergyEvseCluster, TestPersistentAttributesIgnoreOutOfRangeValues)
+{
+    TestServerClusterContext context;
+    AttributePersistence persistence(context.AttributePersistenceProvider());
+
+    ASSERT_EQ(persistence.StoreNativeEndianValue(
+                  ConcreteAttributePath(kTestEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id), int64_t(-1)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(kTestEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id),
+                                           static_cast<uint32_t>(kMaxRandomizationDelayWindowSec + 1)),
+        CHIP_NO_ERROR);
+
+    MockEvseDelegate mockDelegate;
+    BitMask<Feature> features(Feature::kChargingPreferences);
+    BitMask<OptionalAttributes> optionalAttrs(OptionalAttributes::kSupportsUserMaximumChargingCurrent,
+                                              OptionalAttributes::kSupportsRandomizationWindow);
+    EnergyEvseCluster cluster(EnergyEvseCluster::Config(kTestEndpointId, mockDelegate, features, optionalAttrs, {}));
+    mockDelegate.SetCluster(cluster);
+
+    ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.GetUserMaximumChargeCurrent(), 0);
+    EXPECT_EQ(cluster.GetRandomizationDelayWindow(), 600u);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestEnergyEvseCluster, TestPersistentAttributesPropagateStorageFailure)
+{
+    TestServerClusterContext context;
+    MockEvseDelegate mockDelegate;
+    BitMask<Feature> features(Feature::kChargingPreferences);
+    BitMask<OptionalAttributes> optionalAttrs(OptionalAttributes::kSupportsUserMaximumChargingCurrent,
+                                              OptionalAttributes::kSupportsRandomizationWindow,
+                                              OptionalAttributes::kSupportsApproximateEvEfficiency);
+    EnergyEvseCluster cluster(EnergyEvseCluster::Config(kTestEndpointId, mockDelegate, features, optionalAttrs, {}));
+    mockDelegate.SetCluster(cluster);
+    ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+    context.StorageDelegate().AddPoisonKey(
+        DefaultStorageKeyAllocator::AttributeValue(kTestEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id).KeyName());
+    EXPECT_NE(cluster.SetUserMaximumChargeCurrent(12000), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.GetUserMaximumChargeCurrent(), 0);
+
+    context.StorageDelegate().AddPoisonKey(
+        DefaultStorageKeyAllocator::AttributeValue(kTestEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id).KeyName());
+    EXPECT_NE(cluster.SetRandomizationDelayWindow(120u), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.GetRandomizationDelayWindow(), 600u);
+
+    context.StorageDelegate().AddPoisonKey(
+        DefaultStorageKeyAllocator::AttributeValue(kTestEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id).KeyName());
+    EXPECT_NE(cluster.SetApproximateEVEfficiency(DataModel::Nullable<uint16_t>(185u)), CHIP_NO_ERROR);
+    EXPECT_TRUE(cluster.GetApproximateEVEfficiency().IsNull());
+
+    context.StorageDelegate().AddPoisonKey(
+        DefaultStorageKeyAllocator::AttributeValue(kTestEndpointId, EnergyEvse::Id, SessionID::Id).KeyName());
+    EXPECT_NE(cluster.SetSessionID(DataModel::Nullable<uint32_t>(7u)), CHIP_NO_ERROR);
+    EXPECT_TRUE(cluster.GetSessionID().IsNull());
+
+    context.StorageDelegate().ClearPoisonKeys();
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 

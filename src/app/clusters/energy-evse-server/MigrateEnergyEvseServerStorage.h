@@ -1,5 +1,7 @@
 /*
+ *
  *    Copyright (c) 2026 Project CHIP Authors
+ *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -17,14 +19,20 @@
 #pragma once
 
 #include <app/SafeAttributePersistenceProvider.h>
-#include <app/clusters/energy-evse-server/EvseStorage.h>
+#include <app/persistence/AttributePersistenceMigration.h>
+#include <app/persistence/AttributePersistenceProvider.h>
+#include <lib/core/CHIPError.h>
+#include <lib/core/DataModelTypes.h>
 
-namespace chip::app::Clusters::EnergyEvse {
+namespace chip {
+namespace app {
+namespace Clusters {
+namespace EnergyEvse {
 
-/// Migrates legacy scalar keys, preserving existing destination values.
-/// Deletes a source key only after a successful destination write. Safe to retry after a failure.
-/// The caller must bind destination to endpointId and hold the stack lock.
-CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & source,
-                                          EvseStorage & destination);
+CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & safeProvider,
+                                          AttributePersistenceProvider & dstProvider);
 
-} // namespace chip::app::Clusters::EnergyEvse
+} // namespace EnergyEvse
+} // namespace Clusters
+} // namespace app
+} // namespace chip

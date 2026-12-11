@@ -19,7 +19,7 @@
 #include <EnergyEvseDelegateImpl.h>
 #include <EnergyEvseManager.h>
 #include <app/ConcreteAttributePath.h>
-#include <app/clusters/energy-evse-server/EvseStorage.h>
+#include <app/persistence/AttributePersistence.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <gtest/gtest.h>
 #include <lib/support/CHIPMem.h>
@@ -92,7 +92,6 @@ public:
     void SetUp() override
     {
         ASSERT_SUCCESS(mClusterContext.AttributePersistenceProvider().Init(&mStorage));
-        mProvider.Init(mClusterContext.AttributePersistenceProvider(), kEndpointId);
 
         mDelegate.SetInstance(&mInstance);
         ASSERT_SUCCESS(mInstance.GetCluster().Startup(mClusterContext.Get()));
@@ -131,13 +130,16 @@ protected:
     template <typename T>
     CHIP_ERROR ReadPersisted(AttributeId id, T & value)
     {
-        return mProvider.ReadScalarValue(id, value);
+        AttributePersistence persistence(mClusterContext.AttributePersistenceProvider());
+        return persistence.LoadNativeEndianValue(Path(id), value, value) ? CHIP_NO_ERROR
+                                                                         : CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
     }
 
     template <typename T>
     void WritePersisted(AttributeId id, T value)
     {
-        ASSERT_EQ(mProvider.WriteScalarValue(id, value), CHIP_NO_ERROR);
+        AttributePersistence persistence(mClusterContext.AttributePersistenceProvider());
+        ASSERT_EQ(persistence.StoreNativeEndianValue(Path(id), value), CHIP_NO_ERROR);
     }
 
     // Plugs in an EV with demand and enables charging indefinitely, leaving the EVSE in kPluggedInCharging
@@ -149,7 +151,6 @@ protected:
     }
 
     TestPersistentStorageDelegate mStorage;
-    DefaultEvseStorage mProvider;
     Testing::TestServerClusterContext mClusterContext;
     std::vector<EventId> mTransferEvents;
     std::vector<StateEnum> mStateChanges; // declared before mDelegate so it outlives the registered callback
@@ -885,6 +886,50 @@ TEST_F(TestEnergyEvseManagerLoad, RejectsNegativeDischargingLimit)
     WritePersisted(Attributes::MaximumDischargeCurrent::Id, int64_t(-1));
 
     EXPECT_EQ(mManager.LoadPersistentValues(), CHIP_ERROR_INVALID_ARGUMENT);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, ZeroUserMaximumIsRestoredWithoutDefaulting)
+{
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(0));
+
+    EvseTargetsDelegate targets;
+    EnergyEvseDelegate delegate(targets, mTimerDelegate);
+    EnergyEvseManager manager(kEndpointId, delegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences, Feature::kV2x),
+                              BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
+                              EnergyEvseCluster::OptionalCommandSet());
+    delegate.SetInstance(&manager);
+    ASSERT_SUCCESS(manager.GetCluster().Startup(mClusterContext.Get()));
+
+    ASSERT_EQ(manager.LoadPersistentValues(), CHIP_NO_ERROR);
+    EXPECT_EQ(manager.GetUserMaximumChargeCurrent(), 0);
+
+    ASSERT_EQ(delegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    EXPECT_EQ(manager.GetUserMaximumChargeCurrent(), 0);
+
+    delegate.CancelActiveTimers();
+    manager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+    delegate.SetInstance(nullptr);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, NegativeUserMaximumKeepsDefaultWithoutFailingLoad)
+{
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(-1));
+
+    EvseTargetsDelegate targets;
+    EnergyEvseDelegate delegate(targets, mTimerDelegate);
+    EnergyEvseManager manager(kEndpointId, delegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences, Feature::kV2x),
+                              BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
+                              EnergyEvseCluster::OptionalCommandSet());
+    delegate.SetInstance(&manager);
+    ASSERT_SUCCESS(manager.GetCluster().Startup(mClusterContext.Get()));
+    EXPECT_EQ(manager.GetUserMaximumChargeCurrent(), 0);
+
+    ASSERT_EQ(manager.LoadPersistentValues(), CHIP_NO_ERROR);
+    EXPECT_EQ(manager.GetUserMaximumChargeCurrent(), 0);
+
+    delegate.CancelActiveTimers();
+    manager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+    delegate.SetInstance(nullptr);
 }
 
 } // namespace

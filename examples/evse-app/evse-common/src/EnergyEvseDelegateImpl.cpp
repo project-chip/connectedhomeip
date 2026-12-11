@@ -20,6 +20,7 @@
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/clusters/energy-evse-server/CodegenIntegration.h>
+#include <app/persistence/AttributePersistence.h>
 #include <app/reporting/reporting.h>
 #include <platform/CHIPDeviceLayer.h>
 
@@ -61,9 +62,18 @@ Status EnergyEvseDelegate::Disable()
     DataModel::Nullable<uint32_t> disableTime(0);
     /* Persist the zero deadlines explicitly (the attribute setters do not), as a deadline left in storage
      * would re-enable the EVSE on reboot */
-    const CHIP_ERROR chargingDeadlineErr    = mCluster->Storage().WriteScalarValue(ChargingEnabledUntil::Id, disableTime);
-    const CHIP_ERROR dischargingDeadlineErr = mCluster->Storage().WriteScalarValue(DischargingEnabledUntil::Id, disableTime);
-    const bool deadlinesPersisted           = (chargingDeadlineErr == CHIP_NO_ERROR) && (dischargingDeadlineErr == CHIP_NO_ERROR);
+    AttributePersistenceProvider * provider = mCluster->GetAttributePersistenceProvider();
+    CHIP_ERROR chargingDeadlineErr          = CHIP_ERROR_INCORRECT_STATE;
+    CHIP_ERROR dischargingDeadlineErr       = CHIP_ERROR_INCORRECT_STATE;
+    if (provider != nullptr)
+    {
+        AttributePersistence persistence(*provider);
+        chargingDeadlineErr = persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mEndpointId, EnergyEvse::Id, ChargingEnabledUntil::Id), disableTime);
+        dischargingDeadlineErr = persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mEndpointId, EnergyEvse::Id, DischargingEnabledUntil::Id), disableTime);
+    }
+    const bool deadlinesPersisted = (chargingDeadlineErr == CHIP_NO_ERROR) && (dischargingDeadlineErr == CHIP_NO_ERROR);
     if (!deadlinesPersisted)
     {
         ChipLogError(AppServer,
@@ -77,20 +87,32 @@ Status EnergyEvseDelegate::Disable()
     LogErrorOnFailure(mCluster->SetDischargingEnabledUntil(disableTime));
 
     /* update MinimumChargeCurrent & MaximumChargeCurrent to 0 */
-    LogErrorOnFailure(mCluster->Storage().WriteScalarValue(MinimumChargeCurrent::Id, int64_t(0)));
+    if (provider != nullptr)
+    {
+        LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+            ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MinimumChargeCurrent::Id), int64_t(0)));
+    }
     LogErrorOnFailure(mCluster->SetMinimumChargeCurrent(0));
 
     /* Complete the in-memory shutdown regardless of storage errors, but report a deadline storage failure
      * to the caller because the disable would not survive a reboot */
     mMaximumChargingCurrentLimitFromCommand = 0;
     ComputeMaxChargeCurrentLimit();
-    LogErrorOnFailure(mCluster->Storage().WriteScalarValue(MaximumChargeCurrent::Id, mMaximumChargingCurrentLimitFromCommand));
+    if (provider != nullptr)
+    {
+        LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+            ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MaximumChargeCurrent::Id), mMaximumChargingCurrentLimitFromCommand));
+    }
 
     /* update MaximumDischargeCurrent to 0 */
     mMaximumDischargingCurrentLimitFromCommand = 0;
     ComputeMaxDischargeCurrentLimit();
-    LogErrorOnFailure(
-        mCluster->Storage().WriteScalarValue(MaximumDischargeCurrent::Id, mMaximumDischargingCurrentLimitFromCommand));
+    if (provider != nullptr)
+    {
+        LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+            ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MaximumDischargeCurrent::Id),
+            mMaximumDischargingCurrentLimitFromCommand));
+    }
 
     if (faultPresent)
     {
@@ -162,15 +184,25 @@ Status EnergyEvseDelegate::EnableCharging(const DataModel::Nullable<uint32_t> & 
      * The deadline is first stored as disabled and written last, so a power loss or failure part way through
      * restores charging as disabled (with its limits cleared) on reboot, rather than pairing the new limits with
      * the previous deadline or vice versa. */
-    EvseStorage * provider = &mCluster->Storage();
-    ReturnValueAndLogOnFailure(provider->WriteScalarValue(ChargingEnabledUntil::Id, DataModel::Nullable<uint32_t>(0)),
-                               Status::Failure, AppServer, "Failed to persist charging command");
-    ReturnValueAndLogOnFailure(provider->WriteScalarValue(MinimumChargeCurrent::Id, minimumChargeCurrent), Status::Failure,
-                               AppServer, "Failed to persist charging command minimum current");
-    ReturnValueAndLogOnFailure(provider->WriteScalarValue(MaximumChargeCurrent::Id, maximumChargeCurrent), Status::Failure,
-                               AppServer, "Failed to persist charging command maximum current");
-    ReturnValueAndLogOnFailure(provider->WriteScalarValue(ChargingEnabledUntil::Id, chargingEnabledUntil), Status::Failure,
-                               AppServer, "Failed to persist charging command deadline");
+    AttributePersistenceProvider * provider = mCluster->GetAttributePersistenceProvider();
+    VerifyOrReturnValue(provider != nullptr, Status::Failure);
+    AttributePersistence persistence(*provider);
+    ReturnValueAndLogOnFailure(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(mEndpointId, EnergyEvse::Id, ChargingEnabledUntil::Id),
+                                           DataModel::Nullable<uint32_t>(0)),
+        Status::Failure, AppServer, "Failed to persist charging command");
+    ReturnValueAndLogOnFailure(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MinimumChargeCurrent::Id),
+                                           minimumChargeCurrent),
+        Status::Failure, AppServer, "Failed to persist charging command minimum current");
+    ReturnValueAndLogOnFailure(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MaximumChargeCurrent::Id),
+                                           maximumChargeCurrent),
+        Status::Failure, AppServer, "Failed to persist charging command maximum current");
+    ReturnValueAndLogOnFailure(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(mEndpointId, EnergyEvse::Id, ChargingEnabledUntil::Id),
+                                           chargingEnabledUntil),
+        Status::Failure, AppServer, "Failed to persist charging command deadline");
     mMaximumChargingCurrentLimitFromCommand = maximumChargeCurrent;
 
     LogErrorOnFailure(mCluster->SetChargingEnabledUntil(chargingEnabledUntil));
@@ -218,13 +250,21 @@ Status EnergyEvseDelegate::EnableDischarging(const DataModel::Nullable<uint32_t>
 
     /* Persist the command as for EnableCharging: the deadline is first stored as disabled and written last, so a
      * power loss or failure part way through restores discharging as disabled on reboot */
-    EvseStorage * provider = &mCluster->Storage();
-    ReturnValueAndLogOnFailure(provider->WriteScalarValue(DischargingEnabledUntil::Id, DataModel::Nullable<uint32_t>(0)),
-                               Status::Failure, AppServer, "Failed to persist discharging command");
-    ReturnValueAndLogOnFailure(provider->WriteScalarValue(MaximumDischargeCurrent::Id, maximumDischargeCurrent), Status::Failure,
-                               AppServer, "Failed to persist discharging command maximum current");
-    ReturnValueAndLogOnFailure(provider->WriteScalarValue(DischargingEnabledUntil::Id, dischargingEnabledUntil), Status::Failure,
-                               AppServer, "Failed to persist discharging command deadline");
+    AttributePersistenceProvider * provider = mCluster->GetAttributePersistenceProvider();
+    VerifyOrReturnValue(provider != nullptr, Status::Failure);
+    AttributePersistence persistence(*provider);
+    ReturnValueAndLogOnFailure(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(mEndpointId, EnergyEvse::Id, DischargingEnabledUntil::Id),
+                                           DataModel::Nullable<uint32_t>(0)),
+        Status::Failure, AppServer, "Failed to persist discharging command");
+    ReturnValueAndLogOnFailure(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MaximumDischargeCurrent::Id),
+                                           maximumDischargeCurrent),
+        Status::Failure, AppServer, "Failed to persist discharging command maximum current");
+    ReturnValueAndLogOnFailure(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(mEndpointId, EnergyEvse::Id, DischargingEnabledUntil::Id),
+                                           dischargingEnabledUntil),
+        Status::Failure, AppServer, "Failed to persist discharging command deadline");
     mMaximumDischargingCurrentLimitFromCommand = maximumDischargeCurrent;
 
     LogErrorOnFailure(mCluster->SetDischargingEnabledUntil(dischargingEnabledUntil));
@@ -286,20 +326,34 @@ Status EnergyEvseDelegate::HandleEnabledStateExpiration(uint32_t matterEpochSeco
         return Disable();
     }
 
+    AttributePersistenceProvider * provider = mCluster->GetAttributePersistenceProvider();
     const DataModel::Nullable<uint32_t> disableTime(0);
     if (chargingExpired)
     {
         // set to zero to indicate disabled (a failed write leaves an expired deadline, which also restores as disabled)
-        LogErrorOnFailure(mCluster->Storage().WriteScalarValue(ChargingEnabledUntil::Id, disableTime));
+        if (provider != nullptr)
+        {
+            LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+                ConcreteAttributePath(mEndpointId, EnergyEvse::Id, ChargingEnabledUntil::Id), disableTime));
+        }
         LogErrorOnFailure(mCluster->SetChargingEnabledUntil(disableTime));
 
         // update MinimumChargeCurrent & MaximumChargeCurrent to 0
-        LogErrorOnFailure(mCluster->Storage().WriteScalarValue(MinimumChargeCurrent::Id, int64_t(0)));
+        if (provider != nullptr)
+        {
+            LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+                ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MinimumChargeCurrent::Id), int64_t(0)));
+        }
         LogErrorOnFailure(mCluster->SetMinimumChargeCurrent(0));
 
         mMaximumChargingCurrentLimitFromCommand = 0;
         ComputeMaxChargeCurrentLimit();
-        LogErrorOnFailure(mCluster->Storage().WriteScalarValue(MaximumChargeCurrent::Id, mMaximumChargingCurrentLimitFromCommand));
+        if (provider != nullptr)
+        {
+            LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+                ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MaximumChargeCurrent::Id),
+                mMaximumChargingCurrentLimitFromCommand));
+        }
 
         // Change to discharging-only as discharging is still enabled
         ReturnValueAndLogOnFailure(mCluster->SetSupplyState(SupplyStateEnum::kDischargingEnabled), Status::Failure, AppServer,
@@ -317,14 +371,22 @@ Status EnergyEvseDelegate::HandleEnabledStateExpiration(uint32_t matterEpochSeco
     if (dischargingExpired)
     {
         // set to zero to indicate disabled (a failed write leaves an expired deadline, which also restores as disabled)
-        LogErrorOnFailure(mCluster->Storage().WriteScalarValue(DischargingEnabledUntil::Id, disableTime));
+        if (provider != nullptr)
+        {
+            LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+                ConcreteAttributePath(mEndpointId, EnergyEvse::Id, DischargingEnabledUntil::Id), disableTime));
+        }
         LogErrorOnFailure(mCluster->SetDischargingEnabledUntil(disableTime));
 
         // update MaximumDischargeCurrent to 0
         mMaximumDischargingCurrentLimitFromCommand = 0;
         ComputeMaxDischargeCurrentLimit();
-        LogErrorOnFailure(
-            mCluster->Storage().WriteScalarValue(MaximumDischargeCurrent::Id, mMaximumDischargingCurrentLimitFromCommand));
+        if (provider != nullptr)
+        {
+            LogErrorOnFailure(AttributePersistence(*provider).StoreNativeEndianValue(
+                ConcreteAttributePath(mEndpointId, EnergyEvse::Id, MaximumDischargeCurrent::Id),
+                mMaximumDischargingCurrentLimitFromCommand));
+        }
 
         // Change to charging-only as charging is still enabled
         ReturnValueAndLogOnFailure(mCluster->SetSupplyState(SupplyStateEnum::kChargingEnabled), Status::Failure, AppServer,

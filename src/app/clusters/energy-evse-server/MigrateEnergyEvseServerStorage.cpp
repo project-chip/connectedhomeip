@@ -1,5 +1,7 @@
 /*
+ *
  *    Copyright (c) 2026 Project CHIP Authors
+ *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -18,42 +20,34 @@
 #include <clusters/EnergyEvse/Attributes.h>
 #include <clusters/EnergyEvse/ClusterId.h>
 
-namespace chip::app::Clusters::EnergyEvse {
-namespace {
+namespace chip {
+namespace app {
+namespace Clusters {
+namespace EnergyEvse {
 
-template <typename T>
-CHIP_ERROR MigrateScalar(EndpointId endpointId, AttributeId attributeId, SafeAttributePersistenceProvider & source,
-                         EvseStorage & destination)
+CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & safeProvider,
+                                          AttributePersistenceProvider & dstProvider)
 {
-    T value;
-    CHIP_ERROR err = destination.ReadScalarValue(attributeId, value);
-    VerifyOrReturnError(err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, err);
-    ConcreteAttributePath path(endpointId, Id, attributeId);
-    err = source.ReadScalarValue(path, value);
-    if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
-    {
-        return CHIP_NO_ERROR;
-    }
-    ReturnErrorOnFailure(err);
-    ReturnErrorOnFailure(destination.WriteScalarValue(attributeId, value));
-    return source.SafeDeleteValue(path);
+    static constexpr AttrMigrationData attributesToUpdate[] = {
+        { Attributes::ChargingEnabledUntil::Id, sizeof(uint32_t), true /* isScalar */ },
+        { Attributes::DischargingEnabledUntil::Id, sizeof(uint32_t), true /* isScalar */ },
+        { Attributes::MinimumChargeCurrent::Id, sizeof(int64_t), true /* isScalar */ },
+        { Attributes::MaximumChargeCurrent::Id, sizeof(int64_t), true /* isScalar */ },
+        { Attributes::MaximumDischargeCurrent::Id, sizeof(int64_t), true /* isScalar */ },
+        { Attributes::UserMaximumChargeCurrent::Id, sizeof(int64_t), true /* isScalar */ },
+        { Attributes::RandomizationDelayWindow::Id, sizeof(uint32_t), true /* isScalar */ },
+        { Attributes::ApproximateEVEfficiency::Id, sizeof(uint16_t), true /* isScalar */ },
+        { Attributes::SessionID::Id, sizeof(uint32_t), true /* isScalar */ },
+    };
+    static constexpr size_t kBufferSize = MaxAttrMigrationValueSize(attributesToUpdate);
+    static_assert(kBufferSize > 0, "All migration attributes have zero valueSize");
+    uint8_t attributeBuffer[kBufferSize] = {};
+    MutableByteSpan buffer(attributeBuffer);
+    return MigrateFromSafeToAttributePersistenceProvider(safeProvider, dstProvider, { endpointId, EnergyEvse::Id },
+                                                         Span(attributesToUpdate), buffer);
 }
 
-} // namespace
-
-CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & source,
-                                          EvseStorage & destination)
-{
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::ChargingEnabledUntil::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::DischargingEnabledUntil::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::MinimumChargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::MaximumChargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::MaximumDischargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<int64_t>(endpointId, Attributes::UserMaximumChargeCurrent::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::RandomizationDelayWindow::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint16_t>(endpointId, Attributes::ApproximateEVEfficiency::Id, source, destination));
-    ReturnErrorOnFailure(MigrateScalar<uint32_t>(endpointId, Attributes::SessionID::Id, source, destination));
-    return CHIP_NO_ERROR;
-}
-
-} // namespace chip::app::Clusters::EnergyEvse
+} // namespace EnergyEvse
+} // namespace Clusters
+} // namespace app
+} // namespace chip

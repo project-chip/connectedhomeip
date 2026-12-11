@@ -17,6 +17,7 @@
 #include <app/ConcreteAttributePath.h>
 #include <app/InteractionModelEngine.h>
 #include <app/clusters/energy-evse-server/EnergyEvseCluster.h>
+#include <app/persistence/AttributePersistence.h>
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/EnergyEvse/Metadata.h>
 
@@ -41,30 +42,50 @@ CHIP_ERROR EnergyEvseCluster::Startup(ServerClusterContext & context)
                      mPath.mEndpointId);
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
-    mDefaultStorage.Init(context.attributeStorage, mPath.mEndpointId);
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
-    int64_t userMaximum;
-    if (mStorage.ReadScalarValue(UserMaximumChargeCurrent::Id, userMaximum) == CHIP_NO_ERROR && userMaximum >= 0)
-    {
-        mUserMaximumChargeCurrent = userMaximum;
-    }
-    uint32_t randomizationWindow;
-    if (mStorage.ReadScalarValue(RandomizationDelayWindow::Id, randomizationWindow) == CHIP_NO_ERROR &&
-        randomizationWindow <= kMaxRandomizationDelayWindowSec)
-    {
-        mRandomizationDelayWindow = randomizationWindow;
-    }
-    DataModel::Nullable<uint16_t> efficiency;
-    if (mStorage.ReadScalarValue(ApproximateEVEfficiency::Id, efficiency) == CHIP_NO_ERROR)
-    {
-        mApproximateEVEfficiency = efficiency;
-    }
-    DataModel::Nullable<uint32_t> sessionId;
-    if (mStorage.ReadScalarValue(SessionID::Id, sessionId) == CHIP_NO_ERROR)
-    {
-        mSessionID = sessionId;
-    }
+    LoadPersistentAttributes();
     return CHIP_NO_ERROR;
+}
+
+void EnergyEvseCluster::LoadPersistentAttributes()
+{
+    AttributePersistence persistence(mContext->attributeStorage);
+
+    int64_t userMaximumChargeCurrent = mUserMaximumChargeCurrent;
+    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id),
+                                          userMaximumChargeCurrent, mUserMaximumChargeCurrent))
+    {
+        if (userMaximumChargeCurrent >= 0)
+        {
+            mUserMaximumChargeCurrent = userMaximumChargeCurrent;
+        }
+        else
+        {
+            ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted UserMaximumChargeCurrent");
+        }
+    }
+
+    uint32_t randomizationDelayWindow = mRandomizationDelayWindow;
+    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id),
+                                          randomizationDelayWindow, mRandomizationDelayWindow))
+    {
+        if (randomizationDelayWindow <= kMaxRandomizationDelayWindowSec)
+        {
+            mRandomizationDelayWindow = randomizationDelayWindow;
+        }
+        else
+        {
+            ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted RandomizationDelayWindow");
+        }
+    }
+
+    const DataModel::Nullable<uint16_t> defaultApproximateEVEfficiency = mApproximateEVEfficiency;
+    persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id),
+                                      mApproximateEVEfficiency, defaultApproximateEVEfficiency);
+
+    const DataModel::Nullable<uint32_t> defaultSessionID = mSessionID;
+    persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, SessionID::Id), mSessionID,
+                                      defaultSessionID);
 }
 
 CHIP_ERROR EnergyEvseCluster::SetState(StateEnum newValue)
@@ -162,7 +183,9 @@ CHIP_ERROR EnergyEvseCluster::SetUserMaximumChargeCurrent(int64_t newValue)
     VerifyOrReturnError(newValue >= 0, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     if (mContext != nullptr)
     {
-        ReturnErrorOnFailure(mStorage.WriteScalarValue(UserMaximumChargeCurrent::Id, newValue));
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id), newValue));
     }
     mUserMaximumChargeCurrent = newValue;
     mDelegate.OnUserMaximumChargeCurrentChanged(newValue);
@@ -176,7 +199,9 @@ CHIP_ERROR EnergyEvseCluster::SetRandomizationDelayWindow(uint32_t newValue)
     VerifyOrReturnError(newValue <= kMaxRandomizationDelayWindowSec, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     if (mContext != nullptr)
     {
-        ReturnErrorOnFailure(mStorage.WriteScalarValue(RandomizationDelayWindow::Id, newValue));
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id), newValue));
     }
     mRandomizationDelayWindow = newValue;
     mDelegate.OnRandomizationDelayWindowChanged(newValue);
@@ -225,7 +250,9 @@ CHIP_ERROR EnergyEvseCluster::SetApproximateEVEfficiency(DataModel::Nullable<uin
     VerifyOrReturnError(mApproximateEVEfficiency != newValue, CHIP_NO_ERROR);
     if (mContext != nullptr)
     {
-        ReturnErrorOnFailure(mStorage.WriteScalarValue(ApproximateEVEfficiency::Id, newValue));
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id), newValue));
     }
     mApproximateEVEfficiency = newValue;
     mDelegate.OnApproximateEVEfficiencyChanged(newValue);
@@ -290,7 +317,9 @@ CHIP_ERROR EnergyEvseCluster::SetSessionID(DataModel::Nullable<uint32_t> newValu
     VerifyOrReturnError(mSessionID != newValue, CHIP_NO_ERROR);
     if (mContext != nullptr)
     {
-        ReturnErrorOnFailure(mStorage.WriteScalarValue(SessionID::Id, newValue));
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(
+            persistence.StoreNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, SessionID::Id), newValue));
     }
     mSessionID = newValue;
     mDelegate.OnSessionIDChanged(newValue);
