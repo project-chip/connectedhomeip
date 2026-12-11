@@ -71,10 +71,10 @@ public:
     template <class Lambda>
     static void ScheduleNextTick(Lambda lambda)
     {
-        // ScheduleLambda is based on device events, which are greedily processed until the
-        // queue is empty, so we can't use it to wait for the next event loop tick. Just use
-        // a timer with a very short delay.
-        Schedule(1_ms, lambda);
+        // The event loop drains ScheduleLambda device events within the current iteration,
+        // so use a zero-delay timer. A zero-delay timer always expires on the next iteration,
+        // even if Signal() wakes select() before any time elapses.
+        Schedule(0_ms, lambda);
     }
 };
 
@@ -111,11 +111,7 @@ TEST_F(TestEventLoopHandler, EventLoopHandlerSequence)
 
     chip::DeviceLayer::PlatformMgr().RunEventLoop();
 
-#if CHIP_SYSTEM_CONFIG_POSIX_LOCKING
     EXPECT_EQ(loopHandler.trace, std::string("1AP2HP3R4"));
-#else
-    EXPECT_EQ(loopHandler.trace, std::string("1APHP2HPHP3R4"));
-#endif
 }
 
 TEST_F(TestEventLoopHandler, EventLoopHandlerWake)
