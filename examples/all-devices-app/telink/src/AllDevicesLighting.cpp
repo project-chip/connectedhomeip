@@ -190,18 +190,18 @@ private:
 
     void OnColorHSChanged(uint8_t hue, uint8_t sat, bool) override
     {
-        mHSV.h     = hue;
-        mHSV.s     = sat;
-        mColorMode = ColorMode::HSV;
+        mHue        = static_cast<float>(hue) / kHueScale;
+        mSaturation = sat;
+        mColorMode  = ColorMode::HSV;
         UpdateLight();
     }
 
     void OnEnhancedHueChanged(uint16_t hue, bool) override
     {
-        mHSV.h = static_cast<uint8_t>(static_cast<uint32_t>(hue) * kMaxLightLevel / UINT16_MAX);
+        mHue = static_cast<float>(hue) / kEnhancedHueScale;
         if (mColorCluster != nullptr)
         {
-            mHSV.s = mColorCluster->Saturation();
+            mSaturation = mColorCluster->Saturation();
         }
         mColorMode = ColorMode::HSV;
         UpdateLight();
@@ -212,6 +212,36 @@ private:
         mCT        = { mireds };
         mColorMode = ColorMode::CT;
         UpdateLight();
+    }
+
+    static constexpr float kHueScale         = 254.0f;
+    static constexpr float kEnhancedHueScale = 65536.0f;
+
+    RgbColor_t ConvertHSToRgb() const
+    {
+        const float sector     = mHue * 6.0f;
+        const auto index       = static_cast<uint8_t>(sector);
+        const float fraction   = sector - index;
+        const float saturation = static_cast<float>(mSaturation) / kHueScale;
+        const auto low         = static_cast<uint8_t>(mLevel * (1.0f - saturation) + 0.5f);
+        const auto falling     = static_cast<uint8_t>(mLevel * (1.0f - saturation * fraction) + 0.5f);
+        const auto rising      = static_cast<uint8_t>(mLevel * (1.0f - saturation * (1.0f - fraction)) + 0.5f);
+
+        switch (index % 6)
+        {
+        case 0:
+            return { mLevel, rising, low };
+        case 1:
+            return { falling, mLevel, low };
+        case 2:
+            return { low, mLevel, rising };
+        case 3:
+            return { low, falling, mLevel };
+        case 4:
+            return { rising, low, mLevel };
+        default:
+            return { mLevel, low, falling };
+        }
     }
 
     void UpdateLight()
@@ -230,8 +260,7 @@ private:
                 break;
             }
             case ColorMode::HSV:
-                mHSV.v = mLevel;
-                rgb    = HsvToRgb(mHSV);
+                rgb = ConvertHSToRgb();
                 break;
             case ColorMode::CT:
                 if (mCT.ctMireds != 0)
@@ -257,7 +286,8 @@ private:
     uint8_t mLevel                                = 0;
     ColorMode mColorMode                          = ColorMode::XY;
     XyColor_t mXY                                 = {};
-    HsvColor_t mHSV                               = {};
+    float mHue                                    = 0.0f;
+    uint8_t mSaturation                           = 0;
     CtColor_t mCT                                 = {};
 };
 

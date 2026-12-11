@@ -241,19 +241,19 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
     VerifyOrReturnError(!deviceType.empty() && deviceType.size() <= kMaxDeviceTypeLength, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(NoHooksDeviceFactory::GetInstance().IsValidDevice(deviceType), CHIP_ERROR_INVALID_ARGUMENT);
 
-    // Persist the device type before starting the server.
-    if (persistDeviceType)
-    {
-        ReturnErrorOnFailure(gInitParams->persistentStorageDelegate->SyncSetKeyValue(kDeviceTypeStorageKey, deviceType.data(),
-                                                                                     static_cast<uint16_t>(deviceType.size())));
-    }
-
     gDeviceType = deviceType;
 
     // Failed initialization cannot be safely retried.
     CHIP_ERROR err = PopulateAllDevicesDataModelProvider(*gInitParams);
     VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to populate all-devices data model: %" CHIP_ERROR_FORMAT,
                        err.Format());
+    if (persistDeviceType)
+    {
+        err = gInitParams->persistentStorageDelegate->SyncSetKeyValue(kDeviceTypeStorageKey, deviceType.data(),
+                                                                      static_cast<uint16_t>(deviceType.size()));
+        VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to persist device type: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+
     err = Server::GetInstance().Init(*gInitParams);
     VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to initialize all-devices server: %" CHIP_ERROR_FORMAT,
                        err.Format());
