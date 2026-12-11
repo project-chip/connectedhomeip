@@ -82,6 +82,8 @@ kSettleAfterPauseS = 8
 # Three segment durations without an upload show that delivery has stopped.
 kWatchWithoutUploadsS = 3 * kSegmentDurationMs // 1000
 kWaitForUploadS = 30
+# Time allowed for each step of the WebRTC handshake with the camera.
+kWebRTCHandshakeStepS = 10
 
 
 class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTestBase, PAVSTIUtils):
@@ -235,6 +237,14 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
         await self.check_privacy_mode("HardPrivacyModeOn", set_hard_privacy(True), set_hard_privacy(False),
                                       paused={**recording, **liveView}, running={}, uploadStreams=uploadStreams)
 
+    @staticmethod
+    async def handshake_step(step: str, wait):
+        """Awaits one step of the WebRTC handshake, failing the test with the step's name if it times out."""
+        try:
+            return await wait
+        except TimeoutError:
+            asserts.fail(f"WebRTC handshake: no {step} within {kWebRTCHandshakeStepS} s")
+
     async def start_live_view(self, webrtcManager: WebRTCManager, videoStreamID: int,
                               audioStreamID: int) -> LibdatachannelPeerConnection:
         """Starts a WebRTC live view with a native peer and waits until the session is connected."""
@@ -243,7 +253,7 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
         peer: LibdatachannelPeerConnection = webrtcManager.create_peer(
             node_id=self.dut_node_id, fabric_index=self.default_controller.GetFabricIndexInternal(), endpoint=endpoint)
         peer.create_offer()
-        offer = await peer.get_local_offer()
+        offer = await self.handshake_step("local offer", peer.get_local_offer(timeout_sec=kWebRTCHandshakeStepS))
         response = await peer.send_command(
             cmd=webrtcp.Commands.ProvideOffer(
                 webRTCSessionID=NullValue, sdp=offer, streamUsage=Globals.Enums.StreamUsageEnum.kLiveView,
@@ -254,15 +264,17 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
         sessionID = response.webRTCSessionID
         webrtcManager.session_id_created(sessionID, self.dut_node_id)
 
-        _, answer = await peer.get_remote_answer()
+        _, answer = await self.handshake_step("Answer from the camera", peer.get_remote_answer(timeout_s=kWebRTCHandshakeStepS))
         peer.set_remote_answer(answer)
-        localCandidates = await peer.get_local_ice_candidates()
+        localCandidates = await self.handshake_step("local ICE candidates",
+                                                    peer.get_local_ice_candidates(timeout_s=kWebRTCHandshakeStepS))
         await self.send_single_cmd(
             cmd=webrtcp.Commands.ProvideICECandidates(
                 webRTCSessionID=sessionID,
                 ICECandidates=[Globals.Structs.ICECandidateStruct(candidate=c.candidate) for c in localCandidates]),
             endpoint=endpoint, payloadCapability=ChipDeviceCtrl.TransportPayloadCapability.LARGE_PAYLOAD)
-        _, remoteCandidates = await peer.get_remote_ice_candidates()
+        _, remoteCandidates = await self.handshake_step("ICE candidates from the camera",
+                                                        peer.get_remote_ice_candidates(timeout_s=kWebRTCHandshakeStepS))
         peer.set_remote_ice_candidates(remoteCandidates)
         asserts.assert_true(await peer.check_for_session_establishment(), "The WebRTC live view did not connect")
         return peer

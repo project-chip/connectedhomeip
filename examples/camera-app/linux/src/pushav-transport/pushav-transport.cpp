@@ -440,6 +440,13 @@ bool PushAVTransport::HandleTriggerDetected(
     uint64_t expectedGeneration = 0;
     {
         std::lock_guard<std::mutex> lock(mRecorderMutex);
+        // No clip starts during privacy, so a trigger then must not change the activation or blind period state.
+        if (mPausedForPrivacy.load())
+        {
+            ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy, ignoring trigger", mConnectionID);
+            return false;
+        }
+
         // Blind duration is considered in case of motion event only
         if (!mPreviousActivationByManualTrigger && !isManualTrigger &&
             InBlindPeriod(mBlindStartTime, mClipInfo.mBlindDurationS, now))
@@ -530,6 +537,11 @@ bool PushAVTransport::HandleTriggerDetected(
     }
 
     std::lock_guard<std::mutex> lock(mRecorderMutex);
+    if (mPausedForPrivacy.load())
+    {
+        ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy, ignoring trigger", mConnectionID);
+        return false;
+    }
     // Re-check state after the unlocked sink-reset window so a concurrent trigger restart, status change, or modify does
     // not cause us to destroy a newly started live recorder or emit a spurious extra session.
     if (mRecordingGeneration != expectedGeneration)
