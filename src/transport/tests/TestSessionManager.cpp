@@ -1793,7 +1793,11 @@ TEST_F(TestSessionManager, PortUnreachable_MatchesAcrossInterfaces)
     IPAddress addr;
     IPAddress::FromString("fe80::1", addr);
     Inet::InterfaceId ifid = FirstPresentInterface();
-    ASSERT_TRUE(ifid.IsPresent());
+    if (!ifid.IsPresent())
+    {
+        sessionManager.Shutdown();
+        GTEST_SKIP() << "No network interface to scope the session's address to";
+    }
     Transport::PeerAddress sessionPeer = Transport::PeerAddress::UDP(addr, kUnreachableTestPort1, ifid);
     Transport::PeerAddress icmpPeer    = Transport::PeerAddress::UDP(addr, kUnreachableTestPort1);
     ASSERT_NE(sessionPeer, icmpPeer); // they differ only by interface
