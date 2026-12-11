@@ -131,7 +131,8 @@ protected:
     CHIP_ERROR ReadPersisted(AttributeId id, T & value)
     {
         AttributePersistence persistence(mClusterContext.AttributePersistenceProvider());
-        return persistence.LoadNativeEndianValue(Path(id), value, value) ? CHIP_NO_ERROR
+        const T valueOnLoadFailure = value;
+        return persistence.LoadNativeEndianValue(Path(id), value, valueOnLoadFailure) ? CHIP_NO_ERROR
                                                                          : CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
     }
 

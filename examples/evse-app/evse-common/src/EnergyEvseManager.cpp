@@ -62,7 +62,7 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     DataModel::Nullable<uint32_t> tempChargingEnabledUntil;
     bool chargingEnabledUntilStored =
         persistence.LoadNativeEndianValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::ChargingEnabledUntil::Id),
-                                          tempChargingEnabledUntil, tempChargingEnabledUntil);
+                                          tempChargingEnabledUntil, DataModel::Nullable<uint32_t>());
     if (chargingEnabledUntilStored)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded ChargingEnabledUntil from NVM");
@@ -73,7 +73,7 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     DataModel::Nullable<uint32_t> tempDischargingEnabledUntil;
     bool dischargingEnabledUntilStored = persistence.LoadNativeEndianValue(
         ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::DischargingEnabledUntil::Id), tempDischargingEnabledUntil,
-        tempDischargingEnabledUntil);
+        DataModel::Nullable<uint32_t>());
     if (dischargingEnabledUntilStored)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded DischargingEnabledUntil from NVM");
@@ -97,7 +97,7 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
 
     int64_t tempMinimumChargeCurrent = 0;
     if (persistence.LoadNativeEndianValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MinimumChargeCurrent::Id),
-                                          tempMinimumChargeCurrent, tempMinimumChargeCurrent))
+                                          tempMinimumChargeCurrent, int64_t(0)))
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded MinimumChargeCurrent from NVM");
         ReturnErrorOnFailure(SetMinimumChargeCurrent(tempMinimumChargeCurrent));
@@ -107,7 +107,7 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     // attributes. They are written only by the enable, disable, and expiry paths.
     int64_t maximumChargingCurrent = 0;
     if (persistence.LoadNativeEndianValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumChargeCurrent::Id),
-                                          maximumChargingCurrent, maximumChargingCurrent))
+                                          maximumChargingCurrent, int64_t(0)))
     {
         VerifyOrReturnError(maximumChargingCurrent >= kMinimumChargeCurrentLimit, CHIP_ERROR_INVALID_ARGUMENT);
         mDelegate->mMaximumChargingCurrentLimitFromCommand = maximumChargingCurrent;
@@ -116,7 +116,7 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     int64_t maximumDischargingCurrent = 0;
     if (persistence.LoadNativeEndianValue(
             ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumDischargeCurrent::Id), maximumDischargingCurrent,
-            maximumDischargingCurrent))
+            int64_t(0)))
     {
         VerifyOrReturnError(maximumDischargingCurrent >= kMinimumChargeCurrentLimit, CHIP_ERROR_INVALID_ARGUMENT);
         mDelegate->mMaximumDischargingCurrentLimitFromCommand = maximumDischargingCurrent;
