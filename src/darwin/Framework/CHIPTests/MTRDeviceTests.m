@@ -8912,7 +8912,6 @@ static const unsigned kExpectedValueTestCachedValue = 3;
     return release;
 }
 
-
 #pragma mark - User commands ahead of queued reads
 
 // A read of an attribute the device has not cached, so that a read-through is queued (no subscription is set up).
