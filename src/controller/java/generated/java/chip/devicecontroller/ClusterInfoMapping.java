@@ -34904,7 +34904,7 @@ public class ClusterInfoMapping {
         .updateMotionZoneOptions((DefaultClusterCallback) callback
         , (Integer)
         commandArguments.get("connectionID")
-        , (Optional<ArrayList<ChipStructs.PushAvStreamTransportClusterTransportZoneOptionsStruct>>)
+        , (ArrayList<ChipStructs.PushAvStreamTransportClusterTransportZoneOptionsStruct>)
         commandArguments.get("motionZones")
         , (Optional<Integer>)
         commandArguments.get("motionSensitivity")
