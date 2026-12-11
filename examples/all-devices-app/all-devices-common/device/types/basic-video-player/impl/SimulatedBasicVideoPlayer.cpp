@@ -38,7 +38,7 @@ constexpr CharSpan kSupportedMimeTypes[] = { "video/mp4"_span, "image/jpeg"_span
 } // namespace
 
 SimulatedBasicVideoPlayer::SimulatedBasicVideoPlayer(const Context & context) :
-    BasicVideoPlayer(context, Delegates{ .onOff = *this, .mediaPlayback = *this, .keypadInput = mKeypadInputDelegate },
+    BasicVideoPlayer(context, Delegates{ .onOff = *this, .mediaPlayback = *this, .keypadInput = *this },
                      Config{ .onOffDefaults = { .onOff = true } })
 {}
 
@@ -359,15 +359,15 @@ Status SimulatedBasicVideoPlayer::HandleOfferFile(ScopedNodeId peer, const CharS
     return Status::UnsupportedCommand;
 }
 
-void SimulatedBasicVideoPlayer::KeypadInputDelegate::HandleSendKey(
+void SimulatedBasicVideoPlayer::HandleSendKey(
     CommandResponseHelper<Clusters::KeypadInput::Commands::SendKeyResponse::Type> & helper, const CECKeyCodeEnum & keyCode)
 {
     Clusters::KeypadInput::Commands::SendKeyResponse::Type response;
-    response.status = mPlayer.HandleKey(keyCode);
+    response.status = HandleKey(keyCode);
     LogErrorOnFailure(helper.Success(response));
 }
 
-uint32_t SimulatedBasicVideoPlayer::KeypadInputDelegate::GetFeatureMap(EndpointId endpoint)
+uint32_t SimulatedBasicVideoPlayer::GetKeypadInputFeatureMap(EndpointId endpoint)
 {
     using Clusters::KeypadInput::Feature;
     return to_underlying(Feature::kNavigationKeyCodes) | to_underlying(Feature::kLocationKeys) |

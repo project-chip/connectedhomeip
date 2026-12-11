@@ -178,7 +178,6 @@ TEST_F(TestKeypadInputCluster, SendKeyReturnsDelegateStatus)
     EXPECT_EQ(mClusterTester.GetCommandHandler().GetStatuses().size(), 1u);
 }
 
-// A delegate that returns without answering must still produce exactly one status for the command.
 TEST_F(TestKeypadInputCluster, SendKeyWithUndefinedKeyCodeReturnsConstraintError)
 {
     // 0x2D and 0x58 are gaps in CECKeyCodeEnum and 0x77 is past its last value. KeyCode is
@@ -193,6 +192,7 @@ TEST_F(TestKeypadInputCluster, SendKeyWithUndefinedKeyCodeReturnsConstraintError
     EXPECT_EQ(mDelegate.sendKeyCount, 0u);
 }
 
+// A delegate that returns without answering must still produce exactly one status for the command.
 TEST_F(TestKeypadInputCluster, SendKeyWithoutDelegateAnswerReturnsFailure)
 {
     mDelegate.reply = MockKeypadInputDelegate::Reply::kNothing;

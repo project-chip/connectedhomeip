@@ -22,6 +22,32 @@
 namespace chip {
 namespace app {
 
+namespace BasicVideoPlayerInternal {
+
+/// MediaPlayback::Delegate and KeypadInput::Delegate both declare GetFeatureMap(EndpointId), so a
+/// class that inherits both directly cannot return a different FeatureMap for each cluster. The
+/// adapters below forward GetFeatureMap to a method with a cluster-specific name.
+
+class MediaPlaybackDelegateAdapter : public Clusters::MediaPlayback::Delegate
+{
+public:
+    uint32_t GetFeatureMap(EndpointId endpoint) final { return GetMediaPlaybackFeatureMap(endpoint); }
+
+protected:
+    virtual uint32_t GetMediaPlaybackFeatureMap(EndpointId endpoint) = 0;
+};
+
+class KeypadInputDelegateAdapter : public Clusters::KeypadInput::Delegate
+{
+public:
+    uint32_t GetFeatureMap(EndpointId endpoint) final { return GetKeypadInputFeatureMap(endpoint); }
+
+protected:
+    virtual uint32_t GetKeypadInputFeatureMap(EndpointId endpoint) = 0;
+};
+
+} // namespace BasicVideoPlayerInternal
+
 /// Basic Video Player that keeps the playback state in memory and logs the keys it receives.
 ///
 /// CurrentState transitions. A blank cell means the state does not change.
@@ -41,7 +67,8 @@ namespace app {
 /// feature. AddFile stores only the file description: the file content is not fetched from the
 /// client. The stored files are kept in memory and are lost when the device restarts.
 class SimulatedBasicVideoPlayer : private Clusters::OnOffDelegate,
-                                  private Clusters::MediaPlayback::Delegate,
+                                  private BasicVideoPlayerInternal::MediaPlaybackDelegateAdapter,
+                                  private BasicVideoPlayerInternal::KeypadInputDelegateAdapter,
                                   private Clusters::MediaFileManagement::Delegate,
                                   public BasicVideoPlayer
 {
@@ -70,21 +97,6 @@ private:
         kStop,
     };
 
-    /// MediaPlayback::Delegate and KeypadInput::Delegate both declare GetFeatureMap(EndpointId), so one
-    /// class cannot implement both delegates and return a different FeatureMap for each cluster.
-    class KeypadInputDelegate : public Clusters::KeypadInput::Delegate
-    {
-    public:
-        explicit KeypadInputDelegate(SimulatedBasicVideoPlayer & player) : mPlayer(player) {}
-
-        void HandleSendKey(CommandResponseHelper<Clusters::KeypadInput::Commands::SendKeyResponse::Type> & helper,
-                           const Clusters::KeypadInput::CECKeyCodeEnum & keyCode) override;
-        uint32_t GetFeatureMap(EndpointId endpoint) override;
-
-    private:
-        SimulatedBasicVideoPlayer & mPlayer;
-    };
-
     struct StoredFile
     {
         uint64_t fileId    = 0;
@@ -103,7 +115,7 @@ private:
     void OnOffStartup(bool on) override;
     void OnOnOffChanged(bool on) override;
 
-    // MediaPlayback::Delegate
+    // MediaPlayback::Delegate, through MediaPlaybackDelegateAdapter
     Clusters::MediaPlayback::PlaybackStateEnum HandleGetCurrentState() override { return mPlaybackState; }
     uint64_t HandleGetStartTime() override { return 0; }
     uint64_t HandleGetDuration() override { return 0; }
@@ -131,7 +143,12 @@ private:
     bool HandleActivateAudioTrack(const CharSpan & trackId, const uint8_t & audioOutputIndex) override { return false; }
     bool HandleActivateTextTrack(const CharSpan & trackId) override { return false; }
     bool HandleDeactivateTextTrack() override { return false; }
-    uint32_t GetFeatureMap(EndpointId endpoint) override { return 0; }
+    uint32_t GetMediaPlaybackFeatureMap(EndpointId endpoint) override { return 0; }
+
+    // KeypadInput::Delegate, through KeypadInputDelegateAdapter
+    void HandleSendKey(CommandResponseHelper<Clusters::KeypadInput::Commands::SendKeyResponse::Type> & helper,
+                       const Clusters::KeypadInput::CECKeyCodeEnum & keyCode) override;
+    uint32_t GetKeypadInputFeatureMap(EndpointId endpoint) override;
 
     // MediaFileManagement::Delegate
     uint64_t GetTotalStorage() override { return kTotalStorageBytes; }
@@ -157,7 +174,6 @@ private:
     void SetPlaybackState(Clusters::MediaPlayback::PlaybackStateEnum state);
     Clusters::KeypadInput::StatusEnum HandleKey(Clusters::KeypadInput::CECKeyCodeEnum keyCode);
 
-    KeypadInputDelegate mKeypadInputDelegate{ *this };
     Clusters::MediaPlayback::PlaybackStateEnum mPlaybackState = Clusters::MediaPlayback::PlaybackStateEnum::kNotPlaying;
 
     LazyRegisteredServerCluster<Clusters::MediaFileManagementCluster> mMediaFileManagementCluster;
