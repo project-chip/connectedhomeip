@@ -139,6 +139,7 @@ PushAvStreamTransportManager::AllocatePushTransport(const TransportOptionsStruct
                     connectionID, static_cast<unsigned>(videoStreams.size()), static_cast<unsigned>(audioStreams.size()));
     mMediaController->RegisterTransport(mTransportMap[connectionID].get(), videoStreams, audioStreams);
     mMediaController->SetPreRollLength(mTransportMap[connectionID].get(), mTransportMap[connectionID].get()->GetPreRollLength());
+    AcquireStreams(connectionID, GetReferencedStreams(transportOptions));
 
     uint32_t newTransportBandwidthbps = 0;
     GetBandwidthForStreams(transportOptions.videoStreamID, transportOptions.audioStreamID, newTransportBandwidthbps);
@@ -197,10 +198,60 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
     mTotalUsedBandwidthbps -= mTransportMap[connectionID].get()->GetCurrentlyUsedBandwidthbps();
     mMediaController->UnregisterTransport(mTransportMap[connectionID].get());
     mTransportMap[connectionID]->ClearPersistedSessionNumber();
+    ReleaseStreams(connectionID);
     mTransportMap.erase(connectionID);
     mTransportOptionsMap.erase(connectionID);
 
     return Status::Success;
+}
+
+PushAvStreamTransportManager::ReferencedStreams
+PushAvStreamTransportManager::GetReferencedStreams(const TransportOptionsStruct & transportOptions)
+{
+    ReferencedStreams streams;
+
+    if (transportOptions.videoStreams.HasValue())
+    {
+        for (const auto & videoStream : transportOptions.videoStreams.Value())
+        {
+            streams.video.push_back(videoStream.videoStreamID);
+        }
+    }
+    else if (transportOptions.videoStreamID.HasValue() && !transportOptions.videoStreamID.Value().IsNull())
+    {
+        streams.video.push_back(transportOptions.videoStreamID.Value().Value());
+    }
+
+    if (transportOptions.audioStreams.HasValue())
+    {
+        for (const auto & audioStream : transportOptions.audioStreams.Value())
+        {
+            streams.audio.push_back(audioStream.audioStreamID);
+        }
+    }
+    else if (transportOptions.audioStreamID.HasValue() && !transportOptions.audioStreamID.Value().IsNull())
+    {
+        streams.audio.push_back(transportOptions.audioStreamID.Value().Value());
+    }
+
+    return streams;
+}
+
+void PushAvStreamTransportManager::AcquireStreams(uint16_t connectionID, ReferencedStreams streams)
+{
+    LogErrorOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(streams.audio, streams.video));
+    mReferencedStreams[connectionID] = std::move(streams);
+}
+
+void PushAvStreamTransportManager::ReleaseStreams(uint16_t connectionID)
+{
+    auto it = mReferencedStreams.find(connectionID);
+    VerifyOrReturn(it != mReferencedStreams.end());
+
+    LogErrorOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportReleaseAudioVideoStreams(it->second.audio, it->second.video));
+    mReferencedStreams.erase(it);
 }
 
 Protocols::InteractionModel::Status
@@ -240,6 +291,14 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                   connectionID, newTransportBandwidthbps, mTotalUsedBandwidthbps);
 
     mTransportOptionsMap[connectionID] = transportOptions;
+
+    ReferencedStreams streams = GetReferencedStreams(transportOptions);
+    auto previous             = mReferencedStreams.find(connectionID);
+    if (previous == mReferencedStreams.end() || !(previous->second == streams))
+    {
+        ReleaseStreams(connectionID);
+        AcquireStreams(connectionID, std::move(streams));
+    }
 
     ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
 
