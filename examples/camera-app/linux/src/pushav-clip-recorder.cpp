@@ -1497,7 +1497,7 @@ bool PushAVClipRecorder::GetRecorderStatus()
     return mRunning;
 }
 
-bool PushAVClipRecorder::TryUpdateMotionDetectedDurationS(uint16_t durationS)
+bool PushAVClipRecorder::TryUpdateMotionDetectedDurationS(uint32_t durationS)
 {
     std::lock_guard<std::mutex> lock(mQueueMutex);
     if (!GetRecorderStatus() || mDeinitializeRecorder.load())

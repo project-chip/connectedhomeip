@@ -262,33 +262,37 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
         upload_stream_id_1 = self.server.create_stream(SupportedIngestInterface.dash)
         self.server.update_expected_track_names(upload_stream_id_1, track_names)
 
-        cmaf_container_options = {
-            "containerType": pvcluster.Enums.ContainerFormatEnum.kCmaf,
-            "CMAFContainerOptions": {
-                "CMAFInterface": pvcluster.Enums.CMAFInterfaceEnum.kInterface2DASH,
-                "segmentDuration": 4000,
-                "chunkDuration": 2000,
-                "sessionGroup": 1,
-                "trackName": "media",
-            },
-        }
+        cmaf_container_options = pvcluster.Structs.ContainerOptionsStruct(
+            containerType=pvcluster.Enums.ContainerFormatEnum.kCmaf,
+            CMAFContainerOptions=pvcluster.Structs.CMAFContainerOptionsStruct(
+                CMAFInterface=pvcluster.Enums.CMAFInterfaceEnum.kInterface2DASH,
+                segmentDuration=4000,
+                chunkDuration=2000,
+                sessionGroup=1,
+                trackName="media",
+            ),
+        )
         allocate_resp_1 = await self.send_single_cmd(
             endpoint=endpoint,
             cmd=pvcluster.Commands.AllocatePushTransport(
-                transportOptions={
-                    "streamUsage": Globals.Enums.StreamUsageEnum.kRecording,
-                    "videoStreams": [{"videoStreamID": video_stream_id, "videoStreamName": "video"}],
-                    "audioStreams": [{"audioStreamID": audio_stream_id, "audioStreamName": "audio"}],
-                    "TLSEndpointID": self.tlsEndpointId,
-                    "url": f"https://{self.host_ip}:1234/streams/{upload_stream_id_1}/",
-                    "triggerOptions": {
-                        "triggerType": pvcluster.Enums.TransportTriggerTypeEnum.kCommand,
-                        "maxPreRollLen": 4000,
-                    },
-                    "ingestMethod": pvcluster.Enums.IngestMethodsEnum.kCMAFIngest,
-                    "containerOptions": cmaf_container_options,
-                    "expiryTime": self.DEFAULT_AV_TRANSPORT_EXPIRY_TIME_SEC,
-                }
+                transportOptions=pvcluster.Structs.TransportOptionsStruct(
+                    streamUsage=Globals.Enums.StreamUsageEnum.kRecording,
+                    videoStreams=[
+                        pvcluster.Structs.VideoStreamStruct(videoStreamID=video_stream_id, videoStreamName="video")
+                    ],
+                    audioStreams=[
+                        pvcluster.Structs.AudioStreamStruct(audioStreamID=audio_stream_id, audioStreamName="audio")
+                    ],
+                    TLSEndpointID=self.tlsEndpointId,
+                    url=f"https://{self.host_ip}:1234/streams/{upload_stream_id_1}/",
+                    triggerOptions=pvcluster.Structs.TransportTriggerOptionsStruct(
+                        triggerType=pvcluster.Enums.TransportTriggerTypeEnum.kCommand,
+                        maxPreRollLen=4000,
+                    ),
+                    ingestMethod=pvcluster.Enums.IngestMethodsEnum.kCMAFIngest,
+                    containerOptions=cmaf_container_options,
+                    expiryTime=self.DEFAULT_AV_TRANSPORT_EXPIRY_TIME_SEC,
+                )
             ),
         )
         connection_id_1 = allocate_resp_1.transportConfiguration.connectionID
@@ -303,12 +307,12 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
         event_callback = EventSubscriptionHandler(expected_cluster=pvcluster)
         await event_callback.start(self.default_controller, self.dut_node_id, endpoint)
         try:
-            time_control = {
-                "initialDuration": kInitialDurationS,
-                "augmentationDuration": 1,
-                "maxDuration": kInitialDurationS,
-                "blindDuration": 1,
-            }
+            time_control = pvcluster.Structs.TransportMotionTriggerTimeControlStruct(
+                initialDuration=kInitialDurationS,
+                augmentationDuration=1,
+                maxDuration=kInitialDurationS,
+                blindDuration=1,
+            )
             for iteration in range(kTriggerCount):
                 expected_session = iteration + 1
                 await self._send_with_busy_retry(
@@ -381,34 +385,38 @@ class TestPushAvCMAFSessionNumber(MatterTestCommissionedDevice, PAVSTTestBase, P
 
             pavst_features = await self.read_pavst_attribute_expect_success(endpoint, pvcluster.Attributes.FeatureMap)
             motion_initial_duration_sec = 60
-            motion_trigger_options = {
-                "triggerType": pvcluster.Enums.TransportTriggerTypeEnum.kMotion,
-                "motionZones": [],
-                "motionTimeControl": {
-                    "initialDuration": motion_initial_duration_sec,
-                    "augmentationDuration": 5,
-                    "maxDuration": motion_initial_duration_sec,
-                    "blindDuration": 1,
-                },
-                "maxPreRollLen": 4000,
-            }
+            motion_trigger_options = pvcluster.Structs.TransportTriggerOptionsStruct(
+                triggerType=pvcluster.Enums.TransportTriggerTypeEnum.kMotion,
+                motionZones=[],
+                motionTimeControl=pvcluster.Structs.TransportMotionTriggerTimeControlStruct(
+                    initialDuration=motion_initial_duration_sec,
+                    augmentationDuration=5,
+                    maxDuration=motion_initial_duration_sec,
+                    blindDuration=1,
+                ),
+                maxPreRollLen=4000,
+            )
             if not (pavst_features & pvcluster.Bitmaps.Feature.kPerZoneSensitivity):
-                motion_trigger_options["motionSensitivity"] = 5
+                motion_trigger_options.motionSensitivity = 5
 
             allocate_resp_2 = await self.send_single_cmd(
                 endpoint=endpoint,
                 cmd=pvcluster.Commands.AllocatePushTransport(
-                    transportOptions={
-                        "streamUsage": Globals.Enums.StreamUsageEnum.kRecording,
-                        "videoStreams": [{"videoStreamID": video_stream_id, "videoStreamName": "video"}],
-                        "audioStreams": [{"audioStreamID": audio_stream_id, "audioStreamName": "audio"}],
-                        "TLSEndpointID": self.tlsEndpointId,
-                        "url": f"https://{self.host_ip}:1234/streams/{upload_stream_id_2}/",
-                        "triggerOptions": motion_trigger_options,
-                        "ingestMethod": pvcluster.Enums.IngestMethodsEnum.kCMAFIngest,
-                        "containerOptions": cmaf_container_options,
-                        "expiryTime": self.DEFAULT_AV_TRANSPORT_EXPIRY_TIME_SEC,
-                    }
+                    transportOptions=pvcluster.Structs.TransportOptionsStruct(
+                        streamUsage=Globals.Enums.StreamUsageEnum.kRecording,
+                        videoStreams=[
+                            pvcluster.Structs.VideoStreamStruct(videoStreamID=video_stream_id, videoStreamName="video")
+                        ],
+                        audioStreams=[
+                            pvcluster.Structs.AudioStreamStruct(audioStreamID=audio_stream_id, audioStreamName="audio")
+                        ],
+                        TLSEndpointID=self.tlsEndpointId,
+                        url=f"https://{self.host_ip}:1234/streams/{upload_stream_id_2}/",
+                        triggerOptions=motion_trigger_options,
+                        ingestMethod=pvcluster.Enums.IngestMethodsEnum.kCMAFIngest,
+                        containerOptions=cmaf_container_options,
+                        expiryTime=self.DEFAULT_AV_TRANSPORT_EXPIRY_TIME_SEC,
+                    )
                 ),
             )
             connection_id_2 = allocate_resp_2.transportConfiguration.connectionID

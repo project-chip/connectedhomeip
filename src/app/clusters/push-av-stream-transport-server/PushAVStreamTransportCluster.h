@@ -82,7 +82,8 @@ public:
      * It will generate the appropriate PushTransportBegin event. If the connection was already removed from
      * CurrentConnections (e.g., on DeallocatePushTransport or ExpiryTime) before a queued start notification runs,
      * cmafSessionNumber must be supplied; PushTransportBegin is then emitted with ContainerType CMAF and that session
-     * number.
+     * number. When triggerType is Command, activationReason must be supplied (otherwise Status::ConstraintError is
+     * returned); for all other trigger types, activationReason is omitted from the event.
      *
      * @param connectionID The connection ID of the transport that started
      * @param triggerType The type of trigger that started the transport

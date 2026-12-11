@@ -2086,12 +2086,18 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportBeginEvent(
     const Optional<TriggerActivationReasonEnum> activationReason, const ContainerFormatEnum containerType,
     const Optional<uint64_t> cmafSessionNumber)
 {
+    // Per spec, ActivationReason is mandatory when TriggerType is Command and omitted otherwise.
+    if (triggerType == TransportTriggerTypeEnum::kCommand && !activationReason.HasValue())
+    {
+        ChipLogError(Zcl, "GeneratePushTransportBeginEvent: ActivationReason is required when TriggerType is Command");
+        return Status::ConstraintError;
+    }
+
     Events::PushTransportBegin::Type event;
     EventNumber eventNumber;
 
-    event.connectionID = connectionID;
-    event.triggerType  = triggerType;
-    // Per spec, ActivationReason SHALL only be present when TriggerType is Command.
+    event.connectionID     = connectionID;
+    event.triggerType      = triggerType;
     event.activationReason = (triggerType == TransportTriggerTypeEnum::kCommand) ? activationReason : NullOptional;
     event.containerType.SetValue(containerType);
     event.CMAFSessionNumber = (containerType == ContainerFormatEnum::kCmaf) ? cmafSessionNumber : NullOptional;

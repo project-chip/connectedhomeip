@@ -3203,7 +3203,9 @@ TEST_F(MockEventLogging, NotifyTransportEventsReportResolvedSessionAndActivation
     const uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
 
     // 1. Without a supplied session number, NotifyTransportStarted uses delegate's GetCMAFSessionNumber() (connectionID + 2000)
-    //    and retains ActivationReason when TriggerType == kCommand.
+    //    and retains ActivationReason when TriggerType == kCommand (rejecting missing ActivationReason for kCommand).
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional),
+              Status::ConstraintError);
     EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand,
                                              MakeOptional(TriggerActivationReasonEnum::kUserInitiated)),
               Status::Success);
@@ -3328,6 +3330,11 @@ TEST_F(MockEventLogging, NotifyTransportStoppedAfterDeallocationEmitsSuppliedCMA
         ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
         EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), 3u);
     }
+
+    // A Command start notification queued before deallocation still requires ActivationReason.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional,
+                                             MakeOptional(static_cast<uint64_t>(3))),
+              Status::ConstraintError);
 
     // A start notification queued before the deallocation also runs afterward with its recorded CMAFSessionNumber.
     EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand,

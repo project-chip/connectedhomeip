@@ -210,6 +210,10 @@ private:
     // SessionNumber of the current or most recent CMAF session; 0 until the first session starts. Persisted.
     std::atomic<uint64_t> mSessionNumber{ 0 };
 
+    // Monotonic counter incremented under mRecorderMutex on session start, status transition, or transport modification
+    // so HandleTriggerDetected can detect concurrent state changes across its unlocked sink-reset window.
+    uint64_t mRecordingGeneration = 0;
+
     // Leaf mutex for synchronizing recorder/uploader/session state (never acquire MediaController or PreRollBuffer locks inside).
     std::mutex mRecorderMutex;
 };
