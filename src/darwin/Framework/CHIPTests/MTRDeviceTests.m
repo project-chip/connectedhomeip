@@ -98,7 +98,6 @@ static MTRBaseDevice * GetConnectedDevice(void)
 - (void)asyncDispatchToMatterQueue:(dispatch_block_t)block errorHandler:(nullable MTRDeviceErrorHandler)errorHandler;
 @end
 
-
 @interface MTRDevice (ExpectedValueTests)
 // The value a read returns right now: the expected value if one is in effect, else the cached value.
 - (nullable NSDictionary<NSString *, id> *)_attributeValueDictionaryForAttributePath:(MTRAttributePath *)attributePath;
@@ -120,7 +119,6 @@ static NSMutableArray<NSDate *> * HoldDeviceWorkQueue(MTRDevice * device, NSTime
     [device.asyncWorkQueue enqueueWorkItem:holdItem description:@"Blocking work item"];
     return releaseTimes;
 }
-
 
 @interface MTRDeviceTests : MTRTestCase
 
@@ -8796,7 +8794,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     // Conservatively assume all-clusters-app has more than 100 attributes ready by MTRDevice by subscription establishment time (last count 1308)
     XCTAssertGreaterThan(values.count, 100);
 }
-
 
 #pragma mark - Expected value interval starts when the request is sent
 
