@@ -12,8 +12,8 @@ destination values and retains a source value when its destination write fails.
 Applications registering `EnergyEvseCluster` directly can invoke
 `MigrateEnergyEvseServerStorage` before startup when upgrading existing devices.
 
-The cluster restores settings and SessionID without invoking change callbacks
-or rewriting storage. Settings and SessionID setters persist changes before
+The cluster restores settings and SessionID without invoking change callbacks or
+rewriting storage. Settings and SessionID setters persist changes before
 updating memory or notifying the delegate. Setters called before startup only
 configure initial memory values; stored values take precedence at startup.
 
