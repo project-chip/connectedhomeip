@@ -22,6 +22,12 @@
 
 #pragma once
 
+#if defined(CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD_IMPL_CUSTOM) && !defined(EXTERNAL_NFC_ONBOARDING_PAYLOAD_MANAGER_IMPL_HEADER)
+#error                                                                                                                             \
+    "CHIP_NFC_ONBOARDING_PAYLOAD_IMPL_CUSTOM is enabled but EXTERNAL_NFC_ONBOARDING_PAYLOAD_MANAGER_IMPL_HEADER is not defined. " \
+    "Define it in chip_project_config.h."
+#endif // CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD_IMPL_CUSTOM && !defined(EXTERNAL_NFC_ONBOARDING_PAYLOAD_MANAGER_IMPL_HEADER)
+
 #include <cstddef>
 #include <cstdint>
 

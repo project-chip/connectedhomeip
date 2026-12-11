@@ -63,8 +63,8 @@ config CHIP_NFC_ONBOARDING_PAYLOAD_IMPL_CUSTOM
 	bool "Custom NFC onboarding payload implementation"
 	help
 	  Use CHIP_NFC_ONBOARDING_PAYLOAD without the in-tree nRF Connect T2T implementation.
-	  The application must provide NFCOnboardingPayloadManagerImpl and the NFCOnboardingPayloadMgr()
-	  singleton (see src/platform/nrfconnect/NFCOnboardingPayloadManagerImpl.h).
+	  Set EXTERNAL_NFC_ONBOARDING_PAYLOAD_MANAGER_IMPL_HEADER in chip_project_config.h and
+	  provide NFCOnboardingPayloadManagerImpl in the application.
 
 endchoice # CHIP_NFC_ONBOARDING_PAYLOAD_IMPL
 
@@ -96,8 +96,8 @@ config CHIP_NFC_BASED_COMMISSIONING_IMPL_CUSTOM
 	bool "Custom NFC based commissioning implementation"
 	help
 	  Use CHIP_NFC_BASED_COMMISSIONING without the in-tree nRF Connect T4T / NFCT implementation.
-	  The application must provide NFCCommissioningManagerImpl and the NFCCommissioningMgr()
-	  singleton (see src/platform/nrfconnect/NFCCommissioningManagerImpl.h).
+	  Set EXTERNAL_NFC_COMMISSIONING_MANAGER_IMPL_HEADER in chip_project_config.h and
+	  provide NFCCommissioningManagerImpl in the application.
 
 endchoice # CHIP_NFC_BASED_COMMISSIONING_IMPL
 

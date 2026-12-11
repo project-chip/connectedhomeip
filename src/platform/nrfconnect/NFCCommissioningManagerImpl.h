@@ -21,10 +21,15 @@
  *          nRF Connect SDK platforms.
  *
  *          nRF Connect SDK devices are Matter accessories: this implementation therefore only
- *          supports the Commissionee ("NFC Listener"/Tag) role of the NFC Transport Layer (NTL).
+ *          supports the Commissionee (NFC Tag) role of the NFC Transport Layer (NTL).
  */
 
 #pragma once
+
+#if defined(CONFIG_CHIP_NFC_BASED_COMMISSIONING_IMPL_CUSTOM) && !defined(EXTERNAL_NFC_COMMISSIONING_MANAGER_IMPL_HEADER)
+#error "CHIP_NFC_BASED_COMMISSIONING_IMPL_CUSTOM is enabled but EXTERNAL_NFC_COMMISSIONING_MANAGER_IMPL_HEADER is not defined. "     \
+    "Define it in chip_project_config.h."
+#endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_IMPL_CUSTOM && !defined(EXTERNAL_NFC_COMMISSIONING_MANAGER_IMPL_HEADER)
 
 #include <platform/internal/NFCCommissioningManager.h>
 
@@ -59,10 +64,11 @@ public:
 
     // ===== Members that implement virtual methods on NfcApplicationDelegate.
 
-    void SetNFCBase(Transport::NFCBase * nfcBase) override;
     bool CanSendToPeer(const Transport::PeerAddress & address) override;
     CHIP_ERROR SendToNfcTag(const Transport::PeerAddress & address, System::PacketBufferHandle && msgBuf) override;
-    bool HasOnboardingPayload() const
+    void SetNFCBase(Transport::NFCBase * nfcBase) override;
+
+    bool IsServingOnboardingPayload() const
     {
         return mHasOnboardingPayload && mRawIsoDepStarted && !mBlockMatterAidSelection && !mNfcEmulationPausedForFailSafe;
     }
@@ -74,9 +80,10 @@ public:
     CHIP_ERROR ConfigureOnboardingPayload();
 
     // Maximum size of the NDEF message (URI record) served by the NDEF Tag Application's NDEF
-    // file, and total size of that file (message plus its 2-byte NLEN length header).
+    // file, size of the file's NLEN length header, and total size of the file.
     static constexpr size_t kNdefMessageCapacity = 128;
-    static constexpr size_t kNdefFileBufferSize  = kNdefMessageCapacity + 2;
+    static constexpr size_t kNdefFileHeaderSize  = 2;
+    static constexpr size_t kNdefFileBufferSize  = kNdefMessageCapacity + kNdefFileHeaderSize;
 
 private:
     // ===== Members that implement the NFCCommissioningManager internal interface.
@@ -101,7 +108,7 @@ private:
     /** Starts NFC tag emulation if the device has no fabrics yet. Must run after the fabric table is loaded. */
     void StartNfcCommissioning();
 
-    static void ScheduledStartNfcCommissioning(intptr_t arg);
+    static void ScheduleStartNfcCommissioning(intptr_t arg);
 
     /** Logs that NFC Matter transport can accept a new session after fail-safe expiry. */
     void HandleFailSafeTimerExpired();
@@ -272,7 +279,7 @@ private:
 
     /**
      * Sends a chunk (up to 'le' bytes) of the currently buffered outgoing Matter message
-     * to the NFC reader, used to support large message transfers with APDU fragmenting.
+     * to the NFC reader, used to support large message transfers with response chaining.
      *
      * @param le The maximum number of bytes to send in this chunk.
      * @return 0 if successful, otherwise a negative error code. On failure the message stays buffered.
@@ -346,7 +353,7 @@ private:
     // handling. NLEN == 0 (the power-up default) is a valid empty-file state per the NFC Forum Type
     // 4 Tag specification.
     uint8_t mNdefFileBuffer[kNdefFileBufferSize] = { 0x00, 0x00 };
-    size_t mNdefFileLength                       = 2;
+    size_t mNdefFileLength                       = kNdefFileHeaderSize;
     std::atomic<bool> mHasOnboardingPayload      = false;
 
     // Incremented whenever the session state is reset, so that incoming messages queued for the Matter
