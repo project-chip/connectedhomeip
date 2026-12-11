@@ -15,6 +15,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+
 #include "AllDevicesAirQualitySensor.h"
 #include "SensorManagerCommon.h"
 
@@ -30,8 +31,9 @@ namespace {
 using namespace Clusters;
 
 template <ClusterId... ConcentrationClusters>
-class TelinkAirQualitySensor : public AirQualitySensor<TemperatureMeasurement::Id, RelativeHumidityMeasurement::Id,
-                                                       ConcentrationClusters...>, public TimerContext
+class TelinkAirQualitySensor
+    : public AirQualitySensor<TemperatureMeasurement::Id, RelativeHumidityMeasurement::Id, ConcentrationClusters...>,
+      public TimerContext
 {
     using Base = AirQualitySensor<TemperatureMeasurement::Id, RelativeHumidityMeasurement::Id, ConcentrationClusters...>;
 
@@ -96,7 +98,7 @@ private:
     static typename Base::Config MakeConfig()
     {
         typename Base::Config config;
-        auto & temperature = config.template Get<TemperatureMeasurement::Id>();
+        auto & temperature           = config.template Get<TemperatureMeasurement::Id>();
         temperature.minMeasuredValue = DataModel::MakeNullable<int16_t>(SensorMgr().GetMinMeasuredTempValue() * 100);
         temperature.maxMeasuredValue = DataModel::MakeNullable<int16_t>(SensorMgr().GetMaxMeasuredTempValue() * 100);
         ((config.template Get<ConcentrationClusters>().maxMeasured = DataModel::MakeNullable(1000.0f)), ...);
@@ -137,28 +139,24 @@ private:
         SetAirQuality(AirQuality::AirQualityEnum::kUnknown);
         LogErrorOnFailure(this->template GetCluster<CarbonDioxideConcentrationMeasurement::Id>()->SetMeasuredValue(
             DataModel::MakeNullable(0.0f)));
-        LogErrorOnFailure(this->template GetCluster<TemperatureMeasurement::Id>()->SetMeasuredValue(
-            DataModel::MakeNullable(temperature)));
+        LogErrorOnFailure(
+            this->template GetCluster<TemperatureMeasurement::Id>()->SetMeasuredValue(DataModel::MakeNullable(temperature)));
         // SensorManager returns humidity in percent, while Matter uses 0.01 percent units.
         LogErrorOnFailure(this->template GetCluster<RelativeHumidityMeasurement::Id>()->SetMeasuredValue(
             DataModel::MakeNullable<uint16_t>(humidity * 100)));
     }
 
     static constexpr System::Clock::Seconds16 kAirQualitySensorUpdateTimerPeriod = System::Clock::Seconds16(10);
-    inline static TelinkAirQualitySensor * sInstance = nullptr;
+    inline static TelinkAirQualitySensor * sInstance                             = nullptr;
 };
 
 using TelinkAirQualitySensorCo2 = TelinkAirQualitySensor<CarbonDioxideConcentrationMeasurement::Id>;
-using TelinkAirQualitySensorFull = TelinkAirQualitySensor<CarbonDioxideConcentrationMeasurement::Id,
-                                                        Pm25ConcentrationMeasurement::Id,
-                                                        TotalVolatileOrganicCompoundsConcentrationMeasurement::Id,
-                                                        CarbonMonoxideConcentrationMeasurement::Id,
-                                                        NitrogenDioxideConcentrationMeasurement::Id,
-                                                        OzoneConcentrationMeasurement::Id,
-                                                        FormaldehydeConcentrationMeasurement::Id,
-                                                        Pm1ConcentrationMeasurement::Id,
-                                                        Pm10ConcentrationMeasurement::Id,
-                                                        RadonConcentrationMeasurement::Id>;
+using TelinkAirQualitySensorFull =
+    TelinkAirQualitySensor<CarbonDioxideConcentrationMeasurement::Id, Pm25ConcentrationMeasurement::Id,
+                           TotalVolatileOrganicCompoundsConcentrationMeasurement::Id, CarbonMonoxideConcentrationMeasurement::Id,
+                           NitrogenDioxideConcentrationMeasurement::Id, OzoneConcentrationMeasurement::Id,
+                           FormaldehydeConcentrationMeasurement::Id, Pm1ConcentrationMeasurement::Id,
+                           Pm10ConcentrationMeasurement::Id, RadonConcentrationMeasurement::Id>;
 
 } // namespace
 

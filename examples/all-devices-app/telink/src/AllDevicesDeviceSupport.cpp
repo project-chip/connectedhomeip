@@ -24,7 +24,7 @@
 #if ALL_DEVICES_ENABLE_CONTACT_SENSOR
 #include "AllDevicesContactSensor.h"
 #endif
-#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT ||          \
     ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
 #include "AllDevicesLighting.h"
 #endif
@@ -71,8 +71,9 @@ void InitLightLevel(Clusters::LevelControlCluster & levelControl)
     if (levelControl.GetCurrentLevel().IsNull())
     {
         const BitMask<Clusters::LevelControl::OptionsBitmap> executeIfOff(Clusters::LevelControl::OptionsBitmap::kExecuteIfOff);
-        LogErrorOnFailure(levelControl.MoveToLevel(levelControl.GetMaxLevel(), DataModel::Nullable<uint16_t>(0), executeIfOff,
-                                                   executeIfOff).GetUnderlyingError());
+        LogErrorOnFailure(
+            levelControl.MoveToLevel(levelControl.GetMaxLevel(), DataModel::Nullable<uint16_t>(0), executeIfOff, executeIfOff)
+                .GetUnderlyingError());
     }
 }
 
@@ -90,7 +91,7 @@ void RegisterTelinkDevices([[maybe_unused]] NoHooksDeviceFactory & deviceFactory
 #if ALL_DEVICES_ENABLE_THERMOSTAT
     RegisterThermostat(deviceFactory, fabricTable, groupDataProvider, timerDelegate);
 #endif
-#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT ||          \
     ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
     RegisterLightingDevices(deviceFactory, groupDataProvider, fabricTable, timerDelegate, identifyDelegate);
 #endif
@@ -154,7 +155,7 @@ void HandleTelinkDeviceAction([[maybe_unused]] const std::string & deviceType, [
         return;
     }
 #endif
-#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || \
+#if ALL_DEVICES_ENABLE_ON_OFF_LIGHT || ALL_DEVICES_ENABLE_DIMMABLE_LIGHT || ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT ||          \
     ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
     HandleLightingAction();
 #endif

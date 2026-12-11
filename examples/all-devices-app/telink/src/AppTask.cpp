@@ -26,9 +26,8 @@ AppTask AppTask::sAppTask;
 
 CHIP_ERROR AppTask::Init(void)
 {
-    SetExampleButtonCallbacks([](AppEvent *) {
-        LogErrorOnFailure(PlatformMgr().ScheduleWork(chip::app::all_devices::HandleExampleAction, 0));
-    });
+    SetExampleButtonCallbacks(
+        [](AppEvent *) { LogErrorOnFailure(PlatformMgr().ScheduleWork(chip::app::all_devices::HandleExampleAction, 0)); });
     ReturnErrorOnFailure(InitCommonParts());
 
     return CHIP_NO_ERROR;

@@ -33,7 +33,7 @@ inline void SetLightOutput(bool on, uint8_t level)
 #if CONFIG_PWM || CONFIG_WS2812_STRIP_GPIO_TELINK
     // Match the legacy lighting and RGB output scaling.
     const uint32_t duty = on ? static_cast<uint32_t>(level) * 1000 / UINT8_MAX : 0U;
-    auto & pwmManager = PwmManager::getInstance();
+    auto & pwmManager   = PwmManager::getInstance();
     pwmManager.setPwm(PwmManager::EAppPwm_Red, duty);
 #else
     LedManager::getInstance().setLed(LedManager::EAppLed_App0, on && level != 0);

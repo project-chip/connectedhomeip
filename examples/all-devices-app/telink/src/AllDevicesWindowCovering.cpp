@@ -98,23 +98,21 @@ public:
     {
 #if CONFIG_PWM || CONFIG_WS2812_STRIP_GPIO_TELINK
         using Clusters::WindowCovering::Feature;
-        auto & cluster = WindowCoveringCluster();
+        auto & cluster      = WindowCoveringCluster();
         const auto features = cluster.GetFeatureMap();
-        const auto lift = features.Has(Feature::kPositionAwareLift) ? cluster.GetCurrentPositionLiftPercent100ths() :
-                                                                  DataModel::Nullable<Percent100ths>();
-        const auto tilt = features.Has(Feature::kPositionAwareTilt) ? cluster.GetCurrentPositionTiltPercent100ths() :
-                                                                  DataModel::Nullable<Percent100ths>();
+        const auto lift     = features.Has(Feature::kPositionAwareLift) ? cluster.GetCurrentPositionLiftPercent100ths()
+                                                                        : DataModel::Nullable<Percent100ths>();
+        const auto tilt     = features.Has(Feature::kPositionAwareTilt) ? cluster.GetCurrentPositionTiltPercent100ths()
+                                                                        : DataModel::Nullable<Percent100ths>();
         SetPositionOutput(PwmManager::EAppPwm_Red, lift.ValueOr(0));
         SetPositionOutput(PwmManager::EAppPwm_Green, tilt.ValueOr(0));
 #else
         SetLightOutput(IsMoving(), kMaxLightLevel);
 #endif
     }
+
 private:
-    bool IsMoving()
-    {
-        return WindowCoveringCluster().GetOperationalStatus().Raw() != 0;
-    }
+    bool IsMoving() { return WindowCoveringCluster().GetOperationalStatus().Raw() != 0; }
 #if CONFIG_PWM || CONFIG_WS2812_STRIP_GPIO_TELINK
     static void SetPositionOutput(PwmManager::EAppPwm output, Percent100ths position)
     {

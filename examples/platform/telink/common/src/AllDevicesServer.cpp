@@ -122,8 +122,8 @@ auto MakeRootNodeWithFeatures(CommonCaseDeviceServerInitParams & initParams, Dev
                               const typename Features::Context &... contexts)
 {
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
-    return std::make_unique<RootNodeWith<Features..., IcdFeature>>(MakeRootNodeContext(initParams, deviceInfoProvider),
-                                                                   contexts..., IcdFeature::Context{ *initParams.sessionKeystore });
+    return std::make_unique<RootNodeWith<Features..., IcdFeature>>(MakeRootNodeContext(initParams, deviceInfoProvider), contexts...,
+                                                                   IcdFeature::Context{ *initParams.sessionKeystore });
 #else
     return std::make_unique<RootNodeWith<Features...>>(MakeRootNodeContext(initParams, deviceInfoProvider), contexts...);
 #endif
@@ -138,11 +138,12 @@ CHIP_ERROR CreateAndRegisterRootNode(CommonCaseDeviceServerInitParams & initPara
 #endif
 #if CONFIG_CHIP_OTA_REQUESTOR
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFI
-    auto rootNode = MakeRootNodeWithFeatures<WifiFeature, OtaFeature>(initParams, *deviceInfoProvider,
-                                                                      WifiFeature::Context{
-                                                                          .wifiDriver = NetworkCommissioning::TelinkWiFiDriver::Instance(),
-                                                                      },
-                                                                      GetOTARequestorContext());
+    auto rootNode =
+        MakeRootNodeWithFeatures<WifiFeature, OtaFeature>(initParams, *deviceInfoProvider,
+                                                          WifiFeature::Context{
+                                                              .wifiDriver = NetworkCommissioning::TelinkWiFiDriver::Instance(),
+                                                          },
+                                                          GetOTARequestorContext());
 #elif CHIP_ENABLE_OPENTHREAD
     auto rootNode = MakeRootNodeWithFeatures<ThreadFeature, OtaFeature>(initParams, *deviceInfoProvider,
                                                                         ThreadFeature::Context{
@@ -153,7 +154,7 @@ CHIP_ERROR CreateAndRegisterRootNode(CommonCaseDeviceServerInitParams & initPara
     auto rootNode = MakeRootNodeWithFeatures<OtaFeature>(initParams, *deviceInfoProvider, GetOTARequestorContext());
 #endif
     auto * otaRootNode = rootNode.get();
-    gRootNodeDevice = std::move(rootNode);
+    gRootNodeDevice    = std::move(rootNode);
 #else
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFI
     gRootNodeDevice = MakeRootNodeWithFeatures<WifiFeature>(initParams, *deviceInfoProvider,
@@ -227,7 +228,7 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
     VerifyOrReturnError(created.device != nullptr, CHIP_ERROR_NO_MEMORY);
     ConsecutiveEndpointIdAllocator allocator(kDeviceEndpointId);
     ReturnErrorOnFailure(created.Register(allocator, *gDataModelProvider));
-    gConstructedDevice = std::move(created.device);
+    gConstructedDevice           = std::move(created.device);
     initParams.dataModelProvider = gDataModelProvider.get();
 
     return CHIP_NO_ERROR;
@@ -243,8 +244,8 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
     // Persist the device type before starting the server.
     if (persistDeviceType)
     {
-        ReturnErrorOnFailure(gInitParams->persistentStorageDelegate->SyncSetKeyValue(
-            kDeviceTypeStorageKey, deviceType.data(), static_cast<uint16_t>(deviceType.size())));
+        ReturnErrorOnFailure(gInitParams->persistentStorageDelegate->SyncSetKeyValue(kDeviceTypeStorageKey, deviceType.data(),
+                                                                                     static_cast<uint16_t>(deviceType.size())));
     }
 
     gDeviceType = deviceType;
@@ -259,8 +260,7 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
 #if CONFIG_CHIP_OTA_REQUESTOR
     VerifyOrDie(gOTARequestorCluster != nullptr);
     err = InitOTARequestor(*gOTARequestorCluster);
-    VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to initialize OTA requestor: %" CHIP_ERROR_FORMAT,
-                       err.Format());
+    VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to initialize OTA requestor: %" CHIP_ERROR_FORMAT, err.Format());
 #endif
     {
         auto & server = Server::GetInstance();

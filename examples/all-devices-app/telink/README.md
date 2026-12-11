@@ -10,19 +10,20 @@ hardware support use the common implementations, which may simulate device
 behavior.
 
 See the [All Devices App](../README.md) and the
-[supported device types](../docs/supported_device_types.md) for more information.
+[supported device types](../docs/supported_device_types.md) for more
+information.
 
 ## Supported boards
 
-| SoC | Board | Transport |
-| --- | --- | --- |
-| B91 | `tlsr9518adk80d` | Thread |
-| B92 | `tlsr9528a`, `tlsr9528a_retention` | Thread |
-| W91 | `tlsr9118bdk40d` | Wi-Fi |
-| TL322x | `tl3228x`, `tl3228x_retention` | Thread |
-| TL323x | `tl3238x`, `tl3238x_retention` | Thread |
-| TL521x | `tl5218x`, `tl5218x_retention` | Thread |
-| TL721x | `tl7218x`, `tl7218x_retention`, `tl7218x_ml7g`, `tl7218x_ml7m` | Thread |
+| SoC    | Board                                                          | Transport |
+| ------ | -------------------------------------------------------------- | --------- |
+| B91    | `tlsr9518adk80d`                                               | Thread    |
+| B92    | `tlsr9528a`, `tlsr9528a_retention`                             | Thread    |
+| W91    | `tlsr9118bdk40d`                                               | Wi-Fi     |
+| TL322x | `tl3228x`, `tl3228x_retention`                                 | Thread    |
+| TL323x | `tl3238x`, `tl3238x_retention`                                 | Thread    |
+| TL521x | `tl5218x`, `tl5218x_retention`                                 | Thread    |
+| TL721x | `tl7218x`, `tl7218x_retention`, `tl7218x_ml7g`, `tl7218x_ml7m` | Thread    |
 
 The table lists board targets, not tested device and board combinations. The
 available flash, RAM and peripherals depend on the board. Use a device-specific
@@ -62,10 +63,11 @@ west build -b tl7218x -d out/all-devices-custom examples/all-devices-app/telink 
     -DALL_DEVICES_DEFAULT_DEVICE=window-covering-curtain
 ```
 
-`ALL_DEVICES_ENABLED_DEVICES` controls which device implementations are included.
-`ALL_DEVICES_DEFAULT_DEVICE` selects the type to start when there is no stored
-selection. The default must be a registered type in the resulting firmware. An invalid
-default requires shell selection or a corrected build if the shell is disabled.
+`ALL_DEVICES_ENABLED_DEVICES` controls which device implementations are
+included. `ALL_DEVICES_DEFAULT_DEVICE` selects the type to start when there is
+no stored selection. The default must be a registered type in the resulting
+firmware. An invalid default requires shell selection or a corrected build if
+the shell is disabled.
 
 ### Flashing
 
@@ -114,9 +116,9 @@ If a stored type is not included in the firmware, erase persistent storage.
 
 ## Commissioning
 
-Use [CHIP Tool](../../chip-tool/README.md) to commission the device. The examples
-below use node ID `1234` and the default test PIN and discriminator. Use the
-onboarding information printed by your device if the credentials differ.
+Use [CHIP Tool](../../chip-tool/README.md) to commission the device. The
+examples below use node ID `1234` and the default test PIN and discriminator.
+Use the onboarding information printed by your device if the credentials differ.
 
 For Wi-Fi, set `SSID` and `PASSWORD` to your network credentials:
 
@@ -132,6 +134,7 @@ dataset in hexadecimal (without the `hex:` prefix):
 ```
 
 The root node is on endpoint 0. The examples below use the application endpoint
+
 1. Use the Descriptor cluster to inspect the endpoints and device types:
 
 ```bash
@@ -144,19 +147,19 @@ The root node is on endpoint 0. The examples below use the application endpoint
 The table lists device types with Telink-specific demo behavior. Use
 `devtype list` to check which types are included in a shell-enabled build.
 
-| Device type | Demo behavior |
-| --- | --- |
-| `on-off-light` | LED on/off |
-| `dimmable-light` | LED on/off and brightness |
-| `color-temperature-light` | Brightness and color temperature |
-| `extended-color-light` | Brightness and color control |
-| `window-covering` | Simulated lift and tilt with LED indication |
-| `contact-sensor` | Button-controlled contact state and LED indication |
-| `temperature-sensor` | Periodic temperature measurements |
+| Device type                                     | Demo behavior                                                                       |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `on-off-light`                                  | LED on/off                                                                          |
+| `dimmable-light`                                | LED on/off and brightness                                                           |
+| `color-temperature-light`                       | Brightness and color temperature                                                    |
+| `extended-color-light`                          | Brightness and color control                                                        |
+| `window-covering`                               | Simulated lift and tilt with LED indication                                         |
+| `contact-sensor`                                | Button-controlled contact state and LED indication                                  |
+| `temperature-sensor`                            | Periodic temperature measurements                                                   |
 | `air-quality-sensor`, `air-quality-sensor-full` | Temperature and humidity measurements, example air quality and concentration values |
-| `on-off-light-switch` | Sends Toggle commands to bound lights |
-| `thermostat` | Periodic local temperature updates |
-| `smoke-co-alarm` | Manual and remote self-test |
+| `on-off-light-switch`                           | Sends Toggle commands to bound lights                                               |
+| `thermostat`                                    | Periodic local temperature updates                                                  |
+| `smoke-co-alarm`                                | Manual and remote self-test                                                         |
 
 For each example, select the corresponding device type and commission it as
 described above. Factory reset before switching to another type.
@@ -193,8 +196,8 @@ For an extended color light:
 
 ### Window covering
 
-The `window-covering` type simulates lift and tilt movement. Other variants
-are available through `devtype list`.
+The `window-covering` type simulates lift and tilt movement. Other variants are
+available through `devtype list`.
 
 ```bash
 ./chip-tool windowcovering go-to-lift-percentage 5000 1234 1
@@ -230,8 +233,8 @@ indicates the contact state.
 ### Temperature sensor
 
 The sensor manager updates the Temperature Measurement cluster every five
-seconds. The Mars configuration uses the SHT3XD sensor; other configurations
-use simulated readings.
+seconds. The Mars configuration uses the SHT3XD sensor; other configurations use
+simulated readings.
 
 ```bash
 ./chip-tool temperaturemeasurement read measured-value 1234 1
@@ -247,9 +250,9 @@ To build for the B91 Mars board with OTA support:
 ### Air quality sensor
 
 Temperature and humidity are updated every ten seconds or when SW2 is pressed.
-The `air-quality-sensor-full` variant includes additional concentration clusters.
-Air quality and concentration values are for demonstration only; no gas or
-particulate sensor is used.
+The `air-quality-sensor-full` variant includes additional concentration
+clusters. Air quality and concentration values are for demonstration only; no
+gas or particulate sensor is used.
 
 ```bash
 ./chip-tool airquality read air-quality 1234 1
@@ -287,7 +290,8 @@ Press SW2 or send a SelfTestRequest command to run a self-test:
 ./chip-tool smokecoalarm subscribe test-in-progress 0 60 1234 1
 ```
 
-This is a demo of the Smoke CO Alarm cluster, not a smoke or CO detection device.
+This is a demo of the Smoke CO Alarm cluster, not a smoke or CO detection
+device.
 
 ## Retention builds
 
@@ -302,9 +306,9 @@ shell input.
 
 Single-device retention builds use the following device-specific ICD defaults:
 
-| Device type | Configuration |
-| --- | --- |
-| `smoke-co-alarm` | `CONFIG_CHIP_ICD_LIT_SUPPORT=y` |
+| Device type                             | Configuration                                          |
+| --------------------------------------- | ------------------------------------------------------ |
+| `smoke-co-alarm`                        | `CONFIG_CHIP_ICD_LIT_SUPPORT=y`                        |
 | `contact-sensor`, `on-off-light-switch` | Slow poll interval: 7500 ms; idle mode duration: 900 s |
 
 Use the factory reset button to clear commissioning data when the shell is not
@@ -319,8 +323,9 @@ Use the `ota` build option to enable the Matter OTA Requestor. For example:
 ```
 
 The OTA Requestor is on endpoint 0. The build generates `merged.bin` for initial
-flashing and `matter.ota` for the OTA Provider. Use an update image with a higher
-software version and the same device configuration.
+flashing and `matter.ota` for the OTA Provider. Use an update image with a
+higher software version and the same device configuration.
 
-See [OTA with Linux OTA Provider](../../lighting-app/telink/README.md#ota-with-linux-ota-provider)
+See
+[OTA with Linux OTA Provider](../../lighting-app/telink/README.md#ota-with-linux-ota-provider)
 for the provider setup and update procedure.

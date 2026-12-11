@@ -34,7 +34,7 @@ void UpdateContactSensorIndicator(DeviceInterface & device)
 
 void HandleContactSensorAction(DeviceInterface & device)
 {
-    auto & sensor = static_cast<BooleanStateSensor &>(device);
+    auto & sensor       = static_cast<BooleanStateSensor &>(device);
     auto & booleanState = sensor.BooleanState();
     booleanState.SetStateValue(!booleanState.GetStateValue());
     bool closed = booleanState.GetStateValue();

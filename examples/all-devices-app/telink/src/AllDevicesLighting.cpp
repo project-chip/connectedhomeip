@@ -83,6 +83,7 @@ public:
                       },
                       config)
     {}
+
 private:
     void OnOffStartup(bool on) override
     {
@@ -112,10 +113,10 @@ private:
 template <typename Light, typename Getter, typename... Args>
 DeviceRegistrationEntry MakeLightingDevice(Getter getter, Args &&... args)
 {
-    auto created = NoHooksDeviceFactory::MakeDevice<Light, DeviceRegistrationEntryOfConcreteType<Light>>(
-        std::forward<Args>(args)...);
-    auto * light = created.device.get();
-    created.afterDeviceRegistration = [light, getter]() { gOnOffCluster = &(light->*getter)(); };
+    auto created =
+        NoHooksDeviceFactory::MakeDevice<Light, DeviceRegistrationEntryOfConcreteType<Light>>(std::forward<Args>(args)...);
+    auto * light                       = created.device.get();
+    created.afterDeviceRegistration    = [light, getter]() { gOnOffCluster = &(light->*getter)(); };
     created.beforeDeviceUnregistration = []() { gOnOffCluster = nullptr; };
     return DeviceRegistrationEntry(std::move(created));
 }
@@ -154,29 +155,29 @@ private:
 
     void OnColorXYChanged(uint16_t x, uint16_t y, bool) override
     {
-        mXY = { x, y };
+        mXY        = { x, y };
         mColorMode = ColorMode::XY;
         UpdateLight();
     }
 
     void OnColorHSChanged(uint8_t hue, uint8_t sat, bool) override
     {
-        mHSV.h = hue;
-        mHSV.s = sat;
+        mHSV.h     = hue;
+        mHSV.s     = sat;
         mColorMode = ColorMode::HSV;
         UpdateLight();
     }
 
     void OnEnhancedHueChanged(uint16_t hue, bool) override
     {
-        mHSV.h = static_cast<uint8_t>(static_cast<uint32_t>(hue) * kMaxLightLevel / UINT16_MAX);
+        mHSV.h     = static_cast<uint8_t>(static_cast<uint32_t>(hue) * kMaxLightLevel / UINT16_MAX);
         mColorMode = ColorMode::HSV;
         UpdateLight();
     }
 
     void OnColorCTChanged(uint16_t mireds, bool) override
     {
-        mCT = { mireds };
+        mCT        = { mireds };
         mColorMode = ColorMode::CT;
         UpdateLight();
     }
@@ -194,12 +195,12 @@ private:
                 break;
             case ColorMode::HSV:
                 mHSV.v = mLevel;
-                rgb = HsvToRgb(mHSV);
+                rgb    = HsvToRgb(mHSV);
                 break;
             case ColorMode::CT:
                 if (mCT.ctMireds != 0)
                 {
-                    rgb = CTToRgb(mCT);
+                    rgb   = CTToRgb(mCT);
                     rgb.r = static_cast<uint8_t>(static_cast<uint32_t>(rgb.r) * mLevel / kMaxLightLevel);
                     rgb.g = static_cast<uint8_t>(static_cast<uint32_t>(rgb.g) * mLevel / kMaxLightLevel);
                     rgb.b = static_cast<uint8_t>(static_cast<uint32_t>(rgb.b) * mLevel / kMaxLightLevel);
@@ -215,12 +216,12 @@ private:
 #endif
     }
 
-    bool mOn = false;
-    uint8_t mLevel = 0;
+    bool mOn             = false;
+    uint8_t mLevel       = 0;
     ColorMode mColorMode = ColorMode::XY;
-    XyColor_t mXY = {};
-    HsvColor_t mHSV = {};
-    CtColor_t mCT = {};
+    XyColor_t mXY        = {};
+    HsvColor_t mHSV      = {};
+    CtColor_t mCT        = {};
 };
 
 template <typename Light>
@@ -228,14 +229,15 @@ class TelinkColorLight : private TelinkColorLightDriver, public Light
 {
 public:
     TelinkColorLight(const ColorLight::Context & context, Clusters::IdentifyDelegate & identifyDelegate) :
-        Light(ColorLight::Delegates{
-                  .onOff        = *this,
-                  .levelControl = *this,
-                  .effect       = *this,
-                  .color        = *this,
-                  .identify     = identifyDelegate,
-              },
-              context)
+        Light(
+            ColorLight::Delegates{
+                .onOff        = *this,
+                .levelControl = *this,
+                .effect       = *this,
+                .color        = *this,
+                .identify     = identifyDelegate,
+            },
+            context)
     {}
 };
 #endif
@@ -249,12 +251,13 @@ void RegisterLightingDevices(NoHooksDeviceFactory & deviceFactory, Credentials::
     gOnOffCluster = nullptr;
 #if ALL_DEVICES_ENABLE_ON_OFF_LIGHT
     deviceFactory.RegisterCreator("on-off-light", [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
-        return MakeLightingDevice<TelinkOnOffLight>(&OnOffLoad::OnOffCluster, TelinkOnOffLight::Context{
-            .groupDataProvider = groupDataProvider,
-            .fabricTable       = fabricTable,
-            .timerDelegate     = timerDelegate,
-            .identifyDelegate  = identifyDelegate,
-        });
+        return MakeLightingDevice<TelinkOnOffLight>(&OnOffLoad::OnOffCluster,
+                                                    TelinkOnOffLight::Context{
+                                                        .groupDataProvider = groupDataProvider,
+                                                        .fabricTable       = fabricTable,
+                                                        .timerDelegate     = timerDelegate,
+                                                        .identifyDelegate  = identifyDelegate,
+                                                    });
     });
 #endif
 #if ALL_DEVICES_ENABLE_DIMMABLE_LIGHT
@@ -271,29 +274,26 @@ void RegisterLightingDevices(NoHooksDeviceFactory & deviceFactory, Credentials::
     });
 #endif
 #if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT
-    deviceFactory.RegisterCreator("color-temperature-light",
-                                  [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
-        return MakeLightingDevice<TelinkColorLight<ColorTemperatureLight>>(
-            &ColorLight::GetOnOffCluster,
-            ColorLight::Context{
-                .groupDataProvider = groupDataProvider,
-                .fabricTable       = fabricTable,
-                .timerDelegate     = timerDelegate,
-            },
-            identifyDelegate);
-    });
+    deviceFactory.RegisterCreator(
+        "color-temperature-light", [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
+            return MakeLightingDevice<TelinkColorLight<ColorTemperatureLight>>(&ColorLight::GetOnOffCluster,
+                                                                               ColorLight::Context{
+                                                                                   .groupDataProvider = groupDataProvider,
+                                                                                   .fabricTable       = fabricTable,
+                                                                                   .timerDelegate     = timerDelegate,
+                                                                               },
+                                                                               identifyDelegate);
+        });
 #endif
 #if ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
-    deviceFactory.RegisterCreator("extended-color-light",
-                                  [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
-        return MakeLightingDevice<TelinkColorLight<ExtendedColorLight>>(
-            &ColorLight::GetOnOffCluster,
-            ColorLight::Context{
-                .groupDataProvider = groupDataProvider,
-                .fabricTable       = fabricTable,
-                .timerDelegate     = timerDelegate,
-            },
-            identifyDelegate);
+    deviceFactory.RegisterCreator("extended-color-light", [&groupDataProvider, &fabricTable, &timerDelegate, &identifyDelegate]() {
+        return MakeLightingDevice<TelinkColorLight<ExtendedColorLight>>(&ColorLight::GetOnOffCluster,
+                                                                        ColorLight::Context{
+                                                                            .groupDataProvider = groupDataProvider,
+                                                                            .fabricTable       = fabricTable,
+                                                                            .timerDelegate     = timerDelegate,
+                                                                        },
+                                                                        identifyDelegate);
     });
 #endif
 }
