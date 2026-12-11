@@ -229,6 +229,12 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
     requestArgs.audioStreams          = audioStreams;
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
 
+    std::vector<ICEServerInfo> iceServers;
+    if (args.iceServers.HasValue())
+    {
+        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
+    }
+
     if (transport == nullptr)
     {
         mWebrtcTransportMap[args.sessionId]                            = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
@@ -267,8 +273,6 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
 
     if (args.iceServers.HasValue())
     {
-        std::vector<ICEServerInfo> iceServers;
-        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
         transport->SetICEServers(iceServers);
     }
     else
