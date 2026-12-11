@@ -108,6 +108,8 @@ class DLL_EXPORT UDP : public Base
     };
 
 public:
+    ~UDP() override;
+
     /**
      * Initialize a UDP transport on a given port.
      *

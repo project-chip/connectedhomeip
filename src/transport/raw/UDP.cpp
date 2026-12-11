@@ -84,6 +84,12 @@ uint16_t UDP::GetBoundPort()
     return mUDPEndPoint->GetBoundPort();
 }
 
+UDP::~UDP()
+{
+    // A queued port-unreachable report can keep the endpoint alive past this object, so close it as Close() does.
+    Close();
+}
+
 void UDP::Close()
 {
     if (mUDPEndPoint)
