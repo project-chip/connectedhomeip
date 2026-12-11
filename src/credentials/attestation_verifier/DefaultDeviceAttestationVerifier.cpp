@@ -275,29 +275,6 @@ bool IsCsaCdRootCert(const ByteSpan & derCertBytes)
     return derCertBytes.data_equal(ByteSpan(gCdRootCert));
 }
 
-constexpr VendorId kCsaVendorId = static_cast<VendorId>(0xC5A0);
-
-// DCL lists vendor PAIs beside the CSA CD signing certificates, and both have the PAI format. A CD signing certificate
-// carries the CSA vendor ID and is issued by the CSA CD root, so a certificate with either is never taken for a vendor PAI.
-bool IsVendorPai(const ByteSpan & derCertBytes)
-{
-    VerifyOrReturnValue(VerifyAttestationCertificateFormat(derCertBytes, AttestationCertType::kPAI) == CHIP_NO_ERROR, false);
-
-    AttestationCertVidPid vidPid;
-    VerifyOrReturnValue(ExtractVIDPIDFromX509Cert(derCertBytes, vidPid) == CHIP_NO_ERROR, false);
-    VerifyOrReturnValue(vidPid.mVendorId.HasValue() && vidPid.mVendorId.Value() != kCsaVendorId, false);
-
-    uint8_t issuerKidBuf[kAuthorityKeyIdentifierLength];
-    MutableByteSpan issuerKid{ issuerKidBuf };
-    VerifyOrReturnValue(ExtractAKIDFromX509Cert(derCertBytes, issuerKid) == CHIP_NO_ERROR, false);
-
-    uint8_t csaCdRootKidBuf[kSubjectKeyIdentifierLength];
-    MutableByteSpan csaCdRootKid{ csaCdRootKidBuf };
-    VerifyOrReturnValue(ExtractSKIDFromX509Cert(ByteSpan(gCdRootCert), csaCdRootKid) == CHIP_NO_ERROR, false);
-
-    return !issuerKid.data_equal(csaCdRootKid);
-}
-
 struct TestAttestationTrustStore final : public ArrayAttestationTrustStore
 {
     TestAttestationTrustStore() : ArrayAttestationTrustStore(GetTestPaaRootStore().data(), GetTestPaaRootStore().size()) {}
@@ -934,23 +911,25 @@ bool CsaCdKeysTrustStore::IsCdTestKey(const ByteSpan & kid) const
     return kid.data_equal(ByteSpan{ gTestCdPubkeyKid });
 }
 
+CHIP_ERROR CsaCdKeysTrustStore::CheckExistingKey(const ByteSpan & kid, const Crypto::P256PublicKey & pubKey) const
+{
+    P256PublicKey existingKey;
+    ReturnErrorOnFailure(LookupVerifyingKey(kid, existingKey));
+    VerifyOrReturnError(existingKey.Matches(pubKey), CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(NotSpecified, "A different CD signing key already exists for this key identifier"));
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & kid, const Crypto::P256PublicKey & pubKey)
 {
     VerifyOrReturnError(kid.size() <= SingleKeyEntry::kMaxKidSize, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!kid.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
-    P256PublicKey existingKey;
-    if (LookupVerifyingKey(kid, existingKey) == CHIP_NO_ERROR)
-    {
-        if (!existingKey.Matches(pubKey))
-        {
-            ChipLogError(NotSpecified, "A different CD signing key already exists for this key identifier");
-            return CHIP_ERROR_INVALID_ARGUMENT;
-        }
-        return CHIP_NO_ERROR;
-    }
+    CHIP_ERROR err = CheckExistingKey(kid, pubKey);
+    VerifyOrReturnError(err == CHIP_ERROR_KEY_NOT_FOUND, err);
 
-    VerifyOrReturnError(mNumTrustedKeys != kMaxNumTrustedKeys, CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(mNumTrustedKeys != kMaxNumTrustedKeys, CHIP_ERROR_NO_MEMORY,
+                        ChipLogError(NotSpecified, "No free slot for another CD signing key"));
 
     auto & entry = mTrustedKeys[mNumTrustedKeys];
 
@@ -971,23 +950,19 @@ CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & derCertBytes)
     VerifyOrReturnError(CHIP_NO_ERROR == Crypto::ExtractSKIDFromX509Cert(derCertBytes, kidSpan), CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(CHIP_NO_ERROR == Crypto::ExtractPubkeyFromX509Cert(derCertBytes, pubKey), CHIP_ERROR_INVALID_ARGUMENT);
 
-    if (!IsCdTestKey(kidSpan))
-    {
-        // Verify cert against CSA CD root of trust.
-        CertificateChainValidationResult chainValidationResult;
-        CHIP_ERROR err = ValidateCertificateChain(gCdRootCert, sizeof(gCdRootCert), nullptr, 0, derCertBytes.data(),
-                                                  derCertBytes.size(), chainValidationResult);
-        if (err != CHIP_NO_ERROR || chainValidationResult != CertificateChainValidationResult::kSuccess)
-        {
-            if (IsVendorPai(derCertBytes))
-            {
-                ChipLogProgress(NotSpecified, "Skipping a vendor PAI given as a CD signing certificate");
-                return CHIP_NO_ERROR;
-            }
-            ChipLogError(NotSpecified, "A CD signing certificate does not chain to the CSA CD root");
-            return CHIP_ERROR_INVALID_ARGUMENT;
-        }
-    }
+    // A key that is already trusted needs no chain validation; this includes the self-signed test CD signing certificate.
+    CHIP_ERROR err = CheckExistingKey(kidSpan, pubKey);
+    VerifyOrReturnError(err == CHIP_ERROR_KEY_NOT_FOUND, err);
+
+    VerifyOrReturnError(!IsCsaCdRootCert(derCertBytes), CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(NotSpecified, "The CSA CD root is not a CD signing certificate"));
+
+    CertificateChainValidationResult chainValidationResult;
+    err = ValidateCertificateChain(gCdRootCert, sizeof(gCdRootCert), nullptr, 0, derCertBytes.data(), derCertBytes.size(),
+                                   chainValidationResult);
+    VerifyOrReturnError(err == CHIP_NO_ERROR && chainValidationResult == CertificateChainValidationResult::kSuccess,
+                        CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(NotSpecified, "A CD signing certificate does not chain to the CSA CD root"));
 
     return AddTrustedKey(kidSpan, pubKey);
 }

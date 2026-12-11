@@ -2243,7 +2243,7 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 // TODO: This might want to go in a separate test file, with some shared setup
 // across multiple tests, maybe.  Would need to factor out
 // startControllerWithRootKeys into a test helper.
-- (void)doTestControllerStartupWithCDCertificates:(NSArray<NSData *> *)cdCertificates error:(NSError * __autoreleasing *)error
+- (void)doTestControllerStartupWithCDCertificates:(NSArray<NSData *> *)cdCertificates
 {
     __auto_type * rootKeys = [[MTRTestKeys alloc] init];
     XCTAssertNotNil(rootKeys);
@@ -2253,6 +2253,7 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
     __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
 
+    NSError * error;
     MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
                                                          operationalKeys:operationalKeys
                                                                 fabricID:@(456)
@@ -2262,32 +2263,31 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
                                                           paramsModifier:^(MTRDeviceControllerExternalCertificateParameters * params) {
                                                               params.certificationDeclarationCertificates = cdCertificates;
                                                           }
-                                                                   error:error];
-    XCTAssertNil(controller);
+                                                                   error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
 }
 
-- (void)testControllerStartupReportsCDCertificateError
+- (void)testControllerStartupSkipsNonCSACDCertificate
 {
     __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
     XCTAssertNotNil(notCDSigningCert);
 
-    NSError * error;
-    [self doTestControllerStartupWithCDCertificates:@[ notCDSigningCert ] error:&error];
-    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
-    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
+    [self doTestControllerStartupWithCDCertificates:@[ notCDSigningCert ]];
 }
 
-- (void)testControllerStartupReportsCDCertificateErrorAfterValidCertificate
+- (void)testControllerStartupSkipsNonCSACDCertificateAfterValidCertificate
 {
     __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
     XCTAssertNotNil(cdSigningCert);
     __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
     XCTAssertNotNil(notCDSigningCert);
 
-    NSError * error;
-    [self doTestControllerStartupWithCDCertificates:@[ cdSigningCert, notCDSigningCert ] error:&error];
-    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
-    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
+    [self doTestControllerStartupWithCDCertificates:@[ cdSigningCert, notCDSigningCert ]];
 }
 
 - (void)testControllerStartupAcceptsRepeatedCSACertificate

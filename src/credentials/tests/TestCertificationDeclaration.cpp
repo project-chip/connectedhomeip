@@ -639,9 +639,10 @@ TEST(TestCertificationDeclaration, TestCD_DefaultCdTrustStore)
         EXPECT_EQ(CMS_Verify(ByteSpan(gUntrustedCd), pubKey, cdContentOut), CHIP_NO_ERROR);
     }
 
-    // Verify that untrusted certificate key cannot be added to the trust store.
+    // The key of the untrusted certificate was added directly above, so adding the certificate adds nothing and needs
+    // no chain validation. TestCD_TrustStoreRefusesUntrustedCertificate covers the certificate on its own.
     {
-        EXPECT_EQ(CHIP_ERROR_INVALID_ARGUMENT, trustStore.AddTrustedKey(ByteSpan(gUntrustedCdCert)));
+        EXPECT_EQ(trustStore.AddTrustedKey(ByteSpan(gUntrustedCdCert)), CHIP_NO_ERROR);
     }
 
     // Verify that trusted certificate key can be added to the trust store.
@@ -782,13 +783,12 @@ TEST(TestCertificationDeclaration, TestCD_TrustStoreKidCollisionRefused)
     EXPECT_TRUE(pubKey.Matches(compiledKey));
 }
 
-// A Product Attestation Intermediate is not a CD signing certificate. A PAI in the list of CD signing certificates, as a DCL
-// listing of intermediate certificates can carry, is skipped: it takes no slot and verifies no CD.
-TEST(TestCertificationDeclaration, TestCD_TrustStoreSkipsPai)
+// A Product Attestation Intermediate is not a CD signing certificate: it is refused and takes no slot.
+TEST(TestCertificationDeclaration, TestCD_TrustStoreRefusesPai)
 {
     CsaCdKeysTrustStore trustStore;
 
-    EXPECT_EQ(trustStore.AddTrustedKey(ByteSpan(gTestNetHelenOfTroyPaiCert)), CHIP_NO_ERROR);
+    EXPECT_EQ(trustStore.AddTrustedKey(ByteSpan(gTestNetHelenOfTroyPaiCert)), CHIP_ERROR_INVALID_ARGUMENT);
 
     uint8_t paiKidBuf[Crypto::kSubjectKeyIdentifierLength];
     MutableByteSpan paiKid(paiKidBuf);
@@ -808,8 +808,7 @@ TEST(TestCertificationDeclaration, TestCD_TrustStoreSkipsPai)
     EXPECT_EQ(trustStore.AddTrustedKey(keys[kCdKeySlots].Kid(), keys[kCdKeySlots].PublicKey()), CHIP_ERROR_NO_MEMORY);
 }
 
-// A CD signing certificate whose signature does not verify fails the load, even though it has the PAI format: it carries the
-// CSA vendor ID and names the CSA CD root as its issuer, so it is not taken for a vendor PAI.
+// A certificate naming the CSA CD root as its issuer whose signature does not verify is refused.
 TEST(TestCertificationDeclaration, TestCD_TrustStoreRefusesCorruptCdSigningCert)
 {
     uint8_t corruptCert[sizeof(gCdSigningCert001)];
@@ -820,10 +819,17 @@ TEST(TestCertificationDeclaration, TestCD_TrustStoreRefusesCorruptCdSigningCert)
     EXPECT_EQ(trustStore.AddTrustedKey(ByteSpan(corruptCert)), CHIP_ERROR_INVALID_ARGUMENT);
 }
 
-// A certificate that is neither a CD signing certificate nor a PAI is refused: here a PAA, which is a root.
+// A PAA is not a CD signing certificate.
 TEST(TestCertificationDeclaration, TestCD_TrustStoreRefusesPaa)
 {
     CsaCdKeysTrustStore trustStore;
 
     EXPECT_EQ(trustStore.AddTrustedKey(ByteSpan(gTestNetHelenOfTroyPaaCert)), CHIP_ERROR_INVALID_ARGUMENT);
+}
+
+TEST(TestCertificationDeclaration, TestCD_TrustStoreRefusesUntrustedCertificate)
+{
+    CsaCdKeysTrustStore trustStore;
+
+    EXPECT_EQ(trustStore.AddTrustedKey(ByteSpan(gUntrustedCdCert)), CHIP_ERROR_INVALID_ARGUMENT);
 }

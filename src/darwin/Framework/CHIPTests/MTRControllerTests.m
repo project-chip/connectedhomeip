@@ -748,12 +748,12 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
     XCTAssertFalse([factory isRunning]);
 }
 
-- (void)testControllerStartupReportsCertificationDeclarationCertificateError
+- (void)testControllerStartupSkipsNonCSACertificationDeclarationCertificate
 {
     __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
     XCTAssertNotNil(factory);
 
-    // A certificate that does not chain to the CSA CD root is not a valid CD signing certificate.
+    // A certificate that does not chain to the CSA CD root is skipped; startup still succeeds.
     __auto_type * notCDSigningCert = [MTRCertificates createRootCertificate:[[MTRTestKeys alloc] init] issuerID:nil fabricID:nil error:nil];
     XCTAssertNotNil(notCDSigningCert);
 
@@ -772,9 +772,12 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
 
     NSError * error;
     MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
-    XCTAssertNil(controller);
-    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
-    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
 
     [factory stopControllerFactory];
     XCTAssertFalse([factory isRunning]);
@@ -826,7 +829,7 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
     XCTAssertFalse([factory isRunning]);
 }
 
-- (void)testNewFabricControllerStartupReportsCDCertificateErrorAfterValidCertificate
+- (void)testNewFabricControllerStartupSkipsNonCSACDCertificateAfterValidCertificate
 {
     __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
     XCTAssertNotNil(factory);
@@ -851,9 +854,12 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
 
     NSError * error;
     MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
-    XCTAssertNil(controller);
-    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
-    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
 
     [factory stopControllerFactory];
     XCTAssertFalse([factory isRunning]);
@@ -894,7 +900,7 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
     XCTAssertFalse([factory isRunning]);
 }
 
-- (void)testExistingFabricControllerStartupReportsFactoryCDCertificateError
+- (void)testExistingFabricControllerStartupSkipsFactoryNonCSACDCertificate
 {
     __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
     XCTAssertNotNil(factory);
@@ -931,9 +937,12 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
 
     NSError * error;
     controller = [factory createControllerOnExistingFabric:params error:&error];
-    XCTAssertNil(controller);
-    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
-    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
 
     [factory stopControllerFactory];
     XCTAssertFalse([factory isRunning]);
