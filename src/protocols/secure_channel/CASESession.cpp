@@ -571,6 +571,10 @@ CHIP_ERROR CASESession::EstablishSession(SessionManager & sessionManager, Fabric
     mLocalMRPConfig           = MakeOptional(mrpLocalConfig.ValueOr(GetDefaultMRPConfig()));
 
     SuccessOrExit(err = mExchangeCtxt->UseSuggestedResponseTimeout(kExpectedSigma1ProcessingTime));
+    // A peer that acknowledges none of the Sigma1 transmissions has not received it. Report the timeout when the
+    // retransmissions run out, so the caller can try another address for the peer without waiting out the rest of the
+    // Sigma1 response timeout.
+    mExchangeCtxt->SetTimeOutWhenRetransmissionsExhausted(true);
     mPeerNodeId  = peerScopedNodeId.GetNodeId();
     mLocalNodeId = fabricInfo->GetNodeId();
 
