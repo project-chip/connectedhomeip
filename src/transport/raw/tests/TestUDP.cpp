@@ -505,12 +505,12 @@ TEST_F(TestUDP, PortUnreachableAfterCloseIsNotDelivered)
 
     // Hold a second reference to the sender's endpoint, as a report already queued for it would, so that closing the
     // transport does not free the endpoint.
-    // ForEachEndPoint takes a function pointer, so the visitor reaches the transport and the handle through statics.
-    static const void * sTransport;
+    // ForEachEndPoint takes a function pointer, so the visitor reaches the sender's port and the handle through statics.
+    static uint16_t sSenderPort;
     static Inet::UDPEndPointHandle sHeld;
-    sTransport = &udp;
+    sSenderPort = udp.GetBoundPort();
     mIOContext->GetUDPEndPointManager()->ForEachEndPoint([](const Inet::UDPEndPointHandle & endPoint) -> Loop {
-        if (endPoint->mAppState == sTransport)
+        if (endPoint->GetBoundPort() == sSenderPort)
         {
             sHeld = endPoint;
             return Loop::Break;
