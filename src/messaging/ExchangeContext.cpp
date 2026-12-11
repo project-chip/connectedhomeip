@@ -483,6 +483,15 @@ void ExchangeContext::OnRetransmissionsExhausted()
     {
         ChipLogError(ExchangeManager, "Failed to time out exchange " ChipLogFormatExchange " early: %" CHIP_ERROR_FORMAT,
                      ChipLogValueExchange(this), err.Format());
+        // StartTimer cancels the running response timer before it fails, so start the response timer again to keep
+        // the exchange from waiting for its response with no deadline.
+        err = StartResponseTimer();
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(ExchangeManager,
+                         "Failed to restart the response timer for exchange " ChipLogFormatExchange ": %" CHIP_ERROR_FORMAT,
+                         ChipLogValueExchange(this), err.Format());
+        }
     }
 }
 
