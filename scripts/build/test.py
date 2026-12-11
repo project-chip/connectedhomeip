@@ -27,8 +27,10 @@ SCRIPT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_ROOT not in sys.path:
     sys.path.insert(0, SCRIPT_ROOT)
 
-from builders.builder import OutDirLock  # noqa: E402
+from build.targets import BUILD_TARGETS  # noqa: E402
+from builders.builder import BuilderOptions, OutDirLock  # noqa: E402
 from builders.esp32 import ESP32_GENERATE_LOCK_KEY, Esp32App, Esp32Board, Esp32Builder  # noqa: E402
+from builders.host import HostBoard  # noqa: E402
 from runner import PrintOnlyRunner  # noqa: E402
 
 
@@ -174,6 +176,19 @@ class TestBuilder(unittest.TestCase):
         self.assertNotIn(ESP32_GENERATE_LOCK_KEY, lock.locked_keys)
         self.assertIn(os.path.join(root, all_clusters.ExamplePath), lock.locked_keys)
         self.assertIn(os.path.join(root, ota_requestor.ExamplePath), lock.locked_keys)
+
+    def test_host_release_variant_disables_debug_symbols(self):
+        def gn_args(name: str) -> list[str]:
+            target = next(t for t in BUILD_TARGETS if t.StringIntoTargetParts(name))
+            builder = target.Create(name, runner=PrintOnlyRunner(io.StringIO(), root='/TEST/BUILD/ROOT'),
+                                    repository_path='/TEST/BUILD/ROOT', output_prefix='/OUTPUT/DIR', verbose=False,
+                                    quiet=True, ninja_jobs=None, builder_options=BuilderOptions(),
+                                    output_dir_lock=OutDirLock())
+            return builder.GnBuildArgs()
+
+        native = f'{HostBoard.NATIVE.PlatformName()}-{HostBoard.NATIVE.BoardName()}'
+        self.assertNotIn('symbol_level=0', gn_args(f'{native}-light'))
+        self.assertIn('symbol_level=0', gn_args(f'{native}-light-release'))
 
 
 if __name__ == '__main__':
