@@ -77,7 +77,7 @@ ContentApp endpoints only exist when `CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED`
 is set. They never use the `SetDefaultDelegate()` value, even if
 `GetChannelDelegate()` returns null. Without a delegate, `FeatureMap` reports
 the value configured in ZAP, `ChannelList` is empty, `Lineup` and
-`CurrentChannel` are null, and all commands return a `Failure` status.
+`CurrentChannel` are null, and all accepted commands return a `Failure` status.
 
 `CurrentChannel` is present if it is enabled in the endpoint's ZAP configuration
 (or the dynamic endpoint declaration) when the cluster is created.
