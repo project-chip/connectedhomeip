@@ -166,7 +166,8 @@ private:
     CommandType mCommandType = CommandType::kUndefined;
     State mState             = State::Idle;
     std::atomic<bool> mMediaStopped{ false };
-    chip::app::Clusters::Globals::WebRTCEndReasonEnum mEndReason = chip::app::Clusters::Globals::WebRTCEndReasonEnum::kUnknownEnumValue;
+    chip::app::Clusters::Globals::WebRTCEndReasonEnum mEndReason =
+        chip::app::Clusters::Globals::WebRTCEndReasonEnum::kUnknownEnumValue;
 
     bool mSendICECandidatesAfterAnswer = false;
     HeldStreams mHeldStreams;
