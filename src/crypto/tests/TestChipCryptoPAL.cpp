@@ -78,6 +78,12 @@
 #include <mbedtls/memory_buffer_alloc.h>
 #endif
 
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL
+#include <openssl/bio.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#endif
+
 #if CHIP_CRYPTO_PSA
 #include <psa/crypto.h>
 extern "C" {
@@ -116,6 +122,70 @@ std::string StringJoin(const std::vector<std::string> & elements, const std::str
 
     return outStr;
 }
+
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL && defined(EVP_PKEY_ML_DSA_44) && defined(EVP_PKEY_ML_DSA_65)
+#include "MlDsaAttestationChain_test_vectors.h"
+
+std::vector<uint8_t> DerCertificateFromPem(const char * pem)
+{
+    std::vector<uint8_t> der;
+    BIO * bio                = BIO_new_mem_buf(pem, -1);
+    X509 * x509              = nullptr;
+    unsigned char * derBytes = nullptr;
+
+    if (bio == nullptr)
+    {
+        return der;
+    }
+
+    x509 = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+    if (x509 == nullptr)
+    {
+        BIO_free(bio);
+        return der;
+    }
+
+    const int derLen = i2d_X509(x509, &derBytes);
+    if (derLen <= 0)
+    {
+        X509_free(x509);
+        BIO_free(bio);
+        return der;
+    }
+
+    der.assign(derBytes, derBytes + derLen);
+
+    OPENSSL_free(derBytes);
+    X509_free(x509);
+    BIO_free(bio);
+    return der;
+}
+
+// One row of the specification's table of valid PQC Phase 1 algorithm combinations.
+struct MlDsaAttestationChain
+{
+    const char * description;
+    const char * paaPem;
+    const char * paiPem;
+    const char * dacPem;
+    ByteSpan dacPublicKey;
+};
+
+const MlDsaAttestationChain kMlDsaAttestationChains[] = {
+    { "ML-DSA-65 PAA, ML-DSA-65 PAI", kMlDsa65PaaPem, kMlDsa65PaiPem, kMlDsa65PaiDacPem, ByteSpan(kMlDsa65PaiDacPublicKey) },
+    { "ML-DSA-65 PAA, ML-DSA-44 PAI", kMlDsa65PaaPem, kMlDsa44PaiUnderMlDsa65PaaPem, kMlDsa44PaiUnderMlDsa65PaaDacPem,
+      ByteSpan(kMlDsa44PaiUnderMlDsa65PaaDacPublicKey) },
+    { "ML-DSA-65 PAA, P-256 PAI", kMlDsa65PaaPem, kP256PaiUnderMlDsa65PaaPem, kP256PaiUnderMlDsa65PaaDacPem,
+      ByteSpan(kP256PaiUnderMlDsa65PaaDacPublicKey) },
+    { "ML-DSA-44 PAA, ML-DSA-44 PAI", kMlDsa44PaaPem, kMlDsa44PaiPem, kMlDsa44PaiDacPem, ByteSpan(kMlDsa44PaiDacPublicKey) },
+    { "ML-DSA-44 PAA, P-256 PAI", kMlDsa44PaaPem, kP256PaiUnderMlDsa44PaaPem, kP256PaiUnderMlDsa44PaaDacPem,
+      ByteSpan(kP256PaiUnderMlDsa44PaaDacPublicKey) },
+};
+
+// The specification lists five valid PAA/PAI/DAC algorithm combinations for PQC Phase 1.
+static_assert(MATTER_ARRAY_SIZE(kMlDsaAttestationChains) == 5, "One chain per specified combination is expected");
+
+#endif
 
 // Helper class to verify that all mbedTLS heap objects are released at the end of a test.
 #if defined(MBEDTLS_MEMORY_DEBUG)
@@ -181,6 +251,20 @@ void AssertKeysEqual(SessionKeystore & keystore, HkdfKeyHandle & left, const Hkd
 
     EXPECT_EQ(memcmp(leftChallenge.ConstBytes(), rightChallenge.ConstBytes(), AttestationChallenge::Capacity()), 0);
 }
+
+// Signs a message using `signer` and validates the signature against the public key of `verifier`.
+void ExpectSignAndVerify(P256Keypair & signer, P256Keypair & verifier)
+{
+    const ByteSpan msg = ByteSpan::fromCharSpan("test message for ExpectSignAndVerify"_span);
+    P256ECDSASignature signature;
+    EXPECT_SUCCESS(signer.ECDSA_sign_msg(msg.data(), msg.size(), signature));
+    EXPECT_SUCCESS(verifier.Pubkey().ECDSA_validate_msg_signature(msg.data(), msg.size(), signature));
+}
+
+constexpr uint8_t kP256CurveOrder[] = { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+                                        0xff, 0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17,
+                                        0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51 };
+static_assert(sizeof(kP256CurveOrder) == kP256_PrivateKey_Length);
 
 } // namespace
   //
@@ -338,6 +422,21 @@ struct TestChipCryptoPAL : public ::testing::Test
     }
 };
 
+TEST_F(TestChipCryptoPAL, MlDsaCapabilitiesMatchOpenSslHeaders)
+{
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL && defined(EVP_PKEY_ML_DSA_44)
+    EXPECT_TRUE(IsMlDsa44Supported());
+#else
+    EXPECT_FALSE(IsMlDsa44Supported());
+#endif
+
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL && defined(EVP_PKEY_ML_DSA_65)
+    EXPECT_TRUE(IsMlDsa65Supported());
+#else
+    EXPECT_FALSE(IsMlDsa65Supported());
+#endif
+}
+
 TEST_F(TestChipCryptoPAL, TestAES_CTR_128CryptTestVectors)
 {
     HeapChecker heapChecker;
@@ -386,7 +485,8 @@ TEST_F(TestChipCryptoPAL, TestAES_CCM_128EncryptTestVectors)
 
         if (vector->result == CHIP_NO_ERROR)
         {
-            bool areCTsEqual  = memcmp(out_ct_ptr, vector->ct, vector->ct_len) == 0;
+            // memcmp() requires non-null pointers even when length is 0; out_ct_ptr is null for zero-length vectors.
+            bool areCTsEqual  = (vector->ct_len == 0) || (memcmp(out_ct_ptr, vector->ct, vector->ct_len) == 0);
             bool areTagsEqual = memcmp(out_tag.Get(), vector->tag, vector->tag_len) == 0;
             EXPECT_TRUE(areCTsEqual);
             EXPECT_TRUE(areTagsEqual);
@@ -431,7 +531,8 @@ TEST_F(TestChipCryptoPAL, TestAES_CCM_128DecryptTestVectors)
         EXPECT_EQ(err, vector->result);
         if (vector->result == CHIP_NO_ERROR)
         {
-            bool arePTsEqual = memcmp(vector->pt, out_pt_ptr, vector->pt_len) == 0;
+            // memcmp() requires non-null pointers even when length is 0; out_pt_ptr is null for zero-length vectors.
+            bool arePTsEqual = (vector->pt_len == 0) || (memcmp(vector->pt, out_pt_ptr, vector->pt_len) == 0);
             EXPECT_TRUE(arePTsEqual);
             if (!arePTsEqual)
             {
@@ -480,7 +581,8 @@ TEST_F(TestChipCryptoPAL, TestAES_CCM_128InPlaceEncryption)
         EXPECT_EQ(err, vector->result);
         if (vector->result == CHIP_NO_ERROR)
         {
-            bool areCTsEqual  = memcmp(inplace_buffer_ptr, vector->ct, vector->ct_len) == 0;
+            // memcmp() requires non-null pointers even when length is 0; inplace_buffer_ptr is null for zero-length vectors.
+            bool areCTsEqual  = (vector->ct_len == 0) || (memcmp(inplace_buffer_ptr, vector->ct, vector->ct_len) == 0);
             bool areTagsEqual = memcmp(out_tag.Get(), vector->tag, vector->tag_len) == 0;
             EXPECT_TRUE(areCTsEqual);
             EXPECT_TRUE(areTagsEqual);
@@ -532,7 +634,8 @@ TEST_F(TestChipCryptoPAL, TestAES_CCM_128InPlaceDecryption)
         EXPECT_EQ(err, vector->result);
         if (vector->result == CHIP_NO_ERROR)
         {
-            bool arePTsEqual = memcmp(vector->pt, inplace_buffer_ptr, vector->pt_len) == 0;
+            // memcmp() requires non-null pointers even when length is 0; inplace_buffer_ptr is null for zero-length vectors.
+            bool arePTsEqual = (vector->pt_len == 0) || (memcmp(vector->pt, inplace_buffer_ptr, vector->pt_len) == 0);
             EXPECT_TRUE(arePTsEqual);
             if (!arePTsEqual)
             {
@@ -1146,7 +1249,7 @@ TEST_F(TestChipCryptoPAL, TestHMAC_SHA256_RawKey)
         size_t out_length    = v.output_hash_length;
         chip::Platform::ScopedMemoryBuffer<uint8_t> out_buffer;
         out_buffer.Alloc(out_length);
-        EXPECT_TRUE(out_buffer);
+        ASSERT_TRUE(out_buffer);
         EXPECT_SUCCESS(mHMAC.HMAC_SHA256(v.key, v.key_length, v.message, v.message_length, out_buffer.Get(), v.output_hash_length));
         bool success = memcmp(v.output_hash, out_buffer.Get(), out_length) == 0;
         EXPECT_TRUE(success);
@@ -1372,6 +1475,102 @@ TEST_F(TestChipCryptoPAL, TestECDSA_ValidationFailIncorrectHashSignature)
     EXPECT_EQ(validation_error, CHIP_ERROR_INVALID_SIGNATURE);
 }
 
+// The vectors include signatures whose r or s starts with a zero byte, or has its top bit set. Those
+// take different paths when a backend converts the signature to DER before validating it.
+TEST_F(TestChipCryptoPAL, TestECDSA_ValidationTestVectors)
+{
+    HeapChecker heapChecker;
+
+    for (const auto & tv : ecdsa_det_test_vectors)
+    {
+        P256PublicKey public_key;
+        public_key.Bytes()[0] = 0x04;
+        memcpy(public_key.Bytes() + 1, tv.public_key_x, sizeof(tv.public_key_x));
+        memcpy(public_key.Bytes() + 1 + sizeof(tv.public_key_x), tv.public_key_y, sizeof(tv.public_key_y));
+
+        P256ECDSASignature signature;
+        memcpy(signature.Bytes(), tv.r, kP256_FE_Length);
+        memcpy(signature.Bytes() + kP256_FE_Length, tv.s, kP256_FE_Length);
+        ASSERT_SUCCESS(signature.SetLength(kP256_ECDSA_Signature_Length_Raw));
+
+        CharSpan message = CharSpan::fromCharString(tv.message);
+        EXPECT_SUCCESS(public_key.ECDSA_validate_msg_signature(Uint8::from_const_char(message.data()), message.size(), signature));
+
+        signature.Bytes()[kP256_ECDSA_Signature_Length_Raw - 1] ^= 0x01;
+        EXPECT_EQ(public_key.ECDSA_validate_msg_signature(Uint8::from_const_char(message.data()), message.size(), signature),
+                  CHIP_ERROR_INVALID_SIGNATURE);
+    }
+}
+
+// A signature with r or s equal to zero or to the curve order is never valid. These cases also cover the
+// ends of the raw to DER conversion: a zero integer, and the longest encoding.
+TEST_F(TestChipCryptoPAL, TestECDSA_ValidationFailsSignatureOutOfRange)
+{
+    HeapChecker heapChecker;
+
+    // Both halves of this signature have their top bit set, so replacing either with the curve order
+    // gives the longest DER encoding.
+    const auto & tv = ecdsa_det_test_vectors[0];
+    ASSERT_NE(tv.r[0] & 0x80, 0);
+    ASSERT_NE(tv.s[0] & 0x80, 0);
+
+    P256PublicKey public_key;
+    public_key.Bytes()[0] = 0x04;
+    memcpy(public_key.Bytes() + 1, tv.public_key_x, sizeof(tv.public_key_x));
+    memcpy(public_key.Bytes() + 1 + sizeof(tv.public_key_x), tv.public_key_y, sizeof(tv.public_key_y));
+    CharSpan message = CharSpan::fromCharString(tv.message);
+
+    static constexpr uint8_t kZero[kP256_FE_Length] = {};
+    struct
+    {
+        const uint8_t * r;
+        const uint8_t * s;
+    } const kCases[] = {
+        { kZero, kZero }, { kZero, tv.s }, { tv.r, kZero }, { kP256CurveOrder, tv.s }, { tv.r, kP256CurveOrder },
+    };
+
+    for (const auto & testCase : kCases)
+    {
+        P256ECDSASignature signature;
+        memcpy(signature.Bytes(), testCase.r, kP256_FE_Length);
+        memcpy(signature.Bytes() + kP256_FE_Length, testCase.s, kP256_FE_Length);
+        ASSERT_SUCCESS(signature.SetLength(kP256_ECDSA_Signature_Length_Raw));
+
+        EXPECT_EQ(public_key.ECDSA_validate_msg_signature(Uint8::from_const_char(message.data()), message.size(), signature),
+                  CHIP_ERROR_INVALID_SIGNATURE);
+    }
+}
+
+TEST_F(TestChipCryptoPAL, TestECDSA_ValidationFailsPublicKeyNotOnCurve)
+{
+    HeapChecker heapChecker;
+
+    // The generator with Y + 1, which is not on P-256. The signature is built over an all-zero hash so that
+    // ECDSA verification computes only on the curve that holds this point, where it succeeds. Validation must
+    // therefore fail only because the key is rejected.
+    static constexpr uint8_t kOffCurvePublicKey[kP256_PublicKey_Length] = {
+        0x04, 0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40, 0xf2,
+        0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96, 0x4f,
+        0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16, 0x2b, 0xce,
+        0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf6,
+    };
+    static constexpr uint8_t kSignatureForOffCurveKey[kP256_ECDSA_Signature_Length_Raw] = {
+        0xac, 0xad, 0x88, 0xae, 0x18, 0x5e, 0x90, 0x45, 0x1f, 0xce, 0x81, 0x6e, 0x5e, 0x80, 0x0d, 0x45,
+        0xde, 0xe7, 0x1f, 0x41, 0xed, 0x0c, 0xf7, 0x3b, 0x04, 0xfe, 0x1e, 0x09, 0x2c, 0xea, 0xf2, 0x27,
+        0x30, 0x0b, 0xd9, 0x04, 0xa4, 0xc7, 0xe9, 0x7d, 0xe9, 0xca, 0xe5, 0xfc, 0x3d, 0x18, 0x4e, 0x49,
+        0x65, 0xc0, 0x80, 0x0e, 0x6a, 0xf9, 0xab, 0xeb, 0xdf, 0x5d, 0x5b, 0x14, 0x59, 0xd2, 0x75, 0x69,
+    };
+    static constexpr uint8_t kZeroHash[kSHA256_Hash_Length] = {};
+
+    P256PublicKey offCurveKey(kOffCurvePublicKey);
+
+    P256ECDSASignature signature;
+    memcpy(signature.Bytes(), kSignatureForOffCurveKey, sizeof(kSignatureForOffCurveKey));
+    ASSERT_SUCCESS(signature.SetLength(sizeof(kSignatureForOffCurveKey)));
+
+    EXPECT_NE(offCurveKey.ECDSA_validate_hash_signature(kZeroHash, sizeof(kZeroHash), signature), CHIP_NO_ERROR);
+}
+
 TEST_F(TestChipCryptoPAL, TestECDSA_SigningMsgInvalidParams)
 {
     HeapChecker heapChecker;
@@ -1538,6 +1737,50 @@ TEST_F(TestChipCryptoPAL, TestECDH_EstablishSecret)
     EXPECT_TRUE(signatures_match);
 }
 
+// The PSA backend loads a serialized keypair for signing only, so that keypair cannot derive a secret.
+#if !CHIP_CRYPTO_PSA
+TEST_F(TestChipCryptoPAL, TestECDH_SampleInputVectors)
+{
+    HeapChecker heapChecker;
+
+    for (const auto & vector : ecdh_test_vectors)
+    {
+        P256Keypair keypair;
+        ASSERT_SUCCESS(keypair.HazardousOperationLoadKeypairFromRaw(ByteSpan(vector.local_pvt_key, vector.local_pvt_key_length),
+                                                                    ByteSpan(vector.local_pub_key, vector.local_pub_key_length)));
+
+        P256PublicKey remote_public_key;
+        ASSERT_EQ(vector.remote_pub_key_length, remote_public_key.Length());
+        memcpy(remote_public_key.Bytes(), vector.remote_pub_key, vector.remote_pub_key_length);
+
+        P256ECDHDerivedSecret secret;
+        ASSERT_SUCCESS(keypair.ECDH_derive_secret(remote_public_key, secret));
+        ASSERT_EQ(secret.Length(), vector.shared_secret_length);
+        EXPECT_EQ(memcmp(secret.ConstBytes(), vector.shared_secret, vector.shared_secret_length), 0);
+    }
+}
+#endif // !CHIP_CRYPTO_PSA
+
+TEST_F(TestChipCryptoPAL, TestECDH_RemotePublicKeyNotOnCurve)
+{
+    HeapChecker heapChecker;
+    Test_P256Keypair keypair;
+    ASSERT_SUCCESS(keypair.Initialize(ECPKeyTarget::ECDH));
+
+    // Correct length and SEC1 uncompressed-point marker, but (0, 0) is not on P-256, so decoding the
+    // remote key fails. Exercises the failure path of remote key decoding, which must release
+    // everything it allocated and publish no secret.
+    static constexpr uint8_t kPointNotOnCurve[kP256_PublicKey_Length] = { 0x04 };
+    P256PublicKey invalid_remote_public_key(kPointNotOnCurve);
+
+    P256ECDHDerivedSecret out_secret;
+    ASSERT_EQ(out_secret.Length(), 0u);
+
+    CHIP_ERROR err = keypair.ECDH_derive_secret(invalid_remote_public_key, out_secret);
+    EXPECT_NE(err, CHIP_NO_ERROR);
+    EXPECT_EQ(out_secret.Length(), 0u);
+}
+
 #if CHIP_CRYPTO_OPENSSL
 TEST_F(TestChipCryptoPAL, TestAddEntropySources)
 {
@@ -1560,7 +1803,7 @@ TEST_F(TestChipCryptoPAL, TestAddEntropySources)
     EXPECT_EQ(DRBG_get_bytes(buffer, sizeof(buffer)), CHIP_NO_ERROR);
     for (int i = 0; i < 5000 * 2; i++)
     {
-        (void) DRBG_get_bytes(buffer, sizeof(buffer));
+        EXPECT_SUCCESS(DRBG_get_bytes(buffer, sizeof(buffer)));
     }
     EXPECT_GT(gs_test_entropy_source_called, test_entropy_source_call_count);
 }
@@ -1676,12 +1919,14 @@ TEST_F(TestChipCryptoPAL, TestP256_InitializeFromBitsOrReject)
         P256SerializedKeypair actual;
         EXPECT_SUCCESS(keypair.Serialize(actual));
         EXPECT_TRUE(actual.Span().data_equal(expected.Span()));
-    }
 
-    static constexpr uint8_t kP256CurveOrder[] = { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
-                                                   0xff, 0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17,
-                                                   0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51 };
-    static_assert(sizeof(kP256CurveOrder) == kP256_PrivateKey_Length);
+        // Check that the initialized keypair is usable, by cross-checking
+        // signatures against a keypair deserialized from the test vector.
+        P256Keypair reference;
+        EXPECT_SUCCESS(reference.Deserialize(expected));
+        ExpectSignAndVerify(keypair, reference);
+        ExpectSignAndVerify(reference, keypair);
+    }
 
     // Test a few values around the curve order boundary. Values up to and including N-2 are valid.
     for (int ofs = -4; ofs < 2; ofs++)
@@ -2589,6 +2834,127 @@ TEST_F(TestChipCryptoPAL, TestX509_CertChainValidation)
     }
 }
 
+#if CHIP_CRYPTO_OPENSSL && !CHIP_CRYPTO_BORINGSSL && defined(EVP_PKEY_ML_DSA_44) && defined(EVP_PKEY_ML_DSA_65)
+// Every algorithm combination the specification lists as valid must be accepted; see
+// MlDsaAttestationChain_test_vectors.h for the table these chains come from.
+TEST_F(TestChipCryptoPAL, TestX509_MlDsaAttestationCertificateFormat)
+{
+    HeapChecker heapChecker;
+
+    for (const MlDsaAttestationChain & chain : kMlDsaAttestationChains)
+    {
+        SCOPED_TRACE(chain.description);
+
+        const std::vector<uint8_t> paaDer = DerCertificateFromPem(chain.paaPem);
+        const std::vector<uint8_t> paiDer = DerCertificateFromPem(chain.paiPem);
+        const std::vector<uint8_t> dacDer = DerCertificateFromPem(chain.dacPem);
+
+        ASSERT_FALSE(paaDer.empty());
+        ASSERT_FALSE(paiDer.empty());
+        ASSERT_FALSE(dacDer.empty());
+
+        EXPECT_EQ(VerifyAttestationCertificateFormat(ByteSpan(paaDer.data(), paaDer.size()), Crypto::AttestationCertType::kPAA),
+                  CHIP_NO_ERROR);
+        EXPECT_EQ(VerifyAttestationCertificateFormat(ByteSpan(paiDer.data(), paiDer.size()), Crypto::AttestationCertType::kPAI),
+                  CHIP_NO_ERROR);
+        EXPECT_EQ(VerifyAttestationCertificateFormat(ByteSpan(dacDer.data(), dacDer.size()), Crypto::AttestationCertType::kDAC),
+                  CHIP_NO_ERROR);
+    }
+}
+
+TEST_F(TestChipCryptoPAL, TestX509_StrongerThanIssuerRejected)
+{
+    HeapChecker heapChecker;
+
+    // A certificate must not carry a key stronger than the algorithm that signed it. Both of
+    // these are well-formed PAIs in every other respect, so only the strength rule rejects them.
+    const char * const strongerThanIssuer[] = { kMlDsa65PaiUnderMlDsa44PaaPem, kMlDsa65PaiUnderP256PaaPem };
+
+    for (const char * pem : strongerThanIssuer)
+    {
+        const std::vector<uint8_t> paiDer = DerCertificateFromPem(pem);
+        ASSERT_FALSE(paiDer.empty());
+
+        EXPECT_EQ(VerifyAttestationCertificateFormat(ByteSpan(paiDer.data(), paiDer.size()), Crypto::AttestationCertType::kPAI),
+                  CHIP_ERROR_INTERNAL);
+    }
+}
+
+TEST_F(TestChipCryptoPAL, TestX509_PaaKeyAndSignatureAlgorithmsMustMatch)
+{
+    HeapChecker heapChecker;
+
+    std::vector<uint8_t> paaDer = DerCertificateFromPem(kMlDsa44PaaPem);
+    ASSERT_FALSE(paaDer.empty());
+
+    // Change the two signature AlgorithmIdentifiers from ML-DSA-44 to ML-DSA-65 while leaving
+    // the subject public-key AlgorithmIdentifier as ML-DSA-44. Each OID is DER encoded as
+    // 2.16.840.1.101.3.4.3.17; the three occurrences are TBS signature, subject key, and outer
+    // signature, in that order.
+    constexpr uint8_t kMlDsa44OidDer[] = { 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11 };
+    std::vector<size_t> oidOffsets;
+    for (size_t offset = 0; offset + sizeof(kMlDsa44OidDer) <= paaDer.size(); ++offset)
+    {
+        if (memcmp(paaDer.data() + offset, kMlDsa44OidDer, sizeof(kMlDsa44OidDer)) == 0)
+        {
+            oidOffsets.push_back(offset);
+        }
+    }
+    ASSERT_EQ(oidOffsets.size(), 3u);
+
+    constexpr uint8_t kMlDsa65OidLastByte                   = 0x12;
+    paaDer[oidOffsets.front() + sizeof(kMlDsa44OidDer) - 1] = kMlDsa65OidLastByte;
+    paaDer[oidOffsets.back() + sizeof(kMlDsa44OidDer) - 1]  = kMlDsa65OidLastByte;
+
+    EXPECT_EQ(VerifyAttestationCertificateFormat(ByteSpan(paaDer.data(), paaDer.size()), Crypto::AttestationCertType::kPAA),
+              CHIP_ERROR_INTERNAL);
+}
+
+TEST_F(TestChipCryptoPAL, TestX509_MlDsaKeyedDacRejected)
+{
+    HeapChecker heapChecker;
+
+    // Every valid combination gives the DAC a P-256 key, so an otherwise conforming DAC
+    // that carries an ML-DSA key must fail the format check. This certificate differs from
+    // the accepted row 4 DAC only in its subject key algorithm: same issuer, same signature
+    // algorithm, same extensions.
+    const std::vector<uint8_t> dacDer = DerCertificateFromPem(kMlDsa44KeyedDacPem);
+    ASSERT_FALSE(dacDer.empty());
+
+    EXPECT_EQ(VerifyAttestationCertificateFormat(ByteSpan(dacDer.data(), dacDer.size()), Crypto::AttestationCertType::kDAC),
+              CHIP_ERROR_INTERNAL);
+}
+
+TEST_F(TestChipCryptoPAL, TestX509_MlDsaAttestationChainValidation)
+{
+    HeapChecker heapChecker;
+
+    for (const MlDsaAttestationChain & chain : kMlDsaAttestationChains)
+    {
+        SCOPED_TRACE(chain.description);
+
+        const std::vector<uint8_t> paaDer = DerCertificateFromPem(chain.paaPem);
+        const std::vector<uint8_t> paiDer = DerCertificateFromPem(chain.paiPem);
+        const std::vector<uint8_t> dacDer = DerCertificateFromPem(chain.dacPem);
+
+        ASSERT_FALSE(paaDer.empty());
+        ASSERT_FALSE(paiDer.empty());
+        ASSERT_FALSE(dacDer.empty());
+
+        CertificateChainValidationResult chainValidationResult = CertificateChainValidationResult::kInternalFrameworkError;
+        const CHIP_ERROR err = ValidateCertificateChain(paaDer.data(), paaDer.size(), paiDer.data(), paiDer.size(), dacDer.data(),
+                                                        dacDer.size(), chainValidationResult);
+
+        EXPECT_EQ(err, CHIP_NO_ERROR);
+        EXPECT_EQ(chainValidationResult, CertificateChainValidationResult::kSuccess);
+
+        P256PublicKey publicKey;
+        EXPECT_EQ(ExtractPubkeyFromX509Cert(ByteSpan(dacDer.data(), dacDer.size()), publicKey), CHIP_NO_ERROR);
+        EXPECT_TRUE(chain.dacPublicKey.data_equal(ByteSpan(publicKey.ConstBytes(), publicKey.Length())));
+    }
+}
+#endif
+
 TEST_F(TestChipCryptoPAL, TestX509_IssuingTimestampValidation)
 {
     using namespace TestCerts;
@@ -2867,6 +3233,89 @@ TEST_F(TestChipCryptoPAL, TestSerialNumber_x509Extraction)
     }
 }
 
+TEST_F(TestChipCryptoPAL, TestStripDerIntegerSignByte)
+{
+    struct TestCase
+    {
+        std::vector<uint8_t> derInteger;
+        std::vector<uint8_t> expected;
+    };
+
+    // clang-format off
+    const TestCase testCases[] = {
+        // DER INTEGER content          Expected
+        { {},                           {} },
+        { { 0x00 },                     { 0x00 } },
+        { { 0x01 },                     { 0x01 } },
+        { { 0x7F, 0x11 },               { 0x7F, 0x11 } },
+        { { 0x00, 0x80 },               { 0x80 } },
+        { { 0x00, 0xD4, 0x23, 0xCE },   { 0xD4, 0x23, 0xCE } },
+        { { 0xFB },                     { 0xFB } },
+        { { 0x00, 0x7F },               { 0x00, 0x7F } },
+    };
+    // clang-format on
+
+    for (const auto & testCase : testCases)
+    {
+        uint8_t buf[kMaxCertificateSerialNumberLength] = { 0 };
+        MutableByteSpan out(buf);
+        EXPECT_SUCCESS(StripDerIntegerSignByte(ByteSpan(testCase.derInteger.data(), testCase.derInteger.size()), out));
+        EXPECT_TRUE(out.data_equal(ByteSpan(testCase.expected.data(), testCase.expected.size())));
+    }
+
+    // A 20-byte value with its high bit set has 21 content octets and fits a 20-byte buffer.
+    uint8_t padded[kMaxCertificateSerialNumberLength + 1] = { 0x00, 0x8E };
+    uint8_t buf[kMaxCertificateSerialNumberLength]        = { 0 };
+    MutableByteSpan out(buf);
+    EXPECT_SUCCESS(StripDerIntegerSignByte(ByteSpan(padded), out));
+    EXPECT_EQ(out.size(), kMaxCertificateSerialNumberLength);
+    EXPECT_EQ(out.data()[0], 0x8E);
+
+    // 21 content octets without a sign byte do not fit.
+    uint8_t unpadded[kMaxCertificateSerialNumberLength + 1] = { 0x7F };
+    MutableByteSpan small(buf);
+    EXPECT_EQ(StripDerIntegerSignByte(ByteSpan(unpadded), small), CHIP_ERROR_BUFFER_TOO_SMALL);
+}
+
+TEST_F(TestChipCryptoPAL, TestSerialNumber_x509ExtractionHighBitSet)
+{
+    HeapChecker heapChecker;
+
+    const uint8_t expectedSerial8Bytes[]  = { 0x8e, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x07 };
+    const uint8_t expectedSerial20Bytes[] = { 0x8e, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x07, 0x18, 0x29,
+                                              0x3a, 0x4b, 0x5c, 0x6d, 0x7e, 0x8f, 0x90, 0xa1, 0xb2, 0xc3 };
+
+    struct TestCase
+    {
+        ByteSpan cert;
+        ByteSpan expectedSerialNumber;
+    };
+
+    const TestCase testCases[] = {
+        { ByteSpan(kDacSerialHighBit8Bytes), ByteSpan(expectedSerial8Bytes) },
+        { ByteSpan(kDacSerialHighBit20Bytes), ByteSpan(expectedSerial20Bytes) },
+    };
+
+    for (const auto & testCase : testCases)
+    {
+        EXPECT_SUCCESS(VerifyAttestationCertificateFormat(testCase.cert, AttestationCertType::kDAC));
+
+        uint8_t serialNumberBuf[kMaxCertificateSerialNumberLength] = { 0 };
+        MutableByteSpan serialNumber(serialNumberBuf);
+        EXPECT_SUCCESS(ExtractSerialNumberFromX509Cert(testCase.cert, serialNumber));
+        EXPECT_TRUE(serialNumber.data_equal(testCase.expectedSerialNumber));
+    }
+}
+
+TEST_F(TestChipCryptoPAL, TestSerialNumber_x509ExtractionTooLong)
+{
+    HeapChecker heapChecker;
+
+    uint8_t serialNumberBuf[kMaxCertificateSerialNumberLength] = { 0 };
+    MutableByteSpan serialNumber(serialNumberBuf);
+    EXPECT_EQ(ExtractSerialNumberFromX509Cert(ByteSpan(kDacSerial21Bytes), serialNumber), CHIP_ERROR_BUFFER_TOO_SMALL);
+}
+
 TEST_F(TestChipCryptoPAL, TestSubject_x509Extraction)
 {
     using namespace TestCerts;
@@ -3050,42 +3499,42 @@ TEST_F(TestChipCryptoPAL, TestVIDPID_StringExtraction)
     // clang-format off
     const TestCase kTestCases[] = {
         // Matter VID/PID Attribute examples:
-        { DNAttrType::kMatterVID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute01), strlen(sTestMatterAttribute01)), true, false, chip::VendorId::TestVendor1, 0x0000, CHIP_NO_ERROR },
-        { DNAttrType::kMatterVID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute02), strlen(sTestMatterAttribute02)), true, false, chip::VendorId::Common, 0x0000, CHIP_NO_ERROR },
-        { DNAttrType::kMatterPID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute03), strlen(sTestMatterAttribute03)), false, true, chip::VendorId::NotSpecified, 0xABCD, CHIP_NO_ERROR },
-        { DNAttrType::kMatterPID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute04), strlen(sTestMatterAttribute04)), false, true, chip::VendorId::NotSpecified, 0xD90F, CHIP_NO_ERROR },
+        { DNAttrType::kMatterVID, ByteSpan::fromCharString(sTestMatterAttribute01), true, false, chip::VendorId::TestVendor1, 0x0000, CHIP_NO_ERROR },
+        { DNAttrType::kMatterVID, ByteSpan::fromCharString(sTestMatterAttribute02), true, false, chip::VendorId::Common, 0x0000, CHIP_NO_ERROR },
+        { DNAttrType::kMatterPID, ByteSpan::fromCharString(sTestMatterAttribute03), false, true, chip::VendorId::NotSpecified, 0xABCD, CHIP_NO_ERROR },
+        { DNAttrType::kMatterPID, ByteSpan::fromCharString(sTestMatterAttribute04), false, true, chip::VendorId::NotSpecified, 0xD90F, CHIP_NO_ERROR },
         // Matter VID/PID Attribute error cases:
-        { DNAttrType::kMatterVID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute05), strlen(sTestMatterAttribute05)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterPID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute06), strlen(sTestMatterAttribute06)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterVID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute07), strlen(sTestMatterAttribute07)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterPID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute08), strlen(sTestMatterAttribute08)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterVID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute09), strlen(sTestMatterAttribute09)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterPID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute10), strlen(sTestMatterAttribute10)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterVID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute11), strlen(sTestMatterAttribute11)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterPID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute12), strlen(sTestMatterAttribute12)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterVID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute13), strlen(sTestMatterAttribute13)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kMatterPID, ByteSpan(reinterpret_cast<const uint8_t *>(sTestMatterAttribute14), strlen(sTestMatterAttribute14)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterVID, ByteSpan::fromCharString(sTestMatterAttribute05), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterPID, ByteSpan::fromCharString(sTestMatterAttribute06), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterVID, ByteSpan::fromCharString(sTestMatterAttribute07), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterPID, ByteSpan::fromCharString(sTestMatterAttribute08), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterVID, ByteSpan::fromCharString(sTestMatterAttribute09), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterPID, ByteSpan::fromCharString(sTestMatterAttribute10), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterVID, ByteSpan::fromCharString(sTestMatterAttribute11), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterPID, ByteSpan::fromCharString(sTestMatterAttribute12), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterVID, ByteSpan::fromCharString(sTestMatterAttribute13), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kMatterPID, ByteSpan::fromCharString(sTestMatterAttribute14), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
         // Common Name (CN) VID/PID encoding examples:
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute01), strlen(sTestCNAttribute01)), true, false, chip::VendorId::TestVendor1, 0, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute02), strlen(sTestCNAttribute02)), true, false, static_cast<chip::VendorId>(0x002A), 0, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute03), strlen(sTestCNAttribute03)), false, true, chip::VendorId::NotSpecified, 0xC20A, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute04), strlen(sTestCNAttribute04)), false, true, chip::VendorId::NotSpecified, 0x03A5, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute05), strlen(sTestCNAttribute05)), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute06), strlen(sTestCNAttribute06)), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute07), strlen(sTestCNAttribute07)), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute08), strlen(sTestCNAttribute08)), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute01), true, false, chip::VendorId::TestVendor1, 0, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute02), true, false, static_cast<chip::VendorId>(0x002A), 0, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute03), false, true, chip::VendorId::NotSpecified, 0xC20A, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute04), false, true, chip::VendorId::NotSpecified, 0x03A5, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute05), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute06), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute07), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute08), true, true, chip::VendorId::TestVendor1, 0x00B1, CHIP_NO_ERROR },
         // Common Name (CN) VID/PID encoding error cases:
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute09), strlen(sTestCNAttribute09)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute10), strlen(sTestCNAttribute10)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute11), strlen(sTestCNAttribute11)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute12), strlen(sTestCNAttribute12)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute09), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute10), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute11), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute12), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
         // Common Name (CN) VID/PID encoding additional cases:
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute13), strlen(sTestCNAttribute13)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute14), strlen(sTestCNAttribute14)), true, true, chip::VendorId::TestVendor1, 0xFE67, CHIP_NO_ERROR },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute15), strlen(sTestCNAttribute15)), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
-        { DNAttrType::kCommonName, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute16), strlen(sTestCNAttribute16)), true, true, chip::VendorId::TestVendor1, 0xFE67, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute13), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute14), true, true, chip::VendorId::TestVendor1, 0xFE67, CHIP_NO_ERROR },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute15), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_WRONG_CERT_DN },
+        { DNAttrType::kCommonName, ByteSpan::fromCharString(sTestCNAttribute16), true, true, chip::VendorId::TestVendor1, 0xFE67, CHIP_NO_ERROR },
         // Other input combinations:
-        { DNAttrType::kUnspecified, ByteSpan(reinterpret_cast<const uint8_t *>(sTestCNAttribute15), strlen(sTestCNAttribute15)), false, false, chip::VendorId::NotSpecified, 0, CHIP_NO_ERROR },
+        { DNAttrType::kUnspecified, ByteSpan::fromCharString(sTestCNAttribute15), false, false, chip::VendorId::NotSpecified, 0, CHIP_NO_ERROR },
         { DNAttrType::kCommonName, ByteSpan(), false, false, chip::VendorId::NotSpecified, 0, CHIP_ERROR_INVALID_ARGUMENT },
     };
     // clang-format on

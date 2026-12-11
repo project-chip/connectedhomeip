@@ -49,6 +49,15 @@ void CameraAVStreamManager::SetCameraDeviceHAL(CameraDeviceInterface * aCameraDe
     mCameraDeviceHAL = aCameraDeviceHAL;
 }
 
+void CameraAVStreamManager::SyncCurrentFrameRateFromHAL()
+{
+    if (GetCameraAVStreamManagementCluster() != nullptr && mCameraDeviceHAL != nullptr)
+    {
+        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
+            mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+    }
+}
+
 CHIP_ERROR CameraAVStreamManager::ValidateStreamUsage(StreamUsageEnum streamUsage, Optional<std::vector<uint16_t>> & videoStreams,
                                                       Optional<std::vector<uint16_t>> & audioStreams)
 {
@@ -146,13 +155,29 @@ CHIP_ERROR CameraAVStreamManager::ValidateStreamUsage(StreamUsageEnum streamUsag
 const std::vector<chip::app::Clusters::CameraAvStreamManagement::VideoStreamStruct> &
 CameraAVStreamManager::GetAllocatedVideoStreams() const
 {
-    return GetCameraAVStreamManagementCluster()->GetAllocatedVideoStreams();
+    auto * cluster = GetCameraAVStreamManagementCluster();
+    if (cluster == nullptr)
+    {
+        ChipLogError(Camera, "CameraAVStreamManagementCluster is null in GetAllocatedVideoStreams");
+        static const std::vector<chip::app::Clusters::CameraAvStreamManagement::VideoStreamStruct> kEmptyVideoStreams;
+        return kEmptyVideoStreams;
+    }
+
+    return cluster->GetAllocatedVideoStreams();
 }
 
 const std::vector<chip::app::Clusters::CameraAvStreamManagement::AudioStreamStruct> &
 CameraAVStreamManager::GetAllocatedAudioStreams() const
 {
-    return GetCameraAVStreamManagementCluster()->GetAllocatedAudioStreams();
+    auto * cluster = GetCameraAVStreamManagementCluster();
+    if (cluster == nullptr)
+    {
+        ChipLogError(Camera, "CameraAVStreamManagementCluster is null in GetAllocatedAudioStreams");
+        static const std::vector<chip::app::Clusters::CameraAvStreamManagement::AudioStreamStruct> kEmptyAudioStreams;
+        return kEmptyAudioStreams;
+    }
+
+    return cluster->GetAllocatedAudioStreams();
 }
 
 void CameraAVStreamManager::GetBandwidthForStreams(const Optional<DataModel::Nullable<uint16_t>> & videoStreamId,
@@ -161,10 +186,18 @@ void CameraAVStreamManager::GetBandwidthForStreams(const Optional<DataModel::Nul
 {
 
     outBandwidthbps = 0;
+
+    auto * cluster = GetCameraAVStreamManagementCluster();
+    if (cluster == nullptr)
+    {
+        ChipLogError(Camera, "CameraAVStreamManagementCluster is null in GetBandwidthForStreams");
+        return;
+    }
+
     if (videoStreamId.HasValue() && !videoStreamId.Value().IsNull())
     {
         uint16_t vStreamId           = videoStreamId.Value().Value();
-        auto & allocatedVideoStreams = GetCameraAVStreamManagementCluster()->GetAllocatedVideoStreams();
+        auto & allocatedVideoStreams = cluster->GetAllocatedVideoStreams();
         for (const chip::app::Clusters::CameraAvStreamManagement::Structs::VideoStreamStruct::Type & stream : allocatedVideoStreams)
         {
             if (stream.videoStreamID == vStreamId)
@@ -178,7 +211,7 @@ void CameraAVStreamManager::GetBandwidthForStreams(const Optional<DataModel::Nul
     if (audioStreamId.HasValue() && !audioStreamId.Value().IsNull())
     {
         uint16_t aStreamId           = audioStreamId.Value().Value();
-        auto & allocatedAudioStreams = GetCameraAVStreamManagementCluster()->GetAllocatedAudioStreams();
+        auto & allocatedAudioStreams = cluster->GetAllocatedAudioStreams();
         for (const chip::app::Clusters::CameraAvStreamManagement::Structs::AudioStreamStruct::Type & stream : allocatedAudioStreams)
         {
             if (stream.audioStreamID == aStreamId)
@@ -375,8 +408,7 @@ Protocols::InteractionModel::Status CameraAVStreamManager::VideoStreamAllocate(c
             mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().VideoStreamAllocated(outStreamID);
 
             // Set the current frame rate attribute from HAL
-            TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
-                mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+            SyncCurrentFrameRateFromHAL();
 
             return Status::Success;
         }
@@ -395,8 +427,7 @@ void CameraAVStreamManager::OnVideoStreamAllocated(const VideoStreamStruct & all
         mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
 
         // Set the current frame rate attribute from HAL once stream has started
-        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
-            mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+        SyncCurrentFrameRateFromHAL();
         break;
 
     case StreamAllocationAction::kModification:
@@ -409,13 +440,32 @@ void CameraAVStreamManager::OnVideoStreamAllocated(const VideoStreamStruct & all
                 ChipLogProgress(Camera, "Restarting video stream with ID: %u due to modifications", allocatedStream.videoStreamID);
                 mCameraDeviceHAL->GetCameraHALInterface().StopVideoStream(allocatedStream.videoStreamID);
                 mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
+                SyncCurrentFrameRateFromHAL();
                 break;
             }
         }
         break;
 
     case StreamAllocationAction::kReuse:
-        ChipLogProgress(Camera, "Reusing existing video stream with ID: %u without changes", allocatedStream.videoStreamID);
+        for (VideoStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableVideoStreams())
+        {
+            if (stream.videoStreamParams.videoStreamID == allocatedStream.videoStreamID && stream.isAllocated)
+            {
+                if (stream.videoContext == nullptr)
+                {
+                    ChipLogProgress(Camera, "Restarting inactive allocated video stream with ID: %u on reuse",
+                                    allocatedStream.videoStreamID);
+                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
+                    SyncCurrentFrameRateFromHAL();
+                }
+                else
+                {
+                    ChipLogProgress(Camera, "Reusing existing video stream with ID: %u without changes",
+                                    allocatedStream.videoStreamID);
+                }
+                break;
+            }
+        }
         break;
     }
 }
@@ -455,6 +505,7 @@ Protocols::InteractionModel::Status CameraAVStreamManager::VideoStreamDeallocate
         {
             // Stop the video stream
             mCameraDeviceHAL->GetCameraHALInterface().StopVideoStream(streamID);
+            SyncCurrentFrameRateFromHAL();
 
             stream.isAllocated = false;
 
@@ -548,6 +599,48 @@ Protocols::InteractionModel::Status CameraAVStreamManager::SnapshotStreamAllocat
         // Found a stream that can be reused
         outStreamID = reusableStreamId.value();
         ChipLogProgress(Camera, "Matching pre-allocated stream with ID: %d exists", outStreamID);
+
+        for (SnapshotStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableSnapshotStreams())
+        {
+            if (stream.snapshotStreamParams.snapshotStreamID == outStreamID && stream.isAllocated)
+            {
+                const VideoResolutionStruct origMinResolution = stream.snapshotStreamParams.minResolution;
+                const VideoResolutionStruct origMaxResolution = stream.snapshotStreamParams.maxResolution;
+
+                stream.snapshotStreamParams.minResolution.width =
+                    std::max(stream.snapshotStreamParams.minResolution.width, allocateArgs.minResolution.width);
+                stream.snapshotStreamParams.minResolution.height =
+                    std::max(stream.snapshotStreamParams.minResolution.height, allocateArgs.minResolution.height);
+                stream.snapshotStreamParams.maxResolution.width =
+                    std::min(stream.snapshotStreamParams.maxResolution.width, allocateArgs.maxResolution.width);
+                stream.snapshotStreamParams.maxResolution.height =
+                    std::min(stream.snapshotStreamParams.maxResolution.height, allocateArgs.maxResolution.height);
+
+                if ((origMinResolution.width != stream.snapshotStreamParams.minResolution.width ||
+                     origMinResolution.height != stream.snapshotStreamParams.minResolution.height) &&
+                    stream.snapshotContext != nullptr)
+                {
+                    CameraError stopError  = mCameraDeviceHAL->GetCameraHALInterface().StopSnapshotStream(outStreamID);
+                    CameraError startError = (stopError == CameraError::SUCCESS)
+                        ? mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(outStreamID)
+                        : stopError;
+                    if (stopError != CameraError::SUCCESS || startError != CameraError::SUCCESS)
+                    {
+                        stream.snapshotStreamParams.minResolution = origMinResolution;
+                        stream.snapshotStreamParams.maxResolution = origMaxResolution;
+                        if (stream.snapshotContext == nullptr &&
+                            mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(outStreamID) != CameraError::SUCCESS)
+                        {
+                            ChipLogError(Camera, "Failed to restore snapshot stream %u after failed restart", outStreamID);
+                        }
+                        outStreamID = kInvalidStreamID;
+                        return Status::Failure;
+                    }
+                }
+                break;
+            }
+        }
+
         return Status::Success;
     }
 
@@ -573,27 +666,6 @@ Protocols::InteractionModel::Status CameraAVStreamManager::SnapshotStreamAllocat
     {
         mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(outStreamID);
         return Status::Success;
-    }
-
-    // Try to find an unused compatible available stream
-    for (auto & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableSnapshotStreams())
-    {
-        if (!stream.isAllocated && stream.IsCompatible(allocateArgs))
-        {
-            stream.isAllocated = true;
-            outStreamID        = stream.snapshotStreamParams.snapshotStreamID;
-
-            // Set the optional Watermark and OSD values that may have been provided.  This is the initial
-            // setting of these values, they may be subsequently modified. If the values have no value that
-            // is ok, the allocated stream will store as such and ignore.
-            stream.snapshotStreamParams.watermarkEnabled = allocateArgs.watermarkEnabled;
-            stream.snapshotStreamParams.OSDEnabled       = allocateArgs.OSDEnabled;
-
-            // Start the snapshot stream for serving.
-            mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(outStreamID);
-
-            return Status::Success;
-        }
     }
 
     // No compatible stream available for use.
@@ -629,11 +701,12 @@ Protocols::InteractionModel::Status CameraAVStreamManager::SnapshotStreamModify(
 
 Protocols::InteractionModel::Status CameraAVStreamManager::SnapshotStreamDeallocate(const uint16_t streamID)
 {
-    for (SnapshotStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableSnapshotStreams())
+    auto & availableStreams = mCameraDeviceHAL->GetCameraHALInterface().GetAvailableSnapshotStreams();
+    for (auto it = availableStreams.begin(); it != availableStreams.end(); ++it)
     {
-        if (stream.snapshotStreamParams.snapshotStreamID == streamID && stream.isAllocated)
+        if (it->snapshotStreamParams.snapshotStreamID == streamID && it->isAllocated)
         {
-            if (stream.snapshotStreamParams.referenceCount > 0)
+            if (it->snapshotStreamParams.referenceCount > 0)
             {
                 ChipLogError(Camera, "Snapshot stream with ID: %d still in use", streamID);
                 return Status::InvalidInState;
@@ -641,7 +714,14 @@ Protocols::InteractionModel::Status CameraAVStreamManager::SnapshotStreamDealloc
             // Stop the snapshot stream for serving.
             mCameraDeviceHAL->GetCameraHALInterface().StopSnapshotStream(streamID);
 
-            stream.isAllocated = false;
+            if (it != availableStreams.begin())
+            {
+                availableStreams.erase(it);
+            }
+            else
+            {
+                it->isAllocated = false;
+            }
 
             return Status::Success;
         }
@@ -885,8 +965,8 @@ CameraAVStreamManager::AllocatedSnapshotStreamsLoaded()
             snapshotStreamArgs.minResolution    = persistedStream.minResolution;
             snapshotStreamArgs.maxResolution    = persistedStream.maxResolution;
             snapshotStreamArgs.quality          = persistedStream.quality;
-            snapshotStreamArgs.encodedPixels    = false;
-            snapshotStreamArgs.hardwareEncoder  = false;
+            snapshotStreamArgs.encodedPixels    = persistedStream.encodedPixels;
+            snapshotStreamArgs.hardwareEncoder  = persistedStream.hardwareEncoder;
             snapshotStreamArgs.watermarkEnabled = persistedStream.watermarkEnabled;
             snapshotStreamArgs.OSDEnabled       = persistedStream.OSDEnabled;
 
@@ -897,6 +977,12 @@ CameraAVStreamManager::AllocatedSnapshotStreamsLoaded()
             if (halErr == CameraError::SUCCESS)
             {
                 ChipLogProgress(Camera, "Successfully allocated HAL Snapshot Stream for persisted ID %u.", streamID);
+
+                // Start the snapshot stream for serving.
+                if (mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(streamID) != CameraError::SUCCESS)
+                {
+                    ChipLogError(Camera, "Failed to start HAL Snapshot Stream for persisted ID %u.", streamID);
+                }
             }
             else
             {
@@ -977,6 +1063,24 @@ CameraAVStreamManager::OnTransportAcquireAudioVideoStreams(const std::vector<uin
         {
             if (stream.videoStreamParams.videoStreamID == videoStreamID && stream.isAllocated)
             {
+                if (stream.videoContext == nullptr)
+                {
+                    const VideoStreamStruct * restartParams = &stream.videoStreamParams;
+                    if (GetCameraAVStreamManagementCluster() != nullptr)
+                    {
+                        const auto & allocatedStreams = GetCameraAVStreamManagementCluster()->GetAllocatedVideoStreams();
+                        auto allocIt =
+                            std::find_if(allocatedStreams.begin(), allocatedStreams.end(),
+                                         [videoStreamID](const VideoStreamStruct & s) { return s.videoStreamID == videoStreamID; });
+                        if (allocIt != allocatedStreams.end())
+                        {
+                            restartParams = &(*allocIt);
+                        }
+                    }
+                    ChipLogProgress(Camera, "Restarting inactive allocated video stream %u on transport acquire", videoStreamID);
+                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(*restartParams);
+                    SyncCurrentFrameRateFromHAL();
+                }
                 if (stream.videoStreamParams.referenceCount < UINT8_MAX)
                 {
                     stream.videoStreamParams.referenceCount++;

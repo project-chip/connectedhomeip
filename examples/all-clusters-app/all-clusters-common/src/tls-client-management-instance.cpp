@@ -57,7 +57,7 @@ enum class TagEndpoint : uint8_t
 static constexpr size_t kPersistentBufferNextIdBytes =
     EstimateStructOverhead(sizeof(uint16_t), // mNextId
                            EstimateStructOverhead(sizeof(EndpointId), sizeof(FabricIndex)) *
-                               (kMaxProvisionedEndpoints * CHIP_CONFIG_MAX_FABRICS)); // mEndpointMapping
+                               (static_cast<size_t>(kMaxProvisionedEndpoints) * CHIP_CONFIG_MAX_FABRICS)); // mEndpointMapping
 
 static constexpr size_t kTlsEndpointMaxBytes =
     EstimateStructOverhead(sizeof(chip::FabricIndex),                                    // Fabric ID
@@ -77,7 +77,7 @@ struct BufferedEndpoint
 
 class GlobalEndpointData : public PersistableData<kPersistentBufferNextIdBytes>
 {
-    IncrementingIdHelper<TlsEndpointId, kMaxProvisionedEndpoints * CHIP_CONFIG_MAX_FABRICS> mEndpoints;
+    IncrementingIdHelper<TlsEndpointId, static_cast<size_t>(kMaxProvisionedEndpoints) * CHIP_CONFIG_MAX_FABRICS> mEndpoints;
     EndpointId mEndpointId = kInvalidEndpointId;
 
 public:
@@ -300,8 +300,9 @@ ClusterStatusCode TlsClientManagementCommandDelegate::ProvisionEndpoint(
 
         uint16_t nextId;
         ReturnValueOnFailure(GetEndpointId(fabric, nextId), ClusterStatusCode(Status::ResourceExhausted));
-        endpointStruct.endpointID = nextId;
-        endpointID                = endpointStruct.endpointID;
+        endpointStruct.endpointID     = nextId;
+        endpointStruct.referenceCount = 0;
+        endpointID                    = endpointStruct.endpointID;
     }
     // Updating existing value
     else
@@ -312,12 +313,11 @@ ClusterStatusCode TlsClientManagementCommandDelegate::ProvisionEndpoint(
         endpointID = provisionReq.endpointID.Value();
     }
 
-    auto & endpointStruct         = endpoint.mEndpoint;
-    endpointStruct.hostname       = provisionReq.hostname;
-    endpointStruct.port           = provisionReq.port;
-    endpointStruct.caid           = provisionReq.caid;
-    endpointStruct.ccdid          = provisionReq.ccdid;
-    endpointStruct.referenceCount = 0;
+    auto & endpointStruct   = endpoint.mEndpoint;
+    endpointStruct.hostname = provisionReq.hostname;
+    endpointStruct.port     = provisionReq.port;
+    endpointStruct.caid     = provisionReq.caid;
+    endpointStruct.ccdid    = provisionReq.ccdid;
     endpointStruct.SetFabricIndex(fabric);
 
     TlsEndpointId localId(endpointID);

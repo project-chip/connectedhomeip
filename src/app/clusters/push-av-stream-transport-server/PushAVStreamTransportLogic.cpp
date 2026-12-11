@@ -17,17 +17,16 @@
  */
 
 #include "constants.h"
+#include <algorithm>
 #include <app/AttributeAccessInterface.h>
 #include <app/AttributeAccessInterfaceRegistry.h>
 #include <app/CommandHandlerInterfaceRegistry.h>
 #include <app/EventLogging.h>
 #include <app/InteractionModelEngine.h>
-#include <app/SafeAttributePersistenceProvider.h>
 #include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportCluster.h>
 #include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportLogic.h>
 #include <app/data-model/WrappedStructEncoder.h>
 #include <app/persistence/AttributePersistenceProvider.h>
-#include <app/persistence/AttributePersistenceProviderInstance.h>
 #include <app/reporting/reporting.h>
 #include <app/server-cluster/DefaultServerCluster.h>
 #include <app/util/util.h>
@@ -94,11 +93,17 @@ PushAvStreamTransportServerLogic::PushAvStreamTransportServerLogic(EndpointId aE
 
 PushAvStreamTransportServerLogic::~PushAvStreamTransportServerLogic() {}
 
-CHIP_ERROR PushAvStreamTransportServerLogic::Init()
+CHIP_ERROR PushAvStreamTransportServerLogic::Init(AttributePersistenceProvider & attributeStorage, const FabricTable & fabricTable)
 {
     VerifyOrDie(mCluster != nullptr);
 
-    LoadPersistentAttributes();
+    mAttributeStorage = &attributeStorage;
+    LogErrorOnFailure(LoadCurrentConnections());
+    RemoveConnectionsForMissingFabrics(fabricTable);
+    RaiseTLSEndpointReferenceCounts();
+
+    // Signal delegate that all persistent configuration attributes have been loaded.
+    TEMPORARY_RETURN_IGNORED mDelegate->PersistentAttributesLoadedCallback();
     return CHIP_NO_ERROR;
 }
 
@@ -108,6 +113,7 @@ void PushAvStreamTransportServerLogic::Shutdown()
     {
         DeviceLayer::SystemLayer().CancelTimer(PushAVStreamTransportDeallocateCallback, static_cast<void *>(timerContext.get()));
     }
+    mAttributeStorage = nullptr;
 }
 
 bool PushAvStreamTransportServerLogic::HasFeature(Feature feature) const
@@ -165,29 +171,211 @@ PushAvStreamTransportServerLogic::UpsertStreamTransportConnection(const Transpor
     return result;
 }
 
-CHIP_ERROR PushAvStreamTransportServerLogic::RemoveStreamTransportConnection(const uint16_t transportConnectionId)
+CHIP_ERROR PushAvStreamTransportServerLogic::RemoveStreamTransportConnection(const uint16_t transportConnectionId,
+                                                                             ConnectionRemovalReason reason)
 {
     auto it = std::find_if(
         mCurrentConnections.begin(), mCurrentConnections.end(),
         [transportConnectionId](const TransportConfigurationStorage & s) { return s.connectionID == transportConnectionId; });
+    VerifyOrReturnValue(it != mCurrentConnections.end(), CHIP_NO_ERROR);
 
-    if (it != mCurrentConnections.end())
+    TransportConfigurationStorage removedValue = *it;
+    mCurrentConnections.erase(it);
+
+    CHIP_ERROR err = StoreCurrentConnections();
+    if (err != CHIP_NO_ERROR && reason == ConnectionRemovalReason::kTransportRemoved)
     {
-        TransportConfigurationStorage removedValue = *it;
-        mCurrentConnections.erase(it);
+        ChipLogError(Zcl, "Failed to store after removal, reverting: %" CHIP_ERROR_FORMAT, err.Format());
+        mCurrentConnections.push_back(removedValue);
+        return err;
+    }
 
-        CHIP_ERROR err = StoreCurrentConnections();
-        if (err != CHIP_NO_ERROR)
+    // Notify the stack that the CurrentConnections attribute has changed.
+    mCluster->ReportAttributeChange(PushAvStreamTransport::Attributes::CurrentConnections::Id);
+    VerifyOrReturnError(reason == ConnectionRemovalReason::kTransportRemoved, err);
+
+    auto removedOptions = removedValue.GetTransportOptionsPtr();
+    if (removedOptions != nullptr)
+    {
+        LogErrorOnFailure(MutateTLSEndpointReferenceCount(removedValue.GetFabricIndex(), removedOptions->TLSEndpointID, -1));
+    }
+    else
+    {
+        ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Connection %u has no transport options, TLS endpoint not released",
+                     mEndpointId, transportConnectionId);
+    }
+    return err;
+}
+
+void PushAvStreamTransportServerLogic::OnFabricRemoved(FabricIndex fabricIndex)
+{
+    std::vector<uint16_t> connectionIDs;
+    for (const TransportConfigurationStorage & connection : mCurrentConnections)
+    {
+        if (connection.GetFabricIndex() == fabricIndex)
         {
-            ChipLogError(Zcl, "Failed to store after removal, reverting: %" CHIP_ERROR_FORMAT, err.Format());
-            mCurrentConnections.push_back(removedValue); // Revert
-            return err;
+            connectionIDs.push_back(connection.connectionID);
+        }
+    }
+    VerifyOrReturn(connectionIDs.empty() == false);
+
+    if (mDelegate != nullptr)
+    {
+        // DeallocatePushTransport returns Busy while a transport is uploading; setting the
+        // transports inactive first stops the upload so deallocation is not refused.
+        if (mDelegate->SetTransportStatus(connectionIDs, TransportStatusEnum::kInactive) != Status::Success)
+        {
+            ChipLogError(Zcl, "OnFabricRemoved[ep=%d]: Failed to set transports inactive", mEndpointId);
         }
 
-        // Notify the stack that the CurrentConnections attribute has changed.
-        mCluster->ReportAttributeChange(PushAvStreamTransport::Attributes::CurrentConnections::Id);
+        for (uint16_t connectionID : connectionIDs)
+        {
+            if (mDelegate->DeallocatePushTransport(connectionID) != Status::Success)
+            {
+                ChipLogError(Zcl, "OnFabricRemoved[ep=%d]: Delegate deallocate failed for ConnectionID %u", mEndpointId,
+                             connectionID);
+            }
+        }
     }
+
+    for (uint16_t connectionID : connectionIDs)
+    {
+        LogErrorOnFailure(RemoveStreamTransportConnection(connectionID, ConnectionRemovalReason::kFabricRemoved));
+        RemoveTimerAppState(connectionID);
+    }
+}
+
+void PushAvStreamTransportServerLogic::RemoveConnectionsForMissingFabrics(const FabricTable & fabricTable)
+{
+    std::vector<uint16_t> connectionIDs;
+    for (const TransportConfigurationStorage & connection : mCurrentConnections)
+    {
+        if (fabricTable.FindFabricWithIndex(connection.GetFabricIndex()) == nullptr)
+        {
+            connectionIDs.push_back(connection.connectionID);
+        }
+    }
+
+    for (uint16_t connectionID : connectionIDs)
+    {
+        ChipLogDetail(Zcl, "Push AV Stream Transport: dropping ConnectionID %u whose fabric no longer exists", connectionID);
+        LogErrorOnFailure(RemoveStreamTransportConnection(connectionID, ConnectionRemovalReason::kFabricRemoved));
+        RemoveTimerAppState(connectionID);
+    }
+}
+
+CHIP_ERROR PushAvStreamTransportServerLogic::MutateTLSEndpointReferenceCount(FabricIndex fabricIndex, uint16_t tlsEndpointID,
+                                                                             int8_t delta)
+{
+    VerifyOrReturnError(mTLSClientManagementDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    // Note: TLS clusters are always on EP0, per spec
+    ReturnErrorOnFailure(
+        mTLSClientManagementDelegate->MutateEndpointReferenceCount(kRootEndpointId, fabricIndex, tlsEndpointID, delta));
+    mTLSClientManagementDelegate->NotifyProvisionedEndpointsChanged();
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR PushAvStreamTransportServerLogic::LoadTLSEndpointCertificates(FabricIndex fabricIndex, uint16_t tlsEndpointID)
+{
+    VerifyOrReturnError(
+        mTLSClientManagementDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE,
+        ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: TLS Client Management Delegate is not set", mEndpointId));
+
+    // Note: TLS clusters are always on EP0, per spec
+    return mTLSClientManagementDelegate->FindProvisionedEndpointByID(
+        kRootEndpointId, fabricIndex, tlsEndpointID, [&](auto & TLSEndpoint) -> CHIP_ERROR {
+            // The spec requires a push transport's TLS endpoint to carry a non-null ccdid; a null one means no
+            // client certificate is associated with the endpoint, which the caller reports as an invalid TLS endpoint.
+            VerifyOrReturnError(!TLSEndpoint.ccdid.IsNull(), CHIP_ERROR_INVALID_ARGUMENT,
+                                ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: TLS endpoint %u has no client certificate",
+                                             mEndpointId, tlsEndpointID));
+
+            // Use heap allocation for large certificate buffers to reduce stack usage
+            auto rootCertBuffer   = std::make_unique<PersistenceBuffer<CHIP_CONFIG_TLS_PERSISTED_ROOT_CERT_BYTES>>();
+            auto clientCertBuffer = std::make_unique<PersistenceBuffer<CHIP_CONFIG_TLS_PERSISTED_CLIENT_CERT_BYTES>>();
+
+            Tls::CertificateTable::BufferedClientCert clientCertEntry(*clientCertBuffer);
+            Tls::CertificateTable::BufferedRootCert rootCertEntry(*rootCertBuffer);
+
+            if (mTLSCertificateManagementDelegate != nullptr)
+            {
+                auto & table = mTLSCertificateManagementDelegate->GetCertificateTable();
+                ReturnErrorOnFailure(table.GetClientCertificateEntry(fabricIndex, TLSEndpoint.ccdid.Value(), clientCertEntry));
+                ReturnErrorOnFailure(table.GetRootCertificateEntry(fabricIndex, TLSEndpoint.caid, rootCertEntry));
+            }
+            // Without a TLS Certificate Management delegate (in tests), the entries stay empty.
+            mDelegate->SetTLSCerts(clientCertEntry, rootCertEntry);
+            return CHIP_NO_ERROR;
+        });
+}
+
+void PushAvStreamTransportServerLogic::RaiseTLSEndpointReferenceCounts()
+{
+    VerifyOrReturn(mTLSClientManagementDelegate != nullptr);
+
+    auto usesTLSEndpoint = [](const TransportConfigurationStorage & connection, FabricIndex fabricIndex, uint16_t tlsEndpointID) {
+        auto options = connection.GetTransportOptionsPtr();
+        return options != nullptr && connection.GetFabricIndex() == fabricIndex && options->TLSEndpointID == tlsEndpointID;
+    };
+
+    for (size_t i = 0; i < mCurrentConnections.size(); ++i)
+    {
+        auto options = mCurrentConnections[i].GetTransportOptionsPtr();
+        if (options == nullptr)
+        {
+            continue;
+        }
+        FabricIndex fabricIndex = mCurrentConnections[i].GetFabricIndex();
+        uint16_t tlsEndpointID  = options->TLSEndpointID;
+
+        // Handle each (fabric, TLS endpoint) pair once, at the first connection that uses it.
+        bool handledEarlier  = false;
+        size_t expectedCount = 0;
+        for (size_t j = 0; j < mCurrentConnections.size() && !handledEarlier; ++j)
+        {
+            if (usesTLSEndpoint(mCurrentConnections[j], fabricIndex, tlsEndpointID))
+            {
+                handledEarlier = (j < i);
+                expectedCount++;
+            }
+        }
+        if (handledEarlier)
+        {
+            continue;
+        }
+
+        size_t referenceCount   = 0;
+        auto readReferenceCount = [&referenceCount](auto & endpoint) -> CHIP_ERROR {
+            referenceCount = endpoint.referenceCount;
+            return CHIP_NO_ERROR;
+        };
+        CHIP_ERROR err = mTLSClientManagementDelegate->FindProvisionedEndpointByID(kRootEndpointId, fabricIndex, tlsEndpointID,
+                                                                                   readReferenceCount);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Cannot read TLS endpoint %u: %" CHIP_ERROR_FORMAT, mEndpointId,
+                         tlsEndpointID, err.Format());
+            continue;
+        }
+
+        // Connections loaded from storage are not bounded by this build's CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS, so the
+        // deficit can exceed the largest delta MutateEndpointReferenceCount() takes.
+        size_t deficit = (referenceCount < expectedCount) ? expectedCount - referenceCount : 0;
+        while (deficit > 0)
+        {
+            auto delta = static_cast<int8_t>(std::min<size_t>(deficit, static_cast<size_t>(INT8_MAX)));
+            ChipLogProgress(Zcl, "Push AV Stream Transport[ep=%d]: Raising TLS endpoint %u ReferenceCount by %d", mEndpointId,
+                            tlsEndpointID, delta);
+            err = MutateTLSEndpointReferenceCount(fabricIndex, tlsEndpointID, delta);
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Cannot raise TLS endpoint %u count: %" CHIP_ERROR_FORMAT,
+                             mEndpointId, tlsEndpointID, err.Format());
+                break;
+            }
+            deficit -= static_cast<size_t>(delta);
+        }
+    }
 }
 
 void PushAvStreamTransportServerLogic::RemoveTimerAppState(const uint16_t connectionID)
@@ -205,15 +393,6 @@ void PushAvStreamTransportServerLogic::RemoveTimerAppState(const uint16_t connec
                              });
 
     mTimerContexts.erase(it, mTimerContexts.end());
-}
-
-void PushAvStreamTransportServerLogic::LoadPersistentAttributes()
-{
-    // Load currentConnections
-    LogErrorOnFailure(LoadCurrentConnections());
-
-    // Signal delegate that all persistent configuration attributes have been loaded.
-    TEMPORARY_RETURN_IGNORED mDelegate->PersistentAttributesLoadedCallback();
 }
 
 TransportConfigurationStorage * PushAvStreamTransportServerLogic::FindStreamTransportConnection(const uint16_t connectionID)
@@ -392,9 +571,22 @@ Status PushAvStreamTransportServerLogic::ValidateIncomingTransportOptions(
         transportOptions.streamUsage != StreamUsageEnum::kUnknownEnumValue, Status::ConstraintError,
         ChipLogError(Zcl, "Transport Options verification from command data[ep=%d]: Invalid streamUsage ", mEndpointId));
 
-    // Check for video stream name length constraints
+    // Check for video stream list count constraint (spec: max 16)
     if (transportOptions.videoStreams.HasValue())
     {
+        size_t vsCount   = 0;
+        CHIP_ERROR vsErr = transportOptions.videoStreams.Value().ComputeSize(&vsCount);
+        VerifyOrReturnValue(vsErr == CHIP_NO_ERROR, Status::ConstraintError,
+                            ChipLogError(Zcl,
+                                         "Transport Options verification from command data[ep=%d]: VideoStreams list TLV "
+                                         "validation failed: %" CHIP_ERROR_FORMAT,
+                                         mEndpointId, vsErr.Format()));
+        VerifyOrReturnValue(vsCount <= kMaxVideoStreams, Status::ConstraintError,
+                            ChipLogError(Zcl,
+                                         "Transport Options verification from command data[ep=%d]: VideoStreams count %u "
+                                         "exceeds max %u",
+                                         mEndpointId, static_cast<unsigned>(vsCount), static_cast<unsigned>(kMaxVideoStreams)));
+
         for (auto iter = transportOptions.videoStreams.Value().begin(); iter.Next();)
         {
             auto streamName = iter.GetValue().videoStreamName;
@@ -407,9 +599,22 @@ Status PushAvStreamTransportServerLogic::ValidateIncomingTransportOptions(
         }
     }
 
-    // Check for audio stream name length constraints
+    // Check for audio stream list count constraint (spec: max 16)
     if (transportOptions.audioStreams.HasValue())
     {
+        size_t asCount   = 0;
+        CHIP_ERROR asErr = transportOptions.audioStreams.Value().ComputeSize(&asCount);
+        VerifyOrReturnValue(asErr == CHIP_NO_ERROR, Status::ConstraintError,
+                            ChipLogError(Zcl,
+                                         "Transport Options verification from command data[ep=%d]: AudioStreams list TLV "
+                                         "validation failed: %" CHIP_ERROR_FORMAT,
+                                         mEndpointId, asErr.Format()));
+        VerifyOrReturnValue(asCount <= kMaxAudioStreams, Status::ConstraintError,
+                            ChipLogError(Zcl,
+                                         "Transport Options verification from command data[ep=%d]: AudioStreams count %u "
+                                         "exceeds max %u",
+                                         mEndpointId, static_cast<unsigned>(asCount), static_cast<unsigned>(kMaxAudioStreams)));
+
         for (auto iter = transportOptions.audioStreams.Value().begin(); iter.Next();)
         {
             auto streamName = iter.GetValue().audioStreamName;
@@ -505,9 +710,16 @@ Status PushAvStreamTransportServerLogic::ValidateIncomingTransportOptions(
                 Zcl, "Transport Options verification from command data[ep=%d]: Motion Time Control (MaxDuration) Constraint Error",
                 mEndpointId));
     }
+    else if (triggerOptions.triggerType == TransportTriggerTypeEnum::kAmbientContext)
+    {
+        VerifyOrReturnValue(
+            !triggerOptions.motionTimeControl.HasValue(), Status::InvalidCommand,
+            ChipLogError(
+                Zcl, "Transport Options verification from command data[ep=%d]: Found Motion Time Control which is not expected ",
+                mEndpointId));
+    }
     else
     {
-
         VerifyOrReturnValue(
             !triggerOptions.motionZones.HasValue(), Status::InvalidCommand,
             ChipLogError(Zcl, "Transport Options verification from command data[ep=%d]: Found motion zones which is not expected",
@@ -545,6 +757,7 @@ Status PushAvStreamTransportServerLogic::ValidateIncomingTransportOptions(
     }
 
     if (triggerOptions.triggerType == TransportTriggerTypeEnum::kMotion ||
+        triggerOptions.triggerType == TransportTriggerTypeEnum::kAmbientContext ||
         triggerOptions.triggerType == TransportTriggerTypeEnum::kCommand)
     {
         VerifyOrReturnValue(triggerOptions.maxPreRollLen.HasValue(), Status::InvalidCommand,
@@ -607,51 +820,12 @@ Status PushAvStreamTransportServerLogic::ValidateIncomingTransportOptions(
                                          "Duration field not within allowed range",
                                          mEndpointId));
 
-        if (containerOptions.CMAFContainerOptions.Value().CENCKey.HasValue())
-        {
-            VerifyOrReturnValue(
-                containerOptions.CMAFContainerOptions.Value().CENCKey.Value().size() == kMaxCENCKeyLength, Status::ConstraintError,
-                ChipLogError(Zcl,
-                             "Transport Options verification from command data[ep=%d]: CMAF Container Options CENC Key constraint "
-                             "Error, actual length: %" PRIu32 " not "
-                             "equal to expected length of 16",
-                             mEndpointId,
-                             static_cast<uint32_t>(containerOptions.CMAFContainerOptions.Value().CENCKey.Value().size())));
-        }
-
         if (!mFeatures.Has(Feature::kMetadata))
         {
             VerifyOrReturnValue(!containerOptions.CMAFContainerOptions.Value().metadataEnabled.HasValue(), Status::InvalidCommand,
                                 ChipLogError(Zcl,
                                              "Transport Options verification from command data[ep=%d]: Found CMAF Container "
                                              "Options MetadataEnabled which is not expected.",
-                                             mEndpointId));
-        }
-
-        if (containerOptions.CMAFContainerOptions.Value().CENCKey.HasValue())
-        {
-            VerifyOrReturnValue(
-                containerOptions.CMAFContainerOptions.Value().CENCKeyID.HasValue(), Status::InvalidCommand,
-                ChipLogError(Zcl,
-                             "Transport Options verification from command data[ep=%d]: Missing CMAF Container Options CENC Key ID ",
-                             mEndpointId));
-
-            VerifyOrReturnValue(
-                containerOptions.CMAFContainerOptions.Value().CENCKeyID.Value().size() == kMaxCENCKeyIDLength,
-                Status::ConstraintError,
-                ChipLogError(Zcl,
-                             "Transport Options verification from command data[ep=%d]: CMAF Container Options CENC Key ID "
-                             "constraint Error, actual "
-                             "length: %" PRIu32 " not equal to expected length of 16",
-                             mEndpointId,
-                             static_cast<uint32_t>(containerOptions.CMAFContainerOptions.Value().CENCKeyID.Value().size())));
-        }
-        else
-        {
-            VerifyOrReturnValue(!containerOptions.CMAFContainerOptions.Value().CENCKeyID.HasValue(), Status::InvalidCommand,
-                                ChipLogError(Zcl,
-                                             "Transport Options verification from command data[ep=%d]: Found CMAF Container "
-                                             "Options CENC Key ID which is not expected",
                                              mEndpointId));
         }
     }
@@ -830,7 +1004,8 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::V
             newVideoStream.videoStreamID   = finalVideoStreamID;
 
             // Add to storage and update the list
-            transportOptionsPtr->AddVideoStream(newVideoStream);
+            VerifyOrReturnValue(transportOptionsPtr->AddVideoStream(newVideoStream) == CHIP_NO_ERROR, Status::Failure,
+                                ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: Failed to add video stream", mEndpointId));
         }
 
         if (transportOptions.audioStreamID.HasValue())
@@ -872,7 +1047,8 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::V
             newAudioStream.audioStreamID   = finalAudioStreamID;
 
             // Add to storage and update the list
-            transportOptionsPtr->AddAudioStream(newAudioStream);
+            VerifyOrReturnValue(transportOptionsPtr->AddAudioStream(newAudioStream) == CHIP_NO_ERROR, Status::Failure,
+                                ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: Failed to add audio stream", mEndpointId));
         }
     }
 
@@ -919,51 +1095,11 @@ PushAvStreamTransportServerLogic::HandleAllocatePushTransport(CommandHandler & h
         return std::nullopt;
     });
 
-    // Validate the TLS Endpoint
-    if (mTLSClientManagementDelegate != nullptr)
+    if (LoadTLSEndpointCertificates(handler.GetAccessingFabricIndex(), transportOptions.TLSEndpointID) != CHIP_NO_ERROR)
     {
-        // Note: TLS clusters are always on EP0, per spec
-        //
-        CHIP_ERROR tlsEndpointValidityStatus = mTLSClientManagementDelegate->FindProvisionedEndpointByID(
-            kRootEndpointId, handler.GetAccessingFabricIndex(), commandData.transportOptions.TLSEndpointID,
-            [&](auto & TLSEndpoint) -> CHIP_ERROR {
-                // Use heap allocation for large certificate buffers to reduce stack usage
-                auto rootCertBuffer   = std::make_unique<PersistenceBuffer<CHIP_CONFIG_TLS_PERSISTED_ROOT_CERT_BYTES>>();
-                auto clientCertBuffer = std::make_unique<PersistenceBuffer<CHIP_CONFIG_TLS_PERSISTED_CLIENT_CERT_BYTES>>();
-
-                Tls::CertificateTable::BufferedClientCert clientCertEntry(*clientCertBuffer);
-                Tls::CertificateTable::BufferedRootCert rootCertEntry(*rootCertBuffer);
-
-                if (mTLSCertificateManagementDelegate != nullptr)
-                {
-                    auto & table = mTLSCertificateManagementDelegate->GetCertificateTable();
-                    ReturnErrorOnFailure(table.GetClientCertificateEntry(handler.GetAccessingFabricIndex(),
-                                                                         TLSEndpoint.ccdid.Value(), clientCertEntry));
-                    ReturnErrorOnFailure(
-                        table.GetRootCertificateEntry(handler.GetAccessingFabricIndex(), TLSEndpoint.caid, rootCertEntry));
-                    mDelegate->SetTLSCerts(clientCertEntry, rootCertEntry);
-                }
-                else
-                {
-                    // For tests, create empty cert entries
-                    mDelegate->SetTLSCerts(clientCertEntry, rootCertEntry);
-                }
-                return CHIP_NO_ERROR;
-            });
-
-        VerifyOrDo(tlsEndpointValidityStatus == CHIP_NO_ERROR, {
-            ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: TLSEndpointID of command data is not valid/Provisioned",
-                         mEndpointId);
-            auto status = to_underlying(StatusCodeEnum::kInvalidTLSEndpoint);
-            TEMPORARY_RETURN_IGNORED handler.AddClusterSpecificFailure(commandPath, status);
-            return std::nullopt;
-        });
-    }
-    else
-    {
-        ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: TLS Client Management Delegate is not set", mEndpointId);
-        auto status = to_underlying(StatusCodeEnum::kInvalidTLSEndpoint);
-        TEMPORARY_RETURN_IGNORED handler.AddClusterSpecificFailure(commandPath, status);
+        ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: TLSEndpointID of command data is not valid/Provisioned",
+                     mEndpointId);
+        TEMPORARY_RETURN_IGNORED handler.AddClusterSpecificFailure(commandPath, to_underlying(StatusCodeEnum::kInvalidTLSEndpoint));
         return std::nullopt;
     }
 
@@ -1187,6 +1323,15 @@ PushAvStreamTransportServerLogic::HandleAllocatePushTransport(CommandHandler & h
 
     FabricIndex accessingFabricIndex = handler.GetAccessingFabricIndex();
 
+    CHIP_ERROR referenceErr = MutateTLSEndpointReferenceCount(accessingFabricIndex, transportOptions.TLSEndpointID, 1);
+    if (referenceErr != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: Failed to reference TLS endpoint %u: %" CHIP_ERROR_FORMAT,
+                     mEndpointId, transportOptions.TLSEndpointID, referenceErr.Format());
+        handler.AddStatus(commandPath, Status::Failure);
+        return std::nullopt;
+    }
+
     retStatus = mDelegate->AllocatePushTransport(*transportOptionsPtr, connectionID, accessingFabricIndex);
 
     if (retStatus == Status::Success)
@@ -1200,6 +1345,7 @@ PushAvStreamTransportServerLogic::HandleAllocatePushTransport(CommandHandler & h
 
         if (UpsertStreamTransportConnection(outTransportConfiguration) == UpsertResultEnum::kFailed)
         {
+            LogErrorOnFailure(MutateTLSEndpointReferenceCount(accessingFabricIndex, transportOptions.TLSEndpointID, -1));
             handler.AddStatus(commandPath, Status::Failure);
             return std::nullopt;
         }
@@ -1216,6 +1362,7 @@ PushAvStreamTransportServerLogic::HandleAllocatePushTransport(CommandHandler & h
     }
     else
     {
+        LogErrorOnFailure(MutateTLSEndpointReferenceCount(accessingFabricIndex, transportOptions.TLSEndpointID, -1));
         handler.AddStatus(commandPath, retStatus);
     }
 
@@ -1327,6 +1474,37 @@ PushAvStreamTransportServerLogic::HandleModifyPushTransport(CommandHandler & han
         return validateStreamStatus;
     }
 
+    auto previousTransportOptionsPtr = transportConfiguration->GetTransportOptionsPtr();
+    if (previousTransportOptionsPtr == nullptr)
+    {
+        ChipLogError(Zcl, "HandleModifyPushTransport[ep=%d]: Transport options missing for connection %u", mEndpointId,
+                     connectionID);
+        handler.AddStatus(commandPath, Status::NotFound);
+        return std::nullopt;
+    }
+
+    // The transport must use a valid TLS endpoint, as at allocation, and its certificates are loaded again because the
+    // endpoint, or the certificates provisioned on it, may have changed since then.
+    if (LoadTLSEndpointCertificates(fabricIndex, transportOptions.TLSEndpointID) != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "HandleModifyPushTransport[ep=%d]: TLSEndpointID %u of command data is not valid/Provisioned",
+                     mEndpointId, transportOptions.TLSEndpointID);
+        TEMPORARY_RETURN_IGNORED handler.AddClusterSpecificFailure(commandPath, to_underlying(StatusCodeEnum::kInvalidTLSEndpoint));
+        return std::nullopt;
+    }
+
+    // A changed TLSEndpointID references the new endpoint first. Once the outcome is known, the endpoint the transport no
+    // longer uses is released: the previous one on success, the new one on failure.
+    uint16_t previousTLSEndpointID = previousTransportOptionsPtr->TLSEndpointID;
+    bool tlsEndpointChanged        = transportOptions.TLSEndpointID != previousTLSEndpointID;
+    if (tlsEndpointChanged && MutateTLSEndpointReferenceCount(fabricIndex, transportOptions.TLSEndpointID, 1) != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "HandleModifyPushTransport[ep=%d]: TLSEndpointID %u of command data is not valid/Provisioned",
+                     mEndpointId, transportOptions.TLSEndpointID);
+        TEMPORARY_RETURN_IGNORED handler.AddClusterSpecificFailure(commandPath, to_underlying(StatusCodeEnum::kInvalidTLSEndpoint));
+        return std::nullopt;
+    }
+
     // Call the delegate
     status = mDelegate->ModifyPushTransport(connectionID, *transportOptionsPtr);
 
@@ -1346,6 +1524,12 @@ PushAvStreamTransportServerLogic::HandleModifyPushTransport(CommandHandler & han
         {
             mCluster->ReportAttributeChange(PushAvStreamTransport::Attributes::CurrentConnections::Id);
         }
+    }
+
+    if (tlsEndpointChanged)
+    {
+        uint16_t releasedTLSEndpointID = (status == Status::Success) ? previousTLSEndpointID : transportOptions.TLSEndpointID;
+        LogErrorOnFailure(MutateTLSEndpointReferenceCount(fabricIndex, releasedTLSEndpointID, -1));
     }
 
     handler.AddStatus(commandPath, status);
@@ -1530,33 +1714,6 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
     // Call the delegate
     status = mDelegate->ManuallyTriggerTransport(connectionID, activationReason, timeControl);
 
-    if (status == Status::Success)
-    {
-        // Get container type from transport configuration
-        ContainerFormatEnum containerType = transportConfiguration->transportOptions.Value().containerOptions.containerType;
-
-        // For CMAF container type, we need to provide CMAF session number
-        Optional<uint64_t> cmafSessionNumber;
-        if (containerType == ContainerFormatEnum::kCmaf)
-        {
-            uint64_t sessionNumber = 0;
-            if (mDelegate != nullptr && mDelegate->GetCMAFSessionNumber(connectionID, sessionNumber))
-            {
-                cmafSessionNumber = MakeOptional<uint64_t>(sessionNumber);
-            }
-            else
-            {
-                ChipLogError(Zcl, "GeneratePushTransportBeginEvent: Unable to get CMAF session number for connection %u",
-                             connectionID);
-                // Don't include the session number if we can't get it
-                cmafSessionNumber = Optional<uint64_t>();
-            }
-        }
-
-        GeneratePushTransportBeginEvent(connectionID, TransportTriggerTypeEnum::kCommand, MakeOptional(activationReason),
-                                        containerType, cmafSessionNumber);
-    }
-
     handler.AddStatus(commandPath, status);
 
     return std::nullopt;
@@ -1624,6 +1781,249 @@ PushAvStreamTransportServerLogic::HandleFindTransport(CommandHandler & handler, 
     return std::nullopt;
 }
 
+std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::HandleUpdateMotionZoneOptions(
+    CommandHandler & handler, const ConcreteCommandPath & commandPath,
+    const PushAvStreamTransport::Commands::UpdateMotionZoneOptions::DecodableType & commandData)
+{
+    if (IsNullDelegateWithLogging(commandPath.mEndpointId))
+    {
+        handler.AddStatus(commandPath, Status::UnsupportedCommand);
+        return std::nullopt;
+    }
+
+    uint16_t connectionID   = commandData.connectionID;
+    FabricIndex fabricIndex = handler.GetAccessingFabricIndex();
+
+    TransportConfigurationStorage * transportConfiguration = FindStreamTransportConnectionWithinFabric(connectionID, fabricIndex);
+    if (transportConfiguration == nullptr)
+    {
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: ConnectionID (%u) Not Found for fabric %u", mEndpointId,
+                     connectionID, fabricIndex);
+        handler.AddStatus(commandPath, Status::NotFound);
+        return std::nullopt;
+    }
+
+    if (mDelegate->GetTransportBusyStatus(connectionID) == PushAvStreamTransportStatusEnum::kBusy)
+    {
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Connection is Busy", mEndpointId);
+        handler.AddStatus(commandPath, Status::Busy);
+        return std::nullopt;
+    }
+
+    auto transportOptionsPtr = transportConfiguration->GetTransportOptionsPtr();
+    if (transportOptionsPtr == nullptr)
+    {
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Transport options missing for connection %u", mEndpointId,
+                     connectionID);
+        handler.AddStatus(commandPath, Status::NotFound);
+        return std::nullopt;
+    }
+
+    if (transportOptionsPtr->triggerOptions.triggerType != TransportTriggerTypeEnum::kMotion)
+    {
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Transport trigger type is not Motion", mEndpointId);
+        handler.AddStatus(commandPath, Status::InvalidCommand);
+        return std::nullopt;
+    }
+
+    // Validate MotionSensitivity
+    if (commandData.motionSensitivity.HasValue())
+    {
+        if (mFeatures.Has(Feature::kPerZoneSensitivity))
+        {
+            ChipLogError(Zcl,
+                         "HandleUpdateMotionZoneOptions[ep=%d]: MotionSensitivity cannot be set when PerZoneSensitivity is enabled",
+                         mEndpointId);
+            handler.AddStatus(commandPath, Status::InvalidCommand);
+            return std::nullopt;
+        }
+
+        if (!commandData.motionSensitivity.Value().IsNull())
+        {
+            uint8_t sensitivity = commandData.motionSensitivity.Value().Value();
+            if (sensitivity < 1 || sensitivity > 10)
+            {
+                ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: MotionSensitivity out of range: %u", mEndpointId,
+                             sensitivity);
+                handler.AddStatus(commandPath, Status::ConstraintError);
+                return std::nullopt;
+            }
+        }
+    }
+
+    // Validate MotionZones
+    if (commandData.motionZones.HasValue() && !commandData.motionZones.Value().IsNull())
+    {
+        size_t zoneListSize = 0;
+        auto iterCount      = commandData.motionZones.Value().Value().begin();
+        while (iterCount.Next())
+        {
+            zoneListSize++;
+        }
+
+        if (iterCount.GetStatus() != CHIP_NO_ERROR)
+        {
+            handler.AddStatus(commandPath, Status::InvalidCommand);
+            return std::nullopt;
+        }
+
+        bool isValidZoneSize = mDelegate->ValidateMotionZoneListSize(zoneListSize);
+        if (!isValidZoneSize)
+        {
+            ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Invalid Motion Zone Size (%u)", mEndpointId,
+                         static_cast<unsigned>(zoneListSize));
+            handler.AddStatus(commandPath, Status::DynamicConstraintError);
+            return std::nullopt;
+        }
+
+        std::set<uint16_t> zoneIDsFound;
+        bool nullFound = false;
+
+        auto iterDup = commandData.motionZones.Value().Value().begin();
+        while (iterDup.Next())
+        {
+            auto & zoneOpt = iterDup.GetValue();
+
+            if (!zoneOpt.zone.IsNull())
+            {
+                uint16_t zoneID = zoneOpt.zone.Value();
+                if (zoneIDsFound.count(zoneID) != 0)
+                {
+                    ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Duplicate Zone ID (=%u) in Motion Zones", mEndpointId,
+                                 zoneID);
+                    handler.AddStatus(commandPath, Status::AlreadyExists);
+                    return std::nullopt;
+                }
+                zoneIDsFound.emplace(zoneID);
+            }
+            else
+            {
+                if (nullFound)
+                {
+                    ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Duplicate Null Zone ID in Motion Zones", mEndpointId);
+                    handler.AddStatus(commandPath, Status::AlreadyExists);
+                    return std::nullopt;
+                }
+                nullFound = true;
+            }
+
+            if (mFeatures.Has(Feature::kPerZoneSensitivity))
+            {
+                if (!zoneOpt.sensitivity.HasValue())
+                {
+                    ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Missing Zone Sensitivity", mEndpointId);
+                    handler.AddStatus(commandPath, Status::InvalidCommand);
+                    return std::nullopt;
+                }
+
+                uint8_t sens = zoneOpt.sensitivity.Value();
+                if (sens < 1 || sens > 10)
+                {
+                    ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Zone sensitivity out of range: %u", mEndpointId, sens);
+                    handler.AddStatus(commandPath, Status::ConstraintError);
+                    return std::nullopt;
+                }
+            }
+            else if (zoneOpt.sensitivity.HasValue())
+            {
+                ChipLogError(Zcl,
+                             "HandleUpdateMotionZoneOptions[ep=%d]: Zone sensitivity provided without PerZoneSensitivity feature",
+                             mEndpointId);
+                handler.AddStatus(commandPath, Status::InvalidCommand);
+                return std::nullopt;
+            }
+        }
+
+        if (iterDup.GetStatus() != CHIP_NO_ERROR)
+        {
+            handler.AddStatus(commandPath, Status::InvalidCommand);
+            return std::nullopt;
+        }
+
+        auto iterZones = commandData.motionZones.Value().Value().begin();
+        while (iterZones.Next())
+        {
+            auto & zoneOpt = iterZones.GetValue();
+            if (!zoneOpt.zone.IsNull())
+            {
+                Status zoneIdStatus = mDelegate->ValidateZoneId(zoneOpt.zone.Value());
+                if (zoneIdStatus != Status::Success)
+                {
+                    auto status = to_underlying(StatusCodeEnum::kInvalidZone);
+                    ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Invalid ZoneId (%u)", mEndpointId,
+                                 zoneOpt.zone.Value());
+                    TEMPORARY_RETURN_IGNORED handler.AddClusterSpecificFailure(commandPath, status);
+                    return std::nullopt;
+                }
+            }
+        }
+
+        if (iterZones.GetStatus() != CHIP_NO_ERROR)
+        {
+            handler.AddStatus(commandPath, Status::InvalidCommand);
+            return std::nullopt;
+        }
+    }
+
+    std::shared_ptr<TransportOptionsStorage> updatedTransportOptionsPtr{ new (std::nothrow)
+                                                                             TransportOptionsStorage(*transportOptionsPtr) };
+    if (updatedTransportOptionsPtr == nullptr)
+    {
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Memory Allocation failed for transportOptions", mEndpointId);
+        handler.AddStatus(commandPath, Status::ResourceExhausted);
+        return std::nullopt;
+    }
+
+    if (commandData.motionSensitivity.HasValue())
+    {
+        updatedTransportOptionsPtr->UpdateMotionSensitivity(commandData.motionSensitivity);
+    }
+
+    if (commandData.motionZones.HasValue())
+    {
+        CHIP_ERROR updateErr = updatedTransportOptionsPtr->UpdateMotionZones(commandData.motionZones);
+        if (updateErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Failed to update motion zones: %" CHIP_ERROR_FORMAT,
+                         mEndpointId, updateErr.Format());
+            handler.AddStatus(commandPath, Status::InvalidCommand);
+            return std::nullopt;
+        }
+    }
+
+    Status status = mDelegate->UpdateMotionZoneOptions(connectionID, *updatedTransportOptionsPtr);
+    if (status != Status::Success)
+    {
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Delegate UpdateMotionZoneOptions failed: %u", mEndpointId,
+                     to_underlying(status));
+        handler.AddStatus(commandPath, status);
+        return std::nullopt;
+    }
+
+    transportConfiguration->SetTransportOptionsPtr(updatedTransportOptionsPtr);
+
+    CHIP_ERROR err = StoreCurrentConnections();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl,
+                     "HandleUpdateMotionZoneOptions[ep=%d]: Failed to store modified connection, reverting: %" CHIP_ERROR_FORMAT,
+                     mEndpointId, err.Format());
+        Status rollbackStatus = mDelegate->UpdateMotionZoneOptions(connectionID, *transportOptionsPtr);
+        if (rollbackStatus != Status::Success)
+        {
+            ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Delegate rollback failed: %u", mEndpointId,
+                         to_underlying(rollbackStatus));
+        }
+        transportConfiguration->SetTransportOptionsPtr(transportOptionsPtr);
+        handler.AddStatus(commandPath, Status::Failure);
+        return std::nullopt;
+    }
+
+    mCluster->ReportAttributeChange(PushAvStreamTransport::Attributes::CurrentConnections::Id);
+    handler.AddStatus(commandPath, Status::Success);
+    return std::nullopt;
+}
+
 Status PushAvStreamTransportServerLogic::CheckPrivacyModes(StreamUsageEnum streamUsage)
 {
     bool hardPrivacyModeActive = false;
@@ -1688,10 +2088,10 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportBeginEvent(
     Events::PushTransportBegin::Type event;
     EventNumber eventNumber;
 
-    event.connectionID      = connectionID;
-    event.triggerType       = triggerType;
-    event.activationReason  = activationReason;
-    event.containerType     = containerType;
+    event.connectionID     = connectionID;
+    event.triggerType      = triggerType;
+    event.activationReason = activationReason;
+    event.containerType.SetValue(containerType);
     event.CMAFSessionNumber = cmafSessionNumber;
 
     CHIP_ERROR err = LogEvent(event, mEndpointId, eventNumber);
@@ -1704,7 +2104,8 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportBeginEvent(
     return Status::Success;
 }
 
-Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uint16_t connectionID)
+Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uint16_t connectionID,
+                                                                       const Optional<uint64_t> cmafSessionNumber)
 {
     Events::PushTransportEnd::Type event;
     EventNumber eventNumber;
@@ -1715,23 +2116,12 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uin
     TransportConfigurationStorage * transportConfig = FindStreamTransportConnection(connectionID);
     if (transportConfig != nullptr)
     {
-        event.containerType = transportConfig->transportOptions.Value().containerOptions.containerType;
+        event.containerType.SetValue(transportConfig->transportOptions.Value().containerOptions.containerType);
 
         // For CMAF container type, we need to provide CMAF session number
         if (event.containerType == ContainerFormatEnum::kCmaf)
         {
-            uint64_t sessionNumber = 0;
-            if (mDelegate != nullptr && mDelegate->GetCMAFSessionNumber(connectionID, sessionNumber))
-            {
-                event.CMAFSessionNumber = MakeOptional<uint64_t>(sessionNumber);
-            }
-            else
-            {
-                ChipLogError(Zcl, "GeneratePushTransportEndEvent: Unable to get CMAF session number for connection %u",
-                             connectionID);
-                // Don't include the session number if we can't get it
-                event.CMAFSessionNumber = Optional<uint64_t>();
-            }
+            event.CMAFSessionNumber = ResolveCMAFSessionNumber(connectionID, cmafSessionNumber);
         }
         else
         {
@@ -1741,7 +2131,7 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uin
     else
     {
         // Fallback values if transport config not found
-        event.containerType     = ContainerFormatEnum::kCmaf; // Default fallback
+        event.containerType.SetValue(ContainerFormatEnum::kCmaf); // Default fallback
         event.CMAFSessionNumber = Optional<uint64_t>();
     }
 
@@ -1756,7 +2146,8 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uin
 }
 
 Status PushAvStreamTransportServerLogic::NotifyTransportStarted(uint16_t connectionID, TransportTriggerTypeEnum triggerType,
-                                                                Optional<TriggerActivationReasonEnum> activationReason)
+                                                                Optional<TriggerActivationReasonEnum> activationReason,
+                                                                Optional<uint64_t> cmafSessionNumber)
 {
     ChipLogProgress(Zcl, "NotifyTransportStarted called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
@@ -1773,27 +2164,33 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStarted(uint16_t connect
     ContainerFormatEnum containerType = transportConfig->transportOptions.Value().containerOptions.containerType;
 
     // For CMAF container type, we need to provide CMAF session number
-    Optional<uint64_t> cmafSessionNumber;
+    Optional<uint64_t> eventSessionNumber;
     if (containerType == ContainerFormatEnum::kCmaf)
     {
-        uint64_t sessionNumber = 0;
-        if (mDelegate != nullptr && mDelegate->GetCMAFSessionNumber(connectionID, sessionNumber))
-        {
-            cmafSessionNumber = MakeOptional<uint64_t>(sessionNumber);
-        }
-        else
-        {
-            ChipLogError(Zcl, "NotifyTransportStarted: Unable to get CMAF session number for connection %u", connectionID);
-            // Don't include the session number if we can't get it
-            cmafSessionNumber = Optional<uint64_t>();
-        }
+        eventSessionNumber = ResolveCMAFSessionNumber(connectionID, cmafSessionNumber);
     }
 
     // Generate the PushTransportBegin event
-    return GeneratePushTransportBeginEvent(connectionID, triggerType, activationReason, containerType, cmafSessionNumber);
+    return GeneratePushTransportBeginEvent(connectionID, triggerType, activationReason, containerType, eventSessionNumber);
 }
 
-Status PushAvStreamTransportServerLogic::NotifyTransportStopped(uint16_t connectionID, TransportTriggerTypeEnum triggerType)
+Optional<uint64_t> PushAvStreamTransportServerLogic::ResolveCMAFSessionNumber(uint16_t connectionID,
+                                                                              const Optional<uint64_t> & cmafSessionNumber)
+{
+    VerifyOrReturnValue(!cmafSessionNumber.HasValue(), cmafSessionNumber);
+
+    uint64_t sessionNumber = 0;
+    if (mDelegate != nullptr && mDelegate->GetCMAFSessionNumber(connectionID, sessionNumber))
+    {
+        return MakeOptional(sessionNumber);
+    }
+
+    ChipLogError(Zcl, "Unable to get CMAF session number for connection %u", connectionID);
+    return NullOptional;
+}
+
+Status PushAvStreamTransportServerLogic::NotifyTransportStopped(uint16_t connectionID, TransportTriggerTypeEnum triggerType,
+                                                                Optional<uint64_t> cmafSessionNumber)
 {
     ChipLogProgress(Zcl, "NotifyTransportStopped called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
@@ -1807,11 +2204,13 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStopped(uint16_t connect
     }
 
     // Generate the PushTransportEnd event
-    return GeneratePushTransportEndEvent(connectionID);
+    return GeneratePushTransportEndEvent(connectionID, cmafSessionNumber);
 }
 
 CHIP_ERROR PushAvStreamTransportServerLogic::StoreCurrentConnections()
 {
+    VerifyOrReturnError(mAttributeStorage != nullptr, CHIP_ERROR_INCORRECT_STATE);
+
     Platform::ScopedMemoryBuffer<uint8_t> currentConns;
     MutableByteSpan bufferSpan;
     size_t maxBufferSize = static_cast<size_t>(kMaxCurrentConnectionsSerializedSize);
@@ -1838,7 +2237,7 @@ CHIP_ERROR PushAvStreamTransportServerLogic::StoreCurrentConnections()
     bufferSpan.reduce_size(writer.GetLengthWritten());
 
     auto path = ConcreteAttributePath(mEndpointId, PushAvStreamTransport::Id, CurrentConnections::Id);
-    ReturnErrorOnFailure(GetSafeAttributePersistenceProvider()->SafeWriteValue(path, bufferSpan));
+    ReturnErrorOnFailure(mAttributeStorage->WriteValue(path, bufferSpan));
 
     ChipLogProgress(Zcl, "Saved %u CurrentConnections", static_cast<unsigned int>(mCurrentConnections.size()));
     return CHIP_NO_ERROR;
@@ -1861,7 +2260,7 @@ CHIP_ERROR PushAvStreamTransportServerLogic::LoadCurrentConnections()
 
     auto path = ConcreteAttributePath(mEndpointId, PushAvStreamTransport::Id, CurrentConnections::Id);
 
-    CHIP_ERROR err = GetSafeAttributePersistenceProvider()->SafeReadValue(path, bufferSpan);
+    CHIP_ERROR err = mAttributeStorage->ReadValue(path, bufferSpan);
     if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
         ChipLogProgress(Zcl, "No persisted CurrentConnections found.");

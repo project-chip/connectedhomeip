@@ -16,33 +16,68 @@
  *    limitations under the License.
  */
 
-#include <AllDevicesExampleDeviceInfoProviderImpl.h>
 #include <AppMainLoop.h>
-#include <AppRootNode.h>
 #include <DeviceFactoryPlatformOverride.h>
+#include <DeviceInstances.h>
 #include <LinuxCommissionableDataProvider.h>
+#include <PosixAudioManager.h>
+#include <PosixDeviceFactory.h>
 #include <TracingCommandLineArgument.h>
-#include <access/examples/GroupAuxiliaryAccessControlDelegate.h>
-#include <app/DefaultSafeAttributePersistenceProvider.h>
+#if CHIP_CONFIG_TRANSPORT_TRACE_ENABLED
+#include <TraceDecoder.h>
+#include <TraceHandlers.h>
+#endif
 #include <app/DeviceLoadStatusProvider.h>
 #include <app/InteractionModelEngine.h>
-#include <app/SafeAttributePersistenceProvider.h>
 #include <app/TestEventTriggerDelegate.h>
-#include <app/persistence/DefaultAttributePersistenceProvider.h>
+#include <app/clusters/electrical-energy-measurement-server/EnergyReportingTestEventTriggerHandler.h>
 #include <app/server-cluster/ServerClusterInterfaceRegistry.h>
 #include <app/server/Dnssd.h>
 #include <app/server/Server.h>
+#include <providers/AllDevicesExampleDACProvider.h>
+#include <providers/AllDevicesExampleDeviceInfoProviderImpl.h>
+#include <providers/AllDevicesExampleDeviceInstanceInfoProviderImpl.h>
+
 #include <app_options/AppOptions.h>
-#include <credentials/examples/DeviceAttestationCredsExample.h>
-#include <devices/device-factory/DeviceFactory.h>
+#include <app_options/DeviceTypeParser.h>
+
+#include <binding-handler/BindingHandler.h>
+#include <device-factory/DeviceFactory.h>
+#include <device/api/SingleEndpoint.h>
+#include <device/api/allocator/DynamicEndpointIdAllocator.h>
+#include <oob-accessors/OOBAccessorHook.h>
+#include <oob-accessors/OOBAccessorRegistry.h>
+#include <platform/CHIPDeviceLayer.h>
 #include <platform/CommissionableDataProvider.h>
+#include <platform/DeviceInstanceInfoProvider.h>
 #include <platform/DiagnosticDataProvider.h>
 #include <platform/PlatformManager.h>
+#include <posix/named_pipe/Dispatcher.h>
+#include <posix/named_pipe/translators/BridgedDeviceTranslator.h>
 #include <setup_payload/OnboardingCodesUtil.h>
-#include <string>
 #include <system/SystemLayer.h>
 
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD
+#include <platform/ThreadStackManager.h>
+#endif
+#if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+#include <inet/EndPointStateOpenThread.h>
+#include <openthread-system.h>
+#include <openthread/instance.h>
+#endif
+
+#include <BleInit.h>
 #include <TermHandling.h>
+#if PW_RPC_ENABLED
+#include <Rpc.h>
+#include <oob-accessors/pigweed/PigweedAttributeAccessor.h>
+#include <pigweed/rpc_services/AccessInterceptorRegistry.h>
+#endif // PW_RPC_ENABLED
+#include <device/capabilities/identify/LoggingIdentifyDelegate.h>
+
+#include <algorithm>
+#include <memory>
+#include <vector>
 
 using namespace chip;
 using namespace chip::app;
@@ -51,13 +86,17 @@ using namespace chip::DeviceLayer;
 using namespace chip::app::Clusters;
 using namespace chip::ArgParser;
 
+void ApplicationShutdown();
+
 namespace {
+
 AppMainLoopImplementation * gMainLoopImplementation = nullptr;
 
-AllDevicesExampleDeviceInfoProviderImpl gExampleDeviceInfoProvider;
 Credentials::GroupDataProviderImpl gGroupDataProvider;
-chip::app::DefaultSafeAttributePersistenceProvider gSafeAttributePersistenceProvider;
 DefaultTimerDelegate gTimerDelegate;
+LoggingIdentifyDelegate gIdentifyDelegate;
+BindingHandler gBindingHandler;
+chip::app::PosixAudioManager gAudioManager;
 
 // To hold SPAKE2+ verifier, discriminator, passcode
 LinuxCommissionableDataProvider gCommissionableDataProvider;
@@ -78,131 +117,41 @@ void StopSignalHandler(int /* signal */)
     }
 }
 
-class CodeDrivenDataModelDevices
+void SetupNamedPipe(const char * namedPipePath)
 {
-public:
-    struct Context
+    CHIP_ERROR err = NamedPipe::Dispatcher::Instance().Start(namedPipePath);
+    if (err != CHIP_NO_ERROR)
     {
-        chip::PersistentStorageDelegate & storageDelegate;
-        CommissioningWindowManager & commissioningWindowManager;
-        DeviceLayer::ConfigurationManager & configurationManager;
-        DeviceLayer::DeviceControlServer & deviceControlServer;
-        FabricTable & fabricTable;
-        Access::AccessControl & accessControl;
-        PersistentStorageDelegate & persistentStorage;
-        FailSafeContext & failSafeContext;
-        DeviceLayer::DeviceInstanceInfoProvider & deviceInstanceInfoProvider;
-        DeviceLayer::PlatformManager & platformManager;
-        Credentials::GroupDataProvider & groupDataProvider;
-        SessionManager & sessionManager;
-        DnssdServer & dnssdServer;
-        DeviceLoadStatusProvider & deviceLoadStatusProvider;
-        DeviceLayer::DiagnosticDataProvider & diagnosticDataProvider;
-        TestEventTriggerDelegate * testEventTriggerDelegate;
-        Credentials::DeviceAttestationCredentialsProvider & dacProvider;
-        EventManagement & eventManagement;
-        SafeAttributePersistenceProvider & safeAttributePersistenceProvider;
-        TimerDelegate & timerDelegate;
-#if CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
-        TermsAndConditionsProvider & termsAndConditionsProvider;
-#endif // CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
-    };
-
-    CodeDrivenDataModelDevices(const Context & context) :
-        mContext(context), mDataModelProvider(mContext.storageDelegate, mAttributePersistence),
-        mRootNode(
-            {
-                .commissioningWindowManager           = mContext.commissioningWindowManager,       //
-                    .configurationManager             = mContext.configurationManager,             //
-                    .deviceControlServer              = mContext.deviceControlServer,              //
-                    .fabricTable                      = mContext.fabricTable,                      //
-                    .accessControl                    = mContext.accessControl,                    //
-                    .persistentStorage                = mContext.persistentStorage,                //
-                    .failSafeContext                  = mContext.failSafeContext,                  //
-                    .deviceInstanceInfoProvider       = mContext.deviceInstanceInfoProvider,       //
-                    .platformManager                  = mContext.platformManager,                  //
-                    .groupDataProvider                = mContext.groupDataProvider,                //
-                    .sessionManager                   = mContext.sessionManager,                   //
-                    .dnssdServer                      = mContext.dnssdServer,                      //
-                    .deviceLoadStatusProvider         = mContext.deviceLoadStatusProvider,         //
-                    .diagnosticDataProvider           = mContext.diagnosticDataProvider,           //
-                    .testEventTriggerDelegate         = mContext.testEventTriggerDelegate,         //
-                    .dacProvider                      = mContext.dacProvider,                      //
-                    .eventManagement                  = mContext.eventManagement,                  //
-                    .safeAttributePersistenceProvider = mContext.safeAttributePersistenceProvider, //
-                    .timerDelegate                    = mContext.timerDelegate,                    //
-#if CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
-                    .termsAndConditionsProvider = mContext.termsAndConditionsProvider,
-#endif // CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
-            },
-            []() {
-                BitFlags<AppRootNode::EnabledFeatures> features;
-#if CHIP_DEVICE_CONFIG_ENABLE_WIFI
-                features.Set(AppRootNode::EnabledFeatures::kWiFi, AppOptions::EnableWiFi());
-#endif
-                return features;
-            }())
-    {}
-
-    CHIP_ERROR Startup()
-    {
-        ReturnErrorOnFailure(mAttributePersistence.Init(&mContext.storageDelegate));
-        ReturnErrorOnFailure(mRootNode.RootDevice().Register(kRootEndpointId, mDataModelProvider, kInvalidEndpointId));
-
-        for (const auto & config : AppOptions::GetDeviceConfigs())
-        {
-            auto device = DeviceFactory::GetInstance().Create(config.type);
-            VerifyOrReturnError(device, CHIP_ERROR_NO_MEMORY);
-            ReturnErrorOnFailure(device->Register(config.endpoint, mDataModelProvider, kInvalidEndpointId));
-            mConstructedDevices.push_back(std::move(device));
-        }
-
-        return CHIP_NO_ERROR;
+        ChipLogError(AppServer, "Failed to start named pipe at %s: %" CHIP_ERROR_FORMAT, namedPipePath, err.Format());
+        LogErrorOnFailure(NamedPipe::Dispatcher::Instance().Stop());
     }
-
-    void Shutdown()
-    {
-        for (auto & device : mConstructedDevices)
-        {
-            device->Unregister(mDataModelProvider);
-        }
-        mConstructedDevices.clear();
-        mRootNode.RootDevice().Unregister(mDataModelProvider);
-    }
-
-    chip::app::CodeDrivenDataModelProvider & DataModelProvider() { return mDataModelProvider; }
-
-private:
-    Context mContext;
-    chip::app::DefaultAttributePersistenceProvider mAttributePersistence;
-
-    chip::app::CodeDrivenDataModelProvider mDataModelProvider;
-
-    AppRootNode mRootNode;
-    std::vector<std::unique_ptr<DeviceInterface>> mConstructedDevices;
-};
+    LogErrorOnFailure(NamedPipe::Dispatcher::Instance().EnsureTranslatorRegistered<NamedPipe::BridgedDeviceTranslator>());
+}
 
 void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
 {
     gMainLoopImplementation = mainLoop;
 
-    DeviceFactory::GetInstance().Init(DeviceFactory::Context{
-        .groupDataProvider = gGroupDataProvider,                     //
-        .fabricTable       = Server::GetInstance().GetFabricTable(), //
-        .timerDelegate     = gTimerDelegate,                         //
-    });
-
-    RegisterDeviceFactoryOverrides(gTimerDelegate);
-
     static chip::CommonCaseDeviceServerInitParams initParams;
-
     SuccessOrDie(initParams.InitializeStaticResourcesBeforeServerInit());
 
+    // Initialize the test event trigger delegate, and add a handler
+    static SimpleTestEventTriggerDelegate sTestEventTriggerDelegate;
+    SuccessOrDie(sTestEventTriggerDelegate.Init(ByteSpan(AppOptions::GetConfig().testEventTriggerEnableKey)));
+    initParams.testEventTriggerDelegate = &sTestEventTriggerDelegate;
+
+    RegisterDeviceFactoryOverrides(PosixDeviceFactory::GetInstance(), gTimerDelegate, Server::GetInstance().GetFabricTable(),
+                                   initParams.persistentStorageDelegate, gAudioManager);
+
 #if CHIP_CONFIG_ENABLE_GROUPCAST
-    static chip::Access::Examples::GroupAuxiliaryAccessControlDelegate groupAuxDelegate(&gGroupDataProvider,
-                                                                                        &Server::GetInstance().GetFabricTable());
-    initParams.groupAuxiliaryAccessControlDelegate = &groupAuxDelegate;
-    gGroupDataProvider.SetGroupcastEnabled(true);
+    // TODO(#72056): Once groupcast is enabled by default, this should not be dependent on the app argument.
+    if (AppOptions::GetConfig().enableGroupcast)
+    {
+        static chip::Access::Examples::GroupAuxiliaryAccessControlDelegateImpl groupAuxDelegate;
+        SuccessOrDie(groupAuxDelegate.Initialize(&gGroupDataProvider, &Server::GetInstance().GetFabricTable()));
+        initParams.groupAuxiliaryAccessControlDelegate = &groupAuxDelegate;
+        gGroupDataProvider.SetGroupcastEnabled(true);
+    }
 #endif // CHIP_CONFIG_ENABLE_GROUPCAST
 
     gGroupDataProvider.SetStorageDelegate(initParams.persistentStorageDelegate);
@@ -217,51 +166,118 @@ void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
         chipDie();
     }
 
-    // Initialize the safe attribute persistence provider
-    SuccessOrDie(gSafeAttributePersistenceProvider.Init(initParams.persistentStorageDelegate));
-    SetSafeAttributePersistenceProvider(&gSafeAttributePersistenceProvider);
+    DeviceLayer::DeviceInfoProvider * deviceInfoProvider = DeviceLayer::GetDeviceInfoProvider();
+    VerifyOrDie(deviceInfoProvider != nullptr);
 
     // Set the global DAC provider before server/cluster init so any integration path that
     // snapshots the provider during construction sees a valid implementation.
-    SetDeviceAttestationCredentialsProvider(Credentials::Examples::GetExampleDACProvider());
+    static DeviceLayer::AllDevicesExampleDACProvider sDacProvider;
+    SuccessOrDie(sDacProvider.Init(AppOptions::GetConfig().dacProvider));
+    SetDeviceAttestationCredentialsProvider(&sDacProvider);
 
-    static CodeDrivenDataModelDevices devices({
-        .storageDelegate                      = *initParams.persistentStorageDelegate,                   //
-            .commissioningWindowManager       = Server::GetInstance().GetCommissioningWindowManager(),   //
-            .configurationManager             = DeviceLayer::ConfigurationMgr(),                         //
-            .deviceControlServer              = DeviceLayer::DeviceControlServer::DeviceControlSvr(),    //
-            .fabricTable                      = Server::GetInstance().GetFabricTable(),                  //
-            .accessControl                    = Server::GetInstance().GetAccessControl(),                //
-            .persistentStorage                = Server::GetInstance().GetPersistentStorage(),            //
-            .failSafeContext                  = Server::GetInstance().GetFailSafeContext(),              //
-            .deviceInstanceInfoProvider       = *provider,                                               //
-            .platformManager                  = DeviceLayer::PlatformMgr(),                              //
-            .groupDataProvider                = gGroupDataProvider,                                      //
-            .sessionManager                   = Server::GetInstance().GetSecureSessionManager(),         //
-            .dnssdServer                      = DnssdServer::Instance(),                                 //
-            .deviceLoadStatusProvider         = *InteractionModelEngine::GetInstance(),                  //
-            .diagnosticDataProvider           = DeviceLayer::GetDiagnosticDataProvider(),                //
-            .testEventTriggerDelegate         = initParams.testEventTriggerDelegate,                     //
-            .dacProvider                      = *Credentials::GetDeviceAttestationCredentialsProvider(), //
-            .eventManagement                  = EventManagement::GetInstance(),                          //
-            .safeAttributePersistenceProvider = gSafeAttributePersistenceProvider,                       //
-            .timerDelegate                    = gTimerDelegate,                                          //
+    static DeviceInstances devices({
+        .storageDelegate                = *initParams.persistentStorageDelegate,                   //
+            .commissioningWindowManager = Server::GetInstance().GetCommissioningWindowManager(),   //
+            .configurationManager       = DeviceLayer::ConfigurationMgr(),                         //
+            .deviceControlServer        = DeviceLayer::DeviceControlServer::DeviceControlSvr(),    //
+            .fabricTable                = Server::GetInstance().GetFabricTable(),                  //
+            .accessControl              = Server::GetInstance().GetAccessControl(),                //
+            .failSafeContext            = Server::GetInstance().GetFailSafeContext(),              //
+            .deviceInstanceInfoProvider = *provider,                                               //
+            .deviceInfoProvider         = *deviceInfoProvider,                                     //
+            .platformManager            = DeviceLayer::PlatformMgr(),                              //
+            .groupDataProvider          = gGroupDataProvider,                                      //
+            .sessionManager             = Server::GetInstance().GetSecureSessionManager(),         //
+            .dnssdServer                = DnssdServer::Instance(),                                 //
+            .deviceLoadStatusProvider   = *InteractionModelEngine::GetInstance(),                  //
+            .diagnosticDataProvider     = DeviceLayer::GetDiagnosticDataProvider(),                //
+            .testEventTriggerDelegate   = sTestEventTriggerDelegate,                               //
+            .bindingTable               = Binding::Table::GetInstance(),                           //
+            .bindingManager             = Binding::Manager::GetInstance(),                         //
+            .bindingHandler             = gBindingHandler,                                         //
+            .identifyDelegate           = gIdentifyDelegate,                                       //
+            .dacProvider                = *Credentials::GetDeviceAttestationCredentialsProvider(), //
+            .eventManagement            = EventManagement::GetInstance(),                          //
+            .timerDelegate              = gTimerDelegate,                                          //
+            .minGuaranteedSubscriptionsPerFabric =
+                InteractionModelEngine::GetInstance()->GetMinGuaranteedSubscriptionsPerFabric(), //
+            .enableWiFi   = AppOptions::GetConfig().IsWiFiEnabled(),                             //
+            .emulateWiFi  = AppOptions::GetConfig().emulateWiFi,                                 //
+            .enableThread = AppOptions::GetConfig().IsThreadEnabled(),                           //
 
 #if CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
             .termsAndConditionsProvider = TermsAndConditionsManager::GetInstance(),
 #endif // CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
     });
 
-    SuccessOrDie(devices.Startup());
+    SuccessOrDie(devices.Startup(AppOptions::GetDeviceTypeEntries()));
 
-    initParams.dataModelProvider             = &devices.DataModelProvider();
-    initParams.groupDataProvider             = &gGroupDataProvider;
-    initParams.operationalServicePort        = CHIP_PORT;
+    if (AppOptions::GetDeviceTypeEntries().size() != devices.GetConstructedDevices().size())
+    {
+        ChipLogError(AppServer, "Failed to initialize some of the --device entries on command line. Cannot proceed.");
+        chipDie();
+    }
+
+    // Set up named pipe command handlers against the registered devices.
+    const std::string & namedPipePath = AppOptions::GetConfig().appPipePath;
+    if (!namedPipePath.empty())
+    {
+        SetupNamedPipe(namedPipePath.c_str());
+    }
+
+    initParams.dataModelProvider      = &devices.DataModelProvider();
+    initParams.groupDataProvider      = &gGroupDataProvider;
+    initParams.operationalServicePort = AppOptions::GetConfig().port.value_or(CHIP_PORT);
+    ChipLogProgress(AppServer, "Using operationalServicePort %u\n", initParams.operationalServicePort);
     initParams.userDirectedCommissioningPort = CHIP_UDC_PORT;
-    initParams.interfaceId                   = Inet::InterfaceId::Null();
 
+    if (AppOptions::GetConfig().interfaceId.has_value())
+    {
+        initParams.interfaceId =
+            Inet::InterfaceId(static_cast<Inet::InterfaceId::PlatformType>(AppOptions::GetConfig().interfaceId.value()));
+    }
+    else
+    {
+        initParams.interfaceId = Inet::InterfaceId::Null();
+    }
+
+#if defined(ENABLE_TRACING) && ENABLE_TRACING
     chip::CommandLineApp::TracingSetup tracing_setup;
-    tracing_setup.EnableTracingFor("json:log");
+    for (const auto & trace_destination : AppOptions::GetConfig().traceTo)
+    {
+        tracing_setup.EnableTracingFor(trace_destination.c_str());
+    }
+#endif
+
+#if CHIP_CONFIG_TRANSPORT_TRACE_ENABLED
+    // Note: Transport tracing options are currently not supported via the custom AppOptions parser.
+    // If transport tracing is required in the future, corresponding options should be added to AppOptions.
+    // See examples/platform/linux/Options.cpp and examples/platform/linux/AppMain.cpp for examples
+    // of how to parse transport tracing options from the command line.
+#endif // CHIP_CONFIG_TRANSPORT_TRACE_ENABLED
+
+#if PW_RPC_ENABLED
+    static chip::app::PigweedAttributeAccessor sPwOobAccessor;
+    chip::rpc::PigweedDebugAccessInterceptorRegistry::Instance().Register(&sPwOobAccessor);
+
+    const uint16_t rpcServerPort = AppOptions::GetConfig().rpcServerPort.value_or(AppOptions::kDefaultRpcServerPort);
+    chip::rpc::Init(rpcServerPort);
+    ChipLogProgress(AppServer, "PW_RPC initialized on port %u.", rpcServerPort);
+#else
+    if (AppOptions::GetConfig().rpcServerPort.has_value())
+    {
+        ChipLogError(AppServer,
+                     "--rpc-server-port was specified, but this binary was built without Pigweed RPC support. Ignoring it.");
+    }
+#endif // PW_RPC_ENABLED
+
+#if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+    chip::Inet::EndPointStateOpenThread::OpenThreadEndpointInitParam nativeParams;
+    nativeParams.lockCb                = []() { chip::DeviceLayer::ThreadStackMgr().LockThreadStack(); };
+    nativeParams.unlockCb              = []() { chip::DeviceLayer::ThreadStackMgr().UnlockThreadStack(); };
+    nativeParams.openThreadInstancePtr = chip::DeviceLayer::ThreadStackMgrImpl().OTInstance();
+    initParams.endpointNativeParams    = static_cast<void *>(&nativeParams);
+#endif
 
     // Init ZCL Data Model and CHIP App Server
     CHIP_ERROR err = Server::GetInstance().Init(initParams);
@@ -269,6 +285,18 @@ void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
     {
         ChipLogError(AppServer, "Server init failed: %" CHIP_ERROR_FORMAT, err.Format());
         chipDie();
+    }
+
+    {
+        auto & server = Server::GetInstance();
+        if (CHIP_ERROR bindingErr =
+                gBindingHandler.Init(Binding::Manager::GetInstance(),
+                                     { &server.GetFabricTable(), server.GetCASESessionManager(), &server.GetPersistentStorage() },
+                                     server.GetExchangeManager());
+            bindingErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(AppServer, "BindingHandler::Init() failed: %" CHIP_ERROR_FORMAT, bindingErr.Format());
+        }
     }
 
     // Now that the server has started and we are done with our startup logging,
@@ -279,7 +307,17 @@ void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
     chip::PayloadContents payload;
 
     payload.version = 0;
-    payload.rendezvousInformation.SetValue(RendezvousInformationFlag::kBLE);
+    payload.rendezvousInformation.SetValue(
+#if CONFIG_NETWORK_LAYER_BLE
+        RendezvousInformationFlag::kBLE
+#elif CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
+        // Thread MeshCoP (Mesh Commissioning Protocol) discovers and commissions uncommissioned
+        // Thread devices directly via the Thread Border Router (OTBR) without BLE.
+        RendezvousInformationFlag::kThread
+#else
+        RendezvousInformationFlag::kOnNetwork
+#endif
+    );
 
     if (GetCommissionableDataProvider()->GetSetupPasscode(payload.setUpPINCode) != CHIP_NO_ERROR)
     {
@@ -313,10 +351,19 @@ void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
     }
     gMainLoopImplementation = nullptr;
 
+    LogErrorOnFailure(NamedPipe::Dispatcher::Instance().Stop());
+    gBindingHandler.Shutdown();
+    Binding::Manager::GetInstance().Shutdown();
     devices.Shutdown();
+
     Server::GetInstance().Shutdown();
     DeviceLayer::PlatformMgr().Shutdown();
+
+#if defined(ENABLE_TRACING) && ENABLE_TRACING
     tracing_setup.StopTracing();
+#endif
+
+    ApplicationShutdown();
 }
 
 void EventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
@@ -333,16 +380,44 @@ void EventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
     }
 }
 
-CHIP_ERROR InitCommissionableDataProvider(LinuxCommissionableDataProvider & provider)
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+// Apply "--wifipaf freq_list=" to the Wi-Fi PAF radio.  Without this the frequencies
+// would only reach the CommissioningProxy cluster's advertised WiFiBand, leaving the
+// publish, scan and connect paths on the compile-time default channel.
+void ConfigureWiFiPaf(const std::vector<uint16_t> & freqList)
 {
-    auto discriminator                              = static_cast<uint16_t>(CHIP_DEVICE_CONFIG_USE_TEST_SETUP_DISCRIMINATOR);
-    chip::Optional<uint16_t> discriminatorFromParam = LinuxDeviceOptions::GetInstance().discriminator;
-    if (discriminatorFromParam.HasValue())
+    if (freqList.empty())
     {
-        discriminator = discriminatorFromParam.Value();
+        return;
     }
 
-    const auto setupPasscode             = MakeOptional(static_cast<uint32_t>(CHIP_DEVICE_CONFIG_USE_TEST_SETUP_PIN_CODE));
+    // A commissionable device advertises on the default publish channel and additionally
+    // on the channels in this list. The proxy stops publishing once it is on a fabric.
+    DeviceLayer::ConnectivityManager::WiFiPAFAdvertiseParam advertiseParam;
+    advertiseParam.freq_list_len = static_cast<uint16_t>(freqList.size());
+    advertiseParam.freq_list     = std::make_unique<uint16_t[]>(freqList.size());
+    std::copy(freqList.begin(), freqList.end(), advertiseParam.freq_list.get());
+    DeviceLayer::ConnectivityMgr().WiFiPAFSetParam(advertiseParam);
+
+    // A subscribe instance is created on a single channel, and a commissioner should use
+    // the default publish channel wherever it can, so only fall back to the first
+    // frequency listed when the default is not among them.
+    constexpr uint16_t kDefaultPublishChannel = CHIP_DEVICE_CONFIG_WIFIPAF_24G_DEFAUTL_CHNL;
+    const bool defaultListed     = std::find(freqList.begin(), freqList.end(), kDefaultPublishChannel) != freqList.end();
+    const uint16_t subscribeFreq = defaultListed ? kDefaultPublishChannel : freqList.front();
+    DeviceLayer::ConnectivityMgr().WiFiPafSetApFreq(subscribeFreq);
+
+    ChipLogProgress(AppServer, "Wi-Fi PAF: publishing on %u frequencies, subscribing on %u MHz",
+                    static_cast<unsigned>(freqList.size()), subscribeFreq);
+}
+#endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+
+CHIP_ERROR InitCommissionableDataProvider(LinuxCommissionableDataProvider & provider, const AppOptions::AppConfig & config)
+{
+    auto discriminator = config.discriminator.value_or(static_cast<uint16_t>(CHIP_DEVICE_CONFIG_USE_TEST_SETUP_DISCRIMINATOR));
+
+    const auto setupPasscode =
+        MakeOptional(config.passcode.value_or(static_cast<uint32_t>(CHIP_DEVICE_CONFIG_USE_TEST_SETUP_PIN_CODE)));
     const uint32_t spake2pIterationCount = Crypto::kSpake2p_Min_PBKDF_Iterations;
 
     Optional<std::vector<uint8_t>> serializedSpake2pVerifier = NullOptional;
@@ -361,29 +436,97 @@ CHIP_ERROR Initialize(int argc, char * argv[])
 {
     ChipLogProgress(AppServer, "Initializing...");
     ReturnErrorOnFailure(Platform::MemoryInit());
-    ReturnErrorOnFailure(ParseArguments(argc, argv, AppOptions::GetOptions()));
-    ReturnErrorOnFailure(DeviceLayer::PersistedStorage::KeyValueStoreMgrImpl().Init(CHIP_CONFIG_KVS_PATH));
+
+    static HelpOptions sHelpOptions(argv[0], "Usage: all-devices-app [options]", "1.0");
+    static OptionSet * sAppOptionSets[] = { AppOptions::GetOptions(), &sHelpOptions, nullptr };
+    if (!ArgParser::ParseArgs(argv[0], argc, argv, sAppOptionSets))
+    {
+        return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+
+    ReturnErrorOnFailure(AppOptions::ValidateConfig());
+
+    const auto & config = AppOptions::GetConfig();
+
+    const char * kvsPath = config.kvsPath.empty() ? CHIP_CONFIG_KVS_PATH : config.kvsPath.c_str();
+    ReturnErrorOnFailure(DeviceLayer::PersistedStorage::KeyValueStoreMgrImpl().Init(kvsPath));
     ReturnErrorOnFailure(DeviceLayer::PlatformMgr().InitChipStack());
 
-    ReturnErrorOnFailure(InitCommissionableDataProvider(gCommissionableDataProvider));
+    if (config.IsThreadEnabled())
+    {
+#if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+        const std::vector<std::string> & threadArgs = config.threadArgs;
+        std::vector<char *> args;
+
+        args.reserve(threadArgs.size() + 2);
+        args.push_back(argv[0]);
+        std::transform(threadArgs.begin(), threadArgs.end(), std::back_inserter(args),
+                       [](const std::string & arg) { return const_cast<char *>(arg.data()); });
+        args.push_back(nullptr); // argv[argc] must be a null pointer.
+        otSysInit(static_cast<int>(args.size() - 1), args.data());
+#endif
+
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD
+        ReturnErrorOnFailure(DeviceLayer::ThreadStackMgrImpl().InitThreadStack());
+        ReturnErrorOnFailure(DeviceLayer::ThreadStackMgrImpl().StartThreadTask());
+        ChipLogProgress(AppServer, "Thread initialized.");
+#else
+        ChipLogError(AppServer, "Thread support is not compiled in");
+        return CHIP_ERROR_INVALID_ARGUMENT;
+#endif
+    }
+#if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+    else
+    {
+        ChipLogError(AppServer, "--thread-arg is required when the OpenThread endpoint is enabled.");
+        return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+#endif
+
+    ReturnErrorOnFailure(InitCommissionableDataProvider(gCommissionableDataProvider, config));
     DeviceLayer::SetCommissionableDataProvider(&gCommissionableDataProvider);
-    DeviceLayer::SetDeviceInfoProvider(&gExampleDeviceInfoProvider);
+
+    static AllDevicesExampleDeviceInfoProviderImpl sExampleDeviceInfoProvider;
+    DeviceLayer::SetDeviceInfoProvider(&sExampleDeviceInfoProvider);
+
+    auto vendorId  = config.vendorId.has_value() ? config.vendorId : std::nullopt;
+    auto productId = config.productId.has_value() ? config.productId : std::nullopt;
+    static AllDevicesExampleDeviceInstanceInfoProviderImpl sAppDeviceInstanceInfoProvider(
+        DeviceLayer::GetDeviceInstanceInfoProvider(), vendorId, productId);
+    DeviceLayer::SetDeviceInstanceInfoProvider(&sAppDeviceInstanceInfoProvider);
+
     ConfigurationMgr().LogDeviceConfig();
 
     ReturnErrorOnFailure(DeviceLayer::PlatformMgrImpl().AddEventHandler(EventHandler, 0));
 
-#if CONFIG_NETWORK_LAYER_BLE
-    ReturnErrorOnFailure(DeviceLayer::ConnectivityMgr().SetBLEDeviceName(nullptr));
-    ReturnErrorOnFailure(DeviceLayer::Internal::BLEMgrImpl().ConfigureBle(0, false));
-    ReturnErrorOnFailure(DeviceLayer::ConnectivityMgr().SetBLEAdvertisingEnabled(true));
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA && CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    // Non-concurrent builds are excluded: BLEManagerImpl starts management itself
+    // once the BLE connection closes.
+    //
+    // Synchronous on purpose. The Wi-Fi PAF publish that follows starts management
+    // itself if it is not up yet, and a second start while the first is still
+    // completing deadlocks.
+    if (config.enableWiFi && !config.emulateWiFi)
+    {
+        LogErrorOnFailure(DeviceLayer::ConnectivityMgrImpl().StartWiFiManagementSync());
+    }
 #endif
+
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+    ConfigureWiFiPaf(config.wifipafFreqList);
+#endif
+
+    ReturnErrorOnFailure(chip::app::InitBle(AppOptions::GetConfig().bleController));
 
     return CHIP_NO_ERROR;
 }
 
 } // namespace
 
-void ApplicationShutdown() {}
+void ApplicationShutdown()
+{
+    gAudioManager.Shutdown();
+}
 
 int main(int argc, char * argv[])
 {

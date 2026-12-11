@@ -11,6 +11,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+
+# This YAML test is temporarily available until the automated Python test is
+# reliable:
+# https://github.com/project-chip/connectedhomeip/blob/master/src/python_testing/TC_CNET_4_12_provisional.py
+
 # Auto-generated scripts for harness use only, please review before automation. The endpoints and cluster names are currently set to default
 
 name:

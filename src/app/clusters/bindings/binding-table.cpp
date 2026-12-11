@@ -37,8 +37,40 @@ Table::Table()
     memset(mNextIndex, kNextNullIndex, sizeof(mNextIndex));
 }
 
+Table::~Table()
+{
+    mListeners.Clear();
+}
+
+void Table::AddListener(Listener & listener)
+{
+    if (!mListeners.Contains(&listener))
+    {
+        mListeners.PushBack(&listener);
+    }
+}
+
+void Table::RemoveListener(Listener & listener)
+{
+    if (mListeners.Contains(&listener))
+    {
+        mListeners.Remove(&listener);
+    }
+}
+
+void Table::NotifyBindingsChanged(EndpointId endpointId)
+{
+    for (auto it = mListeners.begin(); it != mListeners.end();)
+    {
+        Listener & listener = *it;
+        ++it;
+        listener.OnBindingsChanged(endpointId);
+    }
+}
+
 CHIP_ERROR Table::Add(const TableEntry & entry)
 {
+    VerifyOrReturnError(mStorage != nullptr, CHIP_ERROR_INCORRECT_STATE);
     if (entry.type == MATTER_UNUSED_BINDING)
     {
         return CHIP_ERROR_INVALID_ARGUMENT;
@@ -86,6 +118,7 @@ CHIP_ERROR Table::Add(const TableEntry & entry)
     }
 
     mSize++;
+    NotifyBindingsChanged(entry.local);
     return CHIP_NO_ERROR;
 }
 
@@ -188,6 +221,10 @@ CHIP_ERROR Table::LoadFromStorage()
 
 CHIP_ERROR Table::LoadEntryFromStorage(uint8_t index, uint8_t & nextIndex)
 {
+    // The index and the chained next-entry indices come from persistent storage and are used to index
+    // the fixed mBindingTable / mNextIndex arrays. Reject an out-of-range value before touching them.
+    VerifyOrReturnError(index < kMaxBindingEntries, CHIP_ERROR_INVALID_ARGUMENT);
+
     uint8_t buffer[kEntryStorageSize] = { 0 };
     uint16_t size                     = sizeof(buffer);
     TableEntry entry;
@@ -239,6 +276,7 @@ CHIP_ERROR Table::LoadEntryFromStorage(uint8_t index, uint8_t & nextIndex)
 
 CHIP_ERROR Table::RemoveAt(Iterator & iter)
 {
+    VerifyOrReturnError(mStorage != nullptr, CHIP_ERROR_INCORRECT_STATE);
     CHIP_ERROR error;
     if (iter.mTable != this || iter.mIndex == kNextNullIndex)
     {
@@ -265,6 +303,7 @@ CHIP_ERROR Table::RemoveAt(Iterator & iter)
             mHead = next;
         }
     }
+    const EndpointId localEndpoint = mBindingTable[iter.mIndex].local;
     if (error == CHIP_NO_ERROR)
     {
         // The remove is considered "submitted" once the change on prev node takes effect
@@ -277,6 +316,10 @@ CHIP_ERROR Table::RemoveAt(Iterator & iter)
         mSize--;
     }
     iter.mIndex = next;
+    if (error == CHIP_NO_ERROR)
+    {
+        NotifyBindingsChanged(localEndpoint);
+    }
     return error;
 }
 

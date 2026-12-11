@@ -35,13 +35,36 @@ struct LockUserInfo
     chip::FabricIndex lastModifiedBy;
 };
 
-struct LockCredentialInfo;
-struct WeekDaysScheduleInfo;
-struct YearDayScheduleInfo;
-struct HolidayScheduleInfo;
-
 static constexpr size_t DOOR_LOCK_CREDENTIAL_INFO_MAX_DATA_SIZE = 65;
 static constexpr size_t DOOR_LOCK_CREDENTIAL_INFO_MAX_TYPES     = 9;
+
+struct LockCredentialInfo
+{
+    DlCredentialStatus status;
+    CredentialTypeEnum credentialType;
+    chip::FabricIndex createdBy;
+    chip::FabricIndex modifiedBy;
+    uint8_t credentialData[DOOR_LOCK_CREDENTIAL_INFO_MAX_DATA_SIZE];
+    size_t credentialDataSize;
+};
+
+struct WeekDaysScheduleInfo
+{
+    DlScheduleStatus status;
+    EmberAfPluginDoorLockWeekDaySchedule schedule;
+};
+
+struct YearDayScheduleInfo
+{
+    DlScheduleStatus status;
+    EmberAfPluginDoorLockYearDaySchedule schedule;
+};
+
+struct HolidayScheduleInfo
+{
+    DlScheduleStatus status;
+    EmberAfPluginDoorLockHolidaySchedule schedule;
+};
 
 class LockEndpoint : public chip::app::Clusters::DoorLock::Delegate
 {
@@ -62,8 +85,9 @@ public:
         }
         DoorLockServer::Instance().SetDoorState(endpointId, mDoorState);
         DoorLockServer::Instance().SetLockState(endpointId, mLockState);
-        TEMPORARY_RETURN_IGNORED chip::Crypto::DRBG_get_bytes(mAliroReaderGroupSubIdentifier,
-                                                              sizeof(mAliroReaderGroupSubIdentifier));
+        VerifyOrDieWithMsg(chip::Crypto::DRBG_get_bytes(mAliroReaderGroupSubIdentifier, sizeof(mAliroReaderGroupSubIdentifier)) ==
+                               CHIP_NO_ERROR,
+                           NotSpecified, "Failed to generate Aliro reader group sub-identifier");
     }
 
     inline chip::EndpointId GetEndpointId() const { return mEndpointId; }
@@ -75,10 +99,14 @@ public:
     bool Unbolt(const Nullable<chip::FabricIndex> & fabricIdx, const Nullable<chip::NodeId> & nodeId,
                 const Optional<chip::ByteSpan> & pin, OperationErrorEnum & err, OperationSourceEnum opSource);
 
-    bool GetUser(uint16_t userIndex, EmberAfPluginDoorLockUserInfo & user) const;
-    bool SetUser(uint16_t userIndex, chip::FabricIndex creator, chip::FabricIndex modifier, const chip::CharSpan & userName,
+    bool GetUser(UserIndex userIndex, EmberAfPluginDoorLockUserInfo & user) const override;
+    bool SetUser(UserIndex userIndex, chip::FabricIndex creator, chip::FabricIndex modifier, const chip::CharSpan & userName,
                  uint32_t uniqueId, UserStatusEnum userStatus, UserTypeEnum usertype, CredentialRuleEnum credentialRule,
-                 const CredentialStruct * credentials, size_t totalCredentials);
+                 const CredentialStruct * credentials, size_t totalCredentials) override;
+
+    /// Removes the user record, its credentials and its schedules as one
+    /// batch; available slots are a no-op.
+    bool ClearUser(UserIndex userIndex) override;
 
     bool SetDoorState(DoorStateEnum newState);
 
@@ -86,23 +114,25 @@ public:
 
     bool SendLockAlarm(AlarmCodeEnum alarmCode) const;
 
-    bool GetCredential(uint16_t credentialIndex, CredentialTypeEnum credentialType,
-                       EmberAfPluginDoorLockCredentialInfo & credential) const;
+    bool GetCredential(CredentialIndex credentialIndex, CredentialTypeEnum credentialType,
+                       EmberAfPluginDoorLockCredentialInfo & credential) const override;
 
-    bool SetCredential(uint16_t credentialIndex, chip::FabricIndex creator, chip::FabricIndex modifier,
+    bool SetCredential(CredentialIndex credentialIndex, chip::FabricIndex creator, chip::FabricIndex modifier,
                        DlCredentialStatus credentialStatus, CredentialTypeEnum credentialType,
-                       const chip::ByteSpan & credentialData);
+                       const chip::ByteSpan & credentialData) override;
 
-    DlStatus GetSchedule(uint8_t weekDayIndex, uint16_t userIndex, EmberAfPluginDoorLockWeekDaySchedule & schedule);
-    DlStatus GetSchedule(uint8_t yearDayIndex, uint16_t userIndex, EmberAfPluginDoorLockYearDaySchedule & schedule);
-    DlStatus GetSchedule(uint8_t holidayIndex, EmberAfPluginDoorLockHolidaySchedule & schedule);
+    DlStatus GetSchedule(ScheduleIndex weekDayIndex, UserIndex userIndex,
+                         EmberAfPluginDoorLockWeekDaySchedule & schedule) const override;
+    DlStatus GetSchedule(ScheduleIndex yearDayIndex, UserIndex userIndex,
+                         EmberAfPluginDoorLockYearDaySchedule & schedule) const override;
+    DlStatus GetSchedule(ScheduleIndex holidayIndex, EmberAfPluginDoorLockHolidaySchedule & schedule) const override;
 
-    DlStatus SetSchedule(uint8_t weekDayIndex, uint16_t userIndex, DlScheduleStatus status, DaysMaskMap daysMask, uint8_t startHour,
-                         uint8_t startMinute, uint8_t endHour, uint8_t endMinute);
-    DlStatus SetSchedule(uint8_t yearDayIndex, uint16_t userIndex, DlScheduleStatus status, uint32_t localStartTime,
-                         uint32_t localEndTime);
-    DlStatus SetSchedule(uint8_t holidayIndex, DlScheduleStatus status, uint32_t localStartTime, uint32_t localEndTime,
-                         OperatingModeEnum operatingMode);
+    DlStatus SetSchedule(ScheduleIndex weekDayIndex, UserIndex userIndex, DlScheduleStatus status, DaysMaskMap daysMask,
+                         uint8_t startHour, uint8_t startMinute, uint8_t endHour, uint8_t endMinute) override;
+    DlStatus SetSchedule(ScheduleIndex yearDayIndex, UserIndex userIndex, DlScheduleStatus status, uint32_t localStartTime,
+                         uint32_t localEndTime) override;
+    DlStatus SetSchedule(ScheduleIndex holidayIndex, DlScheduleStatus status, uint32_t localStartTime, uint32_t localEndTime,
+                         OperatingModeEnum operatingMode) override;
 
     // DoorLock::Delegate API.
     CHIP_ERROR GetAliroReaderVerificationKey(chip::MutableByteSpan & verificationKey) override;
@@ -158,32 +188,4 @@ private:
     uint8_t mAliroReaderGroupSubIdentifier[chip::app::Clusters::DoorLock::kAliroReaderGroupSubIdentifierSize];
     uint8_t mAliroGroupResolvingKey[chip::app::Clusters::DoorLock::kAliroGroupResolvingKeySize];
     bool mAliroStateInitialized = false;
-};
-
-struct LockCredentialInfo
-{
-    DlCredentialStatus status;
-    CredentialTypeEnum credentialType;
-    chip::FabricIndex createdBy;
-    chip::FabricIndex modifiedBy;
-    uint8_t credentialData[DOOR_LOCK_CREDENTIAL_INFO_MAX_DATA_SIZE];
-    size_t credentialDataSize;
-};
-
-struct WeekDaysScheduleInfo
-{
-    DlScheduleStatus status;
-    EmberAfPluginDoorLockWeekDaySchedule schedule;
-};
-
-struct YearDayScheduleInfo
-{
-    DlScheduleStatus status;
-    EmberAfPluginDoorLockYearDaySchedule schedule;
-};
-
-struct HolidayScheduleInfo
-{
-    DlScheduleStatus status;
-    EmberAfPluginDoorLockHolidaySchedule schedule;
 };

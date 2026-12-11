@@ -18,7 +18,10 @@
 #pragma once
 
 #include <cctype>
-#include <nlassert.h>
+#include <cstdarg>
+#include <cstdio>
+#include <lib/support/Assertions.h>
+#include <lib/support/CodeUtils.h>
 
 #include "BufferWriter.h"
 
@@ -28,14 +31,14 @@ namespace chip {
 class StringBuilderBase
 {
 public:
-    StringBuilderBase(char * buffer, size_t size) : mWriter(reinterpret_cast<uint8_t *>(buffer), size - 1)
+    StringBuilderBase(char * buffer CHIP_LIFETIME_BOUND, size_t size) : mWriter(reinterpret_cast<uint8_t *>(buffer), size - 1)
     {
-        nlASSERT(size > 0);
+        VerifyOrDieWithoutLogging(size > 0);
         buffer[0] = 0; // make c-str work by default
     }
 
     /// Append a null terminated string
-    StringBuilderBase & Add(const char * s)
+    StringBuilderBase & Add(const char * s) CHIP_LIFETIME_BOUND
     {
         mWriter.Put(s);
         NullTerminate();
@@ -43,7 +46,7 @@ public:
     }
 
     /// Append an integer value
-    StringBuilderBase & Add(int value)
+    StringBuilderBase & Add(int value) CHIP_LIFETIME_BOUND
     {
         char buff[32];
         snprintf(buff, sizeof(buff), "%d", value);
@@ -52,7 +55,7 @@ public:
     }
 
     /// Append an uint8_t value
-    StringBuilderBase & Add(uint8_t value)
+    StringBuilderBase & Add(uint8_t value) CHIP_LIFETIME_BOUND
     {
         uint8_t actual = std::isprint(value) ? value : '.';
         mWriter.Put(actual);
@@ -61,7 +64,7 @@ public:
     }
 
     /// Append a memory block
-    StringBuilderBase & Add(const void * data, size_t size)
+    StringBuilderBase & Add(const void * data, size_t size) CHIP_LIFETIME_BOUND
     {
         mWriter.Put(data, size);
         NullTerminate();
@@ -75,13 +78,16 @@ public:
     bool Empty() const { return mWriter.Needed() == 0; }
 
     /// Write a formatted string to the stringbuilder
-    StringBuilderBase & AddFormat(const char * format, ...) ENFORCE_FORMAT(2, 3);
+    StringBuilderBase & AddFormat(const char * format, ...) CHIP_LIFETIME_BOUND ENFORCE_FORMAT(2, 3);
+
+    /// Write a formatted string to the stringbuilder using va_list
+    StringBuilderBase & AddFormatV(const char * format, va_list args) CHIP_LIFETIME_BOUND ENFORCE_FORMAT(2, 0);
 
     /// For strings we often want to know when they were truncated. If the underlying writer did
     /// not fit, this replaces the last 3 characters with "."
-    StringBuilderBase & AddMarkerIfOverflow();
+    StringBuilderBase & AddMarkerIfOverflow() CHIP_LIFETIME_BOUND;
 
-    StringBuilderBase & Reset()
+    StringBuilderBase & Reset() CHIP_LIFETIME_BOUND
     {
         mWriter.Reset();
         NullTerminate();
@@ -89,7 +95,9 @@ public:
     }
 
     /// access the underlying value
-    const char * c_str() const { return reinterpret_cast<const char *>(mWriter.Buffer()); }
+    // Annotated CHIP_LIFETIME_BOUND on the base class so chained calls on owning
+    // StringBuilder<N>() (where Add() returns StringBuilderBase &) flag dangling pointers.
+    const char * c_str() const CHIP_LIFETIME_BOUND { return reinterpret_cast<const char *>(mWriter.Buffer()); }
 
 protected:
     /// Number of bytes actually needed

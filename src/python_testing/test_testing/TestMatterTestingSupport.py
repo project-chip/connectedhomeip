@@ -17,8 +17,7 @@
 
 import os
 import time
-import typing
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from mobly import asserts, signals
 
@@ -26,12 +25,13 @@ import matter.clusters as Clusters
 import matter.testing.matchers as matchers
 from matter.clusters.Types import Nullable, NullValue
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import CertificationUnitTestNoDevice
 from matter.testing.pics import parse_pics, parse_pics_xml
-from matter.testing.runner import default_matter_test_main, parse_matter_test_args
-from matter.testing.taglist_and_topology_test import (TagProblem, create_device_type_list_for_root, create_device_type_lists,
-                                                      find_tag_list_problems, find_tree_roots, flat_list_ok, get_all_children,
-                                                      get_direct_children_of_root, parts_list_problems, separate_endpoint_types)
+from matter.testing.runner import convert_args_to_matter_config, default_matter_test_main, matter_test_args_parser
+from matter.testing.taglist_and_topology_test import (TagProblem, build_endpoint_tree, create_device_type_list_for_root,
+                                                      create_device_type_lists, find_tag_list_problems, find_tree_roots,
+                                                      get_all_descendants, get_direct_children, parts_list_problems,
+                                                      separate_endpoint_types, validate_flat_endpoints)
 from matter.testing.timeoperations import compare_time, get_wait_seconds_from_set_time, utc_time_in_matter_epoch
 from matter.tlv import uint
 
@@ -45,11 +45,11 @@ def get_raw_type_list():
     double_nested_struct_list = test.Structs.DoubleNestedStructList()
     double_nested_struct_list_type = test.Structs.DoubleNestedStructList
     list_of_uints = [0, 1]
-    list_of_uints_type = typing.List[uint]
+    list_of_uints_type = list[uint]
     list_of_structs = [struct, struct]
-    list_of_structs_type = typing.List[struct_type]
+    list_of_structs_type = list[struct_type]
     list_of_double_nested_struct_list = [double_nested_struct_list, double_nested_struct_list]
-    list_of_double_nested_struct_list_type = typing.List[double_nested_struct_list_type]
+    list_of_double_nested_struct_list_type = list[double_nested_struct_list_type]
 
     # Create a list with all the types and a list of the values that should match for that type
     return {uint: [1],
@@ -66,11 +66,11 @@ def test_type_matching_for_type(test_type, test_nullable: bool = False, test_opt
     vals = get_raw_type_list()
 
     if test_nullable and test_optional:
-        match_type = typing.Union[Nullable, None, test_type]
+        match_type = Nullable | None | test_type
     elif test_nullable:
-        match_type = typing.Union[Nullable, test_type]
+        match_type = Nullable | test_type
     elif test_optional:
-        match_type = typing.Optional[test_type]
+        match_type = test_type | None
     else:
         match_type = test_type
 
@@ -84,19 +84,19 @@ def test_type_matching_for_type(test_type, test_nullable: bool = False, test_opt
 
     # true_list is all the values that should match with the test type
     for i in true_list:
-        asserts.assert_true(matchers.is_type(i, match_type), "{} type checking failure".format(test_type))
+        asserts.assert_true(matchers.is_type(i, match_type), f"{test_type} type checking failure")
 
     # try every value in every type in the remaining dict - they should all fail
     for v in vals.values():
         for i in v:
-            asserts.assert_false(matchers.is_type(i, match_type), "{} falsely matched to type {}".format(i, match_type))
+            asserts.assert_false(matchers.is_type(i, match_type), f"{i} falsely matched to type {match_type}")
 
     # Test the nullables or optionals that aren't supposed to work
     if not test_nullable:
-        asserts.assert_false(matchers.is_type(NullValue, match_type), "NullValue falsely matched to {}".format(match_type))
+        asserts.assert_false(matchers.is_type(NullValue, match_type), f"NullValue falsely matched to {match_type}")
 
     if not test_optional:
-        asserts.assert_false(matchers.is_type(None, match_type), "None falsely matched to {}".format(match_type))
+        asserts.assert_false(matchers.is_type(None, match_type), f"None falsely matched to {match_type}")
 
 
 def run_all_match_tests_for_type(test_type):
@@ -106,15 +106,16 @@ def run_all_match_tests_for_type(test_type):
     test_type_matching_for_type(test_type=test_type, test_nullable=True, test_optional=True)
 
 
-class TestMatterTestingSupport(MatterBaseTest):
+class TestMatterTestingSupport(CertificationUnitTestNoDevice):
+
     @async_test_body
     async def test_matter_epoch_time(self):
         # Matter epoch should return zero
-        ret = utc_time_in_matter_epoch(datetime(2000, 1, 1, 0, 0, 0, 0, timezone.utc))
+        ret = utc_time_in_matter_epoch(datetime(2000, 1, 1, 0, 0, 0, 0, UTC))
         asserts.assert_equal(ret, 0, "UTC epoch returned non-zero value")
 
         # Jan 2 is exactly 1 day after Jan 1
-        ret = utc_time_in_matter_epoch(datetime(2000, 1, 2, 0, 0, 0, 0, timezone.utc))
+        ret = utc_time_in_matter_epoch(datetime(2000, 1, 2, 0, 0, 0, 0, UTC))
         expected_delay = timedelta(days=1)
         actual_delay = timedelta(microseconds=ret)
         asserts.assert_equal(expected_delay, actual_delay, "Calculation for Jan 2 date is incorrect")
@@ -122,7 +123,7 @@ class TestMatterTestingSupport(MatterBaseTest):
         # There's a catch 22 for knowing the current time, but we can check that it's
         # going up, and that it's larger than when I wrote the test
         # Check that the returned value is larger than the test writing date
-        writing_date = utc_time_in_matter_epoch(datetime(2023, 5, 5, 0, 0, 0, 0, timezone.utc))
+        writing_date = utc_time_in_matter_epoch(datetime(2023, 5, 5, 0, 0, 0, 0, UTC))
         current_date = utc_time_in_matter_epoch()
         asserts.assert_greater(current_date, writing_date, "Calculation for current date is smaller than writing date")
 
@@ -148,8 +149,10 @@ class TestMatterTestingSupport(MatterBaseTest):
                      ' # comment',
                      ' SPACE.S.A0000 = 1']
         pics = parse_pics(pics_list)
-        # force the parsed pics here to be in the config so we can check the check_pics function
-        self.matter_test_config.pics = pics
+        # force the parsed pics here to be in the config so we can check the check_pics
+        # function. parse_pics returns a flat dict; the config holds an endpoint-keyed
+        # tree, so place these device-wide codes under endpoint 0.
+        self.matter_test_config.pics = {0: pics}
 
         asserts.assert_true(self.check_pics("TEST.S.A0000"), "PICS parsed incorrectly for TEST.S.A0000")
         asserts.assert_false(self.check_pics("TEST.S.A0001"), "PICS parsed incorrectly for TEST.S.A0001")
@@ -207,16 +210,19 @@ class TestMatterTestingSupport(MatterBaseTest):
         secs = get_wait_seconds_from_set_time(th_utc, 15)
         asserts.assert_equal(secs, 14)
 
-    def create_example_topology(self):
+    @staticmethod
+    def create_example_topology():
         """Creates a limited example of a wildcard read that contains only the descriptor cluster parts list and device types"""
-        def create_endpoint(parts_list: list[uint], device_types: list[uint]):
+        def create_endpoint(parts_list: list[int], device_types: list[int]):
             endpoint = {}
             device_types_structs = []
             for device_type in device_types:
                 device_types_structs.append(Clusters.Descriptor.Structs.DeviceTypeStruct(deviceType=device_type, revision=1))
             endpoint[Clusters.Descriptor] = {Clusters.Descriptor.Attributes.PartsList: parts_list,
                                              Clusters.Descriptor.Attributes.DeviceTypeList: device_types_structs,
-                                             Clusters.Descriptor.Attributes.FeatureMap: 0}
+                                             Clusters.Descriptor.Attributes.FeatureMap: 0,
+                                             Clusters.Descriptor.Attributes.ServerList: [],
+                                             Clusters.Descriptor.Attributes.ClientList: []}
             return endpoint
 
         endpoints = {}
@@ -232,12 +238,14 @@ class TestMatterTestingSupport(MatterBaseTest):
         # 13 - 12
         #    - 14 - 15
         #         - 16
+        # (17 is a bridged-node)
         # 17 - 18
-        #    - 19
+        #    - 19 - 22
         # 20
         # 21
-        endpoints[0] = create_endpoint([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21], [22])
-        endpoints[1] = create_endpoint([], [1])  # Just using a random device id, as long as it's not the aggregator it's fine
+        endpoints[0] = create_endpoint([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], [0x16])
+        # Just using a random device id, as long as it's not aggregator or bridged node it's fine
+        endpoints[1] = create_endpoint([], [1])
         endpoints[2] = create_endpoint([1, 3], [1])
         endpoints[3] = create_endpoint([4, 5], [1])
         endpoints[4] = create_endpoint([], [1])
@@ -247,70 +255,85 @@ class TestMatterTestingSupport(MatterBaseTest):
         endpoints[8] = create_endpoint([], [1])
         endpoints[9] = create_endpoint([], [1])
         endpoints[10] = create_endpoint([], [1])
-        endpoints[11] = create_endpoint([12, 13, 14, 15, 16, 17, 18, 19, 20, 21], [0xe])  # aggregator device type
+        endpoints[11] = create_endpoint([12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], [0xe])  # aggregator device type
         endpoints[12] = create_endpoint([], [1])
         endpoints[13] = create_endpoint([12, 14], [1])
         endpoints[14] = create_endpoint([15, 16], [1])
         endpoints[15] = create_endpoint([], [1])
         endpoints[16] = create_endpoint([], [1])
-        endpoints[17] = create_endpoint([18, 19], [1])
+        endpoints[17] = create_endpoint([18, 19, 22], [0x13])  # bridged-node device type
         endpoints[18] = create_endpoint([], [1])
-        endpoints[19] = create_endpoint([], [1])
+        endpoints[19] = create_endpoint([22], [1])
         endpoints[20] = create_endpoint([], [1])
         endpoints[21] = create_endpoint([], [1])
+        endpoints[22] = create_endpoint([], [1])
+        endpoints[0][Clusters.BasicInformation] = {}
+        endpoints[0][Clusters.BasicInformation][Clusters.BasicInformation.Attributes.VendorID] = 0xFFF1
+        endpoints[0][Clusters.BasicInformation][Clusters.BasicInformation.Attributes.ProductID] = 0x8000
+        endpoints[0][Clusters.BasicInformation][Clusters.BasicInformation.Attributes.SoftwareVersion] = 1
 
         return endpoints
 
     def test_cycle_detection_and_splitting(self):
         # Example topology has no cycles
-        endpoints = self.create_example_topology()
+        endpoints = TestMatterTestingSupport.create_example_topology()
         flat, tree = separate_endpoint_types(endpoints)
         asserts.assert_equal(len(flat), len(set(flat)), "Duplicate endpoints found in flat list")
         asserts.assert_equal(len(tree), len(set(tree)), "Duplicate endpoints found in tree list")
-        asserts.assert_equal(set(flat), {11}, "Aggregator node not found in list")
-        asserts.assert_equal(set(tree), {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21})
+        asserts.assert_equal(set(flat), {11, 17}, "A flat node not found in list")
+        asserts.assert_equal(set(tree), {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22})
 
-        problems = parts_list_problems(tree, endpoints)
+        def problem_endpoints():
+            return {problem.location.endpoint_id for problem in problems}
+
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
         asserts.assert_equal(len(problems), 0, "Found problems in the example tree")
 
         # Add in several cycles and make sure we detect them all
         # ep 10 refers back to itself (0 level cycle) on 10
         endpoints[10][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(10)
-        problems = parts_list_problems(tree, endpoints)
-        asserts.assert_equal(problems, [10])
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {10})
         endpoints[10][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(10)
-        print(endpoints[10])
 
-        # ep 4 refers back to 3 (1 level cycle) on 3 (will include 2, 3 and 4 in the cycles list)
+        # ep 4 refers back to 3, creating a cycle between 3 and 4
         endpoints[4][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(3)
-        problems = parts_list_problems(tree, endpoints)
-        asserts.assert_equal(problems, [2, 3, 4])
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {3, 4})
         endpoints[4][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(3)
 
         # ep 16 refers back to 13 (2 level cycle) on 13 (will include 13, 14 and 16 in cycles)
         endpoints[16][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(13)
-        problems = parts_list_problems(tree, endpoints)
-        asserts.assert_equal(problems, [13, 14, 16])
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {13, 14, 16})
         endpoints[16][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(13)
 
         # ep 9 refers back to 2 (3 level cycle) on 2 (includes 2, 3, 5, and 9)
         endpoints[9][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(2)
-        problems = parts_list_problems(tree, endpoints)
-        asserts.assert_equal(problems, [2, 3, 5, 9])
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {2, 3, 5, 9})
         endpoints[9][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(2)
 
+        # Problem on ep17, where despite being a flat endpoint it doesn't contain all it's descendants
+        endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(22)
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {17})
+        endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(22)
+
         # Problem on ep17, where its children (18 and 19) both list the same endpoint
+        endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[18][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[19][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
-        problems = parts_list_problems(tree, endpoints)
-        asserts.assert_equal(problems, [17])
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {17})
+        endpoints[17][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(21)
         endpoints[18][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(21)
         endpoints[19][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(21)
 
         # Part list with non-existent endpoint listed
         endpoints[20][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(100)
-        problems = parts_list_problems(tree, endpoints)
-        asserts.assert_equal(problems, [20])
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {20})
         endpoints[20][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(100)
 
         # make sure we get multiple problems
@@ -321,31 +344,31 @@ class TestMatterTestingSupport(MatterBaseTest):
         endpoints[18][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[19][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(21)
         endpoints[20][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(100)
-        problems = parts_list_problems(tree, endpoints)
-        asserts.assert_equal(problems, [2, 3, 4, 5, 9, 10, 13, 14, 16, 17, 20])
+        problems = parts_list_problems(endpoints, "test_cycle_detection_and_splitting")
+        asserts.assert_equal(problem_endpoints(), {2, 3, 4, 5, 9, 10, 13, 14, 16, 17, 20})
 
     def test_flat_list(self):
-        endpoints = self.create_example_topology()
-        # check the aggregator endpoint to ensure it's ok - aggregator is on 11
-        asserts.assert_true(flat_list_ok(11, endpoints), "Incorrect failure on flat list")
+        endpoints = TestMatterTestingSupport.create_example_topology()
+        asserts.assert_equal(len(validate_flat_endpoints(endpoints, "test_flat_list")), 0, "Incorrect failure on flat list")
         # Remove one of the sub-children endpoints from the parts list - it should fail
         endpoints[11][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].remove(14)
-        asserts.assert_false(flat_list_ok(11, endpoints), "Incorrect pass on flat list missing a part list entry")
+        asserts.assert_equal(len(validate_flat_endpoints(endpoints, "test_flat_list")),
+                             1, "Incorrect pass on flat list missing a part list entry")
 
-    def test_get_all_children(self):
-        endpoints = self.create_example_topology()
-        asserts.assert_equal(get_all_children(2, endpoints), {1, 3, 4, 5, 9}, "Child list for ep2 is incorrect")
-        asserts.assert_equal(get_all_children(6, endpoints), {7, 8}, "Child list for ep6 is incorrect")
-        asserts.assert_equal(get_all_children(13, endpoints), {12, 14, 15, 16}, "Child list for ep13 is incorrect")
-        asserts.assert_equal(get_all_children(17, endpoints), {18, 19}, "Child list for ep17 is incorrect")
+    def test_get_all_descendants(self):
+        endpoints = TestMatterTestingSupport.create_example_topology()
+        asserts.assert_equal(get_all_descendants(2, endpoints), {1, 3, 4, 5, 9}, "Child list for ep2 is incorrect")
+        asserts.assert_equal(get_all_descendants(6, endpoints), {7, 8}, "Child list for ep6 is incorrect")
+        asserts.assert_equal(get_all_descendants(13, endpoints), {12, 14, 15, 16}, "Child list for ep13 is incorrect")
+        asserts.assert_equal(get_all_descendants(17, endpoints), {18, 19, 22}, "Child list for ep17 is incorrect")
 
     def test_get_tree_roots(self):
-        endpoints = self.create_example_topology()
+        endpoints = TestMatterTestingSupport.create_example_topology()
         _, tree = separate_endpoint_types(endpoints)
-        asserts.assert_equal(find_tree_roots(tree, endpoints), {2, 6, 13, 17}, "Incorrect tree root list")
+        asserts.assert_equal(find_tree_roots(tree, endpoints), {2, 6, 13, 19}, "Incorrect tree root list")
 
     def test_tag_list_problems(self):
-        # Right now, the whole endpoint list uses the same device id except for ep11, which is an aggregator
+        # Right now, the whole endpoint list uses the same device id except for ep11 and ep17, which are an aggregator and a bridged-node respectively
         # The relevant trees are
         # 2 - 1
         #   - 3 - 4
@@ -358,10 +381,9 @@ class TestMatterTestingSupport(MatterBaseTest):
         #    - 14 - 15
         #         - 16
         #
-        # 17 - 18
-        #    - 19
+        # 19 - 22
 
-        endpoints = self.create_example_topology()
+        endpoints = TestMatterTestingSupport.create_example_topology()
         # First test, everything in every tree has the same device type, so the device lists
         # should contain all the device endpoints
         _, tree = separate_endpoint_types(endpoints)
@@ -374,14 +396,14 @@ class TestMatterTestingSupport(MatterBaseTest):
         asserts.assert_equal(device_types[2][1], {2, 1, 3, 4, 5, 9}, "device type list for ep 2 is incorrect")
         asserts.assert_equal(device_types[6][1], {6, 7, 8}, "device type list for ep 6 is incorrect")
         asserts.assert_equal(device_types[13][1], {13, 12, 14, 15, 16}, "device type list for ep 13 is incorrect")
-        asserts.assert_equal(device_types[17][1], {17, 18, 19}, "device type list for ep 17 is incorrect")
+        asserts.assert_equal(device_types[19][1], {19, 22}, "device type list for ep 19 is incorrect")
 
         # every single one of these should have the same problem - they have no tags
         problems = find_tag_list_problems(roots, device_types, endpoints)
-        expected_problems = {2, 1, 3, 4, 5, 9, 6, 7, 8, 13, 12, 14, 15, 16, 17, 18, 19}
+        expected_problems = {2, 1, 3, 4, 5, 9, 6, 7, 8, 13, 12, 14, 15, 16, 19, 22}
         asserts.assert_equal(set(problems.keys()), expected_problems, "Incorrect set of tag problems")
         for root in roots:
-            eps = get_all_children(root, endpoints)
+            eps = get_all_descendants(root, endpoints)
             eps.add(root)
             for ep in eps:
                 expected_problem = TagProblem(root=root, missing_attribute=True,
@@ -393,7 +415,7 @@ class TestMatterTestingSupport(MatterBaseTest):
             endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.FeatureMap] = Clusters.Descriptor.Bitmaps.Feature.kTagList
         problems = find_tag_list_problems(roots, device_types, endpoints)
         for root in roots:
-            eps = get_all_children(root, endpoints)
+            eps = get_all_descendants(root, endpoints)
             eps.add(root)
             for ep in eps:
                 expected_problem = TagProblem(root=root, missing_attribute=True,
@@ -405,7 +427,7 @@ class TestMatterTestingSupport(MatterBaseTest):
             endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.TagList] = []
         problems = find_tag_list_problems(roots, device_types, endpoints)
         for root in roots:
-            eps = get_all_children(root, endpoints)
+            eps = get_all_descendants(root, endpoints)
             eps.add(root)
             for ep in eps:
                 expected_problem = TagProblem(root=root, missing_attribute=True,
@@ -418,7 +440,7 @@ class TestMatterTestingSupport(MatterBaseTest):
             endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.TagList] = [tag]
         problems = find_tag_list_problems(roots, device_types, endpoints)
         for root in roots:
-            eps = get_all_children(root, endpoints)
+            eps = get_all_descendants(root, endpoints)
             eps.add(root)
             for ep in eps:
                 expected_problem = TagProblem(root=root, missing_attribute=False,
@@ -437,7 +459,7 @@ class TestMatterTestingSupport(MatterBaseTest):
             endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.FeatureMap] = 0
         problems = find_tag_list_problems(roots, device_types, endpoints)
         for root in roots:
-            eps = get_all_children(root, endpoints)
+            eps = get_all_descendants(root, endpoints)
             eps.add(root)
             for ep in eps:
                 expected_problem = TagProblem(root=root, missing_attribute=False,
@@ -632,20 +654,20 @@ class TestMatterTestingSupport(MatterBaseTest):
         # There are 4 direct children of root 0
         # node 2, node 6 and node 10 all have device ID 1
         # node 11 is an aggregator
-        endpoints = self.create_example_topology()
+        endpoints = TestMatterTestingSupport.create_example_topology()
         expected = {2, 6, 10, 11}
-        direct = get_direct_children_of_root(endpoints)
+        direct = get_direct_children(0, endpoints)
         asserts.assert_equal(expected, direct, 'Incorrect list of direct children returned from root')
 
-        # add a new child endpoint that's an aggregator on EP 20
+        # add a new child endpoint that's an aggregator on EP 23
         aggregator_desc = {Clusters.Descriptor.Attributes.FeatureMap: Clusters.Descriptor.Bitmaps.Feature.kTagList,
                            Clusters.Descriptor.Attributes.PartsList: [],
                            Clusters.Descriptor.Attributes.DeviceTypeList: [Clusters.Descriptor.Structs.DeviceTypeStruct(0xe)],
                            }
-        endpoints[22] = {Clusters.Descriptor: aggregator_desc}
-        endpoints[0][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(22)
-        expected.add(22)
-        direct = get_direct_children_of_root(endpoints)
+        endpoints[23] = {Clusters.Descriptor: aggregator_desc}
+        endpoints[0][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList].append(23)
+        expected.add(23)
+        direct = get_direct_children(0, endpoints)
         asserts.assert_equal(expected, direct, 'Incorrect list of direct children returned from root')
 
         device_type_list = create_device_type_list_for_root(direct, endpoints)
@@ -654,13 +676,13 @@ class TestMatterTestingSupport(MatterBaseTest):
         asserts.assert_equal(set(device_type_list.keys()), expected_device_types, 'Unexpected device type list returned')
         expected_eps_dt1 = {2, 6, 10}
         asserts.assert_equal(set(device_type_list[1]), expected_eps_dt1, 'Unexpected endpoint list for DT1')
-        expected_eps_dte = {11, 22}
+        expected_eps_dte = {11, 23}
         asserts.assert_equal(set(device_type_list[0xe]), expected_eps_dte, 'Unexpected endpoint list for DT 0xe')
 
         problems = find_tag_list_problems(roots=[0], device_types={0: device_type_list}, endpoint_dict=endpoints)
 
         # NONE of the endpoints currently have tags, so they should ALL be reported as having problems
-        expected_problems = {2, 6, 10, 11, 22}
+        expected_problems = {2, 6, 10, 11, 23}
         asserts.assert_equal(set(problems.keys()), expected_problems, "Unexpected problem list returned for root node")
 
         # Let's add correct tags to everything and make sure we get no problems reported.
@@ -721,13 +743,76 @@ class TestMatterTestingSupport(MatterBaseTest):
             "--json-arg", "PIXIT.TEST.JSON:{\"key\":\"value\"}",
         ]
 
-        parsed = parse_matter_test_args(args)
+        p = matter_test_args_parser()
+        parsed = convert_args_to_matter_config(p.parse_args(args))
         asserts.assert_equal(parsed.tests, ["TC_1", "TC_2"])
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.DEC"), 42)
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.HEX"), 0x1234)
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.STR.MULTI.1"), "foo")
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.STR.MULTI.2"), "bar")
         asserts.assert_equal(parsed.global_test_params.get("PIXIT.TEST.JSON"), {"key": "value"})
+
+        for method in (None, "on-network", "ble-wifi"):
+            wifi_args = ["--wifi-ssid", "WIFI_1ST_AP", "--wifi-passphrase", "12345678"]
+            if method is not None:
+                wifi_args += ["--commissioning-method", method, "--discriminator", "3840", "--passcode", "20202021"]
+            parsed = convert_args_to_matter_config(p.parse_args(wifi_args))
+            asserts.assert_equal(parsed.wifi_ssid, "WIFI_1ST_AP")
+            asserts.assert_equal(parsed.wifi_passphrase, "12345678")
+
+    def test_build_tree(self):
+        # Root node is 0
+        # We have two trees in the root node and one tree in the aggregator and one in the bridged-node inside the aggregator
+        # 2 - 1
+        #   - 3 - 4
+        #       - 5 - 9
+        # 6 - 7
+        #   - 8
+        # 10
+        # 11 (aggregator - all remaining are under it)
+        # 13 - 12
+        #    - 14 - 15
+        #         - 16
+        # (17 is a bridged-node)
+        # 17 - 18
+        #    - 19 - 22
+        # 20
+        # 21
+
+        endpoints = TestMatterTestingSupport.create_example_topology()
+        tree, problems = build_endpoint_tree(endpoints, "test_build_tree")
+        all_endpoints = range(0, 23)
+        asserts.assert_equal(len(problems), 0, "Problems reported on correct example tree")
+        asserts.assert_equal(set(all_endpoints), set(tree.keys()), "Some endpoints were missing from the returned tree")
+
+        tree_roots = [2, 6, 13, 19]
+        for i in all_endpoints:
+            asserts.assert_equal(tree[i].is_tree_root, i in tree_roots, f"Root node marking for endpoint {i} is incorrect")
+
+        flat_endpoints = [0, 11, 17]
+        for i in all_endpoints:
+            asserts.assert_equal(tree[i].is_flat, i in flat_endpoints,
+                                 f"Flat marking for endpoint {i} is incorrect")
+
+        for i in all_endpoints:
+            asserts.assert_equal(tree[i].endpoint, i, f"Incorrect endpoint number for endpoint {i}")
+
+        direct_children: dict[int, list[int]] = {}
+        direct_children[0] = [2, 6, 10, 11]
+        direct_children[2] = [1, 3]
+        direct_children[3] = [4, 5]
+        direct_children[5] = [9]
+        direct_children[6] = [7, 8]
+        direct_children[11] = [13, 17, 20, 21]
+        direct_children[13] = [12, 14]
+        direct_children[14] = [15, 16]
+        direct_children[17] = [18, 19]
+        direct_children[19] = [22]
+        for i in all_endpoints:
+            if i in direct_children:
+                asserts.assert_equal(tree[i].children, direct_children[i], f"Incorrect children for endpoint {i}")
+            else:
+                asserts.assert_equal(tree[i].children, [], f"Incorrect children for endpoint {i}")
 
 
 if __name__ == "__main__":

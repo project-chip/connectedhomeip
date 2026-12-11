@@ -5,7 +5,6 @@ Validation service for media uploads.
 import logging
 import re
 import xml.etree.ElementTree
-from typing import Optional
 
 from models import Session, Stream, SupportedIngestInterface, Track, TrackState
 
@@ -17,27 +16,30 @@ class MatterCMAFUploadValidator:
 
     def __init__(self):
         # Path regex patterns
-        self.dash_manifest_path_regex = re.compile(r"^session_\d+/index$")
-        self.hls_multi_variant_path_regex = re.compile(r"^session_\d+/index$")
-        self.hls_media_playlist_path_regex = re.compile(r"^session_\d+/(?P<trackName>[^/]+)/index$")
-        self.segment_path_regex = re.compile(r"^session_\d+/(?P<trackName>[^/]+)/segment_\d+$")
-        # TODO: Init segment's name must be same as track's.
-        self.init_path_regex = re.compile(r"^session_\d+/(?P<trackName>[^/]+)/[^/]+")
+        self.dash_manifest_path_regex = re.compile(r"^session_(?P<sessionNumber>\d+)/index$")
+        self.hls_multi_variant_path_regex = re.compile(r"^session_(?P<sessionNumber>\d+)/index$")
+        self.hls_media_playlist_path_regex = re.compile(r"^session_(?P<sessionNumber>\d+)/(?P<trackName>[^/]+)/index$")
+        self.segment_path_regex = re.compile(
+            r"^session_(?P<sessionNumber>\d+)/(?P<trackName>[^/]+)/segment_(?P<segmentNumber>\d+)$")
+        self.init_path_regex = re.compile(r"^session_(?P<sessionNumber>\d+)/(?P<trackName>[^/]+)/(?P<initName>[^/]+)$")
 
     def validate_upload(
         self,
         stream: Stream,
-        session: Optional[Session],
+        session: Session | None,
         file_path: str,
         ext: str,
         body: bytes,
         headers: dict
-    ) -> tuple[list[str], Optional[Session]]:
+    ) -> tuple[list[str], Session | None]:
         """
         Validate a media upload.
         Returns a tuple of (errors, session).
         """
         errors = []
+
+        if ext in ("mpd", "m3u8") and stream.interface == SupportedIngestInterface.cmaf:
+            return ["Unsupported manifest object extension"], session
 
         if ext == "mpd":
             errors, session = self._validate_mpd_upload(stream, session, file_path, body)
@@ -53,10 +55,10 @@ class MatterCMAFUploadValidator:
     def _validate_mpd_upload(
         self,
         stream: Stream,
-        session: Optional[Session],
+        session: Session | None,
         file_path: str,
         body: bytes
-    ) -> tuple[list[str], Optional[Session]]:
+    ) -> tuple[list[str], Session | None]:
         """Validate DASH manifest upload."""
         errors = []
 
@@ -91,10 +93,10 @@ class MatterCMAFUploadValidator:
     def _validate_m3u8_upload(
         self,
         stream: Stream,
-        session: Optional[Session],
+        session: Session | None,
         file_path: str,
         body: bytes
-    ) -> tuple[list[str], Optional[Session]]:
+    ) -> tuple[list[str], Session | None]:
         """Validate HLS manifest upload."""
         errors = []
 
@@ -125,9 +127,9 @@ class MatterCMAFUploadValidator:
     def _validate_hls_multi_variant(
         self,
         stream: Stream,
-        session: Optional[Session],
+        session: Session | None,
         lines: list[str]
-    ) -> tuple[list[str], Optional[Session]]:
+    ) -> tuple[list[str], Session | None]:
         """Validate HLS multi-variant playlist."""
         errors = []
 
@@ -156,12 +158,12 @@ class MatterCMAFUploadValidator:
     def _validate_hls_media_playlist(
         self,
         stream: Stream,
-        session: Optional[Session],
+        session: Session | None,
         file_path: str,
         is_media_playlist: re.Match,
         lines: list[str],
         body_str: str
-    ) -> tuple[list[str], Optional[Session]]:
+    ) -> tuple[list[str], Session | None]:
         """Validate HLS media playlist."""
         errors = []
 
@@ -171,12 +173,12 @@ class MatterCMAFUploadValidator:
 
         # Validate track name
         track_name_in_path = is_media_playlist.group("trackName")
-        track_name = stream.track_name
-        if track_name and track_name != track_name_in_path:
+
+        # Check if track name is in expected_track_names list
+        if stream.expected_track_names and track_name_in_path not in stream.expected_track_names:
             errors.append(
-                "Track name mismatch: "
-                f"{track_name_in_path} != {track_name}, "
-                "must match TrackName provided in ContainerOptions"
+                f"Track name '{track_name_in_path}' must be one of the track names defined during transport allocation: "
+                f"{stream.expected_track_names}"
             )
 
         # Check if this is initial or final media playlist
@@ -239,16 +241,67 @@ class MatterCMAFUploadValidator:
 
         return errors, session
 
+    def _select_cmaf_session(
+        self,
+        stream: Stream,
+        session: Session | None,
+        file_path: str,
+        ext: str
+    ) -> tuple[Session | None, str | None, str | None]:
+        """Return the session a cmaf-ingest upload belongs to, a rejection error, and a skipped-session error.
+
+        A cmaf-ingest stream has no manifest and no completion signal, so the session comes from the upload path:
+
+        | session_N in the path     | result                                    |
+        |---------------------------|-------------------------------------------|
+        | current session           | reuse the current session                 |
+        | current + 1               | start session N                           |
+        | above current + 1         | start session N, report the skipped ones  |
+        | below current             | reject                                    |
+
+        The caller must not update any state for a rejected upload. A skipped-session error does not
+        reject the upload: the caller validates it in session N and reports the error with the result.
+        """
+        path_regex = self.segment_path_regex if ext == "m4s" else self.init_path_regex
+        match = path_regex.match(file_path)
+        if not match:
+            return session, "Path does not adhere to Matter's segment path format", None
+
+        session_number = int(match.group("sessionNumber"))
+        if session is not None and session_number == session.id:
+            return session, None, None
+
+        next_session_id = 1 if session is None else session.id + 1
+        if session_number == next_session_id:
+            return stream.new_session(session_number), None, None
+        if session_number > next_session_id:
+            return stream.new_session(session_number), None, (
+                f"Session number must be sequential and start from 1: "
+                f"expected session {next_session_id}, received session {session_number}"
+            )
+
+        expected = f"session {next_session_id}" if session is None else f"session {session.id} or {next_session_id}"
+        return session, (
+            f"Session number must be sequential and start from 1: "
+            f"expected {expected}, received session {session_number}"
+        ), None
+
     def _validate_segment_upload(
         self,
         stream: Stream,
-        session: Optional[Session],
+        session: Session | None,
         file_path: str,
         ext: str,
         headers: dict
-    ) -> tuple[list[str], Optional[Session]]:
+    ) -> tuple[list[str], Session | None]:
         """Validate segment upload (m4s or init)."""
         errors = []
+        skipped_session_error = None
+
+        if stream.interface == SupportedIngestInterface.cmaf:
+            session, rejection_error, skipped_session_error = self._select_cmaf_session(stream, session, file_path, ext)
+            if rejection_error:
+                return [rejection_error], session
 
         if session is not None:
             session.uploaded_segments.append((f"{file_path}.{ext}", f"{file_path}.{ext}.crt"))
@@ -263,17 +316,16 @@ class MatterCMAFUploadValidator:
         match = path_regex.match(file_path)
 
         if not match:
-            errors.append("Path does not adhere to Matter's path format")
+            errors.append("Path does not adhere to Matter's segment path format")
         else:
             # Validate track name
             track_name_in_path = match.group("trackName")
-            # TODO: Track name must be one of allocated audio/video stream struct
-            track_name = stream.track_name
-            if track_name and track_name != track_name_in_path:
+
+            # Check if track name is in expected_track_names list
+            if stream.expected_track_names and track_name_in_path not in stream.expected_track_names:
                 errors.append(
-                    "Track name mismatch: "
-                    f"{track_name_in_path} != {track_name}, "
-                    "must match TrackName provided in ContainerOptions"
+                    f"Track name '{track_name_in_path}' must be one of the track names defined during transport allocation: "
+                    f"{stream.expected_track_names}"
                 )
 
             # Get or create track for state validation
@@ -283,27 +335,59 @@ class MatterCMAFUploadValidator:
             if session:
                 track = session.tracks[track_name_in_path]
 
-                # TODO: Init file name must be same as track name
+                # For init files, ensure init file name matches track name
+                if ext == "init":
+                    init_name = match.group("initName")
+                    if init_name != track_name_in_path:
+                        errors.append(
+                            f"Init file name must match track name: expected '{track_name_in_path}', received '{init_name}'"
+                        )
+
+                # Session number must start from 1 and increment
+                session_number = int(match.group("sessionNumber"))
+                if session_number != session.id:
+                    errors.append(
+                        f"Session number must be sequential and start from 1: "
+                        f"expected session {session.id}, received session {session_number}"
+                    )
+
+                # Segment number validation (only for m4s files)
+                if ext == "m4s":
+                    segment_number = int(match.group("segmentNumber"))
+                    if segment_number < 1001:
+                        errors.append(
+                            f"Segment number must start from 1001: received segment number {segment_number}"
+                        )
+                    elif segment_number > 9999:
+                        errors.append(
+                            f"Segment number cannot exceed 9999: received segment number {segment_number}"
+                        )
+                    else:
+                        # Check if segment number is properly incremented
+                        # Expected segment number based on track's segment count
+                        expected_segment_number = 1001 + track.segment_count
+                        if segment_number != expected_segment_number:
+                            errors.append(
+                                f"Segment number must increment by 1 starting from 1001: "
+                                f"expected segment {expected_segment_number}, received segment {segment_number}"
+                            )
+
                 # Validate upload order based on interface type
-                if stream.interface == SupportedIngestInterface.dash:
+                if stream.interface in (SupportedIngestInterface.dash, SupportedIngestInterface.cmaf):
                     if ext == "init":
-                        # For DASH, init must be uploaded first for the track
+                        # For DASH and CMAF ingest, init must be uploaded first for the track
                         if track.state not in (TrackState.NOT_STARTED, TrackState.INIT_UPLOADED):
                             errors.append(f"Init segment for track '{track_name_in_path}' must be uploaded before any segments")
                         elif track.state == TrackState.INIT_UPLOADED:
                             errors.append(
                                 f"Init segment for track '{track_name_in_path}' already uploaded, duplicate upload not allowed")
-                        else:
+                        elif stream.interface == SupportedIngestInterface.dash or not errors:
+                            # CMAF ingest only records the init when this upload has no error
                             track.state = TrackState.INIT_UPLOADED
                     elif ext == "m4s":
-                        # For DASH, m4s segments must be uploaded after init
+                        # For DASH and CMAF ingest, m4s segments must be uploaded after init
                         if track.state == TrackState.NOT_STARTED:
                             errors.append(f"Media segment for track '{track_name_in_path}' uploaded before init segment")
-
-                        # Update segment count and state
-                        track.segment_count += 1
-                        if track.state != TrackState.SEGMENTS_UPLOADING:
-                            track.state = TrackState.SEGMENTS_UPLOADING
 
                 elif stream.interface == SupportedIngestInterface.hls:
                     if ext == "init":
@@ -328,10 +412,13 @@ class MatterCMAFUploadValidator:
                         elif track.state == TrackState.COMPLETED:
                             errors.append(f"Media segment for track '{track_name_in_path}' uploaded after track was completed")
 
-                        # Update segment count and state
-                        track.segment_count += 1
-                        if track.state != TrackState.SEGMENTS_UPLOADING:
-                            track.state = TrackState.SEGMENTS_UPLOADING
+                # Count every m4s upload, including rejected ones, so the next expected segment number follows it.
+                if ext == "m4s":
+                    track.segment_count += 1
+                    # CMAF ingest only moves on to segments once the init was accepted
+                    if stream.interface != SupportedIngestInterface.cmaf or track.state in (
+                            TrackState.INIT_UPLOADED, TrackState.SEGMENTS_UPLOADING):
+                        track.state = TrackState.SEGMENTS_UPLOADING
 
             # HLS-specific validation for media segments
             if stream.interface == SupportedIngestInterface.hls and ext == "m4s":
@@ -343,6 +430,9 @@ class MatterCMAFUploadValidator:
                         float(extinf_duration)
                     except ValueError:
                         errors.append(
-                            f"X-EXTINF-duration header must be a valid decimal floating-point value, got: {extinf_duration}")
+                            f"X-EXTINF-duration header must be a valid decimal floating-point value, received: {extinf_duration}")
+
+        if skipped_session_error:
+            errors.insert(0, skipped_session_error)
 
         return errors, session

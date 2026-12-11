@@ -19,32 +19,36 @@
 #include "camera-device.h"
 #include <AppMain.h>
 #include <Options.h>
+#include <algorithm>
+#include <app/clusters/zone-management-server/zone-geometry.h>
+#include <atomic>
 #include <chrono>
-#include <fcntl.h> // For file descriptor operations
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
+#include <gst/video/video.h>
 #include <iostream>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
-#include <limits.h>          // For PATH_MAX
-#include <linux/videodev2.h> // For V4L2 definitions
-#include <sys/ioctl.h>
+#include <limits.h> // For PATH_MAX
+#include <memory>
+#include <platform/CHIPDeviceLayer.h>
+#include <unistd.h> // For readlink
 
-// File used to store snapshot from stream and return for CaptureSnapshot
-// command.
-#define SNAPSHOT_FILE_PATH "./capture_snapshot.jpg"
 // Timeout for video pipeline to go to playing state.
 #define VIDEO_PIPELINE_PLAY_TIMEOUT 5
 // Framesize for audio pipeline
 #define AUDIO_FRAMESIZE 20
 
+using namespace chip;
 using namespace chip::app::Clusters;
-using namespace chip::app::Clusters::Chime;
 using namespace chip::app::Clusters::CameraAvStreamManagement;
 using namespace chip::app::Clusters::CameraAvSettingsUserLevelManagement;
 using namespace chip::app::Clusters::WebRTCTransportProvider;
 using namespace chip::app::Clusters::ZoneManagement;
+using namespace chip::app::Clusters::AvAnalysis;
 
 using namespace Camera;
 
@@ -66,6 +70,404 @@ struct AudioAppSinkContext
 
 // Using Gstreamer video test source's ball animation pattern for the live streaming visual verification.
 // Refer https://gstreamer.freedesktop.org/documentation/videotestsrc/index.html?gi-language=c#GstVideoTestSrcPattern
+constexpr int kBallAnimationPattern       = 18;
+constexpr guint kTestVideoBackgroundColor = 0xFF808080u;
+
+struct EncoderPrivacyProbeContext
+{
+    CameraDevice * device      = nullptr;
+    bool forceKeyframeOnChange = false;
+    std::atomic<uint64_t> lastAppliedGen{ 0 };
+    std::atomic<uint64_t> prevSeenGen{ 0 };
+};
+
+GQuark GetPrivacyGenQuark()
+{
+    static const GQuark kQuark = g_quark_from_static_string("chip-privacy-zone-gen");
+    return kQuark;
+}
+
+void DestroyUint64QData(gpointer data)
+{
+    delete static_cast<uint64_t *>(data);
+}
+
+void LogPrivacyMaskFailureOnce()
+{
+    static std::atomic<bool> loggedFailure{ false };
+    if (!loggedFailure.exchange(true))
+    {
+        ChipLogError(Camera, "Failed to apply privacy mask to video frame; dropping unmasked frame");
+    }
+}
+
+GstPadProbeReturn OnEncoderPrivacySinkProbe(GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
+{
+    auto * holder = static_cast<std::shared_ptr<EncoderPrivacyProbeContext> *>(user_data);
+    if (holder == nullptr || *holder == nullptr || (*holder)->device == nullptr)
+    {
+        return GST_PAD_PROBE_OK;
+    }
+
+    GstBuffer * buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (buffer == nullptr)
+    {
+        return GST_PAD_PROBE_OK;
+    }
+
+    buffer                        = gst_buffer_make_writable(buffer);
+    GST_PAD_PROBE_INFO_DATA(info) = buffer;
+
+    uint64_t appliedGen = 0;
+    if (!(*holder)->device->ApplyPrivacyMaskToI420Buffer(pad, buffer, &appliedGen))
+    {
+        LogPrivacyMaskFailureOnce();
+        return GST_PAD_PROBE_DROP;
+    }
+
+    const uint64_t prevGen = (*holder)->prevSeenGen.exchange(appliedGen, std::memory_order_acq_rel);
+    (*holder)->lastAppliedGen.store(appliedGen, std::memory_order_release);
+
+    if ((*holder)->forceKeyframeOnChange && appliedGen != prevGen)
+    {
+        GstEvent * forceKeyUnit =
+            gst_video_event_new_downstream_force_key_unit(GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE, TRUE, 0);
+        if (forceKeyUnit != nullptr)
+        {
+            gst_pad_send_event(pad, forceKeyUnit);
+        }
+    }
+
+    return GST_PAD_PROBE_OK;
+}
+
+GstPadProbeReturn OnEncoderPrivacySrcProbe(GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
+{
+    auto * holder      = static_cast<std::shared_ptr<EncoderPrivacyProbeContext> *>(user_data);
+    GstBuffer * buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (holder != nullptr && *holder != nullptr && buffer != nullptr)
+    {
+        buffer                        = gst_buffer_make_writable(buffer);
+        GST_PAD_PROBE_INFO_DATA(info) = buffer;
+        const uint64_t gen            = (*holder)->lastAppliedGen.load(std::memory_order_acquire);
+        gst_mini_object_set_qdata(GST_MINI_OBJECT_CAST(buffer), GetPrivacyGenQuark(), new uint64_t(gen), DestroyUint64QData);
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+void DestroyEncoderProbeHolder(gpointer data)
+{
+    delete static_cast<std::shared_ptr<EncoderPrivacyProbeContext> *>(data);
+}
+
+void AttachEncoderPrivacyMaskProbes(GstElement * encoder, CameraDevice * device, bool forceKeyframeOnChange)
+{
+    if (encoder == nullptr || device == nullptr)
+    {
+        return;
+    }
+
+    GstPad * sinkPad = gst_element_get_static_pad(encoder, "sink");
+    GstPad * srcPad  = gst_element_get_static_pad(encoder, "src");
+    if (sinkPad != nullptr && srcPad != nullptr)
+    {
+        auto sharedCtx                   = std::make_shared<EncoderPrivacyProbeContext>();
+        sharedCtx->device                = device;
+        sharedCtx->forceKeyframeOnChange = forceKeyframeOnChange;
+
+        gst_pad_add_probe(sinkPad, GST_PAD_PROBE_TYPE_BUFFER, OnEncoderPrivacySinkProbe,
+                          new std::shared_ptr<EncoderPrivacyProbeContext>(sharedCtx), DestroyEncoderProbeHolder);
+        gst_pad_add_probe(srcPad, GST_PAD_PROBE_TYPE_BUFFER, OnEncoderPrivacySrcProbe,
+                          new std::shared_ptr<EncoderPrivacyProbeContext>(sharedCtx), DestroyEncoderProbeHolder);
+    }
+    if (sinkPad != nullptr)
+    {
+        gst_object_unref(sinkPad);
+    }
+    if (srcPad != nullptr)
+    {
+        gst_object_unref(srcPad);
+    }
+}
+
+constexpr int kMaxSnapshotBranchFrameRate = 5;
+
+struct StreamBranchBusContext
+{
+    CameraDevice * device = nullptr;
+    GstElement * pipeline = nullptr;
+    std::atomic<bool> faulted{ false };
+    std::atomic<bool> faultScheduled{ false };
+};
+
+void DestroyStreamBranchBusContextHolder(gpointer data)
+{
+    delete static_cast<std::shared_ptr<StreamBranchBusContext> *>(data);
+}
+
+GstPadProbeReturn OnBranchSinkFaultDropProbe(GstPad * /* pad */, GstPadProbeInfo * /* info */, gpointer user_data)
+{
+    auto * holder = static_cast<std::shared_ptr<StreamBranchBusContext> *>(user_data);
+    if (holder != nullptr && *holder != nullptr && (*holder)->faulted.load(std::memory_order_acquire))
+    {
+        return GST_PAD_PROBE_DROP;
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+GQuark GetStreamBranchQuark()
+{
+    static const GQuark kQuark = g_quark_from_static_string("chip-camera-stream-branch");
+    return kQuark;
+}
+
+// Sets `faulted` and schedules HandleBranchRuntimeError once per branch. Takes ownership of one reference on `branch`.
+void ScheduleBranchFault(StreamBranchBusContext & ctx, GstElement * branch)
+{
+    ctx.faulted.store(true, std::memory_order_release);
+    if (ctx.device == nullptr || ctx.pipeline == nullptr || ctx.faultScheduled.exchange(true, std::memory_order_acq_rel))
+    {
+        gst_object_unref(branch);
+        return;
+    }
+
+    CameraDevice * device        = ctx.device;
+    GstElement * faultedPipeline = static_cast<GstElement *>(gst_object_ref(ctx.pipeline));
+    const CHIP_ERROR scheduleErr = DeviceLayer::SystemLayer().ScheduleLambda([device, faultedPipeline, branch]() {
+        device->HandleBranchRuntimeError(faultedPipeline, branch);
+        gst_object_unref(branch);
+        gst_object_unref(faultedPipeline);
+    });
+    if (scheduleErr != CHIP_NO_ERROR)
+    {
+        ctx.faultScheduled.store(false, std::memory_order_release);
+        gst_object_unref(branch);
+        gst_object_unref(faultedPipeline);
+    }
+}
+
+// tee returns a fatal flow from any one branch to the shared source, which then stops every stream.
+// A fatal flow from a branch is handled as a fault of that branch only.
+GstFlowReturn HandleBranchChainResult(GstObject * branch, GstFlowReturn ret)
+{
+    if (ret >= GST_FLOW_OK || ret == GST_FLOW_NOT_LINKED)
+    {
+        return ret;
+    }
+    if (ret != GST_FLOW_FLUSHING && branch != nullptr)
+    {
+        const gchar * branchName = GST_OBJECT_NAME(branch);
+        ChipLogError(Camera, "Stream branch '%s' returned fatal flow %s (%d); isolating branch",
+                     branchName != nullptr ? branchName : "unknown", gst_flow_get_name(ret), static_cast<int>(ret));
+        auto * holder =
+            static_cast<std::shared_ptr<StreamBranchBusContext> *>(g_object_get_qdata(G_OBJECT(branch), GetStreamBranchQuark()));
+        if (holder != nullptr && *holder != nullptr)
+        {
+            ScheduleBranchFault(**holder, GST_ELEMENT_CAST(gst_object_ref(branch)));
+        }
+    }
+    return GST_FLOW_OK;
+}
+
+GstFlowReturn OnBranchSinkChain(GstPad * pad, GstObject * parent, GstBuffer * buffer)
+{
+    return HandleBranchChainResult(parent, gst_proxy_pad_chain_default(pad, parent, buffer));
+}
+
+GstFlowReturn OnBranchSinkChainList(GstPad * pad, GstObject * parent, GstBufferList * list)
+{
+    return HandleBranchChainResult(parent, gst_proxy_pad_chain_list_default(pad, parent, list));
+}
+
+void OnCaptureDecodebinPadAdded(GstElement * /* element */, GstPad * newPad, gpointer data)
+{
+    auto * downstreamElement = static_cast<GstElement *>(data);
+    if (downstreamElement == nullptr)
+    {
+        return;
+    }
+
+    GstPad * sinkPad = gst_element_get_static_pad(downstreamElement, "sink");
+    if (sinkPad == nullptr)
+    {
+        return;
+    }
+
+    if (!gst_pad_is_linked(sinkPad))
+    {
+        GstCaps * padCaps = gst_pad_get_current_caps(newPad);
+        const GstStructure * str =
+            (padCaps != nullptr && gst_caps_get_size(padCaps) > 0) ? gst_caps_get_structure(padCaps, 0) : nullptr;
+        const gchar * mediaType    = (str != nullptr) ? gst_structure_get_name(str) : nullptr;
+        const bool isRawVideoMedia = (mediaType == nullptr) || (g_str_has_prefix(mediaType, "video/") == TRUE);
+        if (padCaps != nullptr)
+        {
+            gst_caps_unref(padCaps);
+        }
+
+        if (isRawVideoMedia && gst_pad_link(newPad, sinkPad) != GST_PAD_LINK_OK)
+        {
+            ChipLogError(Camera, "Failed to link capture decodebin source pad to videoconvert sink pad");
+        }
+    }
+    gst_object_unref(sinkPad);
+}
+
+struct CapturePipelineBusContext
+{
+    CameraDevice * device = nullptr;
+    GstElement * pipeline = nullptr;
+    std::atomic<bool> active{ true };
+};
+
+void DestroyCaptureBusContextHolder(gpointer data)
+{
+    delete static_cast<std::shared_ptr<CapturePipelineBusContext> *>(data);
+}
+
+GstBusSyncReply OnCapturePipelineBusSyncMessage(GstBus * bus, GstMessage * msg, gpointer user_data)
+{
+    if (msg == nullptr)
+    {
+        return GST_BUS_PASS;
+    }
+
+    // Returning GST_BUS_DROP makes this sync handler responsible for unreferencing msg.
+    auto releaseMessage = ScopeExit([msg]() { gst_message_unref(msg); });
+
+    auto * holder = static_cast<std::shared_ptr<CapturePipelineBusContext> *>(user_data);
+    if (holder == nullptr || *holder == nullptr || !(*holder)->active.load(std::memory_order_acquire))
+    {
+        return GST_BUS_DROP;
+    }
+
+    const gchar * srcName = (GST_MESSAGE_SRC(msg) != nullptr) ? GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)) : "unknown";
+
+    if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_WARNING)
+    {
+        GError * err       = nullptr;
+        gchar * debug_info = nullptr;
+        gst_message_parse_warning(msg, &err, &debug_info);
+        ChipLogProgress(Camera, "Capture pipeline warning (%s): %s", srcName != nullptr ? srcName : "unknown",
+                        err != nullptr ? err->message : "unknown");
+        if (debug_info != nullptr)
+        {
+            ChipLogProgress(Camera, "Capture pipeline warning debug: %s", debug_info);
+        }
+        g_clear_error(&err);
+        g_free(debug_info);
+    }
+    else if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR)
+    {
+        GError * err       = nullptr;
+        gchar * debug_info = nullptr;
+        gst_message_parse_error(msg, &err, &debug_info);
+        ChipLogError(Camera, "Capture pipeline error (%s): %s", srcName != nullptr ? srcName : "unknown",
+                     err != nullptr ? err->message : "unknown");
+        if (debug_info != nullptr)
+        {
+            ChipLogError(Camera, "Capture pipeline error debug: %s", debug_info);
+        }
+        g_clear_error(&err);
+        g_free(debug_info);
+
+        CameraDevice * device = (*holder)->device;
+        GstElement * pipeline = (*holder)->pipeline;
+        if (device != nullptr && pipeline != nullptr)
+        {
+            GstElement * faultedBranch                             = nullptr;
+            std::shared_ptr<StreamBranchBusContext> * branchHolder = nullptr;
+            bool fromSharedCapture                                 = false;
+
+            if (GST_MESSAGE_SRC(msg) != nullptr)
+            {
+                GstObject * current = GST_OBJECT_CAST(gst_object_ref(GST_MESSAGE_SRC(msg)));
+                while (current != nullptr)
+                {
+                    if (GST_IS_ELEMENT(current))
+                    {
+                        branchHolder = static_cast<std::shared_ptr<StreamBranchBusContext> *>(
+                            g_object_get_qdata(G_OBJECT(current), GetStreamBranchQuark()));
+                        if (branchHolder != nullptr && *branchHolder != nullptr)
+                        {
+                            faultedBranch = GST_ELEMENT_CAST(current);
+                            break;
+                        }
+                    }
+
+                    if (current == GST_OBJECT_CAST(pipeline))
+                    {
+                        fromSharedCapture = true;
+                        gst_object_unref(current);
+                        break;
+                    }
+
+                    GstObject * parent = gst_object_get_parent(current);
+                    gst_object_unref(current);
+                    current = parent;
+                }
+            }
+
+            if (faultedBranch != nullptr && branchHolder != nullptr && *branchHolder != nullptr)
+            {
+                ScheduleBranchFault(**branchHolder, faultedBranch);
+            }
+            else if (fromSharedCapture && (*holder)->active.exchange(false, std::memory_order_acq_rel))
+            {
+                GstElement * faultedPipeline = static_cast<GstElement *>(gst_object_ref(pipeline));
+                const CHIP_ERROR scheduleErr = DeviceLayer::SystemLayer().ScheduleLambda([device, faultedPipeline]() {
+                    device->HandleCapturePipelineRuntimeError(faultedPipeline);
+                    gst_object_unref(faultedPipeline);
+                });
+                if (scheduleErr != CHIP_NO_ERROR)
+                {
+                    (*holder)->active.store(true, std::memory_order_release);
+                    gst_object_unref(faultedPipeline);
+                }
+            }
+        }
+    }
+
+    // Consume messages in the sync handler since no async GstBus watch pops from the shared capture bus.
+    return GST_BUS_DROP;
+}
+
+struct TeeUnlinkProbeContext
+{
+    GstPad * sinkPad = nullptr;
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool unlinked = false;
+
+    ~TeeUnlinkProbeContext()
+    {
+        if (sinkPad != nullptr)
+        {
+            gst_object_unref(sinkPad);
+        }
+    }
+};
+
+void DestroyTeeUnlinkProbeHolder(gpointer data)
+{
+    delete static_cast<std::shared_ptr<TeeUnlinkProbeContext> *>(data);
+}
+
+GstPadProbeReturn OnTeeSrcPadIdleUnlinkProbe(GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
+{
+    auto * holder = static_cast<std::shared_ptr<TeeUnlinkProbeContext> *>(user_data);
+    if (holder != nullptr && *holder != nullptr)
+    {
+        std::lock_guard<std::mutex> lock((*holder)->mutex);
+        if (!(*holder)->unlinked && (*holder)->sinkPad != nullptr)
+        {
+            gst_pad_unlink(pad, (*holder)->sinkPad);
+            (*holder)->unlinked = true;
+        }
+        (*holder)->cv.notify_all();
+    }
+    return GST_PAD_PROBE_REMOVE;
+}
 
 // Callback function for GStreamer app sink
 GstFlowReturn OnNewVideoSampleFromAppSink(GstAppSink * appsink, gpointer user_data)
@@ -87,6 +489,14 @@ GstFlowReturn OnNewVideoSampleFromAppSink(GstAppSink * appsink, gpointer user_da
         return GST_FLOW_ERROR;
     }
 
+    const auto * bufferGen =
+        static_cast<const uint64_t *>(gst_mini_object_get_qdata(GST_MINI_OBJECT_CAST(buffer), GetPrivacyGenQuark()));
+    if (bufferGen == nullptr || *bufferGen < self->GetPrivacyZoneGeneration())
+    {
+        gst_sample_unref(sample);
+        return GST_FLOW_OK;
+    }
+
     GstMapInfo map;
     if (gst_buffer_map(buffer, &map, GST_MAP_READ))
     {
@@ -99,29 +509,11 @@ GstFlowReturn OnNewVideoSampleFromAppSink(GstAppSink * appsink, gpointer user_da
                 rawPts = 0;
             }
         }
-        auto firstPtsIt = self->mVideoStreamPtsOffsetMs.find(videoStreamID);
-        if (firstPtsIt == self->mVideoStreamPtsOffsetMs.end())
-        {
-            auto now                                     = std::chrono::steady_clock::now().time_since_epoch();
-            int64_t nowMs                                = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-            int64_t rawMs                                = static_cast<int64_t>(rawPts / 1000000);
-            self->mVideoStreamPtsOffsetMs[videoStreamID] = nowMs - rawMs;
-        }
-        int64_t ts = self->mVideoStreamPtsOffsetMs[videoStreamID] + (rawPts / 1000000);
-        if (ts >= self->mVideoStreamPtsOffsetMs[videoStreamID])
-        {
-
-            // Forward raw H.264 encoded frames to media controller with timestamp
-            // The PreRollBuffer will distribute to ALL transports registered for this videoStreamID
-            // Each transport will handle its own SFrame encryption (if configured) during RTP packetization
-            self->GetMediaController().DistributeVideo(reinterpret_cast<const uint8_t *>(map.data), map.size, videoStreamID, ts);
-        }
-        else
-        {
-            ChipLogError(Camera,
-                         "Dropping video frame with PTS %" G_GUINT64_FORMAT " <= first PTS %" G_GUINT64_FORMAT " for stream %u",
-                         rawPts, self->mVideoStreamPtsOffsetMs[videoStreamID], videoStreamID);
-        }
+        const int64_t ts = self->ComputeVideoStreamPtsMs(videoStreamID, rawPts);
+        // Forward raw H.264 encoded frames to media controller with timestamp,
+        // serialized with privacy zone generation updates and pre-roll buffer clearing.
+        self->DistributeVideoIfCurrentGeneration(reinterpret_cast<const uint8_t *>(map.data), map.size, videoStreamID, ts,
+                                                 *bufferGen);
         gst_buffer_unmap(buffer, &map);
     }
 
@@ -171,28 +563,11 @@ static GstFlowReturn OnNewAudioSampleFromAppSink(GstAppSink * appsink, gpointer 
                 rawPts = 0;
             }
         }
-        auto firstPtsIt = self->mAudioStreamPtsOffsetMs.find(audioStreamID);
-        if (firstPtsIt == self->mAudioStreamPtsOffsetMs.end())
-        {
-            auto now                                     = std::chrono::steady_clock::now().time_since_epoch();
-            int64_t nowMs                                = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-            int64_t rawMs                                = static_cast<int64_t>(rawPts / 1000000);
-            self->mAudioStreamPtsOffsetMs[audioStreamID] = nowMs - rawMs;
-        }
-        int64_t ts = self->mAudioStreamPtsOffsetMs[audioStreamID] + (rawPts / 1000000);
-        if (ts >= self->mAudioStreamPtsOffsetMs[audioStreamID])
-        {
-            // Forward raw Opus encoded frames to media controller with timestamp
-            // The PreRollBuffer will distribute to ALL transports registered for this audioStreamID
-            // Each transport will handle its own SFrame encryption (if configured) during RTP packetization
-            self->GetMediaController().DistributeAudio(reinterpret_cast<const uint8_t *>(map.data), map.size, audioStreamID, ts);
-        }
-        else
-        {
-            ChipLogError(Camera,
-                         "Dropping audio frame with PTS %" G_GUINT64_FORMAT " <= first PTS %" G_GUINT64_FORMAT " for stream %u",
-                         rawPts, self->mAudioStreamPtsOffsetMs[audioStreamID], audioStreamID);
-        }
+        const int64_t ts = self->ComputeAudioStreamPtsMs(audioStreamID, rawPts);
+        // Forward raw Opus encoded frames to media controller with timestamp
+        // The PreRollBuffer will distribute to ALL transports registered for this audioStreamID
+        // Each transport will handle its own SFrame encryption (if configured) during RTP packetization
+        self->GetMediaController().DistributeAudio(reinterpret_cast<const uint8_t *>(map.data), map.size, audioStreamID, ts);
         gst_buffer_unmap(buffer, &map);
     }
 
@@ -280,146 +655,6 @@ bool isGstElementsNull(const std::vector<std::pair<GstElement *, const char *>> 
     return isNull;
 }
 
-namespace Snapshot {
-struct SnapshotPipelineConfig
-{
-    std::string device;
-    int width;
-    int height;
-    int quality;
-    int framerate;
-    std::string filename;
-};
-
-GstElement * CreateSnapshotPipelineV4l2(const SnapshotPipelineConfig & config, CameraError & error)
-{
-    // Create the GStreamer elements for the snapshot pipeline
-    GstElement * pipeline = gst_pipeline_new("snapshot-pipeline");
-    // TODO: Have the video source passed in.
-    GstElement * source         = gst_element_factory_make("v4l2src", "source");
-    GstElement * jpeg_caps      = gst_element_factory_make("capsfilter", "jpeg_caps");
-    GstElement * videorate      = gst_element_factory_make("videorate", "videorate");
-    GstElement * videorate_caps = gst_element_factory_make("capsfilter", "timelapse_framerate");
-    GstElement * queue          = gst_element_factory_make("queue", "queue");
-    GstElement * filesink       = gst_element_factory_make("multifilesink", "sink");
-
-    // Check for any nullptr among the created elements
-    const std::vector<std::pair<GstElement *, const char *>> elements = {
-        { pipeline, "pipeline" },             //
-        { source, "source" },                 //
-        { jpeg_caps, "jpeg_caps" },           //
-        { videorate, "videorate" },           //
-        { videorate_caps, "videorate_caps" }, //
-        { queue, "queue" },                   //
-        { filesink, "filesink" }              //
-    };
-    bool isElementFactoryMakeFailed = GstreamerPipepline::isGstElementsNull(elements);
-
-    // If any element creation failed, log the error and unreference the elements
-    if (isElementFactoryMakeFailed)
-    {
-        // Unreference the elements that were created
-        GstreamerPipepline::unrefGstElements(pipeline, source, jpeg_caps, videorate, videorate_caps, queue, filesink);
-
-        error = CameraError::ERROR_INIT_FAILED;
-        return nullptr;
-    }
-
-    // Set the source device and caps
-    g_object_set(source, "device", config.device.c_str(), "do-timestamp", TRUE, nullptr);
-
-    GstCaps * caps = gst_caps_new_simple(                    //
-        "image/jpeg",                                        //
-        "width", G_TYPE_INT, config.width,                   //
-        "height", G_TYPE_INT, config.height,                 //
-        "framerate", GST_TYPE_FRACTION, config.framerate, 1, //
-        "quality", G_TYPE_INT, config.quality,               //
-        nullptr                                              //
-    );
-    g_object_set(jpeg_caps, "caps", caps, nullptr);
-    gst_caps_unref(caps);
-
-    // Set the output file location
-    g_object_set(filesink, "location", config.filename.c_str(), nullptr);
-
-    // Add elements to the pipeline
-    gst_bin_add_many(GST_BIN(pipeline), source, jpeg_caps, videorate, videorate_caps, queue, filesink, nullptr);
-
-    // Link the elements
-    if (gst_element_link_many(source, jpeg_caps, videorate, videorate_caps, queue, filesink, nullptr) != TRUE)
-    {
-        ChipLogError(Camera, "Elements could not be linked.");
-
-        // The pipeline will unref all added elements automatically when you unref the pipeline.
-        gst_object_unref(pipeline);
-        error = CameraError::ERROR_INIT_FAILED;
-        return nullptr;
-    }
-
-    return pipeline;
-}
-
-GstElement * CreateSnapshotPipelineLibcamerasrc(const SnapshotPipelineConfig & config, CameraError & error)
-{
-    // Create the GStreamer elements for the snapshot pipeline
-    GstElement * pipeline   = gst_pipeline_new("snapshot-pipeline");
-    GstElement * source     = gst_element_factory_make("libcamerasrc", "source");
-    GstElement * capsfilter = gst_element_factory_make("capsfilter", "capsfilter");
-    GstElement * jpegenc    = gst_element_factory_make("jpegenc", "jpegenc");
-    GstElement * queue      = gst_element_factory_make("queue", "queue");
-    GstElement * filesink   = gst_element_factory_make("multifilesink", "sink");
-
-    // Check for any nullptr among the created elements
-    const std::vector<std::pair<GstElement *, const char *>> elements = {
-        { pipeline, "pipeline" },     //
-        { source, "source" },         //
-        { capsfilter, "capsfilter" }, //
-        { jpegenc, "jpegenc" },       //
-        { queue, "queue" },           //
-        { filesink, "filesink" }      //
-    };
-    const bool isElementFactoryMakeFailed = GstreamerPipepline::isGstElementsNull(elements);
-
-    // If any element creation failed, log the error and unreference the elements
-    if (isElementFactoryMakeFailed)
-    {
-        // Unreference the elements that were created
-        GstreamerPipepline::unrefGstElements(pipeline, source, capsfilter, jpegenc, filesink);
-        error = CameraError::ERROR_INIT_FAILED;
-        return nullptr;
-    }
-
-    // Set resolution and framerate caps
-    GstCaps * caps = gst_caps_new_simple(                    //
-        "video/x-raw",                                       //
-        "width", G_TYPE_INT, config.width,                   //
-        "height", G_TYPE_INT, config.height,                 //
-        "framerate", GST_TYPE_FRACTION, config.framerate, 1, //
-        nullptr                                              //
-    );
-    g_object_set(capsfilter, "caps", caps, nullptr);
-    gst_caps_unref(caps);
-
-    // Set JPEG quality
-    g_object_set(jpegenc, "quality", config.quality, nullptr);
-
-    // Set multifilesink to write only one file
-    g_object_set(filesink, "location", config.filename.c_str(), nullptr);
-
-    // Add and link elements
-    gst_bin_add_many(GST_BIN(pipeline), source, capsfilter, jpegenc, queue, filesink, nullptr);
-    if (!gst_element_link_many(source, capsfilter, jpegenc, queue, filesink, nullptr))
-    {
-        ChipLogError(Camera, "Elements could not be linked.");
-        gst_object_unref(pipeline);
-        error = CameraError::ERROR_INIT_FAILED;
-        return nullptr;
-    }
-
-    return pipeline;
-}
-} // namespace Snapshot
-
 } // namespace GstreamerPipepline
 
 CameraDevice::CameraDevice()
@@ -440,14 +675,12 @@ CameraDevice::CameraDevice()
     mZoneManager.SetCameraDevice(this);
     mPushAVTransportManager.SetCameraDevice(this);
     mMediaController.SetCameraDevice(this);
+    mAVAnalysisManager.SetCameraDevice(this);
 }
 
 CameraDevice::~CameraDevice()
 {
-    if (videoDeviceFd != -1)
-    {
-        close(videoDeviceFd);
-    }
+    StopCameraCapturePipeline();
 }
 
 void CameraDevice::Init()
@@ -463,8 +696,8 @@ void CameraDevice::Shutdown()
     // Close WebRTC connections while the SystemLayer is still alive, so that WebRTC callbacks can safely use ScheduleLambda.
     mWebRTCProviderManager.CloseConnection();
 
-    // Stop Video and Audio Streams so their threads don't access CameraDevice members (like mAudioStreamPtsOffsetMs) after
-    // destruction.
+    // Stop Video, Audio, and Snapshot Streams so their threads don't access CameraDevice members (like mAudioStreamPtsOffsetMs)
+    // after destruction.
     for (auto & stream : mVideoStreams)
     {
         StopVideoStream(stream.videoStreamParams.videoStreamID);
@@ -473,6 +706,12 @@ void CameraDevice::Shutdown()
     {
         StopAudioStream(stream.audioStreamParams.audioStreamID);
     }
+    for (auto & stream : mSnapshotStreams)
+    {
+        StopSnapshotStream(stream.snapshotStreamParams.snapshotStreamID);
+    }
+
+    StopCameraCapturePipeline();
 }
 
 CameraError CameraDevice::InitializeCameraDevice()
@@ -483,15 +722,6 @@ CameraError CameraDevice::InitializeCameraDevice()
     {
         gst_init(nullptr, nullptr);
         gstreamerInitialized = true;
-    }
-
-    ChipLogDetail(Camera, "InitializeCameraDevice: %s", mVideoDevicePath.c_str());
-
-    videoDeviceFd = open(mVideoDevicePath.c_str(), O_RDWR);
-    if (videoDeviceFd == -1)
-    {
-        ChipLogError(Camera, "Error opening video device: %s at %s", strerror(errno), mVideoDevicePath.c_str());
-        return CameraError::ERROR_INIT_FAILED;
     }
 
     return CameraError::SUCCESS;
@@ -506,125 +736,683 @@ CameraError CameraDevice::InitializeStreams()
     return CameraError::SUCCESS;
 }
 
-// Function to create the GStreamer pipeline
-GstElement * CameraDevice::CreateSnapshotPipeline(const std::string & device, int width, int height, int quality, int framerate,
-                                                  const std::string & filename, CameraError & error)
+GstElement * CameraDevice::CreateCameraCapturePipeline(const std::string & device, CameraError & error)
 {
-    const auto cameraType = GstreamerPipepline::detectCameraType(device);
-
-    const GstreamerPipepline::Snapshot::SnapshotPipelineConfig config = {
-        .device    = device,
-        .width     = width,
-        .height    = height,
-        .quality   = quality,
-        .framerate = framerate,
-        .filename  = filename,
-    };
-
-    switch (cameraType)
-    {
-    case GstreamerPipepline::CameraType::kCsi: {
-        ChipLogDetail(Camera, "Detected CSI camera: %s", device.c_str());
-        return GstreamerPipepline::Snapshot::CreateSnapshotPipelineLibcamerasrc(config, error);
-    }
-    break;
-    case GstreamerPipepline::CameraType::kUsb: {
-        ChipLogDetail(Camera, "Detected USB camera: %s", device.c_str());
-        return GstreamerPipepline::Snapshot::CreateSnapshotPipelineV4l2(config, error);
-    }
-    break;
-    case GstreamerPipepline::CameraType::kFailure: {
-        ChipLogError(Camera, "Unsupported camera type or device not found: %s", device.c_str());
-        error = CameraError::ERROR_INIT_FAILED;
-        return nullptr;
-    }
-    }
-
-    return nullptr; // Here to avoid compiler warnings, should never reach this point.
-}
-
-// Helper function to create a GStreamer pipeline that captures raw video frames from
-// the camera, converts them to I420 format, encodes to H.264, and sends the encoded
-// stream to the media controller via app sink.
-GstElement * CameraDevice::CreateVideoPipeline(const std::string & device, int width, int height, int framerate,
-                                               CameraError & error)
-{
-    GstElement * pipeline     = gst_pipeline_new("video-pipeline");
-    GstElement * capsfilter1  = gst_element_factory_make("capsfilter", "filter1");
-    GstElement * capsfilter2  = gst_element_factory_make("capsfilter", "filter2");
-    GstElement * videoconvert = gst_element_factory_make("videoconvert", "videoconvert");
-    GstElement * x264enc      = gst_element_factory_make("x264enc", "encoder");
-    GstElement * appsink      = gst_element_factory_make("appsink", "appsink");
+    GstElement * pipeline     = gst_pipeline_new("camera-capture-pipeline");
+    GstElement * sourceCaps   = gst_element_factory_make("capsfilter", "source_caps");
+    GstElement * videoconvert = gst_element_factory_make("videoconvert", "capture_videoconvert");
+    GstElement * formatCaps   = gst_element_factory_make("capsfilter", "format_caps");
+    GstElement * streamTee    = gst_element_factory_make("tee", "stream_tee");
+    GstElement * decodebin    = nullptr;
     GstElement * source       = nullptr;
 
-    if (LinuxDeviceOptions::GetInstance().cameraTestVideosrc)
+    const bool useTestVideoSrc = LinuxDeviceOptions::GetInstance().cameraTestVideosrc;
+    if (useTestVideoSrc)
     {
-        const int kBallAnimationPattern = 18;
-        source                          = gst_element_factory_make("videotestsrc", "source");
-        g_object_set(source, "pattern", kBallAnimationPattern, nullptr);
-        ChipLogProgress(Camera, "Video piepline: using test video source");
+        source = gst_element_factory_make("videotestsrc", "source");
+        if (source != nullptr)
+        {
+            g_object_set(source, "pattern", kBallAnimationPattern, "background-color", kTestVideoBackgroundColor, "is-live", TRUE,
+                         nullptr);
+        }
+        ChipLogProgress(Camera, "Camera capture pipeline: using test video source");
     }
     else
     {
-        source = gst_element_factory_make("v4l2src", "source");
-        g_object_set(source, "device", device.c_str(), nullptr);
-        ChipLogProgress(Camera, "Video pipeline: using V4L2 source");
+        decodebin             = gst_element_factory_make("decodebin", "decodebin");
+        const auto cameraType = GstreamerPipepline::detectCameraType(device);
+
+        switch (cameraType)
+        {
+        case GstreamerPipepline::CameraType::kCsi:
+            ChipLogDetail(Camera, "Detected CSI camera: %s", device.c_str());
+            source = gst_element_factory_make("libcamerasrc", "source");
+            break;
+        case GstreamerPipepline::CameraType::kUsb:
+            ChipLogDetail(Camera, "Detected USB camera: %s", device.c_str());
+            source = gst_element_factory_make("v4l2src", "source");
+            if (source != nullptr)
+            {
+                g_object_set(source, "device", device.c_str(), "do-timestamp", TRUE, nullptr);
+            }
+            break;
+        case GstreamerPipepline::CameraType::kFailure: {
+            std::error_code ec;
+            if (std::filesystem::exists(device, ec))
+            {
+                ChipLogProgress(Camera, "Camera capture pipeline: using V4L2 source at %s", device.c_str());
+                source = gst_element_factory_make("v4l2src", "source");
+                if (source != nullptr)
+                {
+                    g_object_set(source, "device", device.c_str(), "do-timestamp", TRUE, nullptr);
+                }
+            }
+            else
+            {
+                ChipLogError(Camera, "Unsupported camera type or device not found: %s", device.c_str());
+                GstreamerPipepline::unrefGstElements(pipeline, sourceCaps, decodebin, videoconvert, formatCaps, streamTee);
+                error = CameraError::ERROR_INIT_FAILED;
+                return nullptr;
+            }
+            break;
+        }
+        }
     }
 
-    // Check for any nullptr among the created elements
-    const std::vector<std::pair<GstElement *, const char *>> elements = {
+    std::vector<std::pair<GstElement *, const char *>> elements = {
         { pipeline, "pipeline" },         //
         { source, "source" },             //
-        { capsfilter1, "filter1" },       //
+        { sourceCaps, "source_caps" },    //
         { videoconvert, "videoconvert" }, //
-        { capsfilter2, "filter2" },       //
-        { x264enc, "encoder" },           //
-        { appsink, "appsink" }            //
+        { formatCaps, "format_caps" },    //
+        { streamTee, "stream_tee" }       //
     };
-    const bool isElementFactoryMakeFailed = GstreamerPipepline::isGstElementsNull(elements);
-
-    // If any element creation failed, log the error and unreference the elements
-    if (isElementFactoryMakeFailed)
+    if (!useTestVideoSrc)
     {
-        ChipLogError(Camera, "Not all elements could be created.");
-        // Unreference the elements that were created
-        GstreamerPipepline::unrefGstElements(pipeline, source, capsfilter1, videoconvert, capsfilter2, x264enc, appsink);
+        elements.emplace_back(decodebin, "decodebin");
+    }
+    if (GstreamerPipepline::isGstElementsNull(elements))
+    {
+        ChipLogError(Camera, "Not all camera capture pipeline elements could be created.");
+        GstreamerPipepline::unrefGstElements(pipeline, source, sourceCaps, decodebin, videoconvert, formatCaps, streamTee);
         error = CameraError::ERROR_INIT_FAILED;
         return nullptr;
     }
 
-    // Camera caps request: RAW @ WxH @ fps
-    GstCaps * caps1 = gst_caps_new_simple("video/x-raw", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, "framerate",
-                                          GST_TYPE_FRACTION, framerate, 1, nullptr);
-    g_object_set(capsfilter1, "caps", caps1, nullptr);
-    gst_caps_unref(caps1);
+    g_object_set(streamTee, "allow-not-linked", TRUE, nullptr);
 
-    // Camera caps request: I420
-    GstCaps * caps2 = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", nullptr);
-    g_object_set(capsfilter2, "caps", caps2, nullptr);
-    gst_caps_unref(caps2);
-
-    // Configure encoder for low‑latency and force IDR at start
-    g_object_set(x264enc, "tune", 0, "speed-preset", 1, "key-int-max", framerate * 1, "insert-vui", TRUE, nullptr);
-
-    // Configure appsink for receiving H.264 buffers data
-    g_object_set(appsink, "emit-signals", TRUE, nullptr);
-
-    // Build pipeline: v4l2src → capsfilter1 → videoconvert → capsfilter2 -> x264enc → appsink
-    gst_bin_add_many(GST_BIN(pipeline), source, capsfilter1, videoconvert, capsfilter2, x264enc, appsink, nullptr);
-
-    // Link the elements
-    if (!gst_element_link_many(source, capsfilter1, videoconvert, capsfilter2, x264enc, appsink, nullptr))
+    GstCaps * srcCaps = nullptr;
+    if (useTestVideoSrc)
     {
-        ChipLogError(Camera, "CreateVideoPipeline: link failed");
+        const uint16_t captureFps =
+            std::clamp<uint16_t>(LinuxDeviceOptions::GetInstance().cameraFramerate.ValueOr(k30fpsVideoFrameRate),
+                                 kMinVideoFrameRate, kMaxVideoFrameRate);
+        srcCaps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", "width", G_TYPE_INT,
+                                      static_cast<int>(k720pResolutionWidth), "height", G_TYPE_INT,
+                                      static_cast<int>(k720pResolutionHeight), "framerate", GST_TYPE_FRACTION,
+                                      static_cast<int>(captureFps), 1, nullptr);
+    }
+    else
+    {
+        // Prefer streaming-rate raw capture first, followed by streaming-rate MJPEG (for MJPEG-only or USB 2.0 HD cameras),
+        // with unconstrained-fps raw/MJPEG fallbacks bounded to kMaxResolution so cameras never pick multi-megapixel modes.
+        srcCaps = gst_caps_new_empty();
+        gst_caps_append_structure(
+            srcCaps,
+            gst_structure_new("video/x-raw", "width", GST_TYPE_INT_RANGE, 1, static_cast<int>(kMaxResolutionWidth), "height",
+                              GST_TYPE_INT_RANGE, 1, static_cast<int>(kMaxResolutionHeight), "framerate", GST_TYPE_FRACTION_RANGE,
+                              static_cast<int>(kMinVideoFrameRate), 1, static_cast<int>(kMaxVideoFrameRate), 1, nullptr));
+        gst_caps_append_structure(
+            srcCaps,
+            gst_structure_new("image/jpeg", "width", GST_TYPE_INT_RANGE, 1, static_cast<int>(kMaxResolutionWidth), "height",
+                              GST_TYPE_INT_RANGE, 1, static_cast<int>(kMaxResolutionHeight), "framerate", GST_TYPE_FRACTION_RANGE,
+                              static_cast<int>(kMinVideoFrameRate), 1, static_cast<int>(kMaxVideoFrameRate), 1, nullptr));
+        gst_caps_append_structure(srcCaps,
+                                  gst_structure_new("video/x-raw", "width", GST_TYPE_INT_RANGE, 1,
+                                                    static_cast<int>(kMaxResolutionWidth), "height", GST_TYPE_INT_RANGE, 1,
+                                                    static_cast<int>(kMaxResolutionHeight), nullptr));
+        gst_caps_append_structure(srcCaps,
+                                  gst_structure_new("image/jpeg", "width", GST_TYPE_INT_RANGE, 1,
+                                                    static_cast<int>(kMaxResolutionWidth), "height", GST_TYPE_INT_RANGE, 1,
+                                                    static_cast<int>(kMaxResolutionHeight), nullptr));
+    }
+    g_object_set(sourceCaps, "caps", srcCaps, nullptr);
+    gst_caps_unref(srcCaps);
 
-        // The bin (pipeline) will unref all added elements automatically when you unref the bin.
-        gst_object_unref(pipeline);
-        error = CameraError::ERROR_INIT_FAILED;
-        return nullptr;
+    GstCaps * i420Caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", nullptr);
+    g_object_set(formatCaps, "caps", i420Caps, nullptr);
+    gst_caps_unref(i420Caps);
+
+    if (useTestVideoSrc)
+    {
+        gst_bin_add_many(GST_BIN(pipeline), source, sourceCaps, videoconvert, formatCaps, streamTee, nullptr);
+        if (!gst_element_link_many(source, sourceCaps, videoconvert, formatCaps, streamTee, nullptr))
+        {
+            ChipLogError(Camera, "CreateCameraCapturePipeline: link failed");
+            gst_object_unref(pipeline);
+            error = CameraError::ERROR_INIT_FAILED;
+            return nullptr;
+        }
+    }
+    else
+    {
+        gst_bin_add_many(GST_BIN(pipeline), source, sourceCaps, decodebin, videoconvert, formatCaps, streamTee, nullptr);
+        if (!gst_element_link_many(source, sourceCaps, decodebin, nullptr) ||
+            !gst_element_link_many(videoconvert, formatCaps, streamTee, nullptr))
+        {
+            ChipLogError(Camera, "CreateCameraCapturePipeline: hardware capture link failed");
+            gst_object_unref(pipeline);
+            error = CameraError::ERROR_INIT_FAILED;
+            return nullptr;
+        }
+        g_signal_connect(decodebin, "pad-added", G_CALLBACK(OnCaptureDecodebinPadAdded), videoconvert);
+    }
+
+    GstBus * bus = gst_element_get_bus(pipeline);
+    if (bus != nullptr)
+    {
+        auto busCtx      = std::make_shared<CapturePipelineBusContext>();
+        busCtx->device   = this;
+        busCtx->pipeline = pipeline;
+        gst_bus_set_sync_handler(bus, OnCapturePipelineBusSyncMessage, new std::shared_ptr<CapturePipelineBusContext>(busCtx),
+                                 DestroyCaptureBusContextHolder);
+        gst_object_unref(bus);
     }
 
     return pipeline;
+}
+
+GstElement * CameraDevice::CreateSnapshotBranchBin(uint16_t streamID, int width, int height, int quality, int framerate,
+                                                   CameraError & error)
+{
+    std::string binName     = "snapshot-branch-" + std::to_string(streamID);
+    GstElement * bin        = gst_bin_new(binName.c_str());
+    GstElement * queue      = gst_element_factory_make("queue", "queue");
+    GstElement * videoscale = gst_element_factory_make("videoscale", "videoscale");
+    GstElement * videorate  = gst_element_factory_make("videorate", "videorate");
+    GstElement * capsfilter = gst_element_factory_make("capsfilter", "capsfilter");
+    GstElement * jpegenc    = gst_element_factory_make("jpegenc", "jpegenc");
+    GstElement * appsink    = gst_element_factory_make("appsink", "sink");
+
+    const std::vector<std::pair<GstElement *, const char *>> elements = {
+        { bin, "bin" },               //
+        { queue, "queue" },           //
+        { videoscale, "videoscale" }, //
+        { videorate, "videorate" },   //
+        { capsfilter, "capsfilter" }, //
+        { jpegenc, "jpegenc" },       //
+        { appsink, "appsink" }        //
+    };
+    if (GstreamerPipepline::isGstElementsNull(elements))
+    {
+        ChipLogError(Camera, "Not all snapshot branch elements could be created.");
+        GstreamerPipepline::unrefGstElements(bin, queue, videoscale, videorate, capsfilter, jpegenc, appsink);
+        error = CameraError::ERROR_INIT_FAILED;
+        return nullptr;
+    }
+
+    g_object_set(queue, "max-size-buffers", 1, "leaky", 2 /* downstream */, nullptr);
+    g_object_set(videorate, "skip-to-first", TRUE, nullptr);
+
+    // SnapshotStreamAllocate's maxFrameRate is an upper bound; cap continuous JPEG encoding rate to save idle CPU.
+    const int effectiveFrameRate = std::clamp(framerate, 1, kMaxSnapshotBranchFrameRate);
+    GstCaps * caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", "width", G_TYPE_INT, width, "height",
+                                         G_TYPE_INT, height, "framerate", GST_TYPE_FRACTION, effectiveFrameRate, 1, nullptr);
+    g_object_set(capsfilter, "caps", caps, nullptr);
+    gst_caps_unref(caps);
+
+    g_object_set(jpegenc, "quality", quality, nullptr);
+    g_object_set(appsink, "emit-signals", FALSE, "sync", FALSE, "async", FALSE, "max-buffers", 1, "drop", TRUE, nullptr);
+
+    gst_bin_add_many(GST_BIN(bin), queue, videoscale, videorate, capsfilter, jpegenc, appsink, nullptr);
+    if (!gst_element_link_many(queue, videoscale, videorate, capsfilter, jpegenc, appsink, nullptr))
+    {
+        ChipLogError(Camera, "CreateSnapshotBranchBin: link failed");
+        gst_object_ref_sink(bin);
+        gst_object_unref(bin);
+        error = CameraError::ERROR_INIT_FAILED;
+        return nullptr;
+    }
+
+    AttachEncoderPrivacyMaskProbes(jpegenc, this, /* forceKeyframeOnChange = */ false);
+
+    GstPad * queueSinkPad = gst_element_get_static_pad(queue, "sink");
+    if (queueSinkPad == nullptr)
+    {
+        ChipLogError(Camera, "CreateSnapshotBranchBin: failed to get queue sink pad");
+        gst_object_ref_sink(bin);
+        gst_object_unref(bin);
+        error = CameraError::ERROR_INIT_FAILED;
+        return nullptr;
+    }
+    GstPad * ghostSinkPad = gst_ghost_pad_new("sink", queueSinkPad);
+    gst_object_unref(queueSinkPad);
+    gst_pad_set_active(ghostSinkPad, TRUE);
+    gst_element_add_pad(bin, ghostSinkPad);
+
+    return bin;
+}
+
+GstElement * CameraDevice::CreateVideoBranchBin(uint16_t streamID, int width, int height, int framerate, uint32_t maxBitRateBps,
+                                                uint16_t keyFrameIntervalMs, CameraError & error)
+{
+    std::string binName     = "video-branch-" + std::to_string(streamID);
+    GstElement * bin        = gst_bin_new(binName.c_str());
+    GstElement * queue      = gst_element_factory_make("queue", "queue");
+    GstElement * videoscale = gst_element_factory_make("videoscale", "videoscale");
+    GstElement * videorate  = gst_element_factory_make("videorate", "videorate");
+    GstElement * capsfilter = gst_element_factory_make("capsfilter", "capsfilter");
+    GstElement * x264enc    = gst_element_factory_make("x264enc", "encoder");
+    GstElement * appsink    = gst_element_factory_make("appsink", "appsink");
+
+    const std::vector<std::pair<GstElement *, const char *>> elements = {
+        { bin, "bin" },               //
+        { queue, "queue" },           //
+        { videoscale, "videoscale" }, //
+        { videorate, "videorate" },   //
+        { capsfilter, "capsfilter" }, //
+        { x264enc, "encoder" },       //
+        { appsink, "appsink" }        //
+    };
+    if (GstreamerPipepline::isGstElementsNull(elements))
+    {
+        ChipLogError(Camera, "Not all video branch elements could be created.");
+        GstreamerPipepline::unrefGstElements(bin, queue, videoscale, videorate, capsfilter, x264enc, appsink);
+        error = CameraError::ERROR_INIT_FAILED;
+        return nullptr;
+    }
+
+    g_object_set(queue, "max-size-buffers", 1, "leaky", 2 /* downstream */, nullptr);
+    g_object_set(videorate, "skip-to-first", TRUE, nullptr);
+
+    GstCaps * caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", "width", G_TYPE_INT, width, "height",
+                                         G_TYPE_INT, height, "framerate", GST_TYPE_FRACTION, framerate, 1, nullptr);
+    g_object_set(capsfilter, "caps", caps, nullptr);
+    gst_caps_unref(caps);
+
+    // Configure encoder for low-latency (0x00000004 = zerolatency) using allocated bitrate (kbps) and keyframe interval (frames)
+    const guint bitrateKbps = std::clamp<guint>(static_cast<guint>(maxBitRateBps / 1000), 1u, 2048000u);
+    const guint keyIntMax =
+        std::max<guint>(1u, static_cast<guint>((static_cast<uint64_t>(std::max(1, framerate)) * keyFrameIntervalMs) / 1000));
+    g_object_set(x264enc, "tune", 0x00000004, "speed-preset", 1, "bitrate", bitrateKbps, "key-int-max", keyIntMax, "insert-vui",
+                 TRUE, nullptr);
+
+    // Configure appsink for receiving H.264 buffers data
+    g_object_set(appsink, "emit-signals", TRUE, "sync", FALSE, "async", FALSE, nullptr);
+
+    VideoAppSinkContext * context = new VideoAppSinkContext{ this, streamID };
+    GstAppSinkCallbacks callbacks = { nullptr, nullptr, OnNewVideoSampleFromAppSink };
+    gst_app_sink_set_callbacks(GST_APP_SINK(appsink), &callbacks, context, DestroyVideoAppSinkContext);
+
+    gst_bin_add_many(GST_BIN(bin), queue, videoscale, videorate, capsfilter, x264enc, appsink, nullptr);
+    if (!gst_element_link_many(queue, videoscale, videorate, capsfilter, x264enc, appsink, nullptr))
+    {
+        ChipLogError(Camera, "CreateVideoBranchBin: link failed");
+        gst_object_ref_sink(bin);
+        gst_object_unref(bin);
+        error = CameraError::ERROR_INIT_FAILED;
+        return nullptr;
+    }
+
+    AttachEncoderPrivacyMaskProbes(x264enc, this, /* forceKeyframeOnChange = */ true);
+
+    GstPad * queueSinkPad = gst_element_get_static_pad(queue, "sink");
+    if (queueSinkPad == nullptr)
+    {
+        ChipLogError(Camera, "CreateVideoBranchBin: failed to get queue sink pad");
+        gst_object_ref_sink(bin);
+        gst_object_unref(bin);
+        error = CameraError::ERROR_INIT_FAILED;
+        return nullptr;
+    }
+    GstPad * ghostSinkPad = gst_ghost_pad_new("sink", queueSinkPad);
+    gst_object_unref(queueSinkPad);
+    gst_pad_set_active(ghostSinkPad, TRUE);
+    gst_element_add_pad(bin, ghostSinkPad);
+
+    return bin;
+}
+
+bool CameraDevice::HasActiveStreamBranches() const
+{
+    for (const auto & stream : mVideoStreams)
+    {
+        if (stream.videoContext != nullptr)
+        {
+            return true;
+        }
+    }
+    for (const auto & stream : mSnapshotStreams)
+    {
+        if (stream.snapshotContext != nullptr)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+CameraError CameraDevice::StopCameraCapturePipeline(CameraError stopFailedError)
+{
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
+    if (mCameraTee != nullptr)
+    {
+        gst_object_unref(mCameraTee);
+        mCameraTee = nullptr;
+    }
+    if (mCameraPipeline != nullptr)
+    {
+        GstBus * bus = gst_element_get_bus(mCameraPipeline);
+        if (bus != nullptr)
+        {
+            gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+            gst_object_unref(bus);
+        }
+
+        GstStateChangeReturn result = gst_element_set_state(mCameraPipeline, GST_STATE_NULL);
+        gst_object_unref(mCameraPipeline);
+        mCameraPipeline = nullptr;
+        if (result == GST_STATE_CHANGE_FAILURE)
+        {
+            return stopFailedError;
+        }
+    }
+    return CameraError::SUCCESS;
+}
+
+void CameraDevice::RestartVideoStreamAfterFault(uint16_t streamID)
+{
+    constexpr uint8_t kMaxRestartsPerStart = 1;
+    auto stateIt                           = mVideoStreamRestartStates.find(streamID);
+    if (stateIt == mVideoStreamRestartStates.end())
+    {
+        return;
+    }
+    if (stateIt->second.restarts >= kMaxRestartsPerStart)
+    {
+        ChipLogError(Camera, "Video stream %u faulted again after an automatic restart; leaving it stopped", streamID);
+        return;
+    }
+    // Copy: the start below overwrites this entry.
+    const VideoStreamRestartState previous = stateIt->second;
+    if (StartVideoStream(previous.params) != CameraError::SUCCESS)
+    {
+        ChipLogError(Camera, "Failed to restart video stream %u after a runtime error", streamID);
+        return;
+    }
+    mVideoStreamRestartStates[streamID].restarts = static_cast<uint8_t>(previous.restarts + 1);
+}
+
+void CameraDevice::HandleCapturePipelineRuntimeError(GstElement * faultedPipeline)
+{
+    bool stoppedAnyVideoStream = false;
+    std::vector<uint16_t> stoppedVideoStreamIDs;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
+        if (faultedPipeline == nullptr || mCameraPipeline != faultedPipeline)
+        {
+            return;
+        }
+
+        ChipLogError(Camera, "Stopping active streams and shared camera capture pipeline after runtime error");
+        for (auto & stream : mVideoStreams)
+        {
+            if (stream.videoContext != nullptr)
+            {
+                StopVideoStream(stream.videoStreamParams.videoStreamID);
+                stoppedAnyVideoStream = true;
+                if (stream.isAllocated)
+                {
+                    stoppedVideoStreamIDs.push_back(stream.videoStreamParams.videoStreamID);
+                }
+            }
+        }
+        for (auto & stream : mSnapshotStreams)
+        {
+            if (stream.snapshotContext != nullptr)
+            {
+                StopSnapshotStream(stream.snapshotStreamParams.snapshotStreamID);
+            }
+        }
+        StopCameraCapturePipeline();
+
+        for (uint16_t streamID : stoppedVideoStreamIDs)
+        {
+            RestartVideoStreamAfterFault(streamID);
+        }
+    }
+
+    if (stoppedAnyVideoStream)
+    {
+        mCameraAVStreamManager.SyncCurrentFrameRateFromHAL();
+    }
+}
+
+void CameraDevice::HandleBranchRuntimeError(GstElement * faultedPipeline, GstElement * faultedBranch)
+{
+    bool stoppedAnyVideoStream = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
+        if (faultedPipeline == nullptr || faultedBranch == nullptr || mCameraPipeline != faultedPipeline)
+        {
+            return;
+        }
+
+        for (auto & stream : mVideoStreams)
+        {
+            if (stream.videoContext == faultedBranch)
+            {
+                ChipLogError(Camera, "Stopping faulted video stream branch (id=%u) after runtime error",
+                             stream.videoStreamParams.videoStreamID);
+                StopVideoStream(stream.videoStreamParams.videoStreamID);
+                if (stream.isAllocated)
+                {
+                    RestartVideoStreamAfterFault(stream.videoStreamParams.videoStreamID);
+                }
+                stoppedAnyVideoStream = true;
+                break;
+            }
+        }
+
+        if (!stoppedAnyVideoStream)
+        {
+            for (auto & stream : mSnapshotStreams)
+            {
+                if (stream.snapshotContext == faultedBranch)
+                {
+                    ChipLogError(Camera, "Stopping faulted snapshot stream branch (id=%u) after runtime error",
+                                 stream.snapshotStreamParams.snapshotStreamID);
+                    StopSnapshotStream(stream.snapshotStreamParams.snapshotStreamID);
+                    break;
+                }
+            }
+        }
+    }
+
+    if (stoppedAnyVideoStream)
+    {
+        mCameraAVStreamManager.SyncCurrentFrameRateFromHAL();
+    }
+}
+
+CameraError CameraDevice::AttachStreamBranch(GstElement * branchBin, CameraError startFailedError)
+{
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
+    if (branchBin == nullptr)
+    {
+        return startFailedError;
+    }
+
+    const bool createdPipeline = (mCameraPipeline == nullptr);
+    if (createdPipeline)
+    {
+        CameraError error = CameraError::SUCCESS;
+        mCameraPipeline   = CreateCameraCapturePipeline(mVideoDevicePath, error);
+        if (mCameraPipeline == nullptr)
+        {
+            ChipLogError(Camera, "Failed to create shared camera capture pipeline.");
+            gst_object_ref_sink(branchBin);
+            gst_object_unref(branchBin);
+            return error;
+        }
+        mCameraTee = gst_bin_get_by_name(GST_BIN(mCameraPipeline), "stream_tee");
+        if (mCameraTee == nullptr)
+        {
+            ChipLogError(Camera, "Failed to find stream_tee in camera capture pipeline.");
+            gst_object_ref_sink(branchBin);
+            gst_object_unref(branchBin);
+            StopCameraCapturePipeline();
+            return CameraError::ERROR_INIT_FAILED;
+        }
+    }
+
+    auto branchCtx      = std::make_shared<StreamBranchBusContext>();
+    branchCtx->device   = this;
+    branchCtx->pipeline = mCameraPipeline;
+    g_object_set_qdata_full(G_OBJECT(branchBin), GetStreamBranchQuark(), new std::shared_ptr<StreamBranchBusContext>(branchCtx),
+                            DestroyStreamBranchBusContextHolder);
+
+    if (!gst_bin_add(GST_BIN(mCameraPipeline), branchBin))
+    {
+        ChipLogError(Camera, "Failed to add stream branch bin to camera capture pipeline.");
+        gst_object_ref_sink(branchBin);
+        gst_object_unref(branchBin);
+        if (createdPipeline)
+        {
+            StopCameraCapturePipeline();
+        }
+        return startFailedError;
+    }
+
+    if (!createdPipeline)
+    {
+        gst_element_sync_state_with_parent(branchBin);
+    }
+
+    GstPad * teeSrcPad     = gst_element_request_pad_simple(mCameraTee, "src_%u");
+    GstPad * branchSinkPad = gst_element_get_static_pad(branchBin, "sink");
+    if (branchSinkPad != nullptr)
+    {
+        gst_pad_set_chain_function(branchSinkPad, OnBranchSinkChain);
+        gst_pad_set_chain_list_function(branchSinkPad, OnBranchSinkChainList);
+        gst_pad_add_probe(branchSinkPad, static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_BUFFER_LIST),
+                          OnBranchSinkFaultDropProbe, new std::shared_ptr<StreamBranchBusContext>(branchCtx),
+                          DestroyStreamBranchBusContextHolder);
+    }
+    if (teeSrcPad == nullptr || branchSinkPad == nullptr || gst_pad_link(teeSrcPad, branchSinkPad) != GST_PAD_LINK_OK)
+    {
+        ChipLogError(Camera, "Failed to link tee source pad to stream branch sink pad.");
+        if (branchSinkPad != nullptr)
+        {
+            gst_object_unref(branchSinkPad);
+        }
+        if (teeSrcPad != nullptr)
+        {
+            gst_element_release_request_pad(mCameraTee, teeSrcPad);
+            gst_object_unref(teeSrcPad);
+        }
+        if (createdPipeline)
+        {
+            StopCameraCapturePipeline();
+        }
+        else
+        {
+            gst_element_set_state(branchBin, GST_STATE_NULL);
+            gst_bin_remove(GST_BIN(mCameraPipeline), branchBin);
+        }
+        return startFailedError;
+    }
+    gst_object_unref(branchSinkPad);
+    gst_object_unref(teeSrcPad);
+
+    GstElement * stateTarget = createdPipeline ? mCameraPipeline : branchBin;
+    if (createdPipeline)
+    {
+        GstStateChangeReturn result = gst_element_set_state(mCameraPipeline, GST_STATE_PLAYING);
+        if (result == GST_STATE_CHANGE_FAILURE)
+        {
+            ChipLogError(Camera, "Failed to set shared camera capture pipeline to PLAYING.");
+            StopCameraCapturePipeline();
+            return startFailedError;
+        }
+    }
+
+    GstState state = GST_STATE_NULL;
+    GstStateChangeReturn state_result =
+        gst_element_get_state(stateTarget, &state, nullptr, VIDEO_PIPELINE_PLAY_TIMEOUT * GST_SECOND);
+    if (state_result == GST_STATE_CHANGE_FAILURE || state != GST_STATE_PLAYING)
+    {
+        ChipLogError(Camera, "Stream branch did not reach PLAYING state. Result: %d, State: %d", state_result, state);
+
+        if (createdPipeline)
+        {
+            StopCameraCapturePipeline();
+        }
+        else
+        {
+            DetachStreamBranch(branchBin, startFailedError);
+        }
+        return startFailedError;
+    }
+
+    return CameraError::SUCCESS;
+}
+
+CameraError CameraDevice::DetachStreamBranch(GstElement * branchBin, CameraError stopFailedError)
+{
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
+    if (branchBin == nullptr)
+    {
+        return CameraError::SUCCESS;
+    }
+
+    if (mCameraPipeline == nullptr)
+    {
+        return StopCameraCapturePipeline(stopFailedError);
+    }
+
+    gst_object_ref(branchBin);
+
+    GstPad * branchSinkPad = gst_element_get_static_pad(branchBin, "sink");
+    if (branchSinkPad != nullptr)
+    {
+        GstPad * teeSrcPad = gst_pad_get_peer(branchSinkPad);
+        if (teeSrcPad != nullptr)
+        {
+            auto probeCtx     = std::make_shared<TeeUnlinkProbeContext>();
+            probeCtx->sinkPad = static_cast<GstPad *>(gst_object_ref(branchSinkPad));
+            const gulong probeId =
+                gst_pad_add_probe(teeSrcPad, GST_PAD_PROBE_TYPE_IDLE, OnTeeSrcPadIdleUnlinkProbe,
+                                  new std::shared_ptr<TeeUnlinkProbeContext>(probeCtx), DestroyTeeUnlinkProbeHolder);
+
+            bool unlinkedInProbe = false;
+            {
+                std::unique_lock<std::mutex> probeLock(probeCtx->mutex);
+                unlinkedInProbe =
+                    probeCtx->cv.wait_for(probeLock, std::chrono::milliseconds(500), [&probeCtx]() { return probeCtx->unlinked; });
+                if (!unlinkedInProbe)
+                {
+                    probeCtx->unlinked = true;
+                }
+            }
+            if (!unlinkedInProbe)
+            {
+                if (probeId != 0)
+                {
+                    gst_pad_remove_probe(teeSrcPad, probeId);
+                }
+                gst_pad_unlink(teeSrcPad, branchSinkPad);
+            }
+
+            if (mCameraTee != nullptr)
+            {
+                gst_element_release_request_pad(mCameraTee, teeSrcPad);
+            }
+            gst_object_unref(teeSrcPad);
+        }
+        gst_object_unref(branchSinkPad);
+    }
+
+    GstStateChangeReturn result = gst_element_set_state(branchBin, GST_STATE_NULL);
+    gst_bin_remove(GST_BIN(mCameraPipeline), branchBin);
+    gst_object_unref(branchBin);
+
+    if (!HasActiveStreamBranches())
+    {
+        CameraError pipelineError = StopCameraCapturePipeline(stopFailedError);
+        if (result == GST_STATE_CHANGE_FAILURE || pipelineError != CameraError::SUCCESS)
+        {
+            return stopFailedError;
+        }
+        return CameraError::SUCCESS;
+    }
+
+    if (result == GST_STATE_CHANGE_FAILURE)
+    {
+        return stopFailedError;
+    }
+
+    return CameraError::SUCCESS;
 }
 
 // Helper function to create a GStreamer pipeline
@@ -762,28 +1550,6 @@ GstElement * CameraDevice::CreateAudioPlaybackPipeline(CameraError & error)
     return pipeline;
 }
 
-// Helper function to set V4L2 control
-CameraError CameraDevice::SetV4l2Control(uint32_t controlId, int value)
-{
-    if (videoDeviceFd == -1)
-    {
-        return CameraError::ERROR_INIT_FAILED;
-    }
-
-    v4l2_control control;
-    control.id    = controlId;
-    control.value = value;
-
-    if (ioctl(videoDeviceFd, VIDIOC_S_CTRL, &control) == -1)
-    {
-        ChipLogError(Camera, "Error setting V4L2 control: %s", strerror(errno));
-
-        return CameraError::ERROR_CONFIG_FAILED;
-    }
-
-    return CameraError::SUCCESS;
-}
-
 // Find the closest allocated snapshot stream with resolution >= requested, or closest possible
 bool CameraDevice::MatchClosestSnapshotParams(const VideoResolutionStruct & requested, VideoResolutionStruct & matchedResolution,
                                               ImageCodecEnum & matchedCodec)
@@ -797,6 +1563,11 @@ bool CameraDevice::MatchClosestSnapshotParams(const VideoResolutionStruct & requ
 
     for (const auto & stream : mSnapshotStreams)
     {
+        if (!stream.isAllocated)
+        {
+            continue;
+        }
+
         int64_t streamPixels = static_cast<int64_t>(stream.snapshotStreamParams.minResolution.width) *
             stream.snapshotStreamParams.minResolution.height;
         int64_t diff    = streamPixels - requestedPixels;
@@ -830,8 +1601,11 @@ bool CameraDevice::MatchClosestSnapshotParams(const VideoResolutionStruct & requ
 CameraError CameraDevice::CaptureSnapshot(const chip::app::DataModel::Nullable<uint16_t> streamID,
                                           const VideoResolutionStruct & resolution, ImageSnapshot & outImageSnapshot)
 {
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
     VideoResolutionStruct matchedRes;
     ImageCodecEnum matchedCodec;
+    uint16_t streamId               = 0;
+    SnapshotStream * snapshotStream = nullptr;
 
     if (streamID.IsNull())
     {
@@ -841,44 +1615,153 @@ CameraError CameraDevice::CaptureSnapshot(const chip::app::DataModel::Nullable<u
                          resolution.height);
             return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
         }
+        // Find the stream that matched
+        for (auto & s : mSnapshotStreams)
+        {
+            if (s.isAllocated && s.snapshotStreamParams.minResolution.width == matchedRes.width &&
+                s.snapshotStreamParams.minResolution.height == matchedRes.height &&
+                s.snapshotStreamParams.imageCodec == matchedCodec)
+            {
+                snapshotStream = &s;
+                streamId       = s.snapshotStreamParams.snapshotStreamID;
+                break;
+            }
+        }
     }
     else
     {
-        uint16_t streamId = streamID.Value();
-        auto it           = std::find_if(mSnapshotStreams.begin(), mSnapshotStreams.end(), [streamId](const SnapshotStream & s) {
-            return s.snapshotStreamParams.snapshotStreamID == streamId;
+        streamId = streamID.Value();
+        auto it  = std::find_if(mSnapshotStreams.begin(), mSnapshotStreams.end(), [streamId](const SnapshotStream & s) {
+            return s.isAllocated && s.snapshotStreamParams.snapshotStreamID == streamId;
         });
         if (it == mSnapshotStreams.end())
         {
             ChipLogError(Camera, "Snapshot stream not found for stream ID %u", streamId);
             return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
         }
-        matchedRes   = it->snapshotStreamParams.minResolution;
-        matchedCodec = it->snapshotStreamParams.imageCodec;
+        snapshotStream = &(*it);
+        matchedRes     = it->snapshotStreamParams.minResolution;
+        matchedCodec   = it->snapshotStreamParams.imageCodec;
     }
 
-    // Read from image file stored from snapshot stream.
-    std::ifstream file(SNAPSHOT_FILE_PATH, std::ios::binary | std::ios::ate);
-    if (!file.is_open())
+    if (snapshotStream == nullptr)
     {
-        ChipLogError(Camera, "Error opening snapshot image file: ");
+        ChipLogError(Camera, "Failed to determine snapshot stream");
         return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
     }
 
-    std::streamsize size = file.tellg();
-    file.seekg(0, std::ios::beg);
+    GstElement * snapshotPipeline = reinterpret_cast<GstElement *>(snapshotStream->snapshotContext);
+    bool startedOnDemand          = false;
 
-    // Ensure space for image snapshot data in outImageSnapshot
-    outImageSnapshot.data.resize(static_cast<size_t>(size));
-
-    if (!file.read(reinterpret_cast<char *>(outImageSnapshot.data.data()), size))
+    if (snapshotPipeline == nullptr)
     {
-        ChipLogError(Camera, "Error reading image file: ");
-        file.close();
+        // Stream is not running, start it temporarily
+        ChipLogProgress(Camera, "Snapshot stream not running, starting on demand");
+        if (StartSnapshotStream(streamId) != CameraError::SUCCESS)
+        {
+            ChipLogError(Camera, "Failed to start snapshot stream on demand");
+            return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
+        }
+        snapshotPipeline = reinterpret_cast<GstElement *>(snapshotStream->snapshotContext);
+        startedOnDemand  = true;
+    }
+
+    if (snapshotPipeline == nullptr)
+    {
+        ChipLogError(Camera, "Snapshot pipeline is still null after trying to start");
         return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
     }
 
-    file.close();
+    auto stopOnDemandStream = [this, streamId, startedOnDemand]() {
+        if (startedOnDemand)
+        {
+            ChipLogProgress(Camera, "Stopping snapshot stream that was started on demand");
+            if (StopSnapshotStream(streamId) != CameraError::SUCCESS)
+            {
+                ChipLogError(Camera, "Failed to stop snapshot stream %u that was started on demand", streamId);
+            }
+        }
+    };
+
+    // Get the appsink (returns a new owned reference)
+    GstElement * appsink = gst_bin_get_by_name(GST_BIN(snapshotPipeline), "sink");
+    if (!appsink)
+    {
+        ChipLogError(Camera, "Failed to get appsink from snapshot pipeline");
+        stopOnDemandStream();
+        return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
+    }
+
+    // Pull sample from appsink whose privacy mask generation is at least requiredGen so pre-update frames are never returned.
+    ChipLogProgress(Camera, "Pulling sample from appsink...");
+    const uint64_t requiredGen = GetPrivacyZoneGeneration();
+    const auto pullDeadline    = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    GstSample * sample         = nullptr;
+
+    while (std::chrono::steady_clock::now() < pullDeadline)
+    {
+        const auto remainingNs =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(pullDeadline - std::chrono::steady_clock::now());
+        if (remainingNs.count() <= 0)
+        {
+            break;
+        }
+
+        GstSample * candidate = gst_app_sink_try_pull_sample(GST_APP_SINK(appsink), static_cast<GstClockTime>(remainingNs.count()));
+        if (candidate == nullptr)
+        {
+            break;
+        }
+
+        GstBuffer * candidateBuf = gst_sample_get_buffer(candidate);
+        const auto * frameGenPtr = (candidateBuf != nullptr)
+            ? static_cast<const uint64_t *>(gst_mini_object_get_qdata(GST_MINI_OBJECT_CAST(candidateBuf), GetPrivacyGenQuark()))
+            : nullptr;
+        if (frameGenPtr != nullptr && *frameGenPtr >= requiredGen)
+        {
+            sample = candidate;
+            break;
+        }
+
+        gst_sample_unref(candidate);
+    }
+    gst_object_unref(appsink);
+
+    if (!sample)
+    {
+        ChipLogError(Camera, "Failed to pull sample from appsink (timeout or error)");
+        stopOnDemandStream();
+        return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
+    }
+
+    GstBuffer * buffer = gst_sample_get_buffer(sample);
+    if (!buffer)
+    {
+        ChipLogError(Camera, "Failed to get buffer from sample");
+        gst_sample_unref(sample);
+        stopOnDemandStream();
+        return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
+    }
+
+    GstMapInfo map;
+
+    if (gst_buffer_map(buffer, &map, GST_MAP_READ))
+    {
+        outImageSnapshot.data.resize(map.size);
+        memcpy(outImageSnapshot.data.data(), map.data, map.size);
+        gst_buffer_unmap(buffer, &map);
+    }
+    else
+    {
+        ChipLogError(Camera, "Failed to map buffer");
+        gst_sample_unref(sample);
+        stopOnDemandStream();
+        return CameraError::ERROR_CAPTURE_SNAPSHOT_FAILED;
+    }
+
+    gst_sample_unref(sample);
+
+    stopOnDemandStream();
 
     outImageSnapshot.imageRes   = matchedRes;
     outImageSnapshot.imageCodec = matchedCodec;
@@ -886,8 +1769,54 @@ CameraError CameraDevice::CaptureSnapshot(const chip::app::DataModel::Nullable<u
     return CameraError::SUCCESS;
 }
 
+void CameraDevice::UpdateCurrentVideoFrameRate()
+{
+    uint16_t maxFrameRate = 0;
+    for (const auto & stream : mVideoStreams)
+    {
+        if (stream.videoContext != nullptr)
+        {
+            auto rateIt = mActiveVideoStreamFrameRates.find(stream.videoStreamParams.videoStreamID);
+            if (rateIt != mActiveVideoStreamFrameRates.end())
+            {
+                maxFrameRate = std::max(maxFrameRate, rateIt->second);
+            }
+        }
+    }
+    mCurrentVideoFrameRate = maxFrameRate;
+}
+
+int64_t CameraDevice::ComputeVideoStreamPtsMs(uint16_t videoStreamID, GstClockTime rawPts)
+{
+    std::lock_guard<std::mutex> lock(mPtsOffsetMutex);
+    const int64_t rawMs = static_cast<int64_t>(rawPts / 1000000);
+    auto offsetIt       = mVideoStreamPtsOffsetMs.find(videoStreamID);
+    if (offsetIt == mVideoStreamPtsOffsetMs.end())
+    {
+        const auto now      = std::chrono::steady_clock::now().time_since_epoch();
+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+        offsetIt            = mVideoStreamPtsOffsetMs.emplace(videoStreamID, nowMs - rawMs).first;
+    }
+    return offsetIt->second + rawMs;
+}
+
+int64_t CameraDevice::ComputeAudioStreamPtsMs(uint16_t audioStreamID, GstClockTime rawPts)
+{
+    std::lock_guard<std::mutex> lock(mPtsOffsetMutex);
+    const int64_t rawMs = static_cast<int64_t>(rawPts / 1000000);
+    auto offsetIt       = mAudioStreamPtsOffsetMs.find(audioStreamID);
+    if (offsetIt == mAudioStreamPtsOffsetMs.end())
+    {
+        const auto now      = std::chrono::steady_clock::now().time_since_epoch();
+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+        offsetIt            = mAudioStreamPtsOffsetMs.emplace(audioStreamID, nowMs - rawMs).first;
+    }
+    return offsetIt->second + rawMs;
+}
+
 CameraError CameraDevice::StartVideoStream(const VideoStreamStruct & allocatedStream)
 {
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
     uint16_t streamID = allocatedStream.videoStreamID;
     auto it           = std::find_if(mVideoStreams.begin(), mVideoStreams.end(),
                                      [streamID](const VideoStream & s) { return s.videoStreamParams.videoStreamID == streamID; });
@@ -897,91 +1826,42 @@ CameraError CameraDevice::StartVideoStream(const VideoStreamStruct & allocatedSt
         return CameraError::ERROR_VIDEO_STREAM_START_FAILED;
     }
 
-    // Create Gstreamer video pipeline using the final allocated stream parameters
-    CameraError error          = CameraError::SUCCESS;
-    GstElement * videoPipeline = CreateVideoPipeline(mVideoDevicePath, allocatedStream.minResolution.width,
-                                                     allocatedStream.minResolution.height, allocatedStream.minFrameRate, error);
-    if (videoPipeline == nullptr)
+    if (it->videoContext != nullptr)
     {
-        ChipLogError(Camera, "Failed to create video pipeline.");
+        StopVideoStream(streamID);
+    }
+
+    const uint16_t framerate = std::clamp(LinuxDeviceOptions::GetInstance().cameraFramerate.ValueOr(k30fpsVideoFrameRate),
+                                          allocatedStream.minFrameRate, allocatedStream.maxFrameRate);
+
+    CameraError error = CameraError::SUCCESS;
+    GstElement * videoBranchBin =
+        CreateVideoBranchBin(streamID, allocatedStream.minResolution.width, allocatedStream.minResolution.height, framerate,
+                             allocatedStream.maxBitRate, allocatedStream.keyFrameInterval, error);
+    if (videoBranchBin == nullptr)
+    {
+        ChipLogError(Camera, "Failed to create video branch bin.");
         it->videoContext = nullptr;
+        UpdateCurrentVideoFrameRate();
         return error;
     }
 
-    // Get the appsink and set up callback
-    GstElement * appsink = gst_bin_get_by_name(GST_BIN(videoPipeline), "appsink");
-    if (appsink)
-    {
-        VideoAppSinkContext * context = new VideoAppSinkContext{ this, streamID };
-        GstAppSinkCallbacks callbacks = { nullptr, nullptr, OnNewVideoSampleFromAppSink };
-        gst_app_sink_set_callbacks(GST_APP_SINK(appsink), &callbacks, context, DestroyVideoAppSinkContext);
-        gst_object_unref(appsink);
-    }
-
     ChipLogProgress(Camera, "Starting video stream (id=%u): %u×%u @ %ufps", streamID, allocatedStream.minResolution.width,
-                    allocatedStream.minResolution.height, allocatedStream.minFrameRate);
+                    allocatedStream.minResolution.height, framerate);
 
-    // Start the pipeline
-    ChipLogProgress(Camera, "Requesting PLAYING …");
-    GstStateChangeReturn result = gst_element_set_state(videoPipeline, GST_STATE_PLAYING);
-    if (result == GST_STATE_CHANGE_FAILURE)
+    error = AttachStreamBranch(videoBranchBin, CameraError::ERROR_VIDEO_STREAM_START_FAILED);
+    if (error != CameraError::SUCCESS)
     {
-        // Get error message from GStreamer bus
-        GstBus * bus = gst_element_get_bus(videoPipeline);
-        if (bus)
-        {
-            GstMessage * msg = gst_bus_pop_filtered(bus, (GstMessageType) (GST_MESSAGE_ERROR | GST_MESSAGE_WARNING));
-            if (msg)
-            {
-                GError * err       = nullptr;
-                gchar * debug_info = nullptr;
-
-                if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR)
-                {
-                    gst_message_parse_error(msg, &err, &debug_info);
-                    ChipLogError(Camera, "GStreamer Error: %s", err ? err->message : "unknown");
-                    if (debug_info)
-                    {
-                        ChipLogError(Camera, "Debug info: %s", debug_info);
-                    }
-                }
-                else if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_WARNING)
-                {
-                    gst_message_parse_warning(msg, &err, &debug_info);
-                    ChipLogError(Camera, "GStreamer Warning: %s", err ? err->message : "unknown");
-                    if (debug_info)
-                    {
-                        ChipLogError(Camera, "Debug info: %s", debug_info);
-                    }
-                }
-
-                g_error_free(err);
-                g_free(debug_info);
-                gst_message_unref(msg);
-            }
-            gst_object_unref(bus);
-        }
-
-        ChipLogError(Camera, "Failed to start video pipeline.");
-        gst_object_unref(videoPipeline);
+        ChipLogError(Camera, "Failed to attach and start video stream branch (id=%u).", streamID);
         it->videoContext = nullptr;
-        return CameraError::ERROR_VIDEO_STREAM_START_FAILED;
+        UpdateCurrentVideoFrameRate();
+        return error;
     }
 
-    // Wait for the pipeline to reach the PLAYING state
-    GstState state;
-    gst_element_get_state(videoPipeline, &state, nullptr, VIDEO_PIPELINE_PLAY_TIMEOUT * GST_SECOND);
-    if (state != GST_STATE_PLAYING)
-    {
-        ChipLogError(Camera, "Video pipeline did not reach PLAYING state.");
-        gst_element_set_state(videoPipeline, GST_STATE_NULL);
-        gst_object_unref(videoPipeline);
-        it->videoContext = nullptr;
-        return CameraError::ERROR_VIDEO_STREAM_START_FAILED;
-    }
-
-    // Store in stream context
-    it->videoContext = videoPipeline;
+    it->videoContext                       = videoBranchBin;
+    mActiveVideoStreamFrameRates[streamID] = framerate;
+    mVideoStreamRestartStates[streamID]    = { allocatedStream, 0 };
+    UpdateCurrentVideoFrameRate();
 
     ChipLogProgress(Camera, "Video is PLAYING …");
 
@@ -991,6 +1871,7 @@ CameraError CameraDevice::StartVideoStream(const VideoStreamStruct & allocatedSt
 // Stop video stream
 CameraError CameraDevice::StopVideoStream(uint16_t streamID)
 {
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
     auto it = std::find_if(mVideoStreams.begin(), mVideoStreams.end(),
                            [streamID](const VideoStream & s) { return s.videoStreamParams.videoStreamID == streamID; });
 
@@ -999,23 +1880,21 @@ CameraError CameraDevice::StopVideoStream(uint16_t streamID)
         return CameraError::ERROR_VIDEO_STREAM_STOP_FAILED;
     }
 
-    GstElement * videoPipeline = reinterpret_cast<GstElement *>(it->videoContext);
-    if (videoPipeline != nullptr)
+    CameraError error           = CameraError::SUCCESS;
+    GstElement * videoBranchBin = reinterpret_cast<GstElement *>(it->videoContext);
+    if (videoBranchBin != nullptr)
     {
-        GstStateChangeReturn result = gst_element_set_state(videoPipeline, GST_STATE_NULL);
-
-        // Always clean up, regardless of state change result
-        gst_object_unref(videoPipeline);
         it->videoContext = nullptr;
-
-        if (result == GST_STATE_CHANGE_FAILURE)
-        {
-            return CameraError::ERROR_VIDEO_STREAM_STOP_FAILED;
-        }
+        error            = DetachStreamBranch(videoBranchBin, CameraError::ERROR_VIDEO_STREAM_STOP_FAILED);
     }
-    mVideoStreamPtsOffsetMs.erase(streamID);
+    mActiveVideoStreamFrameRates.erase(streamID);
+    UpdateCurrentVideoFrameRate();
+    {
+        std::lock_guard<std::mutex> ptsLock(mPtsOffsetMutex);
+        mVideoStreamPtsOffsetMs.erase(streamID);
+    }
 
-    return CameraError::SUCCESS;
+    return error;
 }
 
 // Start audio stream
@@ -1063,14 +1942,12 @@ CameraError CameraDevice::StartAudioStream(uint16_t streamID)
         it->audioContext = nullptr;
         return CameraError::ERROR_AUDIO_STREAM_START_FAILED;
     }
-    else
-    {
-        ChipLogProgress(Camera, "Audio Pipeline reached playing state");
-    }
+
+    ChipLogProgress(Camera, "Audio Pipeline reached playing state");
 
     // Wait for the pipeline to reach the PLAYING state
     GstState state;
-    gst_element_get_state(audioPipeline, &state, nullptr, GST_CLOCK_TIME_NONE);
+    gst_element_get_state(audioPipeline, &state, nullptr, 5 * GST_SECOND);
     if (state != GST_STATE_PLAYING)
     {
         ChipLogError(Camera, "Audio pipeline did not reach PLAYING state.");
@@ -1112,12 +1989,15 @@ CameraError CameraDevice::StopAudioStream(uint16_t streamID)
     if (audioPipeline != nullptr)
     {
         GstStateChangeReturn result = gst_element_set_state(audioPipeline, GST_STATE_NULL);
-        if (result == GST_STATE_CHANGE_FAILURE)
-        {
-            return CameraError::ERROR_SNAPSHOT_STREAM_STOP_FAILED;
-        }
+
+        // Always clean up, regardless of state change result
         gst_object_unref(audioPipeline);
         it->audioContext = nullptr;
+
+        if (result == GST_STATE_CHANGE_FAILURE)
+        {
+            return CameraError::ERROR_AUDIO_STREAM_STOP_FAILED;
+        }
     }
 
     // Stop the audio playback pipeline
@@ -1131,7 +2011,10 @@ CameraError CameraDevice::StopAudioStream(uint16_t streamID)
         }
     }
 
-    mAudioStreamPtsOffsetMs.erase(streamID);
+    {
+        std::lock_guard<std::mutex> ptsLock(mPtsOffsetMutex);
+        mAudioStreamPtsOffsetMs.erase(streamID);
+    }
 
     return CameraError::SUCCESS;
 }
@@ -1193,7 +2076,7 @@ CameraError CameraDevice::StopAudioPlaybackStream()
 CameraError CameraDevice::AllocateSnapshotStream(const CameraAVStreamManagementDelegate::SnapshotStreamAllocateArgs & args,
                                                  uint16_t & outStreamID)
 {
-
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
     if (AddSnapshotStream(args, outStreamID))
     {
         auto it = std::find_if(mSnapshotStreams.begin(), mSnapshotStreams.end(), [outStreamID](const SnapshotStream & s) {
@@ -1214,6 +2097,7 @@ CameraError CameraDevice::AllocateSnapshotStream(const CameraAVStreamManagementD
 // Start snapshot stream
 CameraError CameraDevice::StartSnapshotStream(uint16_t streamID)
 {
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
     auto it = std::find_if(mSnapshotStreams.begin(), mSnapshotStreams.end(),
                            [streamID](const SnapshotStream & s) { return s.snapshotStreamParams.snapshotStreamID == streamID; });
     if (it == mSnapshotStreams.end())
@@ -1222,42 +2106,31 @@ CameraError CameraDevice::StartSnapshotStream(uint16_t streamID)
         return CameraError::ERROR_SNAPSHOT_STREAM_START_FAILED;
     }
 
-    // Create the GStreamer pipeline
-    CameraError error             = CameraError::SUCCESS;
-    GstElement * snapshotPipeline = CreateSnapshotPipeline(
-        mVideoDevicePath, it->snapshotStreamParams.minResolution.width, it->snapshotStreamParams.minResolution.height,
-        it->snapshotStreamParams.quality, it->snapshotStreamParams.frameRate, "capture_snapshot.jpg", error);
-    if (snapshotPipeline == nullptr)
+    if (it->snapshotContext != nullptr)
     {
-        ChipLogError(Camera, "Failed to create snapshot pipeline.");
+        StopSnapshotStream(streamID);
+    }
+
+    CameraError error              = CameraError::SUCCESS;
+    GstElement * snapshotBranchBin = CreateSnapshotBranchBin(
+        streamID, it->snapshotStreamParams.minResolution.width, it->snapshotStreamParams.minResolution.height,
+        it->snapshotStreamParams.quality, it->snapshotStreamParams.frameRate, error);
+    if (snapshotBranchBin == nullptr)
+    {
+        ChipLogError(Camera, "Failed to create snapshot branch bin.");
         it->snapshotContext = nullptr;
         return error;
     }
 
-    // Start the pipeline
-    GstStateChangeReturn result = gst_element_set_state(snapshotPipeline, GST_STATE_PLAYING);
-    if (result == GST_STATE_CHANGE_FAILURE)
+    error = AttachStreamBranch(snapshotBranchBin, CameraError::ERROR_SNAPSHOT_STREAM_START_FAILED);
+    if (error != CameraError::SUCCESS)
     {
-        ChipLogError(Camera, "Failed to start snapshot pipeline.");
-        gst_object_unref(snapshotPipeline);
+        ChipLogError(Camera, "Failed to attach and start snapshot stream branch (id=%u).", streamID);
         it->snapshotContext = nullptr;
-        return CameraError::ERROR_SNAPSHOT_STREAM_START_FAILED;
+        return error;
     }
 
-    // Wait for the pipeline to reach the PLAYING state
-    GstState state;
-    gst_element_get_state(snapshotPipeline, &state, nullptr, GST_CLOCK_TIME_NONE);
-    if (state != GST_STATE_PLAYING)
-    {
-        ChipLogError(Camera, "Snapshot pipeline did not reach PLAYING state.");
-        gst_element_set_state(snapshotPipeline, GST_STATE_NULL);
-        gst_object_unref(snapshotPipeline);
-        it->snapshotContext = nullptr;
-        return CameraError::ERROR_SNAPSHOT_STREAM_START_FAILED;
-    }
-
-    // Store in stream context
-    it->snapshotContext = snapshotPipeline;
+    it->snapshotContext = snapshotBranchBin;
 
     return CameraError::SUCCESS;
 }
@@ -1265,6 +2138,7 @@ CameraError CameraDevice::StartSnapshotStream(uint16_t streamID)
 // Stop snapshot stream
 CameraError CameraDevice::StopSnapshotStream(uint16_t streamID)
 {
+    std::lock_guard<std::recursive_mutex> lock(mPipelineMutex);
     auto it = std::find_if(mSnapshotStreams.begin(), mSnapshotStreams.end(),
                            [streamID](const SnapshotStream & s) { return s.snapshotStreamParams.snapshotStreamID == streamID; });
     if (it == mSnapshotStreams.end())
@@ -1272,30 +2146,15 @@ CameraError CameraDevice::StopSnapshotStream(uint16_t streamID)
         return CameraError::ERROR_SNAPSHOT_STREAM_STOP_FAILED;
     }
 
-    GstElement * snapshotPipeline = reinterpret_cast<GstElement *>(it->snapshotContext);
-    if (snapshotPipeline != nullptr)
+    CameraError error              = CameraError::SUCCESS;
+    GstElement * snapshotBranchBin = reinterpret_cast<GstElement *>(it->snapshotContext);
+    if (snapshotBranchBin != nullptr)
     {
-        // Stop the pipeline
-        GstStateChangeReturn result = gst_element_set_state(snapshotPipeline, GST_STATE_NULL);
-        if (result == GST_STATE_CHANGE_FAILURE)
-        {
-            return CameraError::ERROR_SNAPSHOT_STREAM_STOP_FAILED;
-        }
-
-        // Unreference the pipeline
-        gst_object_unref(snapshotPipeline);
         it->snapshotContext = nullptr;
+        error               = DetachStreamBranch(snapshotBranchBin, CameraError::ERROR_SNAPSHOT_STREAM_STOP_FAILED);
     }
 
-    // Remove the snapshot file
-    std::string fileName = SNAPSHOT_FILE_PATH;
-    if (unlink(fileName.c_str()) == -1)
-    {
-        ChipLogError(Camera, "Failed to remove snapshot file after stopping stream (err = %s).", strerror(errno));
-        return CameraError::ERROR_SNAPSHOT_STREAM_STOP_FAILED;
-    }
-
-    return CameraError::SUCCESS;
+    return error;
 }
 
 uint8_t CameraDevice::GetMaxConcurrentEncoders()
@@ -1359,7 +2218,7 @@ VideoResolutionStruct & CameraDevice::GetMinViewport()
 std::vector<RateDistortionTradeOffStruct> & CameraDevice::GetRateDistortionTradeOffPoints()
 {
     static std::vector<RateDistortionTradeOffStruct> rateDistTradeOffs = {
-        { VideoCodecEnum::kH264, { kMinResolutionWidth, kMinResolutionHeight }, 10000 /* bitrate */ }
+        { VideoCodecEnum::kH264, { kMinResolutionWidth, kMinResolutionHeight }, kMinBitRateBps }
     };
     return rateDistTradeOffs;
 }
@@ -1400,8 +2259,8 @@ std::vector<SnapshotCapabilitiesStruct> & CameraDevice::GetSnapshotCapabilities(
         { { k720pResolutionWidth, k720pResolutionHeight },
           kSnapshotStreamFrameRate,
           ImageCodecEnum::kJpeg,
-          true,
-          chip::MakeOptional(static_cast<bool>(true)) },
+          false,
+          chip::MakeOptional(static_cast<bool>(false)) },
     };
     return snapshotCapabilities;
 }
@@ -1447,7 +2306,8 @@ CameraError CameraDevice::SetStreamUsagePriorities(std::vector<StreamUsageEnum> 
 
 std::vector<StreamUsageEnum> & CameraDevice::GetSupportedStreamUsages()
 {
-    static std::vector<StreamUsageEnum> supportedStreamUsage = { StreamUsageEnum::kLiveView, StreamUsageEnum::kRecording };
+    static std::vector<StreamUsageEnum> supportedStreamUsage = { StreamUsageEnum::kLiveView, StreamUsageEnum::kRecording,
+                                                                 StreamUsageEnum::kAnalysis };
     return supportedStreamUsage;
 }
 
@@ -1629,6 +2489,11 @@ CameraError CameraDevice::SetPhysicalPTZ(chip::Optional<int16_t> aPan, chip::Opt
     return CameraError::SUCCESS;
 }
 
+std::vector<app::Clusters::Descriptor::Structs::SemanticTagStruct::Type> CameraDevice::GetSupportedAmbientContexts()
+{
+    return kSupportedAmbientContexts;
+}
+
 CameraError CameraDevice::SetDetectionSensitivity(uint8_t aSensitivity)
 {
     mDetectionSensitivity = aSensitivity;
@@ -1653,6 +2518,137 @@ CameraError CameraDevice::RemoveZoneTrigger(const uint16_t zoneId)
     return CameraError::SUCCESS;
 }
 
+CameraError CameraDevice::SetPrivacyZone(uint16_t zoneId, const TwoDCartesianZoneStorage & zone)
+{
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    mPrivacyZones[zoneId] = zone;
+    ++mPrivacyZoneGeneration;
+    mMediaController.ClearVideoPreRollBuffer();
+    return CameraError::SUCCESS;
+}
+
+CameraError CameraDevice::RemovePrivacyZone(uint16_t zoneId)
+{
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    mPrivacyZones.erase(zoneId);
+    ++mPrivacyZoneGeneration;
+    mMediaController.ClearVideoPreRollBuffer();
+    return CameraError::SUCCESS;
+}
+
+CameraError CameraDevice::ClearPrivacyZones()
+{
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    mPrivacyZones.clear();
+    ++mPrivacyZoneGeneration;
+    mMediaController.ClearVideoPreRollBuffer();
+    return CameraError::SUCCESS;
+}
+
+uint64_t CameraDevice::GetPrivacyZoneGeneration() const
+{
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    return mPrivacyZoneGeneration;
+}
+
+void CameraDevice::DistributeVideoIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t videoStreamID, int64_t timestamp,
+                                                      uint64_t bufferGen)
+{
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    if (bufferGen < mPrivacyZoneGeneration)
+    {
+        return;
+    }
+    mMediaController.DistributeVideo(data, size, videoStreamID, timestamp);
+}
+
+bool CameraDevice::ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration)
+{
+    std::vector<std::vector<TwoDCartesianVertexStruct>> activePolygons;
+    {
+        std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+        if (outGeneration != nullptr)
+        {
+            *outGeneration = mPrivacyZoneGeneration;
+        }
+        if (mPrivacyZones.empty())
+        {
+            return true;
+        }
+        activePolygons.reserve(mPrivacyZones.size());
+        for (const auto & [zoneId, zone] : mPrivacyZones)
+        {
+            if (zone.use == ZoneUseEnum::kPrivacy && zone.verticesVector.size() >= 3)
+            {
+                activePolygons.push_back(zone.verticesVector);
+            }
+        }
+    }
+
+    if (activePolygons.empty())
+    {
+        return true;
+    }
+
+    if (pad == nullptr || buffer == nullptr)
+    {
+        return false;
+    }
+
+    GstCaps * caps = gst_pad_get_current_caps(pad);
+    if (caps == nullptr)
+    {
+        return false;
+    }
+
+    GstVideoInfo videoInfo;
+    gst_video_info_init(&videoInfo);
+    const bool hasValidCapsInfo = (gst_video_info_from_caps(&videoInfo, caps) == TRUE) &&
+        (GST_VIDEO_INFO_FORMAT(&videoInfo) == GST_VIDEO_FORMAT_I420) && (GST_VIDEO_INFO_WIDTH(&videoInfo) > 0) &&
+        (GST_VIDEO_INFO_HEIGHT(&videoInfo) > 0);
+    gst_caps_unref(caps);
+    if (!hasValidCapsInfo)
+    {
+        return false;
+    }
+
+    GstVideoFrame frame;
+    if (!gst_video_frame_map(&frame, &videoInfo, buffer, GST_MAP_WRITE))
+    {
+        return false;
+    }
+
+    const uint16_t frameWidth  = static_cast<uint16_t>(GST_VIDEO_FRAME_WIDTH(&frame));
+    const uint16_t frameHeight = static_cast<uint16_t>(GST_VIDEO_FRAME_HEIGHT(&frame));
+    auto * yPlane              = static_cast<uint8_t *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+    auto * uPlane              = static_cast<uint8_t *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 1));
+    auto * vPlane              = static_cast<uint8_t *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 2));
+    const size_t yStride       = static_cast<size_t>(GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0));
+    const size_t uStride       = static_cast<size_t>(GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 1));
+    const size_t vStride       = static_cast<size_t>(GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 2));
+
+    const VideoSensorParamsStruct & sensorParams = GetVideoSensorParams();
+    const TwoDCartesianVertexStruct maxCartesian = {
+        static_cast<uint16_t>(sensorParams.sensorWidth > 0 ? sensorParams.sensorWidth - 1U : 0),
+        static_cast<uint16_t>(sensorParams.sensorHeight > 0 ? sensorParams.sensorHeight - 1U : 0)
+    };
+
+    for (const auto & polygon : activePolygons)
+    {
+        auto scaledPolygon = ZoneGeometry::ScaleVertices(polygon, maxCartesian, frameWidth, frameHeight);
+        ZoneGeometry::ApplyPrivacyMaskI420(yPlane, yStride, uPlane, uStride, vPlane, vStride, frameWidth, frameHeight,
+                                           scaledPolygon);
+    }
+
+    gst_video_frame_unmap(&frame);
+    return true;
+}
+
+bool CameraDevice::IsValidAnalysisZone(const uint16_t zoneId)
+{
+    return mZoneManager.IsValidAnalysisZone(zoneId);
+}
+
 void CameraDevice::HandleSimulatedZoneTriggeredEvent(const std::vector<uint16_t> & zoneIds)
 {
     // Zone events are per-zone - each zone needs its own event notification
@@ -1670,6 +2666,35 @@ void CameraDevice::HandleSimulatedZoneStoppedEvent(uint16_t zoneId)
 {
     mZoneManager.OnZoneStoppedEvent(zoneId, ZoneEventStoppedReasonEnum::kActionStopped);
     // Note: PushAVTransportManager doesn't need zone stopped event currently
+}
+
+void CameraDevice::HandleSimulatedAmbientContextTriggeredEvent(uint8_t namespaceId, uint8_t tagId, std::vector<uint16_t> zoneIds,
+                                                               uint16_t identifiedContextId)
+{
+    bool triggeredContextEnabled;
+
+    // The manager only expects ZoneIDs if the feature flag is set, if the flag is set, and the provided set is empty, then
+    // set this to Null. We will always be given a vector, it may be empty.
+    Optional<app::DataModel::Nullable<std::vector<uint16_t>>> mZoneIds;
+    if (GetCameraSupportsPerZoneDetect())
+    {
+        if (!zoneIds.empty())
+        {
+            mZoneIds = MakeOptional(app::DataModel::MakeNullable(zoneIds));
+        }
+        else
+        {
+            mZoneIds = MakeOptional(app::DataModel::NullNullable);
+        }
+    }
+
+    mAVAnalysisManager.OnAmbientContextTriggeredEvent(namespaceId, tagId, mZoneIds, identifiedContextId, triggeredContextEnabled);
+
+    // We only want to trigger PushAV if the triggering context has been enabled
+    if (triggeredContextEnabled)
+    {
+        mPushAVTransportManager.HandleAmbientContextTrigger(namespaceId, tagId, zoneIds);
+    }
 }
 
 void CameraDevice::InitializeVideoStreams()
@@ -1769,7 +2794,9 @@ void CameraDevice::InitializeSnapshotStreams()
                         kSnapshotStreamFrameRate /* FrameRate */,
                         { kMinResolutionWidth, kMinResolutionHeight } /* MinResolution*/,
                         { kMaxResolutionWidth, kMaxResolutionHeight } /* MaxResolution */,
-                        90 /* Quality */ },
+                        90 /* Quality */,
+                        false /* EncodedPixels */,
+                        false /* HardwareEncoder */ },
                       streamId);
 }
 
@@ -1841,17 +2868,14 @@ bool CameraDevice::AddSnapshotStream(
 
     SnapshotStream snapshotStream = { { streamId, snapshotStreamAllocateArgs.imageCodec, snapshotStreamAllocateArgs.maxFrameRate,
                                         snapshotStreamAllocateArgs.minResolution, snapshotStreamAllocateArgs.maxResolution,
-                                        snapshotStreamAllocateArgs.quality, 0 /* RefCount */ },
+                                        snapshotStreamAllocateArgs.quality, 0 /* RefCount */,
+                                        snapshotStreamAllocateArgs.encodedPixels, snapshotStreamAllocateArgs.hardwareEncoder,
+                                        snapshotStreamAllocateArgs.watermarkEnabled, snapshotStreamAllocateArgs.OSDEnabled },
                                       false,
                                       nullptr };
 
     mSnapshotStreams.push_back(snapshotStream);
     return true;
-}
-
-ChimeDelegate & CameraDevice::GetChimeDelegate()
-{
-    return mChimeManager;
 }
 
 WebRTCTransportProvider::Delegate & CameraDevice::GetWebRTCProviderDelegate()
@@ -1887,6 +2911,16 @@ CameraAvSettingsUserLevelManagementDelegate & CameraDevice::GetCameraAVSettingsU
 ZoneManagement::Delegate & CameraDevice::GetZoneManagementDelegate()
 {
     return mZoneManager;
+}
+
+AvAnalysisDelegate & CameraDevice::GetAVAnalysisDelegate()
+{
+    return mAVAnalysisManager;
+}
+
+AmbientContextSensing::AmbientContextSensingDelegate & CameraDevice::GetAmbientContextSensingDelegate()
+{
+    return mAmbientContextSensingManager;
 }
 
 MediaController & CameraDevice::GetMediaController()

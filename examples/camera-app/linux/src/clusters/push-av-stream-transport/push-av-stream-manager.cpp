@@ -96,7 +96,10 @@ PushAvStreamTransportManager::AllocatePushTransport(const TransportOptionsStruct
 
     ChipLogProgress(Camera, "PushAvStreamTransportManager, Create PushAV Transport for Connection: [%u]", connectionID);
 
-    auto transport = std::make_unique<PushAVTransport>(transportOptions, connectionID, mAudioStreamParams, mVideoStreamParams);
+    EndpointId endpointId =
+        (mPushAvStreamTransportServer != nullptr) ? mPushAvStreamTransportServer->GetLogic().mEndpointId : kInvalidEndpointId;
+    auto transport =
+        std::make_unique<PushAVTransport>(transportOptions, endpointId, connectionID, mAudioStreamParams, mVideoStreamParams);
 
     CHIP_ERROR err = transport->ConfigureRecorderSettings(transportOptions, mAudioStreamParams, mVideoStreamParams);
     if (err != CHIP_NO_ERROR)
@@ -148,7 +151,7 @@ PushAvStreamTransportManager::AllocatePushTransport(const TransportOptionsStruct
                   connectionID, newTransportBandwidthbps, mTotalUsedBandwidthbps);
 
     if (transportOptions.triggerOptions.triggerType == TransportTriggerTypeEnum::kMotion &&
-        transportOptions.triggerOptions.motionZones.HasValue())
+        transportOptions.triggerOptions.motionZones.HasValue() && !transportOptions.triggerOptions.motionZones.Value().IsNull())
     {
         std::vector<std::pair<chip::app::DataModel::Nullable<uint16_t>, uint8_t>> zoneSensitivityList;
 
@@ -193,6 +196,7 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
     }
     mTotalUsedBandwidthbps -= mTransportMap[connectionID].get()->GetCurrentlyUsedBandwidthbps();
     mMediaController->UnregisterTransport(mTransportMap[connectionID].get());
+    mTransportMap[connectionID]->ClearPersistedSessionNumber();
     mTransportMap.erase(connectionID);
     mTransportOptionsMap.erase(connectionID);
 
@@ -215,6 +219,12 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                      ErrorStr(err));
         return Status::Failure;
     }
+
+#ifndef TLS_CLUSTER_NOT_ENABLED
+    // The server passes the certificates of the transport's TLS endpoint through SetTLSCerts() before this call.
+    mTransportMap[connectionID].get()->SetTLSCert(mBufferRootCert, mBufferClientCert, mBufferClientCertKey,
+                                                  mBufferIntermediateCerts);
+#endif
 
     uint32_t newTransportBandwidthbps = 0;
     GetBandwidthForStreams(transportOptions.videoStreamID, transportOptions.audioStreamID, newTransportBandwidthbps);
@@ -554,7 +564,7 @@ bool PushAvStreamTransportManager::ValidateMotionZoneListSize(size_t zoneListSiz
         return false;
     }
     auto maxZones = mCameraDevice->GetZoneManagementDelegate().GetZoneMgmtServer()->GetMaxZones();
-    if (zoneListSize >= maxZones)
+    if (zoneListSize > maxZones)
     {
         return false;
     }
@@ -687,6 +697,29 @@ void PushAvStreamTransportManager::HandleZoneTrigger(const std::vector<uint16_t>
         ChipLogProgress(Camera, "PushAV sending trigger to connection ID %d", connectionId);
 
         if (mTransportOptionsMap[connectionId].triggerOptions.triggerType == TransportTriggerTypeEnum::kMotion)
+        {
+            pavst.second->TriggerTransport(TriggerActivationReasonEnum::kAutomation, intZoneIds, kDefaultSensitivity);
+        }
+    }
+}
+
+void PushAvStreamTransportManager::HandleAmbientContextTrigger(uint8_t namespaceId, uint8_t tagId,
+                                                               const std::vector<uint16_t> & zoneIds)
+{
+    std::vector<int> intZoneIds;
+    intZoneIds.reserve(zoneIds.size());
+    for (const auto & zoneId : zoneIds)
+    {
+        intZoneIds.push_back(static_cast<int>(zoneId));
+    }
+
+    // Trigger only if we have a transport with an Ambient trigger
+    for (auto & pavst : mTransportMap)
+    {
+        int connectionId = pavst.first;
+        ChipLogProgress(Camera, "PushAV sending trigger to connection ID %d", connectionId);
+
+        if (mTransportOptionsMap[connectionId].triggerOptions.triggerType == TransportTriggerTypeEnum::kAmbientContext)
         {
             pavst.second->TriggerTransport(TriggerActivationReasonEnum::kAutomation, intZoneIds, kDefaultSensitivity);
         }

@@ -53,10 +53,7 @@ namespace chip {
 
 // TODO: temporary derive from Messaging::UnsolicitedMessageHandler, actually the CASEServer should be the umh, it will be fixed
 // when implementing concurrent CASE session.
-class DLL_EXPORT CASESession : public Messaging::UnsolicitedMessageHandler,
-                               public Messaging::ExchangeDelegate,
-                               public FabricTable::Delegate,
-                               public PairingSession
+class DLL_EXPORT CASESession : public Messaging::UnsolicitedMessageHandler, public FabricTable::Delegate, public PairingSession
 {
 public:
     ~CASESession() override;
@@ -214,8 +211,8 @@ protected:
 
     struct EncodeSigma1Inputs : Sigma1Param
     {
-        const Crypto::P256PublicKey * initiatorEphPubKey         = nullptr;
-        const ReliableMessageProtocolConfig * initiatorMrpConfig = nullptr;
+        const Crypto::P256PublicKey * initiatorEphPubKey = nullptr;
+        SessionParameters initiatorSessionParams;
         uint8_t initiatorResume1MICBuffer[Crypto::CHIP_CRYPTO_AEAD_MIC_LENGTH_BYTES];
     };
 
@@ -226,6 +223,7 @@ protected:
         // method.
         ByteSpan initiatorEphPubKey;
         bool initiatorSessionParamStructPresent = false;
+        // Holds the default values when initiatorSessionParamStructPresent is false.
         SessionParameters initiatorSessionParams;
     };
 
@@ -238,7 +236,7 @@ protected:
         // size
         Platform::ScopedMemoryBuffer<uint8_t> msgR2Encrypted;
         size_t encrypted2Length = 0;
-        const ReliableMessageProtocolConfig * responderMrpConfig;
+        SessionParameters responderSessionParams;
     };
     struct ParsedSigma2
     {
@@ -275,7 +273,7 @@ protected:
         uint8_t sigma2ResumeMICBuffer[Crypto::CHIP_CRYPTO_AEAD_MIC_LENGTH_BYTES];
         MutableByteSpan sigma2ResumeMIC{ sigma2ResumeMICBuffer };
         uint16_t responderSessionId;
-        const ReliableMessageProtocolConfig * responderMrpConfig;
+        SessionParameters responderSessionParams;
     };
 
     struct ParsedSigma2Resume
@@ -467,6 +465,10 @@ protected:
 private:
     friend class TestCASESession;
 
+    // Crypto backends report a MIC (AEAD tag) mismatch as a generic error, so only resource and argument errors pass through.
+    static CHIP_ERROR MapDecryptError(CHIP_ERROR err);
+    static CHIP_ERROR MapSignatureError(CHIP_ERROR err);
+
     using AutoReleaseSessionKey = Crypto::AutoReleaseSymmetricKey<Crypto::Aes128KeyHandle>;
 
     /*
@@ -486,6 +488,21 @@ private:
     // On success, sets locally maching mFabricInfo in internal state to the entry matched by
     // destinationId/initiatorRandom from processing of Sigma1, and sets mIpk to the right IPK.
     CHIP_ERROR FindLocalNodeFromDestinationId(const ByteSpan & destinationId, const ByteSpan & initiatorRandom);
+
+    struct ScopedDeferSessionRelease
+    {
+        explicit ScopedDeferSessionRelease(CASESession & session) : mSession(session) { mSession.mDeferSessionRelease = true; }
+        ~ScopedDeferSessionRelease() { mSession.mDeferSessionRelease = false; }
+
+        ScopedDeferSessionRelease(const ScopedDeferSessionRelease &)             = delete;
+        ScopedDeferSessionRelease & operator=(const ScopedDeferSessionRelease &) = delete;
+
+    private:
+        CASESession & mSession;
+    };
+
+    CHIP_ERROR SendSigmaMessage(Protocols::SecureChannel::MsgType msgType, System::PacketBufferHandle && msg);
+    CHIP_ERROR SendStatusReport(const Messaging::ExchangeHolder & exchangeCtxt, uint16_t protocolCode);
 
     CHIP_ERROR SendSigma1();
     CHIP_ERROR HandleSigma1_and_SendSigma2(System::PacketBufferHandle && msg);
@@ -553,6 +570,7 @@ private:
     //
     // This pointer must be nulled out when the connection is closed.
     Transport::ActiveTCPConnectionHandle mPeerConnState;
+    CHIP_ERROR * mTCPConnectAttemptError = nullptr;
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
 #if CONFIG_BUILD_FOR_HOST_UNIT_TEST
@@ -589,6 +607,7 @@ private:
     Platform::SharedPtr<WorkHelper<HandleSigma3Data>> mHandleSigma3Helper;
 
     State mState;
+    bool mDeferSessionRelease = false;
 
 #if CONFIG_BUILD_FOR_HOST_UNIT_TEST
     Optional<State> mStopHandshakeAtState = Optional<State>::Missing();

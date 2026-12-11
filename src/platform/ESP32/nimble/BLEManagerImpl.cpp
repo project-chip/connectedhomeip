@@ -233,6 +233,10 @@ CHIP_ERROR BLEManagerImpl::_Init()
 
 void BLEManagerImpl::_Shutdown()
 {
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    ResetNetworkHandoff();
+    mBleLinks = {};
+#endif
     if (mFlags.Has(Flags::kBleDeinitAndMemReleased))
     {
         ChipLogProgress(DeviceLayer, "Ble already deinitialized, returning from ShutDown flow");
@@ -257,6 +261,14 @@ CHIP_ERROR BLEManagerImpl::_SetAdvertisingEnabled(bool val)
 
     if (val)
     {
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+        if (mNetworkHandoff == NetworkHandoffState::kRestoringBle)
+        {
+            mFlags.Set(Flags::kAdvertisingEnabled);
+            return CHIP_NO_ERROR;
+        }
+        ReturnErrorOnFailure(EnsureBleLayerInitialized());
+#endif
         StartBleAdvTimeoutTimer(CHIP_DEVICE_CONFIG_BLE_ADVERTISING_INTERVAL_CHANGE_TIME);
     }
 
@@ -285,7 +297,7 @@ void BLEManagerImpl::BleAdvTimeoutHandler(System::Layer *, void *)
         ChipLogProgress(DeviceLayer, "bleAdv Timeout : Start extended advertisement");
         BLEMgrImpl().mFlags.Set(Flags::kAdvertising);
         BLEMgrImpl().mFlags.Set(Flags::kExtAdvertisingEnabled);
-        BLEMgr().SetAdvertisingMode(BLEAdvertisingMode::kSlowAdvertising);
+        LogErrorOnFailure(BLEMgr().SetAdvertisingMode(BLEAdvertisingMode::kSlowAdvertising));
         BLEMgrImpl().mFlags.Set(Flags::kAdvertisingRefreshNeeded, 1);
     }
 #endif
@@ -343,6 +355,9 @@ CHIP_ERROR BLEManagerImpl::_SetDeviceName(const char * deviceName)
 
 void BLEManagerImpl::_OnPlatformEvent(const ChipDeviceEvent * event)
 {
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    VerifyOrReturn(!HandleBleHandoffEvent(*event));
+#endif
     switch (event->Type)
     {
     case DeviceEventType::kCHIPoBLESubscribe:
@@ -434,9 +449,6 @@ void BLEManagerImpl::HandlePlatformSpecificBLEEvent(const ChipDeviceEvent * apEv
     default:
         break;
     }
-
-    mServiceMode = ConnectivityManager::kCHIPoBLEServiceMode_Disabled;
-    return;
 }
 
 static int OnUnsubscribeCharComplete(uint16_t conn_handle, const struct ble_gatt_error * error, struct ble_gatt_attr * attr,
@@ -580,22 +592,20 @@ CHIP_ERROR BLEManagerImpl::SendIndication(BLE_CONNECTION_OBJECT conId, const Chi
                                           chip::System::PacketBufferHandle data)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
-    struct os_mbuf * om;
 
-    VerifyOrExit(IsSubscribed(conId), err = CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(IsSubscribed(conId), CHIP_ERROR_INVALID_ARGUMENT);
 
     ESP_LOGD(TAG, "Sending indication for CHIPoBLE TX characteristic (con %u, len %u)", conId, data->DataLength());
 
     // For BLE, the buffer is capped at UINT16_MAX. Nevertheless, have a verify
     // check before the cast to uint16_t.
-    VerifyOrExit(CanCastTo<uint16_t>(data->DataLength()), err = CHIP_ERROR_MESSAGE_TOO_LONG);
+    VerifyOrReturnError(CanCastTo<uint16_t>(data->DataLength()), CHIP_ERROR_MESSAGE_TOO_LONG);
 
-    om = ble_hs_mbuf_from_flat(data->Start(), static_cast<uint16_t>(data->DataLength()));
+    struct os_mbuf * om = ble_hs_mbuf_from_flat(data->Start(), static_cast<uint16_t>(data->DataLength()));
     if (om == NULL)
     {
         ChipLogError(DeviceLayer, "ble_hs_mbuf_from_flat failed:");
-        err = CHIP_ERROR_NO_MEMORY;
-        ExitNow();
+        return CHIP_ERROR_NO_MEMORY;
     }
 
 #if ESP_IDF_VERSION <= ESP_IDF_VERSION_VAL(5, 0, 0)
@@ -608,7 +618,6 @@ CHIP_ERROR BLEManagerImpl::SendIndication(BLE_CONNECTION_OBJECT conId, const Chi
         ChipLogError(DeviceLayer, "ble gatt indicate custom failed: %" CHIP_ERROR_FORMAT, err.Format());
     }
 
-exit:
     return err;
 }
 
@@ -636,6 +645,11 @@ CHIP_ERROR BLEManagerImpl::SendWriteRequest(BLE_CONNECTION_OBJECT conId, const C
     const struct peer_chr * chr;
     int rc;
     const struct peer * peer = peer_find(conId);
+    if (peer == nullptr)
+    {
+        ChipLogError(Ble, "SendWriteRequest: no peer for connection %u", conId);
+        return BLE_ERROR_GATT_WRITE_FAILED;
+    }
 
     chr = peer_chr_find_uuid(peer, (ble_uuid_t *) (&ShortUUID_CHIPoBLEService), (ble_uuid_t *) (&UUID128_CHIPoBLEChar_RX));
     if (chr == nullptr)
@@ -664,11 +678,18 @@ CHIP_ERROR BLEManagerImpl::SendWriteRequest(BLE_CONNECTION_OBJECT conId, const C
 #endif
 }
 
-void BLEManagerImpl::NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId)
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+CHIP_ERROR BLEManagerImpl::DisconnectBleLink(std::optional<BleLink> & link)
 {
-    ChipLogDetail(Ble, "Received notification of closed CHIPoBLE connection (con %u)", conId);
-    LogErrorOnFailure(CloseConnection(conId));
+    const int result = ble_gap_terminate(link->Connection, BLE_ERR_REM_USER_CONN_TERM);
+    if (result == BLE_HS_ENOTCONN)
+    {
+        link.reset();
+        return CHIP_NO_ERROR;
+    }
+    return result == BLE_HS_EALREADY ? CHIP_NO_ERROR : MapBLEError(result);
 }
+#endif
 
 CHIP_ERROR BLEManagerImpl::MapBLEError(int bleErr)
 {
@@ -747,8 +768,11 @@ void BLEManagerImpl::DriveBLEState(void)
     }
 
     // If the application has enabled CHIPoBLE and BLE advertising...
-    if (mServiceMode == ConnectivityManager::kCHIPoBLEServiceMode_Enabled &&
-        mFlags.Has(Flags::kAdvertisingEnabled)
+    if (mServiceMode == ConnectivityManager::kCHIPoBLEServiceMode_Enabled && mFlags.Has(Flags::kAdvertisingEnabled)
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+        && mNetworkHandoff == NetworkHandoffState::kIdle &&
+        IsInitialized()
+#endif
 #if CHIP_DEVICE_CONFIG_CHIPOBLE_SINGLE_CONNECTION
         // and no connections are active...
         && (_NumConnections() == 0)
@@ -775,6 +799,15 @@ void BLEManagerImpl::DriveBLEState(void)
             // Start advertising.  This is also an asynchronous step.
             ESP_LOGD(TAG, "NimBLE start advertising...");
             err = StartAdvertising();
+            if (err == CHIP_ERROR_NO_MEMORY)
+            {
+                // NimBLE rejects connectable advertising with BLE_HS_ENOMEM if all
+                // connection slots are in use, so keep `kAdvertisingRefreshNeeded`
+                // flag set rather than disabling CHIPoBLE
+                ChipLogProgress(DeviceLayer, "No connection slot for connectable advertising; will retry");
+                mFlags.Set(Flags::kAdvertisingRefreshNeeded);
+                ExitNow(err = CHIP_NO_ERROR);
+            }
             if (err != CHIP_NO_ERROR)
             {
                 ChipLogError(DeviceLayer, "Start advertising failed: %" CHIP_ERROR_FORMAT, err.Format());
@@ -907,14 +940,13 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
 
-    VerifyOrExit(!mFlags.Has(Flags::kESPBLELayerInitialized), /* */);
+    VerifyOrReturnError(!mFlags.Has(Flags::kESPBLELayerInitialized), CHIP_NO_ERROR);
 
     semaphoreHandle = xSemaphoreCreateBinary();
     if (semaphoreHandle == NULL)
     {
-        err = CHIP_ERROR_NO_MEMORY;
         ESP_LOGE(TAG, "Failed to create semaphore");
-        ExitNow();
+        return CHIP_ERROR_NO_MEMORY;
     }
 
     for (int i = 0; i < kMaxConnections; i++)
@@ -922,8 +954,7 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
         mSubscribedConIds[i] = BLE_CONNECTION_UNINITIALIZED;
     }
 #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 0, 0)
-    err = MapBLEError(esp_nimble_hci_and_controller_init());
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapBLEError(esp_nimble_hci_and_controller_init()));
 #endif
 
 #ifdef CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
@@ -934,7 +965,7 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Ble, "esp_hosted_bt_controller_init() failed: %" CHIP_ERROR_FORMAT, err.Format());
-        ExitNow();
+        return err;
     }
 
     // enable bt controller
@@ -942,7 +973,7 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Ble, "esp_hosted_bt_controller_enable() failed: %" CHIP_ERROR_FORMAT, err.Format());
-        ExitNow();
+        return err;
     }
 #endif
 
@@ -950,8 +981,7 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
 #if ESP_IDF_VERSION <= ESP_IDF_VERSION_VAL(5, 0, 1)
     nimble_port_init();
 #else
-    err = MapBLEError(nimble_port_init());
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapBLEError(nimble_port_init()));
 #endif
 
     /* Initialize the NimBLE host configuration. */
@@ -977,14 +1007,14 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
         if (err != CHIP_NO_ERROR)
         {
             ChipLogError(DeviceLayer, "ble_gatts_count_cfg failed: %" CHIP_ERROR_FORMAT, err.Format());
-            ExitNow();
+            return err;
         }
 
         err = MapBLEError(ble_gatts_add_svcs(&mGattSvcs[0]));
         if (err != CHIP_NO_ERROR)
         {
             ChipLogError(DeviceLayer, "ble_gatts_add_svcs failed: %" CHIP_ERROR_FORMAT, err.Format());
-            ExitNow();
+            return err;
         }
     }
 
@@ -998,9 +1028,7 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
     sInstance.mFlags.Set(Flags::kESPBLELayerInitialized);
     sInstance.mFlags.Set(Flags::kGATTServiceStarted);
 
-    err = bleprph_set_random_addr();
-exit:
-    return err;
+    return bleprph_set_random_addr();
 }
 
 void BLEManagerImpl::DeinitESPBleLayer()
@@ -1071,7 +1099,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     // If a custom device name has not been specified, generate a CHIP-standard name based on the
     // bottom digits of the Chip device id.
     uint16_t discriminator;
-    SuccessOrExit(err = GetCommissionableDataProvider()->GetSetupDiscriminator(discriminator));
+    ReturnErrorOnFailure(GetCommissionableDataProvider()->GetSetupDiscriminator(discriminator));
 
     if (!mFlags.Has(Flags::kUseCustomDeviceName))
     {
@@ -1084,7 +1112,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(DeviceLayer, "ble_svc_gap_device_name_set() failed: %" CHIP_ERROR_FORMAT, err.Format());
-        ExitNow();
+        return err;
     }
 
     memset(mMatterAdvData, 0, sizeof(mMatterAdvData));
@@ -1100,7 +1128,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(DeviceLayer, "GetBLEDeviceIdentificationInfo(): %" CHIP_ERROR_FORMAT, err.Format());
-        ExitNow();
+        return err;
     }
 
 #if CHIP_DEVICE_CONFIG_EXT_ADVERTISING
@@ -1124,13 +1152,12 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     }
 #endif
 
-    VerifyOrExit(index + sizeof(deviceIdInfo) <= sizeof(mMatterAdvData), err = CHIP_ERROR_OUTBOUND_MESSAGE_TOO_BIG);
+    VerifyOrReturnError(index + sizeof(deviceIdInfo) <= sizeof(mMatterAdvData), CHIP_ERROR_OUTBOUND_MESSAGE_TOO_BIG);
     memcpy(&mMatterAdvData[index], &deviceIdInfo, sizeof(deviceIdInfo));
     index = static_cast<uint8_t>(index + sizeof(deviceIdInfo));
 
     mMatterAdvDataLen = index;
-exit:
-    return err;
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR BLEManagerImpl::StartAdvertising(void)
@@ -1185,9 +1212,12 @@ CHIP_ERROR BLEManagerImpl::StartAdvertising(void)
         {
             /* Advertising is already active. Stop and restart with the new parameters */
             ChipLogProgress(DeviceLayer, "Device already advertising, stop active advertisement and restart");
-            err = MapBLEError(ble_gap_ext_adv_stop(kMatterAdvInstance));
-            if (err != CHIP_NO_ERROR)
+
+            // BLE_HS_EALREADY means advertising already stopped
+            int rc = ble_gap_ext_adv_stop(kMatterAdvInstance);
+            if (rc != 0 && rc != BLE_HS_EALREADY)
             {
+                err = MapBLEError(rc);
                 ChipLogError(DeviceLayer, "ble_gap_ext_adv_stop() failed: %" CHIP_ERROR_FORMAT ", cannot restart", err.Format());
                 return err;
             }
@@ -1275,7 +1305,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     // If a custom device name has not been specified, generate a CHIP-standard name based on the
     // bottom digits of the Chip device id.
     uint16_t discriminator;
-    SuccessOrExit(err = GetCommissionableDataProvider()->GetSetupDiscriminator(discriminator));
+    ReturnErrorOnFailure(GetCommissionableDataProvider()->GetSetupDiscriminator(discriminator));
 
     if (!mFlags.Has(Flags::kUseCustomDeviceName))
     {
@@ -1288,7 +1318,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(DeviceLayer, "ble_svc_gap_device_name_set() failed: %" CHIP_ERROR_FORMAT, err.Format());
-        ExitNow();
+        return err;
     }
 
     memset(advData, 0, sizeof(advData));
@@ -1304,7 +1334,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(DeviceLayer, "GetBLEDeviceIdentificationInfo(): %" CHIP_ERROR_FORMAT, err.Format());
-        ExitNow();
+        return err;
     }
 
 #if CHIP_DEVICE_CONFIG_EXT_ADVERTISING
@@ -1328,7 +1358,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     }
 #endif
 
-    VerifyOrExit(index + sizeof(deviceIdInfo) <= sizeof(advData), err = CHIP_ERROR_OUTBOUND_MESSAGE_TOO_BIG);
+    VerifyOrReturnError(index + sizeof(deviceIdInfo) <= sizeof(advData), CHIP_ERROR_OUTBOUND_MESSAGE_TOO_BIG);
     memcpy(&advData[index], &deviceIdInfo, sizeof(deviceIdInfo));
     index = static_cast<uint8_t>(index + sizeof(deviceIdInfo));
 
@@ -1337,11 +1367,10 @@ CHIP_ERROR BLEManagerImpl::ConfigureAdvertisingData(void)
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(DeviceLayer, "ble_gap_adv_set_data failed: %" CHIP_ERROR_FORMAT " %d", err.Format(), discriminator);
-        ExitNow();
+        return err;
     }
 
-exit:
-    return err;
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR BLEManagerImpl::StartAdvertising(void)
@@ -1394,9 +1423,12 @@ CHIP_ERROR BLEManagerImpl::StartAdvertising(void)
         {
             /* Advertising is already active. Stop and restart with the new parameters */
             ChipLogProgress(DeviceLayer, "Device already advertising, stop active advertisement and restart");
-            err = MapBLEError(ble_gap_adv_stop());
-            if (err != CHIP_NO_ERROR)
+
+            // BLE_HS_EALREADY means advertising already stopped
+            int rc = ble_gap_adv_stop();
+            if (rc != 0 && rc != BLE_HS_EALREADY)
             {
+                err = MapBLEError(rc);
                 ChipLogError(DeviceLayer, "ble_gap_adv_stop() failed: %" CHIP_ERROR_FORMAT ", cannot restart", err.Format());
                 return err;
             }
@@ -1683,20 +1715,30 @@ CHIP_ERROR BLEManagerImpl::HandleGAPCentralConnect(struct ble_gap_event * gapEve
 
 CHIP_ERROR BLEManagerImpl::HandleGAPPeripheralConnect(struct ble_gap_event * gapEvent)
 {
-    CHIP_ERROR err = CHIP_NO_ERROR;
+    // A non-zero status means the connection was never established. NimBLE reports a link that
+    // drops during connection setup as BLE_GAP_EVENT_CONNECT with an error and sends no
+    // BLE_GAP_EVENT_DISCONNECT for it, so counting it would hold a connection slot forever and,
+    // with CHIPOBLE_SINGLE_CONNECTION, keep CHIPoBLE advertising stopped until reboot.
+    if (gapEvent->connect.status != 0)
+    {
+        ChipLogProgress(DeviceLayer, "BLE GAP connection failed during setup (con %u status %d); not counted, advertising resumes",
+                        gapEvent->connect.conn_handle, gapEvent->connect.status);
+        mFlags.Set(Flags::kAdvertisingRefreshNeeded);
+        return CHIP_NO_ERROR;
+    }
+
     ChipLogProgress(DeviceLayer, "BLE GAP connection established (con %u)", gapEvent->connect.conn_handle);
 
     // Track the number of active GAP connections.
     mNumGAPCons++;
-    err = SetSubscribed(gapEvent->connect.conn_handle);
-    VerifyOrExit(err != CHIP_ERROR_NO_MEMORY, err = CHIP_NO_ERROR);
-    SuccessOrExit(err);
+    CHIP_ERROR err = SetSubscribed(gapEvent->connect.conn_handle);
+    VerifyOrReturnError(err != CHIP_ERROR_NO_MEMORY, CHIP_NO_ERROR);
+    ReturnErrorOnFailure(err);
 
     mFlags.Set(Flags::kAdvertisingRefreshNeeded);
     mFlags.Clear(Flags::kAdvertisingConfigured);
 
-exit:
-    return err;
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR BLEManagerImpl::HandleGAPConnect(struct ble_gap_event * gapEvent)
@@ -1720,6 +1762,12 @@ CHIP_ERROR BLEManagerImpl::HandleGAPDisconnect(struct ble_gap_event * gapEvent)
 {
     ChipLogProgress(DeviceLayer, "BLE GAP connection terminated (con %u reason 0x%02x)", gapEvent->disconnect.conn.conn_handle,
                     gapEvent->disconnect.reason);
+
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    ChipDeviceEvent linkEvent{ .Type = DeviceEventType::kPlatformESP32BLELinkDisconnected };
+    linkEvent.Platform.BLELink.Connection = gapEvent->disconnect.conn.conn_handle;
+    PlatformMgr().PostEventOrDie(&linkEvent);
+#endif
 
     // Update the number of GAP connections.
     if (mNumGAPCons > 0)
@@ -1830,6 +1878,14 @@ int BLEManagerImpl::ble_svr_gap_event(struct ble_gap_event * event, void * arg)
     switch (event->type)
     {
     case BLE_GAP_EVENT_CONNECT:
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+        if (event->connect.status == 0)
+        {
+            ChipDeviceEvent linkEvent{ .Type = DeviceEventType::kPlatformESP32BLELinkConnected };
+            linkEvent.Platform.BLELink.Connection = event->connect.conn_handle;
+            PlatformMgr().PostEventOrDie(&linkEvent);
+        }
+#endif
         /* A new connection was established or a connection attempt failed */
         err = sInstance.HandleGAPConnect(event);
         SuccessOrExit(err);
@@ -1949,7 +2005,7 @@ int BLEManagerImpl::gatt_svr_chr_access_additional_data(uint16_t conn_handle, ui
         break;
     }
 
-    PlatformMgr().ScheduleWork(DriveBLEState, 0);
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(DriveBLEState, 0));
 
     return err;
 }
@@ -2076,7 +2132,7 @@ void BLEManagerImpl::OnDeviceScanned(const ble_addr_t & addr, const chip::Ble::C
     DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(kConnectTimeout), HandleConnectTimeout, nullptr);
     chip::DeviceLayer::PlatformMgr().UnlockChipStack();
 
-    mDeviceScanner.StopScan();
+    LogErrorOnFailure(mDeviceScanner.StopScan());
 
     ConnectDevice(addr, kConnectTimeout);
 }
@@ -2147,7 +2203,7 @@ void BLEManagerImpl::NewConnection(BleLayer * bleLayer, void * appState, const S
     mBLEScanConfig.mAppState      = appState;
 
     // Initiate async scan
-    PlatformMgr().ScheduleWork(InitiateScan, static_cast<intptr_t>(BleScanState::kScanForDiscriminator));
+    LogErrorOnFailure(PlatformMgr().ScheduleWork(InitiateScan, static_cast<intptr_t>(BleScanState::kScanForDiscriminator)));
 }
 
 CHIP_ERROR BLEManagerImpl::CancelConnection()

@@ -81,15 +81,17 @@ using OnReadErrorCallback               = void (*)(PyObject * appContext, PyChip
 using OnReadDoneCallback                = void (*)(PyObject * appContext);
 using OnReportBeginCallback             = void (*)(PyObject * appContext);
 using OnReportEndCallback               = void (*)(PyObject * appContext);
+using OnNotifySubscriptionStillActiveCallback = void (*)(PyObject * appContext);
 
-OnReadAttributeDataCallback gOnReadAttributeDataCallback             = nullptr;
-OnReadEventDataCallback gOnReadEventDataCallback                     = nullptr;
-OnSubscriptionEstablishedCallback gOnSubscriptionEstablishedCallback = nullptr;
-OnResubscriptionAttemptedCallback gOnResubscriptionAttemptedCallback = nullptr;
-OnReadErrorCallback gOnReadErrorCallback                             = nullptr;
-OnReadDoneCallback gOnReadDoneCallback                               = nullptr;
-OnReportBeginCallback gOnReportBeginCallback                         = nullptr;
-OnReportBeginCallback gOnReportEndCallback                           = nullptr;
+OnReadAttributeDataCallback gOnReadAttributeDataCallback                         = nullptr;
+OnReadEventDataCallback gOnReadEventDataCallback                                 = nullptr;
+OnSubscriptionEstablishedCallback gOnSubscriptionEstablishedCallback             = nullptr;
+OnResubscriptionAttemptedCallback gOnResubscriptionAttemptedCallback             = nullptr;
+OnReadErrorCallback gOnReadErrorCallback                                         = nullptr;
+OnReadDoneCallback gOnReadDoneCallback                                           = nullptr;
+OnReportBeginCallback gOnReportBeginCallback                                     = nullptr;
+OnReportBeginCallback gOnReportEndCallback                                       = nullptr;
+OnNotifySubscriptionStillActiveCallback gOnNotifySubscriptionStillActiveCallback = nullptr;
 
 void PythonResubscribePolicy(uint32_t aNumCumulativeRetries, uint32_t & aNextSubscriptionIntervalMsec, bool & aShouldResubscribe)
 {
@@ -230,6 +232,11 @@ public:
 
     void OnReportEnd() override { gOnReportEndCallback(mAppContext); }
 
+    void NotifySubscriptionStillActive(const ReadClient & apReadClient) override
+    {
+        gOnNotifySubscriptionStillActiveCallback(mAppContext);
+    }
+
     void OnDone(ReadClient *) override
     {
         gOnReadDoneCallback(mAppContext);
@@ -266,7 +273,7 @@ struct __attribute__((packed)) PyReadAttributeParams
 PyChipError pychip_WriteClient_WriteAttributes(void * appContext, DeviceProxy * device, size_t timedWriteTimeoutMsSizeT,
                                                size_t interactionTimeoutMsSizeT, size_t busyWaitMsSizeT,
                                                chip::python::PyWriteAttributeData * writeAttributesData, size_t attributeDataLength,
-                                               bool forceLegacyListEncoding);
+                                               bool forceLegacyListEncoding, bool suppressResponse);
 PyChipError pychip_WriteClient_TestOnlyWriteAttributesWithMismatchedTimedRequestField(
     void * appContext, DeviceProxy * device, size_t timedWriteTimeoutMsSizeT, bool timedRequestFieldValue,
     size_t interactionTimeoutMsSizeT, size_t busyWaitMsSizeT, chip::python::PyWriteAttributeData * writeAttributesData,
@@ -380,22 +387,24 @@ void pychip_ReadClient_InitCallbacks(OnReadAttributeDataCallback onReadAttribute
                                      OnSubscriptionEstablishedCallback onSubscriptionEstablishedCallback,
                                      OnResubscriptionAttemptedCallback onResubscriptionAttemptedCallback,
                                      OnReadErrorCallback onReadErrorCallback, OnReadDoneCallback onReadDoneCallback,
-                                     OnReportBeginCallback onReportBeginCallback, OnReportEndCallback onReportEndCallback)
+                                     OnReportBeginCallback onReportBeginCallback, OnReportEndCallback onReportEndCallback,
+                                     OnNotifySubscriptionStillActiveCallback onNotifySubscriptionStillActiveCallback)
 {
-    gOnReadAttributeDataCallback       = onReadAttributeDataCallback;
-    gOnReadEventDataCallback           = onReadEventDataCallback;
-    gOnSubscriptionEstablishedCallback = onSubscriptionEstablishedCallback;
-    gOnResubscriptionAttemptedCallback = onResubscriptionAttemptedCallback;
-    gOnReadErrorCallback               = onReadErrorCallback;
-    gOnReadDoneCallback                = onReadDoneCallback;
-    gOnReportBeginCallback             = onReportBeginCallback;
-    gOnReportEndCallback               = onReportEndCallback;
+    gOnReadAttributeDataCallback             = onReadAttributeDataCallback;
+    gOnReadEventDataCallback                 = onReadEventDataCallback;
+    gOnSubscriptionEstablishedCallback       = onSubscriptionEstablishedCallback;
+    gOnResubscriptionAttemptedCallback       = onResubscriptionAttemptedCallback;
+    gOnReadErrorCallback                     = onReadErrorCallback;
+    gOnReadDoneCallback                      = onReadDoneCallback;
+    gOnReportBeginCallback                   = onReportBeginCallback;
+    gOnReportEndCallback                     = onReportEndCallback;
+    gOnNotifySubscriptionStillActiveCallback = onNotifySubscriptionStillActiveCallback;
 }
 
 PyChipError pychip_WriteClient_WriteAttributes(void * appContext, DeviceProxy * device, size_t timedWriteTimeoutMsSizeT,
                                                size_t interactionTimeoutMsSizeT, size_t busyWaitMsSizeT,
                                                python::PyWriteAttributeData * writeAttributesData, size_t attributeDataLength,
-                                               bool forceLegacyListEncoding)
+                                               bool forceLegacyListEncoding, bool suppressResponse)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
 
@@ -405,12 +414,14 @@ PyChipError pychip_WriteClient_WriteAttributes(void * appContext, DeviceProxy * 
     uint16_t interactionTimeoutMs = static_cast<uint16_t>(interactionTimeoutMsSizeT);
     uint16_t busyWaitMs           = static_cast<uint16_t>(busyWaitMsSizeT);
 
+    VerifyOrReturnError(device != nullptr && device->GetSecureSession().HasValue(),
+                        ToPyChipError(CHIP_ERROR_MISSING_SECURE_SESSION));
+
     std::unique_ptr<WriteClientCallback> callback = std::make_unique<WriteClientCallback>(appContext);
     std::unique_ptr<WriteClient> client           = std::make_unique<WriteClient>(
         app::InteractionModelEngine::GetInstance()->GetExchangeManager(), callback->GetChunkedCallback(),
-        timedWriteTimeoutMs != 0 ? Optional<uint16_t>(timedWriteTimeoutMs) : Optional<uint16_t>::Missing());
-
-    VerifyOrExit(device != nullptr && device->GetSecureSession().HasValue(), err = CHIP_ERROR_MISSING_SECURE_SESSION);
+        device->GetSecureSession().Value(),
+        timedWriteTimeoutMs != 0 ? Optional<uint16_t>(timedWriteTimeoutMs) : Optional<uint16_t>::Missing(), suppressResponse);
 
     SuccessOrExit(err =
                       ProcessWriteAttributesData(client.get(), writeAttributesData, attributeDataLength, forceLegacyListEncoding));
@@ -443,6 +454,9 @@ PyChipError pychip_WriteClient_TestOnlyWriteAttributesWithMismatchedTimedRequest
     uint16_t interactionTimeoutMs = static_cast<uint16_t>(interactionTimeoutMsSizeT);
     uint16_t busyWaitMs           = static_cast<uint16_t>(busyWaitMsSizeT);
 
+    VerifyOrReturnError(device != nullptr && device->GetSecureSession().HasValue(),
+                        ToPyChipError(CHIP_ERROR_MISSING_SECURE_SESSION));
+
     std::unique_ptr<WriteClientCallback> callback = std::make_unique<WriteClientCallback>(appContext);
 
     // Use the TestOnly constructor that allows decoupling the Timed Request action from the TimedRequest field value.
@@ -451,10 +465,9 @@ PyChipError pychip_WriteClient_TestOnlyWriteAttributesWithMismatchedTimedRequest
     // - timedWriteTimeoutMs > 0, timedRequestFieldValue = false: Action sent, but field=false (TIMED_REQUEST_MISMATCH)
     std::unique_ptr<WriteClient> client = std::make_unique<WriteClient>(
         app::InteractionModelEngine::GetInstance()->GetExchangeManager(), callback->GetChunkedCallback(),
+        device->GetSecureSession().Value(),
         timedWriteTimeoutMs != 0 ? Optional<uint16_t>(timedWriteTimeoutMs) : Optional<uint16_t>::Missing(), timedRequestFieldValue,
         WriteClient::TestOnlyOverrideTimedRequestFieldTag{});
-
-    VerifyOrExit(device != nullptr && device->GetSecureSession().HasValue(), err = CHIP_ERROR_MISSING_SECURE_SESSION);
 
     SuccessOrExit(err = ProcessWriteAttributesData(client.get(), writeAttributesData, attributeDataLength));
 
@@ -493,8 +506,11 @@ PyChipError pychip_WriteClient_WriteGroupAttributes(size_t groupIdSizeT, chip::C
     chip::Messaging::ExchangeManager * exchangeManager = chip::app::InteractionModelEngine::GetInstance()->GetExchangeManager();
     VerifyOrReturnError(exchangeManager != nullptr, ToPyChipError(CHIP_ERROR_INCORRECT_STATE));
 
-    std::unique_ptr<WriteClient> client = std::make_unique<WriteClient>(
-        app::InteractionModelEngine::GetInstance()->GetExchangeManager(), nullptr /* callback */, Optional<uint16_t>::Missing());
+    chip::Transport::OutgoingGroupSession session(groupId, devCtrl->GetFabricIndex());
+    chip::SessionHandle sessionHandle(session);
+    std::unique_ptr<WriteClient> client =
+        std::make_unique<WriteClient>(app::InteractionModelEngine::GetInstance()->GetExchangeManager(), nullptr /* callback */,
+                                      sessionHandle, Optional<uint16_t>::Missing());
 
     for (size_t i = 0; i < attributeDataLength; i++)
     {
@@ -518,12 +534,7 @@ PyChipError pychip_WriteClient_WriteGroupAttributes(size_t groupIdSizeT, chip::C
                 chip::app::ConcreteDataAttributePath(kInvalidEndpointId, path.clusterId, path.attributeId, dataVersion), reader));
     }
 
-    {
-        auto fabricIndex = devCtrl->GetFabricIndex();
-
-        chip::Transport::OutgoingGroupSession session(groupId, fabricIndex);
-        SuccessOrExit(err = client->SendWriteRequest(chip::SessionHandle(session), System::Clock::kZero));
-    }
+    SuccessOrExit(err = client->SendWriteRequest(sessionHandle, System::Clock::kZero));
 
     if (busyWaitMs)
     {

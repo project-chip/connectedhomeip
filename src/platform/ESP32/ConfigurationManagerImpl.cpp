@@ -33,6 +33,10 @@
 #include <platform/ESP32/ScopedNvsHandle.h>
 #include <platform/internal/GenericConfigurationManagerImpl.ipp>
 
+#if defined(CONFIG_SECURE_ENABLE_TEE)
+#include <platform/ESP32/ESP32TEEOperationalKeystore.h>
+#endif
+
 #if CHIP_DEVICE_CONFIG_ENABLE_ETHERNET
 #include "esp_mac.h"
 #endif
@@ -65,7 +69,6 @@ void ConfigurationManagerImpl::TotalOperationalHoursTimerCallback(TimerHandle_t 
 
 CHIP_ERROR ConfigurationManagerImpl::Init()
 {
-    CHIP_ERROR err;
     uint32_t rebootCount;
 
 #ifdef CONFIG_NVS_ENCRYPTION
@@ -77,22 +80,19 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer,
                      "CONFIG_NVS_ENCRYPTION is enabled, but no partition with subtype nvs_keys found in the partition table.");
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_read_security_cfg(key_part, &cfg);
     if (esp_err == ESP_ERR_NVS_KEYS_NOT_INITIALIZED)
     {
         ChipLogError(DeviceLayer, "NVS key partition empty");
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
     else if (esp_err != ESP_OK)
     {
         ChipLogError(DeviceLayer, "Failed to read NVS security cfg, err:0x%02x", esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     // Securely initialize the nvs partitions,
@@ -102,8 +102,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_FACTORY_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_secure_init_partition(CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION, &cfg);
@@ -111,8 +110,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_secure_init_partition(CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION, &cfg);
@@ -120,8 +118,7 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 
     esp_err = nvs_flash_secure_init_partition(CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION, &cfg);
@@ -129,52 +126,40 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
     {
         ChipLogError(DeviceLayer, "Failed to initialize NVS partition %s err:0x%02x",
                      CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION, esp_err);
-        err = MapConfigError(esp_err);
-        SuccessOrExit(err);
+        return MapConfigError(esp_err);
     }
 #else
     // Initialize the nvs partitions,
     // nvs_flash_init_partition() will initialize the partition only if it is not already initialized.
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_FACTORY_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_FACTORY_NAMESPACE_PARTITION)));
 
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_CONFIG_NAMESPACE_PARTITION)));
 
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_COUNTERS_NAMESPACE_PARTITION)));
 
-    err = MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION));
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(MapConfigError(nvs_flash_init_partition(CHIP_DEVICE_CONFIG_CHIP_KVS_NAMESPACE_PARTITION)));
 #endif
 
     // Force initialization of NVS namespaces if they doesn't already exist.
-    err = ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipFactory);
-    SuccessOrExit(err);
-    err = ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipConfig);
-    SuccessOrExit(err);
-    err = ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipCounters);
-    SuccessOrExit(err);
+    ReturnErrorOnFailure(ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipFactory));
+    ReturnErrorOnFailure(ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipConfig));
+    ReturnErrorOnFailure(ESP32Config::EnsureNamespace(ESP32Config::kConfigNamespace_ChipCounters));
 
     if (ESP32Config::ConfigValueExists(ESP32Config::kCounterKey_RebootCount))
     {
-        err = GetRebootCount(rebootCount);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(GetRebootCount(rebootCount));
 
-        err = StoreRebootCount(rebootCount + 1);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(StoreRebootCount(rebootCount + 1));
     }
     else
     {
         // The first boot after factory reset of the Node.
-        err = StoreRebootCount(1);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(StoreRebootCount(1));
     }
 
     if (CHIP_NO_ERROR != GetTotalOperationalHours(mTotalOperationalHours))
     {
-        err = StoreTotalOperationalHours(mTotalOperationalHours);
-        SuccessOrExit(err);
+        ReturnErrorOnFailure(StoreTotalOperationalHours(mTotalOperationalHours));
     }
 
     {
@@ -186,26 +171,20 @@ CHIP_ERROR ConfigurationManagerImpl::Init()
         TimerHandle_t timerHandle = xTimerCreate("tOpHrs", reloadPeriod, pdPASS, nullptr, TotalOperationalHoursTimerCallback);
         if (timerHandle == nullptr)
         {
-            err = CHIP_ERROR_NO_MEMORY;
-            ExitNow(ChipLogError(DeviceLayer, "total operational hours Timer creation failed"));
+            ChipLogError(DeviceLayer, "total operational hours Timer creation failed");
+            return CHIP_ERROR_NO_MEMORY;
         }
 
         BaseType_t timerStartStatus = xTimerStart(timerHandle, 0);
         if (timerStartStatus == pdFAIL)
         {
-            err = CHIP_ERROR_INTERNAL;
-            ExitNow(ChipLogError(DeviceLayer, "total operational hours Timer start failed"));
+            ChipLogError(DeviceLayer, "total operational hours Timer start failed");
+            return CHIP_ERROR_INTERNAL;
         }
     }
 
     // Initialize the generic implementation base class.
-    err = Internal::GenericConfigurationManagerImpl<ESP32Config>::Init();
-    SuccessOrExit(err);
-
-    err = CHIP_NO_ERROR;
-
-exit:
-    return err;
+    return Internal::GenericConfigurationManagerImpl<ESP32Config>::Init();
 }
 
 CHIP_ERROR ConfigurationManagerImpl::GetRebootCount(uint32_t & rebootCount)
@@ -279,6 +258,13 @@ CHIP_ERROR ConfigurationManagerImpl::GetLocationCapability(uint8_t & location)
 
 CHIP_ERROR ConfigurationManagerImpl::GetDeviceTypeId(uint32_t & deviceType)
 {
+    // A runtime override set via SetDeviceTypeId() takes precedence over the persisted value.
+    if (std::optional<uint32_t> deviceTypeOverride = GetDeviceTypeIdOverride(); deviceTypeOverride.has_value())
+    {
+        deviceType = deviceTypeOverride.value();
+        return CHIP_NO_ERROR;
+    }
+
     uint32_t value = 0;
     CHIP_ERROR err = ReadConfigValue(ESP32Config::kConfigKey_PrimaryDeviceType, value);
 
@@ -501,6 +487,13 @@ void ConfigurationManagerImpl::DoFactoryReset(intptr_t arg)
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
     ThreadStackMgr().ErasePersistentInfo();
 #endif
+
+#if defined(CONFIG_SECURE_ENABLE_TEE)
+    // NOC private keys held by the TEE operational keystore live in the secure_storage partition,
+    // which EraseAll() below does not touch. Clear them explicitly so a factory reset does not
+    // orphan operational keys in the TEE. (The TEE DAC key uses a different id and is kept.)
+    Internal::ESP32TEEOperationalKeystore::RemoveAllOperationalKeys();
+#endif // CONFIG_SECURE_ENABLE_TEE
 
     // Erase all key-values including fabric info.
     err = PersistedStorage::KeyValueStoreMgrImpl().EraseAll();

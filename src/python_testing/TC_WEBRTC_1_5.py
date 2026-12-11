@@ -32,28 +32,31 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     tags: [nightly, needs-followup-fixes]
+#     issues:
+#       - https://github.com/project-chip/connectedhomeip/issues/41662
 # === END CI TEST ARGUMENTS ===
 #
 
 import logging
 
 from mobly import asserts
-from test_plan_support import commission_if_required
+from support_modules.test_plan_support import commission_if_required
 
 from matter.ChipDeviceCtrl import TransportPayloadCapability
 from matter.clusters import CameraAvStreamManagement, Objects, WebRTCTransportRequestor
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 from matter.webrtc import LibdatachannelPeerConnection, WebRTCManager
 
 log = logging.getLogger(__name__)
 
 
-class TC_WEBRTC_1_5(MatterBaseTest):
+class TC_WEBRTC_1_5(MatterTestCommissionedDevice):
     def steps_TC_WEBRTC_1_5(self) -> list[TestStep]:
         return [
-            TestStep("precondition-1", commission_if_required(), is_commissioning=True),
+            TestStep("precondition-1", commission_if_required()),
             TestStep("precondition-2", "Confirm no active WebRTC sessions exist in DUT"),
             TestStep(
                 1,
@@ -113,7 +116,7 @@ class TC_WEBRTC_1_5(MatterBaseTest):
         await self.allocate_video_stream(endpoint=endpoint)
 
         self.step(1)
-        session_id, remote_offer_sdp = await webrtc_peer.get_remote_offer(timeout=30)
+        session_id, remote_offer_sdp = await webrtc_peer.get_remote_offer(timeout_s=30)
         asserts.assert_true(session_id >= 0, "Invalid session id")
         asserts.assert_true(len(remote_offer_sdp) > 0, "Invalid offer sdp received")
 
@@ -185,7 +188,7 @@ class TC_WEBRTC_1_5(MatterBaseTest):
                 cmd=CameraAvStreamManagement.Commands.VideoStreamAllocate(
                     streamUsage=aStreamUsagePriorities[0],
                     videoCodec=aRateDistortionTradeOffPoints[0].codec,
-                    minFrameRate=min(15, aVideoSensorParams.maxFPS),
+                    minFrameRate=min(self.user_params.get("minFrameRate", 30), aVideoSensorParams.maxFPS),
                     maxFrameRate=aVideoSensorParams.maxFPS,
                     minResolution=aMinViewportRes,
                     maxResolution=CameraAvStreamManagement.Structs.VideoResolutionStruct(
@@ -207,7 +210,7 @@ class TC_WEBRTC_1_5(MatterBaseTest):
             return response.videoStreamID
 
         except Exception as e:
-            log.error(f"Failed to allocate video stream. {e}")
+            log.error("Failed to allocate video stream. %s", e)
             return None
 
 

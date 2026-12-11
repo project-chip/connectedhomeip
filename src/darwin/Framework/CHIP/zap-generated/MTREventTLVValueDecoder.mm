@@ -224,11 +224,13 @@ static id _Nullable DecodeEventPayloadForAccessControlCluster(EventId aEventId, 
                         memberValue.targets = array_3;
                     }
                 }
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.latestValue.Value().auxiliaryType.HasValue()) {
                     memberValue.auxiliaryType = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.latestValue.Value().auxiliaryType.Value())];
                 } else {
                     memberValue.auxiliaryType = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
                 memberValue.fabricIndex = [NSNumber numberWithUnsignedChar:cppValue.latestValue.Value().fabricIndex];
             }
             value.latestValue = memberValue;
@@ -1741,19 +1743,6 @@ static id _Nullable DecodeEventPayloadForICDManagementCluster(EventId aEventId, 
     *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
     return nil;
 }
-static id _Nullable DecodeEventPayloadForTimerCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
-{
-    using namespace Clusters::Timer;
-    switch (aEventId) {
-    default: {
-        // Not a known Timer event.
-        break;
-    }
-    }
-
-    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
-    return nil;
-}
 static id _Nullable DecodeEventPayloadForOvenCavityOperationalStateCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
 {
     using namespace Clusters::OvenCavityOperationalState;
@@ -1867,6 +1856,19 @@ static id _Nullable DecodeEventPayloadForLaundryDryerControlsCluster(EventId aEv
     switch (aEventId) {
     default: {
         // Not a known LaundryDryerControls event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForTemperatureControlledCabinetTopologyCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::TemperatureControlledCabinetTopology;
+    switch (aEventId) {
+    default: {
+        // Not a known TemperatureControlledCabinetTopology event.
         break;
     }
     }
@@ -2472,6 +2474,19 @@ static id _Nullable DecodeEventPayloadForScenesManagementCluster(EventId aEventI
     *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
     return nil;
 }
+static id _Nullable DecodeEventPayloadForThermostatModeCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::ThermostatMode;
+    switch (aEventId) {
+    default: {
+        // Not a known ThermostatMode event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
 static id _Nullable DecodeEventPayloadForGroupcastCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
 {
     using namespace Clusters::Groupcast;
@@ -2847,16 +2862,20 @@ static id _Nullable DecodeEventPayloadForElectricalEnergyMeasurementCluster(Even
                 } else {
                     memberValue.endSystime = nil;
                 }
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyImported.Value().apparentEnergy.HasValue()) {
                     memberValue.apparentEnergy = [NSNumber numberWithLongLong:cppValue.energyImported.Value().apparentEnergy.Value()];
                 } else {
                     memberValue.apparentEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyImported.Value().reactiveEnergy.HasValue()) {
                     memberValue.reactiveEnergy = [NSNumber numberWithLongLong:cppValue.energyImported.Value().reactiveEnergy.Value()];
                 } else {
                     memberValue.reactiveEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
             } else {
                 memberValue = nil;
             }
@@ -2887,16 +2906,20 @@ static id _Nullable DecodeEventPayloadForElectricalEnergyMeasurementCluster(Even
                 } else {
                     memberValue.endSystime = nil;
                 }
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyExported.Value().apparentEnergy.HasValue()) {
                     memberValue.apparentEnergy = [NSNumber numberWithLongLong:cppValue.energyExported.Value().apparentEnergy.Value()];
                 } else {
                     memberValue.apparentEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyExported.Value().reactiveEnergy.HasValue()) {
                     memberValue.reactiveEnergy = [NSNumber numberWithLongLong:cppValue.energyExported.Value().reactiveEnergy.Value()];
                 } else {
                     memberValue.reactiveEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
             } else {
                 memberValue = nil;
             }
@@ -2939,16 +2962,20 @@ static id _Nullable DecodeEventPayloadForElectricalEnergyMeasurementCluster(Even
                 } else {
                     memberValue.endSystime = nil;
                 }
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyImported.Value().apparentEnergy.HasValue()) {
                     memberValue.apparentEnergy = [NSNumber numberWithLongLong:cppValue.energyImported.Value().apparentEnergy.Value()];
                 } else {
                     memberValue.apparentEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyImported.Value().reactiveEnergy.HasValue()) {
                     memberValue.reactiveEnergy = [NSNumber numberWithLongLong:cppValue.energyImported.Value().reactiveEnergy.Value()];
                 } else {
                     memberValue.reactiveEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
             } else {
                 memberValue = nil;
             }
@@ -2979,16 +3006,20 @@ static id _Nullable DecodeEventPayloadForElectricalEnergyMeasurementCluster(Even
                 } else {
                     memberValue.endSystime = nil;
                 }
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyExported.Value().apparentEnergy.HasValue()) {
                     memberValue.apparentEnergy = [NSNumber numberWithLongLong:cppValue.energyExported.Value().apparentEnergy.Value()];
                 } else {
                     memberValue.apparentEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.energyExported.Value().reactiveEnergy.HasValue()) {
                     memberValue.reactiveEnergy = [NSNumber numberWithLongLong:cppValue.energyExported.Value().reactiveEnergy.Value()];
                 } else {
                     memberValue.reactiveEnergy = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
             } else {
                 memberValue = nil;
             }
@@ -3092,22 +3123,31 @@ static id _Nullable DecodeEventPayloadForCommodityPriceCluster(EventId aEventId,
                 memberValue = nil;
             } else {
                 memberValue = [MTRCommodityPriceClusterCommodityPriceStruct new];
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.periodStart = [NSNumber numberWithUnsignedInt:cppValue.currentPrice.Value().periodStart];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.currentPrice.Value().periodEnd.IsNull()) {
                     memberValue.periodEnd = nil;
                 } else {
                     memberValue.periodEnd = [NSNumber numberWithUnsignedInt:cppValue.currentPrice.Value().periodEnd.Value()];
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.currentPrice.Value().price.HasValue()) {
                     memberValue.price = [NSNumber numberWithLongLong:cppValue.currentPrice.Value().price.Value()];
                 } else {
                     memberValue.price = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.currentPrice.Value().priceLevel.HasValue()) {
                     memberValue.priceLevel = [NSNumber numberWithShort:cppValue.currentPrice.Value().priceLevel.Value()];
                 } else {
                     memberValue.priceLevel = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.currentPrice.Value().description.HasValue()) {
                     memberValue.descriptionString = AsString(cppValue.currentPrice.Value().description.Value());
                     if (memberValue.descriptionString == nil) {
@@ -3118,6 +3158,8 @@ static id _Nullable DecodeEventPayloadForCommodityPriceCluster(EventId aEventId,
                 } else {
                     memberValue.descriptionString = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.currentPrice.Value().components.HasValue()) {
                     { // Scope for our temporary variables
                         auto * array_3 = [NSMutableArray new];
@@ -3126,8 +3168,13 @@ static id _Nullable DecodeEventPayloadForCommodityPriceCluster(EventId aEventId,
                             auto & entry_3 = iter_3.GetValue();
                             MTRCommodityPriceClusterCommodityPriceComponentStruct * newElement_3;
                             newElement_3 = [MTRCommodityPriceClusterCommodityPriceComponentStruct new];
+#if MTR_ENABLE_PROVISIONAL
                             newElement_3.price = [NSNumber numberWithLongLong:entry_3.price];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                             newElement_3.source = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_3.source)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                             if (entry_3.description.HasValue()) {
                                 newElement_3.descriptionString = AsString(entry_3.description.Value());
                                 if (newElement_3.descriptionString == nil) {
@@ -3138,11 +3185,14 @@ static id _Nullable DecodeEventPayloadForCommodityPriceCluster(EventId aEventId,
                             } else {
                                 newElement_3.descriptionString = nil;
                             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                             if (entry_3.tariffComponentID.HasValue()) {
                                 newElement_3.tariffComponentID = [NSNumber numberWithUnsignedInt:entry_3.tariffComponentID.Value()];
                             } else {
                                 newElement_3.tariffComponentID = nil;
                             }
+#endif // MTR_ENABLE_PROVISIONAL
                             [array_3 addObject:newElement_3];
                         }
                         CHIP_ERROR err = iter_3.GetStatus();
@@ -3155,6 +3205,7 @@ static id _Nullable DecodeEventPayloadForCommodityPriceCluster(EventId aEventId,
                 } else {
                     memberValue.components = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
             }
             value.currentPrice = memberValue;
         } while (0);
@@ -3265,6 +3316,33 @@ static id _Nullable DecodeEventPayloadForMessagesCluster(EventId aEventId, TLV::
 
         return value;
     }
+    case Events::MessageNotPresented::Id: {
+        Events::MessageNotPresented::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRMessagesClusterMessageNotPresentedEvent new];
+
+        do {
+            NSData * _Nonnull memberValue;
+            memberValue = AsData(cppValue.messageID);
+            value.messageID = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithBool:cppValue.removedFromQueue];
+            value.removedFromQueue = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedChar:cppValue.fabricIndex];
+            value.fabricIndex = memberValue;
+        } while (0);
+
+        return value;
+    }
     default: {
         // Not a known Messages event.
         break;
@@ -3340,6 +3418,75 @@ static id _Nullable DecodeEventPayloadForDeviceEnergyManagementCluster(EventId a
             NSNumber * _Nonnull memberValue;
             memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.cause)];
             value.cause = memberValue;
+        } while (0);
+
+        return value;
+    }
+    case Events::PowerRangeAdjustStart::Id: {
+        Events::PowerRangeAdjustStart::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRDeviceEnergyManagementClusterPowerRangeAdjustStartEvent new];
+
+        do {
+            MTRDeviceEnergyManagementClusterPowerRangeAdjustStruct * _Nonnull memberValue;
+            memberValue = [MTRDeviceEnergyManagementClusterPowerRangeAdjustStruct new];
+#if MTR_ENABLE_PROVISIONAL
+            if (cppValue.adjustment.minPower.IsNull()) {
+                memberValue.minPower = nil;
+            } else {
+                memberValue.minPower = [NSNumber numberWithLongLong:cppValue.adjustment.minPower.Value()];
+            }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+            if (cppValue.adjustment.maxPower.IsNull()) {
+                memberValue.maxPower = nil;
+            } else {
+                memberValue.maxPower = [NSNumber numberWithLongLong:cppValue.adjustment.maxPower.Value()];
+            }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+            memberValue.cause = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.adjustment.cause)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+            memberValue.endTime = [NSNumber numberWithUnsignedInt:cppValue.adjustment.endTime];
+#endif // MTR_ENABLE_PROVISIONAL
+            value.adjustment = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.duration];
+            value.duration = memberValue;
+        } while (0);
+
+        return value;
+    }
+    case Events::PowerRangeAdjustEnd::Id: {
+        Events::PowerRangeAdjustEnd::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRDeviceEnergyManagementClusterPowerRangeAdjustEndEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.cause)];
+            value.cause = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.duration];
+            value.duration = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithLongLong:cppValue.energyUse];
+            value.energyUse = memberValue;
         } while (0);
 
         return value;
@@ -3638,16 +3785,28 @@ static id _Nullable DecodeEventPayloadForElectricalGridConditionsCluster(EventId
                 memberValue = nil;
             } else {
                 memberValue = [MTRElectricalGridConditionsClusterElectricalGridConditionsStruct new];
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.periodStart = [NSNumber numberWithUnsignedInt:cppValue.currentConditions.Value().periodStart];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 if (cppValue.currentConditions.Value().periodEnd.IsNull()) {
                     memberValue.periodEnd = nil;
                 } else {
                     memberValue.periodEnd = [NSNumber numberWithUnsignedInt:cppValue.currentConditions.Value().periodEnd.Value()];
                 }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.gridCarbonIntensity = [NSNumber numberWithShort:cppValue.currentConditions.Value().gridCarbonIntensity];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.gridCarbonLevel = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.currentConditions.Value().gridCarbonLevel)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.localCarbonIntensity = [NSNumber numberWithShort:cppValue.currentConditions.Value().localCarbonIntensity];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.localCarbonLevel = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.currentConditions.Value().localCarbonLevel)];
+#endif // MTR_ENABLE_PROVISIONAL
             }
             value.currentConditions = memberValue;
         } while (0);
@@ -3656,6 +3815,109 @@ static id _Nullable DecodeEventPayloadForElectricalGridConditionsCluster(EventId
     }
     default: {
         // Not a known ElectricalGridConditions event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForElectricalAlarmCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::ElectricalAlarm;
+    switch (aEventId) {
+    case Events::Notify::Id: {
+        Events::Notify::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRElectricalAlarmClusterNotifyEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.active.Raw()];
+            value.active = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.inactive.Raw()];
+            value.inactive = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.state.Raw()];
+            value.state = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.mask.Raw()];
+            value.mask = memberValue;
+        } while (0);
+
+        return value;
+    }
+    default: {
+        // Not a known ElectricalAlarm event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForElectricalDistributionCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::ElectricalDistribution;
+    switch (aEventId) {
+    default: {
+        // Not a known ElectricalDistribution event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForElectricalProtectionAlarmCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::ElectricalProtectionAlarm;
+    switch (aEventId) {
+    case Events::Notify::Id: {
+        Events::Notify::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRElectricalProtectionAlarmClusterNotifyEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.active.Raw()];
+            value.active = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.inactive.Raw()];
+            value.inactive = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.state.Raw()];
+            value.state = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedInt:cppValue.mask.Raw()];
+            value.mask = memberValue;
+        } while (0);
+
+        return value;
+    }
+    default: {
+        // Not a known ElectricalProtectionAlarm event.
         break;
     }
     }
@@ -4576,6 +4838,19 @@ static id _Nullable DecodeEventPayloadForBallastConfigurationCluster(EventId aEv
     *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
     return nil;
 }
+static id _Nullable DecodeEventPayloadForDynamicLightingCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::DynamicLighting;
+    switch (aEventId) {
+    default: {
+        // Not a known DynamicLighting event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
 static id _Nullable DecodeEventPayloadForIlluminanceMeasurementCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
 {
     using namespace Clusters::IlluminanceMeasurement;
@@ -4831,6 +5106,7 @@ static id _Nullable DecodeEventPayloadForAmbientContextSensingCluster(EventId aE
             MTRAmbientContextSensingClusterAmbientContextTypeStruct * _Nullable memberValue;
             if (cppValue.ambientContextDetected.HasValue()) {
                 memberValue = [MTRAmbientContextSensingClusterAmbientContextTypeStruct new];
+#if MTR_ENABLE_PROVISIONAL
                 { // Scope for our temporary variables
                     auto * array_2 = [NSMutableArray new];
                     auto iter_2 = cppValue.ambientContextDetected.Value().ambientContextSensed.begin();
@@ -4838,13 +5114,20 @@ static id _Nullable DecodeEventPayloadForAmbientContextSensingCluster(EventId aE
                         auto & entry_2 = iter_2.GetValue();
                         MTRDataTypeSemanticTagStruct * newElement_2;
                         newElement_2 = [MTRDataTypeSemanticTagStruct new];
+#if MTR_ENABLE_PROVISIONAL
                         if (entry_2.mfgCode.IsNull()) {
                             newElement_2.mfgCode = nil;
                         } else {
                             newElement_2.mfgCode = [NSNumber numberWithUnsignedShort:chip::to_underlying(entry_2.mfgCode.Value())];
                         }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                         newElement_2.namespaceID = [NSNumber numberWithUnsignedChar:entry_2.namespaceID];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                         newElement_2.tag = [NSNumber numberWithUnsignedChar:entry_2.tag];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                         if (entry_2.label.HasValue()) {
                             if (entry_2.label.Value().IsNull()) {
                                 newElement_2.label = nil;
@@ -4859,6 +5142,7 @@ static id _Nullable DecodeEventPayloadForAmbientContextSensingCluster(EventId aE
                         } else {
                             newElement_2.label = nil;
                         }
+#endif // MTR_ENABLE_PROVISIONAL
                         [array_2 addObject:newElement_2];
                     }
                     CHIP_ERROR err = iter_2.GetStatus();
@@ -4868,11 +5152,18 @@ static id _Nullable DecodeEventPayloadForAmbientContextSensingCluster(EventId aE
                     }
                     memberValue.ambientContextSensed = array_2;
                 }
-                if (cppValue.ambientContextDetected.Value().detectionStartTime.HasValue()) {
-                    memberValue.detectionStartTime = [NSNumber numberWithUnsignedInt:cppValue.ambientContextDetected.Value().detectionStartTime.Value()];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                if (cppValue.ambientContextDetected.Value().detectionConfidence.HasValue()) {
+                    if (cppValue.ambientContextDetected.Value().detectionConfidence.Value().IsNull()) {
+                        memberValue.detectionConfidence = nil;
+                    } else {
+                        memberValue.detectionConfidence = [NSNumber numberWithUnsignedChar:cppValue.ambientContextDetected.Value().detectionConfidence.Value().Value()];
+                    }
                 } else {
-                    memberValue.detectionStartTime = nil;
+                    memberValue.detectionConfidence = nil;
                 }
+#endif // MTR_ENABLE_PROVISIONAL
             } else {
                 memberValue = nil;
             }
@@ -4880,12 +5171,12 @@ static id _Nullable DecodeEventPayloadForAmbientContextSensingCluster(EventId aE
         } while (0);
         do {
             NSNumber * _Nullable memberValue;
-            if (cppValue.objectCountReached.HasValue()) {
-                memberValue = [NSNumber numberWithBool:cppValue.objectCountReached.Value()];
+            if (cppValue.objectCountThresholdReached.HasValue()) {
+                memberValue = [NSNumber numberWithBool:cppValue.objectCountThresholdReached.Value()];
             } else {
                 memberValue = nil;
             }
-            value.objectCountReached = memberValue;
+            value.objectCountThresholdReached = memberValue;
         } while (0);
         do {
             NSNumber * _Nullable memberValue;
@@ -4909,15 +5200,251 @@ static id _Nullable DecodeEventPayloadForAmbientContextSensingCluster(EventId aE
         __auto_type * value = [MTRAmbientContextSensingClusterAmbientContextDetectEndedEvent new];
 
         do {
-            NSNumber * _Nonnull memberValue;
-            memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.eventStartTime];
-            value.eventStartTime = memberValue;
+            NSNumber * _Nullable memberValue;
+            if (cppValue.eventStartTimePos.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.eventStartTimePos.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.eventStartTimePos = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.eventStartTimeSys.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.eventStartTimeSys.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.eventStartTimeSys = memberValue;
         } while (0);
 
         return value;
     }
     default: {
         // Not a known AmbientContextSensing event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForAmbientSensingUnionCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::AmbientSensingUnion;
+    switch (aEventId) {
+    case Events::UnionContributorAdded::Id: {
+        Events::UnionContributorAdded::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRAmbientSensingUnionClusterUnionContributorAddedEvent new];
+
+        do {
+            NSArray * _Nonnull memberValue;
+            { // Scope for our temporary variables
+                auto * array_0 = [NSMutableArray new];
+                auto iter_0 = cppValue.addedContributor.begin();
+                while (iter_0.Next()) {
+                    auto & entry_0 = iter_0.GetValue();
+                    MTRAmbientSensingUnionClusterUnionContributorStruct * newElement_0;
+                    newElement_0 = [MTRAmbientSensingUnionClusterUnionContributorStruct new];
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorNodeID.IsNull()) {
+                        newElement_0.contributorNodeID = nil;
+                    } else {
+                        newElement_0.contributorNodeID = [NSNumber numberWithUnsignedLongLong:entry_0.contributorNodeID.Value()];
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorEndpointID.IsNull()) {
+                        newElement_0.contributorEndpointID = nil;
+                    } else {
+                        newElement_0.contributorEndpointID = [NSNumber numberWithUnsignedShort:entry_0.contributorEndpointID.Value()];
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorName.IsNull()) {
+                        newElement_0.contributorName = nil;
+                    } else {
+                        newElement_0.contributorName = AsString(entry_0.contributorName.Value());
+                        if (newElement_0.contributorName == nil) {
+                            CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                            *aError = err;
+                            return nil;
+                        }
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    newElement_0.contributorStatus = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.contributorStatus)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    newElement_0.fabricIndex = [NSNumber numberWithUnsignedChar:entry_0.fabricIndex];
+#endif // MTR_ENABLE_PROVISIONAL
+                    [array_0 addObject:newElement_0];
+                }
+                CHIP_ERROR err = iter_0.GetStatus();
+                if (err != CHIP_NO_ERROR) {
+                    *aError = err;
+                    return nil;
+                }
+                memberValue = array_0;
+            }
+            value.addedContributor = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedChar:cppValue.fabricIndex];
+            value.fabricIndex = memberValue;
+        } while (0);
+
+        return value;
+    }
+    case Events::UnionContributorRemoved::Id: {
+        Events::UnionContributorRemoved::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRAmbientSensingUnionClusterUnionContributorRemovedEvent new];
+
+        do {
+            NSArray * _Nonnull memberValue;
+            { // Scope for our temporary variables
+                auto * array_0 = [NSMutableArray new];
+                auto iter_0 = cppValue.removedContributor.begin();
+                while (iter_0.Next()) {
+                    auto & entry_0 = iter_0.GetValue();
+                    MTRAmbientSensingUnionClusterUnionContributorStruct * newElement_0;
+                    newElement_0 = [MTRAmbientSensingUnionClusterUnionContributorStruct new];
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorNodeID.IsNull()) {
+                        newElement_0.contributorNodeID = nil;
+                    } else {
+                        newElement_0.contributorNodeID = [NSNumber numberWithUnsignedLongLong:entry_0.contributorNodeID.Value()];
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorEndpointID.IsNull()) {
+                        newElement_0.contributorEndpointID = nil;
+                    } else {
+                        newElement_0.contributorEndpointID = [NSNumber numberWithUnsignedShort:entry_0.contributorEndpointID.Value()];
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorName.IsNull()) {
+                        newElement_0.contributorName = nil;
+                    } else {
+                        newElement_0.contributorName = AsString(entry_0.contributorName.Value());
+                        if (newElement_0.contributorName == nil) {
+                            CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                            *aError = err;
+                            return nil;
+                        }
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    newElement_0.contributorStatus = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.contributorStatus)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    newElement_0.fabricIndex = [NSNumber numberWithUnsignedChar:entry_0.fabricIndex];
+#endif // MTR_ENABLE_PROVISIONAL
+                    [array_0 addObject:newElement_0];
+                }
+                CHIP_ERROR err = iter_0.GetStatus();
+                if (err != CHIP_NO_ERROR) {
+                    *aError = err;
+                    return nil;
+                }
+                memberValue = array_0;
+            }
+            value.removedContributor = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedChar:cppValue.fabricIndex];
+            value.fabricIndex = memberValue;
+        } while (0);
+
+        return value;
+    }
+    case Events::UnionContributorStatusChanged::Id: {
+        Events::UnionContributorStatusChanged::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRAmbientSensingUnionClusterUnionContributorStatusChangedEvent new];
+
+        do {
+            NSArray * _Nonnull memberValue;
+            { // Scope for our temporary variables
+                auto * array_0 = [NSMutableArray new];
+                auto iter_0 = cppValue.contributorStatusChange.begin();
+                while (iter_0.Next()) {
+                    auto & entry_0 = iter_0.GetValue();
+                    MTRAmbientSensingUnionClusterContributorStatusChangeStruct * newElement_0;
+                    newElement_0 = [MTRAmbientSensingUnionClusterContributorStatusChangeStruct new];
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorNodeID.IsNull()) {
+                        newElement_0.contributorNodeID = nil;
+                    } else {
+                        newElement_0.contributorNodeID = [NSNumber numberWithUnsignedLongLong:entry_0.contributorNodeID.Value()];
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorEndpointID.IsNull()) {
+                        newElement_0.contributorEndpointID = nil;
+                    } else {
+                        newElement_0.contributorEndpointID = [NSNumber numberWithUnsignedShort:entry_0.contributorEndpointID.Value()];
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    if (entry_0.contributorName.IsNull()) {
+                        newElement_0.contributorName = nil;
+                    } else {
+                        newElement_0.contributorName = AsString(entry_0.contributorName.Value());
+                        if (newElement_0.contributorName == nil) {
+                            CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                            *aError = err;
+                            return nil;
+                        }
+                    }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    newElement_0.previousContributorStatus = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.previousContributorStatus)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    newElement_0.currentContributorStatus = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.currentContributorStatus)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                    newElement_0.fabricIndex = [NSNumber numberWithUnsignedChar:entry_0.fabricIndex];
+#endif // MTR_ENABLE_PROVISIONAL
+                    [array_0 addObject:newElement_0];
+                }
+                CHIP_ERROR err = iter_0.GetStatus();
+                if (err != CHIP_NO_ERROR) {
+                    *aError = err;
+                    return nil;
+                }
+                memberValue = array_0;
+            }
+            value.contributorStatusChange = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedChar:cppValue.fabricIndex];
+            value.fabricIndex = memberValue;
+        } while (0);
+
+        return value;
+    }
+    default: {
+        // Not a known AmbientSensingUnion event.
         break;
     }
     }
@@ -4946,56 +5473,85 @@ static id _Nullable DecodeEventPayloadForProximityRangingCluster(EventId aEventI
         do {
             MTRProximityRangingClusterRangingMeasurementDataStruct * _Nonnull memberValue;
             memberValue = [MTRProximityRangingClusterRangingMeasurementDataStruct new];
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.wiFiDevIK.HasValue()) {
                 memberValue.wiFiDevIK = AsData(cppValue.rangingResultData.wiFiDevIK.Value());
             } else {
                 memberValue.wiFiDevIK = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.BLEDeviceID.HasValue()) {
                 memberValue.bleDeviceID = [NSNumber numberWithUnsignedLongLong:cppValue.rangingResultData.BLEDeviceID.Value()];
             } else {
                 memberValue.bleDeviceID = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.BLTDevIK.HasValue()) {
                 memberValue.bltDevIK = AsData(cppValue.rangingResultData.BLTDevIK.Value());
             } else {
                 memberValue.bltDevIK = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.timeOfMeasurement.HasValue()) {
                 memberValue.timeOfMeasurement = [NSNumber numberWithUnsignedInt:cppValue.rangingResultData.timeOfMeasurement.Value()];
             } else {
                 memberValue.timeOfMeasurement = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.timeOfMeasurementOffset.HasValue()) {
                 memberValue.timeOfMeasurementOffset = [NSNumber numberWithUnsignedInt:cppValue.rangingResultData.timeOfMeasurementOffset.Value()];
             } else {
                 memberValue.timeOfMeasurementOffset = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.distance.IsNull()) {
                 memberValue.distance = nil;
             } else {
                 memberValue.distance = [NSNumber numberWithUnsignedShort:cppValue.rangingResultData.distance.Value()];
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.errorMargin.HasValue()) {
                 memberValue.errorMargin = [NSNumber numberWithUnsignedShort:cppValue.rangingResultData.errorMargin.Value()];
             } else {
                 memberValue.errorMargin = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.rdr.HasValue()) {
                 memberValue.rdr = [MTRProximityRangingClusterRDRStruct new];
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.rdr.azimuth = [NSNumber numberWithUnsignedShort:cppValue.rangingResultData.rdr.Value().azimuth];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.rdr.elevation = [NSNumber numberWithShort:cppValue.rangingResultData.rdr.Value().elevation];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.rdr.azimuthAccuracy = [NSNumber numberWithUnsignedChar:cppValue.rangingResultData.rdr.Value().azimuthAccuracy];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.rdr.elevationAccuracy = [NSNumber numberWithUnsignedChar:cppValue.rangingResultData.rdr.Value().elevationAccuracy];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
                 memberValue.rdr.reference = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.rangingResultData.rdr.Value().reference)];
+#endif // MTR_ENABLE_PROVISIONAL
             } else {
                 memberValue.rdr = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.detectedAttackLevel.HasValue()) {
                 memberValue.detectedAttackLevel = [NSNumber numberWithUnsignedShort:chip::to_underlying(cppValue.rangingResultData.detectedAttackLevel.Value())];
             } else {
                 memberValue.detectedAttackLevel = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.rssi.HasValue()) {
                 if (cppValue.rangingResultData.rssi.Value().IsNull()) {
                     memberValue.rssi = nil;
@@ -5005,6 +5561,8 @@ static id _Nullable DecodeEventPayloadForProximityRangingCluster(EventId aEventI
             } else {
                 memberValue.rssi = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.rangingResultData.txPower.HasValue()) {
                 if (cppValue.rangingResultData.txPower.Value().IsNull()) {
                     memberValue.txPower = nil;
@@ -5014,6 +5572,7 @@ static id _Nullable DecodeEventPayloadForProximityRangingCluster(EventId aEventI
             } else {
                 memberValue.txPower = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
             value.rangingResultData = memberValue;
         } while (0);
 
@@ -5043,6 +5602,19 @@ static id _Nullable DecodeEventPayloadForProximityRangingCluster(EventId aEventI
     }
     default: {
         // Not a known ProximityRanging event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForSmokeConcentrationMeasurementCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::SmokeConcentrationMeasurement;
+    switch (aEventId) {
+    default: {
+        // Not a known SmokeConcentrationMeasurement event.
         break;
     }
     }
@@ -5095,6 +5667,19 @@ static id _Nullable DecodeEventPayloadForThreadNetworkDirectoryCluster(EventId a
     switch (aEventId) {
     default: {
         // Not a known ThreadNetworkDirectory event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForCommissioningProxyCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::CommissioningProxy;
+    switch (aEventId) {
+    default: {
+        // Not a known CommissioningProxy event.
         break;
     }
     }
@@ -5313,6 +5898,23 @@ static id _Nullable DecodeEventPayloadForContentLauncherCluster(EventId aEventId
 {
     using namespace Clusters::ContentLauncher;
     switch (aEventId) {
+    case Events::ContentReplication::Id: {
+        Events::ContentReplication::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRContentLauncherClusterContentReplicationEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.status)];
+            value.status = memberValue;
+        } while (0);
+
+        return value;
+    }
     default: {
         // Not a known ContentLauncher event.
         break;
@@ -5448,6 +6050,54 @@ static id _Nullable DecodeEventPayloadForContentAppObserverCluster(EventId aEven
     *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
     return nil;
 }
+static id _Nullable DecodeEventPayloadForMediaFileManagementCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::MediaFileManagement;
+    switch (aEventId) {
+    case Events::SharedFilesAdded::Id: {
+        Events::SharedFilesAdded::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRMediaFileManagementClusterSharedFilesAddedEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedShort:cppValue.requestID];
+            value.requestID = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedShort:cppValue.responseID];
+            value.responseID = memberValue;
+        } while (0);
+
+        return value;
+    }
+    default: {
+        // Not a known MediaFileManagement event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForAudioControlCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::AudioControl;
+    switch (aEventId) {
+    default: {
+        // Not a known AudioControl event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
 static id _Nullable DecodeEventPayloadForZoneManagementCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
 {
     using namespace Clusters::ZoneManagement;
@@ -5471,6 +6121,24 @@ static id _Nullable DecodeEventPayloadForZoneManagementCluster(EventId aEventId,
             memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.reason)];
             value.reason = memberValue;
         } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.nodeID.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.nodeID.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.nodeID = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.endpointID.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedShort:cppValue.endpointID.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.endpointID = memberValue;
+        } while (0);
 
         return value;
     }
@@ -5492,6 +6160,24 @@ static id _Nullable DecodeEventPayloadForZoneManagementCluster(EventId aEventId,
             NSNumber * _Nonnull memberValue;
             memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.reason)];
             value.reason = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.nodeID.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.nodeID.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.nodeID = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.endpointID.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedShort:cppValue.endpointID.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.endpointID = memberValue;
         } while (0);
 
         return value;
@@ -5590,8 +6276,12 @@ static id _Nullable DecodeEventPayloadForPushAVStreamTransportCluster(EventId aE
             value.activationReason = memberValue;
         } while (0);
         do {
-            NSNumber * _Nonnull memberValue;
-            memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.containerType)];
+            NSNumber * _Nullable memberValue;
+            if (cppValue.containerType.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.containerType.Value())];
+            } else {
+                memberValue = nil;
+            }
             value.containerType = memberValue;
         } while (0);
         do {
@@ -5621,8 +6311,12 @@ static id _Nullable DecodeEventPayloadForPushAVStreamTransportCluster(EventId aE
             value.connectionID = memberValue;
         } while (0);
         do {
-            NSNumber * _Nonnull memberValue;
-            memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.containerType)];
+            NSNumber * _Nullable memberValue;
+            if (cppValue.containerType.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.containerType.Value())];
+            } else {
+                memberValue = nil;
+            }
             value.containerType = memberValue;
         } while (0);
         do {
@@ -5669,6 +6363,403 @@ static id _Nullable DecodeEventPayloadForChimeCluster(EventId aEventId, TLV::TLV
     }
     default: {
         // Not a known Chime event.
+        break;
+    }
+    }
+
+    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
+    return nil;
+}
+static id _Nullable DecodeEventPayloadForAVAnalysisCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
+{
+    using namespace Clusters::AvAnalysis;
+    switch (aEventId) {
+    case Events::AnalysisSessionStart::Id: {
+        Events::AnalysisSessionStart::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRAVAnalysisClusterAnalysisSessionStartEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedShort:cppValue.sessionID];
+            value.sessionID = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.sourceNodeId.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeId.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.sourceNodeId = memberValue;
+        } while (0);
+        do {
+            NSArray * _Nullable memberValue;
+            if (cppValue.triggeredZones.IsNull()) {
+                memberValue = nil;
+            } else {
+                { // Scope for our temporary variables
+                    auto * array_1 = [NSMutableArray new];
+                    auto iter_1 = cppValue.triggeredZones.Value().begin();
+                    while (iter_1.Next()) {
+                        auto & entry_1 = iter_1.GetValue();
+                        NSNumber * newElement_1;
+                        newElement_1 = [NSNumber numberWithUnsignedShort:entry_1];
+                        [array_1 addObject:newElement_1];
+                    }
+                    CHIP_ERROR err = iter_1.GetStatus();
+                    if (err != CHIP_NO_ERROR) {
+                        *aError = err;
+                        return nil;
+                    }
+                    memberValue = array_1;
+                }
+            }
+            value.triggeredZones = memberValue;
+        } while (0);
+
+        return value;
+    }
+    case Events::AnalysisSessionEnd::Id: {
+        Events::AnalysisSessionEnd::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRAVAnalysisClusterAnalysisSessionEndEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedShort:cppValue.sessionID];
+            value.sessionID = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.sourceNodeId.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeId.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.sourceNodeId = memberValue;
+        } while (0);
+
+        return value;
+    }
+    case Events::PerceivedContext::Id: {
+        Events::PerceivedContext::DecodableType cppValue;
+        *aError = DataModel::Decode(aReader, cppValue);
+        if (*aError != CHIP_NO_ERROR) {
+            return nil;
+        }
+
+        __auto_type * value = [MTRAVAnalysisClusterPerceivedContextEvent new];
+
+        do {
+            NSNumber * _Nonnull memberValue;
+            memberValue = [NSNumber numberWithUnsignedShort:cppValue.sessionID];
+            value.sessionID = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.sourceNodeId.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeId.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.sourceNodeId = memberValue;
+        } while (0);
+        do {
+            NSNumber * _Nullable memberValue;
+            if (cppValue.sourceStartTimestamp.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceStartTimestamp.Value()];
+            } else {
+                memberValue = nil;
+            }
+            value.sourceStartTimestamp = memberValue;
+        } while (0);
+        do {
+            NSArray * _Nullable memberValue;
+            if (cppValue.newIdentifiedContexts.HasValue()) {
+                { // Scope for our temporary variables
+                    auto * array_1 = [NSMutableArray new];
+                    auto iter_1 = cppValue.newIdentifiedContexts.Value().begin();
+                    while (iter_1.Next()) {
+                        auto & entry_1 = iter_1.GetValue();
+                        MTRAVAnalysisClusterTrackedContext * newElement_1;
+                        newElement_1 = [MTRAVAnalysisClusterTrackedContext new];
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContextID = [NSNumber numberWithUnsignedShort:entry_1.identifiedContextID];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext = [MTRDataTypeSemanticTagStruct new];
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.identifiedContext.mfgCode.IsNull()) {
+                            newElement_1.identifiedContext.mfgCode = nil;
+                        } else {
+                            newElement_1.identifiedContext.mfgCode = [NSNumber numberWithUnsignedShort:chip::to_underlying(entry_1.identifiedContext.mfgCode.Value())];
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext.namespaceID = [NSNumber numberWithUnsignedChar:entry_1.identifiedContext.namespaceID];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext.tag = [NSNumber numberWithUnsignedChar:entry_1.identifiedContext.tag];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.identifiedContext.label.HasValue()) {
+                            if (entry_1.identifiedContext.label.Value().IsNull()) {
+                                newElement_1.identifiedContext.label = nil;
+                            } else {
+                                newElement_1.identifiedContext.label = AsString(entry_1.identifiedContext.label.Value().Value());
+                                if (newElement_1.identifiedContext.label == nil) {
+                                    CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                                    *aError = err;
+                                    return nil;
+                                }
+                            }
+                        } else {
+                            newElement_1.identifiedContext.label = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.previousZone.HasValue()) {
+                            if (entry_1.previousZone.Value().IsNull()) {
+                                newElement_1.previousZone = nil;
+                            } else {
+                                newElement_1.previousZone = [NSNumber numberWithUnsignedShort:entry_1.previousZone.Value().Value()];
+                            }
+                        } else {
+                            newElement_1.previousZone = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.currentZone.HasValue()) {
+                            if (entry_1.currentZone.Value().IsNull()) {
+                                newElement_1.currentZone = nil;
+                            } else {
+                                newElement_1.currentZone = [NSNumber numberWithUnsignedShort:entry_1.currentZone.Value().Value()];
+                            }
+                        } else {
+                            newElement_1.currentZone = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.startTime = [NSNumber numberWithUnsignedInt:entry_1.startTime];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.endTime.IsNull()) {
+                            newElement_1.endTime = nil;
+                        } else {
+                            newElement_1.endTime = [NSNumber numberWithUnsignedInt:entry_1.endTime.Value()];
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+                        [array_1 addObject:newElement_1];
+                    }
+                    CHIP_ERROR err = iter_1.GetStatus();
+                    if (err != CHIP_NO_ERROR) {
+                        *aError = err;
+                        return nil;
+                    }
+                    memberValue = array_1;
+                }
+            } else {
+                memberValue = nil;
+            }
+            value.newIdentifiedContexts = memberValue;
+        } while (0);
+        do {
+            NSArray * _Nullable memberValue;
+            if (cppValue.currentIdentifiedContexts.HasValue()) {
+                { // Scope for our temporary variables
+                    auto * array_1 = [NSMutableArray new];
+                    auto iter_1 = cppValue.currentIdentifiedContexts.Value().begin();
+                    while (iter_1.Next()) {
+                        auto & entry_1 = iter_1.GetValue();
+                        MTRAVAnalysisClusterTrackedContext * newElement_1;
+                        newElement_1 = [MTRAVAnalysisClusterTrackedContext new];
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContextID = [NSNumber numberWithUnsignedShort:entry_1.identifiedContextID];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext = [MTRDataTypeSemanticTagStruct new];
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.identifiedContext.mfgCode.IsNull()) {
+                            newElement_1.identifiedContext.mfgCode = nil;
+                        } else {
+                            newElement_1.identifiedContext.mfgCode = [NSNumber numberWithUnsignedShort:chip::to_underlying(entry_1.identifiedContext.mfgCode.Value())];
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext.namespaceID = [NSNumber numberWithUnsignedChar:entry_1.identifiedContext.namespaceID];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext.tag = [NSNumber numberWithUnsignedChar:entry_1.identifiedContext.tag];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.identifiedContext.label.HasValue()) {
+                            if (entry_1.identifiedContext.label.Value().IsNull()) {
+                                newElement_1.identifiedContext.label = nil;
+                            } else {
+                                newElement_1.identifiedContext.label = AsString(entry_1.identifiedContext.label.Value().Value());
+                                if (newElement_1.identifiedContext.label == nil) {
+                                    CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                                    *aError = err;
+                                    return nil;
+                                }
+                            }
+                        } else {
+                            newElement_1.identifiedContext.label = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.previousZone.HasValue()) {
+                            if (entry_1.previousZone.Value().IsNull()) {
+                                newElement_1.previousZone = nil;
+                            } else {
+                                newElement_1.previousZone = [NSNumber numberWithUnsignedShort:entry_1.previousZone.Value().Value()];
+                            }
+                        } else {
+                            newElement_1.previousZone = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.currentZone.HasValue()) {
+                            if (entry_1.currentZone.Value().IsNull()) {
+                                newElement_1.currentZone = nil;
+                            } else {
+                                newElement_1.currentZone = [NSNumber numberWithUnsignedShort:entry_1.currentZone.Value().Value()];
+                            }
+                        } else {
+                            newElement_1.currentZone = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.startTime = [NSNumber numberWithUnsignedInt:entry_1.startTime];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.endTime.IsNull()) {
+                            newElement_1.endTime = nil;
+                        } else {
+                            newElement_1.endTime = [NSNumber numberWithUnsignedInt:entry_1.endTime.Value()];
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+                        [array_1 addObject:newElement_1];
+                    }
+                    CHIP_ERROR err = iter_1.GetStatus();
+                    if (err != CHIP_NO_ERROR) {
+                        *aError = err;
+                        return nil;
+                    }
+                    memberValue = array_1;
+                }
+            } else {
+                memberValue = nil;
+            }
+            value.currentIdentifiedContexts = memberValue;
+        } while (0);
+        do {
+            NSArray * _Nullable memberValue;
+            if (cppValue.expiredContexts.HasValue()) {
+                { // Scope for our temporary variables
+                    auto * array_1 = [NSMutableArray new];
+                    auto iter_1 = cppValue.expiredContexts.Value().begin();
+                    while (iter_1.Next()) {
+                        auto & entry_1 = iter_1.GetValue();
+                        MTRAVAnalysisClusterTrackedContext * newElement_1;
+                        newElement_1 = [MTRAVAnalysisClusterTrackedContext new];
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContextID = [NSNumber numberWithUnsignedShort:entry_1.identifiedContextID];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext = [MTRDataTypeSemanticTagStruct new];
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.identifiedContext.mfgCode.IsNull()) {
+                            newElement_1.identifiedContext.mfgCode = nil;
+                        } else {
+                            newElement_1.identifiedContext.mfgCode = [NSNumber numberWithUnsignedShort:chip::to_underlying(entry_1.identifiedContext.mfgCode.Value())];
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext.namespaceID = [NSNumber numberWithUnsignedChar:entry_1.identifiedContext.namespaceID];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.identifiedContext.tag = [NSNumber numberWithUnsignedChar:entry_1.identifiedContext.tag];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.identifiedContext.label.HasValue()) {
+                            if (entry_1.identifiedContext.label.Value().IsNull()) {
+                                newElement_1.identifiedContext.label = nil;
+                            } else {
+                                newElement_1.identifiedContext.label = AsString(entry_1.identifiedContext.label.Value().Value());
+                                if (newElement_1.identifiedContext.label == nil) {
+                                    CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                                    *aError = err;
+                                    return nil;
+                                }
+                            }
+                        } else {
+                            newElement_1.identifiedContext.label = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.previousZone.HasValue()) {
+                            if (entry_1.previousZone.Value().IsNull()) {
+                                newElement_1.previousZone = nil;
+                            } else {
+                                newElement_1.previousZone = [NSNumber numberWithUnsignedShort:entry_1.previousZone.Value().Value()];
+                            }
+                        } else {
+                            newElement_1.previousZone = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.currentZone.HasValue()) {
+                            if (entry_1.currentZone.Value().IsNull()) {
+                                newElement_1.currentZone = nil;
+                            } else {
+                                newElement_1.currentZone = [NSNumber numberWithUnsignedShort:entry_1.currentZone.Value().Value()];
+                            }
+                        } else {
+                            newElement_1.currentZone = nil;
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        newElement_1.startTime = [NSNumber numberWithUnsignedInt:entry_1.startTime];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                        if (entry_1.endTime.IsNull()) {
+                            newElement_1.endTime = nil;
+                        } else {
+                            newElement_1.endTime = [NSNumber numberWithUnsignedInt:entry_1.endTime.Value()];
+                        }
+#endif // MTR_ENABLE_PROVISIONAL
+                        [array_1 addObject:newElement_1];
+                    }
+                    CHIP_ERROR err = iter_1.GetStatus();
+                    if (err != CHIP_NO_ERROR) {
+                        *aError = err;
+                        return nil;
+                    }
+                    memberValue = array_1;
+                }
+            } else {
+                memberValue = nil;
+            }
+            value.expiredContexts = memberValue;
+        } while (0);
+
+        return value;
+    }
+    default: {
+        // Not a known AVAnalysis event.
         break;
     }
     }
@@ -5869,11 +6960,13 @@ static id _Nullable DecodeEventPayloadForUnitTestingCluster(EventId aEventId, TL
             memberValue.f = [NSNumber numberWithUnsignedChar:cppValue.arg4.f.Raw()];
             memberValue.g = [NSNumber numberWithFloat:cppValue.arg4.g];
             memberValue.h = [NSNumber numberWithDouble:cppValue.arg4.h];
+#if MTR_ENABLE_PROVISIONAL
             if (cppValue.arg4.i.HasValue()) {
                 memberValue.i = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.arg4.i.Value())];
             } else {
                 memberValue.i = nil;
             }
+#endif // MTR_ENABLE_PROVISIONAL
             value.arg4 = memberValue;
         } while (0);
         do {
@@ -5898,11 +6991,13 @@ static id _Nullable DecodeEventPayloadForUnitTestingCluster(EventId aEventId, TL
                     newElement_0.f = [NSNumber numberWithUnsignedChar:entry_0.f.Raw()];
                     newElement_0.g = [NSNumber numberWithFloat:entry_0.g];
                     newElement_0.h = [NSNumber numberWithDouble:entry_0.h];
+#if MTR_ENABLE_PROVISIONAL
                     if (entry_0.i.HasValue()) {
                         newElement_0.i = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.i.Value())];
                     } else {
                         newElement_0.i = nil;
                     }
+#endif // MTR_ENABLE_PROVISIONAL
                     [array_0 addObject:newElement_0];
                 }
                 CHIP_ERROR err = iter_0.GetStatus();
@@ -6124,9 +7219,6 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     case Clusters::IcdManagement::Id: {
         return DecodeEventPayloadForICDManagementCluster(aPath.mEventId, aReader, aError);
     }
-    case Clusters::Timer::Id: {
-        return DecodeEventPayloadForTimerCluster(aPath.mEventId, aReader, aError);
-    }
     case Clusters::OvenCavityOperationalState::Id: {
         return DecodeEventPayloadForOvenCavityOperationalStateCluster(aPath.mEventId, aReader, aError);
     }
@@ -6135,6 +7227,9 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     }
     case Clusters::LaundryDryerControls::Id: {
         return DecodeEventPayloadForLaundryDryerControlsCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::TemperatureControlledCabinetTopology::Id: {
+        return DecodeEventPayloadForTemperatureControlledCabinetTopologyCluster(aPath.mEventId, aReader, aError);
     }
     case Clusters::ModeSelect::Id: {
         return DecodeEventPayloadForModeSelectCluster(aPath.mEventId, aReader, aError);
@@ -6186,6 +7281,9 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     }
     case Clusters::ScenesManagement::Id: {
         return DecodeEventPayloadForScenesManagementCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::ThermostatMode::Id: {
+        return DecodeEventPayloadForThermostatModeCluster(aPath.mEventId, aReader, aError);
     }
     case Clusters::Groupcast::Id: {
         return DecodeEventPayloadForGroupcastCluster(aPath.mEventId, aReader, aError);
@@ -6244,6 +7342,15 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     case Clusters::ElectricalGridConditions::Id: {
         return DecodeEventPayloadForElectricalGridConditionsCluster(aPath.mEventId, aReader, aError);
     }
+    case Clusters::ElectricalAlarm::Id: {
+        return DecodeEventPayloadForElectricalAlarmCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::ElectricalDistribution::Id: {
+        return DecodeEventPayloadForElectricalDistributionCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::ElectricalProtectionAlarm::Id: {
+        return DecodeEventPayloadForElectricalProtectionAlarmCluster(aPath.mEventId, aReader, aError);
+    }
     case Clusters::DoorLock::Id: {
         return DecodeEventPayloadForDoorLockCluster(aPath.mEventId, aReader, aError);
     }
@@ -6279,6 +7386,9 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     }
     case Clusters::BallastConfiguration::Id: {
         return DecodeEventPayloadForBallastConfigurationCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::DynamicLighting::Id: {
+        return DecodeEventPayloadForDynamicLightingCluster(aPath.mEventId, aReader, aError);
     }
     case Clusters::IlluminanceMeasurement::Id: {
         return DecodeEventPayloadForIlluminanceMeasurementCluster(aPath.mEventId, aReader, aError);
@@ -6334,8 +7444,14 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     case Clusters::AmbientContextSensing::Id: {
         return DecodeEventPayloadForAmbientContextSensingCluster(aPath.mEventId, aReader, aError);
     }
+    case Clusters::AmbientSensingUnion::Id: {
+        return DecodeEventPayloadForAmbientSensingUnionCluster(aPath.mEventId, aReader, aError);
+    }
     case Clusters::ProximityRanging::Id: {
         return DecodeEventPayloadForProximityRangingCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::SmokeConcentrationMeasurement::Id: {
+        return DecodeEventPayloadForSmokeConcentrationMeasurementCluster(aPath.mEventId, aReader, aError);
     }
     case Clusters::NetworkIdentityManagement::Id: {
         return DecodeEventPayloadForNetworkIdentityManagementCluster(aPath.mEventId, aReader, aError);
@@ -6348,6 +7464,9 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     }
     case Clusters::ThreadNetworkDirectory::Id: {
         return DecodeEventPayloadForThreadNetworkDirectoryCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::CommissioningProxy::Id: {
+        return DecodeEventPayloadForCommissioningProxyCluster(aPath.mEventId, aReader, aError);
     }
     case Clusters::WakeOnLan::Id: {
         return DecodeEventPayloadForWakeOnLANCluster(aPath.mEventId, aReader, aError);
@@ -6391,6 +7510,12 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     case Clusters::ContentAppObserver::Id: {
         return DecodeEventPayloadForContentAppObserverCluster(aPath.mEventId, aReader, aError);
     }
+    case Clusters::MediaFileManagement::Id: {
+        return DecodeEventPayloadForMediaFileManagementCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::AudioControl::Id: {
+        return DecodeEventPayloadForAudioControlCluster(aPath.mEventId, aReader, aError);
+    }
     case Clusters::ZoneManagement::Id: {
         return DecodeEventPayloadForZoneManagementCluster(aPath.mEventId, aReader, aError);
     }
@@ -6411,6 +7536,9 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     }
     case Clusters::Chime::Id: {
         return DecodeEventPayloadForChimeCluster(aPath.mEventId, aReader, aError);
+    }
+    case Clusters::AvAnalysis::Id: {
+        return DecodeEventPayloadForAVAnalysisCluster(aPath.mEventId, aReader, aError);
     }
     case Clusters::CommodityTariff::Id: {
         return DecodeEventPayloadForCommodityTariffCluster(aPath.mEventId, aReader, aError);

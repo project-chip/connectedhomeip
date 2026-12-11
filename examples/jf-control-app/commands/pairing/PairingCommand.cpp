@@ -122,7 +122,7 @@ CHIP_ERROR PairingCommand::RunCommand()
                      ChipLogValueX64(anchorNodeId));
         return CHIP_ERROR_BAD_REQUEST;
     }
-    else
+    else if (!mRegularDevice.ValueOr(false))
     {
         // Skip commissioning complete for JCM and other device commissioning methods but not Anchor Administrator commissioning.
         mSkipCommissioningComplete = MakeOptional(true);
@@ -217,6 +217,9 @@ CHIP_ERROR PairingCommand::RunInternal(NodeId remoteId)
     case PairingMode::AlreadyDiscoveredByIndexWithCode:
         err = PairWithMdnsOrBleByIndexWithCode(remoteId, mIndex);
         break;
+    case PairingMode::Proxy:
+        err = CHIP_ERROR_NOT_IMPLEMENTED;
+        break;
     }
 
     return err;
@@ -286,8 +289,9 @@ CommissioningParameters PairingCommand::GetCommissioningParameters()
 
         if (!mICDSymmetricKey.HasValue())
         {
-            TEMPORARY_RETURN_IGNORED Crypto::DRBG_get_bytes(mRandomGeneratedICDSymmetricKey,
-                                                            sizeof(mRandomGeneratedICDSymmetricKey));
+            VerifyOrDieWithMsg(Crypto::DRBG_get_bytes(mRandomGeneratedICDSymmetricKey, sizeof(mRandomGeneratedICDSymmetricKey)) ==
+                                   CHIP_NO_ERROR,
+                               NotSpecified, "Failed to generate ICD symmetric key (DRBG failure)");
             mICDSymmetricKey.SetValue(ByteSpan(mRandomGeneratedICDSymmetricKey));
         }
         if (!mICDCheckInNodeId.HasValue())
@@ -640,8 +644,7 @@ static void GenerateReplyWork(intptr_t arg)
     rsp.response_bytes.size = (short unsigned int) generatedCertificate.size();
 
     call = rpcClient.ResponseStream(rsp, OnRPCTransferDone);
-    VerifyOrExit(rpcClient.ResponseStream(rsp, OnRPCTransferDone).active(),
-                 ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
+    VerifyOrExit(call.active(), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
     VerifyOrExit(CHIP_NO_ERROR == WaitForResponse(call), ChipLogError(JointFabric, "GenerateReplyWork: stream error"));
 
 exit:
@@ -682,7 +685,11 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
 {
     if (err == CHIP_NO_ERROR)
     {
-        if (!mSkipCommissioningComplete.ValueOr(false))
+        if (mRegularDevice.ValueOr(false))
+        {
+            ChipLogProgress(JointFabric, "Device (nodeId=%ld) commissioned with success", nodeId);
+        }
+        else if (!mSkipCommissioningComplete.ValueOr(false))
         {
             ChipLogProgress(JointFabric, "Anchor Administrator (nodeId=%ld) commissioned with success", nodeId);
             TEMPORARY_RETURN_IGNORED SetAnchorNodeId(nodeId);
@@ -706,26 +713,31 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
         else
         {
             OwnershipContext request;
-            Credentials::P256PublicKeySpan adminICACPKSpan;
 
             memset(&request, 0, sizeof(request));
-            request.node_id                      = nodeId;
-            request.jcm                          = mJCM.ValueOr(false);
-            JCMDeviceCommissioner & commissioner = static_cast<JCMDeviceCommissioner &>(CurrentCommissioner());
-            JCMTrustVerificationInfo & info      = commissioner.GetTrustVerificationInfo();
-            /* extract and save the public key of the peer Admin ICAC */
-            err = Credentials::ExtractPublicKeyFromChipCert(info.adminICAC.Span(), adminICACPKSpan);
-            if (err != CHIP_NO_ERROR)
+            request.node_id = nodeId;
+            request.jcm     = mJCM.ValueOr(false);
+
+            if (mJCM.ValueOr(false))
             {
-                ChipLogError(Controller, "Joint Commissioning Method Error parsing adminICAC Public Key");
-                SetCommandExitStatus(err);
-                return;
+                Credentials::P256PublicKeySpan adminICACPKSpan;
+
+                JCMDeviceCommissioner & commissioner = static_cast<JCMDeviceCommissioner &>(CurrentCommissioner());
+                JCMTrustVerificationInfo & info      = commissioner.GetTrustVerificationInfo();
+                /* extract and save the public key of the peer Admin ICAC */
+                err = Credentials::ExtractPublicKeyFromChipCert(info.adminICAC.Span(), adminICACPKSpan);
+                if (err != CHIP_NO_ERROR)
+                {
+                    ChipLogError(Controller, "Joint Commissioning Method Error parsing adminICAC Public Key");
+                    SetCommandExitStatus(err);
+                    return;
+                }
+
+                memcpy(request.trustedIcacPublicKeyB.bytes, adminICACPKSpan.data(), adminICACPKSpan.size());
+                request.trustedIcacPublicKeyB.size = Crypto::kP256_PublicKey_Length;
+
+                request.peerAdminJFAdminClusterEndpointId = info.adminEndpointId;
             }
-
-            memcpy(request.trustedIcacPublicKeyB.bytes, adminICACPKSpan.data(), adminICACPKSpan.size());
-            request.trustedIcacPublicKeyB.size = Crypto::kP256_PublicKey_Length;
-
-            request.peerAdminJFAdminClusterEndpointId = info.adminEndpointId;
 
             auto call = rpcClient.TransferOwnership(request, OnRPCTransferDone);
             if (!call.active())
@@ -739,8 +751,8 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
             err = WaitForResponse(call);
             if (err != CHIP_NO_ERROR)
             {
-                ChipLogError(JointFabric, "Joint Commissioning Method (nodeId=%ld) failed: RPC OwnershipTransfer Timeout Error",
-                             nodeId);
+                ChipLogError(JointFabric, "OwnershipTransfer (nodeId=" ChipLogFormatX64 ") failed: %" CHIP_ERROR_FORMAT,
+                             ChipLogValueX64(nodeId), err.Format());
             }
         }
     }

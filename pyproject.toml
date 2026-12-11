@@ -25,10 +25,30 @@ exclude = [
     "examples/tv-casting-app/tests/",
     # TODO(#37698)
     "docs/development_controllers/matter-repl/*.ipynb",
+    # Generated files
+    "src/controller/python/matter/clusters/CHIPClusters.py",
+    "src/controller/python/matter/clusters/Objects.py",
 ]
 
 [tool.pyright]
 reportMissingTypeStubs = "warning"
+extraPaths = ["./src/python_testing/matter_testing_infrastructure"]
+exclude = [
+    # Pyright's default excludes, which are not applied by all versions when exclude is set
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    # Build outputs, which contain copies of scripts/ and src/ under out/*/obj
+    "**/out",
+    "scripts/py_matter_yamltests/build",
+    "scripts/py_matter_idl/build",
+    "src/python_testing/matter_testing_infrastructure/build",
+    "integrations/mobly/build",
+    # Submodules
+    "examples/common/QRCode/repo",
+    "examples/common/m5stack-tft/repo",
+    "third_party",
+]
 
 [tool.ruff.lint]
 select = [
@@ -45,13 +65,19 @@ select = [
     # Check for common exception issues
     "RSE",
     # Check for common logging issues
-    "LOG",
+    "G", "LOG",
     # Check for common optimization issues
     "SLOT",
+    # Check for builtin symbols aliasing
+    "A",
+    # pyupgrade rules to update syntax to the new preferred variant
+    "UP",
 ]
 ignore = [
     "ASYNC109", # Sometimes we use "timeout" argument in async functions
     "ASYNC230", # Allow open() calls in async functions
+    "ASYNC240", # Do not force 3rd party library to handle os.path.exists()
+    "ASYNC250", # TODO: Refactor the usage of input() in async functions
     "COM812", # Do not enforce trailing commas in multi-line collections for now
     "SIM102", # Nested if statements can be more readable in some cases
     "SIM108", # Do not enforce ternary operator in place of if/else blocks

@@ -16,13 +16,42 @@
 #
 
 get_filename_component(CHIP_ROOT "${CMAKE_SOURCE_DIR}/third_party/connectedhomeip" REALPATH)
-get_filename_component(ALL_DEVICES_COMMON_DIR ${CHIP_ROOT}/examples/all-devices-app/all-devices-common REALPATH)
+
+# ALL_DEVICES_COMMON_DIR is derived from CMAKE_CURRENT_LIST_DIR (this file's own
+# directory) rather than from CHIP_ROOT.  During IDF's component requirements phase
+# cmake processes this file with CMAKE_SOURCE_DIR set to the build directory, so
+# CHIP_ROOT resolves to a non-existent build-tree path.  CMAKE_CURRENT_LIST_DIR
+# always points to the actual source location of this file.
+get_filename_component(ALL_DEVICES_COMMON_DIR "${CMAKE_CURRENT_LIST_DIR}/../../all-devices-common" REALPATH)
+
+include("${ALL_DEVICES_COMMON_DIR}/device-factory/enabled_devices.cmake")
 
 set(PRIV_INCLUDE_DIRS_LIST
                       "${CMAKE_CURRENT_LIST_DIR}"
                       "${ALL_DEVICES_COMMON_DIR}"
                       "${CHIP_ROOT}/examples/providers"
+                      "${CMAKE_CURRENT_BINARY_DIR}"  # for generated app_config/enabled_devices.h
+                      ${ALL_DEVICES_EXTRA_INCLUDE_DIRS}
 )
+
+if (CONFIG_HAVE_DISPLAY)
+    list(APPEND PRIV_INCLUDE_DIRS_LIST "${CMAKE_CURRENT_LIST_DIR}/display")
+    if (CONFIG_DISPLAY_LVGL)
+        list(APPEND PRIV_INCLUDE_DIRS_LIST
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl"
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board"
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/screens"
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/clusters"
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/devices"
+        )
+    else()
+        list(APPEND PRIV_INCLUDE_DIRS_LIST
+            "${CMAKE_CURRENT_LIST_DIR}/display/tft/screens"
+            "${CHIP_ROOT}/examples/common/screen-framework/include"
+            "${CHIP_ROOT}/examples/common/QRCode/repo/c"
+        )
+    endif()
+endif()
 
 # Keep top-level src/app files explicit to avoid pulling unrelated src/app/*.cpp.
 set(APP_TOPLEVEL_EXTRA_SRCS
@@ -30,36 +59,81 @@ set(APP_TOPLEVEL_EXTRA_SRCS
     "${CHIP_ROOT}/src/app/StorageDelegateWrapper.cpp"
 )
 
+if (CONFIG_ENABLE_MATTER_OVER_THREAD)
+    list(APPEND APP_TOPLEVEL_EXTRA_SRCS "${ALL_DEVICES_COMMON_DIR}/device/types/root-node/features/ThreadFeature.cpp")
+else()
+    list(APPEND APP_TOPLEVEL_EXTRA_SRCS "${ALL_DEVICES_COMMON_DIR}/device/types/root-node/features/WifiFeature.cpp")
+endif()
+
 set(SRC_DIRS_LIST
     "${CMAKE_CURRENT_LIST_DIR}"
     "${CHIP_ROOT}/examples/providers"
     "${CHIP_ROOT}/examples/platform/esp32/shell_extension"
-    "${CHIP_ROOT}/src/data-model-providers/codedriven"
-    "${CHIP_ROOT}/src/data-model-providers/codedriven/endpoint"
     "${CHIP_ROOT}/src/app/server"
     "${CHIP_ROOT}/src/app/persistence"
     "${CHIP_ROOT}/src/app/server-cluster"
-
-    # all-devices-common device modules
-    "${ALL_DEVICES_COMMON_DIR}/devices/boolean-state-sensor"
-    "${ALL_DEVICES_COMMON_DIR}/devices/chime"
-    "${ALL_DEVICES_COMMON_DIR}/devices/interface"
-    "${ALL_DEVICES_COMMON_DIR}/devices/occupancy-sensor"
-    "${ALL_DEVICES_COMMON_DIR}/devices/occupancy-sensor/impl"
-    "${ALL_DEVICES_COMMON_DIR}/devices/dimmable-light"
-    "${ALL_DEVICES_COMMON_DIR}/devices/dimmable-light/impl"
-    "${ALL_DEVICES_COMMON_DIR}/devices/on-off-light"
-    "${ALL_DEVICES_COMMON_DIR}/devices/root-node"
-    "${ALL_DEVICES_COMMON_DIR}/devices/soil-sensor"
-    "${ALL_DEVICES_COMMON_DIR}/devices/soil-sensor/impl"
-    "${ALL_DEVICES_COMMON_DIR}/devices/speaker"
-    "${ALL_DEVICES_COMMON_DIR}/devices/speaker/impl"
 )
 
-idf_component_register(PRIV_INCLUDE_DIRS ${PRIV_INCLUDE_DIRS_LIST}
-                       SRC_DIRS ${SRC_DIRS_LIST})
+if (CONFIG_HAVE_DISPLAY)
+    # Exactly one renderer implementation is compiled; it supplies the
+    # display/DeviceDisplay.h interface that main.cpp depends on.
+    if (CONFIG_DISPLAY_LVGL)
+        list(APPEND SRC_DIRS_LIST
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl"
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/screens"
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/clusters"
+            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/devices"
+        )
+    else()
+        list(APPEND SRC_DIRS_LIST
+            "${CMAKE_CURRENT_LIST_DIR}/display/tft"
+            "${CMAKE_CURRENT_LIST_DIR}/display/tft/screens"
+        )
+    endif()
+endif()
 
-target_sources(${COMPONENT_LIB} PRIVATE ${APP_TOPLEVEL_EXTRA_SRCS})
+# display/lvgl/board and devices/chime hold one file per board, so they are not in
+# SRC_DIRS_LIST.
+set(BOARD_SRCS)
+if (CONFIG_DISPLAY_LVGL)
+    if (CONFIG_DEVICE_TYPE_M5STACK_CORES3)
+        list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board/CoreS3DisplayBoard.cpp")
+    elseif (CONFIG_DEVICE_TYPE_ESP_MOSAICO)
+        list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board/MosaicoDisplayBoard.cpp")
+    else()
+        message(FATAL_ERROR "CONFIG_DISPLAY_LVGL is set but no DisplayBoard backend exists for this board")
+    endif()
+endif()
+
+if (CONFIG_HAVE_SPEAKER)
+    list(APPEND PRIV_INCLUDE_DIRS_LIST "${CMAKE_CURRENT_LIST_DIR}/devices/chime")
+    list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/devices/chime/TonePlayingChime.cpp")
+    if (CONFIG_DEVICE_TYPE_M5STACK_CORES3)
+        list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/devices/chime/CoreS3Chime.cpp")
+    elseif (CONFIG_DEVICE_TYPE_ESP_MOSAICO)
+        list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/devices/chime/MosaicoChime.cpp")
+    else()
+        message(FATAL_ERROR "CONFIG_HAVE_SPEAKER is set but no chime audio sink exists for this board")
+    endif()
+endif()
+
+set(BOARD_REQUIRES)
+if (CONFIG_DEVICE_TYPE_ESP_MOSAICO)
+    list(APPEND PRIV_INCLUDE_DIRS_LIST "${CMAKE_CURRENT_LIST_DIR}/board")
+    list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/board/MosaicoUsbConsole.cpp")
+    if (NOT EXISTS "$ENV{ESP_MOSAICO_BSP_PATH}/components/esp-mosaico-bsp/CMakeLists.txt")
+        message(FATAL_ERROR "The ESP-Mosaico BSP is missing. Set ESP_MOSAICO_BSP_PATH to a checkout of "
+                            "https://github.com/esp-mosaico/esp-mosaico-bsp, see the README.")
+    endif()
+    list(APPEND BOARD_REQUIRES esp-mosaico-bsp)
+endif()
+
+idf_component_register(PRIV_INCLUDE_DIRS ${PRIV_INCLUDE_DIRS_LIST}
+                       SRC_DIRS ${SRC_DIRS_LIST}
+                       PRIV_REQUIRES ${BOARD_REQUIRES})
+
+target_sources(${COMPONENT_LIB} PRIVATE ${APP_TOPLEVEL_EXTRA_SRCS} ${ALL_DEVICES_DEVICE_SOURCES} ${ALL_DEVICES_CLUSTER_SOURCES}
+               ${BOARD_SRCS})
 
 target_compile_options(${COMPONENT_LIB} PRIVATE "-DCHIP_HAVE_CONFIG_H")
 target_compile_options(${COMPONENT_LIB} PUBLIC

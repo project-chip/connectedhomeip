@@ -16,10 +16,13 @@
  *    limitations under the License.
  */
 
+#include <atomic>
+#include <cstdlib>
 #include <string>
 
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/PlatformManager.h>
+#include <platform/ScopedSignalHandler.h>
 
 #include <app/InteractionModelEngine.h>
 #include <app/clusters/network-commissioning/network-commissioning.h>
@@ -59,6 +62,10 @@
 #include <ControllerShellCommands.h>
 #endif // CHIP_DEVICE_CONFIG_ENABLE_BOTH_COMMISSIONER_AND_COMMISSIONEE
 
+#ifndef CHIP_LINUX_APP_START_COMMISSIONER_AT_BOOT
+#define CHIP_LINUX_APP_START_COMMISSIONER_AT_BOOT 1
+#endif
+
 #if defined(ENABLE_CHIP_SHELL)
 #include <CommissioneeShellCommands.h>
 #include <lib/shell/Engine.h> // nogncheck
@@ -93,6 +100,12 @@
 #if CHIP_DEVICE_CONFIG_ENABLE_BOOLEAN_STATE_CONFIGURATION_TRIGGER
 #include <app/clusters/boolean-state-configuration-server/BooleanStateConfigurationTestEventTriggerHandler.h>
 #endif
+#if CHIP_DEVICE_CONFIG_ENABLE_ELECTRICAL_ALARM_TRIGGER
+#include <app/clusters/electrical-alarm-server/ElectricalAlarmTestEventTriggerHandler.h>
+#endif
+#if CHIP_DEVICE_CONFIG_ENABLE_ELECTRICAL_PROTECTION_ALARM_TRIGGER
+#include <app/clusters/electrical-protection-alarm-server/ElectricalProtectionAlarmTestEventTriggerHandler.h>
+#endif
 #if CHIP_DEVICE_CONFIG_ENABLE_COMMODITY_PRICE_TRIGGER
 #include <app/clusters/commodity-price-server/CommodityPriceTestEventTriggerHandler.h>
 #endif
@@ -119,6 +132,9 @@
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_COMMODITY_METERING_TRIGGER
 #include <app/clusters/commodity-metering-server/CommodityMeteringTestEventTriggerHandler.h>
+#endif
+#if CHIP_DEVICE_CONFIG_ENABLE_NETWORK_IDENTITY_MANAGEMENT_TRIGGER
+#include <app/clusters/network-identity-management-server/NetworkIdentityManagementTestEventTriggerHandler.h>
 #endif
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
 #include <app/icd/server/ICDManager.h> // nogncheck
@@ -150,12 +166,13 @@
 #endif // CHIP_DEVICE_LAYER_TARGET_LINUX
 
 #if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+#include <algorithm>
 #include <inet/EndPointStateOpenThread.h>
+#include <iterator>
 #include <openthread-system.h>
 #include <openthread/instance.h>
+#include <vector>
 #endif
-
-#include <access/examples/GroupAuxiliaryAccessControlDelegate.h>
 
 using namespace chip;
 using namespace chip::ArgParser;
@@ -259,7 +276,7 @@ void InitNetworkCommissioning()
     bool isThreadEnabled = false;
 #if CHIP_APP_MAIN_HAS_THREAD_DRIVER
 #if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
-    isThreadEnabled = LinuxDeviceOptions::GetInstance().mThreadNodeId > 0;
+    isThreadEnabled = !LinuxDeviceOptions::GetInstance().mThreadArgs.empty();
 #else
     isThreadEnabled = LinuxDeviceOptions::GetInstance().mThread;
 #endif
@@ -330,6 +347,7 @@ static constexpr uint8_t kWiFiStartCheckAttempts    = WIFI_START_CHECK_ATTEMPTS;
 
 namespace {
 AppMainLoopImplementation * gMainLoopImplementation = nullptr;
+std::atomic<bool> gMainLoopStopRequested{ false };
 
 // To hold SPAKE2+ verifier, discriminator, passcode
 LinuxCommissionableDataProvider gCommissionableDataProvider;
@@ -353,6 +371,10 @@ void EventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
 
 void StopMainEventLoop()
 {
+    if (gMainLoopStopRequested.exchange(true))
+    {
+        return;
+    }
     if (gMainLoopImplementation != nullptr)
     {
         gMainLoopImplementation->SignalSafeStopMainLoop();
@@ -360,7 +382,8 @@ void StopMainEventLoop()
     else
     {
         Server::GetInstance().GenerateShutDownEvent();
-        TEMPORARY_RETURN_IGNORED SystemLayer().ScheduleLambda([]() { TEMPORARY_RETURN_IGNORED PlatformMgr().StopEventLoopTask(); });
+        CHIP_ERROR stopErr = SystemLayer().ScheduleLambda([]() { LogErrorOnFailure(PlatformMgr().StopEventLoopTask()); });
+        LogErrorOnFailure(stopErr);
     }
 }
 
@@ -373,7 +396,7 @@ void Cleanup()
     // TODO(16968): Lifecycle management of storage-using components like GroupDataProvider, etc
 }
 
-void StopSignalHandler(int /* signal */)
+void OnTerminationSignal(int /* signal */)
 {
 #if defined(ENABLE_CHIP_SHELL)
     Engine::Root().StopMainLoop();
@@ -635,6 +658,16 @@ int ChipLinuxAppInit(int argc, char * const argv[], OptionSet * customOptions,
     pthread_sigmask(SIG_BLOCK, &set, nullptr);
 #endif
 
+#if CHIP_DEVICE_LAYER_TARGET_LINUX && CHIP_DEVICE_CONFIG_ENABLE_WIFI
+    // Apply the WiFi interface name override (from --wifi=<interface>) before initializing the CHIP
+    // stack, so that ConnectivityManager picks it up instead of auto-detecting an interface.
+    if (LinuxDeviceOptions::GetInstance().mWiFiInterface.HasValue())
+    {
+        SuccessOrExit(err = DeviceLayer::ConnectivityMgrImpl().SetWiFiIfName(
+                          LinuxDeviceOptions::GetInstance().mWiFiInterface.Value().c_str()));
+    }
+#endif // CHIP_DEVICE_LAYER_TARGET_LINUX && CHIP_DEVICE_CONFIG_ENABLE_WIFI
+
     err = DeviceLayer::PlatformMgr().InitChipStack();
     SuccessOrExit(err);
 
@@ -739,13 +772,17 @@ int ChipLinuxAppInit(int argc, char * const argv[], OptionSet * customOptions,
 
 #if CHIP_ENABLE_OPENTHREAD
 #if CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
-    if (LinuxDeviceOptions::GetInstance().mThreadNodeId)
+    if (!LinuxDeviceOptions::GetInstance().mThreadArgs.empty())
     {
-        std::string nodeid  = std::to_string(LinuxDeviceOptions::GetInstance().mThreadNodeId);
-        std::string logfile = "--log-file=thread.log";
-        char * args[]       = { argv[0], logfile.data(), nodeid.data() };
+        std::vector<std::string> & threadArgs = LinuxDeviceOptions::GetInstance().mThreadArgs;
+        std::vector<char *> args;
 
-        otSysInit(MATTER_ARRAY_SIZE(args), args);
+        args.reserve(threadArgs.size() + 2);
+        args.push_back(argv[0]);
+        std::transform(threadArgs.begin(), threadArgs.end(), std::back_inserter(args),
+                       [](std::string & arg) { return arg.data(); });
+        args.push_back(nullptr); // argv[argc] must be a null pointer.
+        otSysInit(static_cast<int>(args.size() - 1), args.data());
         SuccessOrExit(err = DeviceLayer::ThreadStackMgrImpl().InitThreadStack());
         SuccessOrExit(err = DeviceLayer::ThreadStackMgrImpl().StartThreadTask());
         ChipLogProgress(NotSpecified, "Thread initialized.");
@@ -835,6 +872,7 @@ chip::CommonCaseDeviceServerInitParams & ChipLinuxDefaultServerInitParams()
 void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplementation * impl)
 {
     gMainLoopImplementation = impl;
+    gMainLoopStopRequested  = false;
 
 #if CHIP_CONFIG_TERMS_AND_CONDITIONS_REQUIRED
     if (LinuxDeviceOptions::GetInstance().tcVersion.HasValue() && LinuxDeviceOptions::GetInstance().tcRequired.HasValue())
@@ -922,6 +960,14 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     static BooleanStateConfigurationTestEventTriggerHandler sBooleanStateConfigurationTestEventTriggerHandler;
     SuccessOrDie(sTestEventTriggerDelegate.AddHandler(&sBooleanStateConfigurationTestEventTriggerHandler));
 #endif
+#if CHIP_DEVICE_CONFIG_ENABLE_ELECTRICAL_ALARM_TRIGGER
+    static ElectricalAlarmTestEventTriggerHandler sElectricalAlarmTestEventTriggerHandler;
+    SuccessOrDie(sTestEventTriggerDelegate.AddHandler(&sElectricalAlarmTestEventTriggerHandler));
+#endif
+#if CHIP_DEVICE_CONFIG_ENABLE_ELECTRICAL_PROTECTION_ALARM_TRIGGER
+    static ElectricalProtectionAlarmTestEventTriggerHandler sElectricalProtectionAlarmTestEventTriggerHandler;
+    SuccessOrDie(sTestEventTriggerDelegate.AddHandler(&sElectricalProtectionAlarmTestEventTriggerHandler));
+#endif
 #if CHIP_DEVICE_CONFIG_ENABLE_COMMODITY_PRICE_TRIGGER
     static CommodityPriceTestEventTriggerHandler sCommodityPriceTestEventTriggerHandler;
     SuccessOrDie(sTestEventTriggerDelegate.AddHandler(&sCommodityPriceTestEventTriggerHandler));
@@ -958,6 +1004,10 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     static CommodityMeteringTestEventTriggerHandler CommodityMeteringTestEventTriggerHandler;
     SuccessOrDie(sTestEventTriggerDelegate.AddHandler(&CommodityMeteringTestEventTriggerHandler));
 #endif
+#if CHIP_DEVICE_CONFIG_ENABLE_NETWORK_IDENTITY_MANAGEMENT_TRIGGER
+    static NetworkIdentityManagementTestEventTriggerHandler sNetworkIdentityManagementTestEventTriggerHandler;
+    SuccessOrDie(sTestEventTriggerDelegate.AddHandler(&sNetworkIdentityManagementTestEventTriggerHandler));
+#endif
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
     SuccessOrDie(sTestEventTriggerDelegate.AddHandler(&Server::GetInstance().GetICDManager()));
 #endif
@@ -983,12 +1033,7 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
         initParams.advertiseCommissionableIfNoFabrics = false;
     }
 
-#if CHIP_CONFIG_ENABLE_GROUPCAST
-    initParams.groupDataProvider->SetGroupcastEnabled(true);
-    static chip::Access::Examples::GroupAuxiliaryAccessControlDelegate groupAuxDelegate(initParams.groupDataProvider,
-                                                                                        &Server::GetInstance().GetFabricTable());
-    initParams.groupAuxiliaryAccessControlDelegate = &groupAuxDelegate;
-#endif
+    ResolveDeviceAttestationCredentialsProvider();
 
     // Set DAC provider before server init because Operational Credentials may snapshot
     // the provider during cluster construction.
@@ -1036,11 +1081,13 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     PrintOnboardingCodes(LinuxDeviceOptions::GetInstance().payload);
 
 #if CHIP_DEVICE_CONFIG_ENABLE_BOTH_COMMISSIONER_AND_COMMISSIONEE
+#if CHIP_LINUX_APP_START_COMMISSIONER_AT_BOOT
     ChipLogProgress(AppServer, "Starting commissioner");
     VerifyOrReturn(InitCommissioner(LinuxDeviceOptions::GetInstance().securedCommissionerPort,
                                     LinuxDeviceOptions::GetInstance().unsecuredCommissionerPort,
                                     LinuxDeviceOptions::GetInstance().commissionerFabricId) == CHIP_NO_ERROR);
     ChipLogProgress(AppServer, "Started commissioner");
+#endif // CHIP_LINUX_APP_START_COMMISSIONER_AT_BOOT
 #if defined(ENABLE_CHIP_SHELL)
     Shell::RegisterControllerCommands();
 #endif // defined(ENABLE_CHIP_SHELL)
@@ -1050,35 +1097,7 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
 
     ApplicationInit();
 
-#if CHIP_DEVICE_LAYER_TARGET_DARWIN
-#if CHIP_SYSTEM_CONFIG_USE_DISPATCH
-    auto & platformMgr = chip::DeviceLayer::PlatformMgrImpl();
-    platformMgr.RegisterSignalHandler(SIGINT, ^{
-        platformMgr.UnregisterAllSignalHandlers();
-        StopSignalHandler(SIGINT);
-    });
-
-    platformMgr.RegisterSignalHandler(SIGTERM, ^{
-        platformMgr.UnregisterAllSignalHandlers();
-        StopSignalHandler(SIGTERM);
-    });
-#else
-    // NOTE: For some reason, on Darwin, the signal handler is not called if the signal is
-    //       registered with sigaction() call and TSAN is enabled. The problem seems to be
-    //       related with the dispatch_semaphore_wait() function in the RunEventLoop() method.
-    //       If this call is commented out, the signal handler is called as expected...
-    // NOLINTBEGIN(bugprone-signal-handler)
-    signal(SIGINT, StopSignalHandler);
-    signal(SIGTERM, StopSignalHandler);
-    // NOLINTEND(bugprone-signal-handler)
-#endif
-#else
-    struct sigaction sa                        = {};
-    sa.sa_handler                              = StopSignalHandler;
-    sa.sa_flags                                = SA_RESETHAND;
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
-#endif
+    DeviceLayer::ScopedSignalHandler stopOnSignal({ SIGINT, SIGTERM }, OnTerminationSignal);
 
     // This message is used as a marker for when the application process has started.
     // See: scripts/tests/chiptest/test_definition.py
@@ -1094,22 +1113,23 @@ void ChipLinuxAppMainLoop(chip::ServerInitParams & initParams, AppMainLoopImplem
     {
         DeviceLayer::PlatformMgr().RunEventLoop();
     }
-    gMainLoopImplementation = nullptr;
+    stopOnSignal.Disarm();
+    gMainLoopStopRequested = true;
 
     ApplicationShutdown();
 
 #if defined(ENABLE_CHIP_SHELL)
     shellThread.join();
 #endif
+    gMainLoopImplementation = nullptr;
 
     Server::GetInstance().Shutdown();
 
 #if CHIP_DEVICE_CONFIG_ENABLE_BOTH_COMMISSIONER_AND_COMMISSIONEE
-    // Commissioner shutdown call shuts down entire stack, including the platform manager.
     ShutdownCommissioner();
-#else
-    DeviceLayer::PlatformMgr().Shutdown();
 #endif // CHIP_DEVICE_CONFIG_ENABLE_BOTH_COMMISSIONER_AND_COMMISSIONEE
+
+    DeviceLayer::PlatformMgr().Shutdown();
 
 #if ENABLE_TRACING
     tracing_setup.StopTracing();

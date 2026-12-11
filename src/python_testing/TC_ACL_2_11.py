@@ -52,13 +52,13 @@ from matter.interaction_model import InteractionModelError, Status
 from matter.testing.basic_composition import arls_populated
 from matter.testing.decorators import async_test_body
 from matter.testing.event_attribute_reporting import EventSubscriptionHandler
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 log = logging.getLogger(__name__)
 
 
-class TC_ACL_2_11(MatterBaseTest):
+class TC_ACL_2_11(MatterTestCommissionedDevice):
 
     def pics_TC_ACL_2_11(self) -> list[str]:
         return ['ACL.S.F01']
@@ -68,7 +68,7 @@ class TC_ACL_2_11(MatterBaseTest):
 
     def steps_TC_ACL_2_11(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning (already done) and precondition checks", is_commissioning=True),
+            TestStep(1, "Commissioning (already done) and precondition checks"),
             TestStep(2, "TH1 reads DUT Endpoint 0 AccessControl cluster CommissioningARL attribute"),
             TestStep(3, "TH1 reads DUT Endpoint 0 AccessControl cluster ARL attribute"),
             TestStep(4, "For each entry in ARL, iterate over each restriction and attempt access the restriction's ID on the Endpoint and Cluster in the ARL entry.",
@@ -171,13 +171,17 @@ class TC_ACL_2_11(MatterBaseTest):
         # end
 
         self.step(5)
-        root_node_endpoint = 0
-        root_part_list = await dev_ctrl.ReadAttribute(dut_node_id, [(root_node_endpoint, Clusters.Descriptor.Attributes.PartsList)])
-        set_of_endpoints = set(root_part_list[root_node_endpoint]
-                               [Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList])
+        ROOT_NODE_ENDPOINT = 0
+        parts_list = await self.read_single_attribute_check_success(
+            cluster=Clusters.Descriptor,
+            attribute=Clusters.Descriptor.Attributes.PartsList,
+            endpoint=ROOT_NODE_ENDPOINT)
+        set_of_endpoints = set(parts_list)
         for endpoint in set_of_endpoints:
-            ret = await dev_ctrl.ReadAttribute(dut_node_id, [(endpoint, Clusters.Descriptor.Attributes.ServerList)])
-            server_list = ret[endpoint][Clusters.Descriptor][Clusters.Descriptor.Attributes.ServerList]
+            server_list = await self.read_single_attribute_check_success(
+                cluster=Clusters.Descriptor,
+                attribute=Clusters.Descriptor.Attributes.ServerList,
+                endpoint=endpoint)
             for server in server_list:
                 cluster = Clusters.ClusterObjects.ALL_CLUSTERS[server]
                 data = await dev_ctrl.ReadAttribute(dut_node_id, [(endpoint, cluster.Attributes.GeneratedCommandList),

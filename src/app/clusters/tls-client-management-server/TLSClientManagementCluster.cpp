@@ -50,6 +50,11 @@ constexpr DataModel::AcceptedCommandEntry kAcceptedCommands[] = {
     Commands::RemoveEndpoint::kMetadataEntry,
 };
 
+constexpr CommandId kGeneratedCommands[] = {
+    Commands::ProvisionEndpointResponse::Id,
+    Commands::FindEndpointResponse::Id,
+};
+
 TLSClientManagementCluster::TLSClientManagementCluster(const Context & context, EndpointId endpointId,
                                                        TLSClientManagementDelegate & delegate, CertificateTable & certificateTable,
                                                        uint8_t maxProvisioned) :
@@ -131,6 +136,25 @@ CHIP_ERROR TLSClientManagementCluster::AcceptedCommands(const ConcreteClusterPat
     return builder.ReferenceExisting(kAcceptedCommands);
 }
 
+CHIP_ERROR TLSClientManagementCluster::GeneratedCommands(const ConcreteClusterPath & path,
+                                                         ReadOnlyBufferBuilder<CommandId> & builder)
+{
+    return builder.ReferenceExisting(kGeneratedCommands);
+}
+
+void TLSClientManagementCluster::NotifyProvisionedEndpointsChanged()
+{
+    NotifyAttributeChanged(TlsClientManagement::Attributes::ProvisionedEndpoints::Id);
+}
+
+void TLSClientManagementDelegate::NotifyProvisionedEndpointsChanged()
+{
+    if (mTLSClientManagementCluster != nullptr)
+    {
+        mTLSClientManagementCluster->NotifyProvisionedEndpointsChanged();
+    }
+}
+
 uint8_t TLSClientManagementCluster::GetMaxProvisioned() const
 {
     return mMaxProvisioned;
@@ -183,6 +207,8 @@ TLSClientManagementCluster::HandleProvisionEndpoint(CommandHandler & commandHand
     {
         return Status::ConstraintError;
     }
+
+    VerifyOrReturnError(req.port != 0, Status::ConstraintError);
 
     if (req.caid > kMaxRootCertId)
     {

@@ -15,7 +15,9 @@
 import("//build_overrides/build.gni")
 import("//build_overrides/chip.gni")
 
+import("${chip_root}/build/chip/fuzz_test.gni")
 import("${chip_root}/src/platform/device.gni")
+import("${chip_root}/src/system/system.gni")
 
 declare_args() {
   # Platform DNSsd should always be running on darwin. On Linux
@@ -96,12 +98,78 @@ if (chip_device_platform != "none") {
     }
 
     if (chip_device_platform == "linux") {
-      test_sources += [ "TestConnectivityMgr.cpp" ]
+      test_sources += [
+        "TestConnectivityMgr.cpp",
+        "TestTxtEntries.cpp",
+      ]
+      public_deps += [ "${chip_root}/src/lib/dnssd:platform_header" ]
+    }
+
+    if ((chip_device_platform == "linux" ||
+         (chip_device_platform == "darwin" && current_os != "ios")) &&
+        !chip_system_config_use_libev &&
+        (chip_system_config_use_dispatch || chip_system_config_use_sockets ||
+         chip_system_config_event_loop == "Select")) {
+      test_sources += [ "TestScopedSignalHandler.cpp" ]
     }
   }
 } else {
   import("${chip_root}/build/chip/chip_test_group.gni")
   chip_test_group("tests") {
     tests = []
+  }
+}
+
+if (enable_fuzz_test_targets) {
+  source_set("tizen_fuzzer_stubs") {
+    public = [
+      "tizen_stubs/ble/Ble.h",
+      "tizen_stubs/ble/BleUUID.h",
+      "tizen_stubs/bluetooth.h",
+      "tizen_stubs/bluetooth_internal.h",
+      "tizen_stubs/chip_support_stubs.h",
+      "tizen_stubs/glib.h",
+      "tizen_stubs/lib/core/CHIPError.h",
+      "tizen_stubs/lib/support/CHIPMemString.h",
+      "tizen_stubs/lib/support/CodeUtils.h",
+      "tizen_stubs/lib/support/Span.h",
+      "tizen_stubs/lib/support/logging/CHIPLogging.h",
+      "tizen_stubs/platform/CHIPDeviceConfig.h",
+      "tizen_stubs/platform/GLibTypeDeleter.h",
+      "tizen_stubs/platform/NetworkCommissioning.h",
+      "tizen_stubs/platform/PlatformError.h",
+      "tizen_stubs/platform/PlatformManager.h",
+      "tizen_stubs/platform/internal/DeviceNetworkInfo.h",
+      "tizen_stubs/system/SystemClock.h",
+      "tizen_stubs/tizen.h",
+      "tizen_stubs/tizen_api_stubs.h",
+      "tizen_stubs/wifi-manager.h",
+    ]
+  }
+
+  chip_fuzz_target("fuzz-tizen-ble-scan-parser") {
+    sources = [
+      "FuzzTizenBLEScanParser.cpp",
+      "tizen_stubs/tizenrt_ble_service_data.c",
+    ]
+    public_deps = [ ":tizen_fuzzer_stubs" ]
+    cflags = [ "-funsigned-char" ]
+    include_dirs = [
+      "tizen_stubs",
+      "${chip_root}/src",
+    ]
+  }
+
+  chip_fuzz_target("fuzz-tizen-wifi-manager") {
+    sources = [ "FuzzTizenWiFiManager.cpp" ]
+    defines = [
+      "CHIP_DEVICE_CONFIG_ENABLE_WIFI=1",
+      "CHIP_ENABLE_OPENTHREAD=0",
+    ]
+    public_deps = [ ":tizen_fuzzer_stubs" ]
+    include_dirs = [
+      "tizen_stubs",
+      "${chip_root}/src",
+    ]
   }
 }

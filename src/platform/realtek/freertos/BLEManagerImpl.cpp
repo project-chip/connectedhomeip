@@ -37,6 +37,10 @@
 #include <setup_payload/AdditionalDataPayloadGenerator.h>
 #endif
 
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+#include <platform/DeviceControlServer.h>
+#endif
+
 #include "bt_types.h"
 #include "gap_msg.h"
 #include "matter_ble.h"
@@ -118,14 +122,14 @@ CHIP_ERROR BLEManagerImpl::_Init()
     mServiceMode = ConnectivityManager::kCHIPoBLEServiceMode_Enabled;
 
     // Check if BLE stack is initialized
-    VerifyOrExit(!mFlags.Has(Flags::kAMEBABLEStackInitialized), err = CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrExit(!mFlags.Has(Flags::kBLEStackInitialized), err = CHIP_ERROR_INCORRECT_STATE);
 
     matter_ble_cback_register((P_MATTER_BLE_CBACK) (ble_callback_dispatcher));
 
     // Set related flags
-    mFlags.ClearAll().Set(Flags::kAdvertisingEnabled, CHIP_DEVICE_CONFIG_CHIPOBLE_ENABLE_ADVERTISING_AUTOSTART);
-    mFlags.Set(Flags::kAMEBABLEStackInitialized);
-    mFlags.Set(Flags::kAdvertisingEnabled, CHIP_DEVICE_CONFIG_CHIPOBLE_ENABLE_ADVERTISING_AUTOSTART ? true : false);
+    mFlags.ClearAll();
+    mFlags.Set(Flags::kBLEStackInitialized);
+    mFlags.Set(Flags::kAdvertisingEnabled, CHIP_DEVICE_CONFIG_CHIPOBLE_ENABLE_ADVERTISING_AUTOSTART);
     mFlags.Set(Flags::kFastAdvertisingEnabled);
 
     InitSubscribed();
@@ -521,6 +525,33 @@ void BLEManagerImpl::NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId)
     TEMPORARY_RETURN_IGNORED CloseConnection(conId);
 }
 
+void BLEManagerImpl::CheckNonConcurrentBleClosing()
+{
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    if (mState == kState_Disconnecting)
+    {
+        CHIP_ERROR err = DeviceLayer::DeviceControlServer::DeviceControlSvr().PostCloseAllBLEConnectionsToOperationalNetworkEvent();
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(DeviceLayer, "PostCloseAllBLEConnectionsToOperationalNetworkEvent failed: %" CHIP_ERROR_FORMAT,
+                         err.Format());
+        }
+    }
+#endif
+}
+
+void BLEManagerImpl::_Shutdown()
+{
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    BleLayer::Shutdown();
+
+    mFlags.ClearAll().Set(Flags::kBLEStackInitialized);
+    mServiceMode = ConnectivityManager::kCHIPoBLEServiceMode_Disabled;
+
+    PlatformMgr().ScheduleWork(DriveBLEState, 0);
+#endif
+}
+
 CHIP_ERROR BLEManagerImpl::SendIndication(BLE_CONNECTION_OBJECT conId, const ChipBleUUID * svcId, const ChipBleUUID * charId,
                                           PacketBufferHandle data)
 {
@@ -635,6 +666,11 @@ CHIP_ERROR BLEManagerImpl::StartAdvertising()
     err = ConfigureAdvertisingData();
     SuccessOrExit(err);
 
+#if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
+    err = PrepareC3CharData();
+    SuccessOrExit(err);
+#endif
+
     if (mFlags.Has(Flags::kFastAdvertisingEnabled))
     {
         mAdvertiseStartTime = System::SystemClock().GetMonotonicTimestamp();
@@ -703,7 +739,7 @@ void BLEManagerImpl::DriveBLEState()
     CHIP_ERROR err = CHIP_NO_ERROR;
 
     // Check if BLE stack is initialized
-    VerifyOrExit(mFlags.Has(Flags::kAMEBABLEStackInitialized), /* */);
+    VerifyOrExit(mFlags.Has(Flags::kBLEStackInitialized), /* */);
 
     // Start advertising if needed...
     if (mServiceMode == ConnectivityManager::kCHIPoBLEServiceMode_Enabled && mFlags.Has(Flags::kAdvertisingEnabled))
@@ -724,6 +760,15 @@ void BLEManagerImpl::DriveBLEState()
         SuccessOrExit(err);
         ChipLogProgress(DeviceLayer, "Stopped BLE Advertising");
     }
+
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+    if (mServiceMode != ConnectivityManager::kCHIPoBLEServiceMode_Enabled)
+    {
+        // TODO: shut down realtek BT
+        mFlags.ClearAll();
+        ChipLogProgress(DeviceLayer, "Shut down BLE");
+    }
+#endif
 
 exit:
     if (err != CHIP_NO_ERROR)
@@ -817,10 +862,9 @@ void BLEManagerImpl::HandleRXCharWrite(uint8_t * p_value, uint16_t len, uint8_t 
 }
 
 #if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
-void BLEManagerImpl::HandleC3CharRead(TBTCONFIG_CALLBACK_DATA * p_data)
+CHIP_ERROR BLEManagerImpl::PrepareC3CharData()
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
-    PacketBufferHandle bufferHandle;
     BitFlags<AdditionalDataFields> additionalDataFields;
     AdditionalDataPayloadGeneratorParams additionalDataPayloadParams;
 
@@ -836,18 +880,28 @@ void BLEManagerImpl::HandleC3CharRead(TBTCONFIG_CALLBACK_DATA * p_data)
     additionalDataFields.Set(AdditionalDataFields::RotatingDeviceId);
 #endif /* CHIP_ENABLE_ROTATING_DEVICE_ID && defined(CHIP_DEVICE_CONFIG_ROTATING_DEVICE_ID_UNIQUE_ID) */
 
-    err = AdditionalDataPayloadGenerator().generateAdditionalDataPayload(additionalDataPayloadParams, bufferHandle,
+    err = AdditionalDataPayloadGenerator().generateAdditionalDataPayload(additionalDataPayloadParams, c3CharDataBufferHandle,
                                                                          additionalDataFields);
-    SuccessOrExit(err);
-    p_data->msg_data.write.p_value = bufferHandle->Start();
-    p_data->msg_data.write.len     = bufferHandle->DataLength();
 
 exit:
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(DeviceLayer, "Failed to generate TLV encoded Additional Data (%s)", __func__);
     }
-    return;
+
+    return err;
+}
+
+void BLEManagerImpl::HandleC3CharRead(TBTCONFIG_CALLBACK_DATA * p_data)
+{
+    if (c3CharDataBufferHandle.IsNull())
+    {
+        ChipLogError(DeviceLayer, "C3 characteristic data is not prepared");
+        return;
+    }
+
+    p_data->msg_data.write.p_value = c3CharDataBufferHandle->Start();
+    p_data->msg_data.write.len     = c3CharDataBufferHandle->DataLength();
 }
 #endif /* CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING */
 

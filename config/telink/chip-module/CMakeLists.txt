@@ -1,5 +1,5 @@
 #
-#   Copyright (c) 2022-2024 Project CHIP Authors
+#   Copyright (c) 2022-2026 Project CHIP Authors
 #
 #   Licensed under the Apache License, Version 2.0 (the "License");
 #   you may not use this file except in compliance with the License.
@@ -24,6 +24,13 @@
 #
 
 if (CONFIG_CHIP)
+
+if (CONFIG_SECURE_PROGRAMMING AND CONFIG_CHIP_FACTORY_DATA_BUILD)
+    message(FATAL_ERROR
+        "Secure programming requires per-device factory provisioning. "
+        "Disable CONFIG_CHIP_FACTORY_DATA_BUILD and flash factory_data_ext.bin "
+        "and dac_cert_key.bin to factory_partition and dac_keypair_partition separately.")
+endif()
 
 include(ExternalProject)
 include(../../zephyr/ota-image.cmake)
@@ -56,7 +63,7 @@ endif()
 matter_add_flags(-DNL_ASSERT_USE_FLAGS_DEFAULT=1)
 
 zephyr_include_directories(${CHIP_ROOT}/src/platform/telink/)
-zephyr_include_directories(${CHIP_ROOT}/src/platform/telink/wifi/${ZEPHYR_VERSION_STRING})
+zephyr_include_directories(${CHIP_ROOT}/src/platform/telink/wifi/)
 
 zephyr_get_compile_flags(ZEPHYR_CFLAGS_C C)
 matter_add_cflags("${ZEPHYR_CFLAGS_C}")
@@ -72,6 +79,9 @@ matter_add_flags(-DMBEDTLS_USER_CONFIG_FILE=<${CONFIG_MBEDTLS_CFG_FILE}>)
 if (CONFIG_OPENTHREAD_TELINK_LIBRARY)
     set(ZEPHYR_OPENTHREAD_MODULE_DIR ${ZEPHYR_BASE}/../modules/lib/openthread_telink_lib CACHE STRING INTERNAL)
     message(STATUS "OpenThread used as precompiled Telink library, path: ${ZEPHYR_OPENTHREAD_MODULE_DIR}")
+else()
+    set(ZEPHYR_OPENTHREAD_MODULE_DIR ${ZEPHYR_BASE}/../modules/lib/openthread CACHE STRING INTERNAL)
+    message(STATUS "OpenThread used from source, path: ${ZEPHYR_OPENTHREAD_MODULE_DIR}")
 endif()
 
 if (CONFIG_CHIP_OPENTHREAD_CONFIG)
@@ -194,10 +204,29 @@ endif()
 # Define 'process_binaries' target for collecting final binary to flash
 # ==============================================================================
 
+set(ota_input_file ${PROJECT_BINARY_DIR}/${CONFIG_SIGNED_OTA_IMAGE_FILE_NAME})
+if (CONFIG_CHIP_OTA_EXTERNAL_IMAGES)
+    if (NOT CONFIG_CHIP_OTA_IMAGE_BUILD)
+        message(FATAL_ERROR "External MCU firmware requires CONFIG_CHIP_OTA_IMAGE_BUILD")
+    endif()
+    foreach(image IN LISTS CONFIG_CHIP_OTA_EXTERNAL_IMAGES)
+        get_filename_component(image "${image}" ABSOLUTE BASE_DIR ${APPLICATION_SOURCE_DIR})
+        if (NOT EXISTS "${image}" OR IS_DIRECTORY "${image}")
+            message(FATAL_ERROR "Invalid external OTA image: ${image}")
+        endif()
+        list(APPEND ota_external_images "${image}")
+    endforeach()
+    set(ota_input_file ${PROJECT_BINARY_DIR}/ota_multi_image.bin)
+    set(process_binaries_args --external-images ${ota_external_images})
+    set(process_binaries_byproducts BYPRODUCTS ${ota_input_file})
+endif()
+
 add_custom_target(
     process_binaries ALL
-    COMMAND ${Python3_EXECUTABLE} ${CHIP_ROOT}/scripts/tools/telink/process_binaries.py
+    COMMAND ${Python3_EXECUTABLE} ${CHIP_ROOT}/scripts/tools/telink/process_binaries.py ${process_binaries_args}
+    ${process_binaries_byproducts}
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
+    VERBATIM
 )
 add_dependencies(process_binaries ${ZEPHYR_FINAL_EXECUTABLE})
 
@@ -205,7 +234,7 @@ add_dependencies(process_binaries ${ZEPHYR_FINAL_EXECUTABLE})
 # Define 'build_mcuboot' target for building the MCUBoot bootloader
 # ==============================================================================
 
-if (CONFIG_BOOTLOADER_MCUBOOT AND (CONFIG_SOC_RISCV_TELINK_B9X OR CONFIG_SOC_RISCV_TELINK_TLX))
+if (CONFIG_BOOTLOADER_MCUBOOT AND (CONFIG_SOC_RISCV_TELINK_B9X OR CONFIG_SOC_FAMILY_TELINK_TLX))
     add_custom_target(build_mcuboot ALL
         COMMAND
         west build -b ${BASE_BOARD} -d build_mcuboot ${ZEPHYR_BASE}/../bootloader/mcuboot/boot/zephyr
@@ -230,15 +259,26 @@ if (CONFIG_CHIP_OTA_IMAGE_BUILD)
     endif()
 
     chip_ota_image(chip-ota-image
-        INPUT_FILES ${PROJECT_BINARY_DIR}/${CONFIG_SIGNED_OTA_IMAGE_FILE_NAME}
+        INPUT_FILES ${ota_input_file}
         OUTPUT_FILE ${PROJECT_BINARY_DIR}/${CONFIG_CHIP_OTA_IMAGE_FILE_NAME}
     )
     add_dependencies(chip-ota-image process_binaries)
 endif()
 
 # ==============================================================================
-# Define 'dfu-smp-image' target for building DFU over BT SMP image
+# DFU over BT SMP support: compile the DFUOverSMP source, common for all
+# Telink applications, and define 'dfu-smp-image' target for building
+# the DFU over BT SMP image
 # ==============================================================================
+
+if (CONFIG_MCUMGR_TRANSPORT_BT)
+    zephyr_library()
+    zephyr_library_sources(${CHIP_ROOT}/examples/platform/telink/util/src/DFUOverSMP.cpp)
+    target_include_directories(${ZEPHYR_CURRENT_LIBRARY} PRIVATE
+        ${CHIP_ROOT}/examples/platform/telink/util/include
+    )
+    zephyr_library_link_libraries(MCUBOOT_BOOTUTIL chip)
+endif()
 
 if (CONFIG_CHIP_DFU_OVER_BT_SMP_BUILD)
     file(WRITE "${PROJECT_BINARY_DIR}/empty.txt" "")

@@ -35,7 +35,9 @@ class GroupDataProvider
 public:
     using SecurityPolicy                                  = app::Clusters::GroupKeyManagement::GroupKeySecurityPolicyEnum;
     static constexpr KeysetId kIdentityProtectionKeySetId = 0;
-    static constexpr size_t kMaxListeners                 = 2;
+    // Concurrent listeners: Server::GroupDataProviderListener, GroupcastCluster,
+    // Transport::GroupPeerTable, plus one spare slot.
+    static constexpr size_t kMaxListeners = 4;
 
     struct GroupInfo
     {
@@ -142,8 +144,9 @@ public:
 
     struct GroupSession
     {
-        GroupSession()   = default;
-        GroupId group_id = kUndefinedGroupId;
+        GroupSession()     = default;
+        GroupId group_id   = kUndefinedGroupId;
+        KeysetId keyset_id = kInvalidKeysetId;
         FabricIndex fabric_index;
         SecurityPolicy security_policy;
         Crypto::SymmetricKeyContext * keyContext = nullptr;
@@ -182,7 +185,7 @@ public:
         // Logical id provided by the Administrator that configured the entry
         uint16_t keyset_id = 0;
         // Security policy to use for groups that use this keyset
-        SecurityPolicy policy = SecurityPolicy::kCacheAndSync;
+        SecurityPolicy policy = SecurityPolicy::kTrustFirst;
         // Number of keys present
         uint8_t num_keys_used = 0;
 
@@ -213,13 +216,13 @@ public:
          *
          *  @param[in] new_group  GroupInfo structure of the new group.
          */
-        virtual void OnGroupAdded(FabricIndex fabric_index, const GroupInfo & new_group) = 0;
+        virtual void OnGroupAdded(FabricIndex fabric_index, const GroupInfo & new_group) {}
         /**
          *  Callback invoked when an existing group is removed.
          *
          *  @param[in] old_group  GroupInfo structure of the removed group.
          */
-        virtual void OnGroupRemoved(FabricIndex fabric_index, const GroupInfo & old_group) = 0;
+        virtual void OnGroupRemoved(FabricIndex fabric_index, const GroupInfo & old_group) {}
         /**
          *  Callback invoked when an existing group is modified.
          *  The modifications may be any of the following:
@@ -233,6 +236,15 @@ public:
          *  @param[in] modified_group_id  ID of the modified group.
          */
         virtual void OnGroupModified(FabricIndex fabric_index, const GroupId & modified_group_id){};
+        /**
+         *  Callback invoked when a keyset is removed, or overwritten with operational keys
+         *  that share no encryption key with the previous keyset. Overlapping epoch-key
+         *  rotations do not invoke this callback so replay counters remain continuous.
+         *
+         *  @param[in] fabric_index  Fabric owning the keyset.
+         *  @param[in] keyset_id     ID of the removed or replaced keyset.
+         */
+        virtual void OnKeySetRemoved(FabricIndex fabric_index, KeysetId keyset_id) {}
     };
 
     using GroupInfoIterator    = CommonIterator<GroupInfo>;
@@ -257,7 +269,12 @@ public:
     GroupDataProvider(const GroupDataProvider &)             = delete;
     GroupDataProvider & operator=(const GroupDataProvider &) = delete;
 
-    uint16_t GetMaxGroupsPerFabric() const { return mMaxGroupsPerFabric; }
+    // TODO(#72056): Once groupcast is enabled by default, this should just return mMaxGroupsPerFabric. See GroupDataProviderImpl()
+    // constructor.
+    uint16_t GetMaxGroupsPerFabric() const
+    {
+        return static_cast<uint16_t>(IsGroupcastEnabled() ? (getMaxMembershipCount() / 2) : mMaxGroupsPerFabric);
+    }
     uint16_t GetMaxGroupKeysPerFabric() const { return mMaxGroupKeysPerFabric; }
 
     /**
@@ -296,15 +313,17 @@ public:
     // Iterators
     /**
      *  Creates an iterator that may be used to obtain the list of groups associated with the given fabric.
-     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished.
+     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished;
+     *  the use of the AutoRelease wrapper (lib/support/AutoRelease.h) is recommended.
      *  Modifying the group table during the iteration is currently not supported, and may yield unexpected behaviour.
-     *  @retval An instance of EndpointIterator on success
+     *  @retval An instance of GroupInfoIterator on success
      *  @retval nullptr if no iterator instances are available.
      */
     virtual GroupInfoIterator * IterateGroupInfo(FabricIndex fabric_index) = 0;
     /**
      *  Creates an iterator that may be used to obtain the list of (group, endpoint) pairs associated with the given fabric.
-     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished.
+     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished;
+     *  the use of the AutoRelease wrapper (lib/support/AutoRelease.h) is recommended.
      *  Modifying the group table during the iteration is currently not supported, and may yield unexpected behaviour.
      *  If you wish to iterate only the endpoints of a particular group id you can provide the optional `group_id` to do so.
      *  @retval An instance of EndpointIterator on success
@@ -325,7 +344,8 @@ public:
 
     /**
      *  Creates an iterator that may be used to obtain the list of (group, keyset) pairs associated with the given fabric.
-     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished.
+     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished;
+     *  the use of the AutoRelease wrapper (lib/support/AutoRelease.h) is recommended.
      *  Modifying the keyset mappings during the iteration is currently not supported, and may yield unexpected behaviour.
      *  @retval An instance of GroupKeyIterator on success
      *  @retval nullptr if no iterator instances are available.
@@ -356,7 +376,8 @@ public:
 
     /**
      *  Creates an iterator that may be used to obtain the list of key sets associated with the given fabric.
-     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished.
+     *  In order to release the allocated memory, the Release() method must be called after the iteration is finished;
+     *  the use of the AutoRelease wrapper (lib/support/AutoRelease.h) is recommended.
      *  Modifying the key sets table during the iteration is currently not supported, and may yield unexpected behaviour.
      *
      *  @retval An instance of KeySetIterator on success
@@ -371,37 +392,21 @@ public:
     virtual GroupSessionIterator * IterateGroupSessions(uint16_t session_id)                        = 0;
     virtual Crypto::SymmetricKeyContext * GetKeyContext(FabricIndex fabric_index, GroupId group_id) = 0;
 
-    // Listener
-    void SetListener(GroupListener * listener)
-    {
-        for (size_t i = 0; listener && (i < kMaxListeners); ++i)
-        {
-            if (nullptr == mListeners[i])
-            {
-                mListeners[i] = listener;
-                return;
-            }
-        }
-    }
-    void RemoveListener(GroupListener * listener)
-    {
-        for (size_t i = 0; listener && (i < kMaxListeners); ++i)
-        {
-            if (listener == mListeners[i])
-            {
-                mListeners[i] = nullptr;
-                return;
-            }
-        }
-    }
+    /**
+     * Registers a listener (up to kMaxListeners). Passing nullptr or an
+     * already-registered listener is a no-op; registrations beyond kMaxListeners
+     * are logged and ignored.
+     */
+    void SetListener(GroupListener * listener);
+    void RemoveListener(GroupListener * listener);
 
     void SetGroupcastEnabled(bool groupcastVal) { mGroupcastEnabled = groupcastVal; }
 
-    bool IsGroupcastEnabled() { return mGroupcastEnabled; }
+    bool IsGroupcastEnabled() const { return mGroupcastEnabled; }
 
     // Groupcast
-    virtual uint16_t getMaxMembershipCount() = 0;
-    virtual uint16_t getMaxMcastAddrCount()  = 0;
+    virtual uint16_t getMaxMembershipCount() const = 0;
+    virtual uint16_t getMaxMcastAddrCount() const  = 0;
 
     /**
      * @brief Check if a notification is needed for Auxiliary ACL changes and reset the flag.
@@ -441,6 +446,16 @@ protected:
             if (listener != nullptr)
             {
                 listener->OnGroupModified(fabric_index, modified_group_id);
+            }
+        }
+    }
+    void KeySetRemoved(FabricIndex fabric_index, KeysetId keyset_id)
+    {
+        for (auto * listener : mListeners)
+        {
+            if (listener != nullptr)
+            {
+                listener->OnKeySetRemoved(fabric_index, keyset_id);
             }
         }
     }

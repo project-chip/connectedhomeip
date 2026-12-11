@@ -21,14 +21,14 @@
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
 #   run1:
-#     app: ${CHIP_RVC_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
+#     app: ${ALL_DEVICES_APP}
+#     app-args: --discriminator 1234 --KVS kvs1 --device robotic-vacuum-cleaner --trace-to json:${TRACE_APP}.json
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
 #       --discriminator 1234
 #       --passcode 20202021
-#       --PICS examples/rvc-app/rvc-common/pics/rvc-app-pics-values
+#       --PICS examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner/pics/robotic-vacuum-cleaner-pics-values
 #       --endpoint 1
 #       --trace-to json:${TRACE_TEST_JSON}.json
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
@@ -37,17 +37,17 @@
 # === END CI TEST ARGUMENTS ===
 
 from mobly import asserts
-from modebase_cluster_check import ModeBaseClusterChecks
+from support_modules.modebase_cluster_check import ModeBaseClusterChecks
 
 import matter.clusters as Clusters
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterBaseTest, MatterTestCommissionedDevice
 from matter.testing.runner import default_matter_test_main
 
 cluster_rvcrunm_mode = Clusters.RvcRunMode
 
 
-class TC_RVCRUNM_1_2(MatterBaseTest, ModeBaseClusterChecks):
+class TC_RVCRUNM_1_2(MatterTestCommissionedDevice, ModeBaseClusterChecks):
     def __init__(self, *args):
         MatterBaseTest.__init__(self, *args)
         ModeBaseClusterChecks.__init__(self,

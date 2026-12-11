@@ -31,7 +31,6 @@
 
 #include "esp_event.h"
 #include "esp_netif.h"
-#include "esp_netif_net_stack.h"
 #include "esp_wifi.h"
 #include "nvs.h"
 
@@ -167,11 +166,6 @@ const char * ESP32Utils::WiFiModeToStr(wifi_mode_t wifiMode)
     }
 }
 
-struct netif * ESP32Utils::GetStationNetif(void)
-{
-    return GetNetif(kDefaultWiFiStationNetifKey);
-}
-
 CHIP_ERROR ESP32Utils::GetWiFiStationProvision(Internal::DeviceNetworkInfo & netInfo, bool includeCredentials)
 {
     wifi_config_t stationConfig;
@@ -186,16 +180,18 @@ CHIP_ERROR ESP32Utils::GetWiFiStationProvision(Internal::DeviceNetworkInfo & net
 
     netInfo.NetworkId              = kWiFiStationNetworkId;
     netInfo.FieldPresent.NetworkId = true;
-    memcpy(netInfo.WiFiSSID, stationConfig.sta.ssid,
-           std::min(strlen(reinterpret_cast<char *>(stationConfig.sta.ssid)) + 1, sizeof(netInfo.WiFiSSID)));
-
-    // Enforce that netInfo wifiSSID is null terminated
-    netInfo.WiFiSSID[kMaxWiFiSSIDLength] = '\0';
+    const size_t ssidLength =
+        std::min(strnlen(reinterpret_cast<const char *>(stationConfig.sta.ssid), sizeof(stationConfig.sta.ssid)),
+                 sizeof(netInfo.WiFiSSID) - 1);
+    memcpy(netInfo.WiFiSSID, stationConfig.sta.ssid, ssidLength);
+    netInfo.WiFiSSID[ssidLength] = '\0';
 
     if (includeCredentials)
     {
         static_assert(sizeof(netInfo.WiFiKey) < 255, "Our min might not fit in netInfo.WiFiKeyLen");
-        netInfo.WiFiKeyLen = static_cast<uint8_t>(std::min(strlen((char *) stationConfig.sta.password), sizeof(netInfo.WiFiKey)));
+        netInfo.WiFiKeyLen = static_cast<uint8_t>(
+            std::min(strnlen(reinterpret_cast<const char *>(stationConfig.sta.password), sizeof(stationConfig.sta.password)),
+                     sizeof(netInfo.WiFiKey)));
         memcpy(netInfo.WiFiKey, stationConfig.sta.password, netInfo.WiFiKeyLen);
     }
 
@@ -228,8 +224,10 @@ CHIP_ERROR ESP32Utils::SetWiFiStationProvision(const Internal::DeviceNetworkInfo
     memset(&wifiConfig, 0, sizeof(wifiConfig));
     memcpy(wifiConfig.sta.ssid, wifiSSID, std::min(strlen(wifiSSID) + 1, sizeof(wifiConfig.sta.ssid)));
     memcpy(wifiConfig.sta.password, netInfo.WiFiKey, std::min((size_t) netInfo.WiFiKeyLen, sizeof(wifiConfig.sta.password)));
+#ifdef CONFIG_WIFI_SCAN_ALL_CHANNEL_MODE
     wifiConfig.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     wifiConfig.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+#endif // CONFIG_WIFI_SCAN_ALL_CHANNEL_MODE
 
     // Configure the ESP WiFi interface.
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifiConfig);
@@ -286,11 +284,15 @@ CHIP_ERROR ESP32Utils::InitWiFiStack(void)
     }
 
     // Initialize the ESP WiFi layer.
-    cfg = WIFI_INIT_CONFIG_DEFAULT();
-    err = esp_wifi_init(&cfg);
-    if (err != ESP_OK)
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    if (esp_wifi_get_mode(&mode) == ESP_ERR_WIFI_NOT_INIT)
     {
-        return ESP32Utils::MapError(err);
+        cfg = WIFI_INIT_CONFIG_DEFAULT();
+        err = esp_wifi_init(&cfg);
+        if (err != ESP_OK)
+        {
+            return ESP32Utils::MapError(err);
+        }
     }
 
     err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, PlatformManagerImpl::HandleESPSystemEvent, NULL);
@@ -301,27 +303,6 @@ CHIP_ERROR ESP32Utils::InitWiFiStack(void)
     return CHIP_NO_ERROR;
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFI
-
-struct netif * ESP32Utils::GetNetif(const char * ifKey)
-{
-    struct netif * netif       = NULL;
-    esp_netif_t * netif_handle = NULL;
-    netif_handle               = esp_netif_get_handle_from_ifkey(ifKey);
-    netif                      = (struct netif *) esp_netif_get_netif_impl(netif_handle);
-    return netif;
-}
-
-bool ESP32Utils::IsInterfaceUp(const char * ifKey)
-{
-    struct netif * netif = GetNetif(ifKey);
-    return netif != NULL && netif_is_up(netif);
-}
-
-bool ESP32Utils::HasIPv6LinkLocalAddress(const char * ifKey)
-{
-    struct esp_ip6_addr if_ip6_unused;
-    return esp_netif_get_ip6_linklocal(esp_netif_get_handle_from_ifkey(ifKey), &if_ip6_unused) == ESP_OK;
-}
 
 CHIP_ERROR ESP32Utils::MapError(esp_err_t error)
 {

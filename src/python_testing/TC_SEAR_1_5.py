@@ -22,14 +22,14 @@
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
 #   run1:
-#     app: ${CHIP_RVC_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json --app-pipe /tmp/sear_1_5_fifo
+#     app: ${ALL_DEVICES_APP}
+#     app-args: --discriminator 1234 --KVS kvs1 --device robotic-vacuum-cleaner --trace-to json:${TRACE_APP}.json --app-pipe /tmp/sear_1_5_fifo
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
 #       --discriminator 1234
 #       --passcode 20202021
-#       --PICS examples/rvc-app/rvc-common/pics/rvc-app-pics-values
+#       --PICS examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner/pics/robotic-vacuum-cleaner-pics-values
 #       --endpoint 1
 #       --app-pipe /tmp/sear_1_5_fifo
 #       --trace-to json:${TRACE_TEST_JSON}.json
@@ -45,13 +45,13 @@ from mobly import asserts
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import default_matter_test_main
 
 log = logging.getLogger(__name__)
 
 
-class TC_SEAR_1_5(MatterBaseTest):
+class TC_SEAR_1_5(MatterTestCommissionedDevice):
     def __init__(self, *args):
         super().__init__(*args)
         self.endpoint = None
@@ -65,7 +65,7 @@ class TC_SEAR_1_5(MatterBaseTest):
         self.print_step(step, "Read SupportedAreas attribute")
         supported_areas = await self.read_sear_attribute_expect_success(
             endpoint=self.endpoint, attribute=Clusters.ServiceArea.Attributes.SupportedAreas)
-        log.info("SupportedAreas: %s" % supported_areas)
+        log.info("SupportedAreas: %s", supported_areas)
 
         return [a.areaID for a in supported_areas]
 
@@ -73,7 +73,7 @@ class TC_SEAR_1_5(MatterBaseTest):
         self.print_step(step, "Read SelectedAreas attribute")
         selected_areas = await self.read_sear_attribute_expect_success(
             endpoint=self.endpoint, attribute=Clusters.ServiceArea.Attributes.SelectedAreas)
-        log.info(f"SelectedAreas {selected_areas}")
+        log.info("SelectedAreas %s", selected_areas)
 
         return selected_areas
 
@@ -81,7 +81,7 @@ class TC_SEAR_1_5(MatterBaseTest):
         self.print_step(step, "Read Progress attribute")
         progress = await self.read_sear_attribute_expect_success(
             endpoint=self.endpoint, attribute=Clusters.ServiceArea.Attributes.Progress)
-        log.info(f"Progress {progress}")
+        log.info("Progress %s", progress)
 
         return progress
 
@@ -89,7 +89,7 @@ class TC_SEAR_1_5(MatterBaseTest):
         self.print_step(step, "Read CurrentArea attribute")
         current_area = await self.read_sear_attribute_expect_success(
             endpoint=self.endpoint, attribute=Clusters.ServiceArea.Attributes.CurrentArea)
-        log.info(f"CurrentArea {current_area}")
+        log.info("CurrentArea %s", current_area)
 
         return current_area
 
@@ -115,7 +115,7 @@ class TC_SEAR_1_5(MatterBaseTest):
 
         # Ensure that the device is in the correct state
         if self.is_ci:
-            self.write_to_app_pipe({"Name": "Reset"})
+            self.write_to_app_pipe({"Name": "Reset", "EndpointId": self.endpoint})
 
         supported_area_ids = await self.read_supported_areas(step=2)
         asserts.assert_true(len(supported_area_ids) > 0, "SupportedAreas is empty")
@@ -140,7 +140,7 @@ class TC_SEAR_1_5(MatterBaseTest):
                 if SelectedAreas wasn't empty, and SelectedAreas is empty"
             self.print_step("5", test_step)
             if self.is_ci:
-                self.write_to_app_pipe({"Name": "Reset"})
+                self.write_to_app_pipe({"Name": "Reset", "EndpointId": self.endpoint})
                 await self.send_single_cmd(cmd=Clusters.Objects.RvcRunMode.Commands.ChangeToMode(newMode=1),
                                            endpoint=self.endpoint)
             else:
@@ -153,7 +153,7 @@ class TC_SEAR_1_5(MatterBaseTest):
             test_step = "Manually intervene to put the device in a state that allows it to execute the SkipArea command"
             self.print_step("7", test_step)
             if self.is_ci:
-                self.write_to_app_pipe({"Name": "Reset"})
+                self.write_to_app_pipe({"Name": "Reset", "EndpointId": self.endpoint})
                 await self.send_single_cmd(cmd=Clusters.Objects.ServiceArea.Commands.SelectAreas(newAreas=[7, 1234567]),
                                            endpoint=self.endpoint)
                 await self.send_single_cmd(cmd=Clusters.Objects.RvcRunMode.Commands.ChangeToMode(newMode=1),
@@ -237,7 +237,7 @@ class TC_SEAR_1_5(MatterBaseTest):
             test_step = "Manually intervene to put the device in a state that allows it to execute the SkipArea command"
             self.print_step("18", test_step)
             if self.is_ci:
-                self.write_to_app_pipe({"Name": "Reset"})
+                self.write_to_app_pipe({"Name": "Reset", "EndpointId": self.endpoint})
                 await self.send_single_cmd(cmd=Clusters.Objects.ServiceArea.Commands.SelectAreas(newAreas=[7, 1234567]),
                                            endpoint=self.endpoint)
                 await self.send_single_cmd(cmd=Clusters.Objects.RvcRunMode.Commands.ChangeToMode(newMode=1),

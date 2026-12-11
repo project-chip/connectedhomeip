@@ -13,10 +13,11 @@
 # limitations under the License.
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
-from matter.idl.matter_idl_types import (Attribute, Bitmap, Cluster, Command, CommandQuality, ConstantEntry, DataType, Enum, Event,
-                                         EventPriority, EventQuality, Field, FieldQuality, Idl, Struct, StructQuality, StructTag)
+from matter.idl.matter_idl_types import (Attribute, AttributeQuality, Bitmap, Cluster, Command, CommandQuality, ConstantEntry,
+                                         DataType, Enum, Event, EventPriority, EventQuality, Field, FieldQuality, Idl, Struct,
+                                         StructQuality, StructTag)
 
 from .base import BaseHandler, HandledDepth
 from .context import Context, IdlPostProcessor
@@ -26,7 +27,7 @@ log = logging.getLogger(__name__)
 
 
 def _IsConformanceTagName(name: str) -> bool:
-    return name in {'mandatoryConform', 'optionalConform', 'otherwiseConform', 'provisionalConform', 'deprecateConform'}
+    return name in {'mandatoryConform', 'optionalConform', 'otherwiseConform', 'provisionalConform', 'deprecateConform', 'disallowConform', 'obsoleteConform', 'describedConform'}
 
 
 class ClusterNameHandler(BaseHandler):
@@ -76,7 +77,7 @@ class EventHandler(BaseHandler):
         elif attrs['priority'] == 'critical':
             priority = EventPriority.CRITICAL
         else:
-            raise Exception("Unknown event priority: %s" % attrs['priority'])
+            raise Exception(f"Unknown event priority: {attrs['priority']}")
 
         self._event = Event(
             priority=priority,
@@ -88,6 +89,9 @@ class EventHandler(BaseHandler):
         if attrs.get('isFabricSensitive', "false").lower() == 'true':
             self._event.qualities |= EventQuality.FABRIC_SENSITIVE
 
+        if attrs.get('optional', "false").lower() == 'true':
+            self._event.qualities |= EventQuality.OPTIONAL
+
     def GetNextProcessor(self, name: str, attrs):
         if name.lower() == 'field':
             data_type = DataType(name=attrs['type'])
@@ -96,7 +100,8 @@ class EventHandler(BaseHandler):
 
             field = Field(
                 data_type=data_type,
-                code=ParseInt(attrs['fieldId'] if 'fieldId' in attrs else attrs['id']),
+                code=ParseInt(attrs['fieldId']
+                              if 'fieldId' in attrs else attrs['id']),
                 name=attrs['name'],
                 is_list=(attrs.get('array', 'false').lower() == 'true'),
             )
@@ -136,7 +141,7 @@ class AttributeHandler(BaseHandler):
             # Modifier not currently used: fabric scoped exists on the structure itself.
             if 'modifier' in attrs:
                 if attrs['modifier'] != 'fabric-scoped':
-                    raise Exception("UNKNOWN MODIFIER: %s" % attrs['modifier'])
+                    raise Exception(f"UNKNOWN MODIFIER: {attrs['modifier']}")
 
             if ('role' in attrs) or ('privilege' in attrs):
                 role = AttrsToAccessPrivilege(attrs)
@@ -148,9 +153,18 @@ class AttributeHandler(BaseHandler):
                 else:
                     log.error("Unknown access: %r", attrs['op'])
 
+            if attrs.get('fabricSensitive', "false").lower() == 'true':
+                self._attribute.definition.qualities |= FieldQuality.FABRIC_SENSITIVE
+
             return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         if name.lower() == 'description':
             return AttributeDescriptionHandler(self.context, self._attribute)
+        if name.lower() == 'quality':
+            if attrs.get('changeOmitted', 'false').lower() == 'true':
+                self._attribute.qualities |= AttributeQuality.CHANGES_OMITTED
+            if attrs.get('persistence', '') == 'fixed':
+                self._attribute.qualities |= AttributeQuality.FIXED
+            return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         if _IsConformanceTagName(name):
             # we do not parse conformance at this point
             return BaseHandler(self.context, handled=HandledDepth.ENTIRE_TREE)
@@ -178,6 +192,9 @@ class SkipProvisioalHandler(BaseHandler):
         if _IsConformanceTagName(name):
             # we do not parse conformance at this point
             return BaseHandler(self.context, handled=HandledDepth.ENTIRE_TREE)
+        if name.lower() == 'quality':
+            # Struct field qualities such as persistence="fixed" have no IDL representation.
+            return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         return BaseHandler(self.context)
 
 
@@ -254,7 +271,8 @@ class StructHandler(BaseHandler, IdlPostProcessor):
                     found = True
 
             if not found:
-                log.error("Struct '%s' could not find cluster (code %d/0x%X)", self._struct.name, code, code)
+                log.error("Struct '%s' could not find cluster (code %d/0x%X)",
+                          self._struct.name, code, code)
 
     def EndProcessing(self):
         self.context.AddIdlPostProcessor(self)
@@ -296,7 +314,8 @@ class EnumHandler(BaseHandler, IdlPostProcessor):
                 found.add(c.code)
 
         if found != self._cluster_codes:
-            log.error("Enum '%s' could not find its clusters (codes: %r)", self._enum.name, self._cluster_codes - found)
+            log.error("Enum '%s' could not find its clusters (codes: %r)",
+                      self._enum.name, self._cluster_codes - found)
 
     def EndProcessing(self):
         self.context.AddIdlPostProcessor(self)
@@ -341,7 +360,8 @@ class BitmapHandler(BaseHandler):
                     c.bitmaps.append(self._bitmap)
                     found = True
             if not found:
-                log.error("Bitmap '%s' could not find its cluster (code %d/0x%X)", self._bitmap.name, code, code)
+                log.error("Bitmap '%s' could not find its cluster (code %d/0x%X)",
+                          self._bitmap.name, code, code)
 
     def EndProcessing(self):
         self.context.AddIdlPostProcessor(self)
@@ -355,7 +375,8 @@ class FeaturesHandler(BaseHandler):
 
     def __init__(self, context: Context, cluster: Cluster):
         super().__init__(context)
-        self._features = Bitmap(name='Feature', base_type="bitmap32", entries=[])
+        self._features = Bitmap(
+            name='Feature', base_type="bitmap32", entries=[])
         self._cluster = cluster
 
     def GetNextProcessor(self, name, attrs):
@@ -428,6 +449,9 @@ class CommandHandler(BaseHandler):
             if attrs.get('mustUseTimedInvoke', 'false') == 'true':
                 self._command.qualities |= CommandQuality.TIMED_INVOKE
 
+            if attrs.get('optional', 'false').lower() == 'true':
+                self._command.qualities |= CommandQuality.OPTIONAL
+
         else:
             self._struct.tag = StructTag.RESPONSE
             self._struct.code = ParseInt(attrs['code'])
@@ -458,7 +482,7 @@ class CommandHandler(BaseHandler):
     def GetNextProcessor(self, name: str, attrs):
         if name.lower() == 'access':
             if attrs['op'] != 'invoke':
-                raise Exception('Unknown access for %r' % self._struct)
+                raise Exception(f'Unknown access for {self._struct!r}')
 
             if self._command:
                 self._command.invokeacl = AttrsToAccessPrivilege(attrs)
@@ -472,6 +496,9 @@ class CommandHandler(BaseHandler):
             if self._command:
                 return DescriptionHandler(self.context, self._command)
             return BaseHandler(self.context, handled=HandledDepth.ENTIRE_TREE)
+        if name.lower() == 'quality':
+            # The largeMessage command quality has no IDL representation.
+            return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         if _IsConformanceTagName(name):
             # we do not parse conformance at this point
             return BaseHandler(self.context, handled=HandledDepth.ENTIRE_TREE)
@@ -501,7 +528,8 @@ class ClusterGlobalAttributeHandler(BaseHandler):
         if name.lower() == 'featurebit':
             # It is uncler what featurebits mean. likely a bitmap should be created
             # here, however only one such example exists currently: door-lock-cluster.xml
-            log.info("Ignoring featurebit tag for global attribute 0x%X (%d)", self._code, self._code)
+            log.info(
+                "Ignoring featurebit tag for global attribute 0x%X (%d)", self._code, self._code)
             return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
         return BaseHandler(self.context)
 
@@ -522,7 +550,7 @@ class ClusterGlobalAttributeHandler(BaseHandler):
 class ClusterHandler(BaseHandler):
     """Handles /configurator/cluster elements."""
 
-    def __init__(self, context: Context, idl: Optional[Idl]):
+    def __init__(self, context: Context, idl: Idl | None):
         super().__init__(context)
         self._cluster = Cluster(
             name="NAME-MISSING",
@@ -597,7 +625,8 @@ class ClusterExtensionHandler(ClusterHandler, IdlPostProcessor):
                 c.commands.extend(self._cluster.commands)
 
         if not found:
-            log.error("Could not extend cluster 0x%X (%d): cluster not found", self._cluster_code, self._cluster_code)
+            log.error("Could not extend cluster 0x%X (%d): cluster not found",
+                      self._cluster_code, self._cluster_code)
 
 
 class GlobalAttributeHandler(BaseHandler):
@@ -635,7 +664,8 @@ class GlobalHandler(BaseHandler):
             if attrs['side'].lower() == 'client':
                 # We expect to also have 'server' equivalent, so ignore client
                 # side attributes
-                log.debug("Ignoring global client-side attribute '%s'", attrs['code'])
+                log.debug(
+                    "Ignoring global client-side attribute '%s'", attrs['code'])
                 return BaseHandler(self.context, handled=HandledDepth.SINGLE_TAG)
 
             return GlobalAttributeHandler(self.context, AttrsToAttribute(attrs))

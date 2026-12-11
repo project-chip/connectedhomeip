@@ -7852,8 +7852,8 @@
                   # New feature for HRAP not finalized as of Matter 1.4 (Fall 2024)
                   - PerDeviceCredentials
               WiFiSecurityBitmap:
-                  # New bit for HRAP not finalized as of Matter 1.4 (Fall 2024)
-                  - WPA3MatterPDC
+                  # New bit for HRAP / PDC, still provisional as of Matter 1.7 (Fall 2026)
+                  - IEEE8021X
           ContentLauncher:
               SupportedProtocolsBitmap:
                   # Not present in Matter 1.4 (Fall 2024)
@@ -10998,7 +10998,7 @@
                   - ConvectionRoast
                   - Warming
                   - Proofing
-                  - Steam
+                  # Steam was added to XML much later.
           RefrigeratorAndTemperatureControlledCabinetMode:
               ModeTag:
                   - Auto
@@ -11616,6 +11616,23 @@
               # an empty bitmap.
               - Feature
 
+- release: "6F5CE96C-A805-4EAA-9459-471D88E910A4"
+  versions:
+      iOS: "27.0"
+      macOS: "27.0"
+      watchOS: "27.0"
+      tvOS: "27.0"
+  introduced:
+      enum values:
+          OvenMode:
+              ModeTag:
+                  - Steam
+  removed:
+      enums:
+          Globals:
+              # Not a data model type at all; DCL-only
+              - SoftwareVersionCertificationStatusEnum
+
 - release: "Future"
   versions: "future"
   provisional:
@@ -11633,30 +11650,102 @@
           # In-progress for Joint Fabric feature
           - JointFabricDatastore
           - JointFabricAdministrator
-          # In-progress for new groups setup
+          # In-progress for new groups setup (groupcast)
           - Groupcast
+          # In-progress for ???
+          - AVAnalysis
+          - AmbientContextSensing
+          - AmbientSensingUnion
+          - DynamicLighting
+          - ElectricalAlarm
+          - ElectricalDistribution
+          - ElectricalProtectionAlarm
+          - Humidistat
+          - NetworkIdentityManagement
+          - ProximityRanging
+          - SmokeConcentrationMeasurement
+          - WaterTankLevelMonitoring
+          # New in 1.7, needs checking
+          - MediaFileManagement
+          - AudioControl
+          - CommissioningProxy
+          - ThermostatMode
+          # Targeting 1.8?
+          - TemperatureControlledCabinetTopology
       attributes:
+          AccessControl:
+              # In-progress for new groups setup (groupcast)
+              - AuxiliaryACL
+          AccountLogin:
+              # New Oauth feature in 1.7, needs checking
+              - OAuthLoggedIn
           BasicInformation:
               # In-progress for maybe Matter 1.5
               - ConfigurationVersion
+              # In-progress for ???
+              - DeviceLocation
           BridgedDeviceBasicInformation:
               # In-progress for maybe Matter 1.5
               - ConfigurationVersion
+              # In-progress for ???
+              - DeviceLocation
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - Movable
+              - Presets
           Descriptor:
               # In-progress for maybe Matter 1.5
               - EndpointUniqueID
+          DeviceEnergyManagement:
+              # In progress for PowerRangeAdjustment feature
+              - PowerRangeAdjustment
           GeneralCommissioning:
               # In-progress for network recovery feature
               - NetworkRecoveryReason
               - RecoveryIdentifier
               # In-progress for NFC commissioning feature
               - IsCommissioningWithoutPower
+          GeneralDiagnostics:
+              # In progress for ???
+              - DeviceLoadStatus
+          GroupKeyManagement:
+              # In-progress for new groups setup (groupcast)
+              - GroupcastAdoption
+          MediaPlayback:
+              # New in 1.7, needs checking
+              - AvailableCommands
+              - ContentInfo
+          Messages:
+              # New in 1.7, needs checking
+              - SupportedMimeTypes
+              - SupportedLanguageCodes
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking
+              - PQCDeviceAttestationProfile
+          OccupancySensing:
+              # In-progress for ???
+              - PredictedOccupancy
+          PowerTopology:
+              # In-progress for ???
+              - ElectricalCircuitNodes
+          SmokeCOAlarm:
+              # In-progress for ???
+              - Unmounted
           Thermostat:
               # In-progress for Matter 1.5: Thermostat Suggestions feature
               - CurrentThermostatSuggestion
               - MaxThermostatSuggestions
               - ThermostatSuggestionNotFollowingReason
               - ThermostatSuggestions
+              # New in 1.7, needs checking, thermostat sensors feature
+              - SensorSchedule
+              - NumberOfSensorScheduleTransitions
+              - EnabledSensorHandles
+              - AvailableSensorHandles
+              - Sensors
+              # New in 1.7, needs checking, critical protection feature
+              - CriticalOverheatProtection
+              - CriticalFreezeProtection
           ThreadNetworkDiagnostics:
               # In-progress for maybe Matter 1.5
               - ExtAddress
@@ -11669,6 +11758,19 @@
               # for now just start doing that for new additions to it.
               - UnsupportedAttributeRequiringAdminPrivilege
       commands:
+          AccountLogin:
+              # New Oauth feature in 1.7, needs checking
+              - GetDeviceAuthURI
+              - GetDeviceAuthURIResponse
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - PlayPreset
+              - ContentReplicationRequest
+              - ContentReplicationResponse
+          DeviceEnergyManagement:
+              # In progress for PowerRangeAdjustment feature
+              - PowerRangeAdjustRequest
+              - CancelPowerRangeAdjustRequest
           OperationalCredentials:
               # In-progress for Matter 1.5: VID Verification feature
               - SetVIDVerificationStatement
@@ -11683,10 +11785,72 @@
               # Ideally none of UnitTesting would be exposed as public API, but
               # for now just start doing that for new additions to it.
               - TestCheckCommandFlags
+      command fields:
+          ContentLauncher:
+              LaunchURL:
+                  # New in 1.5, needs checking
+                  - playbackPreferences
+                  # New in 1.7, needs checking
+                  - contentType
+                  - contentHeaders
+                  - offsetMillisecs
+                  - queueType
+                  # nextUrl additionally does not match the spec name (nextURL), so will presumably get renamed in the XML
+                  - nextUrl
+              LaunchContent:
+                  # New in 1.7, needs checking
+                  - contentAppVendorID
+                  - contentAppProductID
+          Messages:
+              PresentMessagesRequest:
+                  # New in 1.7, needs checking
+                  - languageCode
+                  - messageURI
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking?
+              CertificateChainRequest:
+                  - cryptoProfile
+                  - segmentID
+                  - maxSegmentSize
+              CertificateChainResponse:
+                  - totalDocumentSize
+                  - nextSegmentID
       structs:
+          DeviceEnergyManagement:
+              # In progress for PowerRangeAdjustment feature
+              - PowerRangeAdjustStruct
+          ContentLauncher:
+              # New in 1.7, and the names do not match the spec names!
+              - ContentAppInfo
+              - LaunchUrlInfo
+              - ReplicationInfo
+              # New in 1.7, needs checking
+              - ContentPresetStruct
+          GeneralDiagnostics:
+              # In progress for ???
+              - DeviceLoadStruct
+          GroupKeyManagement:
+              # In-progress for new groups setup (groupcast)
+              - GroupcastAdoptionStruct
+          MediaPlayback:
+              # New in 1.7, needs checking
+              - ContentInfoStruct
+          OccupancySensing:
+              # In-progress for ???
+              - PredictedOccupancyStruct
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking?
+              - CryptoProfileChainStruct
+              - PQCDeviceAttestationProfileStruct
+          PowerTopology:
+              # In-progress for ???
+              - CircuitNodeStruct
           Thermostat:
               # In-progress for Matter 1.5: Thermostat Suggestions feature
               - ThermostatSuggestionStruct
+              # New in 1.7, needs checking, thermostat sensors feature
+              - ThermostatSensorStruct
+              - SensorScheduleTransitionStruct
           Globals:
               # In-progress for maybe Matter 1.5
               - CurrencyStruct
@@ -11702,11 +11866,27 @@
               # Waiting to see whether any compat issues arise from making this global
               - SemanticTagStruct
       struct fields:
+          AccessControl:
+              AccessControlEntryStruct:
+                  # In-progress for new groups setup (groupcast)
+                  - auxiliaryType
+          BasicInformation:
+              CapabilityMinimaStruct:
+                  # In-progress for ???
+                  - readPathsSupported
+                  - simultaneousInvocationsSupported
+                  - simultaneousWritesSupported
+                  - subscribePathsSupported
           ElectricalEnergyMeasurement:
               EnergyMeasurementStruct:
                   # In-progress for maybe Matter 1.5
                   - apparentEnergy
                   - reactiveEnergy
+          Messages:
+              MessageStruct:
+                  # New in 1.7, needs checking
+                  - languageCode
+                  - messageURI
           OperationalCredentials:
               # In-progress for Matter 1.5: VID Verification feature
               FabricDescriptorStruct:
@@ -11714,6 +11894,19 @@
               NOCStruct:
                   - vvsc
       events:
+          AccessControl:
+              # In-progress for new groups setup (groupcast)
+              - AuxiliaryAccessUpdated
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - ContentReplication
+          DeviceEnergyManagement:
+              # In progress for PowerRangeAdjustment feature
+              - PowerRangeAdjustStart
+              - PowerRangeAdjustEnd
+          Messages:
+              # New in 1.7, needs checking
+              - MessageNotPresented
           Thermostat:
               # Thermostat Events is in-progress for Matter 1.6
               - ActivePresetChange
@@ -11730,9 +11923,21 @@
                   # In-progress for maybe Matter 1.5
                   - fabricIndex
       enums:
+          AccessControl:
+              # In-progress for new groups setup (groupcast)
+              - AccessControlAuxiliaryTypeEnum
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - QueueTypeEnum
+          DoorLock:
+              # In-progress for ??? (got converted to type, but naming of values is suspect)
+              - StatusCodeEnum
           GeneralCommissioning:
               # In-progress for network recovery feature
               - NetworkRecoveryReasonEnum
+          GroupKeyManagement:
+              # In-progress for new groups setup (groupcast)
+              - GroupKeyMulticastPolicyEnum
           Globals:
               # In-progress for maybe Matter 1.5
               - LocationTag
@@ -11743,7 +11948,33 @@
               - TariffPriceTypeEnum
               - TariffUnitEnum
               - WebRTCEndReasonEnum
+              # New in 1.5?
+              - ClosureTag
+              - ClosurePanelTag
+              # Still provisional in the spec as of 1.7
+              - MediumType
+              # Not a spec name, cased wrong
+              - SemanticTagNamespaceId
+          MediaPlayback:
+              # New in 1.7, needs checking
+              - MediaType
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking
+              - AttestationCryptoProfileEnum
       enum values:
+          ContentLauncher:
+              StatusEnum:
+                  # New in 1.7, needs checking
+                  - InvalidData
+                  - AccountMismatch
+                  - ContentAppNotAvailable
+                  - ReplicationNotAllowed
+                  - ReplicationNotSupported
+                  - PresetNotFound
+          DeviceEnergyManagement:
+              # In-progress for PowerRangeAdjustment feature
+              CauseEnum:
+                  - Invalid
           ElectricalPowerMeasurement:
               # In-progress for maybe Matter 1.5
               MeasurementTypeEnum:
@@ -11754,6 +11985,12 @@
               MeasurementTypeEnum:
                   - ApparentEnergy
                   - ReactiveEnergy
+          OvenMode:
+              ModeTag:
+                  # In-progress for ???
+                  - AirFry
+                  - AirSousVide
+                  - FrozenFood
           RVCCleanMode:
               # In progress for maybe Matter 1.5
               ModeTag:
@@ -11774,22 +12011,121 @@
                   - CleaningMop
                   - FillingWaterTank
                   - UpdatingMaps
+          SmokeCOAlarm:
+              ExpressedStateEnum:
+                  # In-progress for ???
+                  - Inoperative
+          # New measurement units in progress for ???
+          #
+          # Not all of these units may make sense for all the clusters, so think
+          # about which ones we would actually expose.  We don't necessarily
+          # want to pretend that carbon dioxide concentration can be measured in
+          # decibels per meter
+          CarbonDioxideConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          CarbonMonoxideConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          FormaldehydeConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          NitrogenDioxideConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          OzoneConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          PM1ConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          PM10ConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          PM25ConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          RadonConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
+          TotalVolatileOrganicCompoundsConcentrationMeasurement:
+              MeasurementUnitEnum:
+                  - DBPM
+                  - PCFT
       bitmaps:
+          AccountLogin:
+              # New Oauth feature in 1.7, needs checking
+              - Feature
+          BooleanState:
+              # In-progress for ??
+              - Feature
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking
+              - AttestationCryptoProfileBitmap
+              - Feature
           Thermostat:
               # In-progress for Matter 1.6: Thermostat Suggestions feature
               - ThermostatSuggestionNotFollowingReasonBitmap
       bitmap values:
+          AccessControl:
+              Feature:
+                  # In-progress for new groups setup (groupcast)
+                  - Auxiliary
+          BooleanStateConfiguration:
+              Feature:
+                  # In-progress for ????
+                  - FaultEvents
+          ContentLauncher:
+              Feature:
+                  # New in 1.7, needs checking
+                  - ContentQueueing
+                  - ContentReplication
+                  - Presets
+          DeviceEnergyManagement:
+              Feature:
+                  # In progress for PowerRangeAdjustment feature
+                  - PowerRangeAdjustment
           ElectricalEnergyMeasurement:
               Feature:
                   # In-progress for Matter 1.5
                   - ApparentEnergy
                   - ReactiveEnergy
+          Messages:
+              Feature:
+                  # New in 1.7, needs checking
+                  - SpokenMessages
+                  - AudioMessages
+                  - MultiModalMessages
+              MessageControlBitmap:
+                  # New in 1.7, needs checking
+                  - SpokenMessage
+                  - AudioMessage
+          OccupancySensing:
+              Feature:
+                  # In-progress for ???
+                  - OccupancyEvent
+                  - Prediction
+          PowerTopology:
+              Feature:
+                  # In-progress for ???
+                  - ElectricalCircuit
           Thermostat:
               Feature:
                   # Thermostat Events is in-progress for Matter 1.6
                   - Events
                   # Thermostat Suggestions is in-progress for Matter 1.6
                   - ThermostatSuggestions
+                  # New in 1.7, needs checking, thermostat sensors feature
+                  - ThermostatSensors
       device types:
           # In-progress for maybe Matter 1.5
           - AudioDoorbell
@@ -11813,3 +12149,81 @@
           - VideoDoorbell
           # In-progress for Joint Fabric feature
           - JointFabricAdministrator
+          # In-progress for ???
+          - AmbientContextSensor
+          - Doorbell
+          - ElectricalCircuitBreaker
+          - ElectricalDistributionEnclosure
+          - HumidifierDehumidifier
+          - ProximityRanger
+          # New in 1.5, needs checking
+          - IrrigationSystem
+          # New in 1.7, needs checking
+          - StreamingAudioPlayer
+          - CastingAudioPlayer
+          - HumidityConditioner
+          - CommissioningByProxy
+          - ArcFaultCircuitInterrupter
+          - ElectricalSurgeProtector
+          - ResidualCurrentCircuitBreaker
+          - AuxiliaryLoadSwitch
+          # In progress as of 1.7, not finalized yet.
+          - AVAnalysisNode
+  removed:
+      clusters:
+          # For unit tests only, does not need to be in our API.
+          - TestHiddenManufacturerSpecific
+      attributes:
+          # COREMODES feature is not allowed on these clusters in the spec, but the SDK XML is wrong.
+          DeviceEnergyManagementMode:
+              - CoreModeTags
+          DishwasherMode:
+              - CoreModeTags
+          EnergyEVSEMode:
+              - CoreModeTags
+          LaundryWasherMode:
+              - CoreModeTags
+          MicrowaveOvenMode:
+              - CoreModeTags
+          OvenMode:
+              - CoreModeTags
+          RefrigeratorAndTemperatureControlledCabinetMode:
+              - CoreModeTags
+          RVCCleanMode:
+              - CoreModeTags
+          RVCRunMode:
+              - CoreModeTags
+          WaterHeaterMode:
+              - CoreModeTags
+      commands:
+          # COREMODES feature is not allowed on these clusters in the spec, but the SDK XML is wrong.
+          DeviceEnergyManagementMode:
+              - ChangeToModeByCoreTag
+          DishwasherMode:
+              - ChangeToModeByCoreTag
+          EnergyEVSEMode:
+              - ChangeToModeByCoreTag
+          LaundryWasherMode:
+              - ChangeToModeByCoreTag
+          MicrowaveOvenMode:
+              - ChangeToModeByCoreTag
+          OvenMode:
+              - ChangeToModeByCoreTag
+          RefrigeratorAndTemperatureControlledCabinetMode:
+              - ChangeToModeByCoreTag
+          RVCCleanMode:
+              - ChangeToModeByCoreTag
+          RVCRunMode:
+              - ChangeToModeByCoreTag
+          WaterHeaterMode:
+              - ChangeToModeByCoreTag
+      enums:
+          Globals:
+              # Not a data model type at all; DCL-only
+              - CertificationTypeEnum
+      bitmaps:
+          # COREMODES feature is not allowed on these clusters in the spec, but the SDK XML is wrong.
+          RVCCleanMode:
+              - Feature
+          RVCRunMode:
+              - Feature

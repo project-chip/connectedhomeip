@@ -32,16 +32,22 @@
 #       --debug
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 13 seconds.
+#     tags: [slow]
 #   run2: # tests PASE connection using manual code (12.1 only)
 #     app: ${CHIP_LOCK_APP}
 #     app-args: --discriminator 1234 --KVS kvs1
-#     script-args: --storage-path admin_storage.json --manual-code 10054912339
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --manual-code 10054912339
 #     factory-reset: true
 #     quiet: true
 #   run3: # tests PASE connection using QR code (12.1 only)
 #     app: ${CHIP_LOCK_APP}
 #     app-args: --discriminator 1234 --KVS kvs1
-#     script-args: --storage-path admin_storage.json --qr-code MT:-24J0Q1212-10648G00
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --qr-code MT:-24J0Q1212-10648G00
 #     factory-reset: true
 #     quiet: true
 #   run4: # tests PASE connection using discriminator and passcode (12.1 only)
@@ -84,7 +90,8 @@
 #   run8: # Tests reusing storage from run7 (i.e. factory-reset=false)
 #     app: ${CHIP_LOCK_APP}
 #     app-args: --discriminator 1234 --KVS kvs1
-#     script-args: --storage-path admin_storage.json
+#     script-args: >
+#       --storage-path admin_storage.json
 #     factory-reset: false
 #     quiet: true
 #   run9: # Test using the generated attribute wildcard file from previous run
@@ -126,18 +133,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run13: # Tests against chip-rvc app
-#     app: ${CHIP_RVC_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
-#     script-args: >
-#       --storage-path admin_storage.json
-#       --manual-code 10054912339
-#       --PICS src/app/tests/suites/certification/ci-pics-values
-#       --trace-to json:${TRACE_TEST_JSON}.json
-#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
-#     factory-reset: true
-#     quiet: true
-#   run14: # Tests against network-management-app
+#   run13: # Tests against network-management-app
 #     app: ${NETWORK_MANAGEMENT_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
@@ -148,7 +144,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run15: # Tests against lighting-app-data-mode-no-unique-id
+#   run14: # Tests against lighting-app-data-mode-no-unique-id
 #     app: ${LIGHTING_APP_NO_UNIQUE_ID}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
@@ -159,7 +155,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run16: # Tests against all-devices-app - default (contactsensor)
+#   run15: # Tests against all-devices-app - default (contactsensor)
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -172,12 +168,70 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run17: # Tests against all-devices-app - on/off light
+#   run16: # Tests against all-devices-app - on/off light
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
 #       --KVS kvs1
 #       --device on-off-light
+#       --groupcast
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --manual-code 10054912339
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
+#   run17: # Tests against all-devices-app - wildcard (all leaf devices)
+#     app: ${ALL_DEVICES_APP}
+#     app-args: >
+#       --discriminator 1234
+#       --KVS kvs1
+#       --device "*"
+#       --groupcast
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --manual-code 10054912339
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
+#     # Takes about 16 seconds.
+#     tags: [slow]
+#   run18: # Tests against all-devices-app - bridged wildcard (all leaf devices bridged)
+#     app: ${ALL_DEVICES_APP}
+#     app-args: >
+#       --discriminator 1234
+#       --KVS kvs1
+#       --device aggregator:1
+#       --device "*,parent=1,bridged"
+#       --groupcast
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --manual-code 10054912339
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
+#     # Takes about 18 seconds.
+#     tags: [slow]
+#   run19: # Tests against electrical-protection-app
+#     app: ${ELECTRICAL_PROTECTION_APP}
+#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --manual-code 10054912339
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
+#   run20: # Tests against camera-app
+#     app: ${CAMERA_APP}
+#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --manual-code 10054912339
@@ -190,8 +244,9 @@
 
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 import matter.clusters as Clusters
 import matter.clusters.ClusterObjects
@@ -210,8 +265,10 @@ from matter.testing.global_attribute_ids import (AttributeIdType, ClusterIdType,
 from matter.testing.problem_notices import AttributePathLocation, ClusterPathLocation, CommandPathLocation, UnknownProblemLocation
 from matter.testing.runner import TestStep, default_matter_test_main
 from matter.testing.taglist_and_topology_test import (create_device_type_list_for_root, create_device_type_lists,
-                                                      find_tag_list_problems, find_tree_roots, flat_list_ok,
-                                                      get_direct_children_of_root, parts_list_problems, separate_endpoint_types)
+                                                      create_topology_problem, find_tag_list_problems, find_tree_roots,
+                                                      get_all_descendants, get_direct_children, parts_list_problems,
+                                                      separate_endpoint_types, validate_flat_endpoints,
+                                                      validate_parts_and_device_type_lists, validate_root_parts_list)
 from matter.tlv import uint
 
 log = logging.getLogger(__name__)
@@ -290,6 +347,9 @@ def check_no_duplicates(obj: Any) -> None:
 
 
 class TC_DeviceBasicComposition(BasicCompositionTests):
+    # Large wildcard priming + ACL churn are disabled for composition / multi-app CI matrix.
+    disable_wildcard_subscription = True
+
     @async_test_body
     async def setup_class(self):
         super().setup_class()
@@ -358,7 +418,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                 Clusters.Groups in self.endpoints[ep_id]
                 for ep_id in self.endpoints if ep_id != 0
             )
-            log.info(f"has_groups_server: {has_groups_server}, has_groupcast_listener: {has_groupcast_listener}")
+            log.info("has_groups_server: %s, has_groupcast_listener: %s", has_groups_server, has_groupcast_listener)
             if has_groups_server and not has_groupcast_listener:
                 self.record_error(self.get_test_name(), location=AttributePathLocation(endpoint_id=0),
                                   problem="Groups server found on an endpoint but Groupcast cluster with Listener "
@@ -372,7 +432,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                 Clusters.Binding in self.endpoints[ep_id]
                 for ep_id in self.endpoints if ep_id != 0
             )
-            log.info(f"has_binding_server: {has_binding_server}, has_groupcast_sender: {has_groupcast_sender}")
+            log.info("has_binding_server: %s, has_groupcast_sender: %s", has_binding_server, has_groupcast_sender)
             if has_binding_server and not has_groupcast_sender:
                 self.record_error(self.get_test_name(), location=AttributePathLocation(endpoint_id=0),
                                   problem="Binding server found on an endpoint but Groupcast cluster with Sender "
@@ -394,7 +454,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         success = True
         for endpoint_id, endpoint in self.endpoints.items():
             has_descriptor = (Clusters.Descriptor in endpoint)
-            log.info(f"Checking descriptor on Endpoint {endpoint_id}: {'found' if has_descriptor else 'not_found'}")
+            log.info("Checking descriptor on Endpoint %s: %s", endpoint_id, 'found' if has_descriptor else 'not_found')
             if not has_descriptor:
                 self.record_error(self.get_test_name(), location=AttributePathLocation(endpoint_id=endpoint_id, cluster_id=Clusters.Descriptor.id),
                                   problem=f"Did not find a descriptor on endpoint {endpoint_id}", spec_location="Base Cluster Requirements for Matter")
@@ -473,8 +533,9 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
 
                     has_attribute = (req_attribute.id in cluster)
                     location = AttributePathLocation(endpoint_id, cluster_id, req_attribute.id)
-                    log.debug(
-                        f"Checking for mandatory global {attribute_string} on {location.as_cluster_string(self.cluster_mapper)}: {'found' if has_attribute else 'not_found'}")
+                    log.debug("Checking for mandatory global %s on %s: %s",
+                              attribute_string, location.as_cluster_string(self.cluster_mapper),
+                              'found' if has_attribute else 'not_found')
 
                     # Check attribute is actually present
                     if not has_attribute:
@@ -512,8 +573,9 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                         has_attribute = attribute_id in cluster
 
                         attribute_string = self.cluster_mapper.get_attribute_string(cluster_id, attribute_id)
-                        log.debug(
-                            f"Checking presence of claimed supported {attribute_string} on {location.as_cluster_string(self.cluster_mapper)}: {'found' if has_attribute else 'not_found'}")
+                        log.debug("Checking presence of claimed supported %s on %s: %s",
+                                  attribute_string, location.as_cluster_string(self.cluster_mapper),
+                                  'found' if has_attribute else 'not_found')
 
                         if not has_attribute:
                             # Check if this is a write-only attribute by trying to read it.
@@ -556,8 +618,9 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         mei_range_min = 0x0001_0000
         for endpoint_id, endpoint in self.endpoints_tlv.items():
             for cluster_id, cluster in endpoint.items():
-                globals = [a for a in cluster[GlobalAttributeIds.ATTRIBUTE_LIST_ID] if a >= global_range_min and a < mei_range_min]
-                unexpected_globals = sorted(set(globals) - set(allowed_globals))
+                endpoint_globals = filter(lambda a: a >= global_range_min and a < mei_range_min,
+                                          cluster[GlobalAttributeIds.ATTRIBUTE_LIST_ID])
+                unexpected_globals = sorted(set(endpoint_globals) - set(allowed_globals))
                 for unexpected in unexpected_globals:
                     location = AttributePathLocation(endpoint_id=endpoint_id, cluster_id=cluster_id, attribute_id=unexpected)
                     self.record_error(self.get_test_name(), location=location,
@@ -731,6 +794,12 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                 if cluster_id not in matter.clusters.ClusterObjects.ALL_CLUSTERS:
                     continue
                 feature_map = cluster[GlobalAttributeIds.FEATURE_MAP_ID]
+                if isinstance(feature_map, ValueDecodeFailure):
+                    location = AttributePathLocation(endpoint_id, cluster_id, GlobalAttributeIds.FEATURE_MAP_ID)
+                    self.record_error(self.get_test_name(), location=location,
+                                      problem=f"Found a failure to read/decode FEATURE_MAP on {location.as_cluster_string(self.cluster_mapper)}")
+                    success = False
+                    continue
                 feature_mask = 0
                 try:
                     feature_map_enum = matter.clusters.ClusterObjects.ALL_CLUSTERS[cluster_id].Bitmaps.Feature
@@ -819,59 +888,46 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         self.print_step(1, "Wildcard read of device - already done")
 
         self.print_step(2, "Verify the Descriptor cluster PartsList on endpoint 0 exactly lists all the other (non-0) endpoints on the DUT")
-        parts_list_0 = self.endpoints[0][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]
-        cluster_id = Clusters.Descriptor.id
-        attribute_id = Clusters.Descriptor.Attributes.PartsList.attribute_id
-        location = AttributePathLocation(endpoint_id=0, cluster_id=cluster_id, attribute_id=attribute_id)
-        if len(self.endpoints.keys()) != len(set(self.endpoints.keys())):
-            self.record_error(self.get_test_name(), location=location,
-                              problem='duplicate endpoint ids found in the returned data', spec_location="PartsList Attribute")
-            self.fail_current_test()
-
-        if len(parts_list_0) != len(set(parts_list_0)):
-            self.record_error(self.get_test_name(), location=location,
-                              problem='Duplicate endpoint ids found in the parts list on ep0', spec_location="PartsList Attribute")
-            self.fail_current_test()
-
-        expected_parts = set(self.endpoints.keys())
-        expected_parts.remove(0)
-        if set(parts_list_0) != expected_parts:
-            self.record_error(self.get_test_name(), location=location,
-                              problem='EP0 Descriptor parts list does not match the set of returned endpoints', spec_location="PartsList Attribute")
-            self.fail_current_test()
+        problems = validate_root_parts_list(self.endpoints, self.get_test_name())
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("Problems with root endpoint")
 
         self.print_step(
             3, "For each endpoint on the DUT (including EP 0), verify the PartsList in the Descriptor cluster on that endpoint does not include itself")
-        for endpoint_id, endpoint in self.endpoints.items():
-            if endpoint_id in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
-                location = AttributePathLocation(endpoint_id=endpoint_id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem=f"Endpoint {endpoint_id} parts list includes itself", spec_location="PartsList Attribute")
-                self.fail_current_test()
+        problems = []
+        for ep in self.endpoints:
+            problems.extend(validate_parts_and_device_type_lists(ep, self.endpoints, self.get_test_name()))
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test(
+                "Problems with one or more endpoints not having partsList attributes or containing themselves in their own partsList")
 
         self.print_step(4, "Separate endpoints into flat and tree style")
-        flat, tree = separate_endpoint_types(self.endpoints)
+        _, tree = separate_endpoint_types(self.endpoints)
 
         self.print_step(5, "Check for cycles in the tree endpoints")
-        part_list_errors = parts_list_problems(tree, self.endpoints)
-        if len(part_list_errors) != 0:
-            for id in part_list_errors:
-                location = AttributePathLocation(endpoint_id=id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem=f"Endpoint {id} parts list includes a cycle or endpoint with multiple paths to the root or non-existent endpoint", spec_location="PartsList Attribute")
+
+        problems = []
+        for ep in tree:
+            if ep in get_all_descendants(ep, self.endpoints):
+                problems.append(create_topology_problem(
+                    ep, "Endpoint appears in its descendants, indicates a cycle", self.get_test_name()))
+        if problems:
+            self.problems.extend(problems)
             self.fail_current_test()
 
         self.print_step(6, "Check flat lists include all sub ids")
-        ok = True
-        for endpoint_id in flat:
-            # ensure that every sub-id in the parts list is included in the parent
-            if not flat_list_ok(endpoint_id, self.endpoints):
-                location = AttributePathLocation(endpoint_id=endpoint_id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem='Flat parts list does not exactly match sub-parts', spec_location='Endpoint composition')
-                ok = False
-        if not ok:
-            self.fail_current_test()
+        problems = validate_flat_endpoints(self.endpoints, self.get_test_name())
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("One or more problems found on flat endpoints")
+
+        # Try to create the endpoint tree and if problems arise, report them
+        problems = parts_list_problems(self.endpoints, self.get_test_name())
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("Problems with endpoint tree")
 
     def test_TC_PS_3_1(self):
         BRIDGED_NODE_DEVICE_TYPE_ID = 0x13
@@ -941,7 +997,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                                          [Clusters.Descriptor.Attributes.DeviceTypeList]]
             parts_list[endpoint_id] = endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]
 
-        bridged_nodes = [id for (id, dev_type) in device_types.items() if BRIDGED_NODE_DEVICE_TYPE_ID in dev_type]
+        bridged_nodes = [_id for (_id, dev_type) in device_types.items() if BRIDGED_NODE_DEVICE_TYPE_ID in dev_type]
 
         for endpoint_id in bridged_nodes:
             if Clusters.PowerSource not in self.endpoints[endpoint_id]:
@@ -980,11 +1036,33 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             self.fail_current_test("power source EndpointList attribute is incorrect")
 
     def test_TC_DESC_2_2(self):
+        CONTENT_APP_DEVICE_TYPE = 0x0024
+        BRIDGED_NODE_DEVICE_TYPE = 0x0013
+        AGGREGATOR_DEVICE_TYPE = 0x000e
+
         self.print_step(0, "Wildcard read of device - already done")
 
         self.print_step(
             1, "Identify all endpoints that are roots of a tree-composition. Omit any endpoints that include the Content App device type.")
         _, tree = separate_endpoint_types(self.endpoints)
+        # remove any endpoint with content app device type
+        tree = [
+            ep for ep in tree
+            if all(
+                d.deviceType != CONTENT_APP_DEVICE_TYPE
+                for d in self.endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]
+            )
+        ]
+
+        # Add bridged nodes that are not aggregators themselves and with non-empty PartsLists to `tree`. Unlike aggregators
+        # (whose bridged-node children carry NodeLabel), child endpoints of a bridged node need TagList disambiguation.
+        # The `find_tree_roots` works with flat endpoints.
+        for endpoint_id, endpoint in self.endpoints.items():
+            if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
+                    all(d.deviceType != AGGREGATOR_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
+                    endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
+                tree.append(endpoint_id)
+
         roots = find_tree_roots(tree, self.endpoints)
 
         self.print_step(
@@ -1007,7 +1085,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         record_problems(problems)
 
         self.print_step(2, "Identify all the direct children of the root node endpoint")
-        root_direct_children = get_direct_children_of_root(self.endpoints)
+        root_direct_children = get_direct_children(0, self.endpoints)
         self.print_step(
             2.1, "Go through each of the direct children of the root node and add their endpoint IDs to a list of device types based on the DeviceTypes list")
         device_types = create_device_type_list_for_root(root_direct_children, self.endpoints)
@@ -1059,23 +1137,10 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         ROOT_NODE_DEVICE_TYPE = 0x0016
         SECONDARY_NETWORK_INTERFACE_DEVICE_TYPE = 0x0019
 
-        COMMON_AREA_NAMESPACE_ID = 0x10
-        COMMON_CLOSURE_NAMESPACE_NAMESPACE_ID = 0x01
-        COMMON_COMPASS_DIRECTION_NAMESPACE_ID = 0x02
-        COMMON_COMPASS_LOCATION_NAMESPACE_ID = 0x03
-        COMMON_DIRECTION_NAMESPACE_ID = 0x04
-        COMMON_LANDMARK_NAMESPACE_ID = 0x11
-        COMMON_LEVEL_NAMESPACE_ID = 0x05
-        COMMON_LOCATION_NAMESPACE_ID = 0x06
-        COMMON_NUMBERNAME_SPACE_ID = 0x07
-        COMMON_POSITION_NAMESPACE_ID = 0x08
-        COMMON_RELATIVE_POSITION_ID = 0x12
-        ELECTRICAL_MEASUREMENT_NAMESPACE_ID = 0x0A
-        LAUNDRY_NAMESPACE_ID = 0x0E
-        POWER_SOURCE_NAMESPACE_ID = 0x0F
-        REFRIGERATOR_NAMESPACE_ID = 0x41
-        ROOM_AIRCONDITIONER_NAMESPACE_ID = 0x42
-        SWITCHES_NAMESPACE_ID = 0x43
+        # Namespace IDs accepted for non-manufacturer-specific TagList entries are derived from the
+        # bundled data model's namespaces/*.xml files (self.xml_namespaces), rather than a hand-coded
+        # whitelist, so newly-added namespaces (e.g. the Matter 1.6 Closure family) are picked up
+        # automatically without needing this test to be updated for every spec revision.
 
         END_POINT_UNIQUE_ID_LENGTH_BYTES = 32
 
@@ -1123,22 +1188,23 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
 
         self.print_step(3, "TH reads PartsList attribute- covered in step 2")
         for endpoint_id, endpoint in self.endpoints.items():
-            self.print_step(8, "TH reads ServerList attribute for endpoint :{endpoint_id}".format(endpoint_id=endpoint_id))
+            self.print_step(8, f"TH reads ServerList attribute for endpoint :{endpoint_id}")
             if endpoint_id != 0:
 
-                self.print_step("1b", "TH reads DeviceTypeList and PartsList attributes from DUT for Endpoint {endpoint_id} supported by DUT (except Endpoint 0).".format(
-                    endpoint_id=endpoint_id))
+                self.print_step("1b",
+                                f"TH reads DeviceTypeList and PartsList attributes from DUT for Endpoint {endpoint_id} supported "
+                                "by DUT (except Endpoint 0).")
                 parts_list_per_ep_non_0 = endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]
 
                 listed_device_types_ep_non_0 = [i.deviceType for i in endpoint
                                                 [Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]]
-                self.print_step("1b.1", "Verify that the DeviceTypeList count is at least one for end point {endpoint_id}".format(
-                    endpoint_id=endpoint_id))
+                self.print_step("1b.1", f"Verify that the DeviceTypeList count is at least one for end point {endpoint_id}")
                 if not listed_device_types_ep_non_0:
                     self.fail_current_test("DeviceTypeList count is not at least 1")
 
-                self.print_step("1b.2", "the DeviceTypeList contains more than one Application Device Type, verify that all the Application Device Types are part of the same superset for end point {endpoint_id}".format(
-                    endpoint_id=endpoint_id))
+                self.print_step("1b.2",
+                                "the DeviceTypeList contains more than one Application Device Type, verify that all the "
+                                f"Application Device Types are part of the same superset for end point {endpoint_id}")
 
                 supersets = get_supersets(self.xml_device_types)
                 for item in non_application_device_types:
@@ -1158,8 +1224,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                     if not device_type_is_part_of_superset:
                         self.fail_current_test("Device type list is more than 1 and it is not matching any superset")
 
-                self.print_step("1b.3", "Verify the DeviceTypeList does not contain the Root Node Device Type {endpoint_id}".format(
-                    endpoint_id=endpoint_id))
+                self.print_step("1b.3", f"Verify the DeviceTypeList does not contain the Root Node Device Type {endpoint_id}")
                 if ROOT_NODE_DEVICE_TYPE in listed_device_types_ep_non_0:
                     self.record_error(self.get_test_name(), location=AttributePathLocation(endpoint_id=0),
                                       problem="Root node device type is listed on non zero endpoints",
@@ -1188,37 +1253,36 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
 
                 if parts_list_per_ep_non_0:
                     for ep in parts_list_per_ep_non_0:
-                        self.print_step("4.1", "Endpoint is in the range of 1 to 65534 for endpoint {endpoint_id}".format(
-                            endpoint_id=endpoint_id))
+                        self.print_step("4.1", f"Endpoint is in the range of 1 to 65534 for endpoint {endpoint_id}")
                         if ep not in range(EP_RANGE_MIN, EP_RANGE_MAX):
                             self.fail_current_test("Endpoint is not in the range of 1 to 65534")
 
                         self.print_step(
-                            "4.2", "Endpoint is not equal to the Endpoint of the Endpoint where this PartsList was read (i.e. no self-reference) for {endpoint_id}".format(endpoint_id=endpoint_id))
+                            "4.2",
+                            "Endpoint is not equal to the Endpoint of the Endpoint where this PartsList was read (i.e. no "
+                            f"self-reference) for {endpoint_id}")
                         if ep == endpoint_id:
                             self.fail_current_test("Endpoint is self referencing")
         for endpoint_id, endpoint in self.endpoints.items():
             if Clusters.Descriptor.Attributes.TagList not in endpoint[Clusters.Descriptor]:
                 continue
 
-            self.print_step(5, "TH reads TagList attribute for endpoint {endpoint_id}.".format(endpoint_id=endpoint_id))
+            self.print_step(5, f"TH reads TagList attribute for endpoint {endpoint_id}.")
 
             taglist = endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.TagList]
 
-            self.print_step(5.1, "verifying tagList is in the range of 1 to 6 for endpoint: {endpoint_id}".format(
-                endpoint_id=endpoint_id))
+            self.print_step(5.1, f"verifying tagList is in the range of 1 to 6 for endpoint: {endpoint_id}")
             if taglist:
                 if len(taglist) not in range(TAG_LIST_EP_RANGE_MIN, TAG_LIST_EP_RANGE_MAX):
                     self.fail_current_test("Number of tagList is not in the range of 1 to 6")
 
             no_duplicate_tag_keys = set()
             for tag_struct in taglist:
-                self.print_step(5.1, "verifying atleast 1 NamespaceID and tag property in the taglist struct for endpoint: {endpoint_id}".format(
-                    endpoint_id=endpoint_id))
+                self.print_step(
+                    5.1, f"verifying atleast 1 NamespaceID and tag property in the taglist struct for endpoint: {endpoint_id}")
                 if not tag_struct.namespaceID:
                     self.fail_current_test("Atleast 1 NamespaceID is not present")
-                self.print_step(5.1, "verifying Tag property in the taglist struct for endpoint: {endpoint_id}".format(
-                    endpoint_id=endpoint_id))
+                self.print_step(5.1, f"verifying Tag property in the taglist struct for endpoint: {endpoint_id}")
                 if not isinstance(tag_struct.tag, int):
                     self.fail_current_test("Atleast 1 Tag is not present")
 
@@ -1229,32 +1293,14 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                                       problem=f"duplicate Tag found in taglist struct: {tag_key}", spec_location="TagList")
                     self.fail_current_test(f"Duplicate tag found: {tag_key}")
                 no_duplicate_tag_keys.add(tag_key)
-                self.print_step(5.2, "verifying namespaceID value falls under defined namespaces for endpoint: {endpoint_id}".format(
-                    endpoint_id=endpoint_id))
+                self.print_step(5.2, f"verifying namespaceID value falls under defined namespaces for endpoint: {endpoint_id}")
 
                 if isinstance(tag_struct.mfgCode, Nullable):
-                    if tag_struct.namespaceID not in [COMMON_CLOSURE_NAMESPACE_NAMESPACE_ID,
-                                                      COMMON_COMPASS_DIRECTION_NAMESPACE_ID,
-                                                      COMMON_COMPASS_LOCATION_NAMESPACE_ID,
-                                                      COMMON_DIRECTION_NAMESPACE_ID,
-                                                      COMMON_LEVEL_NAMESPACE_ID,
-                                                      COMMON_LOCATION_NAMESPACE_ID,
-                                                      COMMON_NUMBERNAME_SPACE_ID,
-                                                      COMMON_POSITION_NAMESPACE_ID,
-                                                      ELECTRICAL_MEASUREMENT_NAMESPACE_ID,
-                                                      LAUNDRY_NAMESPACE_ID,
-                                                      POWER_SOURCE_NAMESPACE_ID,
-                                                      COMMON_AREA_NAMESPACE_ID,
-                                                      COMMON_LANDMARK_NAMESPACE_ID,
-                                                      COMMON_RELATIVE_POSITION_ID,
-                                                      REFRIGERATOR_NAMESPACE_ID,
-                                                      ROOM_AIRCONDITIONER_NAMESPACE_ID,
-                                                      SWITCHES_NAMESPACE_ID]:
+                    if tag_struct.namespaceID not in self.xml_namespaces:
                         self.fail_current_test("Non manufacturer specific tag is not a tag from namespace defined in spec")
                 else:
 
-                    self.print_step(5.5, "verifying label field is not null in the tag list construct for end point {endpoint_id}".format(
-                        endpoint_id=endpoint_id))
+                    self.print_step(5.5, f"verifying label field is not null in the tag list construct for end point {endpoint_id}")
                     if tag_struct.label is None:
                         self.fail_current_test("The Label field is null when the MfgCode is not null.")
 
@@ -1265,13 +1311,15 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             descriptor_cluster = endpoint_to_clusters[endpoint_id][Clusters.Descriptor]
             if Clusters.Descriptor.Attributes.EndpointUniqueID in descriptor_cluster:
                 value = descriptor_cluster[Clusters.Descriptor.Attributes.EndpointUniqueID]
-                self.print_step(7.1, "Validate EndpointUniqueId attribute in Descriptor cluster is of string type for endpoint : {endpoint_id}".format(
-                    endpoint_id=endpoint_id))
+                self.print_step(
+                    7.1,
+                    f"Validate EndpointUniqueId attribute in Descriptor cluster is of string type for endpoint : {endpoint_id}")
                 if isinstance(value, str):
                     if not value:
                         continue
-                    self.print_step(7.2, "Validate EndpointUniqueId attribute in Descriptor cluster is not more than 32 bytes for endpoint : {endpoint_id}".format(
-                        endpoint_id=endpoint_id))
+                    self.print_step(7.2,
+                                    "Validate EndpointUniqueId attribute in Descriptor cluster is not more than 32 bytes for "
+                                    f"endpoint : {endpoint_id}")
                     if len(value) > END_POINT_UNIQUE_ID_LENGTH_BYTES:
                         location = AttributePathLocation(
                             endpoint_id,
@@ -1287,8 +1335,8 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
                         )
                         self.fail_current_test(
                             "EndpointUniqueId attribute in Descriptor cluster is more than 32 bytes for endpoint")
-                    self.print_step(7.3, "Validate EndpointUniqueId attribute in Descriptor cluster is not a duplicate for endpoint : {endpoint_id}".format(
-                        endpoint_id=endpoint_id))
+                    self.print_step(
+                        7.3, f"Validate EndpointUniqueId attribute in Descriptor cluster is not a duplicate for endpoint : {endpoint_id}")
 
                     if value in unique_ids:
                         location = AttributePathLocation(endpoint_id, Clusters.Descriptor.id,

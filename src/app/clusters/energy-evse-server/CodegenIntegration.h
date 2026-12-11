@@ -31,14 +31,14 @@ class Instance
 {
 public:
     Instance(EndpointId aEndpointId, Delegate & aDelegate, Feature aFeature, OptionalAttributes aOptionalAttrs,
-             OptionalCommands aOptionalCmds);
+             EnergyEvseCluster::OptionalCommandSet aOptionalCmds);
 
     CHIP_ERROR Init();
     void Shutdown();
 
     bool HasFeature(Feature aFeature) const;
     bool SupportsOptAttr(OptionalAttributes aOptionalAttrs) const;
-    bool SupportsOptCmd(OptionalCommands aOptionalCmds) const;
+    bool SupportsStartDiagnostics() const;
 
     // Attribute accessors - pass through to cluster
     StateEnum GetState() const;
@@ -109,6 +109,9 @@ public:
 
     DataModel::Nullable<int64_t> GetSessionEnergyDischarged() const;
     CHIP_ERROR SetSessionEnergyDischarged(DataModel::Nullable<int64_t> newValue);
+
+    EnergyEvseCluster & GetCluster() { return mCluster.Cluster(); }
+    const EnergyEvseCluster & GetCluster() const { return mCluster.Cluster(); }
 
 private:
     RegisteredServerCluster<EnergyEvseCluster> mCluster;

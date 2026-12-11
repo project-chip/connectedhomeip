@@ -360,14 +360,52 @@ CASESession::~CASESession()
 
 void CASESession::OnSessionReleased()
 {
-    // Call into our super-class before we clear our state.
-    PairingSession::OnSessionReleased();
+    if (mDeferSessionRelease)
+    {
+        // A synchronous transport send failure (e.g. TCP connection closing
+        // inside SendSigma1 / SendMessage) can evict our pending SecureSession
+        // while CASESession is still on the call stack. Defer cleanup and error
+        // notification to the active caller's error handling path (which calls
+        // AbortPendingEstablish as its final step) so that `this` is not cleared
+        // or deleted by the delegate mid-stack.
+        return;
+    }
+
+    // Clear our own state first, then call the base class.
+    //
+    // PairingSession::OnSessionReleased() may destroy this object, so we have to do any cleanup
+    // that involves our state before calling it.
+    //
+    // Historically the order was reversed because PairingSession::OnSessionReleased
+    // used mSessionManager->SystemLayer() to schedule work, and Clear() nulls
+    // mSessionManager.  That dependency has been removed: the base class now uses
+    // DeviceLayer::SystemLayer(), which is a global and survives Clear().
     Clear();
+    PairingSession::OnSessionReleased();
+}
+
+CHIP_ERROR CASESession::SendSigmaMessage(Protocols::SecureChannel::MsgType msgType, System::PacketBufferHandle && msg)
+{
+    VerifyOrReturnError(mSecureSessionHolder, CHIP_ERROR_CONNECTION_ABORTED);
+    ScopedDeferSessionRelease deferRelease(*this);
+    ReturnErrorOnFailure(mExchangeCtxt->SendMessage(msgType, std::move(msg), SendFlags(SendMessageFlags::kExpectResponse)));
+    VerifyOrReturnError(mSecureSessionHolder, CHIP_ERROR_CONNECTION_ABORTED);
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR CASESession::SendStatusReport(const Messaging::ExchangeHolder & exchangeCtxt, uint16_t protocolCode)
+{
+    VerifyOrReturnError(mSecureSessionHolder, CHIP_ERROR_CONNECTION_ABORTED);
+    ScopedDeferSessionRelease deferRelease(*this);
+    ReturnErrorOnFailure(PairingSession::SendStatusReport(exchangeCtxt, protocolCode));
+    VerifyOrReturnError(mSecureSessionHolder, CHIP_ERROR_CONNECTION_ABORTED);
+    return CHIP_NO_ERROR;
 }
 
 void CASESession::Clear()
 {
     MATTER_TRACE_SCOPE("Clear", "CASESession");
+    mDeferSessionRelease = false;
     // Cancel any outstanding work.
     if (mSendSigma3Helper)
     {
@@ -401,6 +439,7 @@ void CASESession::Clear()
     mFabricsTable = nullptr;
     mFabricIndex  = kUndefinedFabricIndex;
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
+    mTCPConnectAttemptError = nullptr;
     if (!mPeerConnState.IsNull())
     {
         // Set the app state callback object in the Connection state to null
@@ -493,14 +532,16 @@ CHIP_ERROR CASESession::EstablishSession(SessionManager & sessionManager, Fabric
 
     // Return early on error here, as we have not initialized any state yet
     VerifyOrReturnErrorWithMetric(kMetricDeviceCASESession, exchangeCtxt != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnErrorWithMetric(kMetricDeviceCASESession, fabricTable != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnErrorWithMetric(kMetricDeviceCASESession, fabricTable != nullptr, CHIP_ERROR_INVALID_ARGUMENT,
+                                  exchangeCtxt->Close());
 
     // Use FabricTable directly to avoid situation of dangling index from stale FabricInfo
     // until we factor-out any FabricInfo direct usage.
     VerifyOrReturnErrorWithMetric(kMetricDeviceCASESession, peerScopedNodeId.GetFabricIndex() != kUndefinedFabricIndex,
-                                  CHIP_ERROR_INVALID_ARGUMENT);
+                                  CHIP_ERROR_INVALID_ARGUMENT, exchangeCtxt->Close());
     const auto * fabricInfo = fabricTable->FindFabricWithIndex(peerScopedNodeId.GetFabricIndex());
-    VerifyOrReturnErrorWithMetric(kMetricDeviceCASESession, fabricInfo != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnErrorWithMetric(kMetricDeviceCASESession, fabricInfo != nullptr, CHIP_ERROR_INVALID_ARGUMENT,
+                                  exchangeCtxt->Close());
 
     err = Init(sessionManager, policy, delegate, peerScopedNodeId);
 
@@ -508,9 +549,9 @@ CHIP_ERROR CASESession::EstablishSession(SessionManager & sessionManager, Fabric
 
     // We are setting the exchange context specifically before checking for error.
     // This is to make sure the exchange will get closed if Init() returned an error.
-    mExchangeCtxt.Emplace(*exchangeCtxt);
+    AdoptExchange(*exchangeCtxt);
 
-    Transport::PeerAddress peerAddress = mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->GetPeerAddress();
+    Transport::PeerAddress peerAddress = mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->GetPeerAddress();
 
     // From here onwards, let's go to exit on error, as some state might have already
     // been initialized
@@ -529,7 +570,7 @@ CHIP_ERROR CASESession::EstablishSession(SessionManager & sessionManager, Fabric
     mSessionResumptionStorage = sessionResumptionStorage;
     mLocalMRPConfig           = MakeOptional(mrpLocalConfig.ValueOr(GetDefaultMRPConfig()));
 
-    mExchangeCtxt.Value()->UseSuggestedResponseTimeout(kExpectedSigma1ProcessingTime);
+    SuccessOrExit(err = mExchangeCtxt->UseSuggestedResponseTimeout(kExpectedSigma1ProcessingTime));
     mPeerNodeId  = peerScopedNodeId.GetNodeId();
     mLocalNodeId = fabricInfo->GetNodeId();
 
@@ -539,8 +580,12 @@ CHIP_ERROR CASESession::EstablishSession(SessionManager & sessionManager, Fabric
     if (peerAddress.GetTransportType() == Transport::Type::kTcp)
     {
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
-        err = sessionManager.TCPConnect(peerAddress, nullptr, mPeerConnState);
+        CHIP_ERROR connectCompleteErr = CHIP_NO_ERROR;
+        mTCPConnectAttemptError       = &connectCompleteErr;
+        err                           = sessionManager.TCPConnect(peerAddress, nullptr, mPeerConnState);
+        mTCPConnectAttemptError       = nullptr;
         SuccessOrExit(err);
+        SuccessOrExit(err = connectCompleteErr);
 #else
         err = CHIP_ERROR_NOT_IMPLEMENTED;
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
@@ -566,15 +611,11 @@ void CASESession::OnResponseTimeout(ExchangeContext * ec)
 {
     MATTER_TRACE_SCOPE("OnResponseTimeout", "CASESession");
     VerifyOrReturn(ec != nullptr, ChipLogError(SecureChannel, "CASESession::OnResponseTimeout was called by null exchange"));
-    VerifyOrReturn(mExchangeCtxt.HasValue() && (&mExchangeCtxt.Value().Get() == ec),
-                   ChipLogError(SecureChannel, "CASESession::OnResponseTimeout exchange doesn't match"));
+    VerifyOrReturn(mExchangeCtxt.Get() == ec, ChipLogError(SecureChannel, "CASESession::OnResponseTimeout exchange doesn't match"));
     ChipLogError(SecureChannel,
                  "CASESession timed out while waiting for a response from peer " ChipLogFormatScopedNodeId ". Current state was %u",
                  ChipLogValueScopedNodeId(GetPeer()), to_underlying(mState));
     MATTER_TRACE_COUNTER("CASETimeout");
-    // Discard the exchange so that Clear() doesn't try aborting it.  The
-    // exchange will handle that.
-    DiscardExchange();
     AbortPendingEstablish(CHIP_ERROR_TIMEOUT);
 }
 
@@ -594,10 +635,10 @@ CHIP_ERROR CASESession::DeriveSecureSession(CryptoContext & session)
     switch (mState)
     {
     case State::kFinished: {
-        std::array<uint8_t, sizeof(mIPK) + kSHA256_Hash_Length> msg_salt;
+        SensitiveDataFixedBuffer<sizeof(mIPK) + kSHA256_Hash_Length> msg_salt;
 
         {
-            Encoding::LittleEndian::BufferWriter bbuf(msg_salt);
+            Encoding::LittleEndian::BufferWriter bbuf(msg_salt.Bytes(), msg_salt.Capacity());
             bbuf.Put(mIPK, sizeof(mIPK));
             bbuf.Put(mMessageDigest, sizeof(mMessageDigest));
 
@@ -605,16 +646,16 @@ CHIP_ERROR CASESession::DeriveSecureSession(CryptoContext & session)
         }
 
         ReturnErrorOnFailure(session.InitFromSecret(*mSessionManager->GetSessionKeystore(), mSharedSecret.Span(),
-                                                    ByteSpan(msg_salt), CryptoContext::SessionInfoType::kSessionEstablishment,
-                                                    mRole));
+                                                    ByteSpan(msg_salt.ConstBytes(), msg_salt.Capacity()),
+                                                    CryptoContext::SessionInfoType::kSessionEstablishment, mRole));
 
         return CHIP_NO_ERROR;
     }
     case State::kFinishedViaResume: {
-        std::array<uint8_t, sizeof(mInitiatorRandom) + decltype(mResumeResumptionId)().size()> msg_salt;
+        SensitiveDataFixedBuffer<sizeof(mInitiatorRandom) + decltype(mResumeResumptionId)().size()> msg_salt;
 
         {
-            Encoding::LittleEndian::BufferWriter bbuf(msg_salt);
+            Encoding::LittleEndian::BufferWriter bbuf(msg_salt.Bytes(), msg_salt.Capacity());
             bbuf.Put(mInitiatorRandom, sizeof(mInitiatorRandom));
             bbuf.Put(mResumeResumptionId.data(), mResumeResumptionId.size());
 
@@ -622,7 +663,8 @@ CHIP_ERROR CASESession::DeriveSecureSession(CryptoContext & session)
         }
 
         ReturnErrorOnFailure(session.InitFromSecret(*mSessionManager->GetSessionKeystore(), mSharedSecret.Span(),
-                                                    ByteSpan(msg_salt), CryptoContext::SessionInfoType::kSessionResumption, mRole));
+                                                    ByteSpan(msg_salt.ConstBytes(), msg_salt.Capacity()),
+                                                    CryptoContext::SessionInfoType::kSessionResumption, mRole));
 
         return CHIP_NO_ERROR;
     }
@@ -634,6 +676,7 @@ CHIP_ERROR CASESession::DeriveSecureSession(CryptoContext & session)
 CHIP_ERROR CASESession::RecoverInitiatorIpk()
 {
     Credentials::GroupDataProvider::KeySet ipkKeySet;
+    auto ipkKeySetWiperOnScopeExit = ScopeExit([&] { ipkKeySet.ClearKeys(); });
 
     CHIP_ERROR err = mGroupDataProvider->GetIpkKeySet(mFabricIndex, ipkKeySet);
 
@@ -669,31 +712,44 @@ CHIP_ERROR CASESession::RecoverInitiatorIpk()
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
 void CASESession::HandleConnectionAttemptComplete(const Transport::ActiveTCPConnectionHandle & conn, CHIP_ERROR err)
 {
-    VerifyOrReturn(conn == mPeerConnState);
+    VerifyOrReturn(mState == State::kInitialized && !conn.IsNull() && conn == mPeerConnState);
 
     char peerAddrBuf[chip::Transport::PeerAddress::kMaxToStringSize];
     conn->mPeerAddr.ToString(peerAddrBuf);
 
     auto connectionCleanup = ScopeExit([&, this]() {
-        mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->ReleaseTCPConnection();
-        mSecureSessionHolder.Get().Value()->AsSecureSession()->ReleaseTCPConnection();
+        if (mExchangeCtxt && mExchangeCtxt->HasSessionHandle())
+        {
+            mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->ReleaseTCPConnection();
+        }
+        if (mSecureSessionHolder)
+        {
+            mSecureSessionHolder->AsSecureSession()->ReleaseTCPConnection();
+        }
+        if (mTCPConnectAttemptError != nullptr)
+        {
+            *mTCPConnectAttemptError = err;
+            return;
+        }
         AbortPendingEstablish(err);
     });
 
     // Bail if connection setup encountered an error.
     ReturnAndLogOnFailure(err, SecureChannel, "Connection establishment failed with peer at %s", peerAddrBuf);
 
+    VerifyOrReturn(mExchangeCtxt && mExchangeCtxt->HasSessionHandle() && mSecureSessionHolder, err = CHIP_ERROR_INCORRECT_STATE);
+
     ChipLogDetail(SecureChannel, "TCP Connection established with %s before session establishment", peerAddrBuf);
 
     // Associate the connection with the current unauthenticated session for the
     // CASE exchange.
-    mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->SetTCPConnection(conn);
+    mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->SetTCPConnection(conn);
 
     // Associate the connection with the current secure session that is being
     // set up.
-    mSecureSessionHolder.Get().Value()->AsSecureSession()->SetTCPConnection(conn);
+    mSecureSessionHolder->AsSecureSession()->SetTCPConnection(conn);
 
-    // Send Sigma1 after connection is established for sessions over TCP
+    // Send Sigma1 after connection is established for sessions over TCP.
     err = SendSigma1();
     ReturnAndLogOnFailure(err, SecureChannel, "Sigma1 failed to peer %s", peerAddrBuf);
 
@@ -762,7 +818,9 @@ CHIP_ERROR CASESession::SendSigma1()
     }
 
     VerifyOrReturnError(mLocalMRPConfig.HasValue(), CHIP_ERROR_INCORRECT_STATE);
-    encodeSigma1Inputs.initiatorMrpConfig = &mLocalMRPConfig.Value();
+    SessionParameters sessionParams = mLocalSessionParams;
+    sessionParams.SetMRPConfig(mLocalMRPConfig.Value());
+    encodeSigma1Inputs.initiatorSessionParams = sessionParams;
 
     // Try to find persistent session, and resume it.
     if (mSessionResumptionStorage != nullptr)
@@ -789,9 +847,8 @@ CHIP_ERROR CASESession::SendSigma1()
 
     ReturnErrorOnFailure(mCommissioningHash.AddData(ByteSpan{ msgR1->Start(), msgR1->DataLength() }));
 
-    // Call delegate to send the msg to peer
-    ReturnErrorOnFailure(mExchangeCtxt.Value()->SendMessage(Protocols::SecureChannel::MsgType::CASE_Sigma1, std::move(msgR1),
-                                                            SendFlags(SendMessageFlags::kExpectResponse)));
+    // Call delegate to send the msg to peer.
+    ReturnErrorOnFailure(SendSigmaMessage(Protocols::SecureChannel::MsgType::CASE_Sigma1, std::move(msgR1)));
 
     if (encodeSigma1Inputs.sessionResumptionRequested)
     {
@@ -847,9 +904,8 @@ CHIP_ERROR CASESession::EncodeSigma1(System::PacketBufferHandle & msg, EncodeSig
     ReturnErrorOnFailure(tlvWriter.PutBytes(AsTlvContextTag(Sigma1Tags::kInitiatorEphPubKey), *input.initiatorEphPubKey,
                                             static_cast<uint32_t>(input.initiatorEphPubKey->Length())));
 
-    VerifyOrReturnError(input.initiatorMrpConfig != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     ReturnErrorOnFailure(
-        EncodeSessionParameters(AsTlvContextTag(Sigma1Tags::kInitiatorSessionParams), *input.initiatorMrpConfig, tlvWriter));
+        EncodeSessionParameters(AsTlvContextTag(Sigma1Tags::kInitiatorSessionParams), input.initiatorSessionParams, tlvWriter));
 
     if (input.sessionResumptionRequested)
     {
@@ -924,12 +980,12 @@ CHIP_ERROR CASESession::HandleSigma1_and_SendSigma2(System::PacketBufferHandle &
 exit:
     if (err == CHIP_ERROR_KEY_NOT_FOUND)
     {
-        SendStatusReport(mExchangeCtxt, kProtocolCodeNoSharedRoot);
+        RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeNoSharedRoot);
         mState = State::kInitialized;
     }
     else if (err != CHIP_NO_ERROR)
     {
-        SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
+        RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
         mState = State::kInitialized;
     }
     return err;
@@ -952,7 +1008,8 @@ CHIP_ERROR CASESession::FindLocalNodeFromDestinationId(const ByteSpan & destinat
 
         // Get IPK operational group key set for current candidate fabric
         GroupDataProvider::KeySet ipkKeySet;
-        CHIP_ERROR err = mGroupDataProvider->GetIpkKeySet(fabricInfo.GetFabricIndex(), ipkKeySet);
+        auto ipkKeySetWiperOnScopeExit = ScopeExit([&] { ipkKeySet.ClearKeys(); });
+        CHIP_ERROR err                 = mGroupDataProvider->GetIpkKeySet(fabricInfo.GetFabricIndex(), ipkKeySet);
         if ((err != CHIP_NO_ERROR) ||
             ((ipkKeySet.num_keys_used == 0) || (ipkKeySet.num_keys_used > Credentials::GroupDataProvider::KeySet::kEpochKeysMax)))
         {
@@ -1034,13 +1091,16 @@ CASESession::NextStep CASESession::HandleSigma1(System::PacketBufferHandle && ms
     ChipLogDetail(SecureChannel, "Peer (Initiator) assigned session ID %d", parsedSigma1.initiatorSessionId);
     SetPeerSessionId(parsedSigma1.initiatorSessionId);
 
-    // Set the Session parameters provided in the Sigma1 message
-    if (parsedSigma1.initiatorSessionParamStructPresent)
-    {
-        SetRemoteSessionParameters(parsedSigma1.initiatorSessionParams);
-        mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(
-            GetRemoteSessionParameters());
-    }
+    // A Sigma1 without the session parameters struct leaves the remote session parameters at their defaults,
+    // not at the values of a previous handshake.
+    SetRemoteSessionParameters(parsedSigma1.initiatorSessionParams);
+
+    auto applyInitiatorSessionParams = [this, &parsedSigma1]() {
+        if (parsedSigma1.initiatorSessionParamStructPresent)
+        {
+            mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(GetRemoteSessionParameters());
+        }
+    };
 
     if (parsedSigma1.sessionResumptionRequested &&
         parsedSigma1.resumptionId.size() == SessionResumptionStorage::kResumptionIdSize &&
@@ -1048,6 +1108,8 @@ CASESession::NextStep CASESession::HandleSigma1(System::PacketBufferHandle && ms
             TryResumeSession(SessionResumptionStorage::ConstResumptionIdView(parsedSigma1.resumptionId.data()),
                              parsedSigma1.initiatorResumeMIC, parsedSigma1.initiatorRandom))
     {
+        applyInitiatorSessionParams();
+
         std::copy(parsedSigma1.initiatorRandom.begin(), parsedSigma1.initiatorRandom.end(), mInitiatorRandom);
         std::copy(parsedSigma1.resumptionId.begin(), parsedSigma1.resumptionId.end(), mResumeResumptionId.begin());
 
@@ -1071,6 +1133,8 @@ CASESession::NextStep CASESession::HandleSigma1(System::PacketBufferHandle && ms
 
         // Side-effect of FindLocalNodeFromDestinationId success was that mFabricIndex/mLocalNodeId are now
         // set to the local fabric and associated NodeId that was targeted by the initiator.
+
+        applyInitiatorSessionParams();
 
         return NextStep::Create<Step>(Step::kSendSigma2);
     }
@@ -1102,7 +1166,11 @@ CHIP_ERROR CASESession::PrepareSigma2Resume(EncodeSigma2ResumeInputs & outSigma2
     ReturnErrorOnFailure(GenerateSigmaResumeMIC(ByteSpan(mInitiatorRandom), mNewResumptionId, ByteSpan(kKDFS2RKeyInfo),
                                                 ByteSpan(kResume2MIC_Nonce), outSigma2ResData.sigma2ResumeMIC));
 
-    outSigma2ResData.responderMrpConfig = &mLocalMRPConfig.Value();
+    CHIP_FAULT_INJECT(FaultInjection::kFault_CASECorruptSigma2ResumeMIC, outSigma2ResData.sigma2ResumeMIC.data()[0] ^= 0xFF);
+
+    SessionParameters sessionParams = mLocalSessionParams;
+    sessionParams.SetMRPConfig(mLocalMRPConfig.Value());
+    outSigma2ResData.responderSessionParams = sessionParams;
 
     return CHIP_NO_ERROR;
 }
@@ -1110,8 +1178,6 @@ CHIP_ERROR CASESession::PrepareSigma2Resume(EncodeSigma2ResumeInputs & outSigma2
 CHIP_ERROR CASESession::EncodeSigma2Resume(System::PacketBufferHandle & msgR2Resume, EncodeSigma2ResumeInputs & input)
 {
     MATTER_TRACE_SCOPE("EncodeSigma2Resume", "CASESession");
-
-    VerifyOrReturnError(input.responderMrpConfig != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
 
     size_t maxDatalLen = EstimateStructOverhead(SessionResumptionStorage::kResumptionIdSize, // resumptionID
                                                 CHIP_CRYPTO_AEAD_MIC_LENGTH_BYTES,           // sigma2ResumeMIC
@@ -1132,8 +1198,8 @@ CHIP_ERROR CASESession::EncodeSigma2Resume(System::PacketBufferHandle & msgR2Res
     ReturnErrorOnFailure(tlvWriter.Put(AsTlvContextTag(Sigma2ResumeTags::kSigma2ResumeMIC), input.sigma2ResumeMIC));
     ReturnErrorOnFailure(tlvWriter.Put(AsTlvContextTag(Sigma2ResumeTags::kResponderSessionID), input.responderSessionId));
 
-    ReturnErrorOnFailure(
-        EncodeSessionParameters(AsTlvContextTag(Sigma2ResumeTags::kResponderSessionParams), *input.responderMrpConfig, tlvWriter));
+    ReturnErrorOnFailure(EncodeSessionParameters(AsTlvContextTag(Sigma2ResumeTags::kResponderSessionParams),
+                                                 input.responderSessionParams, tlvWriter));
 
     ReturnErrorOnFailure(tlvWriter.EndContainer(outerContainerType));
     ReturnErrorOnFailure(tlvWriter.Finalize(&msgR2Resume));
@@ -1145,8 +1211,7 @@ CHIP_ERROR CASESession::SendSigma2Resume(System::PacketBufferHandle && msgR2Resu
 {
 
     // Call delegate to send the msg to peer
-    ReturnErrorOnFailure(mExchangeCtxt.Value()->SendMessage(Protocols::SecureChannel::MsgType::CASE_Sigma2Resume,
-                                                            std::move(msgR2Resume), SendFlags(SendMessageFlags::kExpectResponse)));
+    ReturnErrorOnFailure(SendSigmaMessage(Protocols::SecureChannel::MsgType::CASE_Sigma2Resume, std::move(msgR2Resume)));
 
     mState = State::kSentSigma2Resume;
 
@@ -1189,9 +1254,9 @@ CHIP_ERROR CASESession::PrepareSigma2(EncodeSigma2Inputs & outSigma2Data)
     // Generate a Shared Secret
     ReturnErrorOnFailure(mEphemeralKey->ECDH_derive_secret(mRemotePubKey, mSharedSecret));
 
-    uint8_t msgSalt[kIPKSize + kSigmaParamRandomNumberSize + kP256_PublicKey_Length + kSHA256_Hash_Length];
+    SensitiveDataFixedBuffer<kIPKSize + kSigmaParamRandomNumberSize + kP256_PublicKey_Length + kSHA256_Hash_Length> msgSalt;
 
-    MutableByteSpan saltSpan(msgSalt);
+    MutableByteSpan saltSpan(msgSalt.Bytes(), msgSalt.Capacity());
     ReturnErrorOnFailure(
         ConstructSaltSigma2(ByteSpan(outSigma2Data.responderRandom), mEphemeralKey->Pubkey(), ByteSpan(mIPK), saltSpan));
 
@@ -1271,7 +1336,9 @@ CHIP_ERROR CASESession::PrepareSigma2(EncodeSigma2Inputs & outSigma2Data)
                                          outSigma2Data.msgR2Encrypted.Get() + msgR2SignedEncLen,
                                          CHIP_CRYPTO_AEAD_MIC_LENGTH_BYTES));
 
-    outSigma2Data.responderMrpConfig = &mLocalMRPConfig.Value();
+    SessionParameters sessionParams = mLocalSessionParams;
+    sessionParams.SetMRPConfig(mLocalMRPConfig.Value());
+    outSigma2Data.responderSessionParams = sessionParams;
 
     return CHIP_NO_ERROR;
 }
@@ -1282,7 +1349,6 @@ CHIP_ERROR CASESession::EncodeSigma2(System::PacketBufferHandle & msgR2, EncodeS
     VerifyOrReturnError(input.msgR2Encrypted, CHIP_ERROR_INCORRECT_STATE);
     // Check if length of msgR2Encrypted is set and is at least larger than the MIC length
     VerifyOrReturnError(input.encrypted2Length > CHIP_CRYPTO_AEAD_MIC_LENGTH_BYTES, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(input.responderMrpConfig != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
 
     size_t dataLen = EstimateStructOverhead(kSigmaParamRandomNumberSize,         // responderRandom
                                             sizeof(uint16_t),                    // responderSessionId
@@ -1315,7 +1381,7 @@ CHIP_ERROR CASESession::EncodeSigma2(System::PacketBufferHandle & msgR2, EncodeS
     input.msgR2Encrypted.Free();
 
     ReturnErrorOnFailure(
-        EncodeSessionParameters(AsTlvContextTag(Sigma2Tags::kResponderSessionParams), *input.responderMrpConfig, tlvWriterMsg2));
+        EncodeSessionParameters(AsTlvContextTag(Sigma2Tags::kResponderSessionParams), input.responderSessionParams, tlvWriterMsg2));
 
     ReturnErrorOnFailure(tlvWriterMsg2.EndContainer(outerContainerType));
     ReturnErrorOnFailure(tlvWriterMsg2.Finalize(&msgR2));
@@ -1330,8 +1396,7 @@ CHIP_ERROR CASESession::SendSigma2(System::PacketBufferHandle && msgR2)
     ReturnErrorOnFailure(mCommissioningHash.AddData(ByteSpan{ msgR2->Start(), msgR2->DataLength() }));
 
     // Call delegate to send the msg to peer
-    ReturnErrorOnFailure(mExchangeCtxt.Value()->SendMessage(Protocols::SecureChannel::MsgType::CASE_Sigma2, std::move(msgR2),
-                                                            SendFlags(SendMessageFlags::kExpectResponse)));
+    ReturnErrorOnFailure(SendSigmaMessage(Protocols::SecureChannel::MsgType::CASE_Sigma2, std::move(msgR2)));
 
     mState = State::kSentSigma2;
 
@@ -1344,7 +1409,8 @@ CHIP_ERROR CASESession::SendSigma2(System::PacketBufferHandle && msgR2)
 CHIP_ERROR CASESession::HandleSigma2Resume(System::PacketBufferHandle && msg)
 {
     MATTER_TRACE_SCOPE("HandleSigma2Resume", "CASESession");
-    CHIP_ERROR err = CHIP_NO_ERROR;
+    CHIP_ERROR err        = CHIP_NO_ERROR;
+    bool statusReportSent = false;
 
     ChipLogDetail(SecureChannel, "Received Sigma2Resume msg");
     MATTER_TRACE_COUNTER("Sigma2Resume");
@@ -1362,13 +1428,21 @@ CHIP_ERROR CASESession::HandleSigma2Resume(System::PacketBufferHandle && msg)
     if (parsedSigma2Resume.responderSessionParamStructPresent)
     {
         SetRemoteSessionParameters(parsedSigma2Resume.responderSessionParams);
-        mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(
-            GetRemoteSessionParameters());
+        mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(GetRemoteSessionParameters());
     }
 
     ChipLogDetail(SecureChannel, "Peer " ChipLogFormatScopedNodeId " assigned session ID %d", ChipLogValueScopedNodeId(GetPeer()),
                   parsedSigma2Resume.responderSessionId);
     SetPeerSessionId(parsedSigma2Resume.responderSessionId);
+
+    MATTER_LOG_METRIC(kMetricDeviceCASESessionSigmaFinished);
+    // This StatusReport is part of the CASE protocol, so failure to send it
+    // means the handshake fails (other side will not activate the CASE
+    // session). That's why the return value is not ignored, unlike the various
+    // error status reports, which are best-effort.
+    err              = SendStatusReport(mExchangeCtxt, kProtocolCodeSuccess);
+    statusReportSent = true;
+    SuccessOrExit(err);
 
     if (mSessionResumptionStorage != nullptr)
     {
@@ -1379,16 +1453,13 @@ CHIP_ERROR CASESession::HandleSigma2Resume(System::PacketBufferHandle && msg)
             ChipLogError(SecureChannel, "Unable to save session resumption state: %" CHIP_ERROR_FORMAT, err2.Format());
     }
 
-    MATTER_LOG_METRIC(kMetricDeviceCASESessionSigmaFinished);
-    SendStatusReport(mExchangeCtxt, kProtocolCodeSuccess);
-
     mState = State::kFinishedViaResume;
     Finish();
 
 exit:
-    if (err != CHIP_NO_ERROR)
+    if (err != CHIP_NO_ERROR && !statusReportSent)
     {
-        SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
+        RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
     }
     return err;
 }
@@ -1440,6 +1511,8 @@ CHIP_ERROR CASESession::HandleSigma2_and_SendSigma3(System::PacketBufferHandle &
     MATTER_LOG_METRIC_END(kMetricDeviceCASESessionSigma1, err);
     SuccessOrExit(err);
 
+    mState = State::kSendSigma3Pending;
+
     MATTER_LOG_METRIC_BEGIN(kMetricDeviceCASESessionSigma3);
     err = SendSigma3a();
     if (CHIP_NO_ERROR != err)
@@ -1450,10 +1523,23 @@ CHIP_ERROR CASESession::HandleSigma2_and_SendSigma3(System::PacketBufferHandle &
 exit:
     if (CHIP_NO_ERROR != err)
     {
-        SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
-        mState = State::kInitialized;
+        RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
     }
     return err;
+}
+
+CHIP_ERROR CASESession::MapDecryptError(CHIP_ERROR err)
+{
+    if (err == CHIP_ERROR_NO_MEMORY || err == CHIP_ERROR_INVALID_ARGUMENT || err == CHIP_ERROR_BUFFER_TOO_SMALL)
+    {
+        return err;
+    }
+    return CHIP_ERROR_CASE_SIGMA_DECRYPT_FAILURE;
+}
+
+CHIP_ERROR CASESession::MapSignatureError(CHIP_ERROR err)
+{
+    return (err == CHIP_ERROR_INVALID_SIGNATURE) ? CHIP_ERROR_CASE_SIGNATURE_MISMATCH : err;
 }
 
 CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
@@ -1490,8 +1576,8 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
     // Generate the S2K key
     AutoReleaseSessionKey sr2k(*mSessionManager->GetSessionKeystore());
     {
-        uint8_t msg_salt[kIPKSize + kSigmaParamRandomNumberSize + kP256_PublicKey_Length + kSHA256_Hash_Length];
-        MutableByteSpan saltSpan(msg_salt);
+        SensitiveDataFixedBuffer<kIPKSize + kSigmaParamRandomNumberSize + kP256_PublicKey_Length + kSHA256_Hash_Length> msg_salt;
+        MutableByteSpan saltSpan(msg_salt.Bytes(), msg_salt.Capacity());
         ReturnErrorOnFailure(ConstructSaltSigma2(parsedSigma2.responderRandom, mRemotePubKey, ByteSpan(mIPK), saltSpan));
         ReturnErrorOnFailure(DeriveSigmaKey(saltSpan, ByteSpan(kKDFSR2Info), sr2k));
     }
@@ -1499,9 +1585,18 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
     // Because constructing SaltSigma2 uses the MessageDigest at a point when it should only include Msg1.
     ReturnErrorOnFailure(mCommissioningHash.AddData(ByteSpan{ buf, buflen }));
 
-    ReturnErrorOnFailure(AES_CCM_decrypt(parsedSigma2.msgR2EncryptedPayload.data(), parsedSigma2.msgR2EncryptedPayload.size(),
-                                         nullptr, 0, parsedSigma2.msgR2MIC.data(), parsedSigma2.msgR2MIC.size(), sr2k.KeyHandle(),
-                                         kTBEData2_Nonce, kTBEDataNonceLength, parsedSigma2.msgR2EncryptedPayload.data()));
+    {
+        CHIP_ERROR aesErr =
+            AES_CCM_decrypt(parsedSigma2.msgR2EncryptedPayload.data(), parsedSigma2.msgR2EncryptedPayload.size(), nullptr, 0,
+                            parsedSigma2.msgR2MIC.data(), parsedSigma2.msgR2MIC.size(), sr2k.KeyHandle(), kTBEData2_Nonce,
+                            kTBEDataNonceLength, parsedSigma2.msgR2EncryptedPayload.data());
+        CHIP_FAULT_INJECT(FaultInjection::kFault_CASESigma2DecryptNoMemory, aesErr = CHIP_ERROR_NO_MEMORY);
+        if (aesErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(SecureChannel, "Sigma2 AES-CCM decrypt failed: %" CHIP_ERROR_FORMAT, aesErr.Format());
+            return MapDecryptError(aesErr);
+        }
+    }
 
     parsedSigma2.msgR2Decrypted = std::move(parsedSigma2.msgR2Encrypted);
     size_t msgR2DecryptedLength = parsedSigma2.msgR2EncryptedPayload.size();
@@ -1523,10 +1618,24 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
         ReturnErrorOnFailure(mFabricsTable->VerifyCredentials(mFabricIndex, parsedSigma2TBEData.responderNOC,
                                                               parsedSigma2TBEData.responderICAC, mValidContext, unused,
                                                               responderFabricId, responderNodeId, responderPublicKey));
-        VerifyOrReturnError(fabricId == responderFabricId, CHIP_ERROR_INVALID_CASE_PARAMETER);
+        CHIP_FAULT_INJECT(FaultInjection::kFault_CASESigma2WrongFabricId, responderFabricId ^= 0xFFFFFFFFFFFFFFFFull);
+        if (fabricId != responderFabricId)
+        {
+            ChipLogError(SecureChannel,
+                         "Sigma2 responder fabric ID 0x" ChipLogFormatX64 " does not match local fabric ID 0x" ChipLogFormatX64,
+                         ChipLogValueX64(responderFabricId), ChipLogValueX64(fabricId));
+            return CHIP_ERROR_CASE_WRONG_FABRIC;
+        }
         // Verify that responderNodeId (from responderNOC) matches one that was included
         // in the computation of the Destination Identifier when generating Sigma1.
-        VerifyOrReturnError(mPeerNodeId == responderNodeId, CHIP_ERROR_INVALID_CASE_PARAMETER);
+        CHIP_FAULT_INJECT(FaultInjection::kFault_CASESigma2WrongPeerNodeId, responderNodeId ^= 0x1ull);
+        if (mPeerNodeId != responderNodeId)
+        {
+            ChipLogError(SecureChannel,
+                         "Sigma2 responder node ID 0x" ChipLogFormatX64 " does not match expected peer node ID 0x" ChipLogFormatX64,
+                         ChipLogValueX64(responderNodeId), ChipLogValueX64(mPeerNodeId));
+            return CHIP_ERROR_CASE_WRONG_PEER_NODEID;
+        }
     }
 
     // Construct msgR2Signed and validate the signature in msgR2Decrypted.
@@ -1545,8 +1654,15 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
                                           ByteSpan(mEphemeralKey->Pubkey(), mEphemeralKey->Pubkey().Length()), msgR2SignedSpan));
 
     // Validate signature
-    ReturnErrorOnFailure(responderPublicKey.ECDSA_validate_msg_signature(msgR2SignedSpan.data(), msgR2SignedSpan.size(),
-                                                                         parsedSigma2TBEData.tbsData2Signature));
+    {
+        CHIP_ERROR sigErr = responderPublicKey.ECDSA_validate_msg_signature(msgR2SignedSpan.data(), msgR2SignedSpan.size(),
+                                                                            parsedSigma2TBEData.tbsData2Signature);
+        if (sigErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(SecureChannel, "Sigma2 ECDSA signature verification failed: %" CHIP_ERROR_FORMAT, sigErr.Format());
+            return MapSignatureError(sigErr);
+        }
+    }
 
     ChipLogDetail(SecureChannel, "Peer " ChipLogFormatScopedNodeId " assigned session ID %d", ChipLogValueScopedNodeId(GetPeer()),
                   parsedSigma2.responderSessionId);
@@ -1560,8 +1676,7 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
     if (parsedSigma2.responderSessionParamStructPresent)
     {
         SetRemoteSessionParameters(parsedSigma2.responderSessionParams);
-        mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(
-            GetRemoteSessionParameters());
+        mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(GetRemoteSessionParameters());
     }
 
     return CHIP_NO_ERROR;
@@ -1745,8 +1860,7 @@ CHIP_ERROR CASESession::SendSigma3a()
         {
             ReturnErrorOnFailure(helper->ScheduleWork());
             mSendSigma3Helper = helper;
-            mExchangeCtxt.Value()->WillSendMessage();
-            mState = State::kSendSigma3Pending;
+            mExchangeCtxt->WillSendMessage();
         }
         else
         {
@@ -1818,17 +1932,17 @@ CHIP_ERROR CASESession::SendSigma3c(SendSigma3Data & data, CHIP_ERROR status)
     System::PacketBufferHandle msg_R3;
     size_t data_len;
 
-    uint8_t msg_salt[kIPKSize + kSHA256_Hash_Length];
+    SensitiveDataFixedBuffer<kIPKSize + kSHA256_Hash_Length> msg_salt;
 
     AutoReleaseSessionKey sr3k(*mSessionManager->GetSessionKeystore());
 
-    VerifyOrDieWithMsg(data.keystore == nullptr || mState == State::kSendSigma3Pending, SecureChannel, "Bad internal state.");
+    VerifyOrDieWithMsg(mState == State::kSendSigma3Pending, SecureChannel, "Bad internal state.");
 
     SuccessOrExit(err = status);
 
     // Generate S3K key
     {
-        MutableByteSpan saltSpan(msg_salt);
+        MutableByteSpan saltSpan(msg_salt.Bytes(), msg_salt.Capacity());
         SuccessOrExit(err = ConstructSaltSigma3(ByteSpan(mIPK), saltSpan));
         SuccessOrExit(err = DeriveSigmaKey(saltSpan, ByteSpan(kKDFSR3Info), sr3k));
     }
@@ -1866,8 +1980,7 @@ CHIP_ERROR CASESession::SendSigma3c(SendSigma3Data & data, CHIP_ERROR status)
     SuccessOrExit(err);
 
     // Call delegate to send the Msg3 to peer
-    err = mExchangeCtxt.Value()->SendMessage(Protocols::SecureChannel::MsgType::CASE_Sigma3, std::move(msg_R3),
-                                             SendFlags(SendMessageFlags::kExpectResponse));
+    err = SendSigmaMessage(Protocols::SecureChannel::MsgType::CASE_Sigma3, std::move(msg_R3));
     SuccessOrExit(err);
 
     ChipLogProgress(SecureChannel, "Sent Sigma3 msg");
@@ -1887,8 +2000,7 @@ exit:
     // abort pending establish (normally occurs in OnMessageReceived).
     if (data.keystore != nullptr && err != CHIP_NO_ERROR)
     {
-        SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
-        DiscardExchange();
+        RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
         AbortPendingEstablish(err);
     }
 
@@ -1907,7 +2019,7 @@ CHIP_ERROR CASESession::HandleSigma3a(System::PacketBufferHandle && msg)
 
     AutoReleaseSessionKey sr3k(*mSessionManager->GetSessionKeystore());
 
-    uint8_t msg_salt[kIPKSize + kSHA256_Hash_Length];
+    SensitiveDataFixedBuffer<kIPKSize + kSHA256_Hash_Length> msg_salt;
 
     ChipLogProgress(SecureChannel, "Received Sigma3 msg");
     MATTER_TRACE_COUNTER("Sigma3");
@@ -1939,7 +2051,7 @@ CHIP_ERROR CASESession::HandleSigma3a(System::PacketBufferHandle && msg)
             SuccessOrExit(err = ParseSigma3(tlvReader, msgR3Encrypted, msgR3EncryptedPayload, msgR3MIC));
 
             // Generate the S3K key
-            MutableByteSpan saltSpan(msg_salt);
+            MutableByteSpan saltSpan(msg_salt.Bytes(), msg_salt.Capacity());
             SuccessOrExit(err = ConstructSaltSigma3(ByteSpan(mIPK), saltSpan));
             SuccessOrExit(err = DeriveSigmaKey(saltSpan, ByteSpan(kKDFSR3Info), sr3k));
 
@@ -1947,9 +2059,15 @@ CHIP_ERROR CASESession::HandleSigma3a(System::PacketBufferHandle && msg)
             SuccessOrExit(err = mCommissioningHash.AddData(ByteSpan{ buf, bufLen }));
         }
         // Step 2 - Decrypt data blob
-        SuccessOrExit(err = AES_CCM_decrypt(msgR3EncryptedPayload.data(), msgR3EncryptedPayload.size(), nullptr, 0, msgR3MIC.data(),
-                                            msgR3MIC.size(), sr3k.KeyHandle(), kTBEData3_Nonce, kTBEDataNonceLength,
-                                            msgR3EncryptedPayload.data()));
+        err =
+            AES_CCM_decrypt(msgR3EncryptedPayload.data(), msgR3EncryptedPayload.size(), nullptr, 0, msgR3MIC.data(),
+                            msgR3MIC.size(), sr3k.KeyHandle(), kTBEData3_Nonce, kTBEDataNonceLength, msgR3EncryptedPayload.data());
+        CHIP_FAULT_INJECT(FaultInjection::kFault_CASESigma3DecryptNoMemory, err = CHIP_ERROR_NO_MEMORY);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(SecureChannel, "Sigma3 AES-CCM decrypt failed: %" CHIP_ERROR_FORMAT, err.Format());
+            ExitNow(err = MapDecryptError(err));
+        }
 
         decryptedDataTlvReader.Init(msgR3EncryptedPayload.data(), msgR3EncryptedPayload.size());
         SuccessOrExit(err = ParseSigma3TBEData(decryptedDataTlvReader, data));
@@ -2003,14 +2121,14 @@ CHIP_ERROR CASESession::HandleSigma3a(System::PacketBufferHandle && msg)
 
         SuccessOrExit(err = helper->ScheduleWork());
         mHandleSigma3Helper = helper;
-        mExchangeCtxt.Value()->WillSendMessage();
+        mExchangeCtxt->WillSendMessage();
         mState = State::kHandleSigma3Pending;
     }
 
 exit:
     if (err != CHIP_NO_ERROR)
     {
-        SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
+        RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
     }
 
     return err;
@@ -2094,18 +2212,33 @@ CHIP_ERROR CASESession::HandleSigma3b(HandleSigma3Data & data, bool & cancel)
     P256PublicKey initiatorPublicKey;
     ReturnErrorOnFailure(FabricTable::VerifyCredentials(data.initiatorNOC, data.initiatorICAC, data.fabricRCAC, data.validContext,
                                                         unused, initiatorFabricId, data.initiatorNodeId, initiatorPublicKey));
-    VerifyOrReturnError(data.fabricId == initiatorFabricId, CHIP_ERROR_INVALID_CASE_PARAMETER);
+    CHIP_FAULT_INJECT(FaultInjection::kFault_CASESigma3WrongFabricId, initiatorFabricId ^= 0xFFFFFFFFFFFFFFFFull);
+    if (data.fabricId != initiatorFabricId)
+    {
+        ChipLogError(SecureChannel,
+                     "Sigma3 initiator fabric ID 0x" ChipLogFormatX64 " does not match expected fabric ID 0x" ChipLogFormatX64,
+                     ChipLogValueX64(initiatorFabricId), ChipLogValueX64(data.fabricId));
+        return CHIP_ERROR_CASE_WRONG_FABRIC;
+    }
 
     // Step 7 - Validate Signature
-    ReturnErrorOnFailure(initiatorPublicKey.ECDSA_validate_msg_signature(data.msgR3SignedSpan.data(), data.msgR3SignedSpan.size(),
-                                                                         data.tbsData3Signature));
+    {
+        CHIP_ERROR sigErr = initiatorPublicKey.ECDSA_validate_msg_signature(data.msgR3SignedSpan.data(),
+                                                                            data.msgR3SignedSpan.size(), data.tbsData3Signature);
+        if (sigErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(SecureChannel, "Sigma3 ECDSA signature verification failed: %" CHIP_ERROR_FORMAT, sigErr.Format());
+            return MapSignatureError(sigErr);
+        }
+    }
 
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR CASESession::HandleSigma3c(HandleSigma3Data & data, CHIP_ERROR status)
 {
-    CHIP_ERROR err = CHIP_NO_ERROR;
+    CHIP_ERROR err        = CHIP_NO_ERROR;
+    bool statusReportSent = false;
 
     VerifyOrExit(mState == State::kHandleSigma3Pending, err = CHIP_ERROR_INCORRECT_STATE);
 
@@ -2123,6 +2256,11 @@ CHIP_ERROR CASESession::HandleSigma3c(HandleSigma3Data & data, CHIP_ERROR status
         SuccessOrExit(err = ExtractCATsFromOpCert(data.initiatorNOC, mPeerCATs));
     }
 
+    MATTER_LOG_METRIC(kMetricDeviceCASESessionSigmaFinished);
+    err              = SendStatusReport(mExchangeCtxt, kProtocolCodeSuccess);
+    statusReportSent = true;
+    SuccessOrExit(err);
+
     if (mSessionResumptionStorage != nullptr)
     {
         CHIP_ERROR err2 = mSessionResumptionStorage->Save(GetPeer(), mNewResumptionId, mSharedSecret, mPeerCATs);
@@ -2132,9 +2270,6 @@ CHIP_ERROR CASESession::HandleSigma3c(HandleSigma3Data & data, CHIP_ERROR status
         }
     }
 
-    MATTER_LOG_METRIC(kMetricDeviceCASESessionSigmaFinished);
-    SendStatusReport(mExchangeCtxt, kProtocolCodeSuccess);
-
     mState = State::kFinished;
     Finish();
 
@@ -2143,10 +2278,12 @@ exit:
 
     if (err != CHIP_NO_ERROR)
     {
-        SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
+        if (!statusReportSent)
+        {
+            RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
+        }
         // Abort the pending establish, which is normally done by CASESession::OnMessageReceived,
         // but in the background processing case must be done here.
-        DiscardExchange();
         AbortPendingEstablish(err);
     }
 
@@ -2236,8 +2373,15 @@ CHIP_ERROR CASESession::ValidateSigmaResumeMIC(const ByteSpan & resumeMIC, const
 
     AutoReleaseSessionKey srk(*mSessionManager->GetSessionKeystore());
     ReturnErrorOnFailure(ConstructSigmaResumeKey(initiatorRandom, resumptionID, skInfo, nonce, srk));
-    ReturnErrorOnFailure(AES_CCM_decrypt(nullptr, 0, nullptr, 0, resumeMIC.data(), resumeMIC.size(), srk.KeyHandle(), nonce.data(),
-                                         nonce.size(), nullptr));
+    CHIP_ERROR err = AES_CCM_decrypt(nullptr, 0, nullptr, 0, resumeMIC.data(), resumeMIC.size(), srk.KeyHandle(), nonce.data(),
+                                     nonce.size(), nullptr);
+    CHIP_FAULT_INJECT(FaultInjection::kFault_CASEResumeMICDecryptNoMemory, err = CHIP_ERROR_NO_MEMORY);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(SecureChannel, "Resume MIC verification failed: %" CHIP_ERROR_FORMAT, err.Format());
+        err = MapDecryptError(err);
+        return (err == CHIP_ERROR_CASE_SIGMA_DECRYPT_FAILURE) ? CHIP_ERROR_CASE_RESUME_MIC_MISMATCH : err;
+    }
 
     return CHIP_NO_ERROR;
 }
@@ -2448,18 +2592,18 @@ CHIP_ERROR CASESession::ValidateReceivedMessage(ExchangeContext * ec, const Payl
     // mExchangeCtxt can be nullptr if this is the first message (CASE_Sigma1) received by CASESession
     // via UnsolicitedMessageHandler. The exchange context is allocated by exchange manager and provided
     // to the handler (CASESession object).
-    if (mExchangeCtxt.HasValue())
+    if (mExchangeCtxt)
     {
-        if (&mExchangeCtxt.Value().Get() != ec)
-        {
-            ReturnErrorOnFailure(CHIP_ERROR_INVALID_ARGUMENT);
-        }
+        VerifyOrReturnError(mExchangeCtxt.Get() == ec, CHIP_ERROR_INVALID_ARGUMENT);
+        // Session details can change with every received message, so make sure to capture them here.
+        // AdoptExchange handles that if we have no exchange yet.
+        CaptureSessionDetails();
     }
     else
     {
-        mExchangeCtxt.Emplace(*ec);
+        AdoptExchange(*ec);
     }
-    mExchangeCtxt.Value()->UseSuggestedResponseTimeout(kExpectedHighProcessingTime);
+    ReturnErrorOnFailure(mExchangeCtxt->UseSuggestedResponseTimeout(kExpectedHighProcessingTime));
 
     VerifyOrReturnError(!msg.IsNull(), CHIP_ERROR_INVALID_ARGUMENT);
     return CHIP_NO_ERROR;
@@ -2484,7 +2628,7 @@ CHIP_ERROR CASESession::OnMessageReceived(ExchangeContext * ec, const PayloadHea
         //
         // Should you need to resume the CASESession, you could theoretically pass along the msg to a callback that gets
         // registered when setting mStopHandshakeAtState.
-        mExchangeCtxt.Value()->WillSendMessage();
+        mExchangeCtxt->WillSendMessage();
         return CHIP_NO_ERROR;
     }
 #endif // CONFIG_BUILD_FOR_HOST_UNIT_TEST
@@ -2493,14 +2637,13 @@ CHIP_ERROR CASESession::OnMessageReceived(ExchangeContext * ec, const PayloadHea
     if ((msgType == Protocols::SecureChannel::MsgType::CASE_Sigma1 || msgType == Protocols::SecureChannel::MsgType::CASE_Sigma2 ||
          msgType == Protocols::SecureChannel::MsgType::CASE_Sigma2Resume ||
          msgType == Protocols::SecureChannel::MsgType::CASE_Sigma3) &&
-        mExchangeCtxt.Value()->GetSessionHandle()->AsUnauthenticatedSession()->GetPeerAddress().GetTransportType() !=
-            Transport::Type::kTcp)
+        mExchangeCtxt->GetSessionHandle()->AsUnauthenticatedSession()->GetPeerAddress().GetTransportType() != Transport::Type::kTcp)
     {
         // TODO: Rename FlushAcks() to something more semantically correct and
         // call unconditionally for TCP or MRP from here. Inside, the
         // PeerAddress type could be consulted to selectively flush MRP Acks
         // when transport is not TCP. Issue #33183
-        SuccessOrExit(err = mExchangeCtxt.Value()->FlushAcks());
+        SuccessOrExit(err = mExchangeCtxt->FlushAcks());
     }
 #endif // CHIP_CONFIG_SLOW_CRYPTO
 
@@ -2599,9 +2742,6 @@ exit:
     // Call delegate to indicate session establishment failure.
     if (err != CHIP_NO_ERROR)
     {
-        // Discard the exchange so that Clear() doesn't try aborting it.  The
-        // exchange will handle that.
-        DiscardExchange();
         AbortPendingEstablish(err);
     }
     return err;

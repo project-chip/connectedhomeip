@@ -97,6 +97,11 @@ public:
             mFeatureMap.Set(Feature::kManuallyOperable);
             return *this;
         }
+        Config & WithAccess()
+        {
+            mFeatureMap.Set(Feature::kAccess);
+            return *this;
+        }
         Config & WithCountdownTime(DataModel::Nullable<ElapsedS> initial = DataModel::NullNullable)
         {
             mInitialCountdownTime = initial;
@@ -203,6 +208,8 @@ public:
     /**
      * @brief Triggers an update to report a new countdown time from application.
      *        This method should be called whenever the application needs to update the countdown time.
+     *
+     * A change is reportable only when it is to/from null, to/from zero, or an increase.
      *
      * @param[in] countdownTime - Updated countdown time to be reported.
      *

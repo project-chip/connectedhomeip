@@ -39,6 +39,8 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 35 seconds.
+#     tags: [slow]
 #   run2:
 #     app: ${FABRIC_SYNC_APP}
 #     app-args: --discriminator=1234
@@ -58,6 +60,8 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 30 seconds.
+#     tags: [slow]
 # === END CI TEST ARGUMENTS ===
 
 import asyncio
@@ -74,7 +78,7 @@ from matter import ChipDeviceCtrl
 from matter.interaction_model import Status
 from matter.testing.apps import AppServerSubprocess
 from matter.testing.decorators import async_test_body
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 from matter.testing.tasks import Subprocess
 
@@ -119,11 +123,11 @@ class FabricSyncApp(Subprocess):
         # Start process and block until it prints the expected output.
         super().start(expected_output="Successfully opened pairing window on the device")
 
-    def commission_on_network(self, node_id: int, setup_pin_code: int, filter_type=None, filter=None):
+    def commission_on_network(self, node_id: int, setup_pin_code: int, filter_type=None, filter_data=None):
         self.send(f"pairing onnetwork {node_id} {setup_pin_code}")
 
 
-class TC_MCORE_FS_1_4(MatterBaseTest):
+class TC_MCORE_FS_1_4(MatterTestCommissionedDevice):
 
     @property
     def default_timeout(self) -> int:
@@ -220,7 +224,7 @@ class TC_MCORE_FS_1_4(MatterBaseTest):
 
     def steps_TC_MCORE_FS_1_4(self) -> list[TestStep]:
         return [
-            TestStep(0, "Commission DUT if not done", is_commissioning=True),
+            TestStep(0, "Commission DUT if not done"),
             TestStep(1, "TH commissions TH_SERVER_NO_UID to TH's fabric.",
                      "TH verifies that the TH_SERVER_NO_UID does not provide a UniqueID."),
             TestStep(2, "TH instructs TH_FSA to commission TH_SERVER_NO_UID to TH_FSA's fabric."),
@@ -290,7 +294,7 @@ class TC_MCORE_FS_1_4(MatterBaseTest):
             node_id=th_server_th_fsa_node_id,
             setup_pin_code=params.setupPinCode,
             filter_type=ChipDeviceCtrl.DiscoveryFilterType.LONG_DISCRIMINATOR,
-            filter=discriminator,
+            filter_data=discriminator,
         )
 
         get_dynamic_endpoint_retries = 60
@@ -350,6 +354,11 @@ class TC_MCORE_FS_1_4(MatterBaseTest):
                 f"If using FabricSync Admin, you may type:\n"
                 f">>> fabricsync add-bridge <desired_node_id> {params.setupPinCode} <th_host_ip> {self.th_fsa_bridge_port}")
         else:
+            dut_fsa_fabrics = await self.read_single_attribute_check_success(
+                cluster=Clusters.OperationalCredentials,
+                attribute=Clusters.OperationalCredentials.Attributes.CommissionedFabrics,
+                endpoint=0,
+            )
             if self.user_params.get("unified_fabric_sync_app"):
                 self.dut_fsa_stdin.write(
                     f"app add-bridge 10 {params.setupPinCode} {self.th_fsa_bridge_address} {self.th_fsa_bridge_port}\n")
@@ -357,8 +366,30 @@ class TC_MCORE_FS_1_4(MatterBaseTest):
                 self.dut_fsa_stdin.write(
                     f"fabricsync add-bridge 10 {params.setupPinCode} {self.th_fsa_bridge_address} {self.th_fsa_bridge_port}\n")
             self.dut_fsa_stdin.flush()
-            # Wait for the commissioning to complete.
-            await asyncio.sleep(5)
+
+            # After add-bridge, TH_FSA commissions DUT_FSA in return through a window that DUT_FSA opens. That window
+            # must be closed before step 5: DUT_FSA finds TH_SERVER_NO_UID by a manual code, which carries only 4 bits
+            # of the discriminator, so it can match DUT_FSA's own window.
+            reverse_commissioning_done = False
+            get_reverse_commissioning_retries = 120
+            while not reverse_commissioning_done and get_reverse_commissioning_retries > 0:
+                await asyncio.sleep(0.5)
+                get_reverse_commissioning_retries -= 1
+                fabrics = await self.read_single_attribute_check_success(
+                    cluster=Clusters.OperationalCredentials,
+                    attribute=Clusters.OperationalCredentials.Attributes.CommissionedFabrics,
+                    endpoint=0,
+                )
+                window_status = await self.read_single_attribute_check_success(
+                    cluster=Clusters.AdministratorCommissioning,
+                    attribute=Clusters.AdministratorCommissioning.Attributes.WindowStatus,
+                    endpoint=0,
+                )
+                reverse_commissioning_done = (
+                    fabrics > dut_fsa_fabrics
+                    and window_status == Clusters.AdministratorCommissioning.Enums.CommissioningWindowStatusEnum.kWindowNotOpen)
+            asserts.assert_true(reverse_commissioning_done,
+                                "TH_FSA did not commission DUT_FSA in return after add-bridge, or DUT_FSA's window stayed open")
 
         self.step(5)
 
@@ -384,18 +415,21 @@ class TC_MCORE_FS_1_4(MatterBaseTest):
             else:
                 self.dut_fsa_stdin.write(f"fabricsync sync-device {th_fsa_bridge_th_server_endpoint}\n")
             self.dut_fsa_stdin.flush()
-            # Wait for the synchronization to complete.
-            await asyncio.sleep(5)
 
         self.step(6)
 
-        # Get the list of endpoints on the DUT_FSA_BRIDGE after synchronization
-        dut_fsa_bridge_endpoints_new = set(await self.read_single_attribute_check_success(
-            cluster=Clusters.Descriptor,
-            attribute=Clusters.Descriptor.Attributes.PartsList,
-            node_id=self.dut_node_id,
-            endpoint=0,
-        ))
+        # DUT_FSA adds the endpoint only after it has commissioned and read TH_SERVER_NO_UID.
+        get_dynamic_endpoint_retries = 60
+        dut_fsa_bridge_endpoints_new = set(dut_fsa_bridge_endpoints)
+        while dut_fsa_bridge_endpoints_new == dut_fsa_bridge_endpoints and get_dynamic_endpoint_retries > 0:
+            await asyncio.sleep(0.5)
+            get_dynamic_endpoint_retries -= 1
+            dut_fsa_bridge_endpoints_new = set(await self.read_single_attribute_check_success(
+                cluster=Clusters.Descriptor,
+                attribute=Clusters.Descriptor.Attributes.PartsList,
+                node_id=self.dut_node_id,
+                endpoint=0,
+            ))
 
         # Get the endpoint number for just synced TH_SERVER_NO_UID.
         log.info("Endpoints on DUT_FSA_BRIDGE: old=%s, new=%s", dut_fsa_bridge_endpoints, dut_fsa_bridge_endpoints_new)
