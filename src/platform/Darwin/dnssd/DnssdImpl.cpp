@@ -187,13 +187,17 @@ CHIP_ERROR Register(void * context, DnssdPublishCallback callback, uint32_t inte
     return MdnsContexts::GetInstance().Add(sdCtx);
 }
 
-static void OnBrowse(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * name,
-                     const char * type, const char * domain, void * context)
+} // namespace
+
+void OnBrowse(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * name,
+              const char * type, const char * domain, void * context)
 {
     auto sdCtx = reinterpret_cast<BrowseHandler *>(context);
     VerifyOrReturn(kDNSServiceErr_NoError == err, TEMPORARY_RETURN_IGNORED sdCtx->Finalize(err));
     sdCtx->OnBrowse(flags, name, type, domain, interfaceId);
 }
+
+namespace {
 
 CHIP_ERROR BrowseOnDomain(BrowseHandler * sdCtx, uint32_t interfaceId, const char * type, const char * domain)
 {
@@ -295,9 +299,10 @@ static void GetAddrInfo(ResolveContext * sdCtx)
     }
 }
 
-static void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err,
-                      const char * fullname, const char * hostname, uint16_t port, uint16_t txtLen, const unsigned char * txtRecord,
-                      void * context)
+} // namespace
+
+void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * fullname,
+               const char * hostname, uint16_t port, uint16_t txtLen, const unsigned char * txtRecord, void * context)
 {
     ChipLogProgress(Discovery, "Mdns: %s flags: %d, interface: %u, fullname: %s, hostname: %s, port: %u, err: %" PRIi32 " (%s)",
                     __func__, flags, (unsigned) interfaceId, StringOrNullMarker(fullname), StringOrNullMarker(hostname),
@@ -321,6 +326,8 @@ static void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t inter
         GetAddrInfo(sdCtx);
     }
 }
+
+namespace {
 
 static CHIP_ERROR ResolveWithContext(ResolveContext * sdCtx, uint32_t interfaceId, const char * type, const char * name,
                                      const char * domain, ResolveContextWithType * contextWithType)
