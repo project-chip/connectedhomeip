@@ -12281,6 +12281,7 @@ cluster PushAvStreamTransport = 1365 {
     kAutomation = 1;
     kEmergency = 2;
     kDoorbellPressed = 3;
+    kAmbientContext = 4;
   }
 
   bitmap Feature : bitmap32 {
@@ -12372,8 +12373,13 @@ cluster PushAvStreamTransport = 1365 {
     optional int64u CMAFSessionNumber = 2;
   }
 
+<<<<<<< HEAD
   readonly attribute SupportedFormatStruct supportedFormats[] = 0;
   readonly attribute TransportConfigurationStruct currentConnections[] = 1;
+=======
+  readonly fixed attribute SupportedFormatStruct supportedFormats[] = 0;
+  readonly attribute fabric_sensitive TransportConfigurationStruct currentConnections[] = 1;
+>>>>>>> 1078956 ( [PushAV] Make UpdateMotionZoneOptions MotionZones mandatory, as in the spec (#75873))
   provisional readonly attribute optional nullable int8u maxZones = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -12420,7 +12426,7 @@ cluster PushAvStreamTransport = 1365 {
 
   request struct UpdateMotionZoneOptionsRequest {
     int16u connectionID = 0;
-    optional nullable TransportZoneOptionsStruct motionZones[] = 1;
+    nullable TransportZoneOptionsStruct motionZones[] = 1;
     optional nullable int8u motionSensitivity = 2;
   }
 

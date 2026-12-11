@@ -47,6 +47,7 @@ from TC_PAVSTI_Utils import PAVSTIUtils, PushAvServerProcess, SupportedIngestInt
 from TC_PAVSTTestBase import PAVSTTestBase
 
 import matter.clusters as Clusters
+from matter.clusters.Types import NullValue
 from matter.interaction_model import InteractionModelError, Status
 from matter.testing.decorators import async_test_body, has_cluster, run_if_endpoint_matches
 from matter.testing.matter_testing import MatterTestCommissionedDevice, TestStep
@@ -129,7 +130,7 @@ class TC_PAVST_2_15(MatterTestCommissionedDevice, PAVSTTestBase, PAVSTIUtils):
             TestStep(15, "If PERZONESENS is True, TH1 sends command with MotionSensitivity.", "DUT responds with INVALID_COMMAND."),
         ]
 
-    async def send_update_motion_zone_options(self, endpoint: int, connectionID: int, motionZones=None, motionSensitivity=None, expected_status: Status = Status.Success, expected_cluster_status=None, devCtrl=None) -> Status | int:
+    async def send_update_motion_zone_options(self, endpoint: int, connectionID: int, motionZones=NullValue, motionSensitivity=None, expected_status: Status = Status.Success, expected_cluster_status=None, devCtrl=None) -> Status | int:
         """Helper to send UpdateMotionZoneOptions and validate response."""
         pvcluster = Clusters.PushAvStreamTransport
         dev_ctrl = devCtrl if devCtrl is not None else self.default_controller
@@ -138,9 +139,7 @@ class TC_PAVST_2_15(MatterTestCommissionedDevice, PAVSTTestBase, PAVSTIUtils):
             log.error("UpdateMotionZoneOptions command not found in SDK")
             raise AttributeError("UpdateMotionZoneOptions command not found in SDK")
 
-        args = {"connectionID": connectionID}
-        if motionZones is not None:
-            args["motionZones"] = motionZones
+        args = {"connectionID": connectionID, "motionZones": motionZones}
         if motionSensitivity is not None:
             args["motionSensitivity"] = motionSensitivity
 
