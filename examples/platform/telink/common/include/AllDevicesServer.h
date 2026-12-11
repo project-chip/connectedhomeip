@@ -21,6 +21,7 @@
 #include <app/server/Server.h>
 #include <lib/core/CHIPError.h>
 
+#include <cstdint>
 #include <string>
 
 namespace chip {
@@ -28,6 +29,8 @@ namespace app {
 namespace all_devices {
 
 bool IsServerStarted();
+
+void HandleExampleAction(intptr_t);
 
 CHIP_ERROR InitAllDevicesServer(CommonCaseDeviceServerInitParams & initParams);
 

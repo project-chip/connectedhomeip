@@ -17,6 +17,7 @@
  */
 
 #include "AppTask.h"
+#include "AllDevicesServer.h"
 #include "LEDManager.h"
 
 LOG_MODULE_DECLARE(app, CONFIG_CHIP_APP_LOG_LEVEL);
@@ -25,6 +26,8 @@ AppTask AppTask::sAppTask;
 
 CHIP_ERROR AppTask::Init(void)
 {
+    SetExampleButtonCallbacks(
+        [](AppEvent *) { LogErrorOnFailure(PlatformMgr().ScheduleWork(chip::app::all_devices::HandleExampleAction, 0)); });
     ReturnErrorOnFailure(InitCommonParts());
 
     return CHIP_NO_ERROR;
@@ -37,6 +40,10 @@ void AppTask::LinkLeds(LedManager & ledManager)
 #endif
 
 #if !CONFIG_PWM
+#if CONFIG_CHIP_ENABLE_APPLICATION_STATUS_LED
     ledManager.linkLed(LedManager::EAppLed_App0, 1);
+#else
+    ledManager.linkLed(LedManager::EAppLed_App0, 0);
+#endif
 #endif /* !CONFIG_PWM */
 }

@@ -22,15 +22,35 @@
 
 #include <device-factory/DeviceFactory.h>
 #include <platform/CHIPDeviceLayer.h>
-
-#include <zephyr/shell/shell.h>
-
 #include <string>
+#include <zephyr/shell/shell.h>
 
 namespace {
 
 std::string gRequestedDeviceType;
 bool gStartRequested = false;
+
+void PrintSupportedDeviceTypes(const struct shell * shell)
+{
+    shell_print(shell, "Supported device types:");
+    for (const auto & item : chip::app::NoHooksDeviceFactory::GetInstance().SupportedDeviceTypes())
+    {
+        shell_print(shell, "  %s", item.c_str());
+    }
+}
+
+int cmd_devtype_list(const struct shell * shell, size_t argc, char **)
+{
+    if (argc != 1)
+    {
+        shell_print(shell, "Usage: devtype list");
+        return -EINVAL;
+    }
+
+    chip::DeviceLayer::StackLock lock;
+    PrintSupportedDeviceTypes(shell);
+    return 0;
+}
 
 void StartAllDevicesServerWork(intptr_t)
 {
@@ -50,6 +70,8 @@ int cmd_devtype_set(const struct shell * shell, size_t argc, char ** argv)
         return -EINVAL;
     }
 
+    // Scheduled work also holds the stack lock.
+    chip::DeviceLayer::StackLock lock;
     if (chip::app::all_devices::IsServerStarted())
     {
         shell_print(shell, "Server already started. Factory reset is required to change device type.");
@@ -68,12 +90,7 @@ int cmd_devtype_set(const struct shell * shell, size_t argc, char ** argv)
     if (!factory.IsValidDevice(deviceType))
     {
         shell_print(shell, "Invalid device type: %s", deviceType.c_str());
-        shell_print(shell, "Supported device types:");
-
-        for (const auto & item : factory.SupportedDeviceTypes())
-        {
-            shell_print(shell, "  %s", item.c_str());
-        }
+        PrintSupportedDeviceTypes(shell);
 
         return -EINVAL;
     }
@@ -94,7 +111,7 @@ int cmd_devtype_set(const struct shell * shell, size_t argc, char ** argv)
     return 0;
 }
 
-SHELL_STATIC_SUBCMD_SET_CREATE(sub_devtype,
+SHELL_STATIC_SUBCMD_SET_CREATE(sub_devtype, SHELL_CMD_ARG(list, NULL, "List supported device types", cmd_devtype_list, 1, 0),
                                SHELL_CMD_ARG(set, NULL, "Set device type: devtype set <device-type>", cmd_devtype_set, 2, 0),
                                SHELL_SUBCMD_SET_END);
 

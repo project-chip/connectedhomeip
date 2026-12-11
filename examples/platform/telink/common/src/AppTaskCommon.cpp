@@ -1048,8 +1048,11 @@ void AppTaskCommon::ChipEventHandler(const ChipDeviceEvent * event, intptr_t /* 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
     case DeviceEventType::kDnssdInitialized:
 #if CONFIG_CHIP_OTA_REQUESTOR
+#ifndef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
         InitBasicOTARequestor();
-        if (GetRequestorInstance()->GetCurrentUpdateState() == Clusters::OtaSoftwareUpdateRequestor::OTAUpdateStateEnum::kIdle)
+#endif
+        if (GetRequestorInstance() != nullptr &&
+            GetRequestorInstance()->GetCurrentUpdateState() == Clusters::OtaSoftwareUpdateRequestor::OTAUpdateStateEnum::kIdle)
         {
 #endif
 #ifdef CONFIG_BOOTLOADER_MCUBOOT
@@ -1109,7 +1112,7 @@ void AppTaskCommon::ChipEventHandler(const ChipDeviceEvent * event, intptr_t /* 
             bt_disable();
         }
 #endif
-#if CONFIG_CHIP_OTA_REQUESTOR
+#if CONFIG_CHIP_OTA_REQUESTOR && !defined(CONFIG_CHIP_TELINK_ALL_DEVICES_APP)
         if (event->WiFiConnectivityChange.Result == kConnectivity_Established)
         {
             InitBasicOTARequestor();

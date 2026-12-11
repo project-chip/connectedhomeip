@@ -66,6 +66,8 @@ jobs:
                           - '**/zephyr/**'
                           - 'scripts/build/builders/telink.py'
                           - 'scripts/build/build/targets.py'
+                      all_devices:
+                          - 'examples/all-devices-app/all-devices-common/**'
 
             - name: Set up environment for size reports
               uses: ./.github/actions/setup-size-reports
@@ -89,7 +91,21 @@ jobs:
 
             - name: clean out build output (keep tools)
               run: rm -rf ./out/telink*
- 
+
+            - name: Build example Telink (B92 retention) All Devices App with Air Quality Sensor
+              # Run on master/release/merge queue, Telink or all-devices changes, and Telink fork PRs
+              if: github.event.pull_request.number == null || github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter' || steps.changed_paths.outputs.telink == 'true' || steps.changed_paths.outputs.all_devices == 'true'
+              run: |
+                  ./scripts/run_in_build_env.sh \
+                    "./scripts/build/build_examples.py --target 'telink-tlsr9528a_retention-all-devices-air-quality-sensor' build"
+                  .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
+                    telink tlsr9528a_retention all-devices-app-air-quality-sensor \
+                    out/telink-tlsr9528a_retention-all-devices-air-quality-sensor/zephyr/zephyr.elf \
+                    /tmp/bloat_reports/
+
+            - name: clean out build output (keep tools)
+              run: rm -rf ./out/telink*
+
             - name: Build example Telink (W91) All Clusters App
               # Run for all PRs and master/release/merge queue
               run: |
@@ -125,6 +141,20 @@ jobs:
                   .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
                     telink tl7218x all-devices-app \
                     out/telink-tl7218x-all-devices/zephyr/zephyr.elf \
+                    /tmp/bloat_reports/
+
+            - name: clean out build output (keep tools)
+              run: rm -rf ./out/telink*
+
+            - name: Build example Telink (W91) All Devices App
+              # Run on master/release/merge queue, Telink or all-devices changes, and Telink fork PRs
+              if: github.event.pull_request.number == null || github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter' || steps.changed_paths.outputs.telink == 'true' || steps.changed_paths.outputs.all_devices == 'true'
+              run: |
+                  ./scripts/run_in_build_env.sh \
+                    "./scripts/build/build_examples.py --target 'telink-tlsr9118bdk40d-all-devices' build"
+                  .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
+                    telink tlsr9118bdk40d all-devices-app \
+                    out/telink-tlsr9118bdk40d-all-devices/zephyr/zephyr.elf \
                     /tmp/bloat_reports/
 
             - name: clean out build output (keep tools)
@@ -214,21 +244,7 @@ jobs:
             - name: clean out build output (keep tools)
               run: rm -rf ./out/telink*
 
-            - name: Build example Telink (tl3238x_retention) Light Switch App with OTA (LZMA), Factory Data
-              # Run only for PRs from the Telink organization fork
-              if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter'
-              run: |
-                  ./scripts/run_in_build_env.sh \
-                    "./scripts/build/build_examples.py --target 'telink-tl3238x_retention-light-switch-ota-compress-lzma-factory-data' build"
-                  .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
-                    telink tl3238x_retention light-switch-app-ota-compress-lzma-factory-data \
-                    out/telink-tl3238x_retention-light-switch-ota-compress-lzma-factory-data/zephyr/zephyr.elf \
-                    /tmp/bloat_reports/
-
-            - name: clean out build output (keep tools)
-              run: rm -rf ./out/telink*
-
-            - name: Build example Telink (tl521x) Lighting App with Factory Data, 4Mb flash
+            - name: Build example Telink (tl521x) Lighting App with OTA, Factory Data, 4Mb flash
               # Run on master/release/merge queue, Telink-related PRs, and Telink organization PRs
               if: github.event.pull_request.number == null || github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter' || steps.changed_paths.outputs.telink == 'true'
               run: |
@@ -243,7 +259,7 @@ jobs:
               run: rm -rf ./out/telink*
 
             # TODO: tl521x_retention light switch app can build but may not run normally, need further porting.
-            - name: Build example Telink (tl521x_retention) Light Switch App with OTA, Factory Data
+            - name: Build example Telink (tl521x_retention) Light Switch App with OTA (LZMA), Factory Data
               # Run only for PRs from the Telink organization fork
               if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter'
               run: |
@@ -313,29 +329,29 @@ jobs:
             - name: clean out build output (keep tools)
               run: rm -rf ./out/telink*
 
-            - name: Build example Telink (B91) Pump Controller App
+            - name: Build example Telink (tl3238x retention) Pump Controller App
               # Run only for PRs from the Telink organization fork
               if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter'
               run: |
                   ./scripts/run_in_build_env.sh \
-                    "./scripts/build/build_examples.py --target 'telink-tlsr9518adk80d-pump-controller' build"
+                    "./scripts/build/build_examples.py --target 'telink-tl3238x_retention-pump-controller' build"
                   .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
-                    telink tlsr9518adk80d pump-controller-app \
-                    out/telink-tlsr9518adk80d-pump-controller/zephyr/zephyr.elf \
+                    telink tl3238x_retention pump-controller-app \
+                    out/telink-tl3238x_retention-pump-controller/zephyr/zephyr.elf \
                     /tmp/bloat_reports/
 
             - name: clean out build output (keep tools)
               run: rm -rf ./out/telink*
 
-            - name: Build example Telink (B91) Shell App
-              # Run on master/release/merge queue, Telink-related PRs, and Telink organization PRs
-              if: github.event.pull_request.number == null || github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter' || steps.changed_paths.outputs.telink == 'true'
+            - name: Build example Telink (tl521x) Shell App
+              # Run only for PRs from the Telink organization fork
+              if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter'
               run: |
                   ./scripts/run_in_build_env.sh \
-                    "./scripts/build/build_examples.py --target 'telink-tlsr9518adk80d-shell' build"
+                    "./scripts/build/build_examples.py --target 'telink-tl5218x-shell' build"
                   .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
-                    telink tlsr9518adk80d shell-app \
-                    out/telink-tlsr9518adk80d-shell/zephyr/zephyr.elf \
+                    telink tl5218x shell-app \
+                    out/telink-tl5218x-shell/zephyr/zephyr.elf \
                     /tmp/bloat_reports/
 
             - name: clean out build output (keep tools)
@@ -354,15 +370,15 @@ jobs:
             - name: clean out build output (keep tools)
               run: rm -rf ./out/telink*
 
-            - name: Build example Telink (B91 Mars) Temperature Measurement App with OTA
-              # Run only for PRs from the Telink organization fork
-              if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter'
+            - name: Build example Telink (B91 Mars) All Devices App with Temperature Sensor, OTA
+              # Run on master/release/merge queue, Telink-related PRs, and Telink organization PRs
+              if: github.event.pull_request.number == null || github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter' || steps.changed_paths.outputs.telink == 'true'
               run: |
                   ./scripts/run_in_build_env.sh \
-                    "./scripts/build/build_examples.py --target 'telink-tlsr9518adk80d-temperature-measurement-mars-ota' build"
+                    "./scripts/build/build_examples.py --target 'telink-tlsr9518adk80d-all-devices-temperature-sensor-mars-ota' build"
                   .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
-                    telink tlsr9518adk80d temperature-measurement-app-mars-ota \
-                    out/telink-tlsr9518adk80d-temperature-measurement-mars-ota/zephyr/zephyr.elf \
+                    telink tlsr9518adk80d all-devices-app-temperature-sensor-mars-ota \
+                    out/telink-tlsr9518adk80d-all-devices-temperature-sensor-mars-ota/zephyr/zephyr.elf \
                     /tmp/bloat_reports/
 
             - name: clean out build output (keep tools)
@@ -377,6 +393,20 @@ jobs:
                   .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
                     telink tlsr9118bdk40d thermostat-app \
                     out/telink-tlsr9118bdk40d-thermostat/zephyr/zephyr.elf \
+                    /tmp/bloat_reports/
+
+            - name: clean out build output (keep tools)
+              run: rm -rf ./out/telink*
+
+            - name: Build example Telink (tl3228x) All Devices App with Window Covering, OTA (LZMA), Factory Data
+              # Run on master/release/merge queue, Telink-related PRs, and Telink organization PRs
+              if: github.event.pull_request.number == null || github.event.pull_request.head.repo.full_name == 'telink-semi/tl_matter' || steps.changed_paths.outputs.telink == 'true'
+              run: |
+                  ./scripts/run_in_build_env.sh \
+                    "./scripts/build/build_examples.py --target 'telink-tl3228x-all-devices-window-covering-ota-compress-lzma-factory-data' build"
+                  .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
+                    telink tl3228x all-devices-app-window-covering-ota-compress-lzma-factory-data \
+                    out/telink-tl3228x-all-devices-window-covering-ota-compress-lzma-factory-data/zephyr/zephyr.elf \
                     /tmp/bloat_reports/
 
             - name: clean out build output (keep tools)

@@ -15,7 +15,49 @@
 #
 mainmenu "Matter Telink All Devices Example Application"
 
+rsource "../zephyr/Kconfig.devices"
+
+# The shared device list does not yet declare Mode Select.
+config ALL_DEVICES_DEVICE_MODE_SELECT
+    bool "Mode select"
+
+config ALL_DEVICES_SINGLE_DEVICE
+    bool "Single-device build"
+
+# Device-specific defaults apply only to single-device builds.
+if ALL_DEVICES_SINGLE_DEVICE && PM
+
+if ALL_DEVICES_DEVICE_SMOKE_CO_ALARM
+configdefault CHIP_ICD_LIT_SUPPORT
+    default y
+endif
+
+if ALL_DEVICES_DEVICE_CONTACT_SENSOR || ALL_DEVICES_DEVICE_ON_OFF_LIGHT_SWITCH
+configdefault CHIP_ICD_SLOW_POLL_INTERVAL
+    default 7500
+
+configdefault CHIP_ICD_IDLE_MODE_DURATION
+    default 900
+endif
+
+endif # ALL_DEVICES_SINGLE_DEVICE && PM
+
+# Leave additional heap headroom for multi-device Wi-Fi builds.
+configdefault COMMON_LIBC_MALLOC_ARENA_SIZE
+    default 40960 if SOC_RISCV_TELINK_W91 && !ALL_DEVICES_SINGLE_DEVICE
+
 rsource "../../../config/telink/chip-module/Kconfig.defaults"
+
+config PM
+    default y if SOC_SERIES_RISCV_TELINK_B9X_RETENTION || SOC_SERIES_RISCV_TELINK_TLX_RETENTION
+
+config CHIP_LIB_SHELL
+    default y if !PM
+
+# Preserve the PWM default on non-PM boards not covered by Kconfig.defaults.
+config PWM
+    default y if !PM
+
 source "Kconfig.zephyr"
 
 config CHIP_TELINK_ALL_DEVICES_APP
