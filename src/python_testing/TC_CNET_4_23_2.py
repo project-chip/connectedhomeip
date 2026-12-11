@@ -15,7 +15,7 @@
 #    limitations under the License.
 #
 # TC_CNET_4_23_2.py — continuation of TC-CNET-4.23: Network Commissioning on a second
-# Wi-Fi profile over an operational (CASE) session. Maps to test plan steps 17–22.
+# Wi-Fi profile over an operational (CASE) session.
 # Intended to follow TC_CNET_4_23; the DUT must already be commissioned before this
 # test runs (default harness behaviour when commissioning_method is configured).
 #
@@ -31,6 +31,7 @@ from matter.commissioning import ROOT_ENDPOINT_ID
 from matter.exceptions import ChipStackError
 from matter.testing.decorators import async_test_body
 from matter.testing.matter_testing import MatterTestCommissionedDevice
+from matter.testing.pixit import pixit
 from matter.testing.runner import default_matter_test_main
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,13 @@ REACHABLE_TIMEOUT = 120                 # Max time to rediscover the DUT on the 
 REACHABLE_ATTEMPT_TIMEOUT_MS = 20000    # Per-attempt CASE establishment timeout
 REACHABLE_RETRY_DELAY = 5               # Delay between rediscovery attempts (5s)
 TIMEOUT = 600                           # Overall test timeout (10 min), as in TC_CNET_4_29
+
+# Test plan PIXITs for the second access point, as in TC_CNET_4_11_provisional. Both names are
+# in the framework's _SUMMARY_REDACTED_KEYS, so the execution summary never logs their values.
+PIXIT_2ND_AP_SSID = "PIXIT.CNET.WIFI_2ND_ACCESSPOINT_SSID"
+PIXIT_2ND_AP_CREDENTIALS = "PIXIT.CNET.WIFI_2ND_ACCESSPOINT_CREDENTIALS"
+PIXIT_2ND_AP_USAGE = (f"pass both in one flag: --string-arg {PIXIT_2ND_AP_SSID}:<ssid> "
+                      f"{PIXIT_2ND_AP_CREDENTIALS}:<passphrase>")
 
 # Cluster references
 cnet = Clusters.NetworkCommissioning
@@ -172,16 +180,20 @@ class TC_CNET_4_23_2(MatterTestCommissionedDevice):
     def default_timeout(self) -> int:
         return TIMEOUT
 
+    @pixit(PIXIT_2ND_AP_SSID, str,
+           f"SSID of the second access point, plain text; {PIXIT_2ND_AP_USAGE}")
+    @pixit(PIXIT_2ND_AP_CREDENTIALS, str,
+           f"Passphrase of the second access point, plain text; {PIXIT_2ND_AP_USAGE}",
+           sensitive=True)
     @async_test_body
     async def test_TC_CNET_4_23_2(self):
         """[TC-CNET-4.23] [Wi-Fi] Second SSID commissioning over CASE (test plan steps 17–22) [DUT-Server]"""
 
         endpoint = ROOT_ENDPOINT_ID
 
-        second_ssid = self.user_params.get("second_ssid")
-        second_password = self.user_params.get("second_password")
-        asserts.assert_is_not_none(second_ssid, "user_params.second_ssid is required")
-        asserts.assert_is_not_none(second_password, "user_params.second_password is required")
+        # Presence and type of both PIXITs are validated by the @pixit decorators before the test starts.
+        second_ssid = self.pixit(PIXIT_2ND_AP_SSID)
+        second_password = self.pixit(PIXIT_2ND_AP_CREDENTIALS)
 
         correct_ssid = second_ssid.encode("utf-8")
         correct_password = second_password.encode("utf-8")
