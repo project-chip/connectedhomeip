@@ -71,6 +71,7 @@ CHIP_ERROR DeviceControllerFactory::Init(FactoryInitParams params)
     mEnableServerInteractions  = params.enableServerInteractions;
     mEnableTCPServer           = params.enableTCPServer;
     mPreventDnssdPortOverwrite = params.preventDnssdPortOverwrite;
+    mEnforceUdpSizeLimit       = params.enforceUdpSizeLimit;
     mDataModelProvider         = params.dataModelProvider;
 
     // Initialize the system state. Note that it is left in a somewhat
@@ -100,6 +101,7 @@ CHIP_ERROR DeviceControllerFactory::ReinitSystemStateIfNecessary()
     params.enableServerInteractions  = mEnableServerInteractions;
     params.enableTCPServer           = mEnableTCPServer;
     params.preventDnssdPortOverwrite = mPreventDnssdPortOverwrite;
+    params.enforceUdpSizeLimit       = mEnforceUdpSizeLimit;
     params.groupDataProvider         = mSystemState->GetGroupDataProvider();
     params.sessionKeystore           = mSystemState->GetSessionKeystore();
     params.fabricTable               = mSystemState->Fabrics();

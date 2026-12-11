@@ -136,6 +136,9 @@ public:
     /// Returns the bound port, or 0 if the transport is not initialized.
     uint16_t GetBoundPort();
 
+    /// Returns true if received messages larger than kMaxUDPMessageSizeBytes are dropped.
+    bool IsMessageSizeLimitEnforced() const { return mEnforceMessageSizeLimit; }
+
     /**
      * Close the open endpoint without destroying the object
      */
