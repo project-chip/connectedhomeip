@@ -86,6 +86,14 @@ uint16_t UDP::GetBoundPort()
 
 void UDP::Close()
 {
+    if (mUDPEndPoint)
+    {
+        // Another reference can keep the endpoint alive past Release(), so stop it calling back into this object first.
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+        mUDPEndPoint->SetPortUnreachableHandler(nullptr);
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+        mUDPEndPoint->Close();
+    }
     mUDPEndPoint.Release();
     mUDPEndpointType = Inet::IPAddressType::kUnknown;
     mState           = State::kNotReady;
