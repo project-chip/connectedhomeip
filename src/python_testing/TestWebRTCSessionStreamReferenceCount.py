@@ -35,11 +35,13 @@
 #     quiet: true
 # === END CI TEST ARGUMENTS ===
 
-"""Checks that a WebRTC session refused for lack of resources leaves the ReferenceCount of its streams unchanged.
+"""Checks that a WebRTC session holds exactly one ReferenceCount on each of its streams while it uses them.
 
-A refused session never uses its streams, so it never takes a ReferenceCount on them. Ending it must not release one,
-or the count drops below the number of sessions that still use the stream, and VideoStreamDeallocate and
-AudioStreamDeallocate stop protecting a stream that is still in use.
+The ReferenceCount of a stream must match the number of sessions and transports that use it. A count that is too low lets
+VideoStreamDeallocate and AudioStreamDeallocate remove a stream that is still in use, and a count that is too high keeps a
+stream from ever being deallocated:
+- A session refused for lack of resources never uses its streams, so ending it must not release a count.
+- A re-offer on an existing session keeps using its streams, so it must not take a second count.
 """
 
 import logging
@@ -50,6 +52,7 @@ from support_modules.webrtcp_testbase import WEBRTCPTestBase
 import matter.clusters as Clusters
 from matter import ChipDeviceCtrl
 from matter.clusters import Globals
+from matter.clusters.Types import NullValue
 from matter.testing.decorators import async_test_body
 from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import default_matter_test_main
@@ -64,8 +67,29 @@ webrtcp = Clusters.WebRTCTransportProvider
 kMaxConcurrentSessions = 5
 kWaitForEndS = 30
 
+# A minimal valid SDP offer. The camera accepts it without a peer, which is enough to create and re-offer a session.
+kOfferSdp = (
+    "v=0\n"
+    "o=rtc 2281582238 0 IN IP4 127.0.0.1\n"
+    "s=-\n"
+    "t=0 0\n"
+    "a=group:BUNDLE 0\n"
+    "a=msid-semantic:WMS *\n"
+    "a=ice-options:ice2,trickle\n"
+    "a=fingerprint:sha-256 8F:BF:9A:B9:FA:59:EC:F6:08:EA:47:D3:F4:AC:FA:AC:E9:27:FA:28:D3:00:1D:9B:EF:62:3F:B8:C6:09:FB:B9\n"
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\n"
+    "c=IN IP4 0.0.0.0\n"
+    "a=mid:0\n"
+    "a=sendrecv\n"
+    "a=sctp-port:5000\n"
+    "a=max-message-size:262144\n"
+    "a=setup:actpass\n"
+    "a=ice-ufrag:ytRw\n"
+    "a=ice-pwd:blrzPJtaV9Y1BNgbC1bXpi"
+)
 
-class TestWebRTCRefusedSessionReferenceCount(MatterTestCommissionedDevice, WEBRTCPTestBase):
+
+class TestWebRTCSessionStreamReferenceCount(MatterTestCommissionedDevice, WEBRTCPTestBase):
     async def read_reference_counts(self, videoStreamID: int, audioStreamID: int) -> tuple[int, int]:
         """Returns the ReferenceCount of the given video and audio streams."""
         endpoint = self.get_endpoint()
@@ -95,6 +119,7 @@ class TestWebRTCRefusedSessionReferenceCount(MatterTestCommissionedDevice, WEBRT
         videoStreamID = await self.allocate_one_video_stream()
 
         webrtcManager = WebRTCManager(event_loop=self.event_loop)
+        acceptedSessionIDs = []
         try:
             peer: LibdatachannelPeerConnection = webrtcManager.create_peer(
                 node_id=self.dut_node_id, fabric_index=self.default_controller.GetFabricIndexInternal(),
@@ -102,7 +127,7 @@ class TestWebRTCRefusedSessionReferenceCount(MatterTestCommissionedDevice, WEBRT
 
             log.info("Each accepted session holds a ReferenceCount on its streams")
             for _ in range(kMaxConcurrentSessions):
-                await self.solicit_offer(peer, webrtcManager, videoStreamID, audioStreamID)
+                acceptedSessionIDs.append(await self.solicit_offer(peer, webrtcManager, videoStreamID, audioStreamID))
             video, audio = await self.read_reference_counts(videoStreamID, audioStreamID)
             asserts.assert_equal(video, kMaxConcurrentSessions, "Video stream ReferenceCount with the accepted sessions")
             asserts.assert_equal(audio, kMaxConcurrentSessions, "Audio stream ReferenceCount with the accepted sessions")
@@ -122,7 +147,45 @@ class TestWebRTCRefusedSessionReferenceCount(MatterTestCommissionedDevice, WEBRT
             asserts.assert_equal(video, kMaxConcurrentSessions, "Video stream ReferenceCount after the refused session ended")
             asserts.assert_equal(audio, kMaxConcurrentSessions, "Audio stream ReferenceCount after the refused session ended")
         finally:
+            # Closing the local peers does not end the camera's sessions, and later tests need free session slots.
+            for sessionID in acceptedSessionIDs:
+                await self.end_session(sessionID)
             await webrtcManager.close_all()
+
+    async def end_session(self, sessionID: int):
+        await self.send_single_cmd(cmd=webrtcp.Commands.EndSession(webRTCSessionID=sessionID), endpoint=self.get_endpoint())
+
+    async def provide_offer(self, sessionID, videoStreamID: int, audioStreamID: int) -> int:
+        response = await self.send_single_cmd(
+            cmd=webrtcp.Commands.ProvideOffer(
+                webRTCSessionID=sessionID, sdp=kOfferSdp, streamUsage=Globals.Enums.StreamUsageEnum.kLiveView,
+                originatingEndpointID=self.get_endpoint(), videoStreams=[videoStreamID], audioStreams=[audioStreamID]),
+            endpoint=self.get_endpoint(), payloadCapability=ChipDeviceCtrl.TransportPayloadCapability.LARGE_PAYLOAD)
+        return response.webRTCSessionID
+
+    async def assert_reference_counts(self, videoStreamID: int, audioStreamID: int, expected: tuple[int, int], when: str):
+        video, audio = await self.read_reference_counts(videoStreamID, audioStreamID)
+        asserts.assert_equal(video, expected[0], f"Video stream ReferenceCount {when}")
+        asserts.assert_equal(audio, expected[1], f"Audio stream ReferenceCount {when}")
+
+    @async_test_body
+    async def test_reoffer_keeps_one_reference_count(self):
+        audioStreamID = await self.allocate_one_audio_stream()
+        videoStreamID = await self.allocate_one_video_stream()
+        video, audio = await self.read_reference_counts(videoStreamID, audioStreamID)
+
+        log.info("A new session takes one count on each of its streams")
+        sessionID = await self.provide_offer(NullValue, videoStreamID, audioStreamID)
+        await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the offer")
+
+        log.info("A re-offer on the session keeps its single count")
+        reofferSessionID = await self.provide_offer(sessionID, videoStreamID, audioStreamID)
+        asserts.assert_equal(reofferSessionID, sessionID, "The re-offer created a new session")
+        await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the re-offer")
+
+        log.info("Ending the session releases its count")
+        await self.end_session(sessionID)
+        await self.assert_reference_counts(videoStreamID, audioStreamID, (video, audio), "after the session ended")
 
 
 if __name__ == "__main__":
