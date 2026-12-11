@@ -314,6 +314,9 @@ private:
 
     void CancelResponseTimer();
     static void HandleResponseTimeout(System::Layer * aSystemLayer, void * aAppState);
+    // Fires the shortened wait OnRetransmitFailure starts.  It runs beside the response timer rather than replacing it, so
+    // the response timer still ends the wait if the shortened one could not be started.
+    static void HandleLateResponseTimeout(System::Layer * aSystemLayer, void * aAppState);
 
     // Called by ReliableMessageMgr when it gives up retransmitting a message on this exchange.  See
     // SetShortenResponseWaitOnRetransmitFailure.
