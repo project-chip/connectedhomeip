@@ -22,7 +22,10 @@
 #     treat the shared binary itself as a (broken, multi-case) fuzz target;
 #   * enumerates the cases via `--list_fuzz_tests`; and
 #   * writes one wrapper per case, named "{binary}@{Suite.Case}", that re-enables and
-#     execs the shared binary with `--fuzz=<Suite.Case>`.
+#     execs the shared binary with `--fuzz=<Suite.Case>`; and
+#   * copies "{binary}.options", which the GN target writes next to the binary when it
+#     sets `libfuzzer_max_len`, to "{binary}@{Suite.Case}.options" for each case, so
+#     ClusterFuzz runs the cases with those flags.
 #
 # The wrapper embeds the literal token LLVMFuzzerTestOneInput so OSS-Fuzz's grep-based
 # fuzz-target detector (infra/base-images/base-runner/targets_list) recognizes it. This
@@ -71,5 +74,10 @@ exec "\$this_dir/$fuzz_basename" --fuzz=$fuzz_entrypoint -- "\$@"
 EOF
         chmod +x "$OUT/$target_fuzzer"
         echo "  wrapper: $target_fuzzer"
+
+        if [[ -f "$fuzz_main_file.options" ]]; then
+            cp "$fuzz_main_file.options" "$OUT/$target_fuzzer.options"
+            echo "  options: $target_fuzzer.options"
+        fi
     done
 done
