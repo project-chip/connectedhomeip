@@ -127,6 +127,7 @@ babaf
 backend
 backends
 backlight
+backtick
 backticks
 backtrace
 backwards
@@ -186,6 +187,7 @@ btmgmt
 BTN
 BTP
 btvirt
+buildable
 BuildKit
 buildwithmatter
 buildX
@@ -795,6 +797,7 @@ InteractionModelVersion
 interop
 Interoperable
 introvideos
+invariants
 InvokeCommandRequests
 InvokeCommandResponse
 IoT
