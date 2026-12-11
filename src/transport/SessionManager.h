@@ -476,6 +476,13 @@ public:
 #if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
     /// Marks defunct each active CASE session to @p peer that recently sent the message @p quotedPayload quotes.
     void OnPortUnreachable(const Transport::PeerAddress & peer, ByteSpan quotedPayload) override;
+
+    /// Returns how long after a session's last activity a port-unreachable report for it is still current, given the
+    /// session's MRP base timeout.
+    using PortUnreachableWindowProvider = System::Clock::Timeout (*)(System::Clock::Timeout mrpBaseTimeout);
+
+    /// Sets the provider OnPortUnreachable uses to bound a report's age. With none set, the bound is the MRP base timeout.
+    void SetPortUnreachableWindowProvider(PortUnreachableWindowProvider provider) { mPortUnreachableWindowProvider = provider; }
 #endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
 
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
@@ -578,6 +585,10 @@ private:
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
     SessionConnectionDelegate * mConnDelegate = nullptr;
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
+
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+    PortUnreachableWindowProvider mPortUnreachableWindowProvider = nullptr;
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
 
     TransportMgrBase * mTransportMgr                                   = nullptr;
     Transport::MessageCounterManagerInterface * mMessageCounterManager = nullptr;

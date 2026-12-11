@@ -86,6 +86,12 @@ CHIP_ERROR ExchangeManager::Init(SessionManager * sessionManager)
     sessionManager->SetConnectionDelegate(this);
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
     mReliableMessageMgr.Init(sessionManager->SystemLayer());
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+    // A port-unreachable report is current until the first retransmission of the message it quotes would go out.
+    sessionManager->SetPortUnreachableWindowProvider([](System::Clock::Timeout mrpBaseTimeout) {
+        return ReliableMessageMgr::GetBackoff(mrpBaseTimeout, 0, /* computeMaxPossible */ true);
+    });
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
 
     mState = State::kState_Initialized;
 
@@ -100,6 +106,9 @@ void ExchangeManager::Shutdown()
 
     if (mSessionManager != nullptr)
     {
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+        mSessionManager->SetPortUnreachableWindowProvider(nullptr);
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
         mSessionManager->SetMessageDelegate(nullptr);
         mSessionManager = nullptr;
     }

@@ -688,7 +688,8 @@ void SessionManager::OnPortUnreachable(const Transport::PeerAddress & peer, Byte
 
     const System::Clock::Timestamp now = System::SystemClock().GetMonotonicTimestamp();
 
-    mSecureSessions.ForEachSession([&peer, &quotedHeader, now](auto session) {
+    const PortUnreachableWindowProvider windowProvider = mPortUnreachableWindowProvider;
+    mSecureSessions.ForEachSession([&peer, &quotedHeader, now, windowProvider](auto session) {
         if (!session->IsActiveSession() || !session->IsCASESession())
         {
             return Loop::Continue;
@@ -712,8 +713,14 @@ void SessionManager::OnPortUnreachable(const Transport::PeerAddress & peer, Byte
             return Loop::Continue;
         }
 
-        // The report follows our send by about a round trip, so one arriving after a quiet MRP interval is stale.
-        if (now - session->GetLastActivityTime() > session->GetMRPBaseTimeout())
+        // The report follows our send by about a round trip, so one arriving once that send would already have been
+        // retransmitted is stale.
+        System::Clock::Timestamp window = session->GetMRPBaseTimeout();
+        if (windowProvider != nullptr)
+        {
+            window = windowProvider(std::chrono::duration_cast<System::Clock::Timeout>(window));
+        }
+        if (now - session->GetLastActivityTime() > window)
         {
             return Loop::Continue;
         }
