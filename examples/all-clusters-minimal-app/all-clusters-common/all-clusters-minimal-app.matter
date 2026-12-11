@@ -7337,8 +7337,8 @@ endpoint 1 {
   }
 
   server cluster Channel {
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap default = 0;
+    callback attribute clusterRevision;
 
     handle command ChangeChannelByNumber;
     handle command SkipChannel;
