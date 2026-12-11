@@ -132,8 +132,9 @@ protected:
     {
         AttributePersistence persistence(mClusterContext.AttributePersistenceProvider());
         const T valueOnLoadFailure = value;
-        return persistence.LoadNativeEndianValue(Path(id), value, valueOnLoadFailure) ? CHIP_NO_ERROR
-                                                                         : CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+        return persistence.LoadNativeEndianValue(Path(id), value, valueOnLoadFailure)
+            ? CHIP_NO_ERROR
+            : CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
     }
 
     template <typename T>
