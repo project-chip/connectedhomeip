@@ -183,7 +183,7 @@ void CASESessionManager::UpdatePeerAddress(ScopedNodeId peerId)
         session = mConfig.sessionSetupPool->Allocate(mConfig.sessionInitParams, mConfig.clientPool, peerId, this);
         if (session == nullptr)
         {
-            ChipLogDetail(CASESessionManager, "UpdatePeerAddress: Failed to allocate OperationalSessionSetup instance");
+            ChipLogError(CASESessionManager, "UpdatePeerAddress: Failed to allocate OperationalSessionSetup instance");
             return;
         }
     }

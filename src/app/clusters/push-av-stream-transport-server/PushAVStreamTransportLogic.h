@@ -55,6 +55,7 @@ public:
             ChipLogError(Zcl, "Push AV Stream Transport : Trying to set TLS Client Management delegate to null");
             return;
         }
+        RaiseTLSEndpointReferenceCounts();
     }
 
     void SetTLSCertificateManagementDelegate(TLSCertificateManagementDelegate * delegate)
@@ -72,10 +73,12 @@ public:
     Protocols::InteractionModel::Status
     NotifyTransportStarted(uint16_t connectionID, PushAvStreamTransport::TransportTriggerTypeEnum triggerType,
                            Optional<PushAvStreamTransport::TriggerActivationReasonEnum> activationReason =
-                               Optional<PushAvStreamTransport::TriggerActivationReasonEnum>());
+                               Optional<PushAvStreamTransport::TriggerActivationReasonEnum>(),
+                           Optional<uint64_t> cmafSessionNumber = Optional<uint64_t>());
 
     Protocols::InteractionModel::Status NotifyTransportStopped(uint16_t connectionID,
-                                                               PushAvStreamTransport::TransportTriggerTypeEnum triggerType);
+                                                               PushAvStreamTransport::TransportTriggerTypeEnum triggerType,
+                                                               Optional<uint64_t> cmafSessionNumber = Optional<uint64_t>());
 
     enum class UpsertResultEnum : uint8_t
     {
@@ -89,6 +92,12 @@ public:
         PushAvStreamTransportServerLogic * instance;
         uint16_t connectionID;
     };
+
+    /**
+     * Timer callback that deallocates the transport in the PushAVStreamTransportDeallocateCallbackContext when its
+     * ExpiryTime elapses. Public so tests can run it without waiting for the timer.
+     */
+    static void PushAVStreamTransportDeallocateCallback(chip::System::Layer *, void * callbackContext);
 
     EndpointId mEndpointId = kInvalidEndpointId;
 
@@ -162,7 +171,17 @@ public:
                                     const Optional<PushAvStreamTransport::TriggerActivationReasonEnum> activationReason,
                                     const PushAvStreamTransport::ContainerFormatEnum containerType,
                                     const Optional<uint64_t> cmafSessionNumber = Optional<uint64_t>());
-    Protocols::InteractionModel::Status GeneratePushTransportEndEvent(const uint16_t connectionID);
+    Protocols::InteractionModel::Status
+    GeneratePushTransportEndEvent(const uint16_t connectionID, const Optional<uint64_t> cmafSessionNumber = Optional<uint64_t>());
+
+    /**
+     * @brief Returns the CMAFSessionNumber to report in a PushTransportBegin or PushTransportEnd event.
+     *
+     * @param cmafSessionNumber The session number supplied by the application, used if present.
+     * @return cmafSessionNumber if present, otherwise the delegate's GetCMAFSessionNumber() for connectionID, or an empty
+     *         Optional if the delegate cannot provide one.
+     */
+    Optional<uint64_t> ResolveCMAFSessionNumber(uint16_t connectionID, const Optional<uint64_t> & cmafSessionNumber);
 
 private:
     PushAvStreamTransportDelegate * mDelegate                            = nullptr;
@@ -197,9 +216,49 @@ private:
     UpsertResultEnum
     UpsertStreamTransportConnection(const PushAvStreamTransport::TransportConfigurationStorage & transportConfiguration);
 
-    CHIP_ERROR RemoveStreamTransportConnection(const uint16_t connectionID, bool revertOnStoreFailure = true);
+    /// Why a connection is removed from CurrentConnections.
+    enum class ConnectionRemovalReason : uint8_t
+    {
+        /// Deallocated or expired. A failed store restores the connection, and its TLS endpoint reference is released.
+        kTransportRemoved,
+        /// Its fabric no longer exists. The connection stays removed even if the store fails, and its TLS endpoint
+        /// reference is not released: TLS Client Management deletes the fabric's endpoints with the fabric.
+        kFabricRemoved,
+    };
 
-    static void PushAVStreamTransportDeallocateCallback(chip::System::Layer *, void * callbackContext);
+    CHIP_ERROR RemoveStreamTransportConnection(const uint16_t connectionID,
+                                               ConnectionRemovalReason reason = ConnectionRemovalReason::kTransportRemoved);
+
+    /**
+     * @brief Adds delta to the ReferenceCount of a TLS endpoint provisioned on the root endpoint.
+     *
+     * Every transport in CurrentConnections holds one reference on its TLSEndpointID, so that TLS Client Management
+     * rejects RemoveEndpoint while a transport still uses the endpoint.
+     *
+     * @return CHIP_ERROR_INCORRECT_STATE if no TLS Client Management delegate is set, otherwise the delegate's result
+     *         (e.g. CHIP_ERROR_NOT_FOUND if the endpoint is not provisioned for the fabric).
+     */
+    CHIP_ERROR MutateTLSEndpointReferenceCount(FabricIndex fabricIndex, uint16_t tlsEndpointID, int8_t delta);
+
+    /**
+     * @brief Checks that tlsEndpointID is a TLS endpoint a push transport can use, and passes its certificates to the
+     *        delegate through SetTLSCerts().
+     *
+     * @return CHIP_NO_ERROR if the endpoint is provisioned for fabricIndex, has a client certificate, and its certificates
+     *         could be loaded; an error otherwise, which callers report as InvalidTLSEndpoint.
+     */
+    CHIP_ERROR LoadTLSEndpointCertificates(FabricIndex fabricIndex, uint16_t tlsEndpointID);
+
+    /**
+     * @brief Raises the ReferenceCount of each TLS endpoint used by CurrentConnections to at least the number of
+     *        connections that use it.
+     *
+     * Connections restored from storage do not take references when they are loaded, and connections stored by firmware
+     * that did not count references hold none. Counts are only raised, never lowered, so that references held by other
+     * users of the endpoint (for example another Push AV Stream Transport instance) are kept. Running it again has no
+     * effect once the counts are high enough.
+     */
+    void RaiseTLSEndpointReferenceCounts();
 
     void RemoveTimerAppState(const uint16_t connectionID);
 

@@ -414,7 +414,7 @@ void DefaultOTARequestor::OnFabricRemoved(FabricIndex fabricIndex)
     ChipLogProgress(SoftwareUpdate, "OTA Requestor: tearing down update state bound to removed fabric %u",
                     static_cast<unsigned>(fabricIndex));
 
-    // EndDownload aborts the BDX exchange (a no-op if the downloader is not in kInProgress).
+    // EndDownload aborts the BDX exchange, or discards a suspended download if none is in progress.
     mBdxDownloader->EndDownload(CHIP_ERROR_CONNECTION_ABORTED);
     // Cancel the driver's periodic-query / Apply / retry timers (no-op if no timer armed).
     mOtaRequestorDriver->UpdateCancelled();
@@ -659,6 +659,19 @@ void DefaultOTARequestor::OnUpdateProgressChanged(Nullable<uint8_t> percent)
     TEMPORARY_RETURN_IGNORED mAttributes->SetUpdateStateProgress(percent);
 }
 
+bool DefaultOTARequestor::OnDownloadRestartRequested()
+{
+    // The provider could not continue a partial image. Connect again and download from offset 0 within this update attempt, once
+    // the BDX event that triggered the restart has unwound.
+    CHIP_ERROR err = DeviceLayer::SystemLayer().ScheduleLambda([this] {
+        VerifyOrReturn(GetCurrentUpdateState() == OTAUpdateStateEnum::kDownloading && mProviderLocation.HasValue());
+        ChipLogProgress(SoftwareUpdate, "Restarting the download from offset 0");
+        ConnectToProvider(kDownload);
+    });
+    LogErrorOnFailure(err);
+    return err == CHIP_NO_ERROR;
+}
+
 IdleStateReason DefaultOTARequestor::MapErrorToIdleStateReason(CHIP_ERROR error)
 {
     if (error == CHIP_NO_ERROR)
@@ -818,6 +831,9 @@ CHIP_ERROR DefaultOTARequestor::ExtractUpdateDescription(const QueryImageRespons
 CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle)
 {
     VerifyOrReturnError(mBdxDownloader != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    // ConnectToProvider() only proceeds with a provider location, but the update may be cancelled, and the location cleared, while
+    // the session is being established. Without it GetProviderScopedId() below has no value to read.
+    VerifyOrReturnError(mProviderLocation.HasValue(), CHIP_ERROR_INCORRECT_STATE);
 
     // TODO: allow caller to provide their own OTADownloader instance and set BDX parameters
 
@@ -830,11 +846,24 @@ CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & excha
     chip::Messaging::ExchangeContext * exchangeCtx = exchangeMgr.NewContext(sessionHandle, &mBdxMessenger);
     VerifyOrReturnError(exchangeCtx != nullptr, CHIP_ERROR_NO_MEMORY);
 
+    // Time out kDownloadTimeoutSec after a message gets no response, as specified, plus the time MRP can take to deliver the
+    // message and its response. The progress timer alone checks only once per kDownloadTimeoutSec whether progress was made,
+    // so a stall could take up to twice that long to end. The progress timer gets the same timeout, so that it doesn't end
+    // the download before a response that is still within it.
+    System::Clock::Timeout downloadTimeout =
+        sessionHandle->ComputeRoundTripTimeout(kDownloadTimeoutSec, /* isFirstMessageOnExchange = */ true);
+    if (downloadTimeout == System::Clock::kZero)
+    {
+        downloadTimeout = kDownloadTimeoutSec;
+    }
+    exchangeCtx->SetResponseTimeout(downloadTimeout);
+
     mBdxMessenger.Init(mBdxDownloader, exchangeCtx);
     mBdxDownloader->SetMessageDelegate(&mBdxMessenger);
     mBdxDownloader->SetStateDelegate(this);
+    mBdxDownloader->SetImageIdentity(mTargetVersion, GetProviderScopedId());
 
-    CHIP_ERROR err = mBdxDownloader->SetBDXParams(initOptions, kDownloadTimeoutSec);
+    CHIP_ERROR err = mBdxDownloader->SetBDXParams(initOptions, downloadTimeout);
     if (err == CHIP_NO_ERROR)
     {
         err = mBdxDownloader->BeginPrepareDownload();

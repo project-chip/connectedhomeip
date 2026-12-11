@@ -41,6 +41,10 @@ namespace chip::app {
  *    Tag(2): String device
  *        The device type name, e.g. "electrical-sensor". See `examples/all-devices-app/README.md` for the list of supported device
  * types.
+ *
+ *    Tag(3): String deviceInterfaceId
+ *        Optional identifier that must be unique among active bridged devices. If omitted or empty, an ID is generated from
+ *        the device type and a counter.
  */
 
 class AddBridgedDeviceOOBAccessor : public OOBAccessor

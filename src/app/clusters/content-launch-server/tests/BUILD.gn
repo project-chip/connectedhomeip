@@ -16,15 +16,17 @@ import("//build_overrides/chip.gni")
 import("${chip_root}/build/chip/chip_test_suite.gni")
 
 chip_test_suite("tests") {
-  output_name = "TestContentLaunchServer"
+  output_name = "TestContentLaunchCluster"
 
-  test_sources = [ "TestContentLaunchServer.cpp" ]
+  test_sources = [
+    "TestContentLaunchCluster.cpp",
+    "TestContentLaunchServer.cpp",
+  ]
 
   public_deps = [
-    "${chip_root}/src/app",
-    "${chip_root}/src/app/common:cluster-objects",
+    "${chip_root}/src/app/clusters/content-launch-server",
+    "${chip_root}/src/app/data-model-provider/tests:encode-decode",
     "${chip_root}/src/app/server-cluster/testing",
-    "${chip_root}/src/lib/core",
     "${chip_root}/src/lib/support",
   ]
 }

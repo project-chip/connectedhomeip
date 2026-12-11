@@ -3382,10 +3382,6 @@ cluster OvenMode = 73 {
     kFrozenFood = 16396;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3399,7 +3395,6 @@ cluster OvenMode = 73 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3415,14 +3410,8 @@ cluster OvenMode = 73 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides a way to access options associated with the operation of
@@ -3524,10 +3513,6 @@ cluster LaundryWasherMode = 81 {
     kWhites = 16387;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3541,7 +3526,6 @@ cluster LaundryWasherMode = 81 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3557,14 +3541,8 @@ cluster LaundryWasherMode = 81 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3586,10 +3564,6 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     kRapidFreeze = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3603,7 +3577,6 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3619,14 +3592,8 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster supports remotely monitoring and controlling the different types of functionality available to a washing device, such as a washing machine. */
@@ -3688,7 +3655,6 @@ cluster RvcRunMode = 84 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3705,7 +3671,6 @@ cluster RvcRunMode = 84 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3721,14 +3686,8 @@ cluster RvcRunMode = 84 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3757,7 +3716,6 @@ cluster RvcCleanMode = 85 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3774,7 +3732,6 @@ cluster RvcCleanMode = 85 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3790,14 +3747,8 @@ cluster RvcCleanMode = 85 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for configuring the temperature control, and reporting temperature. */
@@ -3876,10 +3827,6 @@ cluster DishwasherMode = 89 {
     kLight = 16386;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3893,7 +3840,6 @@ cluster DishwasherMode = 89 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3909,14 +3855,8 @@ cluster DishwasherMode = 89 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides an interface to air quality classification using distinct levels with human-readable labels. */
@@ -4128,10 +4068,6 @@ cluster MicrowaveOvenMode = 94 {
     kDefrost = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -4145,7 +4081,6 @@ cluster MicrowaveOvenMode = 94 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4501,7 +4436,7 @@ cluster ScenesManagement = 98 {
 }
 
 /** This cluster is derived from the Mode Base cluster, defining additional mode tags and namespaced enumerated values for thermostat devices. */
-provisional cluster ThermostatMode = 99 {
+cluster ThermostatMode = 99 {
   revision 1;
 
   enum ModeTag : enum16 {
@@ -4536,10 +4471,10 @@ provisional cluster ThermostatMode = 99 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  provisional readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
-  provisional readonly attribute int8u currentMode = 1;
-  provisional attribute optional nullable int8u startUpMode = 2;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
+  readonly attribute int8u currentMode = 1;
+  attribute optional nullable int8u startUpMode = 2;
+  readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5896,10 +5831,6 @@ cluster EnergyEvseMode = 157 {
     kV2X = 16387 [spec_name = "V2X"];
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -5913,7 +5844,6 @@ cluster EnergyEvseMode = 157 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5929,14 +5859,8 @@ cluster EnergyEvseMode = 157 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -5959,10 +5883,6 @@ cluster WaterHeaterMode = 158 {
     kTimed = 16386;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -5976,7 +5896,6 @@ cluster WaterHeaterMode = 158 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5992,14 +5911,8 @@ cluster WaterHeaterMode = 158 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -6023,10 +5936,6 @@ cluster DeviceEnergyManagementMode = 159 {
     kGridOptimization = 16387;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -6040,7 +5949,6 @@ cluster DeviceEnergyManagementMode = 159 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6056,14 +5964,8 @@ cluster DeviceEnergyManagementMode = 159 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** The Electrical Grid Conditions Cluster provides the mechanism for communicating electricity grid carbon intensity to devices within the premises in units of Grams of CO2e per kWh. */
@@ -10261,18 +10163,18 @@ cluster Channel = 1284 {
   }
 
   struct ProgramCastStruct {
-    char_string name = 0;
-    char_string role = 1;
+    long_char_string<256> name = 0;
+    long_char_string<256> role = 1;
   }
 
   struct ProgramCategoryStruct {
-    char_string category = 0;
-    optional char_string subCategory = 1;
+    long_char_string<256> category = 0;
+    optional long_char_string<256> subCategory = 1;
   }
 
   struct SeriesInfoStruct {
-    char_string season = 0;
-    char_string episode = 1;
+    long_char_string<256> season = 0;
+    long_char_string<256> episode = 1;
   }
 
   struct ChannelInfoStruct {
@@ -10286,20 +10188,20 @@ cluster Channel = 1284 {
   }
 
   struct ProgramStruct {
-    char_string identifier = 0;
+    char_string<255> identifier = 0;
     ChannelInfoStruct channel = 1;
     epoch_s startTime = 2;
     epoch_s endTime = 3;
-    char_string title = 4;
-    optional char_string subtitle = 5;
-    optional char_string description = 6;
+    char_string<255> title = 4;
+    optional char_string<255> subtitle = 5;
+    optional long_char_string<8192> description = 6;
     optional char_string audioLanguages[] = 7;
     optional char_string ratings[] = 8;
-    optional char_string thumbnailUrl = 9;
-    optional char_string posterArtUrl = 10;
-    optional char_string dvbiUrl = 11;
-    optional char_string releaseDate = 12;
-    optional char_string parentalGuidanceText = 13;
+    optional long_char_string<8192> thumbnailUrl = 9;
+    optional long_char_string<8192> posterArtUrl = 10;
+    optional long_char_string<8192> dvbiUrl = 11;
+    optional char_string<30> releaseDate = 12;
+    optional char_string<255> parentalGuidanceText = 13;
     optional RecordingFlagBitmap recordingFlag = 14;
     optional nullable SeriesInfoStruct seriesInfo = 15;
     optional ProgramCategoryStruct categoryList[] = 16;
@@ -10309,8 +10211,8 @@ cluster Channel = 1284 {
 
   struct PageTokenStruct {
     optional int16u limit = 0;
-    optional char_string after = 1;
-    optional char_string before = 2;
+    optional long_char_string<8192> after = 1;
+    optional long_char_string<8192> before = 2;
   }
 
   struct ChannelPagingStruct {
@@ -10364,7 +10266,7 @@ cluster Channel = 1284 {
     optional PageTokenStruct pageToken = 3;
     optional RecordingFlagBitmap recordingFlag = 4;
     optional AdditionalInfoStruct externalIDList[] = 5;
-    optional octet_string data = 6;
+    optional long_octet_string<8092> data = 6;
   }
 
   response struct ProgramGuideResponse = 5 {
@@ -10373,28 +10275,28 @@ cluster Channel = 1284 {
   }
 
   request struct RecordProgramRequest {
-    char_string programIdentifier = 0;
+    char_string<255> programIdentifier = 0;
     boolean shouldRecordSeries = 1;
     AdditionalInfoStruct externalIDList[] = 2;
-    octet_string data = 3;
+    long_octet_string<8092> data = 3;
   }
 
   request struct CancelRecordProgramRequest {
-    char_string programIdentifier = 0;
+    char_string<255> programIdentifier = 0;
     boolean shouldRecordSeries = 1;
     AdditionalInfoStruct externalIDList[] = 2;
-    octet_string data = 3;
+    long_octet_string<8092> data = 3;
   }
 
-  /** Change the channel on the media player to the channel case-insensitive exact matching the value passed as an argument. */
+  /** Change the channel to the channel case-insensitive exact matching the value passed as an argument. */
   command ChangeChannel(ChangeChannelRequest): ChangeChannelResponse = 0;
-  /** Change the channel on the media plaeyer to the channel with the given Number in the ChannelList attribute. */
+  /** Change the channel to the channel with the given Number in the ChannelList attribute. */
   command ChangeChannelByNumber(ChangeChannelByNumberRequest): DefaultSuccess = 2;
-  /** This command provides channel up and channel down functionality, but allows channel index jumps of size Count. When the value of the increase or decrease is larger than the number of channels remaining in the given direction, then the behavior SHALL be to return to the beginning (or end) of the channel list and continue. For example, if the current channel is at index 0 and count value of -1 is given, then the current channel should change to the last channel. */
+  /** This command provides channel up and channel down functionality, but allows channel index jumps of size Count. */
   command SkipChannel(SkipChannelRequest): DefaultSuccess = 3;
-  /** This command retrieves the program guide. It accepts several filter parameters to return specific schedule and program information from a content app. The command shall receive in response a ProgramGuideResponse. */
+  /** This command retrieves the program guide. */
   command GetProgramGuide(GetProgramGuideRequest): ProgramGuideResponse = 4;
-  /** Record a specific program or series when it goes live. This functionality enables DVR recording features. */
+  /** Record a specific program or series when it goes live. */
   command RecordProgram(RecordProgramRequest): DefaultSuccess = 6;
   /** Cancel recording for a specific program or series. */
   command CancelRecordProgram(CancelRecordProgramRequest): DefaultSuccess = 7;
@@ -12303,6 +12205,7 @@ cluster PushAvStreamTransport = 1365 {
     kAutomation = 1;
     kEmergency = 2;
     kDoorbellPressed = 3;
+    kAmbientContext = 4;
   }
 
   bitmap Feature : bitmap32 {
@@ -12395,7 +12298,7 @@ cluster PushAvStreamTransport = 1365 {
   }
 
   readonly fixed attribute SupportedFormatStruct supportedFormats[] = 0;
-  readonly attribute TransportConfigurationStruct currentConnections[] = 1;
+  readonly attribute fabric_sensitive TransportConfigurationStruct currentConnections[] = 1;
   provisional readonly attribute optional nullable int8u maxZones = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -12442,7 +12345,7 @@ cluster PushAvStreamTransport = 1365 {
 
   request struct UpdateMotionZoneOptionsRequest {
     int16u connectionID = 0;
-    optional nullable TransportZoneOptionsStruct motionZones[] = 1;
+    nullable TransportZoneOptionsStruct motionZones[] = 1;
     optional nullable int8u motionSensitivity = 2;
   }
 

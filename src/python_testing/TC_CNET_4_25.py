@@ -43,6 +43,12 @@ class TC_CNET_4_25(CNETPDCBaseTest):
         return ("[TC-CNET-4.25] [Wi-Fi] Verification for AddOrUpdateWiFiNetwork command with Per-Device Credentials "
                 "[DUT-Server]")
 
+    def pics_TC_CNET_4_25(self) -> list[str]:
+        return [
+            'CNET.S.F00',
+            'CNET.S.F03',
+        ]
+
     @run_if_endpoint_matches(has_feature(Clusters.NetworkCommissioning,
                                          Clusters.NetworkCommissioning.Bitmaps.Feature.kPerDeviceCredentials))
     async def test_TC_CNET_4_25(self):

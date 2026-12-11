@@ -351,12 +351,11 @@ config IEEE802154_TLX_OPTIMIZATION
       Improve RF performance in IEEE 802.15.4 communication on TLX SoCs.
 
 config OPENTHREAD_THREAD_STACK_SIZE
-    default 2400 if PM
+    default 2480 if PM
     default 4096 if SOC_FAMILY_TELINK_TLX
 
 config OPENTHREAD_RADIO_WORKQUEUE_STACK_SIZE
     default 2048 if PM && SOC_FAMILY_TELINK_TLX
-    default 608 if SOC_FAMILY_TELINK_TLX
     default 640
 
 config OPENTHREAD_SLAAC
