@@ -21,6 +21,7 @@
  *      This file implements unit tests for the ReliableMessageProtocol
  *      implementation.
  */
+#include <optional>
 #include <queue>
 
 #include <errno.h>
@@ -88,7 +89,10 @@ public:
 protected:
     // A response that the peer sends after our MRP has given up on the request (only our acks were lost) still arrives on
     // the peer's own retransmissions, whether or not the sending exchange shortens its wait on retransmit failure.
-    void RunApplicationResponseDelayed(System::Clock::Timeout responseTimeout, bool shortenResponseWaitOnRetransmitFailure);
+    // ourMRPConfig, when set, is the MRP configuration we advertise, which the peer uses to space its retransmissions of the
+    // response; otherwise the peer retransmits every 100 ms.
+    void RunApplicationResponseDelayed(System::Clock::Timeout responseTimeout, bool shortenResponseWaitOnRetransmitFailure,
+                                       std::optional<ReliableMessageProtocolConfig> ourMRPConfig = std::nullopt);
 };
 
 class MockAppDelegate : public UnsolicitedMessageHandler, public ExchangeDelegate
@@ -2160,9 +2164,16 @@ TEST_F(TestReliableMessageProtocol, CheckGetBackoffAdditionalTime)
 }
 
 void TestReliableMessageProtocol::RunApplicationResponseDelayed(System::Clock::Timeout responseTimeout,
-                                                                bool shortenResponseWaitOnRetransmitFailure)
+                                                                bool shortenResponseWaitOnRetransmitFailure,
+                                                                std::optional<ReliableMessageProtocolConfig> ourMRPConfig)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
+
+    if (ourMRPConfig.has_value())
+    {
+        OverrideLocalMRPConfig(ourMRPConfig->mIdleRetransTimeout, ourMRPConfig->mActiveRetransTimeout,
+                               ourMRPConfig->mActiveThresholdTime);
+    }
 
     // Make sure we are using CASE sessions, because there is no defunct-marking for PASE.
     ExpireSessionBobToAlice();
@@ -2254,10 +2265,11 @@ void TestReliableMessageProtocol::RunApplicationResponseDelayed(System::Clock::T
     loopback.mNumMessagesToDrop   = kMaxMRPTransmits - 1;
     loopback.mDroppedMessageCount = 0;
 
-    mockReceiver.mExchange->GetSessionHandle()->AsSecureSession()->SetRemoteSessionParameters(ReliableMessageProtocolConfig({
-        100_ms32, // CHIP_CONFIG_MRP_LOCAL_IDLE_RETRY_INTERVAL
-        100_ms32, // CHIP_CONFIG_MRP_LOCAL_ACTIVE_RETRY_INTERVAL
-    }));
+    mockReceiver.mExchange->GetSessionHandle()->AsSecureSession()->SetRemoteSessionParameters(
+        ourMRPConfig.value_or(ReliableMessageProtocolConfig({
+            100_ms32, // CHIP_CONFIG_MRP_LOCAL_IDLE_RETRY_INTERVAL
+            100_ms32, // CHIP_CONFIG_MRP_LOCAL_ACTIVE_RETRY_INTERVAL
+        })));
 
     buffer = chip::MessagePacketBuffer::NewWithData(PAYLOAD, sizeof(PAYLOAD));
     EXPECT_FALSE(buffer.IsNull());
@@ -2322,6 +2334,11 @@ void TestReliableMessageProtocol::RunApplicationResponseDelayed(System::Clock::T
     err = GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Echo::MsgType::EchoRequest, &removedHandler);
     EXPECT_EQ(err, CHIP_NO_ERROR);
     EXPECT_EQ(removedHandler, &mockReceiver);
+
+    if (ourMRPConfig.has_value())
+    {
+        ClearLocalMRPConfigOverride();
+    }
 }
 
 TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayed)
@@ -2333,6 +2350,15 @@ TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayedWithShortened
 {
     // A response timeout long enough that the wait is actually shortened when MRP gives up on the request.
     RunApplicationResponseDelayed(System::Clock::Seconds16(30), /* shortenResponseWaitOnRetransmitFailure = */ true);
+}
+
+TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayedWithShortenedWaitPeerCountsUsIdle)
+{
+    // Our idle interval is much longer than our active one and our active threshold is short, so once our retransmissions
+    // stop the peer soon counts us as idle and spaces its last retransmissions of the response a second or more apart.  The
+    // shortened wait still lasts until that response arrives.
+    RunApplicationResponseDelayed(System::Clock::Seconds16(30), /* shortenResponseWaitOnRetransmitFailure = */ true,
+                                  ReliableMessageProtocolConfig(1000_ms32, 20_ms32, System::Clock::Milliseconds16(50)));
 }
 
 TEST_F(TestReliableMessageProtocol, CheckResponseWaitShortenedWhenRetransmitsRunOut)
