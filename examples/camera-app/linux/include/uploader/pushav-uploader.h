@@ -19,10 +19,12 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <curl/curl.h>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <string>
 #include <thread>
@@ -59,24 +61,52 @@ public:
     void Start();
     void Stop();
     void AddUploadData(const std::string & filename, const std::string & url);
-    size_t GetUploadQueueSize()
+    /// True while uploads are queued or one is being sent. Callers that change the certificates must wait for false, so each
+    /// upload uses the certificates of the endpoint it was queued for.
+    bool HasPendingUploads()
     {
         std::lock_guard<std::mutex> lock(mQueueMutex);
-        return mAvData.size();
+        return !mAvData.empty() || mUploadInProgress;
     }
 
-    void setCertificateBuffer(const PushAVCertBuffer & certBuffer) { mCertBuffer = certBuffer; }
+    /// Safe to call while the uploader thread is running; uploads already in progress keep the previous certificates.
+    void setCertificateBuffer(const PushAVCertBuffer & certBuffer)
+    {
+        std::lock_guard<std::mutex> lock(mCertMutex);
+        mCertBuffer = certBuffer;
+    }
     void setCertificatePath(const PushAVCertPath & certPath) { mCertPath = certPath; }
     void setStreamIdNameMap(const std::vector<std::string> & streamIdNameMap) { mStreamIdNameMap = streamIdNameMap; }
 
 private:
+    /// Time the destructor allows, counted from the start of the destructor, for the worker thread's transfer in progress and
+    /// then for uploading the files still queued.
+    static constexpr std::chrono::seconds kDrainTimeout{ 5 };
+    /// Lower bound for the time the drain gives one file, so that a long queue still leaves each file time to connect and send.
+    /// The drain never runs past kDrainTimeout.
+    static constexpr std::chrono::steady_clock::duration kMinDrainTransferTime{ std::chrono::seconds(1) };
+
     void ProcessQueue();
-    void UploadData(std::pair<std::string, std::string> data);
+
+    /// Uploads one file. If deadline is set, each transfer attempt is limited to the time left until the deadline, and a failed
+    /// attempt is not retried once the deadline has passed. Independently of deadline, a transfer stops once mShutdownDeadline
+    /// has passed and is then not retried.
+    void UploadData(std::pair<std::string, std::string> data,
+                    std::optional<std::chrono::steady_clock::time_point> deadline = std::nullopt);
+    CURLcode PerformUpload(CURL * curl, std::optional<std::chrono::steady_clock::time_point> deadline);
+    bool IsPastShutdownDeadline() const { return std::chrono::steady_clock::now() >= mShutdownDeadline.load(); }
+
     PushAVCertPath mCertPath;
-    PushAVCertBuffer mCertBuffer;
+    PushAVCertBuffer mCertBuffer; // Guarded by mCertMutex.
+    std::mutex mCertMutex;
     std::queue<std::pair<std::string, std::string>> mAvData;
     std::mutex mQueueMutex;
+    bool mUploadInProgress = false; // Guarded by mQueueMutex.
     std::atomic<bool> mIsRunning;
+    /// Set by the destructor before it joins the worker thread. Read by the curl progress callback of every transfer, on the
+    /// worker thread and on the destructor's thread. time_point::max() means no shutdown is in progress.
+    std::atomic<std::chrono::steady_clock::time_point> mShutdownDeadline{ std::chrono::steady_clock::time_point::max() };
+    bool mAcceptingData = true; ///< Protected by mQueueMutex
     std::thread mUploaderThread;
     std::vector<std::string> mStreamIdNameMap;
 };

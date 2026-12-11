@@ -68,6 +68,14 @@ class TC_CNET_4_29(WiFiFixtureMixin, CNETPDCBaseTest):
         # fail-safe back twice, with operational discovery following most of those.
         return 600
 
+    def pics_TC_CNET_4_29(self) -> list[str]:
+        return [
+            'CNET.S.F00',
+            'CNET.S.F03',
+            'CNET.S.C06.Rsp',
+            'CNET.S.C09.Rsp',
+        ]
+
     @run_if_endpoint_matches(_has_wifi_pdc)
     async def test_TC_CNET_4_29(self):
         """[TC-CNET-4.29] [Wi-Fi] Verification for ConnectNetwork command using Per-Device Credentials [DUT-Server]"""

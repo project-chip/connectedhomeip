@@ -168,10 +168,9 @@ TEST_F(TestModeBaseCluster, OrdinaryModeClustersReportOperateMetadata)
                                     MakeConfig(coreModes ? BitMask<Feature>(Feature::kCoreModes) : BitMask<Feature>()));
             if (coreModes)
             {
-                EXPECT_TRUE(
-                    IsAcceptedCommandsListEqualTo(cluster,
-                                                  { DeviceEnergyManagementMode::Commands::ChangeToMode::kMetadataEntry,
-                                                    DeviceEnergyManagementMode::Commands::ChangeToModeByCoreTag::kMetadataEntry }));
+                EXPECT_TRUE(IsAcceptedCommandsListEqualTo(cluster,
+                                                          { DeviceEnergyManagementMode::Commands::ChangeToMode::kMetadataEntry,
+                                                            Commands::ChangeToModeByCoreTag::kMetadataEntry }));
             }
             else
             {
@@ -548,7 +547,7 @@ TEST_F(TestModeBaseCluster, AcceptedCommandsWithCoreModesFeature)
     EXPECT_TRUE(IsAcceptedCommandsListEqualTo(cluster,
                                               {
                                                   DishwasherMode::Commands::ChangeToMode::kMetadataEntry,
-                                                  DishwasherMode::Commands::ChangeToModeByCoreTag::kMetadataEntry,
+                                                  Commands::ChangeToModeByCoreTag::kMetadataEntry,
                                               }));
 }
 

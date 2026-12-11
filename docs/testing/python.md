@@ -519,6 +519,10 @@ See
 
 ## Support functionality
 
+Shared helpers and test bases belong in src/python_testing/support_modules/ and
+are imported as from support_modules.x import Y, enforced currently by
+TestSupportModuleLocation.py
+
 To create a controller on a new fabric:
 
 ```python
@@ -576,6 +580,13 @@ and possibly factory reset during the test depending on test implementation
 using the restart_flag_file. When the test is started by some other means (e.g.,
 during certification testing), you'll be prompted to manually reboot or factory
 reset the device using the device-specific mechanism.
+
+The runner serves only the exact requests `restart`, `factory reset` and
+`factory reset app only` in the restart_flag_file; any other content is
+rejected. A rejection fails only a writer that waits with
+`wait_for_restart_flag_file_removal()`. Code that writes the file itself should
+call `write_restart_flag_file()` from `matter.testing.matter_testing` and then
+wait.
 
 If reboot utilized automatically expires existing controller sessions to device
 to force reconnection once device is back up and stable or if factory reset
@@ -954,7 +965,7 @@ for that run, e.g.:
     with `skip-`. See
     [Running a run only in the nightly job](#running-a-run-only-in-the-nightly-job)
     and [Selecting runs by tag](#selecting-runs-by-tag). These tags also change
-    what CI does with the run:
+    what the runners do with the run:
 
     -   `nightly`: moves the run out of PR CI and into the nightly job, for runs
         that are too slow for PR CI, or that use an app PR CI doesn't run the
@@ -966,6 +977,15 @@ for that run, e.g.:
         failure doesn't fail the job. Remove the tag once every issue is fixed.
     -   `openssl-3.5`: moves the run out of PR CI and into the OpenSSL 3.5 job,
         for runs that need an app and controller built with OpenSSL 3.5.
+    -   `slow`: the run takes more than about 10 seconds. The runners log a note
+        when the run starts. The tag doesn't move the run. A comment above the
+        tag can record how long the run takes:
+
+        ```python
+        #     # Takes about 1.5 minutes.
+        #     tags: [slow]
+        ```
+
     -   Example: `[nightly]`
 
 -   `issues`: The GitHub issues that track the problems of a
@@ -986,6 +1006,18 @@ for that run, e.g.:
     `dedicated_runner` in `src/python_testing/test_metadata.yaml`.
 
     -   Example: `scripts/tests/run_compro_test.py`
+
+-   `environment`: Names a context manager that the test runner enters before it
+    starts the app and exits after the run, as `<path>.py:<name>` or
+    `<module>:<name>`, followed by arguments. The runner calls `<name>` with the
+    arguments as strings. Entering the result yields a pair of command prefixes
+    (tuples of strings) for the app and the test script, usually `((), ())`. Use
+    it for services the app needs that must keep running when a test restarts
+    the app. A run that uses BLE-WiFi commissioning can't name an environment,
+    because the runner sets up its own.
+
+    -   Example:
+        `examples/network-manager-app/linux/tests/environment.py:UbusEnvironment ${OPENWRT_ROOTFS}`
 
 This structured format ensures that all necessary configurations are clearly
 defined and easily understood, allowing for consistent and reliable test
@@ -1024,8 +1056,10 @@ select runs with the same `--tag` option:
     run has, such as a misspelled tag.
 -   `run_python_test.py --run` names runs whatever their tags, and can't be
     combined with `--tag`.
--   `execute_python_tests.py` calls each selected run that has tags on its own,
-    and reports it as `<script>::<run>` with its tags and issues.
+-   When a selected run of a script is tagged `nightly`, `openssl-3.5` or
+    `needs-followup-fixes`, `execute_python_tests.py` calls each selected run of
+    the script on its own, and reports it as `<script>::<run>` with its tags and
+    issues. Other tags, such as `slow`, leave the script as one call.
 
 | Selection                      | `--tag` values                     |
 | ------------------------------ | ---------------------------------- |
@@ -1033,6 +1067,8 @@ select runs with the same `--tag` option:
 | Nightly job                    | `nightly`                          |
 | OpenSSL 3.5 job                | `openssl-3.5`                      |
 | PR CI runs with known problems | `needs-followup-fixes`             |
+| PR CI runs except slow runs    | `skip-slow`                        |
+| Slow PR CI runs                | `slow`                             |
 
 # Test Module Guards
 

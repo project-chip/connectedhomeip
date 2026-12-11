@@ -27,6 +27,8 @@ openthread_config_log_output = "platform_defined"
 openthread_config_srp_client_enable = true
 openthread_config_tcp_enable = false
 openthread_config_tmf_netdata_service_enable = true
+openthread_core_config_deps =
+    [ "${chip_root}/third_party/openthread:openthread_core_warnings_config" ]
 openthread_enable_core_config_args = true
 openthread_project_core_config_file = rebase_path(
         get_path_info(

@@ -21,7 +21,6 @@
 #include <app/clusters/bridged-device-basic-information-server/BridgedDeviceBasicInformationDelegate.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <device/api/SingleEndpoint.h>
-#include <functional>
 #include <lib/support/TimerDelegate.h>
 #include <string>
 
@@ -34,6 +33,7 @@ public:
     BridgedNode(TimerDelegate & timerDelegate, std::string uniqueId, std::string nodeLabel);
     ~BridgedNode() override = default;
 
+    // This will override `composition.pattern` to `EndpointCompositionPattern::kFullFamily`
     CHIP_ERROR Register(chip::EndpointId endpoint, CodeDrivenDataModelProvider & provider,
                         EndpointComposition composition = {}) override;
     void Unregister(CodeDrivenDataModelProvider & provider) override;

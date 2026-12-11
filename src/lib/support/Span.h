@@ -37,7 +37,7 @@ class FixedSpan;
  * We can use C++20 std::span once we support it, the data() and size() come from C++20 std::span.
  */
 template <class T>
-class Span
+class CHIP_LIFETIME_VIEW Span
 {
 public:
     using pointer   = T *;
@@ -49,7 +49,7 @@ public:
     // "static" on some platforms (e.g. when CHIP_PW_TOKENIZER_LOGGING is true)
     // and that's not allowed in constexpr functions.
 
-    Span(pointer databuf, size_t datalen) : mDataBuf(databuf), mDataLen(datalen)
+    Span(pointer databuf CHIP_LIFETIME_BOUND, size_t datalen) : mDataBuf(databuf), mDataLen(datalen)
     {
         VerifyOrDie(databuf != nullptr || datalen == 0); // not constexpr on some platforms
     }
@@ -65,7 +65,7 @@ public:
     template <
         class U, size_t N,
         std::enable_if_t<!std::is_same_v<U, const char> && sizeof(U) == sizeof(T) && std::is_convertible_v<U *, T *>, bool> = true>
-    constexpr explicit Span(U (&databuf)[N]) : mDataBuf(databuf), mDataLen(N)
+    constexpr explicit Span(CHIP_LIFETIME_BOUND U (&databuf)[N]) : mDataBuf(databuf), mDataLen(N)
     {}
 
     // Explicitly disallow the creation of a CharSpan from a `const char[]` to prevent the
@@ -80,7 +80,7 @@ public:
 
     // Creates a (potentially mutable) Span view of an std::array
     template <class U, size_t N, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible<U *, T *>::value>>
-    constexpr Span(std::array<U, N> & arr) : mDataBuf(arr.data()), mDataLen(N)
+    constexpr Span(std::array<U, N> & arr CHIP_LIFETIME_BOUND) : mDataBuf(arr.data()), mDataLen(N)
     {}
 
     template <class U, size_t N, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible<U *, T *>::value>>
@@ -88,7 +88,7 @@ public:
 
     // Creates a Span view of an std::array
     template <class U, size_t N, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible<const U *, T *>::value>>
-    constexpr Span(const std::array<U, N> & arr) : mDataBuf(arr.data()), mDataLen(N)
+    constexpr Span(const std::array<U, N> & arr CHIP_LIFETIME_BOUND) : mDataBuf(arr.data()), mDataLen(N)
     {}
 
     template <size_t N>
@@ -161,7 +161,7 @@ public:
     template <class U,
               typename = std::enable_if_t<std::is_same<uint8_t, std::remove_const_t<U>>::value &&
                                           (std::is_same<const uint8_t, T>::value || std::is_same<const char, T>::value)>>
-    static Span fromZclString(U * bytes)
+    static Span fromZclString(U * bytes CHIP_LIFETIME_BOUND)
     {
         VerifyOrReturnValue(bytes != nullptr, Span());
         size_t length = bytes[0];
@@ -177,7 +177,7 @@ public:
     template <class U,
               typename = std::enable_if_t<std::is_same<char, std::remove_const_t<U>>::value &&
                                           (std::is_same<const uint8_t, T>::value || std::is_same<const char, T>::value)>>
-    static Span fromCharString(U * chars)
+    static Span fromCharString(U * chars CHIP_LIFETIME_BOUND)
     {
         // Unchecked since we already checked.  Need reinterpret_cast if we're a ByteSpan.
         return (chars != nullptr) ? Span(Unchecked, reinterpret_cast<T *>(chars), strlen(chars)) : Span();
@@ -185,7 +185,7 @@ public:
 
     // Creates a ByteSpan that reinterprets the contents of a CharSpan as bytes.
     template <class U = T, typename = std::enable_if_t<std::is_same<U, T>::value && std::is_same<const uint8_t, T>::value>>
-    static Span fromCharSpan(Span<const char> chars)
+    static Span fromCharSpan(Span<const char> chars CHIP_LIFETIME_BOUND)
     {
         // Unchecked, the source span already guarantees data != nullptr unless size == 0.
         return Span(Unchecked, reinterpret_cast<T *>(chars.data()), chars.size());
@@ -206,7 +206,7 @@ public:
     // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=61648 prevents making
     // operator""_span a friend (and this constructor private).
 
-    constexpr Span(UncheckedType tag, pointer databuf, size_t datalen) : mDataBuf(databuf), mDataLen(datalen) {}
+    constexpr Span(UncheckedType tag, pointer databuf CHIP_LIFETIME_BOUND, size_t datalen) : mDataBuf(databuf), mDataLen(datalen) {}
 
 private:
     pointer mDataBuf;
@@ -270,7 +270,7 @@ constexpr T const * shared_zeroes()
  * Similar to a Span but with a fixed size.
  */
 template <class T, size_t N>
-class FixedSpan
+class CHIP_LIFETIME_VIEW FixedSpan
 {
 public:
     using pointer   = T *;
@@ -292,7 +292,7 @@ public:
     template <class U,
               typename = std::enable_if_t<std::is_pointer<U>::value && sizeof(std::remove_pointer_t<U>) == sizeof(T) &&
                                           std::is_convertible<U, T *>::value>>
-    explicit FixedSpan(U databuf) : mDataBuf(databuf)
+    explicit FixedSpan(U databuf CHIP_LIFETIME_BOUND) : mDataBuf(databuf)
     {
         VerifyOrDie(databuf != nullptr || N == 0); // not constexpr on some platforms
     }
@@ -301,14 +301,14 @@ public:
     FixedSpan(std::nullptr_t null) = delete;
 
     template <class U, size_t M, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible<U *, T *>::value>>
-    constexpr explicit FixedSpan(U (&databuf)[M]) : mDataBuf(databuf)
+    constexpr explicit FixedSpan(CHIP_LIFETIME_BOUND U (&databuf)[M]) : mDataBuf(databuf)
     {
         static_assert(M >= N, "Passed-in buffer too small for FixedSpan");
     }
 
     // Creates a (potentially mutable) FixedSpan view of an std::array
     template <class U, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible<U *, T *>::value>>
-    constexpr FixedSpan(std::array<U, N> & arr) : mDataBuf(arr.data())
+    constexpr FixedSpan(std::array<U, N> & arr CHIP_LIFETIME_BOUND) : mDataBuf(arr.data())
     {}
 
     template <class U, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible<U *, T *>::value>>
@@ -316,7 +316,7 @@ public:
 
     // Creates a FixedSpan view of an std::array
     template <class U, typename = std::enable_if_t<sizeof(U) == sizeof(T) && std::is_convertible<const U *, T *>::value>>
-    constexpr FixedSpan(const std::array<U, N> & arr) : mDataBuf(arr.data())
+    constexpr FixedSpan(const std::array<U, N> & arr CHIP_LIFETIME_BOUND) : mDataBuf(arr.data())
     {}
 
     // Allow implicit construction from a FixedSpan of sufficient size over a

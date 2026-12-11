@@ -31,7 +31,6 @@ class ASRApp(Enum):
     TEMPERATURE_MEASUREMENT = auto()
     THERMOSTAT = auto()
     OTA_REQUESTOR = auto()
-    DISHWASHER = auto()
     REFRIGERATOR = auto()
 
     def ExampleName(self):
@@ -53,8 +52,6 @@ class ASRApp(Enum):
             return 'thermostat'
         if self == ASRApp.OTA_REQUESTOR:
             return 'ota-requestor-app'
-        if self == ASRApp.DISHWASHER:
-            return 'dishwasher-app'
         if self == ASRApp.REFRIGERATOR:
             return 'refrigerator-app'
         raise Exception(f'Unknown app type: {self!r}')
@@ -78,8 +75,6 @@ class ASRApp(Enum):
             return 'chip-asr-thermostat-example'
         if self == ASRApp.OTA_REQUESTOR:
             return 'chip-asr-ota-requestor-example'
-        if self == ASRApp.DISHWASHER:
-            return 'chip-asr-dishwasher-example'
         if self == ASRApp.REFRIGERATOR:
             return 'chip-asr-refrigerator-example'
         raise Exception(f'Unknown app type: {self!r}')

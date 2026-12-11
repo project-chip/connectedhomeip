@@ -591,6 +591,8 @@ public:
     void TestCommandHandler_DelayReportData_Groupcast();
     void TestInteractionModelCommands_SendCommand_DelayReportData();
     void TestInteractionModelCommands_SendGroupCommand_DelayReportData();
+    void TestCommandHandler_SmallResponseBufferKeepsHandlerUsable();
+    void TestCommandHandler_SmallResponseBufferTwoCommandInvoke();
     void TestCommandHandler_UnicastMissingSuppressResponseAndTimedRequestAreFalse();
     void TestCommandSenderUnicastOmitsFalseRequestFlags();
     void TestCommandSenderConstructionSessionIsEnforced();
@@ -603,6 +605,20 @@ public:
     void TestCommandResponseSender_GroupcastValidationFailureSendsNoStatusResponse();
     void TestCommandResponseSender_MalformedGroupcastSendsNoStatusResponse();
     void TestInteractionModelCommands_SendCommandWithoutSession();
+
+    enum class FirstResponse
+    {
+        kStatus,
+        kData,
+    };
+
+    // Adds aFirst for one path, then a status for a second path, with room for aAppMessageLen bytes of payload.
+    // Returns the number of responses queued for sending.
+    static size_t AddTwoResponsesAndCount(size_t aAppMessageLen, FirstResponse aFirst);
+
+    // Like AddTwoResponsesAndCount, but sends a two-command InvokeRequest through OnInvokeCommandRequest;
+    // each command answers with a status.
+    size_t InvokeTwoCommandsAndCountResponses(size_t aAppMessageLen);
 
     /**
      * With the introduction of batch invoke commands, CommandHandler keeps track of incoming
@@ -1766,12 +1782,17 @@ TEST_F(TestCommandInteraction, TestCommandSenderCommandSuccessResponseFlow)
 
 TEST_F(TestCommandInteraction, TestCommandSenderGroupCommandNoResponseFlow)
 {
-    for (bool passSessionAtConstruction : { false, true })
-    {
+    using chip::Revision::kFirstRevisionWithOptionalRequestFlags;
+
+    auto checkGroupInvoke = [this](bool passSessionAtConstruction, std::optional<uint16_t> fallbackRevision) {
         mockCommandSenderDelegate.ResetCounter();
         SessionHandle groupSession = GetSessionBobToFriends();
         app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(),
                                          passSessionAtConstruction ? OptionalSessionHandleRef(groupSession) : std::nullopt);
+        if (fallbackRevision.has_value())
+        {
+            ASSERT_SUCCESS(commandSender.SetFallbackPeerInteractionModelRevision(fallbackRevision));
+        }
 
         AddInvokeRequestData(&commandSender);
         chip::Testing::MessageCapturer messageLog(*this);
@@ -1786,7 +1807,9 @@ TEST_F(TestCommandInteraction, TestCommandSenderGroupCommandNoResponseFlow)
         InvokeRequestMessage::Parser parser;
         ASSERT_SUCCESS(parser.Init(reader));
         bool flag = true;
-        if (passSessionAtConstruction)
+        // Groupcast has no peer revision, so the fields are omitted only if the caller provided a fallback revision that
+        // allows it.
+        if (fallbackRevision.has_value() && *fallbackRevision >= kFirstRevisionWithOptionalRequestFlags)
         {
             EXPECT_EQ(parser.GetSuppressResponse(&flag), CHIP_END_OF_TLV);
             EXPECT_EQ(parser.GetTimedRequest(&flag), CHIP_END_OF_TLV);
@@ -1807,6 +1830,16 @@ TEST_F(TestCommandInteraction, TestCommandSenderGroupCommandNoResponseFlow)
 
         EXPECT_EQ(GetNumActiveCommandResponderObjects(), 0u);
         EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+    };
+
+    for (bool passSessionAtConstruction : { false, true })
+    {
+        for (std::optional<uint16_t> fallbackRevision :
+             { std::optional<uint16_t>(), std::optional<uint16_t>(kFirstRevisionWithOptionalRequestFlags - 1),
+               std::optional<uint16_t>(kFirstRevisionWithOptionalRequestFlags) })
+        {
+            checkGroupInvoke(passSessionAtConstruction, fallbackRevision);
+        }
     }
 }
 
@@ -1881,7 +1914,8 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderUnicastOmitsFalseRe
         bool timedRequest;
     };
 
-    auto encodeUnicastInvoke = [this](std::optional<uint16_t> aPeerRevision, bool aIsTimedRequest, bool aSuppressResponse) {
+    auto encodeUnicastInvoke = [this](std::optional<uint16_t> aPeerRevision, bool aIsTimedRequest, bool aSuppressResponse,
+                                      std::optional<uint16_t> aFallbackRevision = std::nullopt) {
         SessionParameters peerParameters;
         peerParameters.SetMRPConfig(GetDefaultMRPConfig());
         if (aPeerRevision.has_value())
@@ -1893,6 +1927,10 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderUnicastOmitsFalseRe
 
         app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), session, aIsTimedRequest,
                                          aSuppressResponse);
+        if (aFallbackRevision.has_value())
+        {
+            EXPECT_SUCCESS(commandSender.SetFallbackPeerInteractionModelRevision(aFallbackRevision));
+        }
         EXPECT_SUCCESS(commandSender.PrepareCommand(MakeTestCommandPath(kTestCommandIdWithData)));
         EXPECT_SUCCESS(commandSender.GetCommandDataIBTLVWriter()->PutBoolean(chip::TLV::ContextTag(1), true));
         app::CommandSender::FinishCommandParameters finishCommandParams(aIsTimedRequest ? Optional<uint16_t>(1000)
@@ -1944,6 +1982,29 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderUnicastOmitsFalseRe
         EXPECT_SUCCESS(flags.timedRequestError);
         EXPECT_FALSE(flags.timedRequest);
     }
+
+    // The assumed revision is used only when the session does not report a revision.
+    flags = encodeUnicastInvoke(std::nullopt, /* aIsTimedRequest = */ false, /* aSuppressResponse = */ false,
+                                kFirstRevisionWithOptionalRequestFlags);
+    EXPECT_EQ(flags.suppressResponseError, CHIP_END_OF_TLV);
+    EXPECT_EQ(flags.timedRequestError, CHIP_END_OF_TLV);
+
+    flags = encodeUnicastInvoke(std::nullopt, /* aIsTimedRequest = */ true, /* aSuppressResponse = */ false,
+                                kFirstRevisionWithOptionalRequestFlags);
+    EXPECT_EQ(flags.suppressResponseError, CHIP_END_OF_TLV);
+    EXPECT_SUCCESS(flags.timedRequestError);
+    EXPECT_TRUE(flags.timedRequest);
+
+    // A revision reported by the session always wins over the assumed revision.
+    flags = encodeUnicastInvoke(kFirstRevisionWithOptionalRequestFlags - 1, /* aIsTimedRequest = */ false,
+                                /* aSuppressResponse = */ false, kFirstRevisionWithOptionalRequestFlags);
+    EXPECT_SUCCESS(flags.suppressResponseError);
+    EXPECT_SUCCESS(flags.timedRequestError);
+
+    flags = encodeUnicastInvoke(kFirstRevisionWithOptionalRequestFlags, /* aIsTimedRequest = */ false,
+                                /* aSuppressResponse = */ false, kFirstRevisionWithOptionalRequestFlags - 1);
+    EXPECT_EQ(flags.suppressResponseError, CHIP_END_OF_TLV);
+    EXPECT_EQ(flags.timedRequestError, CHIP_END_OF_TLV);
 }
 
 TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderConstructionSessionIsEnforced)
@@ -2087,6 +2148,7 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_GroupcastOmitsSup
     SessionHandle groupSession = GetSessionBobToFriends();
     app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
                                      groupSession, &pendingResponseTracker);
+    EXPECT_SUCCESS(commandSender.SetFallbackPeerInteractionModelRevision(chip::Revision::kFirstRevisionWithOptionalRequestFlags));
 
     constexpr GroupId kTestGroupId = 0x0101;
     {
@@ -2099,6 +2161,10 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_GroupcastOmitsSup
         finishCommandParams.SetEndDataStruct(true);
         EXPECT_SUCCESS(commandSender.FinishCommand(finishCommandParams));
     }
+
+    // The assumed revision cannot change once the first command was encoded; the check below on the encoded
+    // message verifies that the rejected call did not change the encoding.
+    EXPECT_EQ(commandSender.SetFallbackPeerInteractionModelRevision(std::nullopt), CHIP_ERROR_INCORRECT_STATE);
 
     System::PacketBufferHandle commandDatabuf;
     EXPECT_SUCCESS(commandSender.Finalize(commandDatabuf));
@@ -3405,6 +3471,182 @@ TEST(TestEncodableResponsePayloadAdapter, EncodeToBothWriters)
         writer.Init(buffer);
         EXPECT_EQ(adapter.EncodeTo(writer, TLV::AnonymousTag()), CHIP_ERROR_INCORRECT_STATE);
     }
+}
+
+namespace {
+// Responder whose response buffer is capped at a fixed size, as when the session peer advertises a small
+// maximum message size. The size includes the MIC reserve (kMaxTagLen).
+class SizedCommandResponder : public MockCommandResponder
+{
+public:
+    explicit SizedCommandResponder(size_t aMaxBufferSize) : mMaxBufferSize(aMaxBufferSize) {}
+    size_t GetCommandResponseMaxBufferSize() override { return mMaxBufferSize; }
+
+private:
+    size_t mMaxBufferSize;
+};
+
+// Application message lengths to test: 0 (no room at all) up to past the point where two responses fit.
+constexpr size_t kLargestTestedAppMessageLen = 96;
+
+// Large enough for every response these tests produce.
+constexpr size_t kDefaultAppMessageLen = kMaxSecureSduLengthBytes;
+
+// Returns the number of InvokeResponseIB entries across every chunk in aChunks.
+size_t CountInvokeResponses(System::PacketBufferHandle && aChunks)
+{
+    size_t count = 0;
+    while (!aChunks.IsNull())
+    {
+        System::PacketBufferTLVReader reader;
+        reader.Init(aChunks.PopHead());
+        InvokeResponseMessage::Parser message;
+        InvokeResponseIBs::Parser responses;
+        TLV::TLVReader responsesReader;
+        EXPECT_SUCCESS(message.Init(reader));
+        EXPECT_SUCCESS(message.GetInvokeResponses(&responses));
+        responses.GetReader(&responsesReader);
+        CHIP_ERROR err;
+        while ((err = responsesReader.Next()) == CHIP_NO_ERROR)
+        {
+            count++;
+        }
+        EXPECT_EQ(err, CHIP_END_OF_TLV);
+    }
+    return count;
+}
+
+void ExpectAddedOrOutOfSpace(CHIP_ERROR err)
+{
+    EXPECT_TRUE(err == CHIP_NO_ERROR || err == CHIP_ERROR_NO_MEMORY);
+}
+
+} // namespace
+
+size_t TestCommandInteraction::AddTwoResponsesAndCount(size_t aAppMessageLen, FirstResponse aFirst)
+{
+    const ConcreteCommandPath path1 = { kTestEndpointId, kTestClusterId, kTestCommandIdWithData };
+    const ConcreteCommandPath path2 = { kTestEndpointId2, kTestClusterId, kTestCommandIdWithData };
+
+    BasicCommandPathRegistry<4> registry;
+    SizedCommandResponder responder(aAppMessageLen + kMaxTagLen);
+    CommandHandlerImpl::TestOnlyOverrides overrides{ &registry, &responder };
+    CommandHandlerImpl handler(overrides, &mockCommandHandlerDelegate);
+    // Two responses only happen in an invoke with more than one command, and such an invoke reserves room
+    // in each message for the MoreChunkedMessages flag.
+    handler.mReserveSpaceForMoreChunkMessages = true;
+    EXPECT_SUCCESS(registry.Add(path1, std::make_optional<uint16_t>(1)));
+    EXPECT_SUCCESS(registry.Add(path2, std::make_optional<uint16_t>(2)));
+
+    CHIP_ERROR firstErr = CHIP_NO_ERROR;
+    if (aFirst == FirstResponse::kData)
+    {
+        SimpleTLVPayload payload;
+        firstErr = handler.AddResponseData(path1, kTestCommandIdCommandSpecificResponse, payload);
+    }
+    else
+    {
+        firstErr = handler.FallibleAddStatus(path1, Protocols::InteractionModel::Status::Success);
+    }
+    CHIP_ERROR secondErr = handler.FallibleAddStatus(path2, Protocols::InteractionModel::Status::Success);
+    ExpectAddedOrOutOfSpace(firstErr);
+    ExpectAddedOrOutOfSpace(secondErr);
+
+    const size_t added = (firstErr == CHIP_NO_ERROR ? 1u : 0u) + (secondErr == CHIP_NO_ERROR ? 1u : 0u);
+    // Finalizing fails when the last message holds no response, e.g. after a retry in a new message did not fit.
+    CHIP_ERROR finalizeErr = handler.FinalizeLastInvokeResponseMessage();
+    if (finalizeErr != CHIP_NO_ERROR)
+    {
+        EXPECT_EQ(finalizeErr, CHIP_ERROR_INCORRECT_STATE);
+    }
+    EXPECT_EQ(CountInvokeResponses(std::move(responder.mChunks)), added);
+    return added;
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_SmallResponseBufferKeepsHandlerUsable)
+{
+    for (FirstResponse first : { FirstResponse::kStatus, FirstResponse::kData })
+    {
+        size_t previous = 0;
+        for (size_t appMessageLen = 0; appMessageLen <= kLargestTestedAppMessageLen; appMessageLen++)
+        {
+            size_t added = AddTwoResponsesAndCount(appMessageLen, first);
+            // A larger buffer never fits fewer responses.
+            EXPECT_GE(added, previous);
+            previous = added;
+        }
+        EXPECT_EQ(previous, 2u);
+        EXPECT_EQ(AddTwoResponsesAndCount(kDefaultAppMessageLen, first), 2u);
+    }
+}
+
+size_t TestCommandInteraction::InvokeTwoCommandsAndCountResponses(size_t aAppMessageLen)
+{
+    const EndpointId endpoints[] = { kTestEndpointId, kTestEndpointId2 };
+
+    mockCommandSenderExtendedDelegate.ResetCounter();
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+    app::CommandSender::ConfigParameters configParameters;
+    configParameters.SetRemoteMaxPathsPerInvoke(2);
+    EXPECT_SUCCESS(commandSender.SetCommandSenderConfig(configParameters));
+
+    for (uint16_t i = 0; i < 2; i++)
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(endpoints[i], kTestClusterId, kTestCommandIdWithData);
+        app::CommandSender::PrepareCommandParameters prepareCommandParams;
+        prepareCommandParams.SetStartDataStruct(true).SetCommandRef(i);
+        if (commandSender.PrepareCommand(commandPath, prepareCommandParams) != CHIP_NO_ERROR)
+        {
+            ADD_FAILURE();
+            return 0;
+        }
+        TLV::TLVWriter * writer = commandSender.GetCommandDataIBTLVWriter();
+        if (writer == nullptr)
+        {
+            ADD_FAILURE();
+            return 0;
+        }
+        EXPECT_SUCCESS(writer->PutBoolean(chip::TLV::ContextTag(1), true));
+        app::CommandSender::FinishCommandParameters finishCommandParams;
+        finishCommandParams.SetEndDataStruct(true).SetCommandRef(i);
+        EXPECT_SUCCESS(commandSender.FinishCommand(finishCommandParams));
+    }
+
+    System::PacketBufferHandle commandDatabuf;
+    EXPECT_SUCCESS(commandSender.Finalize(commandDatabuf));
+
+    BasicCommandPathRegistry<4> registry;
+    SizedCommandResponder responder(aAppMessageLen + kMaxTagLen);
+    CommandHandlerImpl::TestOnlyOverrides overrides{ &registry, &responder };
+    CommandHandlerImpl commandHandler(overrides, &mockCommandHandlerDelegate);
+    // Allow two paths per invoke, as a build with CHIP_CONFIG_MAX_PATHS_PER_INVOKE > 1 does.
+    commandHandler.mMaxPathsPerInvoke = 2;
+
+    sendResponse           = true;
+    commandDispatchedCount = 0;
+    Protocols::InteractionModel::Status status =
+        commandHandler.OnInvokeCommandRequest(responder, std::move(commandDatabuf), /* isTimedInvoke = */ false);
+    EXPECT_EQ(status, Protocols::InteractionModel::Status::Success);
+    EXPECT_EQ(commandDispatchedCount, 2u);
+    // Dropped responses are not reported yet, see TODO(#30453) in AddStatus.
+    EXPECT_FALSE(responder.mResponseDropped);
+    return CountInvokeResponses(std::move(responder.mChunks));
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_SmallResponseBufferTwoCommandInvoke)
+{
+    size_t previous = 0;
+    for (size_t appMessageLen = 0; appMessageLen <= kLargestTestedAppMessageLen; appMessageLen++)
+    {
+        size_t received = InvokeTwoCommandsAndCountResponses(appMessageLen);
+        EXPECT_LE(received, 2u);
+        EXPECT_GE(received, previous);
+        previous = received;
+    }
+    EXPECT_EQ(previous, 2u);
+    EXPECT_EQ(InvokeTwoCommandsAndCountResponses(kDefaultAppMessageLen), 2u);
 }
 
 } // namespace app
