@@ -123,6 +123,8 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
 @property (nonatomic, readwrite, strong) MTRDeviceController * remoteDeviceController;
 @property (nonatomic, readwrite, strong) NSString * controllerUUID;
 @property (readwrite, strong) XCTestExpectation * xpcDisconnectExpectation;
+// Connections the listener has seen released, counted on the main queue.
+@property (readwrite) NSUInteger xpcDisconnectCount;
 
 @property (readwrite, strong) void (^handleGetAnySharedRemoteControllerWithFabricId)
     (NSNumber * fabricId, void (^completion)(id _Nullable controller, NSError * _Nullable error));
@@ -165,6 +167,7 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
         dispatch_async(dispatch_get_main_queue(), ^{
             NSLog(@"XPC connection disconnected");
             self.xpcConnection = nil;
+            self.xpcDisconnectCount += 1;
             if (self.xpcDisconnectExpectation) {
                 [self.xpcDisconnectExpectation fulfill];
                 self.xpcDisconnectExpectation = nil;
@@ -2626,6 +2629,24 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
           };
 
     __auto_type * device = [MTRDevice deviceWithNodeID:@(myNodeId) controller:_remoteDeviceController];
+    // A request that reaches the proxy opens an XPC connection the listener accepts, and releases it when done.  The
+    // listener accepts one connection at a time, so before each such request wait for the last one to be released,
+    // including one an earlier test left open.  Count releases rather than check for no connection, which also holds
+    // before a new connection has been recorded.
+    __weak __auto_type weakSelf = self;
+    void (^waitForXPCRelease)(NSUInteger, NSString *) = ^(NSUInteger target, NSString * description) {
+        NSPredicate * released = [NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary * _Nullable bindings) {
+            return weakSelf.xpcDisconnectCount >= target;
+        }];
+        XCTNSPredicateExpectation * expectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:released object:nil];
+        expectation.expectationDescription = description;
+        XCTWaiterResult result = [XCTWaiter waitForExpectations:@[ expectation ] timeout:kTimeoutInSeconds];
+        XCTAssertEqual(result, XCTWaiterResultCompleted, @"%@", description);
+    };
+    if (self.xpcConnection != nil) {
+        waitForXPCRelease(self.xpcDisconnectCount + 1, @"an earlier test's XPC connection released");
+    }
+    NSUInteger releasesBefore = self.xpcDisconnectCount;
 
     // A write with an expected value goes through the write path that takes requestWillBeSent.
     [device writeAttributeWithEndpointID:myEndpointId
@@ -2637,6 +2658,7 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
     // Waited on with XCTWaiter, so that a write that never reaches the proxy fails on this assertion.
     XCTAssertEqual([XCTWaiter waitForExpectations:@[ writeCallExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted,
         @"an MTRDevice write over XPC reaches the proxy");
+    waitForXPCRelease(releasesBefore + 1, @"the write's XPC connection released");
 
     // A user command goes through the invoke path that takes requestWillBeSent.
     __block NSArray<NSDictionary<NSString *, id> *> * invokeValues;
@@ -2662,6 +2684,7 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
         @"an MTRDevice invoke over XPC reaches the proxy and completes");
     XCTAssertNil(invokeError);
     XCTAssertEqualObjects(invokeValues, myResults);
+    waitForXPCRelease(releasesBefore + 2, @"the invoke's XPC connection released");
 
     // The base device MTRDevice uses for this controller: a NO from requestWillBeSent sends nothing.
     __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:@(myNodeId) controller:_remoteDeviceController];
@@ -2686,6 +2709,7 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
             cancelledWriteError = error;
             [cancelledWriteExpectation fulfill];
         }];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[ cancelledWriteExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted);
     [baseDevice _invokeCommandWithEndpointID:myEndpointId
         clusterID:myClusterId
         commandID:myCommandId
@@ -2703,8 +2727,7 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
             cancelledInvokeError = error;
             [cancelledInvokeExpectation fulfill];
         }];
-    XCTWaiterResult cancelledWaitResult = [XCTWaiter waitForExpectations:@[ cancelledWriteExpectation, cancelledInvokeExpectation ] timeout:kTimeoutInSeconds];
-    XCTAssertEqual(cancelledWaitResult, XCTWaiterResultCompleted);
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[ cancelledInvokeExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted);
     XCTestExpectation * settle = [[XCTestExpectation alloc] initWithDescription:@"Nothing more arrives"];
     settle.inverted = YES;
     [self waitForExpectations:@[ settle ] timeout:kNegativeTimeoutInSeconds];
