@@ -40,7 +40,6 @@ source_set("simulated") {
 
   public_deps = [
     ":basic-video-player",
-    "${chip_root}/src/app/clusters/media-file-management-server",
     "${chip_root}/src/lib/support",
   ]
 }

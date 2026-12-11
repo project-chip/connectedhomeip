@@ -20,22 +20,14 @@
 #include <lib/support/TypeTraits.h>
 #include <lib/support/logging/CHIPLogging.h>
 
-#include <algorithm>
 #include <optional>
 
 namespace chip {
 namespace app {
 
 using Clusters::KeypadInput::CECKeyCodeEnum;
-using Clusters::MediaFileManagement::FileStatusEnum;
 using Clusters::MediaPlayback::PlaybackStateEnum;
 using Protocols::InteractionModel::Status;
-
-namespace {
-
-constexpr CharSpan kSupportedMimeTypes[] = { "video/mp4"_span, "image/jpeg"_span, "audio/mpeg"_span };
-
-} // namespace
 
 SimulatedBasicVideoPlayer::SimulatedBasicVideoPlayer(const Context & context) :
     BasicVideoPlayer(context, Delegates{ .onOff = *this, .mediaPlayback = *this, .keypadInput = *this },
@@ -224,139 +216,6 @@ Clusters::KeypadInput::StatusEnum SimulatedBasicVideoPlayer::HandleKey(CECKeyCod
 
     ChipLogProgress(AppServer, "SimulatedBasicVideoPlayer: key 0x%02X pressed", to_underlying(keyCode));
     return StatusEnum::kSuccess;
-}
-
-Clusters::MediaFileManagementCluster & SimulatedBasicVideoPlayer::MediaFileManagementCluster()
-{
-    VerifyOrDie(mMediaFileManagementCluster.IsConstructed());
-    return mMediaFileManagementCluster.Cluster();
-}
-
-CHIP_ERROR SimulatedBasicVideoPlayer::RegisterOptionalClusters(EndpointId endpoint, CodeDrivenDataModelProvider & provider)
-{
-    Clusters::MediaFileManagement::Delegate & delegate = *this;
-    mMediaFileManagementCluster.Create(endpoint, delegate, BitFlags<Clusters::MediaFileManagement::Feature>());
-    return provider.AddCluster(mMediaFileManagementCluster.Registration());
-}
-
-void SimulatedBasicVideoPlayer::UnregisterOptionalClusters(CodeDrivenDataModelProvider & provider)
-{
-    if (mMediaFileManagementCluster.IsConstructed())
-    {
-        LogErrorOnFailure(provider.RemoveCluster(&mMediaFileManagementCluster.Cluster()));
-        mMediaFileManagementCluster.Destroy();
-    }
-}
-
-uint64_t SimulatedBasicVideoPlayer::GetAvailableStorage()
-{
-    uint64_t usedBytes = 0;
-    for (size_t i = 0; i < mStoredFileCount; i++)
-    {
-        usedBytes += mStoredFiles[i].sizeBytes;
-    }
-    return kTotalStorageBytes - std::min(usedBytes, kTotalStorageBytes);
-}
-
-CHIP_ERROR SimulatedBasicVideoPlayer::GetFileAtIndex(size_t index,
-                                                     Clusters::MediaFileManagement::Structs::FileDescriptionStruct::Type & file)
-{
-    VerifyOrReturnError(index < mStoredFileCount, CHIP_ERROR_PROVIDER_LIST_EXHAUSTED);
-    const StoredFile & stored = mStoredFiles[index];
-    file.fileID               = stored.fileId;
-    file.name                 = CharSpan(stored.name, stored.nameLength);
-    file.size                 = stored.sizeBytes;
-    file.mimeType             = CharSpan(stored.mimeType, stored.mimeTypeLength);
-    file.imageURI             = CharSpan(stored.imageUri, stored.imageUriLength);
-    return CHIP_NO_ERROR;
-}
-
-CHIP_ERROR SimulatedBasicVideoPlayer::GetSupportedMimeTypeAtIndex(size_t index, MutableCharSpan & mimeType)
-{
-    VerifyOrReturnError(index < std::size(kSupportedMimeTypes), CHIP_ERROR_PROVIDER_LIST_EXHAUSTED);
-    return CopyCharSpanToMutableCharSpan(kSupportedMimeTypes[index], mimeType);
-}
-
-Status SimulatedBasicVideoPlayer::HandleAddFile(ScopedNodeId peer, const CharSpan & name, uint64_t size, const CharSpan & mimeType,
-                                                const CharSpan & imageUri,
-                                                Clusters::MediaFileManagement::Commands::AddFileResponse::Type & response)
-{
-    VerifyOrReturnValue(name.size() <= kMaxFileNameLength && mimeType.size() <= kMaxMimeTypeLength &&
-                            imageUri.size() <= kMaxImageUriLength,
-                        Status::ConstraintError);
-
-    if (name.empty() || size == 0)
-    {
-        response.status = FileStatusEnum::kInvalidRequest;
-        return Status::Success;
-    }
-
-    const bool mimeTypeSupported = std::any_of(std::begin(kSupportedMimeTypes), std::end(kSupportedMimeTypes),
-                                               [&](CharSpan supported) { return supported.data_equal(mimeType); });
-    if (!mimeTypeSupported)
-    {
-        response.status = FileStatusEnum::kUnsupportedMimeType;
-        return Status::Success;
-    }
-
-    if (mStoredFileCount >= kMaxStoredFiles || size > GetAvailableStorage())
-    {
-        response.status = FileStatusEnum::kInsufficientStorage;
-        return Status::Success;
-    }
-
-    StoredFile & stored = mStoredFiles[mStoredFileCount];
-    stored.fileId       = mNextFileId++;
-    stored.sizeBytes    = size;
-    std::copy(name.begin(), name.end(), stored.name);
-    stored.nameLength = name.size();
-    std::copy(mimeType.begin(), mimeType.end(), stored.mimeType);
-    stored.mimeTypeLength = mimeType.size();
-    std::copy(imageUri.begin(), imageUri.end(), stored.imageUri);
-    stored.imageUriLength = imageUri.size();
-    mStoredFileCount++;
-
-    ChipLogProgress(AppServer, "SimulatedBasicVideoPlayer: added file 0x" ChipLogFormatX64, ChipLogValueX64(stored.fileId));
-    MediaFileManagementCluster().MarkStoredFilesDirty();
-
-    response.status = FileStatusEnum::kSuccess;
-    response.fileID.SetNonNull(stored.fileId);
-    return Status::Success;
-}
-
-Status SimulatedBasicVideoPlayer::HandleDeleteFile(uint64_t fileID)
-{
-    StoredFile * end   = mStoredFiles + mStoredFileCount;
-    StoredFile * found = std::find_if(mStoredFiles, end, [&](const StoredFile & stored) { return stored.fileId == fileID; });
-    VerifyOrReturnValue(found != end, Status::NotFound);
-
-    std::move(found + 1, end, found);
-    mStoredFileCount--;
-
-    ChipLogProgress(AppServer, "SimulatedBasicVideoPlayer: deleted file 0x" ChipLogFormatX64, ChipLogValueX64(fileID));
-    MediaFileManagementCluster().MarkStoredFilesDirty();
-    return Status::Success;
-}
-
-// The commands below need the MediaSharing feature, which this device does not enable.
-
-Status SimulatedBasicVideoPlayer::HandleRequestSharedFiles(ScopedNodeId peer, const CharSpan & clientName, uint16_t requestID,
-                                                           const Optional<DataModel::DecodableList<CharSpan>> & supportedMimeTypes)
-{
-    return Status::UnsupportedCommand;
-}
-
-Status
-SimulatedBasicVideoPlayer::HandleGetSharedFile(ScopedNodeId peer, uint16_t responseID,
-                                               Clusters::MediaFileManagement::Commands::GetSharedFileResponse::Type & response)
-{
-    return Status::UnsupportedCommand;
-}
-
-Status SimulatedBasicVideoPlayer::HandleOfferFile(ScopedNodeId peer, const CharSpan & clientName, const CharSpan & name,
-                                                  uint64_t size, const CharSpan & mimeType, const CharSpan & imageUri)
-{
-    return Status::UnsupportedCommand;
 }
 
 void SimulatedBasicVideoPlayer::HandleSendKey(
