@@ -420,7 +420,8 @@ static MTROTAProviderDelegateImpl * sOTAProviderDelegate;
 
     __block NSFileHandle * readHandle;
     __block uint64_t imageSize;
-    __block uint64_t fileOffset;
+    // The requestor may resume an interrupted download, so the data is served from the offset it asks for.
+    __block uint64_t fileOffset = 0;
     __block uint64_t transferBlockSize;
     __block uint32_t lastBlockIndex = UINT32_MAX;
 
@@ -443,8 +444,6 @@ static MTROTAProviderDelegateImpl * sOTAProviderDelegate;
         XCTAssertEqualObjects(nodeID, nodeID);
         XCTAssertEqual(controller, sController);
         XCTAssertEqualObjects(fileDesignator, imagePath);
-        // chip-ota-requestor-app always starts its download at offset 0.
-        XCTAssertEqualObjects(offset, @(0));
         fileOffset = offset.unsignedLongLongValue;
 
         readHandle = [NSFileHandle fileHandleForReadingAtPath:fileDesignator];
@@ -499,7 +498,13 @@ static MTROTAProviderDelegateImpl * sOTAProviderDelegate;
     sOTAProviderDelegate.transferEndHandler = ^(NSNumber * nodeID, MTRDeviceController * controller, MTRMetrics * metrics, NSError * _Nullable error) {
         XCTAssertEqualObjects(nodeID, nodeID);
         XCTAssertEqual(controller, sController);
-        XCTAssertNil(error);
+        if (bytesToSkipAfterFirstBlock > 0) {
+            // The download is missing the skipped bytes, so the requestor's check of the finalized image fails and it ends the
+            // transfer with a StatusReport instead of BlockAckEOF.
+            XCTAssertNotNil(error);
+        } else {
+            XCTAssertNil(error);
+        }
 
         sOTAProviderDelegate.transferEndHandler = nil;
         [self.bdxEndExpectation fulfill];
@@ -1153,7 +1158,10 @@ static BOOL sStackInitRan = NO;
                                                   applyUpdateAction:MTROTASoftwareUpdateProviderApplyUpdateActionDiscontinue
                                          bytesToSkipAfterFirstBlock:bytesToSkip
                                                            testcase:self];
-    // The downloaded image is missing the skipped bytes, so it must not be applied.
+    // The downloaded image is missing the skipped bytes, so it fails the requestor's check of its payload size and digest.
+    // The check runs before BlockAckEOF, so the requestor ends the transfer with a StatusReport, which the provider sees as
+    // a transfer that ended with an error, and never asks to apply the image.
+    checker.applyUpdateRequestExpectation.inverted = YES;
     checker.notifyUpdateAppliedExpectation.inverted = YES;
 
     XCTestExpectation * announceResponseExpectation = [self announceProviderToDevice:device];
@@ -1161,10 +1169,11 @@ static BOOL sStackInitRan = NO;
     [self waitForExpectations:@[ checker.queryExpectation, checker.bdxBeginExpectation, checker.bdxQueryExpectation ]
                       timeout:(kTimeoutWithUpdateInSeconds) enforceOrder:YES];
 
-    [self waitForExpectations:@[ checker.bdxEndExpectation, checker.applyUpdateRequestExpectation, announceResponseExpectation ]
-                      timeout:kTimeoutInSeconds];
+    [self waitForExpectations:@[ checker.bdxEndExpectation, announceResponseExpectation ] timeout:kTimeoutInSeconds];
 
-    [self waitForExpectations:@[ checker.notifyUpdateAppliedExpectation ] timeout:kTimeoutInSeconds];
+    // Both are inverted: waiting fails the test if the requestor asks to apply the image or reports it applied.
+    [self waitForExpectations:@[ checker.applyUpdateRequestExpectation, checker.notifyUpdateAppliedExpectation ]
+                      timeout:kTimeoutInSeconds];
 }
 
 - (void)test004b_DoBDXTransferWithBlockQueryWithSkip
@@ -1178,7 +1187,8 @@ static BOOL sStackInitRan = NO;
 - (void)test004c_DoBDXTransferWithBlockQueryWithSkipPastEnd
 {
     // A skip past the end of the image has to be answered with an empty
-    // BlockEOF, and the transfer has to end successfully.
+    // BlockEOF.  The download is then missing the rest of the image, so
+    // the requestor ends the transfer with an error.
     [self doBDXTransferSkippingBytesAfterFirstBlock:100000 rawImagePath:@"/tmp/ota-test004c-raw-image"];
 }
 
@@ -1299,6 +1309,8 @@ static BOOL sStackInitRan = NO;
 
     __block NSFileHandle * readHandle;
     __block uint64_t imageSize;
+    // The requestor may resume an interrupted download, so the data is served from the offset it asks for.
+    __block uint64_t startOffset = 0;
     __block uint32_t lastBlockIndex = UINT32_MAX;
     const uint16_t busyDelay = 30; // 30 second
 
@@ -1334,7 +1346,7 @@ static BOOL sStackInitRan = NO;
         XCTAssertEqualObjects(nodeID, @(kDeviceId1));
         XCTAssertEqual(controller, sController);
         XCTAssertEqualObjects(fileDesignator, imagePath1);
-        XCTAssertEqualObjects(offset, @(0));
+        startOffset = offset.unsignedLongLongValue;
 
         readHandle = [NSFileHandle fileHandleForReadingAtPath:fileDesignator];
         XCTAssertNotNil(readHandle);
@@ -1382,7 +1394,7 @@ static BOOL sStackInitRan = NO;
         XCTAssertTrue(blockSize.unsignedLongLongValue < imageSize);
 
         XCTAssertNotNil(readHandle);
-        uint64_t offset = blockSize.unsignedLongLongValue * blockIndex.unsignedLongLongValue;
+        uint64_t offset = startOffset + blockSize.unsignedLongLongValue * blockIndex.unsignedLongLongValue;
         NSError * seekError = nil;
         [readHandle seekToOffset:offset error:&seekError];
         XCTAssertNil(seekError);
@@ -1437,7 +1449,7 @@ static BOOL sStackInitRan = NO;
             XCTAssertEqualObjects(nodeID, @(kDeviceId2));
             XCTAssertEqual(controller, sController);
             XCTAssertEqualObjects(fileDesignator, imagePath2);
-            XCTAssertEqualObjects(offset, @(0));
+            startOffset = offset.unsignedLongLongValue;
 
             readHandle = [NSFileHandle fileHandleForReadingAtPath:fileDesignator];
             XCTAssertNotNil(readHandle);
@@ -1460,7 +1472,7 @@ static BOOL sStackInitRan = NO;
             XCTAssertTrue(blockSize.unsignedLongLongValue < imageSize);
 
             XCTAssertNotNil(readHandle);
-            uint64_t offset = blockSize.unsignedLongLongValue * blockIndex.unsignedLongLongValue;
+            uint64_t offset = startOffset + blockSize.unsignedLongLongValue * blockIndex.unsignedLongLongValue;
             NSError * seekError = nil;
             [readHandle seekToOffset:offset error:&seekError];
             XCTAssertNil(seekError);

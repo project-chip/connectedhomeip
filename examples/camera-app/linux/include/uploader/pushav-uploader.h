@@ -76,7 +76,12 @@ public:
         mCertBuffer = certBuffer;
     }
     void setCertificatePath(const PushAVCertPath & certPath) { mCertPath = certPath; }
-    void setStreamIdNameMap(const std::vector<std::string> & streamIdNameMap) { mStreamIdNameMap = streamIdNameMap; }
+    /// Safe to call while the uploader thread is running; a path being built keeps the previous names.
+    void setStreamIdNameMap(const std::vector<std::string> & streamIdNameMap)
+    {
+        std::lock_guard<std::mutex> lock(mStreamIdNameMapMutex);
+        mStreamIdNameMap = streamIdNameMap;
+    }
 
 private:
     /// Time the destructor allows, counted from the start of the destructor, for the worker thread's transfer in progress and
@@ -108,5 +113,12 @@ private:
     std::atomic<std::chrono::steady_clock::time_point> mShutdownDeadline{ std::chrono::steady_clock::time_point::max() };
     bool mAcceptingData = true; ///< Protected by mQueueMutex
     std::thread mUploaderThread;
-    std::vector<std::string> mStreamIdNameMap;
+    std::vector<std::string> mStreamIdNameMap; // Guarded by mStreamIdNameMapMutex.
+    std::mutex mStreamIdNameMapMutex;
+
+    std::vector<std::string> GetStreamIdNameMap()
+    {
+        std::lock_guard<std::mutex> lock(mStreamIdNameMapMutex);
+        return mStreamIdNameMap;
+    }
 };

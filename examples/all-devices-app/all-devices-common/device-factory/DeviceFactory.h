@@ -428,6 +428,7 @@ private:
                     .groupDataProvider = mContext->groupDataProvider,
                     .fabricTable       = mContext->fabricTable,
                     .timerDelegate     = mContext->timerDelegate,
+                    .fanControl        = FanLoad::FanControlConfig::Defaults(),
                 });
             });
         }
@@ -1097,6 +1098,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                 });
             });
         }
@@ -1122,6 +1124,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanTag, 1),
                 });
             });
@@ -1138,6 +1141,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = false,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanNoOnOffTag, 1),
                 });
             });
