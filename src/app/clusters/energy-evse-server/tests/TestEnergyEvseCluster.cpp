@@ -29,6 +29,7 @@
 #include <clusters/EnergyEvse/Commands.h>
 #include <clusters/EnergyEvse/Metadata.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <system/SystemClock.h>
 
 using namespace chip;
