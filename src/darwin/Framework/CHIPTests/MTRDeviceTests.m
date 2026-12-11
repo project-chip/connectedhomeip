@@ -98,6 +98,30 @@ static MTRBaseDevice * GetConnectedDevice(void)
 - (void)asyncDispatchToMatterQueue:(dispatch_block_t)block errorHandler:(nullable MTRDeviceErrorHandler)errorHandler;
 @end
 
+
+@interface MTRDevice (ExpectedValueTests)
+// The value a read returns right now: the expected value if one is in effect, else the cached value.
+- (nullable NSDictionary<NSString *, id> *)_attributeValueDictionaryForAttributePath:(MTRAttributePath *)attributePath;
+@end
+
+// Enqueues a work item that holds the device's work queue for `seconds`, so that work enqueued after it stays
+// queued until then.  The returned array gets one entry, the time the hold ended, just before the queue moves on.
+static NSMutableArray<NSDate *> * HoldDeviceWorkQueue(MTRDevice * device, NSTimeInterval seconds)
+{
+    NSMutableArray<NSDate *> * releaseTimes = [NSMutableArray array];
+    MTRAsyncWorkItem * holdItem = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
+    [holdItem setReadyHandler:^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+        [NSThread sleepForTimeInterval:seconds];
+        @synchronized(releaseTimes) {
+            [releaseTimes addObject:[NSDate now]];
+        }
+        workCompletion(MTRAsyncWorkComplete);
+    }];
+    [device.asyncWorkQueue enqueueWorkItem:holdItem description:@"Blocking work item"];
+    return releaseTimes;
+}
+
+
 @interface MTRDeviceTests : MTRTestCase
 
 @end
@@ -8771,6 +8795,155 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertNotNil(values);
     // Conservatively assume all-clusters-app has more than 100 attributes ready by MTRDevice by subscription establishment time (last count 1308)
     XCTAssertGreaterThan(values.count, 100);
+}
+
+
+#pragma mark - Expected value interval starts when the request is sent
+
+// These tests use the Int8u attribute of the Unit Testing cluster on endpoint 1.  The device's cache is given a
+// value (kExpectedValueTestCachedValue) that differs from the expected value, so that setting an expected value and
+// rolling it back are both reported.  No subscription is set up, so nothing else changes the cached value.
+static const unsigned kExpectedValueTestCachedValue = 3;
+
+- (MTRAttributePath *)_expectedValueTestPath
+{
+    return [MTRAttributePath attributePathWithEndpointID:@(1)
+                                               clusterID:@(MTRClusterIDTypeUnitTestingID)
+                                             attributeID:@(MTRAttributeIDTypeClusterUnitTestingAttributeInt8uID)];
+}
+
+- (NSDictionary<NSString *, id> *)_expectedValueTestDataValue:(unsigned)value
+{
+    return @{ MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(value) };
+}
+
+// Returns the device for kDeviceId1 with a delegate attached, no subscription, and kExpectedValueTestCachedValue in
+// its cache for the test path.
+- (MTRDevice *)_expectedValueTestDeviceWithDelegate:(MTRDeviceTestDelegateWithSubscriptionSetupOverride * __autoreleasing *)delegateOut
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    XCTestExpectation * cached = [[XCTestExpectation alloc] initWithDescription:@"Cached value injected"];
+    delegate.onReportEnd = ^{
+        [cached fulfill];
+    };
+    MTRAttributePath * path = [self _expectedValueTestPath];
+    [device unitTestInjectAttributeReport:@[ TestAttributeResponseValue(path.endpoint, path.cluster, path.attribute, kExpectedValueTestCachedValue) ]
+                         fromSubscription:YES];
+    [self waitForExpectations:@[ cached ] timeout:kTimeoutInSeconds];
+    delegate.onReportEnd = nil;
+
+    XCTAssertEqualObjects([device _attributeValueDictionaryForAttributePath:path][MTRValueKey], @(kExpectedValueTestCachedValue));
+    *delegateOut = delegate;
+    return device;
+}
+
+// Records the time of every report for the test path that rolls `expectedValue` back to the cached value, and
+// fulfills `rolledBack` (if not nil) on the first one.
+- (NSMutableArray<NSDate *> *)_recordRollbacksOfExpectedValue:(unsigned)expectedValue
+                                                   onDelegate:(MTRDeviceTestDelegate *)delegate
+                                                   rolledBack:(XCTestExpectation * _Nullable)rolledBack
+{
+    MTRAttributePath * path = [self _expectedValueTestPath];
+    NSMutableArray<NSDate *> * rollbackTimes = [NSMutableArray array];
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        for (NSDictionary<NSString *, id> * value in data) {
+            if (![value[MTRAttributePathKey] isEqual:path]) {
+                continue;
+            }
+            if ([value[MTRDataKey][MTRValueKey] isEqual:@(kExpectedValueTestCachedValue)] &&
+                [value[MTRPreviousDataKey][MTRValueKey] isEqual:@(expectedValue)]) {
+                [rollbackTimes addObject:[NSDate now]];
+                if (rollbackTimes.count == 1) {
+                    [rolledBack fulfill];
+                }
+            }
+        }
+    };
+    return rollbackTimes;
+}
+
+// Returns once everything already dispatched to the device queue has run.
+- (void)_waitForDeviceQueue:(MTRDevice *)device
+{
+    __block BOOL ran = NO;
+    [device unitTestSyncRunOnDeviceQueue:^{
+        ran = YES;
+    }];
+    XCTAssertTrue(ran);
+}
+
+// Waits until a hold from HoldDeviceWorkQueue has ended, and returns the time it ended.
+- (NSDate *)_waitForHoldRelease:(NSMutableArray<NSDate *> *)releaseTimes
+{
+    XCTNSPredicateExpectation * released = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary<NSString *, id> * _Nullable bindings) {
+        @synchronized(releaseTimes) {
+            return releaseTimes.count > 0;
+        }
+    }]
+                                                                                         object:nil];
+    [self waitForExpectations:@[ released ] timeout:(3 * kTimeoutInSeconds)];
+    @synchronized(releaseTimes) {
+        return releaseTimes.firstObject;
+    }
+}
+
+- (void)test064_MergedWriteFailureRemovesExpectedValueWhenFirstSkipped
+{
+    // A write that sets an expected value and is merged into an earlier queued write that did not set one loses its
+    // expected value when the merged write fails.  The accessory rejects both writes: the attribute only accepts
+    // values in [20, 100].
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * delegate;
+    __auto_type * device = [self _expectedValueTestDeviceWithDelegate:&delegate];
+    MTRAttributePath * path = [MTRAttributePath attributePathWithEndpointID:@(1)
+                                                                  clusterID:@(MTRClusterIDTypeUnitTestingID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterUnitTestingAttributeRangeRestrictedInt8uID)];
+    const unsigned cachedValue = 70;
+    const unsigned firstValue = 0;
+    const unsigned expectedValue = 5;
+
+    XCTestExpectation * cached = [[XCTestExpectation alloc] initWithDescription:@"Cached value injected"];
+    delegate.onReportEnd = ^{
+        [cached fulfill];
+    };
+    [device unitTestInjectAttributeReport:@[ TestAttributeResponseValue(path.endpoint, path.cluster, path.attribute, cachedValue) ]
+                         fromSubscription:YES];
+    [self waitForExpectations:@[ cached ] timeout:kTimeoutInSeconds];
+    delegate.onReportEnd = nil;
+
+    NSMutableArray<NSDate *> * releaseTimes = HoldDeviceWorkQueue(device, 1);
+    delegate.skipExpectedValuesForWrite = YES;
+    [device writeAttributeWithEndpointID:path.endpoint
+                               clusterID:path.cluster
+                             attributeID:path.attribute
+                                   value:[self _expectedValueTestDataValue:firstValue]
+                   expectedValueInterval:@(60000)
+                       timedWriteTimeout:nil];
+    delegate.skipExpectedValuesForWrite = NO;
+    [device writeAttributeWithEndpointID:path.endpoint
+                               clusterID:path.cluster
+                             attributeID:path.attribute
+                                   value:[self _expectedValueTestDataValue:expectedValue]
+                   expectedValueInterval:@(60000)
+                       timedWriteTimeout:nil];
+    XCTAssertEqualObjects([device _attributeValueDictionaryForAttributePath:path][MTRValueKey], @(expectedValue));
+
+    // The work queue runs one item at a time, so this one runs once the write has completed, failure handling
+    // included.
+    XCTestExpectation * writeDone = [[XCTestExpectation alloc] initWithDescription:@"Write completed"];
+    MTRAsyncWorkItem * afterWrite = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
+    [afterWrite setReadyHandler:^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+        [writeDone fulfill];
+        workCompletion(MTRAsyncWorkComplete);
+    }];
+    [device.asyncWorkQueue enqueueWorkItem:afterWrite description:@"After the write"];
+    [self waitForExpectations:@[ writeDone ] timeout:(3 * kTimeoutInSeconds)];
+    XCTAssertNotNil([self _waitForHoldRelease:releaseTimes]);
+
+    XCTAssertEqualObjects([device _attributeValueDictionaryForAttributePath:path][MTRValueKey], @(cachedValue));
 }
 
 @end
