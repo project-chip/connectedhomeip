@@ -16,6 +16,8 @@ constant.
 -   `HandleSendKey` must answer through `helper` before returning, either with
     `helper.Success(response)` or with `helper.Failure(status)`. If the delegate
     returns without answering, the cluster replies with a `Failure` status.
+-   `HandleSendKey` is called only with key codes that `CECKeyCodeEnum` defines.
+    The cluster answers any other value with a `ConstraintError` status.
 -   `GetFeatureMap` is called on every `FeatureMap` read. The cluster does not
     report changes of the returned value to subscribers, so the value should
     stay constant while the cluster exists.

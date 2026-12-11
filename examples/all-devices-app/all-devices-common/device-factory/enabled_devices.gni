@@ -67,6 +67,10 @@ _available_devices = [
     "AMBIENT_CONTEXT_SENSOR",
   ],
   [
+    "basic-video-player",
+    "BASIC_VIDEO_PLAYER",
+  ],
+  [
     "battery-storage",
     "BATTERY_STORAGE",
   ],
