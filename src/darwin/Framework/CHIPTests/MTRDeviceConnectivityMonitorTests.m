@@ -1701,6 +1701,7 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
     // The claim is that the read is sent while the command waits, so wait for the send itself, not for the
     // read's response, whose round trip is what sanitizer builds slow down.
     [MTRBaseDevice unitTestResetReadSendCount];
+    [MTRBaseDevice unitTestResetSingleInvokeSendCount];
 
     // Both get to the Matter queue in one turn: the read first, then the command beside it.
     dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
@@ -1720,7 +1721,20 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
                                   queue:dispatch_get_main_queue()
                              completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {}];
     dispatch_semaphore_signal(matterQueueBlocker);
-    XCTAssertTrue([self waitUntil:^{ return (BOOL) ([MTRBaseDevice unitTestReadSendCount] > 0); } timeout:kPromptSeconds description:@"the read sent on its session while the command waits on DNS-SD"]);
+    // Check the order, not the speed: when the read is first seen sent, the command must not have been sent yet.
+    // The command is held for the whole monitor wait, a wall-clock timer that sanitizer builds do not slow down,
+    // while the work that sends the read is slowed, so a fixed deadline for the read could fail with the right order.
+    __block NSUInteger commandSendsWhenReadSeen = NSNotFound;
+    XCTAssertTrue([self waitUntil:^{
+        if ([MTRBaseDevice unitTestReadSendCount] == 0) {
+            return NO;
+        }
+        commandSendsWhenReadSeen = [MTRBaseDevice unitTestSingleInvokeSendCount];
+        return YES;
+    }
+                          timeout:(kMonitorWaitEndingInTestSeconds - kMonitorWaitSeconds)
+                      description:@"the read sent on its session while the command waits on DNS-SD"]);
+    XCTAssertEqual(commandSendsWhenReadSeen, 0U, @"the read sent on its session while the command waits on DNS-SD");
     [self waitForMonitorWaitToEndWithMonitorCount:countBefore];
 #else
     XCTSkip(@"Requires DEBUG test hooks");
