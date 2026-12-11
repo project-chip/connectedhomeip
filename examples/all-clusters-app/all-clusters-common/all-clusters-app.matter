@@ -3189,10 +3189,6 @@ cluster OvenMode = 73 {
     kFrozenFood = 16396;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3206,7 +3202,10 @@ cluster OvenMode = 73 {
 
   readonly attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
+<<<<<<< HEAD
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3222,14 +3221,8 @@ cluster OvenMode = 73 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides a way to access options associated with the operation of
@@ -3313,10 +3306,6 @@ cluster LaundryWasherMode = 81 {
     kWhites = 16387;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3330,7 +3319,10 @@ cluster LaundryWasherMode = 81 {
 
   readonly attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
+<<<<<<< HEAD
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3346,14 +3338,8 @@ cluster LaundryWasherMode = 81 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3375,10 +3361,6 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     kRapidFreeze = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3392,7 +3374,10 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
 
   readonly attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
+<<<<<<< HEAD
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3408,14 +3393,8 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster supports remotely monitoring and controlling the different types of functionality available to a washing device, such as a washing machine. */
@@ -3477,7 +3456,6 @@ cluster RvcRunMode = 84 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3494,7 +3472,10 @@ cluster RvcRunMode = 84 {
 
   readonly attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
+<<<<<<< HEAD
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3510,14 +3491,8 @@ cluster RvcRunMode = 84 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3546,7 +3521,6 @@ cluster RvcCleanMode = 85 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3563,7 +3537,10 @@ cluster RvcCleanMode = 85 {
 
   readonly attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
+<<<<<<< HEAD
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3579,14 +3556,8 @@ cluster RvcCleanMode = 85 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for configuring the temperature control, and reporting temperature. */
@@ -3665,10 +3636,6 @@ cluster DishwasherMode = 89 {
     kLight = 16386;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3682,7 +3649,10 @@ cluster DishwasherMode = 89 {
 
   readonly attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
+<<<<<<< HEAD
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3698,14 +3668,8 @@ cluster DishwasherMode = 89 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides an interface to air quality classification using distinct levels with human-readable labels. */
@@ -3917,10 +3881,6 @@ cluster MicrowaveOvenMode = 94 {
     kDefrost = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3934,7 +3894,10 @@ cluster MicrowaveOvenMode = 94 {
 
   readonly attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
+<<<<<<< HEAD
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4247,7 +4210,7 @@ cluster ScenesManagement = 98 {
 }
 
 /** This cluster is derived from the Mode Base cluster, defining additional mode tags and namespaced enumerated values for thermostat devices. */
-provisional cluster ThermostatMode = 99 {
+cluster ThermostatMode = 99 {
   revision 1;
 
   enum ModeTag : enum16 {
@@ -4282,10 +4245,17 @@ provisional cluster ThermostatMode = 99 {
     ModeTagStruct modeTags[] = 2;
   }
 
+<<<<<<< HEAD
   provisional readonly attribute ModeOptionStruct supportedModes[] = 0;
   provisional readonly attribute int8u currentMode = 1;
   provisional attribute optional nullable int8u startUpMode = 2;
   provisional readonly attribute optional enum16 coreModeTags[] = 4;
+=======
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
+  readonly attribute int8u currentMode = 1;
+  attribute optional nullable int8u startUpMode = 2;
+  readonly fixed attribute optional enum16 coreModeTags[] = 4;
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
