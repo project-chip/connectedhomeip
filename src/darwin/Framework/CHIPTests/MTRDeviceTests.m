@@ -7969,7 +7969,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
             ],
         }
     } ]
-                          fromSubscription:YES];
+                         fromSubscription:YES];
     [sController syncRunOnWorkQueue:^{
         ;
     } error:nil];
