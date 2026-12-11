@@ -28,8 +28,9 @@ AddBridgedDeviceOOBAccessor::AddBridgedDeviceOOBAccessor(BridgedDeviceManager & 
 
 std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan action, ByteSpan tlvData)
 {
-    constexpr size_t kEndpointTag   = 1;
-    constexpr size_t kDeviceTypeTag = 2;
+    constexpr size_t kEndpointTag          = 1;
+    constexpr size_t kDeviceTypeTag        = 2;
+    constexpr size_t kDeviceInterfaceIdTag = 3;
     if (!action.data_equal("AddBridgedDevice"_span))
     {
         return std::nullopt;
@@ -43,6 +44,7 @@ std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan act
     ReturnErrorOnFailure(reader.EnterContainer(outerType));
 
     EndpointId aggregatorEndpointId = kInvalidEndpointId;
+    CharSpan deviceInterfaceId;
     CharSpan deviceType;
     CHIP_ERROR err = CHIP_NO_ERROR;
     while ((err = reader.Next()) == CHIP_NO_ERROR)
@@ -60,6 +62,9 @@ std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan act
         case kDeviceTypeTag:
             ReturnErrorOnFailure(reader.GetStringView(deviceType));
             break;
+        case kDeviceInterfaceIdTag:
+            ReturnErrorOnFailure(reader.GetStringView(deviceInterfaceId));
+            break;
         default:
             break;
         }
@@ -68,8 +73,13 @@ std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan act
     ReturnErrorOnFailure(reader.ExitContainer(outerType));
     VerifyOrReturnError(!deviceType.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
-    auto optionalDeviceInterfaceId =
-        mBridgedDeviceManager.AddBridgedDevice(std::string(deviceType.data(), deviceType.size()), {}, aggregatorEndpointId);
+    std::string deviceInterfaceIdString;
+    if (!deviceInterfaceId.empty())
+    {
+        deviceInterfaceIdString.assign(deviceInterfaceId.data(), deviceInterfaceId.size());
+    }
+    auto optionalDeviceInterfaceId = mBridgedDeviceManager.AddBridgedDevice(std::string(deviceType.data(), deviceType.size()),
+                                                                            deviceInterfaceIdString, {}, aggregatorEndpointId);
     std::string deviceTypeLoggable{ deviceType.data(), deviceType.size() };
     if (!optionalDeviceInterfaceId.has_value())
     {
@@ -77,8 +87,8 @@ std::optional<CHIP_ERROR> AddBridgedDeviceOOBAccessor::HandleAction(CharSpan act
         return CHIP_ERROR_INCORRECT_STATE;
     }
 
-    ChipLogProgress(AppServer, "Successfully added bridged device: %s with DeviceInterfaceId: %u", deviceTypeLoggable.c_str(),
-                    optionalDeviceInterfaceId.value());
+    ChipLogProgress(AppServer, "Successfully added bridged device: %s with DeviceInterfaceId: %s", deviceTypeLoggable.c_str(),
+                    optionalDeviceInterfaceId->c_str());
     return CHIP_NO_ERROR;
 }
 

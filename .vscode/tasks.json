@@ -303,7 +303,6 @@
                 "nrf-nrf5340dk-pump-controller",
                 "nrf-nrf5340dk-shell",
                 "qpg-qpg6100-lock",
-                "telink-tlsr9518adk80d-air-quality-sensor",
                 "telink-tlsr9518adk80d-all-clusters",
                 "telink-tlsr9518adk80d-all-clusters-minimal",
                 "telink-tlsr9518adk80d-bridge",

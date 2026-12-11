@@ -18,7 +18,13 @@
 #include <app/server/JointFabricDatastore.h>
 
 #include <lib/core/CASEAuthTag.h>
+#include <lib/core/TLV.h>
+#include <lib/support/DefaultStorageKeyAllocator.h>
+#include <lib/support/Iterators.h>
+#include <lib/support/PersistentData.h>
+#include <lib/support/TimeUtils.h>
 #include <protocols/interaction_model/StatusCode.h>
+#include <system/SystemClock.h>
 
 #include <algorithm>
 #include <cstring>
@@ -187,6 +193,129 @@ void JointFabricDatastore::CopyByteSpanWithOwnedStorage(const DataModel::Nullabl
     }
 }
 
+CHIP_ERROR JointFabricDatastore::Init(PersistentStorageDelegate * storageDelegate)
+{
+    VerifyOrReturnError(storageDelegate != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(mStorageDelegate == nullptr, CHIP_ERROR_INCORRECT_STATE);
+
+    mStorageDelegate = storageDelegate;
+
+    size_t count   = 0;
+    CHIP_ERROR err = GetNodeCount(count);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "Failed to read the node list: %" CHIP_ERROR_FORMAT, err.Format());
+        mStorageDelegate = nullptr;
+        return err;
+    }
+
+    ChipLogProgress(JointFabric, "Node list has %u entries", static_cast<unsigned>(count));
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::LoadNodeList(NodeListRecord & list)
+{
+    VerifyOrReturnError(mStorageDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+
+    CHIP_ERROR err = list.Load(mStorageDelegate);
+    if (err == CHIP_ERROR_NOT_FOUND)
+    {
+        list.Clear();
+        return CHIP_NO_ERROR;
+    }
+    return err;
+}
+
+template <typename F>
+CHIP_ERROR JointFabricDatastore::WalkNodeList(NodeId firstEntry, NodeEntryRecord & record, F && fn)
+{
+    NodeId nodeId = firstEntry;
+    for (size_t count = 0; nodeId != kUndefinedNodeId; ++count)
+    {
+        VerifyOrReturnError(count < kMaxNodes, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+
+        record.entry.nodeID = nodeId;
+        CHIP_ERROR err      = record.Load(mStorageDelegate);
+        VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+        ReturnErrorOnFailure(err);
+
+        if (fn(static_cast<const NodeEntryRecord &>(record)) == Loop::Break)
+        {
+            return CHIP_NO_ERROR;
+        }
+        nodeId = record.next;
+    }
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::FindNodeEntry(const NodeListRecord & list, NodeId nodeId, NodeEntryRecord & record,
+                                               NodeId & prevId)
+{
+    VerifyOrReturnError(nodeId != kUndefinedNodeId, CHIP_ERROR_NOT_FOUND);
+
+    bool found = false;
+    prevId     = kUndefinedNodeId;
+    ReturnErrorOnFailure(WalkNodeList(list.firstEntry, record, [&](const NodeEntryRecord & current) {
+        if (current.entry.nodeID == nodeId)
+        {
+            found = true;
+            return Loop::Break;
+        }
+        prevId = current.entry.nodeID;
+        return Loop::Continue;
+    }));
+    return found ? CHIP_NO_ERROR : CHIP_ERROR_NOT_FOUND;
+}
+
+CHIP_ERROR JointFabricDatastore::FindNodeEntry(NodeId nodeId, NodeEntryRecord & record)
+{
+    NodeListRecord list;
+    ReturnErrorOnFailure(LoadNodeList(list));
+
+    NodeId prevId = kUndefinedNodeId;
+    return FindNodeEntry(list, nodeId, record, prevId);
+}
+
+CHIP_ERROR
+JointFabricDatastore::ForEachNodeEntry(const std::function<CHIP_ERROR(const GenericDatastoreNodeInformationEntry &)> & fn)
+{
+    NodeListRecord list;
+    ReturnErrorOnFailure(LoadNodeList(list));
+
+    CHIP_ERROR fnErr = CHIP_NO_ERROR;
+    NodeEntryRecord record;
+    ReturnErrorOnFailure(WalkNodeList(list.firstEntry, record, [&](const NodeEntryRecord & current) {
+        fnErr = fn(current.entry);
+        return (fnErr == CHIP_NO_ERROR) ? Loop::Continue : Loop::Break;
+    }));
+    return fnErr;
+}
+
+CHIP_ERROR JointFabricDatastore::GetNodeEntry(NodeId nodeId, GenericDatastoreNodeInformationEntry & entry)
+{
+    NodeEntryRecord record;
+    ReturnErrorOnFailure(FindNodeEntry(nodeId, record));
+    entry = record.entry;
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::GetNodeCount(size_t & count)
+{
+    count = 0;
+    return ForEachNodeEntry([&count](const GenericDatastoreNodeInformationEntry &) {
+        ++count;
+        return CHIP_NO_ERROR;
+    });
+}
+
+void JointFabricDatastore::NotifyNodeListChanged()
+{
+    for (Listener * listener = mListeners; listener != nullptr; listener = listener->mNext)
+    {
+        listener->MarkNodeListChanged();
+    }
+}
+
 void JointFabricDatastore::AddListener(Listener & listener)
 {
     if (mListeners == nullptr)
@@ -234,62 +363,89 @@ void JointFabricDatastore::RemoveListener(Listener & listener)
 
 CHIP_ERROR JointFabricDatastore::AddPendingNode(NodeId nodeId, const CharSpan & friendlyName)
 {
-    VerifyOrReturnError(mNodeInformationEntries.size() < kMaxNodes, CHIP_ERROR_NO_MEMORY);
-    // check that nodeId does not already exist
-    VerifyOrReturnError(
-        std::none_of(mNodeInformationEntries.begin(), mNodeInformationEntries.end(),
-                     [nodeId](const GenericDatastoreNodeInformationEntry & entry) { return entry.nodeID == nodeId; }),
-        CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(nodeId != kUndefinedNodeId, CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
-    mNodeInformationEntries.push_back(GenericDatastoreNodeInformationEntry(
-        nodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kPending, MakeOptional(friendlyName)));
+    NodeListRecord list;
+    ReturnErrorOnFailure(LoadNodeList(list));
 
-    for (Listener * listener = mListeners; listener != nullptr; listener = listener->mNext)
+    size_t count   = 0;
+    bool duplicate = false;
+    NodeEntryRecord last;
+    ReturnErrorOnFailure(WalkNodeList(list.firstEntry, last, [&](const NodeEntryRecord & current) {
+        ++count;
+        duplicate = (current.entry.nodeID == nodeId);
+        return duplicate ? Loop::Break : Loop::Continue;
+    }));
+    VerifyOrReturnError(!duplicate, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(count < kMaxNodes, CHIP_ERROR_NO_MEMORY);
+
+    NodeEntryRecord record(nodeId);
+    record.entry.Set(nodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kPending, MakeOptional(friendlyName));
+    ReturnErrorOnFailure(record.Save(mStorageDelegate));
+
+    if (count == 0)
     {
-        listener->MarkNodeListChanged();
+        list.firstEntry = nodeId;
+        ReturnErrorOnFailure(list.Save(mStorageDelegate));
+    }
+    else
+    {
+        last.next = nodeId;
+        ReturnErrorOnFailure(last.Save(mStorageDelegate));
     }
 
+    NotifyNodeListChanged();
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR JointFabricDatastore::UpdateNode(NodeId nodeId, const CharSpan & friendlyName)
 {
-    for (auto & entry : mNodeInformationEntries)
-    {
-        if (entry.nodeID == nodeId)
-        {
-            entry.Set(MakeOptional(friendlyName));
+    NodeEntryRecord record;
+    CHIP_ERROR err = FindNodeEntry(nodeId, record);
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    ReturnErrorOnFailure(err);
 
-            for (Listener * listener = mListeners; listener != nullptr; listener = listener->mNext)
-            {
-                listener->MarkNodeListChanged();
-            }
+    record.entry.Set(MakeOptional(friendlyName));
+    ReturnErrorOnFailure(record.Save(mStorageDelegate));
 
-            return CHIP_NO_ERROR;
-        }
-    }
-
-    return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    NotifyNodeListChanged();
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR JointFabricDatastore::RemoveNode(NodeId nodeId)
 {
-    for (auto it = mNodeInformationEntries.begin(); it != mNodeInformationEntries.end(); ++it)
+    NodeListRecord list;
+    ReturnErrorOnFailure(LoadNodeList(list));
+
+    NodeEntryRecord record;
+    NodeId prevId  = kUndefinedNodeId;
+    CHIP_ERROR err = FindNodeEntry(list, nodeId, record, prevId);
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    ReturnErrorOnFailure(err);
+
+    if (prevId == kUndefinedNodeId)
     {
-        if (it->nodeID == nodeId)
-        {
-            mNodeInformationEntries.erase(it);
-
-            for (Listener * listener = mListeners; listener != nullptr; listener = listener->mNext)
-            {
-                listener->MarkNodeListChanged();
-            }
-
-            return CHIP_NO_ERROR;
-        }
+        list.firstEntry = record.next;
+        ReturnErrorOnFailure(list.Save(mStorageDelegate));
+    }
+    else
+    {
+        NodeEntryRecord prev(prevId);
+        ReturnErrorOnFailure(prev.Load(mStorageDelegate));
+        prev.next = record.next;
+        ReturnErrorOnFailure(prev.Save(mStorageDelegate));
     }
 
-    return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    NotifyNodeListChanged();
+
+    // The node is no longer linked, so a failed delete leaves only an unreachable entry.
+    err = record.Delete(mStorageDelegate);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "Failed to delete node entry 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT,
+                     ChipLogValueX64(nodeId), err.Format());
+    }
+    return CHIP_NO_ERROR;
 }
 
 bool JointFabricDatastore::AclTombstoneMatches(
@@ -1559,24 +1715,25 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
 CHIP_ERROR JointFabricDatastore::SetNode(NodeId nodeId, Clusters::JointFabricDatastore::DatastoreStateEnum state)
 {
-    size_t index = 0;
-    ReturnErrorOnFailure(IsNodeIDInDatastore(nodeId, index));
-    mNodeInformationEntries[index].commissioningStatusEntry.state = state;
-    return CHIP_NO_ERROR;
-}
-
-CHIP_ERROR JointFabricDatastore::IsNodeIDInDatastore(NodeId nodeId, size_t & index)
-{
-    for (auto & entry : mNodeInformationEntries)
+    NodeEntryRecord record;
+    ReturnErrorOnFailure(FindNodeEntry(nodeId, record));
+    auto & status = record.entry.commissioningStatusEntry;
+    status.state  = state;
+    if (state != Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitFailed)
     {
-        if (entry.nodeID == nodeId)
-        {
-            index = static_cast<size_t>(&entry - &mNodeInformationEntries[0]);
-            return CHIP_NO_ERROR;
-        }
+        status.failureCode = 0;
     }
 
-    return CHIP_ERROR_NOT_FOUND;
+    // UpdateTimestamp is epoch_s. Without real time, the previous timestamp is kept.
+    System::Clock::Microseconds64 utcTime;
+    uint32_t chipEpochSeconds = 0;
+    if (System::SystemClock().GetClock_RealTime(utcTime) == CHIP_NO_ERROR &&
+        UnixEpochToChipEpochTime(static_cast<uint32_t>(std::chrono::duration_cast<System::Clock::Seconds32>(utcTime).count()),
+                                 chipEpochSeconds))
+    {
+        status.updateTimestamp = chipEpochSeconds;
+    }
+    return record.Save(mStorageDelegate);
 }
 
 CHIP_ERROR
@@ -2174,18 +2331,12 @@ CHIP_ERROR JointFabricDatastore::IsGroupIDInDatastore(chip::GroupId groupId, siz
     return CHIP_ERROR_NOT_FOUND;
 }
 
-CHIP_ERROR JointFabricDatastore::IsNodeIdInNodeInformationEntries(NodeId nodeId, size_t & index)
+CHIP_ERROR JointFabricDatastore::IsNodeIdInNodeInformationEntries(NodeId nodeId)
 {
-    for (auto & entry : mNodeInformationEntries)
-    {
-        if (entry.nodeID == nodeId)
-        {
-            index = static_cast<size_t>(&entry - &mNodeInformationEntries[0]);
-            return CHIP_NO_ERROR;
-        }
-    }
-
-    return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    NodeEntryRecord record;
+    CHIP_ERROR err = FindNodeEntry(nodeId, record);
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    return err;
 }
 
 CHIP_ERROR JointFabricDatastore::UpdateEndpointForNode(NodeId nodeId, chip::EndpointId endpointId, CharSpan friendlyName)
@@ -2959,8 +3110,7 @@ JointFabricDatastore::AddACLToNode(
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
-    size_t index = 0;
-    ReturnErrorOnFailure(IsNodeIdInNodeInformationEntries(nodeId, index));
+    ReturnErrorOnFailure(IsNodeIdInNodeInformationEntries(nodeId));
 
     datastore::AccessControlEntryStruct value;
     value.privilege = aclEntry.privilege;
@@ -3041,8 +3191,7 @@ CHIP_ERROR JointFabricDatastore::RemoveACLFromNode(uint16_t listId, NodeId nodeI
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
-    size_t index = 0;
-    ReturnErrorOnFailure(IsNodeIdInNodeInformationEntries(nodeId, index));
+    ReturnErrorOnFailure(IsNodeIdInNodeInformationEntries(nodeId));
 
     for (auto it = mACLEntries.begin(); it != mACLEntries.end(); ++it)
     {

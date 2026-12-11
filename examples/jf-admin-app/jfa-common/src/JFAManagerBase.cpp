@@ -36,6 +36,7 @@
 
 #include <controller/CHIPCluster.h>
 #include <controller/OperationalCredentialsDelegate.h>
+#include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 using namespace chip;
@@ -57,7 +58,139 @@ CHIP_ERROR JFAManagerBase::Init(Server & server)
     mServer             = &server;
     mCASESessionManager = server.GetCASESessionManager();
 
+    const FabricInfo * jointFabric = GetJointFabric();
+    if (jointFabric != nullptr)
+    {
+        RestoreJointFabricState(*jointFabric);
+        ChipLogProgress(JointFabric, "Restored JF state for fabric index %u from persisted fabric table",
+                        static_cast<unsigned>(jointFabric->GetFabricIndex()));
+    }
+
     return CHIP_NO_ERROR;
+}
+
+const FabricInfo * JFAManagerBase::GetJointFabric()
+{
+    for (const auto & fabricInfo : mServer->GetFabricTable())
+    {
+        CATValues cats;
+        if (mServer->GetFabricTable().FetchCATs(fabricInfo.GetFabricIndex(), cats) != CHIP_NO_ERROR)
+        {
+            continue;
+        }
+        if (cats.ContainsIdentifier(kAdminCATIdentifier) && cats.ContainsIdentifier(kAnchorCATIdentifier))
+        {
+            return &fabricInfo;
+        }
+    }
+    return nullptr;
+}
+
+void JFAManagerBase::RestoreJointFabricState(const FabricInfo & fabricInfo)
+{
+    auto & datastore        = Server::GetInstance().GetJointFabricDatastore();
+    FabricIndex fabricIndex = fabricInfo.GetFabricIndex();
+
+    (void) app::Clusters::JointFabricAdministrator::Attributes::AdministratorFabricIndex::Set(kJointFabricAdminEndpointId,
+                                                                                              fabricIndex);
+
+    jfFabricIndex = fabricIndex;
+
+    // Record the joint fabric index so the datastore can be purged if this fabric is ever removed.
+    datastore.SetAnchorFabricIndex(fabricIndex);
+
+    // Set AnchorRootCA
+    uint8_t rootCertBuffer[Credentials::kMaxDERCertLength];
+    MutableByteSpan rootCertSpan(rootCertBuffer);
+    if (mServer->GetFabricTable().FetchRootCert(fabricIndex, rootCertSpan) == CHIP_NO_ERROR)
+    {
+        if (datastore.SetAnchorRootCA(rootCertSpan) == CHIP_NO_ERROR)
+        {
+            ChipLogProgress(JointFabric, "Set AnchorRootCA (%u bytes)", static_cast<unsigned>(rootCertSpan.size()));
+        }
+        else
+        {
+            ChipLogError(JointFabric, "Failed to set AnchorRootCA");
+        }
+    }
+
+    // obtain nodeid and use it to set anchornodeid
+    NodeId nodeId = fabricInfo.GetNodeId();
+    if (nodeId != kUndefinedNodeId)
+    {
+        if (datastore.SetAnchorNodeId(nodeId) == CHIP_NO_ERROR)
+        {
+            ChipLogProgress(JointFabric, "Set AnchorNodeId to 0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
+        }
+        else
+        {
+            ChipLogError(JointFabric, "Failed to set AnchorNodeId to 0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
+        }
+    }
+
+    // obtain vendorid and use it to set anchorvendorid
+    VendorId vendorId = fabricInfo.GetVendorId();
+    if (vendorId != VendorId::NotSpecified)
+    {
+        if (datastore.SetAnchorVendorId(vendorId) == CHIP_NO_ERROR)
+        {
+            ChipLogProgress(JointFabric, "Set AnchorVendorId to %d", vendorId);
+        }
+        else
+        {
+            ChipLogError(JointFabric, "Failed to set AnchorVendorId to %d", vendorId);
+        }
+    }
+
+    if (vendorId != VendorId::NotSpecified && nodeId != kUndefinedNodeId)
+    {
+        StringBuilder<32> friendlyNameBuilder;
+        friendlyNameBuilder.AddFormat("jfa-0x%04X-0x" ChipLogFormatX64, to_underlying(vendorId), ChipLogValueX64(nodeId));
+        CharSpan friendlyName = CharSpan::fromCharString(friendlyNameBuilder.c_str());
+
+        if (datastore.SetFriendlyName(friendlyName) == CHIP_NO_ERROR)
+        {
+            ChipLogProgress(JointFabric, "Set FriendlyName to %.*s", static_cast<int>(friendlyName.size()), friendlyName.data());
+        }
+        else
+        {
+            ChipLogError(JointFabric, "Failed to set FriendlyName to %.*s", static_cast<int>(friendlyName.size()),
+                         friendlyName.data());
+        }
+    }
+
+#if CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
+    if (!mCommissionerInitialized)
+    {
+        CHIP_ERROR err = JFAInitCommissioner(fabricInfo.GetFabricId(), fabricIndex);
+        if (err == CHIP_NO_ERROR)
+        {
+            mCommissionerInitialized = true;
+            ChipLogProgress(JointFabric, "Commissioner mode initialized on commissioned fabric index %u",
+                            static_cast<unsigned>(fabricIndex));
+        }
+        else
+        {
+            ChipLogError(JointFabric, "Failed to initialize commissioner mode: %" CHIP_ERROR_FORMAT, err.Format());
+        }
+    }
+#endif // CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
+
+    if (!datastore.IsAdminEntryPresent(nodeId))
+    {
+        AddDefaultDatastoreEntries(fabricInfo);
+    }
+}
+
+void JFAManagerBase::RemovePendingNodeOnFailure(OnConnectedAction action, NodeId nodeId)
+{
+    // Only the standard commissioning flow adds a Pending node in FinalizeCommissioning, and only
+    // for a device on the local fabric.
+    if (action == kStandardCommissioningComplete && mNewNodeAddedLocally)
+    {
+        mNewNodeAddedLocally = false;
+        LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().RemoveNode(nodeId));
+    }
 }
 
 CHIP_ERROR JFAManagerBase::GetJointFabricMode(uint8_t & jointFabricMode)
@@ -135,23 +268,29 @@ CHIP_ERROR JFAManagerBase::FinalizeCommissioning(NodeId nodeId, bool isJCM, P256
     mNewNodeId          = nodeId;
     mNewNodeFabricIndex = finalizeFabricIndex;
 
-    if (!isJCM)
+    // Devices on the local fabric are added to the local Datastore as Pending before commissioning
+    // completes. OnCommissioningCompleteResponse refreshes them, and each failure path removes them.
+    // A device commissioned into Fabric A (the joint fabric) is registered in the anchor JFA-A
+    // datastore instead, and its node id may also be used by a local Fabric-B node.
+    mNewNodeAddedLocally = false;
+    if (!isJCM && finalizeFabricIndex == jfFabricIndex)
     {
-        // Add the node as pending in the datastore before connecting.
-        char friendlyNameBuf[32];
+        auto & datastore = Server::GetInstance().GetJointFabricDatastore();
 
-        int written = snprintf(friendlyNameBuf, sizeof(friendlyNameBuf), "node-0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
-        CharSpan friendlyName(friendlyNameBuf, static_cast<size_t>(written));
-        CHIP_ERROR addErr = Server::GetInstance().GetJointFabricDatastore().AddPendingNode(nodeId, friendlyName);
-        if (addErr == CHIP_NO_ERROR)
+        StringBuilder<32> friendlyName;
+        friendlyName.AddFormat("node-0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
+
+        GenericDatastoreNodeInformationEntry existing;
+        CHIP_ERROR err = datastore.GetNodeEntry(nodeId, existing);
+        if (err == CHIP_NO_ERROR)
         {
-            ChipLogProgress(JointFabric, "FinalizeCommissioning: added pending node 0x" ChipLogFormatX64 " to NodeList",
-                            ChipLogValueX64(nodeId));
+            ChipLogError(JointFabric, "Node 0x" ChipLogFormatX64 " is already in the Datastore with state %u",
+                         ChipLogValueX64(nodeId), to_underlying(existing.commissioningStatusEntry.state));
+            return CHIP_ERROR_INCORRECT_STATE;
         }
-        else
-        {
-            ChipLogError(JointFabric, "FinalizeCommissioning: AddPendingNode failed: %" CHIP_ERROR_FORMAT, addErr.Format());
-        }
+        VerifyOrReturnError(err == CHIP_ERROR_NOT_FOUND, err);
+        ReturnErrorOnFailure(datastore.AddPendingNode(nodeId, CharSpan::fromCharString(friendlyName.c_str())));
+        mNewNodeAddedLocally = true;
     }
 
     ConnectToNode(scopedNodeId, isJCM ? kJCMCommissioning : kStandardCommissioningComplete);
@@ -248,172 +387,80 @@ void JFAManagerBase::HandleCommissioningCompleteEvent()
         StartDeviceMigration();
     }
 
-    for (const auto & fb : mServer->GetFabricTable())
+    VerifyOrReturn(jfFabricIndex == kUndefinedFabricIndex);
+
+    const FabricInfo * jointFabric = GetJointFabric();
+    VerifyOrReturn(jointFabric != nullptr);
+
+    RestoreJointFabricState(*jointFabric);
+
+    ChipLogProgress(JointFabric, "Joint Fabric Administrator commissioned on fabric index %u",
+                    static_cast<unsigned>(jointFabric->GetFabricIndex()));
+}
+
+void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
+{
+    auto & datastore        = Server::GetInstance().GetJointFabricDatastore();
+    NodeId nodeId           = fabricInfo.GetNodeId();
+    VendorId vendorId       = fabricInfo.GetVendorId();
+    FabricIndex fabricIndex = fabricInfo.GetFabricIndex();
+
+    datastore.SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
+                        static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0);
+
+    // Add the GroupKeySet entry (GroupKeySetID=0 is the IPK per spec 11.24.6.5).
+    Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type defaultGroupKeySetEntry{ 0 };
+
+    // Fetch the real Fabric-A IPK from the GroupDataProvider and store it in epochKey0 so the
+    // datastore entry carries the actual key material.
+    Credentials::GroupDataProvider * gdp = Server::GetInstance().GetGroupDataProvider();
+    if (gdp != nullptr)
     {
-
-        FabricIndex fabricIndex = fb.GetFabricIndex();
-        CATValues cats;
-
-        if ((jfFabricIndex == kUndefinedFabricIndex) && mServer->GetFabricTable().FetchCATs(fabricIndex, cats) == CHIP_NO_ERROR)
+        Credentials::GroupDataProvider::KeySet ipkKeyset;
+        CHIP_ERROR ipkErr = gdp->GetIpkKeySet(fabricIndex, ipkKeyset);
+        if (ipkErr == CHIP_NO_ERROR && ipkKeyset.num_keys_used > 0)
         {
-            /* When JFA is commissioned, it has to be issued a NOC with Anchor CAT and Administrator CAT */
-            if (cats.ContainsIdentifier(kAdminCATIdentifier) && cats.ContainsIdentifier(kAnchorCATIdentifier))
-            {
-                (void) app::Clusters::JointFabricAdministrator::Attributes::AdministratorFabricIndex::Set(
-                    kJointFabricAdminEndpointId, fabricIndex);
+            static_assert(sizeof(ipkKeyset.epoch_keys[0].key) == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES,
+                          "IPK epoch key size mismatch");
+            memcpy(mIPKBuf, ipkKeyset.epoch_keys[0].key, CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
+            mIPKLen = CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES;
 
-                jfFabricIndex = fabricIndex;
+            defaultGroupKeySetEntry.epochKey0.SetNonNull(ByteSpan(mIPKBuf, mIPKLen));
+            defaultGroupKeySetEntry.epochStartTime0.SetNonNull(ipkKeyset.epoch_keys[0].start_time);
 
-                // Record the joint fabric index so the datastore can be purged if this fabric is ever removed.
-                Server::GetInstance().GetJointFabricDatastore().SetAnchorFabricIndex(fabricIndex);
-
-                // Set AnchorRootCA
-                uint8_t mAnchorRootCABuffer[Credentials::kMaxDERCertLength];
-                MutableByteSpan rootCertSpan(mAnchorRootCABuffer);
-                if (mServer->GetFabricTable().FetchRootCert(fabricIndex, rootCertSpan) == CHIP_NO_ERROR)
-                {
-                    if (Server::GetInstance().GetJointFabricDatastore().SetAnchorRootCA(rootCertSpan) == CHIP_NO_ERROR)
-                    {
-                        ChipLogProgress(JointFabric, "Set AnchorRootCA (%u bytes)", static_cast<unsigned>(rootCertSpan.size()));
-                    }
-                    else
-                    {
-                        ChipLogError(JointFabric, "Failed to set AnchorRootCA");
-                    }
-                }
-
-                // obtain nodeid and use it to set anchornodeid
-                NodeId nodeId = fb.GetNodeId();
-                if (nodeId != kUndefinedNodeId)
-                {
-                    if (Server::GetInstance().GetJointFabricDatastore().SetAnchorNodeId(nodeId) == CHIP_NO_ERROR)
-                    {
-                        ChipLogProgress(JointFabric, "Set AnchorNodeId to 0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
-                    }
-                    else
-                    {
-                        ChipLogError(JointFabric, "Failed to set AnchorNodeId to 0x" ChipLogFormatX64, ChipLogValueX64(nodeId));
-                    }
-                }
-
-                VendorId vendorId = fb.GetVendorId();
-                if (vendorId != VendorId::NotSpecified)
-                {
-                    if (Server::GetInstance().GetJointFabricDatastore().SetAnchorVendorId(vendorId) == CHIP_NO_ERROR)
-                    {
-                        ChipLogProgress(JointFabric, "Set AnchorVendorId to %d", vendorId);
-                    }
-                    else
-                    {
-                        ChipLogError(JointFabric, "Failed to set AnchorVendorId to %d", vendorId);
-                    }
-                }
-
-                if (vendorId != VendorId::NotSpecified && nodeId != kUndefinedNodeId)
-                {
-                    char friendlyNameBuffer[32];
-                    int written = snprintf(friendlyNameBuffer, sizeof(friendlyNameBuffer), "jfa-0x%04X-0x" ChipLogFormatX64,
-                                           to_underlying(vendorId), ChipLogValueX64(nodeId));
-                    CharSpan friendlyName = CharSpan(friendlyNameBuffer, static_cast<size_t>(written));
-
-                    if (Server::GetInstance().GetJointFabricDatastore().SetFriendlyName(friendlyName) == CHIP_NO_ERROR)
-                    {
-                        ChipLogProgress(JointFabric, "Set FriendlyName to %.*s", static_cast<int>(friendlyName.size()),
-                                        friendlyName.data());
-                    }
-                    else
-                    {
-                        ChipLogError(JointFabric, "Failed to set FriendlyName to %.*s", static_cast<int>(friendlyName.size()),
-                                     friendlyName.data());
-                    }
-                }
-
-                Server::GetInstance().GetJointFabricDatastore().SetStatus(
-                    Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
-                    static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0);
-
-                // Add the GroupKeySet entry (GroupKeySetID=0 is the IPK per spec 11.24.6.5).
-                Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type defaultGroupKeySetEntry{ 0 };
-
-                // Fetch the real Fabric-A IPK from the GroupDataProvider and store it in
-                // epochKey0 so the datastore entry carries the actual key material.
-                {
-                    Credentials::GroupDataProvider * gdp = Server::GetInstance().GetGroupDataProvider();
-                    if (gdp != nullptr)
-                    {
-                        Credentials::GroupDataProvider::KeySet ipkKeyset;
-                        CHIP_ERROR ipkErr = gdp->GetIpkKeySet(fabricIndex, ipkKeyset);
-                        if (ipkErr == CHIP_NO_ERROR && ipkKeyset.num_keys_used > 0)
-                        {
-                            static_assert(sizeof(ipkKeyset.epoch_keys[0].key) == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES,
-                                          "IPK epoch key size mismatch");
-                            memcpy(mIPKBuf, ipkKeyset.epoch_keys[0].key, CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
-                            mIPKLen = CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES;
-
-                            // Populate epochKey0 in the datastore entry.
-                            defaultGroupKeySetEntry.epochKey0.SetNonNull(ByteSpan(mIPKBuf, mIPKLen));
-                            defaultGroupKeySetEntry.epochStartTime0.SetNonNull(ipkKeyset.epoch_keys[0].start_time);
-
-                            ChipLogProgress(JointFabric,
-                                            "HandleCommissioningCompleteEvent: fetched IPK (%u bytes) for GroupKeySet 0",
-                                            static_cast<unsigned>(mIPKLen));
-                        }
-                        else
-                        {
-                            ChipLogError(JointFabric, "HandleCommissioningCompleteEvent: GetIpkKeySet failed: %" CHIP_ERROR_FORMAT,
-                                         ipkErr.Format());
-                        }
-                    }
-                }
-
-                LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().AddGroupKeySetEntry(defaultGroupKeySetEntry));
-                LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().ForceAddNodeKeySetEntry(0, nodeId));
-
-                // Add default group entry for the JFA itself
-                // Uses internal method that bypasses CAT restrictions since JFA setup needs both Admin and Anchor CATs
-                Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType addGroupCommandData;
-                addGroupCommandData.groupID       = 0;
-                addGroupCommandData.friendlyName  = "Default JFA Group Admin"_span;
-                addGroupCommandData.groupKeySetID = 0;
-                addGroupCommandData.groupCAT      = kAdminCATIdentifier; // Use Admin CAT for default group
-                addGroupCommandData.groupCATVersion.SetNonNull(1);
-                addGroupCommandData.groupPermission =
-                    Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kAdminister;
-                LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().ForceAddGroup(addGroupCommandData));
-                addGroupCommandData.friendlyName = "Default JFA Group Anchor"_span;
-                addGroupCommandData.groupID      = 1;
-                addGroupCommandData.groupCAT     = kAnchorCATIdentifier; // Use Anchor CAT for second default group
-                LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().ForceAddGroup(addGroupCommandData));
-
-                Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
-                newAdmin.nodeID       = nodeId;
-                newAdmin.friendlyName = "Default JFA Admin"_span;
-                newAdmin.vendorID     = vendorId;
-                newAdmin.icac         = ByteSpan(mICACBuffer, mICACBufferLen);
-
-                LogErrorOnFailure(Server::GetInstance().GetJointFabricDatastore().AddAdmin(newAdmin));
-
-#if CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
-                if (!mCommissionerInitialized)
-                {
-                    CHIP_ERROR err = JFAInitCommissioner(fb.GetFabricId(), fabricIndex);
-                    if (err == CHIP_NO_ERROR)
-                    {
-                        mCommissionerInitialized = true;
-                        ChipLogProgress(JointFabric, "Commissioner mode initialized on commissioned fabric index %u",
-                                        static_cast<unsigned>(fabricIndex));
-                    }
-                    else
-                    {
-                        ChipLogError(JointFabric, "Failed to initialize commissioner mode: %" CHIP_ERROR_FORMAT, err.Format());
-                    }
-                }
-#endif // CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
-
-                ChipLogProgress(JointFabric, "Joint Fabric Administrator commissioned on fabric index %d", fabricIndex);
-            }
+            ChipLogProgress(JointFabric, "AddDefaultDatastoreEntries: fetched IPK (%u bytes) for GroupKeySet 0",
+                            static_cast<unsigned>(mIPKLen));
+        }
+        else
+        {
+            ChipLogError(JointFabric, "AddDefaultDatastoreEntries: GetIpkKeySet failed: %" CHIP_ERROR_FORMAT, ipkErr.Format());
         }
     }
+
+    LogErrorOnFailure(datastore.AddGroupKeySetEntry(defaultGroupKeySetEntry));
+    LogErrorOnFailure(datastore.ForceAddNodeKeySetEntry(0, nodeId));
+
+    // ForceAddGroup bypasses the CAT restrictions, because the JFA default groups use the Admin and Anchor CATs.
+    Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType addGroupCommandData;
+    addGroupCommandData.groupID       = 0;
+    addGroupCommandData.friendlyName  = "Default JFA Group Admin"_span;
+    addGroupCommandData.groupKeySetID = 0;
+    addGroupCommandData.groupCAT      = kAdminCATIdentifier;
+    addGroupCommandData.groupCATVersion.SetNonNull(1);
+    addGroupCommandData.groupPermission = Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kAdminister;
+    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
+    addGroupCommandData.friendlyName = "Default JFA Group Anchor"_span;
+    addGroupCommandData.groupID      = 1;
+    addGroupCommandData.groupCAT     = kAnchorCATIdentifier;
+    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
+
+    Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
+    newAdmin.nodeID       = nodeId;
+    newAdmin.friendlyName = "Default JFA Admin"_span;
+    newAdmin.vendorID     = vendorId;
+    newAdmin.icac         = ByteSpan(mICACBuffer, mICACBufferLen);
+
+    LogErrorOnFailure(datastore.AddAdmin(newAdmin));
 }
 
 bool JFAManagerBase::IsDeviceJFAdmin()
@@ -503,9 +550,11 @@ void JFAManagerBase::OnConnected(void * context, Messaging::ExchangeManager & ex
     switch (jfaManager->mOnConnectedAction)
     {
     case kStandardCommissioningComplete: {
-        if (jfaManager->SendCommissioningComplete() != CHIP_NO_ERROR)
+        CHIP_ERROR err = jfaManager->SendCommissioningComplete();
+        if (err != CHIP_NO_ERROR)
         {
-            ChipLogError(JointFabric, "SendCommissioningComplete could not be sent");
+            ChipLogError(JointFabric, "Failed to send CommissioningComplete: %" CHIP_ERROR_FORMAT, err.Format());
+            jfaManager->RemovePendingNodeOnFailure(kStandardCommissioningComplete, jfaManager->mNodeId);
             jfaManager->AbortFinalization();
         }
         break;
@@ -609,6 +658,9 @@ void JFAManagerBase::OnConnectionFailure(void * context, const ScopedNodeId & pe
 
     ChipLogError(JointFabric, "Failed to establish connection to 0x" ChipLogFormatX64 " on fabric index %d",
                  ChipLogValueX64(peerId.GetNodeId()), peerId.GetFabricIndex());
+
+    // Only removes the local Pending entry added for a standard commissioning.
+    jfaManager->RemovePendingNodeOnFailure(jfaManager->mOnConnectedAction, peerId.GetNodeId());
 
     // A failed connection during device migration (the initial AddNOC connection or the
     // CommissioningComplete reconnect on Fabric A) must not stall the migration on the unreachable
@@ -886,6 +938,7 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
     {
         ChipLogProgress(JointFabric, "Commssioning Failed (nodeId=%ld, isJCM = %d), Code=%u", jfaManager->mNodeId,
                         jfaManager->mOnConnectedAction == kJCMCommissioning, to_underlying(data.errorCode));
+        jfaManager->RemovePendingNodeOnFailure(jfaManager->mOnConnectedAction, jfaManager->mNodeId);
     }
     else
     {
@@ -893,7 +946,9 @@ void JFAManagerBase::OnCommissioningCompleteResponse(
         {
         case kStandardCommissioningComplete: {
             ChipLogProgress(JointFabric, "Standard Commissioning (nodeId=%ld) success", jfaManager->mNodeId);
+            if (jfaManager->mNewNodeAddedLocally)
             {
+                jfaManager->mNewNodeAddedLocally = false;
                 CHIP_ERROR refreshErr = Server::GetInstance().GetJointFabricDatastore().RefreshNode(jfaManager->mNodeId);
                 if (refreshErr == CHIP_NO_ERROR)
                 {
@@ -1011,6 +1066,7 @@ void JFAManagerBase::OnCommissioningCompleteFailure(void * context, CHIP_ERROR e
 {
     JFAManagerBase * jfaManagerCore = static_cast<JFAManagerBase *>(context);
     VerifyOrDie(jfaManagerCore != nullptr);
+    jfaManagerCore->RemovePendingNodeOnFailure(jfaManagerCore->mOnConnectedAction, jfaManagerCore->mNodeId);
     jfaManagerCore->AbortFinalization();
 
     ChipLogError(JointFabric, "Received failure response %s\n", chip::ErrorStr(error));
@@ -1204,13 +1260,19 @@ void JFAManagerBase::StartDeviceMigration()
     mMigrationNodeList.clear();
     mMigrationIndex = 0;
 
-    const auto & nodeEntries = Server::GetInstance().GetJointFabricDatastore().GetNodeInformationEntries();
-    for (const auto & entry : nodeEntries)
+    CHIP_ERROR listErr = Server::GetInstance().GetJointFabricDatastore().ForEachNodeEntry(
+        [this](const GenericDatastoreNodeInformationEntry & entry) -> CHIP_ERROR {
+            if (entry.nodeID != kUndefinedNodeId)
+            {
+                mMigrationNodeList.push_back(entry.nodeID);
+            }
+            return CHIP_NO_ERROR;
+        });
+    if (listErr != CHIP_NO_ERROR)
     {
-        if (entry.nodeID != kUndefinedNodeId)
-        {
-            mMigrationNodeList.push_back(entry.nodeID);
-        }
+        // Migrate the nodes read so far; the others keep their Fabric-B credentials.
+        ChipLogError(JointFabric, "StartDeviceMigration: reading the local NodeList failed: %" CHIP_ERROR_FORMAT,
+                     listErr.Format());
     }
 
     // Resolve the anchor (Fabric A) fabric id so JFC-B can bind issued NOCs to the correct fabric.

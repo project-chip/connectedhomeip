@@ -330,6 +330,19 @@ protected:
     // Local fabric index the device was finalized on (the fabric it was actually commissioned into).
     // Registration in the anchor JFA-A datastore only applies when this is the joint fabric.
     FabricIndex mNewNodeFabricIndex = kUndefinedFabricIndex;
+    // Set when FinalizeCommissioning added mNewNodeId as Pending in the local datastore (standard
+    // commissioning on the local fabric). Only then is the local entry refreshed or removed.
+    bool mNewNodeAddedLocally = false;
+
+    // Returns the fabric whose NOC carries both the Administrator and Anchor CATs, or nullptr if there is none.
+    const FabricInfo * GetJointFabric();
+
+    // Sets the manager and datastore anchor state, starts commissioner mode for the joint fabric (if enabled), and
+    // adds the default datastore entries if they are missing.
+    void RestoreJointFabricState(const FabricInfo & fabricInfo);
+
+    // Adds the datastore entries for the local JFA.
+    void AddDefaultDatastoreEntries(const FabricInfo & fabricInfo);
 
     void ConnectToNode(ScopedNodeId scopedNodeId, OnConnectedAction onConnectedAction);
     CHIP_ERROR SendCommissioningComplete();
@@ -486,6 +499,10 @@ protected:
     OnSendAddICACResponse(void * context,
                           const app::Clusters::JointFabricAdministrator::Commands::ICACResponse::DecodableType & response);
     static void OnSendAddICACFailure(void * context, CHIP_ERROR error);
+
+    // Removes the local Pending entry that FinalizeCommissioning added for a standard commissioning
+    // on the local fabric. Does nothing for other flows or when no local entry was added.
+    void RemovePendingNodeOnFailure(OnConnectedAction action, NodeId nodeId);
 
     void ReleaseSession();
 };

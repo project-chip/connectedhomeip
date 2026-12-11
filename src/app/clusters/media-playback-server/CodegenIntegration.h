@@ -23,15 +23,26 @@
 
 #pragma once
 
-#include "media-playback-delegate.h"
-#include <app-common/zap-generated/cluster-objects.h>
+#include <app/clusters/media-playback-server/MediaPlaybackCluster.h>
+#include <app/clusters/media-playback-server/media-playback-delegate.h>
 
 namespace chip {
 namespace app {
 namespace Clusters {
 namespace MediaPlayback {
 
+/// Sets the delegate for the Media Playback cluster on `endpoint`.
+///
+/// The endpoint must be enabled, otherwise the call is ignored. Calling this from
+/// `emberAfMediaPlaybackClusterInitCallback` works. The delegate is kept when the endpoint is disabled
+/// and enabled again, and must stay valid until it is replaced or the endpoint is removed.
+/// nullptr clears it.
+///
+/// On ContentApp endpoints, the ContentApp delegate is used instead.
 void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate);
+
+/// Returns the Media Playback cluster instance on `endpoint`, or nullptr if there is none.
+MediaPlaybackCluster * FindClusterOnEndpoint(EndpointId endpoint);
 
 } // namespace MediaPlayback
 } // namespace Clusters

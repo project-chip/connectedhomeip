@@ -37,11 +37,13 @@
 #include <device/types/closure-controller/ClosureController.h>
 #include <device/types/closure/impl/ClosureVariants.h>
 #include <device/types/closure/impl/SimulatedClosure.h>
+#include <device/types/color-dimmer-switch/ColorDimmerSwitch.h>
 #include <device/types/color-temperature-light/impl/LoggingColorTemperatureLight.h>
 #include <device/types/cooktop/impl/LoggingCooktop.h>
 #include <device/types/device-energy-management/EnergyManagement.h>
 #include <device/types/dimmable-light/impl/LoggingDimmableLight.h>
 #include <device/types/dimmable-plug-in-unit/impl/LoggingDimmablePlugInUnit.h>
+#include <device/types/dimmer-switch/DimmerSwitch.h>
 #include <device/types/dishwasher/impl/EmulatedDishwasher.h>
 #include <device/types/doorbell/Doorbell.h>
 #include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
@@ -372,7 +374,8 @@ public:
     DeviceRegistrationEntryOfConcreteType<Aggregator> CreateAggregator() const
     {
         VerifyOrDie(mContext.has_value());
-        return MakeDevice<Aggregator, chip::app::DeviceRegistrationEntryOfConcreteType<Aggregator>>(mContext->timerDelegate);
+        return MakeDevice<Aggregator, chip::app::DeviceRegistrationEntryOfConcreteType<Aggregator>>(
+            Aggregator::Config{ .timerDelegate = mContext->timerDelegate, .identifyDelegate = mContext->identifyDelegate });
     }
 
     DeviceRegistrationEntry Create(const std::string & deviceTypeArg, const std::string & nodeLabel = "") const
@@ -584,6 +587,19 @@ private:
                 return MakeDevice<LoggingOccupancySensor>(mContext->timerDelegate);
             });
         }
+        if constexpr (ALL_DEVICES_ENABLE_COLOR_DIMMER_SWITCH)
+        {
+            RegisterCreator("color-dimmer-switch", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<ColorDimmerSwitch>(ColorDimmerSwitch::Config{
+                    .timerDelegate   = mContext->timerDelegate,
+                    .platformManager = mContext->platformManager,
+                    .bindingTable    = mContext->bindingTable,
+                    .bindingManager  = mContext->bindingManager,
+                    .bindingHandler  = mContext->bindingHandler,
+                });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT)
         {
             RegisterCreator("color-temperature-light", [this]() {
@@ -647,6 +663,19 @@ private:
                         .identifyDelegate  = mContext->identifyDelegate,
                     },
                     LoggingDimmablePlugInUnit::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_DIMMER_SWITCH)
+        {
+            RegisterCreator("dimmer-switch", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<DimmerSwitch>(DimmerSwitch::Config{
+                    .timerDelegate   = mContext->timerDelegate,
+                    .platformManager = mContext->platformManager,
+                    .bindingTable    = mContext->bindingTable,
+                    .bindingManager  = mContext->bindingManager,
+                    .bindingHandler  = mContext->bindingHandler,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DISHWASHER)
