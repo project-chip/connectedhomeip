@@ -76,9 +76,9 @@ constexpr uint8_t kCapabilityContainer[] = {
     kNdefFileId[0],
     kNdefFileId[1],
     static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) >> 8),
-    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) &0xFF), // Max NDEF file size
-    0x00,                                                                           // Read access granted
-    0xFF,                                                                           // Write access denied
+    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) & 0xFF), // Max NDEF file size
+    0x00,                                                                            // Read access granted
+    0xFF,                                                                            // Write access denied
 };
 
 // ISO/IEC 7816-4 status words used below
@@ -182,7 +182,7 @@ void NFCCommissioningManagerImpl::OnPlatformEvent(const ChipDeviceEvent * event,
     }
 }
 
-void NFCCommissioningManagerImpl::ScheduledStartNfcCommissioning(intptr_t arg)
+void NFCCommissioningManagerImpl::ScheduleStartNfcCommissioning(intptr_t arg)
 {
     auto * self = reinterpret_cast<NFCCommissioningManagerImpl *>(arg);
     VerifyOrReturn(self != nullptr);
@@ -284,7 +284,7 @@ CHIP_ERROR NFCCommissioningManagerImpl::ConfigureOnboardingPayload()
     // ConfigureOnboardingPayload() runs before Server::Init(): defer the NFC start to the Matter thread
     // event loop, which runs only after the fabric table is loaded. This does not depend on DNS-SD
     // readiness (kServerReady is not always posted, e.g. when IPv6 mDNS is not ready at boot).
-    return PlatformMgr().ScheduleWork(ScheduledStartNfcCommissioning, reinterpret_cast<intptr_t>(this));
+    return PlatformMgr().ScheduleWork(ScheduleStartNfcCommissioning, reinterpret_cast<intptr_t>(this));
 }
 
 void NFCCommissioningManagerImpl::StartRawIsoDepTagEmulation()
@@ -413,9 +413,10 @@ CHIP_ERROR NFCCommissioningManagerImpl::SetOnboardingPayload(const char * payloa
 
     VerifyOrReturnError(CanCastTo<uint8_t>(payloadLength), CHIP_ERROR_BUFFER_TOO_SMALL);
 
-    uint32_t ndefLength = kNdefMessageCapacity;
-    int result          = nfc_ndef_uri_msg_encode(NFC_URI_NONE, reinterpret_cast<const uint8_t *>(payload),
-                                                  static_cast<uint8_t>(payloadLength), &mNdefFileBuffer[2], &ndefLength);
+    uint8_t * ndefMessage = &mNdefFileBuffer[kNdefFileHeaderSize];
+    uint32_t ndefLength   = kNdefMessageCapacity;
+    int result            = nfc_ndef_uri_msg_encode(NFC_URI_NONE, reinterpret_cast<const uint8_t *>(payload),
+                                                    static_cast<uint8_t>(payloadLength), ndefMessage, &ndefLength);
     if (result)
     {
         ChipLogError(DeviceLayer, "nfc_ndef_uri_msg_encode() failed: %d", result);
@@ -424,7 +425,7 @@ CHIP_ERROR NFCCommissioningManagerImpl::SetOnboardingPayload(const char * payloa
 
     mNdefFileBuffer[0]    = static_cast<uint8_t>(ndefLength >> 8);
     mNdefFileBuffer[1]    = static_cast<uint8_t>(ndefLength & 0xFF);
-    mNdefFileLength       = 2 + ndefLength;
+    mNdefFileLength       = kNdefFileHeaderSize + ndefLength;
     mHasOnboardingPayload = true;
 
     ChipLogDetail(DeviceLayer, "NFC onboarding payload set");
@@ -437,7 +438,7 @@ void NFCCommissioningManagerImpl::ClearOnboardingPayload()
 
     mNdefFileBuffer[0]    = 0;
     mNdefFileBuffer[1]    = 0;
-    mNdefFileLength       = 2;
+    mNdefFileLength       = kNdefFileHeaderSize;
     mHasOnboardingPayload = false;
     ChipLogDetail(DeviceLayer, "NFC onboarding payload cleared");
 }
@@ -915,38 +916,28 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
     size_t le                = hasLe ? DecodeShortLe(apdu[5 + lc]) : 256;
     bool chained             = (cla & kClaChainingBit) != 0;
 
-    if (mAwaitingApplicationResponse || !mOutgoingMessage.IsNull())
+    // A polling TRANSPORT command carries no data.
+    if (lc == 0 && (mAwaitingApplicationResponse || !mOutgoingMessage.IsNull()))
     {
-        // A polling TRANSPORT command carries no data.
-        if (lc == 0)
+        if (mOutgoingContinuationPending)
         {
-            if (mOutgoingContinuationPending)
-            {
-                ChipLogDetail(DeviceLayer, "Rejecting polling TRANSPORT while a multi-chunk response awaits GET RESPONSE");
-                SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
-            }
-            else if (!mOutgoingMessage.IsNull())
-            {
-                ChipLogDetail(DeviceLayer, "Serving pending outgoing message in response to a polling TRANSPORT command");
-                SendOutgoingMessageChunk(le);
-            }
-            else
-            {
-                ChipLogDetail(DeviceLayer, "Acknowledging a polling TRANSPORT command: response not ready yet");
-                SendStatusResponse(kSwSuccess1, kSwSuccess2);
-            }
-            return;
+            ChipLogDetail(DeviceLayer, "Rejecting polling TRANSPORT while a multi-chunk response awaits GET RESPONSE");
+            SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
         }
-
-        // A new request while waiting means that the previous one produced no response (e.g. a write with the response
-        // suppressed), so stop waiting for it instead of discarding all further requests.
-        ChipLogDetail(DeviceLayer, "New TRANSPORT request received: the previous request produced no response");
-        mAwaitingApplicationResponse = false;
-        mOutgoingMessage             = nullptr;
-        mOutgoingOffset              = 0;
-        mOutgoingContinuationPending = false;
+        else if (!mOutgoingMessage.IsNull())
+        {
+            ChipLogDetail(DeviceLayer, "Serving pending outgoing message in response to a polling TRANSPORT command");
+            SendOutgoingMessageChunk(le);
+        }
+        else
+        {
+            ChipLogDetail(DeviceLayer, "Acknowledging a polling TRANSPORT command: response not ready yet");
+            SendStatusResponse(kSwSuccess1, kSwSuccess2);
+        }
+        return;
     }
 
+    // Validate the request before it replaces the previous exchange, so that an invalid request keeps a pending response.
     if (mIncomingMessage.IsNull())
     {
         if (totalLength == 0 || totalLength < lc)
@@ -954,7 +945,40 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
             SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
             return;
         }
+    }
+    else if (totalLength != mIncomingExpectedLength)
+    {
+        ResetIncomingMessage();
+        SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
+        return;
+    }
+    else if (static_cast<uint32_t>(mIncomingReceivedLength) + lc > mIncomingExpectedLength)
+    {
+        ResetIncomingMessage();
+        SendStatusResponse(kSwNotEnoughMemory1, kSwNotEnoughMemory2);
+        return;
+    }
 
+    // A new request means that the reader no longer waits for the previous response: either the previous request produced
+    // no response (e.g. a write with the response suppressed), or the reader does not poll for a response that was produced
+    // after the R-APDU of its request had been sent. Readers that read each response in the same exchange as its request
+    // (e.g. src/nfc/NFCTag.cpp) never read such a response.
+    if (!mOutgoingMessage.IsNull())
+    {
+        ChipLogError(DeviceLayer, "New TRANSPORT request received: discarding %u unread byte(s) of the previous response",
+                     static_cast<unsigned int>(mOutgoingMessage->DataLength() - mOutgoingOffset));
+    }
+    else if (mAwaitingApplicationResponse)
+    {
+        ChipLogDetail(DeviceLayer, "New TRANSPORT request received: the previous request produced no response");
+    }
+    mAwaitingApplicationResponse = false;
+    mOutgoingMessage             = nullptr;
+    mOutgoingOffset              = 0;
+    mOutgoingContinuationPending = false;
+
+    if (mIncomingMessage.IsNull())
+    {
         mIncomingMessage = System::PacketBufferHandle::New(totalLength, /* aReservedSize = */ 0);
         if (mIncomingMessage.IsNull())
         {
@@ -964,19 +988,6 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
         mIncomingMessage->SetDataLength(totalLength);
         mIncomingExpectedLength = totalLength;
         mIncomingReceivedLength = 0;
-    }
-    else if (totalLength != mIncomingExpectedLength)
-    {
-        ResetIncomingMessage();
-        SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
-        return;
-    }
-
-    if (static_cast<uint32_t>(mIncomingReceivedLength) + lc > mIncomingExpectedLength)
-    {
-        ResetIncomingMessage();
-        SendStatusResponse(kSwNotEnoughMemory1, kSwNotEnoughMemory2);
-        return;
     }
 
     memcpy(mIncomingMessage->Start() + mIncomingReceivedLength, fragment, lc);
