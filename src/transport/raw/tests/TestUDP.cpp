@@ -509,7 +509,7 @@ TEST_F(TestUDP, PortUnreachableAfterCloseIsNotDelivered)
     static const void * sTransport;
     static Inet::UDPEndPointHandle sHeld;
     sTransport = &udp;
-    mIOContext->GetUDPEndPointManager().ForEachEndPoint([](const Inet::UDPEndPointHandle & endPoint) -> Loop {
+    mIOContext->GetUDPEndPointManager()->ForEachEndPoint([](const Inet::UDPEndPointHandle & endPoint) -> Loop {
         if (endPoint->mAppState == sTransport)
         {
             sHeld = endPoint;
