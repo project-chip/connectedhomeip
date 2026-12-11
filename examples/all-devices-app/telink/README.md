@@ -233,7 +233,7 @@ indicates the contact state.
 ### Temperature sensor
 
 The sensor manager updates the Temperature Measurement cluster every five
-seconds. The Mars configuration uses the SHT3XD sensor; other configurations use
+seconds. The Mars board uses a hardware sensor; other configurations use
 simulated readings.
 
 ```bash
