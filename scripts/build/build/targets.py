@@ -261,6 +261,7 @@ def BuildHostTarget():
     target.AppendModifier("otns", enable_otns=True).OnlyIfRe('-openthread-endpoint')
     target.AppendModifier('nfc-commission', chip_enable_nfc_based_commissioning=True)
     target.AppendModifier('no-shell', disable_shell=True)
+    target.AppendModifier('release', debug_symbols=False)
     target.AppendModifier(
         "mbedtls", crypto_library=HostCryptoLibrary.MBEDTLS).ExceptIfRe('-(boringssl|psa)')
     target.AppendModifier(
