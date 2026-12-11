@@ -2657,7 +2657,8 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
                                  invokeError = error;
                                  [invokeResponseExpectation fulfill];
                              }];
-    XCTAssertEqual([XCTWaiter waitForExpectations:@[ invokeCallExpectation, invokeResponseExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted,
+    XCTWaiterResult invokeWaitResult = [XCTWaiter waitForExpectations:@[ invokeCallExpectation, invokeResponseExpectation ] timeout:kTimeoutInSeconds];
+    XCTAssertEqual(invokeWaitResult, XCTWaiterResultCompleted,
         @"an MTRDevice invoke over XPC reaches the proxy and completes");
     XCTAssertNil(invokeError);
     XCTAssertEqualObjects(invokeValues, myResults);
@@ -2702,7 +2703,8 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
             cancelledInvokeError = error;
             [cancelledInvokeExpectation fulfill];
         }];
-    XCTAssertEqual([XCTWaiter waitForExpectations:@[ cancelledWriteExpectation, cancelledInvokeExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted);
+    XCTWaiterResult cancelledWaitResult = [XCTWaiter waitForExpectations:@[ cancelledWriteExpectation, cancelledInvokeExpectation ] timeout:kTimeoutInSeconds];
+    XCTAssertEqual(cancelledWaitResult, XCTWaiterResultCompleted);
     XCTestExpectation * settle = [[XCTestExpectation alloc] initWithDescription:@"Nothing more arrives"];
     settle.inverted = YES;
     [self waitForExpectations:@[ settle ] timeout:kNegativeTimeoutInSeconds];
