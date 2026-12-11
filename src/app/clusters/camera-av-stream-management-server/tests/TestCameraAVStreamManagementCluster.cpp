@@ -1927,6 +1927,7 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStartupLoadsPersistedAttributesO
     // Defaults from InitArguments::defaultAttributeValues apply before any writes.
     EXPECT_TRUE(mServer.GetSoftRecordingPrivacyModeEnabled());
     EXPECT_EQ(mServer.GetSpeakerVolumeLevel(), 1);
+    EXPECT_EQ(mServer.GetMicrophoneVolumeLevel(), 1);
     EXPECT_EQ(mServer.GetNightVision(), TriStateAutoEnum::kAuto);
     EXPECT_EQ(mServer.GetViewport().x2, 1920);
     EXPECT_EQ(mServer.GetViewport().y2, 1080);
@@ -1935,6 +1936,7 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStartupLoadsPersistedAttributesO
     constexpr Globals::Structs::ViewportStruct::Type kCustomViewport = { 0, 0, 1280, 720 };
     ASSERT_SUCCESS(mServer.SetSoftRecordingPrivacyModeEnabled(false));
     ASSERT_SUCCESS(mServer.SetSpeakerVolumeLevel(42));
+    ASSERT_SUCCESS(mServer.SetMicrophoneVolumeLevel(37));
     ASSERT_SUCCESS(mServer.SetNightVision(TriStateAutoEnum::kOff));
     ASSERT_SUCCESS(mServer.SetViewport(kCustomViewport));
 
@@ -1952,6 +1954,7 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStartupLoadsPersistedAttributesO
     EXPECT_EQ(restartedDelegate.GetPersistentAttributesLoadedCount(), 1u);
     EXPECT_FALSE(restartedServer.GetSoftRecordingPrivacyModeEnabled());
     EXPECT_EQ(restartedServer.GetSpeakerVolumeLevel(), 42);
+    EXPECT_EQ(restartedServer.GetMicrophoneVolumeLevel(), 37);
     EXPECT_EQ(restartedServer.GetNightVision(), TriStateAutoEnum::kOff);
     EXPECT_EQ(restartedServer.GetViewport().x1, kCustomViewport.x1);
     EXPECT_EQ(restartedServer.GetViewport().y1, kCustomViewport.y1);
@@ -2197,6 +2200,96 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStartupRejectsOutOfRangePersiste
     ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
     EXPECT_EQ(restartedServer.GetImageRotation(), 90);
     restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestCameraAVStreamManagementCluster, TestStartupValidatesDefaultViewport)
+{
+    std::vector<VideoStreamStruct> videoStreams;
+    std::vector<AudioStreamStruct> audioStreams;
+    std::vector<SnapshotStreamStruct> snapshotStreams;
+    MockCameraAVStreamManagementDelegate delegate(&videoStreams, &audioStreams, &snapshotStreams);
+
+    const Globals::Structs::ViewportStruct::Type invalidViewports[] = {
+        { 0, 0, 0, 0 },           // zero / omitted default
+        { 1920, 0, 0, 1080 },     // inverted x
+        { 0, 1080, 1920, 0 },     // inverted y
+        { 640, 360, 1921, 1080 }, // exceeds sensor width
+        { 0, 0, 320, 180 },       // smaller than minViewport (640x480)
+        { 0, 0, 1000, 1000 },     // aspect ratio mismatch (1:1 vs 16:9)
+    };
+    for (const auto & viewport : invalidViewports)
+    {
+        auto args                            = MakeInitArguments(delegate);
+        args.defaultAttributeValues.viewport = viewport;
+        CameraAVStreamManagementCluster server(std::move(args));
+        EXPECT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
+    }
+    EXPECT_EQ(delegate.GetPersistentAttributesLoadedCount(), 0u);
+
+    // Valid non-full-sensor default viewport with matching aspect ratio is accepted.
+    {
+        auto args                            = MakeInitArguments(delegate);
+        args.defaultAttributeValues.viewport = { 0, 0, 1280, 720 };
+        CameraAVStreamManagementCluster server(std::move(args));
+        ASSERT_SUCCESS(server.Startup(mClusterTester.GetServerClusterContext()));
+        EXPECT_EQ(server.GetViewport().x2, 1280);
+        EXPECT_EQ(server.GetViewport().y2, 720);
+        server.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    // Invalid viewport default is ignored when Feature::kVideo is not enabled.
+    {
+        auto args = MakeInitArguments(delegate);
+        args.features.Clear(Feature::kVideo);
+        args.defaultAttributeValues.viewport = { 0, 0, 0, 0 };
+        CameraAVStreamManagementCluster server(std::move(args));
+        ASSERT_SUCCESS(server.Startup(mClusterTester.GetServerClusterContext()));
+        server.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
+TEST_F(TestCameraAVStreamManagementCluster, TestStartupRejectsInvalidPersistedViewport)
+{
+    // Persist full-sensor 1920x1080 viewport first.
+    ASSERT_SUCCESS(mServer.SetViewport({ 0, 0, 1920, 1080 }));
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    std::vector<VideoStreamStruct> videoStreams;
+    std::vector<AudioStreamStruct> audioStreams;
+    std::vector<SnapshotStreamStruct> snapshotStreams;
+    MockCameraAVStreamManagementDelegate delegate(&videoStreams, &audioStreams, &snapshotStreams);
+
+    // Persisted 1920x1080 viewport exceeds lowered 1280x720 sensor bounds: keep constructor default.
+    {
+        auto args                            = MakeInitArguments(delegate);
+        args.videoSensorParams.sensorWidth   = 1280;
+        args.videoSensorParams.sensorHeight  = 720;
+        args.defaultAttributeValues.viewport = { 0, 0, 1280, 720 };
+        CameraAVStreamManagementCluster restartedServer(std::move(args));
+        ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+        EXPECT_EQ(restartedServer.GetViewport().x2, 1280);
+        EXPECT_EQ(restartedServer.GetViewport().y2, 720);
+        restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    // Persisted 1280x720 (16:9) fits inside 1280x960 (4:3) sensor bounds, but mismatches aspect ratio: keep default.
+    {
+        auto restartArgs = MakeInitArguments(delegate);
+        CameraAVStreamManagementCluster writerServer(std::move(restartArgs));
+        ASSERT_SUCCESS(writerServer.Startup(mClusterTester.GetServerClusterContext()));
+        ASSERT_SUCCESS(writerServer.SetViewport({ 0, 0, 1280, 720 }));
+        writerServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+        auto args                            = MakeInitArguments(delegate);
+        args.videoSensorParams.sensorWidth   = 1280;
+        args.videoSensorParams.sensorHeight  = 960;
+        args.defaultAttributeValues.viewport = { 0, 0, 1280, 960 };
+        CameraAVStreamManagementCluster restartedServer(std::move(args));
+        ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+        EXPECT_EQ(restartedServer.GetViewport().x2, 1280);
+        EXPECT_EQ(restartedServer.GetViewport().y2, 960);
+        restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
 }
 
 } // namespace

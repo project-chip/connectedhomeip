@@ -729,12 +729,7 @@ void CameraAVStreamManager::SyncAttributeToHAL(AttributeId attributeId)
         break;
     }
     case Viewport::Id: {
-        const auto & viewport = server->GetViewport();
-        hal.SetViewport(viewport);
-        for (VideoStream & stream : hal.GetAvailableVideoStreams())
-        {
-            hal.SetViewport(stream, viewport);
-        }
+        hal.SetViewport(server->GetViewport());
         break;
     }
     case SpeakerMuted::Id: {
@@ -790,9 +785,15 @@ void CameraAVStreamManager::OnAttributeChanged(AttributeId attributeId)
 
     if (attributeId == Viewport::Id)
     {
-        // Notify DPTZ only on runtime changes; startup sync must not overwrite DPTZ's persisted per-stream viewports.
-        mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().DefaultViewportUpdated(
-            GetCameraAVStreamManagementCluster()->GetViewport());
+        // Propagate runtime global viewport changes to all video streams and DPTZ;
+        // startup sync must not overwrite DPTZ's persisted per-stream viewports.
+        const auto & viewport = GetCameraAVStreamManagementCluster()->GetViewport();
+        auto & hal            = mCameraDeviceHAL->GetCameraHALInterface();
+        for (VideoStream & stream : hal.GetAvailableVideoStreams())
+        {
+            hal.SetViewport(stream, viewport);
+        }
+        mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().DefaultViewportUpdated(viewport);
     }
 }
 

@@ -889,6 +889,8 @@ private:
 
     bool IsBitDepthValid(uint8_t bitDepth) { return (bitDepth == 8 || bitDepth == 16 || bitDepth == 24 || bitDepth == 32); }
 
+    bool IsValidViewport(const Globals::Structs::ViewportStruct::Type & aViewport) const;
+
     CHIP_ERROR ValidateConfiguration() const;
 
     /**

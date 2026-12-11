@@ -183,6 +183,13 @@ CHIP_ERROR CameraAVStreamManagementCluster::ValidateConfiguration() const
                          mPath.mEndpointId));
     }
 
+    if (HasFeature(Feature::kVideo))
+    {
+        VerifyOrReturnError(IsValidViewport(mViewport), CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default Viewport (%u,%u)-(%u,%u)",
+                                         mPath.mEndpointId, mViewport.x1, mViewport.y1, mViewport.x2, mViewport.y2));
+    }
+
     if (SupportsOptAttr(OptionalAttribute::kImageRotation))
     {
         VerifyOrReturnError(mImageRotation <= kMaxImageRotationDegrees, CHIP_ERROR_INVALID_ARGUMENT,
@@ -1179,33 +1186,39 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetNightVisionIllum(TriStateAutoEnum
     return CHIP_NO_ERROR;
 }
 
+bool CameraAVStreamManagementCluster::IsValidViewport(const Globals::Structs::ViewportStruct::Type & aViewport) const
+{
+    if (mVideoSensorParams.sensorWidth == 0 || mVideoSensorParams.sensorHeight == 0)
+    {
+        return false;
+    }
+
+    if (aViewport.x1 >= aViewport.x2 || aViewport.y1 >= aViewport.y2 || aViewport.x2 > mVideoSensorParams.sensorWidth ||
+        aViewport.y2 > mVideoSensorParams.sensorHeight)
+    {
+        return false;
+    }
+
+    const uint16_t requestedWidth  = static_cast<uint16_t>(aViewport.x2 - aViewport.x1);
+    const uint16_t requestedHeight = static_cast<uint16_t>(aViewport.y2 - aViewport.y1);
+    if (requestedWidth < mMinViewPortResolution.width || requestedHeight < mMinViewPortResolution.height)
+    {
+        return false;
+    }
+
+    // Compare aspect ratios truncated to 2 decimal places so equivalent ratios (e.g. 16:9 for 480p vs 1080p) match.
+    const float requestedAR = floorf((static_cast<float>(requestedWidth) / requestedHeight) * 100) / 100;
+    const float deviceAR =
+        floorf((static_cast<float>(mVideoSensorParams.sensorWidth) / mVideoSensorParams.sensorHeight) * 100) / 100;
+    return requestedAR == deviceAR;
+}
+
 CHIP_ERROR CameraAVStreamManagementCluster::SetViewport(const Globals::Structs::ViewportStruct::Type & aViewport)
 {
-    // The following validation steps are required
-    // 1. the new viewport is not larger than the sensor max
-    // 2. the new viewport is not snaller than the sensor min
-    // 3. the new viewport has the same aspect ratio as the sensor
-    //
-    uint16_t requestedWidth  = static_cast<uint16_t>(aViewport.x2 - aViewport.x1);
-    uint16_t requestedHeight = static_cast<uint16_t>(aViewport.y2 - aViewport.y1);
-    if ((requestedWidth < mMinViewPortResolution.width) || (requestedHeight < mMinViewPortResolution.height) ||
-        (requestedWidth > mVideoSensorParams.sensorWidth) || (requestedHeight > mVideoSensorParams.sensorHeight))
-    {
-        ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: SetViewport with invalid viewport dimensions", mPath.mEndpointId);
-        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
-    }
+    VerifyOrReturnError(IsValidViewport(aViewport), CHIP_IM_GLOBAL_STATUS(ConstraintError),
+                        ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid Viewport (%u,%u)-(%u,%u)", mPath.mEndpointId,
+                                     aViewport.x1, aViewport.y1, aViewport.x2, aViewport.y2));
 
-    // Get the ARs to no more than 2DP.  Otherwise you get mismatches e.g. 16:9 ratio calculation for 480p isn't the same as
-    // 1080p beyond 2DP.
-    float requestedAR = floorf((static_cast<float>(requestedWidth) / requestedHeight) * 100) / 100;
-    float deviceAR    = floorf((static_cast<float>(mVideoSensorParams.sensorWidth) / mVideoSensorParams.sensorHeight) * 100) / 100;
-
-    // Ensure that the aspect ration of the viewport matches the aspect ratio of the sensor
-    if (requestedAR != deviceAR)
-    {
-        ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: SetViewport with mismatching aspect ratio.", mPath.mEndpointId);
-        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
-    }
     mViewport = aViewport;
 
     TEMPORARY_RETURN_IGNORED StoreViewport(mViewport);
@@ -1465,8 +1478,19 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         Globals::Structs::ViewportStruct::Type viewport;
         if (LoadViewport(viewport) == CHIP_NO_ERROR)
         {
-            mViewport = viewport;
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded Viewport", mPath.mEndpointId);
+            if (IsValidViewport(viewport))
+            {
+                mViewport = viewport;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded Viewport", mPath.mEndpointId);
+            }
+            else
+            {
+                ChipLogError(Zcl,
+                             "CameraAVStreamMgmt[ep=%d]: Persisted Viewport (%u,%u)-(%u,%u) is invalid. Keeping default "
+                             "(%u,%u)-(%u,%u)",
+                             mPath.mEndpointId, viewport.x1, viewport.y1, viewport.x2, viewport.y2, mViewport.x1, mViewport.y1,
+                             mViewport.x2, mViewport.y2);
+            }
         }
         else
         {

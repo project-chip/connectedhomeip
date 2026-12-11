@@ -292,6 +292,23 @@ Status CameraAVSettingsUserLevelManager::DPTZRelativeMove(uint16_t aVideoStreamI
 CHIP_ERROR CameraAVSettingsUserLevelManager::PersistentAttributesLoadedCallback()
 {
     ChipLogDetail(Camera, "CameraAvSettingsUserLevelManagement: Persistent attributes loaded");
+
+    if (mCameraDeviceHAL != nullptr && GetServer() != nullptr)
+    {
+        auto & hal = mCameraDeviceHAL->GetCameraHALInterface();
+        for (const auto & dptzStream : GetServer()->GetLogic().GetDptzRelativeMove())
+        {
+            for (VideoStream & stream : hal.GetAvailableVideoStreams())
+            {
+                if (stream.videoStreamParams.videoStreamID == dptzStream.videoStreamID)
+                {
+                    hal.SetViewport(stream, dptzStream.viewport);
+                    break;
+                }
+            }
+        }
+    }
+
     return CHIP_NO_ERROR;
 }
 
