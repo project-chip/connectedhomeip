@@ -465,10 +465,11 @@ TEST_F(TestUDP, PortUnreachableReachesTransportMgrDelegate)
     Transport::UDP closed;
     ASSERT_EQ(closed.Init(params), CHIP_NO_ERROR);
     const uint16_t closedPort = closed.GetBoundPort();
-    closed.Close();
 
+    // Close the destination only once the sender is bound, so the sender cannot be given the same ephemeral port.
     Transport::UDP udp;
     ASSERT_EQ(udp.Init(params), CHIP_NO_ERROR);
+    closed.Close();
     PortUnreachableDelegate delegate;
     TransportMgrBase transportMgr;
     transportMgr.SetSessionManager(&delegate);
