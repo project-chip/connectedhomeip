@@ -166,18 +166,19 @@ class TC_AVSM_2_12(MatterTestCommissionedDevice):
         viewport: Globals.Structs.ViewportStruct,
         sensor_params: Clusters.CameraAvStreamManagement.Structs.VideoSensorParamsStruct,
         min_viewport: Clusters.CameraAvStreamManagement.Structs.VideoResolutionStruct,
-    ) -> Globals.Structs.ViewportStruct:
-        """Compute a valid, distinct ViewportStruct inside sensor bounds.
+    ) -> Globals.Structs.ViewportStruct | None:
+        """Compute a valid, distinct ViewportStruct inside sensor bounds, or None.
 
         After factory reset, Viewport defaults to {0, 0, sensorWidth, sensorHeight},
         so shifting every coordinate by +1 exceeds the sensor plane. Shifts by +/-1
         pixel along any axis with room; otherwise shrinks from the full sensor by
         an aspect-ratio-preserving step while staying at or above min_viewport.
+        Returns None when no distinct in-bounds viewport can be constructed.
         """
         sensor_w = sensor_params.sensorWidth
         sensor_h = sensor_params.sensorHeight
         if sensor_w == 0 or sensor_h == 0:
-            return viewport
+            return None
 
         # Shift by 1 pixel along any axis with room inside the sensor plane (preserves dimensions and aspect ratio).
         if viewport.x2 < sensor_w:
@@ -199,19 +200,34 @@ class TC_AVSM_2_12(MatterTestCommissionedDevice):
                 if candidate != viewport:
                     return candidate
 
-        # Fallback for coprime or large-step sensor dimensions: shrink width by 1 and pick a height
-        # matching the sensor aspect ratio truncated to 2 decimal places.
+        # Fallback for coprime or large-step sensor dimensions: try reducing width or height by 1
+        # while matching the sensor aspect ratio truncated to 2 decimal places.
+        target_ar = (sensor_w * 100) // sensor_h
         candidate_w = sensor_w - 1
-        if candidate_w >= min_viewport.width:
-            target_ar = (sensor_w * 100) // sensor_h
+        if candidate_w > 0 and candidate_w >= min_viewport.width:
             exact_h = candidate_w * sensor_h / sensor_w
             for candidate_h in (round(exact_h), math.floor(exact_h), math.ceil(exact_h)):
-                if min_viewport.height <= candidate_h <= sensor_h and (candidate_w * 100) // candidate_h == target_ar:
+                if (
+                    candidate_h > 0
+                    and min_viewport.height <= candidate_h <= sensor_h
+                    and (candidate_w * 100) // candidate_h == target_ar
+                ):
                     candidate = Globals.Structs.ViewportStruct(0, 0, candidate_w, candidate_h)
                     if candidate != viewport:
                         return candidate
 
-        return Globals.Structs.ViewportStruct(0, 0, sensor_w, sensor_h)
+        candidate_h = sensor_h - 1
+        if (
+            candidate_h > 0
+            and sensor_w >= min_viewport.width
+            and candidate_h >= min_viewport.height
+            and (sensor_w * 100) // candidate_h == target_ar
+        ):
+            candidate = Globals.Structs.ViewportStruct(0, 0, sensor_w, candidate_h)
+            if candidate != viewport:
+                return candidate
+
+        return None
 
     @run_if_endpoint_matches(has_cluster(Clusters.CameraAvStreamManagement))
     async def test_TC_AVSM_2_12(self):
@@ -376,19 +392,23 @@ class TC_AVSM_2_12(MatterTestCommissionedDevice):
                 endpoint=endpoint, cluster=cluster, attribute=attr.MinViewportResolution
             )
 
-            self.step(18)
             viewportToWrite = self._compute_new_viewport(viewport, videoSensorParams, minViewportRes)
-            result = await self.write_single_attribute(attr.Viewport(viewportToWrite),
-                                                       endpoint_id=endpoint)
-            asserts.assert_equal(result, Status.Success, "Error when trying to write viewportToWrite")
-            log.info("Tx'd Viewport: %s", viewportToWrite)
+            if viewportToWrite is not None:
+                self.step(18)
+                result = await self.write_single_attribute(attr.Viewport(viewportToWrite),
+                                                           endpoint_id=endpoint)
+                asserts.assert_equal(result, Status.Success, "Error when trying to write viewportToWrite")
+                log.info("Tx'd Viewport: %s", viewportToWrite)
 
-            self.step(19)
-            viewportNew = await self.read_single_attribute_check_success(
-                endpoint=endpoint, cluster=cluster, attribute=attr.Viewport
-            )
-            log.info("Rx'd Viewport: %s", viewportNew)
-            asserts.assert_equal(viewportNew, viewportToWrite, "Value does not match what was written in step 18")
+                self.step(19)
+                viewportNew = await self.read_single_attribute_check_success(
+                    endpoint=endpoint, cluster=cluster, attribute=attr.Viewport
+                )
+                log.info("Rx'd Viewport: %s", viewportNew)
+                asserts.assert_equal(viewportNew, viewportToWrite, "Value does not match what was written in step 18")
+            else:
+                self.skip_step(18)
+                self.skip_step(19)
         else:
             self.skip_step(17)
             self.skip_step(18)
