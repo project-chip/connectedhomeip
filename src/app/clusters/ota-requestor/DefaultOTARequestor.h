@@ -286,6 +286,9 @@ private:
      */
     CHIP_ERROR StartDownload(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle);
 
+    // Time without any BDX progress after which a download over the session is treated as stalled.
+    static System::Clock::Timeout ComputeDownloadTimeout(const SessionHandle & session);
+
     /**
      * Send ApplyUpdate request using values obtained from QueryImageResponse
      */
