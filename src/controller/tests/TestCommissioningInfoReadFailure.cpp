@@ -29,6 +29,7 @@
 #include <controller/CommissioningDelegate.h>
 #include <controller/tests/DeviceCommissionerTestAccess.h>
 #include <lib/core/StringBuilderAdapters.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 using namespace chip;
 using namespace chip::app;
