@@ -48,8 +48,8 @@ from mobly import asserts
 from support_modules.webrtcp_testbase import WEBRTCPTestBase
 
 import matter.clusters as Clusters
-from matter.clusters import Globals
 from matter import ChipDeviceCtrl
+from matter.clusters import Globals
 from matter.testing.decorators import async_test_body
 from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import default_matter_test_main
