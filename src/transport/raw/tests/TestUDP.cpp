@@ -484,4 +484,47 @@ TEST_F(TestUDP, PortUnreachableReachesTransportMgrDelegate)
     ASSERT_EQ(delegate.mQuotedLen, sizeof(PAYLOAD));
     EXPECT_EQ(memcmp(delegate.mQuoted, PAYLOAD, sizeof(PAYLOAD)), 0);
 }
+
+TEST_F(TestUDP, PortUnreachableAfterCloseIsNotDelivered)
+{
+    IPAddress addr;
+    ASSERT_TRUE(IPAddress::FromString("::1", addr));
+    auto params = Transport::UdpListenParameters(mIOContext->GetUDPEndPointManager()).SetAddressType(addr.Type()).SetListenPort(0);
+
+    Transport::UDP closed;
+    ASSERT_EQ(closed.Init(params), CHIP_NO_ERROR);
+    const uint16_t closedPort = closed.GetBoundPort();
+
+    Transport::UDP udp;
+    ASSERT_EQ(udp.Init(params), CHIP_NO_ERROR);
+    closed.Close();
+    PortUnreachableDelegate delegate;
+    TransportMgrBase transportMgr;
+    transportMgr.SetSessionManager(&delegate);
+    ASSERT_SUCCESS(transportMgr.Init(&udp));
+
+    // Hold a second reference to the sender's endpoint, as a report already queued for it would, so that closing the
+    // transport does not free the endpoint.
+    // ForEachEndPoint takes a function pointer, so the visitor reaches the transport and the handle through statics.
+    static const void * sTransport;
+    static Inet::UDPEndPointHandle sHeld;
+    sTransport = &udp;
+    mIOContext->GetUDPEndPointManager().ForEachEndPoint([](const Inet::UDPEndPointHandle & endPoint) -> Loop {
+        if (endPoint->mAppState == sTransport)
+        {
+            sHeld = endPoint;
+            return Loop::Break;
+        }
+        return Loop::Continue;
+    });
+    ASSERT_FALSE(sHeld.IsNull());
+
+    const auto peer = Transport::PeerAddress::UDP(addr, closedPort);
+    EXPECT_EQ(udp.SendMessage(peer, System::PacketBufferHandle::NewWithData(PAYLOAD, sizeof(PAYLOAD))), CHIP_NO_ERROR);
+    udp.Close();
+    mIOContext->DriveIOUntil(chip::System::Clock::Seconds16(1), [&]() { return delegate.mCount != 0; });
+
+    EXPECT_EQ(delegate.mCount, 0);
+    sHeld.Release();
+}
 #endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
