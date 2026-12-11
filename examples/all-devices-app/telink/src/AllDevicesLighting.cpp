@@ -18,6 +18,7 @@
 
 #include "AllDevicesLighting.h"
 #include "AllDevicesLightOutput.h"
+
 #if ALL_DEVICES_ENABLE_ON_OFF_LIGHT
 #include <device/capabilities/on-off-load/impl/LoggingOnOffDelegate.h>
 #include <device/types/on-off-light/OnOffLight.h>
@@ -105,6 +106,7 @@ private:
         mLevel = level;
         SetLightOutput(mOn, mLevel);
     }
+
     bool mOn       = false;
     uint8_t mLevel = 0;
 };
@@ -124,6 +126,32 @@ DeviceRegistrationEntry MakeLightingDevice(Getter getter, Args &&... args)
 #if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
 class TelinkColorLightDriver : public LoggingDimmableDelegate, public ColorConverter
 {
+public:
+    void SetColorCluster(Clusters::ColorControlCluster * cluster) { mColorCluster = cluster; }
+
+    void SyncColor()
+    {
+        VerifyOrReturn(mColorCluster != nullptr);
+        using Clusters::ColorControl::EnhancedColorModeEnum;
+        switch (mColorCluster->GetEnhancedColorMode())
+        {
+        case EnhancedColorModeEnum::kCurrentXAndCurrentY:
+            OnColorXYChanged(mColorCluster->CurrentX(), mColorCluster->CurrentY(), false);
+            break;
+        case EnhancedColorModeEnum::kCurrentHueAndCurrentSaturation:
+            OnColorHSChanged(mColorCluster->CurrentHue(), mColorCluster->Saturation(), false);
+            break;
+        case EnhancedColorModeEnum::kEnhancedCurrentHueAndCurrentSaturation:
+            OnEnhancedHueChanged(mColorCluster->EnhancedHue(), false);
+            break;
+        case EnhancedColorModeEnum::kColorTemperatureMireds:
+            OnColorCTChanged(mColorCluster->ColorTempMireds(), false);
+            break;
+        default:
+            break;
+        }
+    }
+
 private:
     enum class ColorMode
     {
@@ -170,7 +198,11 @@ private:
 
     void OnEnhancedHueChanged(uint16_t hue, bool) override
     {
-        mHSV.h     = static_cast<uint8_t>(static_cast<uint32_t>(hue) * kMaxLightLevel / UINT16_MAX);
+        mHSV.h = static_cast<uint8_t>(static_cast<uint32_t>(hue) * kMaxLightLevel / UINT16_MAX);
+        if (mColorCluster != nullptr)
+        {
+            mHSV.s = mColorCluster->Saturation();
+        }
         mColorMode = ColorMode::HSV;
         UpdateLight();
     }
@@ -190,9 +222,13 @@ private:
         {
             switch (mColorMode)
             {
-            case ColorMode::XY:
-                rgb = mXY.y != 0 ? XYToRgb(mLevel, mXY.x, mXY.y) : RgbColor_t{ mLevel, mLevel, mLevel };
+            case ColorMode::XY: {
+                float r, g, b;
+                ConvertXYToRgb(mXY.x, mXY.y, r, g, b);
+                rgb = { static_cast<uint8_t>(r * mLevel + 0.5f), static_cast<uint8_t>(g * mLevel + 0.5f),
+                        static_cast<uint8_t>(b * mLevel + 0.5f) };
                 break;
+            }
             case ColorMode::HSV:
                 mHSV.v = mLevel;
                 rgb    = HsvToRgb(mHSV);
@@ -216,13 +252,16 @@ private:
 #endif
     }
 
-    bool mOn             = false;
-    uint8_t mLevel       = 0;
-    ColorMode mColorMode = ColorMode::XY;
-    XyColor_t mXY        = {};
-    HsvColor_t mHSV      = {};
-    CtColor_t mCT        = {};
+    Clusters::ColorControlCluster * mColorCluster = nullptr;
+    bool mOn                                     = false;
+    uint8_t mLevel                               = 0;
+    ColorMode mColorMode                         = ColorMode::XY;
+    XyColor_t mXY                                = {};
+    HsvColor_t mHSV                              = {};
+    CtColor_t mCT                                = {};
 };
+
+TelinkColorLightDriver * gColorLightDriver = nullptr;
 
 template <typename Light>
 class TelinkColorLight : private TelinkColorLightDriver, public Light
@@ -239,6 +278,21 @@ public:
             },
             context)
     {}
+
+    CHIP_ERROR Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition = {}) override
+    {
+        ReturnErrorOnFailure(Light::Register(endpoint, provider, composition));
+        SetColorCluster(&this->GetColorControlCluster());
+        gColorLightDriver = this;
+        return CHIP_NO_ERROR;
+    }
+
+    void Unregister(CodeDrivenDataModelProvider & provider) override
+    {
+        gColorLightDriver = nullptr;
+        SetColorCluster(nullptr);
+        Light::Unregister(provider);
+    }
 };
 #endif
 
@@ -297,6 +351,16 @@ void RegisterLightingDevices(NoHooksDeviceFactory & deviceFactory, Credentials::
     });
 #endif
 }
+
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+void InitLightingColor()
+{
+    if (gColorLightDriver != nullptr)
+    {
+        gColorLightDriver->SyncColor();
+    }
+}
+#endif
 
 void HandleLightingAction()
 {

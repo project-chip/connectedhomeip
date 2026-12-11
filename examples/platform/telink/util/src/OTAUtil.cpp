@@ -20,6 +20,7 @@
 #include <app/clusters/ota-requestor/CodegenIntegration.h>
 #ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
 #include "AllDevicesOTA.h"
+#include <lib/dnssd/Resolver.h>
 #endif
 #include <app/clusters/ota-requestor/DefaultOTARequestor.h>
 #include <app/clusters/ota-requestor/DefaultOTARequestorDriver.h>
@@ -50,8 +51,58 @@ chip::BDXDownloader sBDXDownloader;
 chip::DefaultOTARequestor sOTARequestor;
 #ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
 OTARequestorAttributes sOTARequestorAttributes;
+bool sNotifyUpdateAppliedPending = false;
+
+void TryNotifyUpdateApplied()
+{
+    VerifyOrReturn(sNotifyUpdateAppliedPending);
+    if (sOTARequestor.GetCurrentUpdateState() != OTARequestorInterface::OTAUpdateStateEnum::kApplying)
+    {
+        sNotifyUpdateAppliedPending = false;
+        return;
+    }
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD
+    VerifyOrReturn(ConnectivityMgr().IsThreadAttached());
+#elif CHIP_DEVICE_CONFIG_ENABLE_WIFI
+    VerifyOrReturn(ConnectivityMgr().IsWiFiStationConnected());
 #endif
+    VerifyOrReturn(Dnssd::Resolver::Instance().IsInitialized());
+
+    sNotifyUpdateAppliedPending = false;
+    sOTARequestor.NotifyUpdateApplied();
+}
+
+void HandleOTAConnectivity(const ChipDeviceEvent * event, intptr_t)
+{
+    switch (event->Type)
+    {
+    case DeviceEventType::kDnssdInitialized:
+    case DeviceEventType::kWiFiConnectivityChange:
+    case DeviceEventType::kThreadStateChange:
+    case DeviceEventType::kInterfaceIpAddressChanged:
+        TryNotifyUpdateApplied();
+        break;
+    default:
+        break;
+    }
+}
+
+class AllDevicesOTAImageProcessor : public OTAImageProcessorImpl
+{
+public:
+    CHIP_ERROR ConfirmCurrentImage() override
+    {
+        ReturnErrorOnFailure(OTAImageProcessorImpl::ConfirmCurrentImage());
+        sNotifyUpdateAppliedPending = true;
+        TryNotifyUpdateApplied();
+        return CHIP_NO_ERROR;
+    }
+};
+
+AllDevicesOTAImageProcessor sOTAImageProcessor;
+#else
 chip::DeviceLayer::OTAImageProcessorImpl sOTAImageProcessor;
+#endif
 
 #ifdef CONFIG_TELINK_OTA_MULTI_IMAGE_TEST
 class TestExternalOTAImageHandler : public chip::DeviceLayer::ExternalOTAImageHandler
@@ -130,6 +181,9 @@ void InitBasicOTARequestor()
 #ifdef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
     ReturnErrorOnFailure(sOTARequestor.Init(Server::GetInstance(), sOTARequestorStorage, sOTARequestorDriver, sBDXDownloader,
                                             sOTARequestorAttributes, cluster));
+    ReturnErrorOnFailure(PlatformMgr().AddEventHandler(HandleOTAConnectivity, 0));
+    // Confirm the image now, but wait for connectivity before notifying the provider.
+    sOTARequestorDriver.SetSendNotifyUpdateApplied(false);
 #else
     LogErrorOnFailure(sOTARequestor.Init(Server::GetInstance(), sOTARequestorStorage, sOTARequestorDriver, sBDXDownloader,
                                          GetOTARequestorAttributes(), GetDefaultOTARequestorEventGenerator()));

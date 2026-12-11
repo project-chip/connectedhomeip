@@ -28,6 +28,10 @@ void RegisterLightingDevices(NoHooksDeviceFactory & deviceFactory, Credentials::
                              FabricTable & fabricTable, TimerDelegate & timerDelegate,
                              Clusters::IdentifyDelegate & identifyDelegate);
 
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+void InitLightingColor();
+#endif
+
 void HandleLightingAction();
 
 } // namespace all_devices

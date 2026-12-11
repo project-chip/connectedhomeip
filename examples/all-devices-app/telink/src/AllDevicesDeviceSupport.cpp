@@ -123,6 +123,9 @@ void InitTelinkDeviceHardware([[maybe_unused]] const std::string & deviceType, [
         InitLightLevel(static_cast<ExtendedColorLight &>(device).GetLevelControlCluster());
     }
 #endif
+#if ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT || ALL_DEVICES_ENABLE_EXTENDED_COLOR_LIGHT
+    InitLightingColor();
+#endif
 #if ALL_DEVICES_ENABLE_WINDOW_COVERING
     UpdateWindowCoveringIndicators();
 #endif
