@@ -59,16 +59,17 @@ public:
     /**
      * Attaches the delegate to this cluster.
      *
-     * If the cluster is already started, PersistentAttributesLoadedCallback() is invoked immediately
-     * because Startup() already loaded persisted state; otherwise Startup() invokes it after loading.
+     * If the cluster is already started and the delegate changed, PersistentAttributesLoadedCallback() runs
+     * immediately because Startup() already loaded persisted state; otherwise Startup() calls it after loading.
      */
     void SetDelegate(PushAvStreamTransportDelegate * delegate)
     {
+        const bool delegateChanged = (delegate != mLogic.GetDelegate());
         mLogic.SetDelegate(delegate);
         if (delegate != nullptr)
         {
             delegate->SetPushAvStreamTransportServer(this);
-            if (IsStarted())
+            if (IsStarted() && delegateChanged)
             {
                 LogErrorOnFailure(delegate->PersistentAttributesLoadedCallback());
             }
@@ -127,6 +128,13 @@ public:
         return mLogic.NotifyTransportStopped(connectionID, triggerType, cmafSessionNumber);
     }
 
+    /**
+     * Loads persisted CurrentConnections, drops entries for removed fabrics, reconciles TLS endpoint
+     * reference counts (if the TLS client delegate is set), and notifies the delegate (if set).
+     *
+     * Callers attaching delegates before Startup() must start TLSClientManagement (and any cluster
+     * queried by PersistentAttributesLoadedCallback(), such as CameraAVStreamManagement) first.
+     */
     CHIP_ERROR Startup(ServerClusterContext & context) override
     {
         ReturnErrorOnFailure(DefaultServerCluster::Startup(context));

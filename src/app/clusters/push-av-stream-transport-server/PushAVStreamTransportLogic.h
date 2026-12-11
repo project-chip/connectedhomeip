@@ -47,6 +47,8 @@ public:
         }
     }
 
+    PushAvStreamTransportDelegate * GetDelegate() const { return mDelegate; }
+
     void SetTLSClientManagementDelegate(TLSClientManagementDelegate * delegate)
     {
         mTLSClientManagementDelegate = delegate;

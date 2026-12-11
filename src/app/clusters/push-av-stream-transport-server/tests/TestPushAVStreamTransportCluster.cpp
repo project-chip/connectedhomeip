@@ -3142,33 +3142,10 @@ public:
     std::vector<uint16_t> mLoadedConnectionIds;
 };
 
-TransportOptionsDecodableStruct MakeContinuousTransportOptions(const std::string & url, const std::string & trackName)
-{
-    CMAFContainerOptionsStruct cmafContainerOptions;
-    cmafContainerOptions.segmentDuration = 1000;
-    cmafContainerOptions.chunkDuration   = 500;
-    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
-
-    TransportOptionsDecodableStruct transportOptions;
-    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
-    transportOptions.videoStreamID.SetValue(1);
-    transportOptions.audioStreamID.SetValue(2);
-    transportOptions.TLSEndpointID                  = 1;
-    transportOptions.url                            = Span(url.data(), url.size());
-    transportOptions.triggerOptions.triggerType     = TransportTriggerTypeEnum::kContinuous;
-    transportOptions.containerOptions.containerType = ContainerFormatEnum::kCmaf;
-    transportOptions.containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
-    transportOptions.expiryTime.ClearValue();
-    return transportOptions;
-}
-
 } // namespace
 
 TEST_F(TestPushAVStreamTransportServerLogic, TestStartupNotifiesDelegateWhenSetBeforeStartup)
 {
-    std::string url       = "https://192.168.1.100:554/stream/";
-    std::string trackName = "video";
-
     TestPushAVStreamTransportDelegateImpl setupDelegate;
     TestTLSClientManagementDelegate tlsClientManagementDelegate;
     mServer.SetDelegate(&setupDelegate);
@@ -3179,7 +3156,7 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestStartupNotifiesDelegateWhenSetB
     commandHandler.SetFabricIndex(mFabricIndex);
     ConcreteCommandPath commandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
     Commands::AllocatePushTransport::DecodableType commandData;
-    commandData.transportOptions = MakeContinuousTransportOptions(url, trackName);
+    commandData.transportOptions = MakeContinuousTransportOptions(1);
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, commandPath, commandData), std::nullopt);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), 1u);
     uint16_t allocatedConnectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
@@ -3192,18 +3169,17 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestStartupNotifiesDelegateWhenSetB
     EXPECT_EQ(delegate.mLoadedCallbackCount, 0u);
 
     ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+    auto shutdownRestarted = ScopeExit([&]() { restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown); });
     EXPECT_EQ(delegate.mLoadedCallbackCount, 1u);
     ASSERT_EQ(delegate.mLoadedConnectionIds.size(), 1u);
     EXPECT_EQ(delegate.mLoadedConnectionIds[0], allocatedConnectionID);
 
-    restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    restartedServer.SetDelegate(&delegate);
+    EXPECT_EQ(delegate.mLoadedCallbackCount, 1u);
 }
 
 TEST_F(TestPushAVStreamTransportServerLogic, TestSetDelegateAfterStartupNotifiesDelegateWithLoadedConnections)
 {
-    std::string url       = "https://192.168.1.100:554/stream/";
-    std::string trackName = "video";
-
     TestPushAVStreamTransportDelegateImpl setupDelegate;
     TestTLSClientManagementDelegate tlsClientManagementDelegate;
     mServer.SetDelegate(&setupDelegate);
@@ -3214,7 +3190,7 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestSetDelegateAfterStartupNotifies
     commandHandler.SetFabricIndex(mFabricIndex);
     ConcreteCommandPath commandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
     Commands::AllocatePushTransport::DecodableType commandData;
-    commandData.transportOptions = MakeContinuousTransportOptions(url, trackName);
+    commandData.transportOptions = MakeContinuousTransportOptions(1);
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, commandPath, commandData), std::nullopt);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), 1u);
     uint16_t allocatedConnectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
@@ -3222,6 +3198,7 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestSetDelegateAfterStartupNotifies
 
     PushAvStreamTransportServer restartedServer(1, BitFlags<Feature>(1), mFabricHelper.GetFabricTable());
     ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+    auto shutdownRestarted = ScopeExit([&]() { restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown); });
     ASSERT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), 1u);
 
     RecordingPersistenceDelegate delegate;
@@ -3231,8 +3208,38 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestSetDelegateAfterStartupNotifies
     ASSERT_EQ(delegate.mLoadedConnectionIds.size(), 1u);
     EXPECT_EQ(delegate.mLoadedConnectionIds[0], allocatedConnectionID);
 
-    restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    restartedServer.SetDelegate(&delegate);
+    EXPECT_EQ(delegate.mLoadedCallbackCount, 1u);
 }
+
+TEST_F(TestPushAVStreamTransportServerLogic, TestSetTLSDelegateAfterStartupRaisesLowReferenceCounts)
+{
+    TestPushAVStreamTransportDelegateImpl setupDelegate;
+    TestTLSClientManagementDelegateReportingCounts setupTlsDelegate;
+    mServer.SetDelegate(&setupDelegate);
+    mServer.SetTLSClientManagementDelegate(&setupTlsDelegate);
+    ASSERT_SUCCESS(mServer.Startup(mClusterTester.GetServerClusterContext()));
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 2);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), 3u);
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    PushAvStreamTransportServer restartedServer(1, BitFlags<Feature>(1), mFabricHelper.GetFabricTable());
+    ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+    auto shutdownRestarted = ScopeExit([&]() { restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown); });
+    ASSERT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), 3u);
+
+    TestTLSClientManagementDelegateReportingCounts restartedTlsDelegate;
+    restartedTlsDelegate.referenceCounts[1] = 1;
+    restartedTlsDelegate.referenceCounts[2] = 0;
+
+    restartedServer.SetTLSClientManagementDelegate(&restartedTlsDelegate);
+    EXPECT_EQ(restartedTlsDelegate.referenceCounts[1], 2);
+    EXPECT_EQ(restartedTlsDelegate.referenceCounts[2], 1);
+}
+
 } // namespace PushAvStreamTransport
 } // namespace Clusters
 } // namespace app
