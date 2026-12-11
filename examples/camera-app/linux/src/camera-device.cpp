@@ -1557,14 +1557,13 @@ GstElement * CameraDevice::CreateAudioPipeline(const std::string & device, int c
     }
     else
     {
-        source = gst_element_factory_make("autoaudiosrc", "source");
-        if (source == nullptr)
+        for (const char * factoryName : { "autoaudiosrc", "pulsesrc", "alsasrc" })
         {
-            source = gst_element_factory_make("pulsesrc", "source");
-        }
-        if (source == nullptr)
-        {
-            source = gst_element_factory_make("alsasrc", "source");
+            source = gst_element_factory_make(factoryName, "source");
+            if (source != nullptr)
+            {
+                break;
+            }
         }
     }
 
