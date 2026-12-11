@@ -135,8 +135,6 @@ bool LockManager::LockAction(int32_t appSource, Action_t action, OperationSource
 bool LockManager::StartAction(Action_t action, OperationSource source, EndpointId endpointId,
                               const DataModel::Nullable<FabricIndex> & fabricIdx, const DataModel::Nullable<NodeId> & nodeId)
 {
-    DlLockState target;
-
     switch (action)
     {
     case LOCK_ACTION:
@@ -144,7 +142,6 @@ bool LockManager::StartAction(Action_t action, OperationSource source, EndpointI
         {
             return true;
         }
-        target = DlLockState::kLocked;
         mState = kState_LockInitiated;
         break;
     case UNLOCK_ACTION:
@@ -152,23 +149,13 @@ bool LockManager::StartAction(Action_t action, OperationSource source, EndpointI
         {
             return true;
         }
-        target = DlLockState::kUnlocked;
         mState = kState_UnlockInitiated;
         break;
     default:
         return false;
     }
 
-    if (!DoorLockServer::Instance().SetLockState(endpointId, target, source, DataModel::NullNullable, DataModel::NullNullable,
-                                                 fabricIdx, nodeId))
-    {
-        mState = kState_NotFulyLocked;
-        if (mStateChangeCallback != nullptr)
-        {
-            mStateChangeCallback(mState);
-        }
-        return false;
-    }
+    mActiveAction = { source, endpointId, fabricIdx, nodeId };
 
     if (mStateChangeCallback != nullptr)
     {
@@ -205,17 +192,36 @@ void LockManager::ActuatorTimerEventHandler(System::Layer * layer, void * contex
         return;
     }
 
+    DlLockState target;
+    State_t completedState;
+
     if (lock->mState == kState_LockInitiated)
     {
-        lock->mState = kState_LockCompleted;
+        target = DlLockState::kLocked;
+        completedState = kState_LockCompleted;
     }
     else if (lock->mState == kState_UnlockInitiated)
     {
-        lock->mState = kState_UnlockCompleted;
+        target = DlLockState::kUnlocked;
+        completedState = kState_UnlockCompleted;
     }
     else
     {
         return;
+    }
+
+    const auto active = lock->mActiveAction;
+
+    if (!DoorLockServer::Instance().SetLockState(active.endpointId, target, active.source,
+                                                 DataModel::NullNullable, DataModel::NullNullable,
+                                                 active.fabricIdx, active.nodeId))
+    {
+        ChipLogError(AppServer, "Failed to publish completed lock state");
+        lock->mState = kState_NotFulyLocked;
+    }
+    else
+    {
+        lock->mState = completedState;
     }
 
     if (lock->mStateChangeCallback != nullptr)

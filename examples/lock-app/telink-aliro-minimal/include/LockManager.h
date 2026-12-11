@@ -105,6 +105,16 @@ private:
         uint8_t data[8]                  = {};
     };
 
+    struct ActiveAction
+    {
+        OperationSource source;
+        chip::EndpointId endpointId;
+        chip::app::DataModel::Nullable<chip::FabricIndex> fabricIdx;
+        chip::app::DataModel::Nullable<chip::NodeId> nodeId;
+    };
+
+    ActiveAction mActiveAction{};
+
     friend LockManager & LockMgr();
 
     bool StartAction(Action_t action, OperationSource source, chip::EndpointId endpointId,

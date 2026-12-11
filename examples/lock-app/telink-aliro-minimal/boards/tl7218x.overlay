@@ -38,6 +38,15 @@
 	status = "disabled";
 };
 
+&st25dv_matter {
+	status = "disabled";
+};
+
+&gpioe {
+	interrupts = <25 1>, <26 1>, <27 1>;
+	status = "okay";
+};
+
 &gpioc {
 	interrupts = <27 1>;
 	status = "okay";
