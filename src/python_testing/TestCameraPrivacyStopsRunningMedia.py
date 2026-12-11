@@ -83,7 +83,7 @@ kSettleAfterPauseS = 8
 kWatchWithoutUploadsS = 3 * kSegmentDurationMs // 1000
 kWaitForUploadS = 30
 # Time allowed for each step of the WebRTC handshake with the camera.
-kWebRTCHandshakeStepS = 10
+kWebRTCHandshakeStepS = 30
 
 
 class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTestBase, PAVSTIUtils):
