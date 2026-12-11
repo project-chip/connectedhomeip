@@ -37,6 +37,7 @@
 #include <messaging/ReliableMessageProtocolConfig.h>
 #include <protocols/Protocols.h>
 #include <protocols/echo/Echo.h>
+#include <system/RAIIMockClock.h>
 #include <transport/SessionManager.h>
 #include <transport/TransportMgr.h>
 
@@ -571,6 +572,42 @@ TEST_F(TestReliableMessageProtocol, CheckAbandonRetransmitOnDefunctSession)
         exchange->Close();
     }
 }
+
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+TEST_F(TestReliableMessageProtocol, PortUnreachableAcceptedUntilFirstRetransmission)
+{
+    // Port-unreachable reports only retire CASE sessions.
+    ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+    SessionHandle sessionHandle        = GetSessionBobToAlice();
+    Transport::SecureSession * session = sessionHandle->AsSecureSession();
+    session->SetRemoteSessionParameters(ReliableMessageProtocolConfig({
+        System::Clock::Timestamp(300),
+        System::Clock::Timestamp(300),
+    }));
+
+    System::Clock::Internal::RAIIMockClock clock;
+    session->MarkActive();
+    uint32_t counter = 0;
+    ASSERT_EQ(session->GetSessionMessageCounter().GetLocalMessageCounter().AdvanceAndConsume(counter), CHIP_NO_ERROR);
+    PacketHeader header;
+    header.SetSessionType(Header::SessionType::kUnicastSession)
+        .SetSessionId(session->GetPeerSessionId())
+        .SetMessageCounter(counter);
+    uint8_t quoted[32];
+    uint16_t quotedLength = 0;
+    ASSERT_EQ(header.Encode(quoted, sizeof(quoted), &quotedLength), CHIP_NO_ERROR);
+
+    // Past the bare MRP interval, but before the first retransmission of the quoted message would go out.
+    const System::Clock::Timeout baseTimeout = std::chrono::duration_cast<System::Clock::Timeout>(session->GetMRPBaseTimeout());
+    const System::Clock::Timeout firstRetransmission =
+        ReliableMessageMgr::GetBackoff(baseTimeout, 0, /* computeMaxPossible */ true);
+    ASSERT_GT(firstRetransmission, baseTimeout + System::Clock::Milliseconds32(1));
+    clock.AdvanceMonotonic(baseTimeout + System::Clock::Milliseconds32(1));
+
+    GetSecureSessionManager().OnPortUnreachable(session->GetPeerAddress(), ByteSpan(quoted, quotedLength));
+    EXPECT_TRUE(session->IsDefunct());
+}
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
 
 TEST_F(TestReliableMessageProtocol, CheckAbandonRetransmitOnDefunctSessionWithoutExpectedResponse)
 {
