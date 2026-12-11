@@ -19,8 +19,8 @@
 #include <app/data-model/Nullable.h>
 #include <app/persistence/AttributePersistenceProvider.h>
 #include <app/util/attribute-metadata.h>
-#include <lib/support/CodeUtils.h>
 #include <cstdint>
+#include <lib/support/CodeUtils.h>
 #include <type_traits>
 
 namespace chip::app::Clusters::EnergyEvse {
