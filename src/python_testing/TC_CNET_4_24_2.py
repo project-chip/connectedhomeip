@@ -260,7 +260,7 @@ class TC_CNET_4_24_2(MatterTestCommissionedDevice):
         # establishes a CASE session.
         try:
             self.default_controller.CloseBLEConnection()
-        except ChipStackError as e:
+        except ChipStackError as e:  # chipstack-ok
             # Nothing to close when the DUT was commissioned without BLE.
             logger.info(" --- CloseBLEConnection: %s", e)
         self.default_controller.ExpireSessions(self.dut_node_id)
