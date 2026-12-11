@@ -161,12 +161,18 @@ for full details.
         adjectives ("holistic", "comprehensive"), filler openers ("Note that",
         "It is worth noting"), and passive legalese ("keyed by"; write "maps X
         to Y" or "uses X as the key").
+    -   Other common substitutions: "chosen by X" or "depends on X" (not "keyed
+        on X" or "gated on X"), "calls" or "connected to" (not "wired to"),
+        "passes X to" (not "threads X through"), "moves" (not "hoists"),
+        "unexpected" (not "spurious"), and "based on X" or "reset to X" (not
+        "anchored to X" or "re-anchored").
     -   Avoid hype or self-praise ("robust", "seamless", "zero overhead"). State
         tradeoffs only when naming a concrete engineering cost (e.g., "chosen to
         reduce flash size at the cost of runtime").
-    -   Name the subject in every sentence (avoid vague "this" or "it"), keep
-        sentences short, and use inline backticks sparingly for key symbols
-        rather than translating code expressions into backtick-heavy prose.
+    -   Name the subject in every sentence (avoid vague "this" or "it"), prefer
+        the active voice ("Y chooses X", not "X is keyed on Y"), keep sentences
+        short, and use inline backticks sparingly for key symbols rather than
+        translating code expressions into backtick-heavy prose.
 -   **PR Review Replies**:
     -   Keep replies short and human. Reply `Done.` when applying a suggestion
         as asked (or `Done: <short delta>` if adjusted), without praise openers

@@ -177,9 +177,9 @@ integration tests can poll an attribute until it reaches an expected value
 within a timeout instead of sleeping for a fixed delay.
 
 Fixed sleeps make CI runs flaky on slow runners and slow down fast local runs.
-The command is wired across the Python-based runners (`chip-tool`,
-`darwin-framework-tool`, and REPL), supports a configurable CI timeout margin,
-and reports the recent polling history when a wait times out.
+The Python-based runners (`chip-tool`, `darwin-framework-tool`, and REPL)
+support the command, with a configurable CI timeout margin and recent polling
+history on timeout.
 
 Caveat: the command polls on a 100 ms interval rather than subscribing.
 

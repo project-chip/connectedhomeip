@@ -45,9 +45,9 @@ Trim complexity added by this diff:
     (such as `std::vector`, `std::string`, or `std::map`); they remain fine in
     controllers, non-constrained device classes like TVs, and platform-specific
     code when justified. Confirm there are no `emberAf*` symbols outside
-    `CodegenIntegration` in code-driven clusters, no `TEMPORARY_RETURN_IGNORED`
-    in new code, and no newly added files missing from `BUILD.gn` or CMake
-    lists.
+    `CodegenIntegration` (or legacy `codegen/` files) in code-driven clusters,
+    no `TEMPORARY_RETURN_IGNORED` in new code, and no newly added files missing
+    from `BUILD.gn` or CMake lists.
 
 ## 3. Comments and Readability Audit
 
