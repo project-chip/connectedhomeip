@@ -15,12 +15,14 @@
 #    limitations under the License.
 #
 # TC_CNET_4_23_2.py — continuation of TC-CNET-4.23: Network Commissioning on a second
-# Wi-Fi profile over an operational (CASE) session.
+# Wi-Fi profile over an operational (CASE) session. Maps to test plan steps 17–22.
 # Intended to follow TC_CNET_4_23; the DUT must already be commissioned before this
 # test runs (default harness behaviour when commissioning_method is configured).
 #
 
+import asyncio
 import logging
+import time
 
 from mobly import asserts
 
@@ -37,7 +39,10 @@ logger = logging.getLogger(__name__)
 TIMED_REQUEST_TIMEOUT_MS = 5000         # Matter timed-request window (5s)
 FAIL_SAFE_EXPIRY_SECONDS = 300          # Same fail-safe window as the PASE test
 DEBUG_TEXT_MAX_BYTES = 512              # NetworkConfigResponse.DebugText max length
-TIMEOUT = 300                           # Overall test timeout (5 min)
+REACHABLE_TIMEOUT = 120                 # Max time to rediscover the DUT on the second SSID
+REACHABLE_ATTEMPT_TIMEOUT_MS = 20000    # Per-attempt CASE establishment timeout
+REACHABLE_RETRY_DELAY = 5               # Delay between rediscovery attempts (5s)
+TIMEOUT = 600                           # Overall test timeout (10 min), as in TC_CNET_4_29
 
 # Cluster references
 cnet = Clusters.NetworkCommissioning
@@ -45,6 +50,9 @@ cgen = Clusters.GeneralCommissioning
 
 
 class TC_CNET_4_23_2(MatterTestCommissionedDevice):
+
+    # The DUT moves to another network in step 6. The background wildcard subscription does not
+    # survive that, and reads afterwards would be checked against a stale cache.
     disable_wildcard_subscription = True
 
     @staticmethod
@@ -125,13 +133,34 @@ class TC_CNET_4_23_2(MatterTestCommissionedDevice):
                     connect_max_time_seconds, timeout_ms)
         return timeout_ms
 
+    async def _wait_until_reachable(self, timeout: float = REACHABLE_TIMEOUT) -> None:
+        """Waits for the DUT to answer again after it has moved to another Wi-Fi network.
+
+        Same approach as CNETPDCBaseTest.wait_until_reachable (TC_CNET_4_29): the session the TH
+        had runs over the network the DUT has left, and its address may have changed with the
+        move, so only a new CASE session on a freshly resolved address reaches it.
+        """
+        self.default_controller.ExpireSessions(self.dut_node_id)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                await self.default_controller.GetConnectedDevice(
+                    nodeId=self.dut_node_id, allowPASE=False, timeoutMs=REACHABLE_ATTEMPT_TIMEOUT_MS)
+                return
+            except (TimeoutError, ChipStackError) as error:
+                if time.monotonic() > deadline:
+                    asserts.fail(f"The TH could not reach the DUT within {timeout} seconds of it changing networks: "
+                                 f"{error}")
+                logger.info(" --- The DUT is not reachable yet (%s), retrying in %d seconds", error, REACHABLE_RETRY_DELAY)
+                await asyncio.sleep(REACHABLE_RETRY_DELAY)
+
     def _expire_pase_session(self) -> None:
         # send_single_cmd allows PASE sessions, so a PASE session cached from commissioning
         # would otherwise be reused. Close BLE and expire all sessions so the next command
         # establishes a CASE session, as TC_CNET_4_23 does before its CASE command.
         try:
             self.default_controller.CloseBLEConnection()
-        except ChipStackError as e:  # chipstack-ok
+        except ChipStackError as e:
             # Nothing to close when the DUT was commissioned on-network.
             logger.info(" --- CloseBLEConnection: %s", e)
         self.default_controller.ExpireSessions(self.dut_node_id)
@@ -145,7 +174,7 @@ class TC_CNET_4_23_2(MatterTestCommissionedDevice):
 
     @async_test_body
     async def test_TC_CNET_4_23_2(self):
-        """[TC-CNET-4.23] [Wi-Fi] Second SSID commissioning over CASE [DUT-Server]"""
+        """[TC-CNET-4.23] [Wi-Fi] Second SSID commissioning over CASE (test plan steps 17–22) [DUT-Server]"""
 
         endpoint = ROOT_ENDPOINT_ID
 
@@ -237,16 +266,37 @@ class TC_CNET_4_23_2(MatterTestCommissionedDevice):
         await self._validate_network_config_response(response)
 
         # Step 6: ConnectNetwork with correct credentials — expect success
-        self.step(6, "TH sends ConnectNetwork with the second SSID, Breadcrumb = 104",
-                  expectation="Verify that DUT sends ConnectNetworkResponse with the following response fields:\n"
-                              "1. NetworkingStatus is kSuccess (0)\n"
-                              "2. DebugText is of type string or empty")
-        response = await self.send_single_cmd(
+        self.step(6, "TH sends ConnectNetwork with the second SSID, Breadcrumb = 104, then discovers and connects "
+                     "to the DUT on the second SSID and reads the Networks attribute",
+                  expectation="If a ConnectNetworkResponse arrives, verify NetworkingStatus is kSuccess (0) and "
+                              "DebugText is of type string or empty. The response may be lost, since carrying the "
+                              "command out takes the DUT off the network the CASE session runs on. Verify the TH "
+                              "reaches the DUT again over CASE and the Networks attribute shows the second SSID "
+                              "as connected")
+        # Same handling as TC_CNET_4_29: a lost response is a valid outcome of a successful switch,
+        # so the result is verified on the DUT after rediscovery.
+        try:
+            response = await self.send_single_cmd(
+                endpoint=endpoint,
+                cmd=cnet.Commands.ConnectNetwork(networkID=correct_ssid, breadcrumb=104),
+                interactionTimeoutMs=connect_timeout_ms)
+        except (TimeoutError, ChipStackError) as error:
+            logger.info(" --- No ConnectNetworkResponse arrived (%s); verifying the outcome on the DUT after "
+                        "rediscovery", error)
+        else:
+            await self._validate_connect_network_response(response, expect_success=True)
+            logger.info(" --- ConnectNetwork succeeded for SSID: %s", second_ssid)
+
+        await self._wait_until_reachable()
+        networks = await self.read_single_attribute_check_success(
+            cluster=cnet,
+            attribute=cnet.Attributes.Networks,
             endpoint=endpoint,
-            cmd=cnet.Commands.ConnectNetwork(networkID=correct_ssid, breadcrumb=104),
-            interactionTimeoutMs=connect_timeout_ms)
-        await self._validate_connect_network_response(response, expect_success=True)
-        logger.info(" --- ConnectNetwork succeeded for SSID: %s", second_ssid)
+        )
+        connected_networks = [network.networkID for network in networks if network.connected]
+        asserts.assert_in(correct_ssid, connected_networks,
+                          f"Expected the DUT to be connected to SSID '{second_ssid}' after ConnectNetwork")
+        logger.info(" --- DUT reached over CASE on SSID: %s", second_ssid)
 
 
 if __name__ == "__main__":
