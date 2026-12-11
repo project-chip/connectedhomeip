@@ -360,6 +360,9 @@ public:
     void DistributeVideoIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t videoStreamID, int64_t timestamp,
                                             uint64_t bufferGen);
 
+    void DistributeAudioIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t audioStreamID, int64_t timestamp,
+                                            uint64_t bufferGen);
+
     bool GetCameraSupportsPerZoneDetect() override { return true; }
     bool IsValidAnalysisZone(uint16_t zoneId) override;
 
@@ -490,8 +493,15 @@ private:
     std::map<uint16_t, int64_t> mVideoStreamPtsOffsetMs;
     std::map<uint16_t, int64_t> mAudioStreamPtsOffsetMs;
 
+    // Starts a new privacy generation when a privacy mode turns off. Frames captured before it, including those still inside
+    // an encoder, are then dropped before they reach the media controller, so no frame captured during privacy is delivered
+    // after a transport resumes. Must run before the transports are resumed.
+    void DropFramesCapturedDuringPrivacy();
+
     mutable std::mutex mPrivacyZonesMutex;
     std::map<uint16_t, chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage> mPrivacyZones;
+    // Incremented whenever the privacy zones change or a privacy mode turns off. Encoded buffers carry the generation in which
+    // they were captured.
     uint64_t mPrivacyZoneGeneration = 0;
 };
 
