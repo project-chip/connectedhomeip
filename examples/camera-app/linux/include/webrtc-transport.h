@@ -127,10 +127,15 @@ public:
     void SetSendICECandidatesAfterAnswer(bool send) { mSendICECandidatesAfterAnswer = send; }
     bool GetSendICECandidatesAfterAnswer() const { return mSendICECandidatesAfterAnswer; }
 
-    // True while the session holds a ReferenceCount on the streams in its RequestArgs. A session refused for lack of
-    // resources never acquires them, so its cleanup must not release them.
-    void SetHoldsStreamReferences(bool holds) { mHoldsStreamReferences = holds; }
-    bool HoldsStreamReferences() const { return mHoldsStreamReferences; }
+    // The streams on which the session holds a ReferenceCount. They can differ from the streams in RequestArgs: a session
+    // refused for lack of resources holds none, and a re-offer replaces RequestArgs before its streams are acquired.
+    struct HeldStreams
+    {
+        std::vector<uint16_t> audioStreams;
+        std::vector<uint16_t> videoStreams;
+    };
+    void SetHeldStreams(HeldStreams streams) { mHeldStreams = std::move(streams); }
+    const HeldStreams & GetHeldStreams() const { return mHeldStreams; }
 
     // WebRTC Callbacks
     void OnLocalDescription(const std::string & sdp, SDPType type);
@@ -146,7 +151,7 @@ private:
     State mState             = State::Idle;
 
     bool mSendICECandidatesAfterAnswer = false;
-    bool mHoldsStreamReferences        = false;
+    HeldStreams mHeldStreams;
 
     std::shared_ptr<WebRTCPeerConnection> mPeerConnection;
 

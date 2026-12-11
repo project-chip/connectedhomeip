@@ -93,8 +93,14 @@ public:
         return CHIP_NO_ERROR;
     }
 
+    // The stream lists of the last ProvideOffer passed to the delegate.
+    Optional<std::vector<uint16_t>> lastOfferVideoStreams;
+    Optional<std::vector<uint16_t>> lastOfferAudioStreams;
+
     CHIP_ERROR HandleProvideOffer(const ProvideOfferRequestArgs & args, WebRTCSessionStruct & outSession) override
     {
+        lastOfferVideoStreams     = args.videoStreams;
+        lastOfferAudioStreams     = args.audioStreams;
         outSession.id             = args.sessionId;
         outSession.peerNodeID     = args.peerNodeId;
         outSession.peerEndpointID = args.originatingEndpointId;
@@ -493,6 +499,63 @@ TEST_F(TestWebRTCTransportProviderCluster, TestReOfferPreservesAndUpdatesOwnedSt
               (std::vector<uint16_t>{ 8, 9 }));
     EXPECT_FALSE(afterUpdate[0].audioStreams.HasValue());
 
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+// A re-offer passes the delegate the streams it names through the VideoStreams/AudioStreams lists, as it does for the
+// deprecated fields, and the session's current streams for a stream type it does not name. A delegate that received no streams
+// would stop using, and stop counting a reference on, streams the session still uses.
+TEST_F(TestWebRTCTransportProviderCluster, TestReOfferPassesStreamsToDelegate)
+{
+    TestServerClusterContext context;
+    MockWebRTCTransportProviderDelegate mockDelegate;
+    mockDelegate.populateStreamListsFromTempBuffers = true;
+
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
+    ASSERT_SUCCESS(server.Startup(context.Get()));
+
+    ClusterTester tester(server);
+
+    const uint16_t videoStream = 1;
+    const uint16_t newVideo    = 2;
+    const uint16_t audioStream = 3;
+
+    mockDelegate.nextVideoStreams = { videoStream };
+    mockDelegate.nextAudioStreams = { audioStream };
+    Commands::ProvideOffer::Type offer;
+    offer.webRTCSessionID.SetNull();
+    offer.sdp         = "v=0"_span;
+    offer.streamUsage = StreamUsageEnum::kLiveView;
+    offer.videoStreams.SetValue(DataModel::List<const uint16_t>(&videoStream, 1));
+    offer.audioStreams.SetValue(DataModel::List<const uint16_t>(&audioStream, 1));
+    ASSERT_TRUE(tester.Invoke(Commands::ProvideOffer::Id, offer).IsSuccess());
+    ASSERT_EQ(server.GetCurrentSessions().size(), 1u);
+    const uint16_t sessionId = server.GetCurrentSessions()[0].id;
+
+    // A re-offer naming only new video streams passes them, and keeps the session's audio streams.
+    mockDelegate.nextVideoStreams = { newVideo };
+    Commands::ProvideOffer::Type reOffer;
+    reOffer.webRTCSessionID.SetNonNull(sessionId);
+    reOffer.sdp         = "v=0"_span;
+    reOffer.streamUsage = StreamUsageEnum::kLiveView;
+    reOffer.videoStreams.SetValue(DataModel::List<const uint16_t>(&newVideo, 1));
+    ASSERT_TRUE(tester.Invoke(Commands::ProvideOffer::Id, reOffer).IsSuccess());
+    ASSERT_TRUE(mockDelegate.lastOfferVideoStreams.HasValue());
+    ASSERT_TRUE(mockDelegate.lastOfferAudioStreams.HasValue());
+    EXPECT_EQ(mockDelegate.lastOfferVideoStreams.Value(), (std::vector<uint16_t>{ newVideo }));
+    EXPECT_EQ(mockDelegate.lastOfferAudioStreams.Value(), (std::vector<uint16_t>{ audioStream }));
+
+    // A re-offer naming only audio streams passes them, and keeps the session's video streams.
+    reOffer.videoStreams.ClearValue();
+    reOffer.audioStreams.SetValue(DataModel::List<const uint16_t>(&audioStream, 1));
+    ASSERT_TRUE(tester.Invoke(Commands::ProvideOffer::Id, reOffer).IsSuccess());
+    ASSERT_TRUE(mockDelegate.lastOfferVideoStreams.HasValue());
+    ASSERT_TRUE(mockDelegate.lastOfferAudioStreams.HasValue());
+    EXPECT_EQ(mockDelegate.lastOfferVideoStreams.Value(), (std::vector<uint16_t>{ newVideo }));
+    EXPECT_EQ(mockDelegate.lastOfferAudioStreams.Value(), (std::vector<uint16_t>{ audioStream }));
+
+    mockDelegate.ReleaseTempBuffers();
     server.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
