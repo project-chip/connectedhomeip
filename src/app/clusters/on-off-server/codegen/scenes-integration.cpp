@@ -135,8 +135,17 @@ static void sceneOnOffCallback(EndpointId endpoint)
 {
     OnOffEndPointPair savedState;
     ReturnOnFailure(sOnOffSceneHandler.mSceneEndpointStatePairs.GetPair(endpoint, savedState));
-    CommandId command = (savedState.mValue) ? Commands::On::Id : Commands::Off::Id;
-    OnOffServer::Instance().setOnOffValue(endpoint, command, false);
+
+    // Write the stored OnOff attribute. setOnOffValue() is the command path: it
+    // marks the scene invalid, and with Level Control's OnOff feature it starts
+    // another transition that invalidates the scene after RecallScene has set
+    // SceneValid. The scene's Level Control extension field has its own handler.
+    Status status = Attributes::OnOff::Set(endpoint, savedState.mValue);
+    if (status != Status::Success)
+    {
+        ChipLogError(Zcl, "ERR: writing on/off from scene %x", to_underlying(status));
+    }
+
     ReturnOnFailure(sOnOffSceneHandler.mSceneEndpointStatePairs.RemovePair(endpoint));
 }
 
