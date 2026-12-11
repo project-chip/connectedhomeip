@@ -112,7 +112,9 @@ private:
 
     void ScheduleAnswerSend(uint16_t sessionId);
 
-    void ScheduleEndSend(uint16_t sessionId);
+    // Returns an error if the End cannot be queued. The session is then never ended or cleaned up by the End, so the caller
+    // must clean it up.
+    CHIP_ERROR ScheduleEndSend(uint16_t sessionId);
 
     void RegisterWebrtcTransport(uint16_t sessionId);
 
