@@ -85,6 +85,7 @@
 #include <stdlib.h>
 #include <string>
 #include <time.h>
+#include <utility>
 
 using namespace chip::app;
 using namespace chip::app::Clusters;
@@ -1241,6 +1242,7 @@ void DeviceCommissioner::CancelCommissioningInteractions()
     {
         ChipLogDetail(Controller, "Cancelling read request for step '%s'", StageToString(mCommissioningStage));
         mReadClient.reset(); // destructor cancels
+        mReadError = CHIP_NO_ERROR;
         mAttributeCache.reset();
     }
     if (mInvokeCancelFn)
@@ -2586,13 +2588,28 @@ void DeviceCommissioner::OnDeviceConnectionRetryFn(void * context, const ScopedN
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 // ClusterStateCache::Callback / ReadClient::Callback
+void DeviceCommissioner::OnError(CHIP_ERROR error)
+{
+    // The read failed as a whole, e.g. it timed out because the commissionee went away. OnDone follows.
+    mReadError = error;
+}
+
 void DeviceCommissioner::OnDone(app::ReadClient * readClient)
 {
     VerifyOrDie(readClient != nullptr && readClient == mReadClient.get());
     mReadClient.reset();
+    CHIP_ERROR readError = std::exchange(mReadError, CHIP_NO_ERROR);
     switch (mCommissioningStage)
     {
     case CommissioningStage::kReadCommissioningInfo:
+        if (readError != CHIP_NO_ERROR)
+        {
+            // Reading on would only meet the same failure, and would report it less clearly.
+            ChipLogError(Controller, "Failed to read commissioning info: %" CHIP_ERROR_FORMAT, readError.Format());
+            mAttributeCache.reset();
+            CommissioningStageComplete(readError);
+            break;
+        }
         ContinueReadingCommissioningInfo(mCommissioningDelegate->GetCommissioningParameters());
         break;
     default:
