@@ -282,11 +282,9 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
     {
         ChipLogProgress(Camera, "Resource exhaustion detected: maximum WebRTC sessions (%u)", kMaxConcurrentWebRTCSessions);
 
-        transport->SetCommandType(WebrtcTransport::CommandType::kEnd);
-        transport->MoveToState(WebrtcTransport::State::SendingEnd);
-
         // The resource exhaustion happens internally in the DUT, but it still creates a session
         // and then sends an End command with OutOfResources reason.
+        transport->BeginEnd(WebRTCEndReasonEnum::kOutOfResources);
         ScheduleEndSend(args.sessionId);
 
         return CHIP_NO_ERROR;
@@ -547,6 +545,12 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideAnswer(uint16_t sessionId, const 
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
 
+    if (transport->IsEnding())
+    {
+        ChipLogProgress(Camera, "Session ID %u is ending; ignoring its Answer", sessionId);
+        return CHIP_NO_ERROR;
+    }
+
     if (!ValidateSdpFields(sdpAnswer))
     {
         return CHIP_ERROR_INVALID_ARGUMENT;
@@ -585,6 +589,12 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideICECandidates(uint16_t sessionId,
     {
         ChipLogError(Camera, "Session ID %u does not match the current sessions", sessionId);
         return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+
+    if (transport->IsEnding())
+    {
+        ChipLogProgress(Camera, "Session ID %u is ending; ignoring its ICE candidates", sessionId);
+        return CHIP_NO_ERROR;
     }
 
     if (!transport->GetPeerConnection())
@@ -1012,19 +1022,10 @@ void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::Exchang
         err = self->SendICECandidatesCommand(exchangeMgr, sessionHandle, sessionId);
         transport->MoveToState(WebrtcTransport::State::Idle);
         break;
-    case WebrtcTransport::CommandType::kEnd: {
-        // Determine the end reason - check if it's due to privacy mode or resource exhaustion
-        WebRTCEndReasonEnum endReason = WebRTCEndReasonEnum::kOutOfResources;
-
-        if (self->mSoftLiveStreamPrivacyEnabled || self->mHardPrivacyModeOn)
-        {
-            endReason = WebRTCEndReasonEnum::kPrivacyMode;
-        }
-
-        err = self->SendEndCommand(exchangeMgr, sessionHandle, sessionId, endReason);
+    case WebrtcTransport::CommandType::kEnd:
+        err = self->SendEndCommand(exchangeMgr, sessionHandle, sessionId, transport->GetEndReason());
         self->CleanupSession(sessionId);
         break;
-    }
     default:
         err = CHIP_ERROR_INVALID_ARGUMENT;
         break;
@@ -1041,6 +1042,18 @@ void WebRTCProviderManager::OnDeviceConnectionFailure(void * context, const Scop
     LogErrorOnFailure(err);
     WebRTCProviderManager * self = reinterpret_cast<WebRTCProviderManager *>(context);
     VerifyOrReturn(self != nullptr, ChipLogError(Camera, "OnDeviceConnectionFailure: context is null"));
+
+    // A session sending End has already stopped its media and is ended on the camera, so it is cleaned up as after a
+    // delivered End. Otherwise a requestor that cannot be reached would keep the session and its streams allocated.
+    auto sessionIt = self->mSessionIdMap.find(peerId);
+    VerifyOrReturn(sessionIt != self->mSessionIdMap.end());
+    uint16_t sessionId          = sessionIt->second;
+    WebrtcTransport * transport = self->GetTransport(sessionId);
+    if (transport != nullptr && transport->IsEnding())
+    {
+        ChipLogError(Camera, "End for session %u could not be delivered; cleaning up the session", sessionId);
+        self->CleanupSession(sessionId);
+    }
 }
 
 void WebRTCProviderManager::CleanupSession(uint16_t sessionId)
@@ -1087,8 +1100,6 @@ WebrtcTransport * WebRTCProviderManager::GetTransport(uint16_t sessionId)
 
 void WebRTCProviderManager::LiveStreamPrivacyModeChanged(bool privacyModeEnabled)
 {
-    mSoftLiveStreamPrivacyEnabled = privacyModeEnabled;
-
     if (privacyModeEnabled)
     {
         EndAllSessionsForPrivacy();
@@ -1101,8 +1112,6 @@ void WebRTCProviderManager::LiveStreamPrivacyModeChanged(bool privacyModeEnabled
 
 void WebRTCProviderManager::HardPrivacyModeChanged(bool hardPrivacyModeOn)
 {
-    mHardPrivacyModeOn = hardPrivacyModeOn;
-
     if (hardPrivacyModeOn)
     {
         EndAllSessionsForPrivacy();
@@ -1120,8 +1129,11 @@ void WebRTCProviderManager::EndAllSessionsForPrivacy()
         }
 
         transport->StopMedia();
-        transport->MoveToState(WebrtcTransport::State::SendingEnd);
-        ScheduleEndSend(mapEntry.first);
+        if (!transport->IsEnding())
+        {
+            transport->BeginEnd(WebRTCEndReasonEnum::kPrivacyMode);
+            ScheduleEndSend(mapEntry.first);
+        }
     }
 }
 

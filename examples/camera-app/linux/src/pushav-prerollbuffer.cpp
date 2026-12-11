@@ -40,7 +40,8 @@ void PreRollBuffer::PushFrameToBuffer(const std::string & streamKey, const uint8
         frame->data      = std::make_unique<uint8_t[]>(size);
         memcpy(frame->data.get(), data, size);
         frame->size  = size;
-        frame->ptsMs = timestampMs;
+        frame->ptsMs    = timestampMs;
+        frame->sequence = mNextFrameSequence++;
         auto & queue = mBuffers[streamKey]; // Get or create the queue for this stream key
         queue.push_back(frame);
         mContentBufferSize += size; // Track total bytes in buffer for all streams
@@ -80,7 +81,6 @@ void PreRollBuffer::PushBufferToTransport()
             // Setting to 0 effectively disables the timestamp filter
             minTimeToDeliver = 0;
         }
-        minTimeToDeliver = std::max(minTimeToDeliver, sink->earliestDeliverableTimeMs);
 
         for (const std::string & streamKey : streamKeys)
         {
@@ -92,7 +92,7 @@ void PreRollBuffer::PushBufferToTransport()
             }
             for (const auto & frame : it->second)
             {
-                if (frame->ptsMs < minTimeToDeliver)
+                if (frame->ptsMs < minTimeToDeliver || frame->sequence < sink->firstDeliverableSequence)
                 {
                     continue;
                 }
@@ -160,7 +160,7 @@ void PreRollBuffer::DropBufferedFrames(BufferSink * sink)
     std::lock_guard<std::mutex> lock(mBufferMutex);
     if (sink != nullptr)
     {
-        sink->earliestDeliverableTimeMs = NowMs();
+        sink->firstDeliverableSequence = mNextFrameSequence;
     }
 }
 

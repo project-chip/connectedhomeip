@@ -170,9 +170,6 @@ private:
     // clusters, if required.
     CameraDeviceInterface * mCameraDevice = nullptr;
 
-    bool mSoftLiveStreamPrivacyEnabled = false;
-    bool mHardPrivacyModeOn            = false;
-
     struct ConnectionTimeoutContext
     {
         WebRTCProviderManager * manager;

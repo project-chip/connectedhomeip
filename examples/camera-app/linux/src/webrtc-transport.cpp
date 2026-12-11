@@ -57,7 +57,7 @@ WebrtcTransport::RequestArgs & WebrtcTransport::GetRequestArgs()
 void WebrtcTransport::SendVideo(const chip::ByteSpan & data, int64_t timestamp, uint16_t videoStreamID)
 {
     std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mLocalVideoTrack)
+    if (mLocalVideoTrack && !mMediaStopped)
     {
         // TODO: Implement SFrame encryption HERE (per-transport, during RTP packetization)
         // Current state: data contains raw H.264 encoded frames from GStreamer
@@ -92,7 +92,7 @@ void WebrtcTransport::SendVideo(const chip::ByteSpan & data, int64_t timestamp, 
 void WebrtcTransport::SendAudio(const chip::ByteSpan & data, int64_t timestamp, uint16_t audioStreamID)
 {
     std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mLocalAudioTrack)
+    if (mLocalAudioTrack && !mMediaStopped)
     {
         // TODO: Implement SFrame encryption HERE (per-transport, during RTP packetization)
         // Current state: data contains raw Opus encoded frames from GStreamer
@@ -163,14 +163,37 @@ const char * WebrtcTransport::GetStateStr() const
     return "N/A";
 }
 
+void WebrtcTransport::StopMedia()
+{
+    std::lock_guard<std::mutex> lock(mTrackStatusLock);
+    mMediaStopped = true;
+}
+
+void WebrtcTransport::BeginEnd(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason)
+{
+    mEndReason   = reason;
+    mCommandType = CommandType::kEnd;
+    MoveToState(State::SendingEnd);
+}
+
 void WebrtcTransport::MoveToState(const State targetState)
 {
+    if (IsEnding() && targetState != State::SendingEnd)
+    {
+        ChipLogProgress(Camera, "WebrtcTransport is sending End; not moving to state %u", static_cast<unsigned>(targetState));
+        return;
+    }
     mState = targetState;
     ChipLogProgress(Camera, "WebrtcTransport moving to [ %s ]", GetStateStr());
 }
 
 void WebrtcTransport::SetCommandType(const CommandType commandtype)
 {
+    if (mCommandType == CommandType::kEnd && commandtype != CommandType::kEnd)
+    {
+        ChipLogProgress(Camera, "WebrtcTransport is sending End; not changing the pending command");
+        return;
+    }
     mCommandType = commandtype;
 }
 

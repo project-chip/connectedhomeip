@@ -771,19 +771,20 @@ private:
     std::vector<AudioStreamStruct> mAllocatedAudioStreams;
     std::vector<SnapshotStreamStruct> mAllocatedSnapshotStreams;
 
-    // Utility function to set and persist attributes
+    // Utility function to set and persist attributes. A value that cannot be persisted is not applied, so a retry with the
+    // same value writes it again and notifies the delegate.
     template <typename T>
     CHIP_ERROR SetAttributeIfDifferent(T & currentValue, const T & newValue, AttributeId attributeId, bool shouldPersist = true)
     {
         if (currentValue != newValue)
         {
-            currentValue = newValue;
-            auto path    = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, attributeId);
+            auto path = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, attributeId);
             if (shouldPersist)
             {
                 ReturnErrorOnFailure(mContext->attributeStorage.WriteValue(
-                    path, ByteSpan(reinterpret_cast<const uint8_t *>(&currentValue), sizeof(currentValue))));
+                    path, ByteSpan(reinterpret_cast<const uint8_t *>(&newValue), sizeof(newValue))));
             }
+            currentValue = newValue;
             mDelegate.OnAttributeChanged(attributeId);
             NotifyAttributeChanged(attributeId);
         }

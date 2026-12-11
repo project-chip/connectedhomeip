@@ -34,7 +34,7 @@ struct BufferSink
     Transport * transport;
     int64_t registrationTimeMs;            // Time when sink was registered, used for first frame delivery
     bool hasDeliveredFirstFrame;           // Track if we've successfully delivered at least one frame
-    int64_t earliestDeliverableTimeMs = 0; // Frames received before this time are never delivered
+    uint64_t firstDeliverableSequence = 0; // Frames buffered with a lower PreRollFrame::sequence are never delivered
 };
 
 struct PreRollFrame
@@ -43,6 +43,7 @@ struct PreRollFrame
     std::unique_ptr<uint8_t[]> data;              // raw frame data
     size_t size;                                  // bytes size
     int64_t ptsMs;                                // receive time
+    uint64_t sequence;                            // order in which the frame was buffered, across all streams
     std::unordered_set<BufferSink *> deliveredTo; // to prevent duplicate sends
 };
 
@@ -55,7 +56,7 @@ public:
     void DeregisterTransportFromBuffer(BufferSink * sink);
     void SetSinkPreBufferLength(BufferSink * sink, int64_t preBufferLengthMs);
     int64_t ResetSinkState(BufferSink * sink);
-    // Frames received before this call are never delivered to the sink.
+    // Frames buffered before this call are never delivered to the sink, including after ResetSinkState().
     void DropBufferedFrames(BufferSink * sink);
     void ClearVideoBuffers()
     {
@@ -90,6 +91,7 @@ private:
 
     size_t mMaxTotalBytes;
     size_t mContentBufferSize;
+    uint64_t mNextFrameSequence = 0;
 
     std::unordered_map<std::string, std::deque<std::shared_ptr<PreRollFrame>>> mBuffers;
     std::unordered_map<BufferSink *, std::unordered_set<std::string>> mSinkSubscriptions;
