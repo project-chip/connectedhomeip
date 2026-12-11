@@ -20,8 +20,7 @@ To migrate existing callers:
     defaults (`viewport`, `imageRotation`, and speaker/microphone level bounds).
 -   Sync restored attribute values to hardware inside
     `CameraAVStreamManagementDelegate::PersistentAttributesLoadedCallback()`.
-    `LoadPersistentAttributes()` does not call `OnAttributeChanged()` for loaded
-    values.
+    `Startup()` does not call `OnAttributeChanged()` for loaded values.
 
 Before:
 

@@ -327,9 +327,9 @@ public:
      *  @brief Callback into the delegate once persistent attributes managed by
      *  the Cluster have been loaded from Storage.
      *
-     *  LoadPersistentAttributes() does not invoke OnAttributeChanged() for
-     *  loaded values; delegates should push restored attribute values to
-     *  hardware in this callback.
+     *  Startup() does not invoke OnAttributeChanged() for loaded values;
+     *  delegates should push restored attribute values to hardware in this
+     *  callback.
      */
     virtual CHIP_ERROR PersistentAttributesLoadedCallback() = 0;
 
@@ -815,13 +815,14 @@ private:
     {
         if (currentValue != newValue)
         {
-            currentValue = newValue;
-            auto path    = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, attributeId);
             if (shouldPersist)
             {
+                VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
+                auto path = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, attributeId);
                 ReturnErrorOnFailure(mContext->attributeStorage.WriteValue(
-                    path, ByteSpan(reinterpret_cast<const uint8_t *>(&currentValue), sizeof(currentValue))));
+                    path, ByteSpan(reinterpret_cast<const uint8_t *>(&newValue), sizeof(newValue))));
             }
+            currentValue = newValue;
             mDelegate.OnAttributeChanged(attributeId);
             NotifyAttributeChanged(attributeId);
         }

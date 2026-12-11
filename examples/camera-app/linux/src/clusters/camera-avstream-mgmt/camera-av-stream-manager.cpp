@@ -961,7 +961,7 @@ CameraAVStreamManager::PersistentAttributesLoadedCallback()
 {
     ChipLogDetail(Camera, "Successfully loaded persistent attributes");
 
-    // LoadPersistentAttributes() does not report which keys differed from defaults,
+    // Startup() does not report which keys differed from defaults,
     // so push all enabled persisted attributes to the HAL before starting streams.
     auto & hal = mCameraDeviceHAL->GetCameraHALInterface();
     struct AttributeSyncEntry

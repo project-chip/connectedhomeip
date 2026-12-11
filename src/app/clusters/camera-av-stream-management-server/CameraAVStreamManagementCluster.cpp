@@ -322,6 +322,7 @@ CameraAVStreamManagementCluster::ReadAndEncodeStreamUsagePriorities(const Attrib
 
 CHIP_ERROR CameraAVStreamManagementCluster::SetStreamUsagePriorities(const std::vector<Globals::StreamUsageEnum> & newPriorities)
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     mStreamUsagePriorities = newPriorities;
     ReturnErrorOnFailure(StoreStreamUsagePriorities());
     mDelegate.OnAttributeChanged(Attributes::StreamUsagePriorities::Id);
@@ -1160,11 +1161,12 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetNightVision(TriStateAutoEnum aNig
 {
     if (mNightVision != aNightVision)
     {
-        mNightVision     = aNightVision;
+        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
         auto path        = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::NightVision::Id);
-        auto nightVision = to_underlying(mNightVision);
+        auto nightVision = to_underlying(aNightVision);
         AttributePersistence attrPersistence{ mContext->attributeStorage };
         ReturnErrorOnFailure(attrPersistence.StoreNativeEndianValue(path, nightVision));
+        mNightVision = aNightVision;
         mDelegate.OnAttributeChanged(Attributes::NightVision::Id);
         NotifyAttributeChanged(Attributes::NightVision::Id);
     }
@@ -1175,11 +1177,12 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetNightVisionIllum(TriStateAutoEnum
 {
     if (mNightVisionIllum != aNightVisionIllum)
     {
-        mNightVisionIllum = aNightVisionIllum;
+        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
         auto path = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::NightVisionIllum::Id);
-        auto nightVisionIllum = to_underlying(mNightVisionIllum);
+        auto nightVisionIllum = to_underlying(aNightVisionIllum);
         AttributePersistence attrPersistence{ mContext->attributeStorage };
         ReturnErrorOnFailure(attrPersistence.StoreNativeEndianValue(path, nightVisionIllum));
+        mNightVisionIllum = aNightVisionIllum;
         mDelegate.OnAttributeChanged(Attributes::NightVisionIllum::Id);
         NotifyAttributeChanged(Attributes::NightVisionIllum::Id);
     }
@@ -1218,6 +1221,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetViewport(const Globals::Structs::
     VerifyOrReturnError(IsValidViewport(aViewport), CHIP_IM_GLOBAL_STATUS(ConstraintError),
                         ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid Viewport (%u,%u)-(%u,%u)", mPath.mEndpointId,
                                      aViewport.x1, aViewport.y1, aViewport.x2, aViewport.y2));
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     mViewport = aViewport;
 
@@ -1344,11 +1348,12 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightBrightness(Globals::Th
 {
     if (mStatusLightBrightness != aStatusLightBrightness)
     {
-        mStatusLightBrightness = aStatusLightBrightness;
+        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
         auto path = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::StatusLightBrightness::Id);
-        auto statusLightBrightness = to_underlying(mStatusLightBrightness);
+        auto statusLightBrightness = to_underlying(aStatusLightBrightness);
         AttributePersistence attrPersistence{ mContext->attributeStorage };
         ReturnErrorOnFailure(attrPersistence.StoreNativeEndianValue(path, statusLightBrightness));
+        mStatusLightBrightness = aStatusLightBrightness;
         mDelegate.OnAttributeChanged(Attributes::StatusLightBrightness::Id);
         NotifyAttributeChanged(Attributes::StatusLightBrightness::Id);
     }
@@ -1357,6 +1362,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightBrightness(Globals::Th
 
 void CameraAVStreamManagementCluster::LoadPersistentAttributes()
 {
+    VerifyOrReturn(mContext != nullptr);
     AttributePersistence attrPersistence{ mContext->attributeStorage };
 
     // Load HDR Mode Enabled
@@ -1745,6 +1751,7 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
 
 CHIP_ERROR CameraAVStreamManagementCluster::StoreViewport(const Globals::Structs::ViewportStruct::Type & viewport)
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kViewportStructMaxSerializedSize];
     MutableByteSpan bufferSpan(buffer);
     TLV::TLVWriter writer;
@@ -1760,6 +1767,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::StoreViewport(const Globals::Structs
 
 CHIP_ERROR CameraAVStreamManagementCluster::LoadViewport(Globals::Structs::ViewportStruct::Type & viewport)
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kViewportStructMaxSerializedSize];
     MutableByteSpan bufferSpan(buffer);
 
@@ -1777,6 +1785,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::LoadViewport(Globals::Structs::Viewp
 
 CHIP_ERROR CameraAVStreamManagementCluster::StoreStreamUsagePriorities()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kStreamUsagePrioritiesTlvSize];
     MutableByteSpan bufferSpan(buffer);
     TLV::TLVWriter writer;
@@ -1799,6 +1808,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::StoreStreamUsagePriorities()
 
 CHIP_ERROR CameraAVStreamManagementCluster::LoadStreamUsagePriorities()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kStreamUsagePrioritiesTlvSize];
     MutableByteSpan bufferSpan(buffer);
 
@@ -1875,6 +1885,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::PersistAndNotify()
 template <AttributeId attributeId>
 CHIP_ERROR CameraAVStreamManagementCluster::StoreAllocatedStreams()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     using Traits = StreamTraits<attributeId>;
 
     uint8_t buffer[Traits::kMaxSerializedSize];
@@ -1904,6 +1915,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::StoreAllocatedStreams()
 template <AttributeId attributeId>
 CHIP_ERROR CameraAVStreamManagementCluster::LoadAllocatedStreams()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     using Traits = StreamTraits<attributeId>;
 
     uint8_t buffer[Traits::kMaxSerializedSize];

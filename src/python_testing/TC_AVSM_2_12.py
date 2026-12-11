@@ -36,6 +36,7 @@
 # === END CI TEST ARGUMENTS ===
 
 import logging
+import math
 import random
 
 from mobly import asserts
@@ -159,6 +160,58 @@ class TC_AVSM_2_12(MatterTestCommissionedDevice):
             TestStep(55, "TH reads StatusLightBrightness attribute.",
                      "Verify that the value is the same as was written in Step 54."),
         ]
+
+    @staticmethod
+    def _compute_new_viewport(
+        viewport: Globals.Structs.ViewportStruct,
+        sensor_params: Clusters.CameraAvStreamManagement.Structs.VideoSensorParamsStruct,
+        min_viewport: Clusters.CameraAvStreamManagement.Structs.VideoResolutionStruct,
+    ) -> Globals.Structs.ViewportStruct:
+        """Compute a valid, distinct ViewportStruct inside sensor bounds.
+
+        After factory reset, Viewport defaults to {0, 0, sensorWidth, sensorHeight},
+        so shifting every coordinate by +1 exceeds the sensor plane. Shifts by +/-1
+        pixel along any axis with room; otherwise shrinks from the full sensor by
+        an aspect-ratio-preserving step while staying at or above min_viewport.
+        """
+        sensor_w = sensor_params.sensorWidth
+        sensor_h = sensor_params.sensorHeight
+        if sensor_w == 0 or sensor_h == 0:
+            return viewport
+
+        # Shift by 1 pixel along any axis with room inside the sensor plane (preserves dimensions and aspect ratio).
+        if viewport.x2 < sensor_w:
+            return Globals.Structs.ViewportStruct(viewport.x1 + 1, viewport.y1, viewport.x2 + 1, viewport.y2)
+        if viewport.x1 > 0:
+            return Globals.Structs.ViewportStruct(viewport.x1 - 1, viewport.y1, viewport.x2 - 1, viewport.y2)
+        if viewport.y2 < sensor_h:
+            return Globals.Structs.ViewportStruct(viewport.x1, viewport.y1 + 1, viewport.x2, viewport.y2 + 1)
+        if viewport.y1 > 0:
+            return Globals.Structs.ViewportStruct(viewport.x1, viewport.y1 - 1, viewport.x2, viewport.y2 - 1)
+
+        # Full-sensor viewport: shrink by one exact aspect-ratio step when possible.
+        divisor = math.gcd(sensor_w, sensor_h)
+        if divisor > 1:
+            candidate_w = sensor_w - (sensor_w // divisor)
+            candidate_h = sensor_h - (sensor_h // divisor)
+            if candidate_w >= min_viewport.width and candidate_h >= min_viewport.height:
+                candidate = Globals.Structs.ViewportStruct(0, 0, candidate_w, candidate_h)
+                if candidate != viewport:
+                    return candidate
+
+        # Fallback for coprime or large-step sensor dimensions: shrink width by 1 and pick a height
+        # matching the sensor aspect ratio truncated to 2 decimal places.
+        candidate_w = sensor_w - 1
+        if candidate_w >= min_viewport.width:
+            target_ar = (sensor_w * 100) // sensor_h
+            exact_h = candidate_w * sensor_h / sensor_w
+            for candidate_h in (round(exact_h), math.floor(exact_h), math.ceil(exact_h)):
+                if min_viewport.height <= candidate_h <= sensor_h and (candidate_w * 100) // candidate_h == target_ar:
+                    candidate = Globals.Structs.ViewportStruct(0, 0, candidate_w, candidate_h)
+                    if candidate != viewport:
+                        return candidate
+
+        return Globals.Structs.ViewportStruct(0, 0, sensor_w, sensor_h)
 
     @run_if_endpoint_matches(has_cluster(Clusters.CameraAvStreamManagement))
     async def test_TC_AVSM_2_12(self):
@@ -316,8 +369,15 @@ class TC_AVSM_2_12(MatterTestCommissionedDevice):
             )
             log.info("Rx'd Viewport: %s", viewport)
 
+            videoSensorParams = await self.read_single_attribute_check_success(
+                endpoint=endpoint, cluster=cluster, attribute=attr.VideoSensorParams
+            )
+            minViewportRes = await self.read_single_attribute_check_success(
+                endpoint=endpoint, cluster=cluster, attribute=attr.MinViewportResolution
+            )
+
             self.step(18)
-            viewportToWrite = Globals.Structs.ViewportStruct(viewport.x1+1, viewport.y1+1, viewport.x2+1, viewport.y2+1)
+            viewportToWrite = self._compute_new_viewport(viewport, videoSensorParams, minViewportRes)
             result = await self.write_single_attribute(attr.Viewport(viewportToWrite),
                                                        endpoint_id=endpoint)
             asserts.assert_equal(result, Status.Success, "Error when trying to write viewportToWrite")

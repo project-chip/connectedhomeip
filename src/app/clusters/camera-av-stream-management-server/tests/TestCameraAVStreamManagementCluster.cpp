@@ -2292,4 +2292,42 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStartupRejectsInvalidPersistedVi
     }
 }
 
+TEST_F(TestCameraAVStreamManagementCluster, TestUnstartedClusterRejectsPersistingWrites)
+{
+    std::vector<VideoStreamStruct> videoStreams;
+    std::vector<AudioStreamStruct> audioStreams;
+    std::vector<SnapshotStreamStruct> snapshotStreams;
+    MockCameraAVStreamManagementDelegate delegate(&videoStreams, &audioStreams, &snapshotStreams);
+
+    // Invalid default viewport makes Startup() fail before attaching mContext.
+    auto args                            = MakeInitArguments(delegate);
+    args.defaultAttributeValues.viewport = { 0, 0, 0, 0 };
+    CameraAVStreamManagementCluster unstartedServer(std::move(args));
+    EXPECT_EQ(unstartedServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Persisting setters fail with CHIP_ERROR_INCORRECT_STATE and leave values unchanged.
+    EXPECT_EQ(unstartedServer.SetHDRModeEnabled(true), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_FALSE(unstartedServer.GetHDRModeEnabled());
+
+    EXPECT_EQ(unstartedServer.SetNightVision(TriStateAutoEnum::kOff), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(unstartedServer.GetNightVision(), TriStateAutoEnum::kAuto);
+
+    EXPECT_EQ(unstartedServer.SetNightVisionIllum(TriStateAutoEnum::kOff), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(unstartedServer.GetNightVisionIllum(), TriStateAutoEnum::kOn);
+
+    EXPECT_EQ(unstartedServer.SetStatusLightBrightness(Globals::ThreeLevelAutoEnum::kHigh), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(unstartedServer.GetStatusLightBrightness(), Globals::ThreeLevelAutoEnum::kMedium);
+
+    EXPECT_EQ(unstartedServer.SetViewport({ 0, 0, 1280, 720 }), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(unstartedServer.GetViewport().x2, 0);
+
+    EXPECT_EQ(unstartedServer.SetStreamUsagePriorities({ Globals::StreamUsageEnum::kLiveView }), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(unstartedServer.GetStreamUsagePriorities(), GetSupportedStreamUsages());
+
+    // Attribute writes through the IM path also fail and leave values unchanged.
+    ClusterTester unstartedTester(unstartedServer);
+    EXPECT_FALSE(unstartedTester.WriteAttribute(Attributes::HDRModeEnabled::Id, true).IsSuccess());
+    EXPECT_FALSE(unstartedServer.GetHDRModeEnabled());
+}
+
 } // namespace
