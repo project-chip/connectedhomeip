@@ -584,31 +584,29 @@ static void DestroyAudioAppSinkContext(gpointer user_data)
 void LogAudioPipelineBusMessages(GstElement * pipeline)
 {
     GstBus * bus = gst_element_get_bus(pipeline);
-    if (bus == nullptr)
-    {
-        return;
-    }
+    VerifyOrReturn(bus != nullptr);
     auto unrefBus = ScopeExit([bus]() { gst_object_unref(bus); });
 
     const auto filter = static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING);
     while (GstMessage * msg = gst_bus_pop_filtered(bus, filter))
     {
-        GError * err       = nullptr;
-        gchar * debugInfo  = nullptr;
-        const gchar * name = (GST_MESSAGE_SRC(msg) != nullptr) ? GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)) : nullptr;
+        GError * err      = nullptr;
+        gchar * debugInfo = nullptr;
+        const char * kind = "warning";
 
         if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR)
         {
+            kind = "error";
             gst_message_parse_error(msg, &err, &debugInfo);
-            ChipLogError(Camera, "Audio pipeline error (%s): %s", name != nullptr ? name : "unknown",
-                         err != nullptr ? err->message : "unknown");
         }
         else
         {
             gst_message_parse_warning(msg, &err, &debugInfo);
-            ChipLogError(Camera, "Audio pipeline warning (%s): %s", name != nullptr ? name : "unknown",
-                         err != nullptr ? err->message : "unknown");
         }
+
+        const gchar * srcName = (GST_MESSAGE_SRC(msg) != nullptr) ? GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)) : nullptr;
+        const gchar * message = (err != nullptr) ? err->message : nullptr;
+        ChipLogError(Camera, "Audio pipeline %s (%s): %s", kind, StringOrNullMarker(srcName), StringOrNullMarker(message));
 
         if (debugInfo != nullptr)
         {
@@ -626,22 +624,13 @@ void LogAudioPipelineBusMessages(GstElement * pipeline)
 bool HasFakeAudioSourceFallback(GstElement * pipeline)
 {
     GstElement * source = gst_bin_get_by_name(GST_BIN(pipeline), "source");
-    if (source == nullptr)
-    {
-        return false;
-    }
+    VerifyOrReturnValue(source != nullptr, false);
     auto unrefSource = ScopeExit([source]() { gst_object_unref(source); });
 
-    if (!GST_IS_BIN(source))
-    {
-        return false;
-    }
+    VerifyOrReturnValue(GST_IS_BIN(source), false);
 
     GstIterator * iter = gst_bin_iterate_elements(GST_BIN(source));
-    if (iter == nullptr)
-    {
-        return true;
-    }
+    VerifyOrReturnValue(iter != nullptr, true);
     auto freeIter = ScopeExit([iter]() { gst_iterator_free(iter); });
 
     GValue item         = G_VALUE_INIT;
@@ -678,12 +667,12 @@ bool HasFakeAudioSourceFallback(GstElement * pipeline)
             if (isFakeName || isFakeFactory)
             {
                 ChipLogError(Camera, "Audio source auto-detection fell back to fake element '%s' (%s)",
-                             childName != nullptr ? childName : "unknown", factoryName != nullptr ? factoryName : "unknown");
+                             StringOrNullMarker(childName), StringOrNullMarker(factoryName));
                 return true;
             }
 
-            ChipLogProgress(Camera, "Audio pipeline selected source '%s' (%s)", childName != nullptr ? childName : "unknown",
-                            factoryName != nullptr ? factoryName : "unknown");
+            ChipLogProgress(Camera, "Audio pipeline selected source '%s' (%s)", StringOrNullMarker(childName),
+                            StringOrNullMarker(factoryName));
             hasRealCapture = true;
             g_value_reset(&item);
             break;
