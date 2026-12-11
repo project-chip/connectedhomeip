@@ -285,7 +285,7 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
         // The resource exhaustion happens internally in the DUT, but it still creates a session
         // and then sends an End command with OutOfResources reason.
         transport->BeginEnd(WebRTCEndReasonEnum::kOutOfResources);
-        ScheduleEndSend(args.sessionId);
+        ReturnErrorOnFailure(ScheduleEndSend(args.sessionId));
 
         return CHIP_NO_ERROR;
     }
@@ -918,11 +918,11 @@ void WebRTCProviderManager::ScheduleAnswerSend(uint16_t sessionId)
     });
 }
 
-void WebRTCProviderManager::ScheduleEndSend(uint16_t sessionId)
+CHIP_ERROR WebRTCProviderManager::ScheduleEndSend(uint16_t sessionId)
 {
     ChipLogProgress(Camera, "ScheduleEndSend called.");
 
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
+    return DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
         WebrtcTransport * transport = GetTransport(sessionId);
         if (transport == nullptr)
         {
@@ -1120,6 +1120,7 @@ void WebRTCProviderManager::HardPrivacyModeChanged(bool hardPrivacyModeOn)
 
 void WebRTCProviderManager::EndAllSessionsForPrivacy()
 {
+    std::vector<uint16_t> unscheduledSessions;
     for (auto & mapEntry : mWebrtcTransportMap)
     {
         WebrtcTransport * transport = (WebrtcTransport *) mapEntry.second.get();
@@ -1132,8 +1133,18 @@ void WebRTCProviderManager::EndAllSessionsForPrivacy()
         if (!transport->IsEnding())
         {
             transport->BeginEnd(WebRTCEndReasonEnum::kPrivacyMode);
-            ScheduleEndSend(mapEntry.first);
+            if (ScheduleEndSend(mapEntry.first) != CHIP_NO_ERROR)
+            {
+                unscheduledSessions.push_back(mapEntry.first);
+            }
         }
+    }
+
+    // CleanupSession() removes the session from mWebrtcTransportMap, so it runs after the loop.
+    for (uint16_t sessionId : unscheduledSessions)
+    {
+        ChipLogError(Camera, "End for session %u could not be scheduled; cleaning up the session", sessionId);
+        CleanupSession(sessionId);
     }
 }
 

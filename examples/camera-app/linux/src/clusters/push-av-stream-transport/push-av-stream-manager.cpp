@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <lib/support/logging/CHIPLogging.h>
+#include <platform/CHIPDeviceLayer.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -281,8 +282,17 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                   connectionID, newTransportBandwidthbps, mTotalUsedBandwidthbps);
 
     mTransportOptionsMap[connectionID] = transportOptions;
-    // The modification can change the transport's StreamUsage, and with it whether a privacy mode applies.
-    PrivacyModesChanged();
+    // The modification can change the transport's StreamUsage, and with it whether a privacy mode applies. A transport is
+    // paused at once but resumed only after the command completes, because the server calls ModifyPushTransport() again with
+    // the previous options when it cannot store the modification.
+    if (IsStreamUsagePausedByPrivacy(transportOptions.streamUsage))
+    {
+        mTransportMap[connectionID]->SetPausedForPrivacy(true);
+    }
+    else if (DeviceLayer::SystemLayer().ScheduleLambda([this]() { PrivacyModesChanged(); }) != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "PushAvStreamTransportManager, failed to schedule resuming Connection :[%u]", connectionID);
+    }
 
     ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
 
