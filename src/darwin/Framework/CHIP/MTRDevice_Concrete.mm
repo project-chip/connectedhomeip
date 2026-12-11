@@ -280,6 +280,7 @@ typedef NS_ENUM(NSUInteger, MTRDeviceWriteRequestFieldIndex) {
     MTRDeviceWriteRequestFieldValueIndex = 1,
     MTRDeviceWriteRequestFieldTimeoutIndex = 2,
     MTRDeviceWriteRequestFieldExpectedValueIDIndex = 3,
+    MTRDeviceWriteRequestFieldHasExpectedValueIndex = 4,
 };
 
 typedef NS_ENUM(NSUInteger, MTRDeviceWorkItemBatchingID) {
@@ -3835,10 +3836,10 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     // Write request data is an array of items (for now always length 1).  Each
     // item is an array containing:
     //
-    //   [ attribute path, value, timedWriteTimeout, expectedValueID ]
+    //   [ attribute path, value, timedWriteTimeout, expectedValueID, hasExpectedValue ]
     //
     // where expectedValueID is stored as NSNumber and NSNull represents nil timeouts
-    auto * writeData = @[ attributePath, value, timeout ?: [NSNull null], @(expectedValueID) ];
+    auto * writeData = @[ attributePath, value, timeout ?: [NSNull null], @(expectedValueID), @(useValueAsExpectedValue) ];
 
     NSMutableArray<NSArray *> * writeRequests = [NSMutableArray arrayWithObject:writeData];
 
@@ -3907,9 +3908,11 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                    VerifyOrReturn(self, MTR_LOG_DEBUG("writeAttributeWithEndpointID base device completion called back with nil MTRDevice"));
                                    if (error) {
                                        MTR_LOG_ERROR("Write attribute work item [%llu] failed: %@", workItemID, error);
-                                       if (useValueAsExpectedValue) {
+                                       // The request sent may be a later write merged into this work item, which can
+                                       // carry an expected value even if this work item's own write did not.
+                                       if ([request[MTRDeviceWriteRequestFieldHasExpectedValueIndex] boolValue]) {
                                            NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
-                                           [self removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID.unsignedLongLongValue];
+                                           [self removeExpectedValueForAttributePath:path expectedValueID:expectedValueID.unsignedLongLongValue];
                                        }
                                    }
                                    completion(MTRAsyncWorkComplete);
