@@ -30,11 +30,14 @@ namespace CurrentMode {
 inline constexpr DataModel::AttributeEntry kMetadataEntry(CurrentMode::Id, BitFlags<DataModel::AttributeQualityFlags>(),
                                                           Access::Privilege::kView, std::nullopt);
 } // namespace CurrentMode
+<<<<<<< HEAD
 namespace CoreModeTags {
 inline constexpr DataModel::AttributeEntry
     kMetadataEntry(CoreModeTags::Id, BitFlags<DataModel::AttributeQualityFlags>(DataModel::AttributeQualityFlags::kListAttribute),
                    Access::Privilege::kView, std::nullopt);
 } // namespace CoreModeTags
+=======
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
 constexpr std::array<DataModel::AttributeEntry, 2> kMandatoryMetadata = {
     SupportedModes::kMetadataEntry,
     CurrentMode::kMetadataEntry,

@@ -70,7 +70,16 @@ constexpr ClusterEntry kThermostatMode  = { ThermostatMode::Id, ThermostatMode::
 constexpr ClusterEntry kWaterHeaterMode = { WaterHeaterMode::Id, WaterHeaterMode::kRevision };
 
 // All aliased clusters share mandatory attributes and commands (except MicrowaveOvenMode).
+<<<<<<< HEAD
 namespace Commands = ThermostatMode::Commands;
+=======
+// The CoreModes feature is only allowed on ThermostatMode.
+namespace Commands {
+namespace ChangeToMode          = DeviceEnergyManagementMode::Commands::ChangeToMode;
+namespace ChangeToModeResponse  = DeviceEnergyManagementMode::Commands::ChangeToModeResponse;
+namespace ChangeToModeByCoreTag = ThermostatMode::Commands::ChangeToModeByCoreTag;
+} // namespace Commands
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
 
 namespace Attributes {
 
