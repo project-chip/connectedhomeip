@@ -32,6 +32,7 @@
 #include <lib/core/CHIPCore.h>
 #include <lib/core/StringBuilderAdapters.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/Defer.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/ReliableMessageContext.h>
 #include <messaging/ReliableMessageMgr.h>
@@ -2174,6 +2175,13 @@ void TestReliableMessageProtocol::RunApplicationResponseDelayed(System::Clock::T
         OverrideLocalMRPConfig(ourMRPConfig->mIdleRetransTimeout, ourMRPConfig->mActiveRetransTimeout,
                                ourMRPConfig->mActiveThresholdTime);
     }
+    // Cleared on every exit, an ASSERT that returns early included, so later tests do not inherit the override.
+    auto clearMRPConfigOverride = MakeDefer([&ourMRPConfig]() {
+        if (ourMRPConfig.has_value())
+        {
+            ClearLocalMRPConfigOverride();
+        }
+    });
 
     // Make sure we are using CASE sessions, because there is no defunct-marking for PASE.
     ExpireSessionBobToAlice();
@@ -2334,11 +2342,6 @@ void TestReliableMessageProtocol::RunApplicationResponseDelayed(System::Clock::T
     err = GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Echo::MsgType::EchoRequest, &removedHandler);
     EXPECT_EQ(err, CHIP_NO_ERROR);
     EXPECT_EQ(removedHandler, &mockReceiver);
-
-    if (ourMRPConfig.has_value())
-    {
-        ClearLocalMRPConfigOverride();
-    }
 }
 
 TEST_F(TestReliableMessageProtocol, CheckApplicationResponseDelayed)
@@ -2365,6 +2368,8 @@ TEST_F(TestReliableMessageProtocol, CheckResponseWaitShortenedWhenRetransmitsRun
 {
     // Short MRP intervals on both sides, so retransmissions run out, and the shortened wait ends, within a second.
     SetMRPMode(MRPMode::kResponsive);
+    // Restored on every exit, an ASSERT that returns early included, so later tests run in the default mode.
+    auto restoreMRPMode = MakeDefer([this]() { SetMRPMode(MRPMode::kDefault); });
 
     chip::System::PacketBufferHandle buffer = chip::MessagePacketBuffer::NewWithData(PAYLOAD, sizeof(PAYLOAD));
     ASSERT_FALSE(buffer.IsNull());
@@ -2401,7 +2406,6 @@ TEST_F(TestReliableMessageProtocol, CheckResponseWaitShortenedWhenRetransmitsRun
 
     loopback.mNumMessagesToDrop   = 0;
     loopback.mDroppedMessageCount = 0;
-    SetMRPMode(MRPMode::kDefault);
 }
 
 TEST_F(TestReliableMessageProtocol, CheckApplicationResponseNeverComes)
