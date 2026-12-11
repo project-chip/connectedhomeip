@@ -247,11 +247,13 @@ protected:
 
     // Spec "Message Size Requirements": a message received over UDP that does not fit in the minimal IPv6 MTU
     // (1280 bytes, including the 48 bytes of IPv6 and UDP headers) SHALL NOT be processed.
-    void CheckMessageSizeLimitTest(const IPAddress & addr)
+    void CheckMessageSizeLimitTest(const IPAddress & addr, bool enforce = true)
     {
         Transport::UDP udp;
-        ASSERT_SUCCESS(udp.Init(
-            Transport::UdpListenParameters(mIOContext->GetUDPEndPointManager()).SetAddressType(addr.Type()).SetListenPort(0)));
+        ASSERT_SUCCESS(udp.Init(Transport::UdpListenParameters(mIOContext->GetUDPEndPointManager())
+                                    .SetAddressType(addr.Type())
+                                    .SetListenPort(0)
+                                    .SetEnforceMessageSizeLimit(enforce)));
 
         MessageSizeTransportMgrDelegate delegate;
         TransportMgrBase transportMgrBase;
@@ -264,14 +266,16 @@ protected:
         ASSERT_FALSE(largest.IsNull());
 
         // Send the oversized message first: once the largest allowed one is delivered, the oversized one has been
-        // handled, and it must not have reached the delegate.
+        // handled, and it must have reached the delegate only if the limit is not enforced.
         const auto self = Transport::PeerAddress::UDP(addr, udp.GetBoundPort());
         EXPECT_SUCCESS(udp.SendMessage(self, std::move(oversized)));
         EXPECT_SUCCESS(udp.SendMessage(self, std::move(largest)));
 
-        mIOContext->DriveIOUntil(System::Clock::Seconds16(1), [&delegate]() { return delegate.mReceivedCount != 0; });
+        const int expectedCount = enforce ? 1 : 2;
+        mIOContext->DriveIOUntil(System::Clock::Seconds16(1),
+                                 [&delegate, expectedCount]() { return delegate.mReceivedCount >= expectedCount; });
 
-        EXPECT_EQ(delegate.mReceivedCount, 1);
+        EXPECT_EQ(delegate.mReceivedCount, expectedCount);
         EXPECT_EQ(delegate.mLastMessageSize, chip::detail::kMaxUDPMessageSizeBytes);
     }
 };
@@ -316,6 +320,13 @@ TEST_F(TestUDP, CheckMessageSizeLimitTest6)
     IPAddress addr;
     IPAddress::FromString("::1", addr);
     CheckMessageSizeLimitTest(addr);
+}
+
+TEST_F(TestUDP, CheckMessageSizeLimitDisabledTest6)
+{
+    IPAddress addr;
+    IPAddress::FromString("::1", addr);
+    CheckMessageSizeLimitTest(addr, /* enforce = */ false);
 }
 
 TEST_F(TestUDP, UninitializedTransportSafety)

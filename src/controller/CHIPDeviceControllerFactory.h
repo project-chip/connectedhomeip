@@ -188,6 +188,10 @@ struct FactoryInitParams
     // networks when activeRetransTimeout is too small.
     // Note: Setting this parameter to a nonzero value is not spec-compliant.
     Optional<uint32_t> minimumLITBackoffInterval;
+
+    // Controls whether received UDP messages larger than the spec limit (1232 bytes) are dropped.
+    // Setting this to false accepts them from non-compliant in-field devices
+    bool enforceUdpSizeLimit = true;
 };
 
 class DeviceControllerFactory

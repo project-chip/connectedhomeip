@@ -180,6 +180,7 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
         stateParams.transportMgr->Init(Transport::UdpListenParameters(stateParams.udpEndPointManager)
                                            .SetAddressType(Inet::IPAddressType::kIPv6)
                                            .SetListenPort(params.listenPort)
+                                           .SetEnforceMessageSizeLimit(params.enforceUdpSizeLimit)
 #if INET_CONFIG_ENABLE_IPV4
                                            ,
                                        //
@@ -188,7 +189,8 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
                                        //
                                        Transport::OptionalTransport(Transport::UdpListenParameters(stateParams.udpEndPointManager)
                                                                         .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                                        .SetListenPort(params.listenPort))
+                                                                        .SetListenPort(params.listenPort)
+                                                                        .SetEnforceMessageSizeLimit(params.enforceUdpSizeLimit))
 #endif
 #if CONFIG_NETWORK_LAYER_BLE
                                            ,
