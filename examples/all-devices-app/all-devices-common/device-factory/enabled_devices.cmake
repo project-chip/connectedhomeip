@@ -41,6 +41,8 @@ set(ALL_DEVICES_DEVICE_SOURCES
     "${ALL_DEVICES_COMMON_DIR}/device/types/air-quality-sensor/AirQualitySensor.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/ambient-context-sensor/AmbientContextSensor.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/ambient-context-sensor/impl/LoggingAmbientContextSensor.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/basic-video-player/BasicVideoPlayer.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/basic-video-player/impl/SimulatedBasicVideoPlayer.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/battery-storage/BatteryStorage.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/battery-storage/impl/SimulatedBatteryStorage.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/boolean-state-sensor/BooleanStateSensor.cpp"
@@ -215,6 +217,7 @@ foreach(_key
         air-purifier
         air-quality-sensor
         ambient-context-sensor
+        basic-video-player
         battery-storage
         bridged-node
         chime

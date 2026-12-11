@@ -508,12 +508,12 @@ void PushAVUploader::UploadData(std::pair<std::string, std::string> data,
     else if (extension == ".m4s")
     {
         contentType = "video/iso.segment"; // Media segment
-        fullPath    = ProcessM4SUploadPath(data.first, mStreamIdNameMap);
+        fullPath    = ProcessM4SUploadPath(data.first, GetStreamIdNameMap());
     }
     else if (extension == ".init")
     {
         contentType = "video/mp4"; // Initialization segment
-        fullPath    = ProcessInitUploadPath(data.first, mStreamIdNameMap);
+        fullPath    = ProcessInitUploadPath(data.first, GetStreamIdNameMap());
     }
 
     std::string contentTypeHeader = "Content-Type: " + contentType;

@@ -7,8 +7,20 @@ Matter SDK codebase.
 
 -   **When in Rome**: Match the prevailing style of the code being modified. See
     [docs/style/CODING_STYLE_GUIDE.md](docs/style/CODING_STYLE_GUIDE.md).
--   **Atomicity**: Make small, incremental changes. Do not mix refactoring with
-    feature implementation.
+-   **Focused PRs and Planning**: Follow
+    [docs/contributing/pull_request_guidelines.md](docs/contributing/pull_request_guidelines.md).
+    Keep each PR focused on one cohesive change. Do not mix refactoring,
+    drive-by cleanups, or multiple independent features in one PR. For large or
+    multi-part changes, propose a split plan of independently buildable PRs
+    before writing code. Before opening a PR, run the self-review checklist in
+    [.agents/skills/pr-self-review/SKILL.md](.agents/skills/pr-self-review/SKILL.md).
+-   **Minimalism (Avoid Over-Engineering)**: Build only what the task requires.
+    Avoid speculative flags, configuration knobs, environment variables, unused
+    abstraction layers, and redundant state copies. Validate untrusted external
+    inputs once at module boundaries rather than adding defensive checks or
+    fallback chains between internal callers for invariants guaranteed by
+    construction or API contracts. Reuse existing SDK types and functions
+    instead of re-implementing them.
 -   **No Filler Names**: Avoid names like "support", "common", "helpers",
     "util", "core". Use concrete names.
 -   **Error Handling**: Use `CHIP_ERROR` as the standard return type for
@@ -89,12 +101,19 @@ for full details.
 ## Comments and Technical Writing
 
 -   **Explain "Why", Not "What"**:
-    -   In both code comments and PR descriptions, focus primarily on _why_ a
-        decision was made and the background context.
+    -   In both code comments and PR descriptions, focus on _why_ a decision was
+        made and the background context.
     -   Do not restate the code. Readers can see the code and the diff.
-    -   In PR descriptions, state _what_ changed only as needed to explain _why_
-        it fixes the problem, rather than listing file-by-file or mechanical
-        edits.
+    -   For PR descriptions, follow
+        [.agents/skills/github-pr-description-writer/SKILL.md](.agents/skills/github-pr-description-writer/SKILL.md):
+        -   State a real _why_ (spec or test-plan link, caller/consumer need,
+            failure mode, or follow-up dependency). "We lacked X so we added X"
+            is not a why.
+        -   Use Problem/Solution framing only for bug fixes. State features,
+            spec additions, and refactors directly.
+        -   Describe the net diff at a high level. Do not include file-by-file
+            "Summary of Changes" lists, prose translations of code expressions,
+            or review-iteration history.
 -   **Code First, Comments Second**:
     -   Treat an inline implementation comment as an admission that the code is
         not clear on its own. Prefer writing obviously correct, self-explanatory
@@ -138,16 +157,38 @@ for full details.
         the timer" (not "arm" the timer), "clear the state" (not "burn" or
         "spend" the state), "use X" (not "leverage X" or "key off X"), and "what
         breaks / which case fails" (not "where it bites").
+    -   Avoid hollow verbs ("utilize", "facilitate", "streamline"), inflated
+        adjectives ("holistic", "comprehensive"), filler openers ("Note that",
+        "It is worth noting"), and passive legalese ("keyed by"; write "maps X
+        to Y" or "uses X as the key").
+    -   Other common substitutions: "chosen by X" or "depends on X" (not "keyed
+        on X" or "gated on X"), "calls" or "connected to" (not "wired to"),
+        "passes X to" (not "threads X through"), "moves" (not "hoists"),
+        "unexpected" (not "spurious"), and "based on X" or "reset to X" (not
+        "anchored to X" or "re-anchored").
     -   Avoid hype or self-praise ("robust", "seamless", "zero overhead"). State
         tradeoffs only when naming a concrete engineering cost (e.g., "chosen to
         reduce flash size at the cost of runtime").
-    -   Name the subject in every sentence (avoid vague "this" or "it") and keep
-        sentences short.
+    -   Name the subject in every sentence (avoid vague "this" or "it"), prefer
+        the active voice ("Y chooses X", not "X is keyed on Y"), keep sentences
+        short, and use inline backticks sparingly for key symbols rather than
+        translating code expressions into backtick-heavy prose.
+-   **PR Review Replies**:
+    -   Keep replies short and human. Reply `Done.` when applying a suggestion
+        as asked (or `Done: <short delta>` if adjusted), without praise openers
+        ("Good catch", "Great point") or echoing the request.
+    -   When declining a suggestion, state the concrete tradeoff or evidence in
+        1-2 sentences.
 
 ## Testing
 
 -   Unit tests are required for all changes unless unit testing is impossible
     (e.g., platform-specific code).
+-   **Test Behavior, Not Implementation**: Test observable behavior, invariants,
+    and malformed or boundary inputs. Avoid mock-mirroring / change-detector
+    tests that assert exact internal call arguments, CLI flag order, or private
+    wiring on thin scripts or wrappers. When fixing a bug, confirm the new test
+    fails without the fix.
 -   Tests in `src/python_testing` and `src/app/tests/suites` which verify
     expected failures should clearly indicate why the failure is expected.
     Include a summary of the relevant specification requirements if possible.
@@ -241,6 +282,8 @@ See
 
 ## Development Resources
 
+-   [docs/contributing/pull_request_guidelines.md](docs/contributing/pull_request_guidelines.md)
+-   [.agents/skills.md](.agents/skills.md)
 -   [docs/guides/writing_clusters.md](docs/guides/writing_clusters.md)
 -   [docs/guides/migrating_ember_cluster_to_code_driven.md](docs/guides/migrating_ember_cluster_to_code_driven.md)
 -   [docs/testing/unit_testing.md](docs/testing/unit_testing.md)

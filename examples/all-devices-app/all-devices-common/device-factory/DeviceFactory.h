@@ -30,6 +30,7 @@
 #include <device/types/air-quality-sensor/AirQualitySensor.h>
 #include <device/types/air-quality-sensor/impl/SimulatedAirQualitySensor.h>
 #include <device/types/ambient-context-sensor/impl/LoggingAmbientContextSensor.h>
+#include <device/types/basic-video-player/impl/SimulatedBasicVideoPlayer.h>
 #include <device/types/battery-storage/impl/SimulatedBatteryStorage.h>
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
 #include <device/types/bridged-node/BridgedNode.h>
@@ -428,6 +429,7 @@ private:
                     .groupDataProvider = mContext->groupDataProvider,
                     .fabricTable       = mContext->fabricTable,
                     .timerDelegate     = mContext->timerDelegate,
+                    .fanControl        = FanLoad::FanControlConfig::Defaults(),
                 });
             });
         }
@@ -514,6 +516,13 @@ private:
             RegisterCreator("ambient-context-sensor", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<Clusters::AmbientContextSensing::LoggingAmbientContextSensor>(mContext->timerDelegate);
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_BASIC_VIDEO_PLAYER)
+        {
+            RegisterCreator("basic-video-player", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedBasicVideoPlayer>(BasicVideoPlayer::Context{ .timerDelegate = mContext->timerDelegate });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_BATTERY_STORAGE)
@@ -1097,6 +1106,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                 });
             });
         }
@@ -1122,6 +1132,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanTag, 1),
                 });
             });
@@ -1138,6 +1149,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = false,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanNoOnOffTag, 1),
                 });
             });

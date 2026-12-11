@@ -12,8 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 app_config_dependent_sources = [
-  "ContentLaunchCluster.cpp",
-  "ContentLaunchCluster.h",
-  "content-launch-delegate.h",
+  "CodegenIntegration.cpp",
+  "CodegenIntegration.h",
   "content-launch-server.h",
 ]
