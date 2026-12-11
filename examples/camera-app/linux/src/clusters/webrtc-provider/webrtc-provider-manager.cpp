@@ -1364,8 +1364,10 @@ CHIP_ERROR WebRTCProviderManager::AcquireAudioVideoStreams(uint16_t sessionId)
 
     WebrtcTransport::RequestArgs args = transport->GetRequestArgs();
 
-    return mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(args.audioStreams,
-                                                                                                args.videoStreams);
+    ReturnErrorOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(args.audioStreams, args.videoStreams));
+    transport->SetHoldsStreamReferences(true);
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR WebRTCProviderManager::ReleaseAudioVideoStreams(uint16_t sessionId)
@@ -1376,6 +1378,10 @@ CHIP_ERROR WebRTCProviderManager::ReleaseAudioVideoStreams(uint16_t sessionId)
         ChipLogError(Camera, "WebTransport not found for the sessionId: %u", sessionId);
         return CHIP_ERROR_INTERNAL;
     }
+
+    // Releasing streams the session never acquired would remove references that other sessions and transports hold.
+    VerifyOrReturnError(transport->HoldsStreamReferences(), CHIP_NO_ERROR);
+    transport->SetHoldsStreamReferences(false);
 
     WebrtcTransport::RequestArgs args = transport->GetRequestArgs();
 
