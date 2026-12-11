@@ -38,7 +38,7 @@ class BridgedDeviceManager
 {
 public:
     // A unique identifier for a device interface managed by the BridgedDeviceManager.
-    using DeviceInterfaceId = uint16_t;
+    using DeviceInterfaceId = std::string;
 
     virtual ~BridgedDeviceManager();
 
@@ -79,6 +79,8 @@ public:
      *
      * @param deviceName The name of the device type to create (e.g., "electrical-sensor"). The names "bridged-node" and
      * "aggregator" will be rejected.
+     * @param deviceInterfaceId Caller-provided unique identifier for this active device. If empty, an ID is generated from
+     * the device name and a counter.
      * @param composition The composition of the device. The parentId will be overridden.
      * @param aggregatorEndpointId The endpoint ID of the aggregator to use. If kInvalidEndpointId, the default aggregator will be
      * used (it also will be lazily initialized if needed).
@@ -88,15 +90,15 @@ public:
      *
      * This DeviceInterfaceId can be used to retrieve or remove the device later.
      */
-    std::optional<DeviceInterfaceId> AddBridgedDevice(const std::string & deviceName, EndpointComposition composition = {},
-                                                      EndpointId aggregatorEndpointId      = kInvalidEndpointId,
-                                                      const std::string & nodeLabel        = "",
-                                                      const std::string & bridgedNodeLabel = "");
+    std::optional<DeviceInterfaceId>
+    AddBridgedDevice(const std::string & deviceName, const DeviceInterfaceId & deviceInterfaceId = "",
+                     EndpointComposition composition = {}, EndpointId aggregatorEndpointId = kInvalidEndpointId,
+                     const std::string & nodeLabel = "", const std::string & bridgedNodeLabel = "");
 
     // The pointer returned by GetDevice is valid until RemoveDevice is called for the same deviceInterfaceId.
     // Returns nullptr if no device is found for the given deviceInterfaceId.
-    DeviceInterface * GetDevice(DeviceInterfaceId deviceInterfaceId);
-    void RemoveDevice(DeviceInterfaceId deviceInterfaceId);
+    DeviceInterface * GetDevice(const DeviceInterfaceId & deviceInterfaceId);
+    void RemoveDevice(const DeviceInterfaceId & deviceInterfaceId);
     void RemoveAllDevices();
 
 private:
@@ -107,7 +109,7 @@ private:
         DeviceRegistrationEntryOfConcreteType<BridgedNode> parentBridgedNodeDeviceEntry;
     };
 
-    std::vector<DeviceStorage>::iterator GetDeviceStorageIterator(DeviceInterfaceId deviceInterfaceId);
+    std::vector<DeviceStorage>::iterator GetDeviceStorageIterator(const DeviceInterfaceId & deviceInterfaceId);
     CHIP_ERROR InitializeDefaultAggregator();
     bool IsValidAggregatorEndpoint(EndpointId endpointId);
 
@@ -115,9 +117,7 @@ private:
     CodeDrivenDataModelProvider & mProvider;
     EndpointIdAllocator & mEndpointIdAllocator;
     DeviceRegistrationEntryOfConcreteType<Aggregator> mDefaultAggregatorEntry;
-
-    // id counter for created devices
-    DeviceInterfaceId mNextDeviceId = 0;
+    uint64_t mGeneratedDeviceIdCounter = 0;
 };
 
 } // namespace chip::app

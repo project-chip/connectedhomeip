@@ -17,7 +17,7 @@ import("//build_overrides/chip.gni")
 
 import("${chip_root}/build/chip/chip_test_suite.gni")
 
-chip_test_suite("tests") {
+chip_test_suite("binding-tests") {
   output_name = "libTestBindingCluster"
 
   test_sources = [
@@ -36,4 +36,53 @@ chip_test_suite("tests") {
     "${chip_root}/src/lib/support",
     "${chip_root}/src/messaging/tests:helpers",
   ]
+}
+
+# The process-exit regression must not be linked into shared or monolithic test
+# libraries.
+group("tests.lib") {
+  public_deps = [ ":binding-tests.lib" ]
+}
+
+group("tests") {
+  deps = [ ":binding-tests" ]
+  if (chip_link_tests) {
+    deps += [ ":TestBindingManagerSingletonExit" ]
+  }
+}
+
+if (chip_link_tests) {
+  pw_test("TestBindingManagerSingletonExit") {
+    sources = [ "TestBindingManagerSingletonExit.cpp" ]
+    public_deps = [
+      "${chip_root}/src/app/clusters/bindings:binding-manager",
+      "${chip_root}/src/lib/core:string-builder-adapters",
+      "${chip_root}/src/lib/support",
+      "${chip_root}/src/lib/support/tests:pw-test-macros",
+      "${chip_root}/src/messaging/tests:helpers",
+      "${chip_root}/src/platform/logging:stdio",
+    ]
+    cflags = [ "-Wconversion" ]
+    if (pw_unit_test_BACKEND == "$dir_pw_unit_test:googletest") {
+      test_main = "$dir_pigweed/third_party/googletest:gmock_main"
+    } else {
+      test_main = "${chip_root}/src/test_driver/posix"
+    }
+    output_dir = "${root_out_dir}/tests"
+    if (test_executable_output_name != "") {
+      output_name =
+          test_executable_output_name + "TestBindingManagerSingletonExit" +
+          test_executable_output_name_suffix
+    }
+    ldflags = test_executable_ldflags
+  }
+}
+
+if (chip_pw_run_tests) {
+  group("tests_run") {
+    deps = [
+      ":TestBindingManagerSingletonExit.run",
+      ":binding-tests_run",
+    ]
+  }
 }

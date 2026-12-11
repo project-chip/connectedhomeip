@@ -208,6 +208,14 @@ public:
                                          static_cast<uint32_t>(extendedPanId >> 32), static_cast<uint32_t>(extendedPanId));
     }
 
+    // Thread Border Router Management
+
+    // Present while the active dataset set via SetActiveDatasetRequest on the endpoint is not committed.
+    static StorageKeyName ThreadBorderRouterManagementUncommittedDataset(EndpointId endpoint)
+    {
+        return StorageKeyName::Formatted("g/tbrm/%x/ud", endpoint);
+    }
+
     // Network Identity Management
 
     static StorageKeyName NetworkIdentityManagementAdministratorSecret() { return StorageKeyName::FromConst("g/nim/nass"); }
@@ -293,6 +301,15 @@ public:
     // when new fabric is created, this list needs to be updated,
     // when client init DefaultICDClientStorage, this table needs to be loaded.
     static StorageKeyName ICDFabricList() { return StorageKeyName::FromConst("g/icdfl"); }
+
+    // JointFabricDatastoreNodeList and JointFabricDatastoreNodeEntry are only used by JointFabricDatastore.
+    // The node list holds the ID of the first node. Each node entry holds the ID of the next node.
+    static StorageKeyName JointFabricDatastoreNodeList() { return StorageKeyName::FromConst("g/jfds/nl"); }
+    static StorageKeyName JointFabricDatastoreNodeEntry(NodeId nodeId)
+    {
+        return StorageKeyName::Formatted("g/jfds/n/%08" PRIX32 "%08" PRIX32, static_cast<uint32_t>(nodeId >> 32),
+                                         static_cast<uint32_t>(nodeId));
+    }
 
     // Terms and Conditions Acceptance Key
     // Stores the terms and conditions acceptance including terms and conditions revision, TLV encoded

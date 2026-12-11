@@ -87,6 +87,10 @@ _available_devices = [
     "CLOSURE_CONTROLLER",
   ],
   [
+    "color-dimmer-switch",
+    "COLOR_DIMMER_SWITCH",
+  ],
+  [
     "color-temperature-light",
     "COLOR_TEMPERATURE_LIGHT",
   ],
@@ -115,6 +119,10 @@ _available_devices = [
     "DIMMABLE_PLUG_IN_UNIT",
   ],
   [
+    "dimmer-switch",
+    "DIMMER_SWITCH",
+  ],
+  [
     "dishwasher",
     "DISHWASHER",
   ],
@@ -129,6 +137,10 @@ _available_devices = [
   [
     "electrical-sensor",
     "ELECTRICAL_SENSOR",
+  ],
+  [
+    "electrical-surge-protector",
+    "ELECTRICAL_SURGE_PROTECTOR",
   ],
   [
     "extended-color-light",
@@ -298,6 +310,11 @@ _available_devices = [
   [
     "window-covering",
     "WINDOW_COVERING",
+  ],
+
+  [
+    "window-covering-controller",
+    "WINDOW_COVERING_CONTROLLER",
   ],
 ]
 

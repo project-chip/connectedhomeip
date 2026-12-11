@@ -97,10 +97,13 @@ private:
     bool mInitialized                 = false;
     bool mBeginNotified               = false;
     bool mFinished                    = false;
-    CHIP_ERROR mAbortError            = CHIP_NO_ERROR;
-    chip::FabricIndex mFabricIndex    = chip::kUndefinedFabricIndex;
-    chip::NodeId mNodeId              = chip::kUndefinedNodeId;
-    uint64_t mCreationOrder           = 0;
+    // Set when the requested start offset was rejected: the requestor restarts from offset 0 on a new exchange right away,
+    // without another QueryImage, so the owner reserves a new transfer for the same peer once the StatusReport is sent.
+    bool mReserveTransferAfterStatusReport = false;
+    CHIP_ERROR mAbortError                 = CHIP_NO_ERROR;
+    chip::FabricIndex mFabricIndex         = chip::kUndefinedFabricIndex;
+    chip::NodeId mNodeId                   = chip::kUndefinedNodeId;
+    uint64_t mCreationOrder                = 0;
 };
 
 /**

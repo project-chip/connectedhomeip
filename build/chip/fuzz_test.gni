@@ -95,6 +95,12 @@ template("chip_fuzz_target") {
 #   public_deps = [
 #     "${chip_root}/src/lib/foo",         # add dependencies here
 #   ]
+#
+#   # Optional: libFuzzer -max_len for every FUZZ_TEST case of this target on
+#   # OSS-Fuzz, for seeds above the 4096-byte default. Written to
+#   # "<target>.options" next to the binary, where
+#   # gen_pw_fuzztest_oss_fuzz_wrappers.sh picks it up.
+#   libfuzzer_max_len = 20000
 # }
 #
 #
@@ -103,13 +109,25 @@ template("chip_pw_fuzz_target") {
          "chip_pw_fuzz_target(\"$target_name\") requires test_source")
 
   if (current_toolchain == "//build/toolchain/pw_fuzzer:chip_pw_fuzztest") {
+    _output_dir = "${root_out_dir}/tests"
+    if (defined(invoker.output_dir)) {
+      _output_dir = invoker.output_dir
+    }
+
+    if (defined(invoker.libfuzzer_max_len)) {
+      write_file("${_output_dir}/${target_name}.options",
+                 [
+                   "[libfuzzer]",
+                   "max_len = ${invoker.libfuzzer_max_len}",
+                 ])
+    }
+
     executable(target_name) {
       forward_variables_from(invoker,
                              [
                                "deps",
                                "public_deps",
                                "cflags",
-                               "output_dir",
                              ])
       if (defined(invoker.configs)) {
         configs += invoker.configs
@@ -119,9 +137,7 @@ template("chip_pw_fuzz_target") {
       }
 
       sources = invoker.test_source
-      if (!defined(output_dir)) {
-        output_dir = "${root_out_dir}/tests"
-      }
+      output_dir = _output_dir
       if (!defined(deps)) {
         deps = []
       }

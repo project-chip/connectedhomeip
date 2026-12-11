@@ -66,7 +66,6 @@ public:
     bool HandleDeactivateTextTrack() override;
 
     uint32_t GetFeatureMap(chip::EndpointId endpoint) override;
-    uint16_t GetClusterRevision(chip::EndpointId endpoint) override;
 
     // Selects which content the ContentInfo attribute describes and reports the change, so
     // that ContentInfo tracks whatever is actually playing. The Content Launcher calls this
