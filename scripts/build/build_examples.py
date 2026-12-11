@@ -162,17 +162,10 @@ def ValidateTargetNames(context, parameter, values):
     help=(
         'Set pigweed command launcher. E.g.: "--pw-command-launcher=ccache" '
         'for using ccache when building examples.'))
-@click.option(
-    '--gn-args',
-    multiple=True,
-    help=(
-        'Extra arguments appended to the GN --args of GN-based targets, '
-        'overriding values set by the target. E.g.: "--gn-args=symbol_level=0". '
-        'May be given multiple times.'))
 @click.pass_context
 def main(context, log_level, verbose, quiet, target, build_profile, enable_link_map_file, repo, out_prefix, ninja_jobs,
          concurrent_generation: int, concurrent_builders: int, pregen_dir, clean, dry_run, dry_run_output, enable_flashbundle,
-         log_timestamps, pw_command_launcher, gn_args):
+         log_timestamps, pw_command_launcher):
     # Ensures somewhat pretty logging of what is going on
     if log_timestamps:
         log_fmt = '%(asctime)s.%(msecs)03d %(levelname)-7s %(threadName)s: %(message)s'
@@ -219,7 +212,6 @@ before running this script.
         enable_flashbundle=enable_flashbundle,
         pw_command_launcher=pw_command_launcher,
         pregen_dir=pregen_dir,
-        gn_args=gn_args,
     ))
 
     if clean:

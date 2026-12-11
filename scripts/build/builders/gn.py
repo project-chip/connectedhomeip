@@ -78,7 +78,7 @@ class GnBuilder(Builder):
         if self.quiet:
             cmd.append("--ninja-extra-args=--quiet")
 
-        if args := self.GnBuildArgs() + list(self.options.gn_args):
+        if args := self.GnBuildArgs():
             cmd += [f"--args={' '.join(args)}"]
 
         cmd += [self.output_dir]

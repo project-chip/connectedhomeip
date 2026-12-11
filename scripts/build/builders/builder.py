@@ -54,8 +54,6 @@ class BuilderOptions:
     pw_command_launcher: str | None = None
     # Locations where files are pre-generated
     pregen_dir: str | None = None
-    # Extra GN arguments, appended after the target's own GN arguments
-    gn_args: tuple[str, ...] = ()
 
 
 @dataclass
