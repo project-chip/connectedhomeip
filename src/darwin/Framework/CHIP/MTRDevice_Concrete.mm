@@ -2311,7 +2311,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     double floorSeconds = ceil(_storageBehaviorConfiguration.timeBetweenReportsTooShortMinThreshold);
     _subscriptionMinIntervalFloorSeconds = static_cast<uint16_t>(std::clamp(floorSeconds, 1.0, static_cast<double>(UINT16_MAX)));
     [self _resetSubscriptionWithReasonString:[NSString stringWithFormat:@"Device reporting excessively, resubscribing with a minimum interval floor of %u s",
-                                                 _subscriptionMinIntervalFloorSeconds]];
+                                                       _subscriptionMinIntervalFloorSeconds]];
 }
 
 - (void)_scheduleClusterDataPersistence
