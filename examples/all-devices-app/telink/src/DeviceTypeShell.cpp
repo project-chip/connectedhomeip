@@ -22,7 +22,6 @@
 
 #include <device-factory/DeviceFactory.h>
 #include <platform/CHIPDeviceLayer.h>
-
 #include <string>
 #include <zephyr/shell/shell.h>
 
@@ -48,6 +47,7 @@ int cmd_devtype_list(const struct shell * shell, size_t argc, char **)
         return -EINVAL;
     }
 
+    chip::DeviceLayer::StackLock lock;
     PrintSupportedDeviceTypes(shell);
     return 0;
 }
@@ -70,6 +70,8 @@ int cmd_devtype_set(const struct shell * shell, size_t argc, char ** argv)
         return -EINVAL;
     }
 
+    // Scheduled work also holds the stack lock.
+    chip::DeviceLayer::StackLock lock;
     if (chip::app::all_devices::IsServerStarted())
     {
         shell_print(shell, "Server already started. Factory reset is required to change device type.");
