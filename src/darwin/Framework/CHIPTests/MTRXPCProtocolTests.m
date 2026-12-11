@@ -2572,6 +2572,151 @@ static const uint16_t kNegativeTimeoutInSeconds = 1;
     XCTAssertNil(responseError);
 }
 
+- (void)testMTRDeviceWriteAndInvokeOverXPCReachProxyAndNoSendsNothing
+{
+    // An MTRDevice on a controller over XPC sends its writes and its invokes, a user command among them, over XPC:
+    // its base device is an MTRDeviceOverXPC, which must override the requestWillBeSent selectors MTRDevice calls.
+    // On that same base device, a write or invoke whose requestWillBeSent returns NO never reaches the proxy and
+    // completes once with a cancelled error.
+    uint64_t myNodeId = 9876543210;
+    NSNumber * myEndpointId = @100;
+    NSNumber * myClusterId = @200;
+    NSNumber * myAttributeId = @300;
+    NSNumber * myCommandId = @400;
+    NSDictionary * myValue = @{ MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @654321 };
+    NSDictionary * myFields = @{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] };
+    MTRAttributePath * myPath = [MTRAttributePath attributePathWithEndpointID:myEndpointId clusterID:myClusterId attributeID:myAttributeId];
+    NSArray * myResults = @[ @{ MTRCommandPathKey : [MTRCommandPath commandPathWithEndpointID:myEndpointId clusterID:myClusterId commandID:myCommandId] } ];
+
+    XCTestExpectation * writeCallExpectation = [[XCTestExpectation alloc] initWithDescription:@"XPC write received"];
+    XCTestExpectation * invokeCallExpectation = [[XCTestExpectation alloc] initWithDescription:@"XPC invoke received"];
+    __block NSUInteger writeProxyCalls = 0;
+    __block NSUInteger invokeProxyCalls = 0;
+    __auto_type uuid = self.controllerUUID;
+    _handleWriteAttribute = ^(id controller, NSNumber * nodeId, NSNumber * endpointId, NSNumber * clusterId, NSNumber * attributeId,
+        id value, NSNumber * _Nullable timedWriteTimeout, void (^completion)(id _Nullable values, NSError * _Nullable error)) {
+        XCTAssertTrue([controller isEqualToString:uuid]);
+        XCTAssertEqual([nodeId unsignedLongLongValue], myNodeId);
+        XCTAssertEqualObjects(endpointId, myEndpointId);
+        XCTAssertEqualObjects(clusterId, myClusterId);
+        XCTAssertEqualObjects(attributeId, myAttributeId);
+        XCTAssertEqualObjects(value, myValue);
+        XCTAssertNil(timedWriteTimeout);
+        writeProxyCalls += 1;
+        if (writeProxyCalls == 1) {
+            [writeCallExpectation fulfill];
+        }
+        completion([MTRDeviceController encodeXPCResponseValues:@[ @{ MTRAttributePathKey : myPath } ]], nil);
+    };
+    _handleInvokeCommand
+        = ^(id controller, NSNumber * nodeId, NSNumber * endpointId, NSNumber * clusterId, NSNumber * commandId, id commandFields,
+            NSNumber * _Nullable timedInvokeTimeout, void (^completion)(id _Nullable values, NSError * _Nullable error)) {
+              XCTAssertTrue([controller isEqualToString:uuid]);
+              XCTAssertEqual([nodeId unsignedLongLongValue], myNodeId);
+              XCTAssertEqualObjects(endpointId, myEndpointId);
+              XCTAssertEqualObjects(clusterId, myClusterId);
+              XCTAssertEqualObjects(commandId, myCommandId);
+              XCTAssertEqualObjects(commandFields, myFields);
+              XCTAssertNil(timedInvokeTimeout);
+              invokeProxyCalls += 1;
+              if (invokeProxyCalls == 1) {
+                  [invokeCallExpectation fulfill];
+              }
+              completion([MTRDeviceController encodeXPCResponseValues:myResults], nil);
+          };
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(myNodeId) controller:_remoteDeviceController];
+
+    // A write with an expected value goes through the write path that takes requestWillBeSent.
+    [device writeAttributeWithEndpointID:myEndpointId
+                               clusterID:myClusterId
+                             attributeID:myAttributeId
+                                   value:myValue
+                   expectedValueInterval:@(60000)
+                       timedWriteTimeout:nil];
+    // Waited on with XCTWaiter, so that a write that never reaches the proxy fails on this assertion.
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[ writeCallExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted,
+        @"an MTRDevice write over XPC reaches the proxy");
+
+    // A user command goes through the invoke path that takes requestWillBeSent.
+    __block NSArray<NSDictionary<NSString *, id> *> * invokeValues;
+    __block NSError * invokeError;
+    XCTestExpectation * invokeResponseExpectation = [[XCTestExpectation alloc] initWithDescription:@"MTRDevice invoke completed"];
+    [device invokeCommandWithEndpointID:myEndpointId
+                              clusterID:myClusterId
+                              commandID:myCommandId
+                          commandFields:myFields
+                         expectedValues:nil
+                  expectedValueInterval:nil
+                     timedInvokeTimeout:nil
+                        userInvokeToken:[[MTRUserInvokeToken alloc] initWithTimeout:nil]
+                                  queue:dispatch_get_main_queue()
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 // Checked after the waits below, so that a failure is an assertion in the test itself.
+                                 invokeValues = values;
+                                 invokeError = error;
+                                 [invokeResponseExpectation fulfill];
+                             }];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[ invokeCallExpectation, invokeResponseExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted,
+        @"an MTRDevice invoke over XPC reaches the proxy and completes");
+    XCTAssertNil(invokeError);
+    XCTAssertEqualObjects(invokeValues, myResults);
+
+    // The base device MTRDevice uses for this controller: a NO from requestWillBeSent sends nothing.
+    __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:@(myNodeId) controller:_remoteDeviceController];
+    __block NSUInteger handlerCalls = 0;
+    __block NSUInteger completions = 0;
+    __block NSError * cancelledWriteError;
+    __block NSError * cancelledInvokeError;
+    XCTestExpectation * cancelledWriteExpectation = [[XCTestExpectation alloc] initWithDescription:@"Refused write completed"];
+    XCTestExpectation * cancelledInvokeExpectation = [[XCTestExpectation alloc] initWithDescription:@"Refused invoke completed"];
+    [baseDevice _writeAttributeWithEndpointID:myEndpointId
+        clusterID:myClusterId
+        attributeID:myAttributeId
+        value:myValue
+        timedWriteTimeout:nil
+        requestWillBeSent:^BOOL {
+            handlerCalls += 1;
+            return NO;
+        }
+        queue:dispatch_get_main_queue()
+        completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+            completions += 1;
+            cancelledWriteError = error;
+            [cancelledWriteExpectation fulfill];
+        }];
+    [baseDevice _invokeCommandWithEndpointID:myEndpointId
+        clusterID:myClusterId
+        commandID:myCommandId
+        commandFields:myFields
+        timedInvokeTimeout:nil
+        serverSideProcessingTimeout:nil
+        logCall:NO
+        requestWillBeSent:^BOOL {
+            handlerCalls += 1;
+            return NO;
+        }
+        queue:dispatch_get_main_queue()
+        completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+            completions += 1;
+            cancelledInvokeError = error;
+            [cancelledInvokeExpectation fulfill];
+        }];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[ cancelledWriteExpectation, cancelledInvokeExpectation ] timeout:kTimeoutInSeconds], XCTWaiterResultCompleted);
+    XCTestExpectation * settle = [[XCTestExpectation alloc] initWithDescription:@"Nothing more arrives"];
+    settle.inverted = YES;
+    [self waitForExpectations:@[ settle ] timeout:kNegativeTimeoutInSeconds];
+
+    XCTAssertEqual(writeProxyCalls, 1u, @"a write whose requestWillBeSent returned NO does not reach the proxy");
+    XCTAssertEqual(invokeProxyCalls, 1u, @"an invoke whose requestWillBeSent returned NO does not reach the proxy");
+    XCTAssertEqual(handlerCalls, 2u);
+    XCTAssertEqual(completions, 2u);
+    XCTAssertEqualObjects(cancelledWriteError.domain, MTRErrorDomain);
+    XCTAssertEqual(cancelledWriteError.code, MTRErrorCodeCancelled);
+    XCTAssertEqualObjects(cancelledInvokeError.domain, MTRErrorDomain);
+    XCTAssertEqual(cancelledInvokeError.code, MTRErrorCodeCancelled);
+}
+
 - (void)testXPCConnectionFailure
 {
     uint64_t myNodeId = 9876543210;
