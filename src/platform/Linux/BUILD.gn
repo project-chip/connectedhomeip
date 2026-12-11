@@ -118,6 +118,15 @@ source_set("exponential-backoff") {
   deps = [ "${chip_root}/src/lib/support" ]
 }
 
+source_set("interface-address-changes") {
+  sources = [
+    "InterfaceAddressChanges.cpp",
+    "InterfaceAddressChanges.h",
+  ]
+
+  public_deps = [ "${chip_root}/src/lib/support" ]
+}
+
 static_library("Linux") {
   sources = [
     "../DeviceSafeQueue.cpp",
@@ -261,10 +270,13 @@ static_library("Linux") {
       sources += [
         "DnssdImpl.cpp",
         "DnssdImpl.h",
+        "InterfaceAddressMonitor.cpp",
+        "InterfaceAddressMonitor.h",
       ]
 
       deps += [
         ":exponential-backoff",
+        ":interface-address-changes",
         "${chip_root}/src/lib/dnssd:platform_header",
       ]
 

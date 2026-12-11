@@ -86,12 +86,14 @@ The application supports the following device types (specified via the
 -   `closure-no-ps-no-sp-simulated`
 -   `closure-simulated`
 -   `closure-window`
+-   `color-dimmer-switch`
 -   `commissioning-proxy`
 -   `contact-sensor`
 -   `cooktop`
 -   `device-energy-management`
 -   `dimmable-light`
 -   `dimmable-plug-in-unit`
+-   `dimmer-switch`
 -   `dishwasher-simulated`
 -   `doorbell`
 -   `electrical-energy-tariff`

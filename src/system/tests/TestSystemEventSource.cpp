@@ -209,6 +209,54 @@ TEST_F(TestSystemEventSource, RemoveSomeEventSource)
     impl.EventSourceClear();
 }
 
+TEST_F(TestSystemEventSource, SelfRemovingEventSource)
+{
+    auto & impl = static_cast<LayerImplSelect &>(chip::DeviceLayer::SystemLayer());
+
+    struct SelfRemovingSource : public TestSource
+    {
+        explicit SelfRemovingSource(LayerImplSelect & layer) : mLayer(layer) {}
+
+        void ProcessEvents(const fd_set & readfds, const fd_set & writefds, const fd_set & exceptfds) override
+        {
+            const int previousCount = handlerCalled;
+            TestSource::ProcessEvents(readfds, writefds, exceptfds);
+            if (handlerCalled > previousCount)
+            {
+                mLayer.EventSourceRemove(this);
+            }
+        }
+
+        LayerImplSelect & mLayer;
+    };
+
+    SelfRemovingSource source1(impl);
+    TestSource source2;
+    auto cleanup = ScopeExit([&]() { impl.EventSourceClear(); });
+
+    impl.EventSourceAdd(&source1);
+    impl.EventSourceAdd(&source2);
+
+    ASSERT_EQ(source1.Notify(), CHIP_NO_ERROR);
+    ASSERT_EQ(source2.Notify(), CHIP_NO_ERROR);
+    impl.PrepareEvents();
+    impl.WaitForEvents();
+    impl.HandleEvents();
+
+    ASSERT_EQ(source1.handlerCalled, 1);
+    ASSERT_EQ(source2.handlerCalled, 1);
+
+    // Subsequent events must continue reaching source2 while source1 remains removed.
+    ASSERT_EQ(source1.Notify(), CHIP_NO_ERROR);
+    ASSERT_EQ(source2.Notify(), CHIP_NO_ERROR);
+    impl.PrepareEvents();
+    impl.WaitForEvents();
+    impl.HandleEvents();
+
+    ASSERT_EQ(source1.handlerCalled, 1);
+    ASSERT_EQ(source2.handlerCalled, 2);
+}
+
 TEST_F(TestSystemEventSource, MultipleEventSourcesOfDifferentTimeout)
 {
     auto & impl = static_cast<LayerImplSelect &>(chip::DeviceLayer::SystemLayer());

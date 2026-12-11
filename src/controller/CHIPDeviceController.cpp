@@ -525,16 +525,17 @@ CHIP_ERROR DeviceCommissioner::Init(CommissionerInitParams params)
 
 #if CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONER_DISCOVERY // make this commissioner discoverable
     mUdcTransportMgr = chip::Platform::New<UdcTransportMgr>();
-    ReturnErrorOnFailure(mUdcTransportMgr->Init(Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
-                                                    .SetAddressType(Inet::IPAddressType::kIPv6)
-                                                    .SetListenPort(static_cast<uint16_t>(mUdcListenPort))
+    ReturnErrorOnFailure(
+        mUdcTransportMgr->Init(Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
+                                   .SetAddressType(Inet::IPAddressType::kIPv6)
+                                   .SetListenPort(static_cast<uint16_t>(mUdcListenPort))
 #if INET_CONFIG_ENABLE_IPV4
-                                                    ,
-                                                Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
-                                                    .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                    .SetListenPort(static_cast<uint16_t>(mUdcListenPort))
+                                   ,
+                               Transport::OptionalTransport(Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
+                                                                .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                                .SetListenPort(static_cast<uint16_t>(mUdcListenPort)))
 #endif // INET_CONFIG_ENABLE_IPV4
-                                                    ));
+                                   ));
 
     mUdcServer = chip::Platform::New<UserDirectedCommissioningServer>();
     mUdcTransportMgr->SetSessionManager(mUdcServer);

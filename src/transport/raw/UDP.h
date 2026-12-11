@@ -120,6 +120,7 @@ public:
      */
     CHIP_ERROR Init(UdpListenParameters & params);
 
+    /// Returns the bound port, or 0 if the transport is not initialized.
     uint16_t GetBoundPort();
 
     /**

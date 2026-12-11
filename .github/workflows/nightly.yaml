@@ -289,8 +289,13 @@ jobs:
             - name: Set up a IPV6 known envionment
               uses: ./.github/actions/add-ipv6
 
+            - name: Set up Namespace CLI
+              uses: namespacelabs/nscloud-setup@v0
+              env:
+                NSC_DOCKER_LOGIN: "1"
+
             - name: Download artifacts for running
-              uses: namespace-actions/download-artifact@v2
+              uses: namespace-actions/download-artifact@v3
               with:
                 name: repl-build-data
 
@@ -594,3 +599,9 @@ jobs:
               uses: ./.github/actions/notify-slack-failure
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    nightly_network_manager_openwrt:
+        name: Nightly Network Manager - OpenWrt Tests
+        if: github.actor != 'restyled-io[bot]'
+        uses: ./.github/workflows/network-manager-openwrt.yaml
+        secrets: inherit
