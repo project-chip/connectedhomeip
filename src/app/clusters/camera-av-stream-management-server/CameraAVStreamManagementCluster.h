@@ -326,6 +326,10 @@ public:
     /**
      *  @brief Callback into the delegate once persistent attributes managed by
      *  the Cluster have been loaded from Storage.
+     *
+     *  LoadPersistentAttributes() does not invoke OnAttributeChanged() for
+     *  loaded values; delegates should push restored attribute values to
+     *  hardware in this callback.
      */
     virtual CHIP_ERROR PersistentAttributesLoadedCallback() = 0;
 
@@ -388,6 +392,11 @@ class CameraAVStreamManagementCluster : public DefaultServerCluster
 public:
     /**
      * Initial attribute values (used as defaults when no persisted value exists in storage).
+     *
+     * Startup() validates defaults for enabled features (`viewport` under Feature::kVideo,
+     * `imageRotation` under OptionalAttribute::kImageRotation, and speaker/microphone
+     * min/max/volume levels under Feature::kSpeaker and Feature::kAudio). Callers with
+     * Feature::kVideo enabled must populate a valid `viewport`.
      */
     struct DefaultAttributeValues
     {

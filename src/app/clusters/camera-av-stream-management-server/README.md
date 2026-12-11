@@ -54,7 +54,7 @@ Within your application setup (e.g., in a function like
 The example uses a `ServerCluster<CameraAVStreamManagementCluster>` member and a
 `Create` method.
 
-    d.  **Register Cluster:** Register the created cluster instance with the Matter data model registry for the desired endpoint. Initial default values for mutable attributes belong in `InitArguments::defaultAttributeValues`; `Startup()` validates configuration and loads persisted attributes over those defaults.
+    d.  **Register Cluster:** Register the created cluster instance with the Matter data model registry for the desired endpoint. Initial default values for mutable attributes belong in `InitArguments::defaultAttributeValues`; `Startup()` validates configuration and loads persisted attributes over those defaults. Because `Startup()` does not call `OnAttributeChanged()` for loaded values, push restored attribute values to hardware inside `PersistentAttributesLoadedCallback()`.
 
 Refer to the Matter specification, the header files
 (`CameraAVStreamManagementCluster.h`, `CameraAVStreamManagementDelegate.h`), and
