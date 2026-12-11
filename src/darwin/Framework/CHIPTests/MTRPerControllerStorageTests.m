@@ -739,6 +739,75 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertFalse([controller isRunning]);
 }
 
+// A controller shutting down holds its own lock while it tells the factory, and a controller starting with the
+// same identity holds the factory's lock while it looks for a controller pending shutdown. Neither may wait for
+// the other.
+- (void)testShutdownWhileStartingControllerWithSameIdentityDoesNotDeadlock
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+
+    // The shutdown flushes storage synchronously on the storage queue before it tells the factory, so suspending that
+    // queue holds the shutdown there with the controller's lock held.
+    dispatch_queue_t storageQueue = _storageQueue;
+    dispatch_suspend(storageQueue);
+    __block BOOL storageQueueSuspended = YES;
+    [self addTeardownBlock:^{
+        if (storageQueueSuspended) {
+            dispatch_resume(storageQueue);
+        }
+    }];
+
+    XCTestExpectation * shutdownReturned = [self expectationWithDescription:@"shutdown returned"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        [controller shutdown];
+        [shutdownReturned fulfill];
+    });
+    // Nothing reports that the shutdown has reached the flush, so allow it time to get there.
+    [NSThread sleepForTimeInterval:1];
+
+    XCTestExpectation * startReturned = [self expectationWithDescription:@"start returned"];
+    __block MTRDeviceController * secondController;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        NSError * startError;
+        secondController = [self startControllerWithRootKeys:rootKeys
+                                             operationalKeys:operationalKeys
+                                                    fabricID:fabricID
+                                                      nodeID:nodeID
+                                                     storage:storageDelegate
+                                                       error:&startError];
+        [startReturned fulfill];
+    });
+    // Allow the start time to look for a controller pending shutdown while the shutdown is still held.
+    [NSThread sleepForTimeInterval:1];
+
+    storageQueueSuspended = NO;
+    dispatch_resume(storageQueue);
+
+    [self waitForExpectations:@[ shutdownReturned, startReturned ] timeout:10];
+    XCTAssertFalse([controller isRunning]);
+    [secondController shutdown];
+}
+
 - (void)test002_TryStartingTwoControllersWithSameNodeID
 {
     __auto_type * rootKeys = [[MTRTestKeys alloc] init];
