@@ -308,9 +308,9 @@ class TC_CNET_4_24_2(MatterTestCommissionedDevice):
         # full dataset (which contains the Network Key).
         correct_network_id = get_thread_tlv(correct_thread_dataset,
                                             tlv_type=EXTENDED_PAN_ID_TLV_TYPE, expected_length=8)
-        correct_pan_id = get_thread_tlv(correct_thread_dataset, tlv_type=PAN_ID_TLV_TYPE, expected_length=2)
-        logger.info(" --- Correct Thread dataset: %d bytes, Extended PAN ID: %s, PAN ID: 0x%s",
-                    len(correct_thread_dataset), correct_network_id.hex(), correct_pan_id.hex())
+        # Only the Extended PAN ID (the NetworkID) is logged: nothing else derived from the
+        # dataset, which carries the Network Key.
+        logger.info(" --- Correct Thread network, Extended PAN ID: %s", correct_network_id.hex())
 
         # Build the dataset of an unknown Thread network, as in the PASE variant. MLE attach does
         # not validate the Extended PAN ID (only channel, PAN ID and Network Key matter), so
@@ -323,9 +323,8 @@ class TC_CNET_4_24_2(MatterTestCommissionedDevice):
             incorrect_thread_dataset, PAN_ID_TLV_TYPE, lambda v: bytes(b ^ 0xAA for b in v))
         incorrect_network_id = get_thread_tlv(incorrect_thread_dataset,
                                               tlv_type=EXTENDED_PAN_ID_TLV_TYPE, expected_length=8)
-        incorrect_pan_id = get_thread_tlv(incorrect_thread_dataset, tlv_type=PAN_ID_TLV_TYPE, expected_length=2)
-        logger.info(" --- Incorrect Thread dataset: %d bytes, Extended PAN ID: %s, PAN ID: 0x%s (modified)",
-                    len(incorrect_thread_dataset), incorrect_network_id.hex(), incorrect_pan_id.hex())
+        logger.info(" --- Unknown Thread network (Extended PAN ID and PAN ID modified), Extended PAN ID: %s",
+                    incorrect_network_id.hex())
 
         # Step 0: CASE session, SpecificationVersion and fail-safe
         self.step(0, "TH establishes a CASE session with the commissioned DUT, reads SpecificationVersion and "
