@@ -9,8 +9,6 @@ docs/cluster_and_device_type_dev/cluster_and_device_type_dev.md
 examples/all-devices-app/all-devices-common/devices/root-node/RootNodeDevice.h
 examples/all-devices-app/esp32/main/CMakeLists.txt
 examples/all-devices-app/posix/main.cpp
-examples/evse-app/evse-common/src/EnergyEvseDelegateImpl.cpp
-examples/evse-app/evse-common/src/EnergyEvseManager.cpp
 
 # Build files
 src/app/BUILD.gn
@@ -74,3 +72,7 @@ src/app/clusters/mode-base-server/MigrateModeBaseServerStorage.h
 src/app/clusters/push-av-stream-transport-server/CodegenIntegration.cpp
 src/app/clusters/push-av-stream-transport-server/MigratePushAvStreamTransportServerStorage.cpp
 src/app/clusters/push-av-stream-transport-server/MigratePushAvStreamTransportServerStorage.h
+
+# EnergyEvse migration
+src/app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.cpp
+src/app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.h

@@ -1,0 +1,28 @@
+# Energy EVSE scalar storage
+
+`EnergyEvseCluster::Config::storage` optionally selects an `EvseStorage` that
+outlives the cluster. The default uses `ServerClusterContext::attributeStorage`
+and scopes values to the cluster endpoint. Storage is available after `Startup`.
+Calls require the Matter stack lock.
+
+Scalar values use native endianness and `NumericAttributeTraits` null sentinels,
+matching `AttributePersistence`. `CodegenEnergyEvseCluster` migrates the nine
+legacy SafeAttribute scalar keys before startup. Migration preserves existing
+destination values and retains a source value when its destination write fails.
+Applications registering `EnergyEvseCluster` directly can invoke
+`MigrateEnergyEvseServerStorage` before startup when upgrading existing devices.
+
+The cluster restores settings and SessionID without invoking change callbacks
+or rewriting storage. Settings and SessionID setters persist changes before
+updating memory or notifying the delegate. Setters called before startup only
+configure initial memory values; stored values take precedence at startup.
+
+The example manager still restores enable deadlines and command limits and
+recomputes physical current limits. The example command handlers use
+`cluster.Storage()` to retain their ordered writes: disable a deadline, store
+limits, then commit the enabled deadline. MaximumChargeCurrent and
+MaximumDischargeCurrent storage holds raw command limits, so changes to clamped
+reported currents must not overwrite those keys. This division keeps the scalar
+storage change separate from the later physical state and command migration.
+
+Targets persistence remains unchanged in this step.

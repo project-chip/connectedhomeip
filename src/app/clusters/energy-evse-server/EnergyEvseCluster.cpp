@@ -41,7 +41,30 @@ CHIP_ERROR EnergyEvseCluster::Startup(ServerClusterContext & context)
                      mPath.mEndpointId);
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
-    return DefaultServerCluster::Startup(context);
+    mDefaultStorage.Init(context.attributeStorage, mPath.mEndpointId);
+    ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
+    int64_t userMaximum;
+    if (mStorage.ReadScalarValue(UserMaximumChargeCurrent::Id, userMaximum) == CHIP_NO_ERROR && userMaximum >= 0)
+    {
+        mUserMaximumChargeCurrent = userMaximum;
+    }
+    uint32_t randomizationWindow;
+    if (mStorage.ReadScalarValue(RandomizationDelayWindow::Id, randomizationWindow) == CHIP_NO_ERROR &&
+        randomizationWindow <= kMaxRandomizationDelayWindowSec)
+    {
+        mRandomizationDelayWindow = randomizationWindow;
+    }
+    DataModel::Nullable<uint16_t> efficiency;
+    if (mStorage.ReadScalarValue(ApproximateEVEfficiency::Id, efficiency) == CHIP_NO_ERROR)
+    {
+        mApproximateEVEfficiency = efficiency;
+    }
+    DataModel::Nullable<uint32_t> sessionId;
+    if (mStorage.ReadScalarValue(SessionID::Id, sessionId) == CHIP_NO_ERROR)
+    {
+        mSessionID = sessionId;
+    }
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR EnergyEvseCluster::SetState(StateEnum newValue)
@@ -137,6 +160,10 @@ CHIP_ERROR EnergyEvseCluster::SetUserMaximumChargeCurrent(int64_t newValue)
 {
     VerifyOrReturnError(mUserMaximumChargeCurrent != newValue, CHIP_NO_ERROR);
     VerifyOrReturnError(newValue >= 0, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    if (mContext != nullptr)
+    {
+        ReturnErrorOnFailure(mStorage.WriteScalarValue(UserMaximumChargeCurrent::Id, newValue));
+    }
     mUserMaximumChargeCurrent = newValue;
     mDelegate.OnUserMaximumChargeCurrentChanged(newValue);
     NotifyAttributeChanged(UserMaximumChargeCurrent::Id);
@@ -147,6 +174,10 @@ CHIP_ERROR EnergyEvseCluster::SetRandomizationDelayWindow(uint32_t newValue)
 {
     VerifyOrReturnError(mRandomizationDelayWindow != newValue, CHIP_NO_ERROR);
     VerifyOrReturnError(newValue <= kMaxRandomizationDelayWindowSec, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    if (mContext != nullptr)
+    {
+        ReturnErrorOnFailure(mStorage.WriteScalarValue(RandomizationDelayWindow::Id, newValue));
+    }
     mRandomizationDelayWindow = newValue;
     mDelegate.OnRandomizationDelayWindowChanged(newValue);
     NotifyAttributeChanged(RandomizationDelayWindow::Id);
@@ -192,6 +223,10 @@ CHIP_ERROR EnergyEvseCluster::SetNextChargeTargetSoC(DataModel::Nullable<Percent
 CHIP_ERROR EnergyEvseCluster::SetApproximateEVEfficiency(DataModel::Nullable<uint16_t> newValue)
 {
     VerifyOrReturnError(mApproximateEVEfficiency != newValue, CHIP_NO_ERROR);
+    if (mContext != nullptr)
+    {
+        ReturnErrorOnFailure(mStorage.WriteScalarValue(ApproximateEVEfficiency::Id, newValue));
+    }
     mApproximateEVEfficiency = newValue;
     mDelegate.OnApproximateEVEfficiencyChanged(newValue);
     NotifyAttributeChanged(ApproximateEVEfficiency::Id);
@@ -253,6 +288,10 @@ CHIP_ERROR EnergyEvseCluster::SetVehicleID(DataModel::Nullable<CharSpan> newValu
 CHIP_ERROR EnergyEvseCluster::SetSessionID(DataModel::Nullable<uint32_t> newValue)
 {
     VerifyOrReturnError(mSessionID != newValue, CHIP_NO_ERROR);
+    if (mContext != nullptr)
+    {
+        ReturnErrorOnFailure(mStorage.WriteScalarValue(SessionID::Id, newValue));
+    }
     mSessionID = newValue;
     mDelegate.OnSessionIDChanged(newValue);
     NotifyAttributeChanged(SessionID::Id);

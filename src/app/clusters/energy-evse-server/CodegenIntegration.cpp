@@ -15,6 +15,7 @@
  */
 
 #include <app/clusters/energy-evse-server/CodegenIntegration.h>
+#include <app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.h>
 
 #include <app/util/generic-callbacks.h>
 #include <clusters/EnergyEvse/Metadata.h>
@@ -25,6 +26,17 @@ namespace chip {
 namespace app {
 namespace Clusters {
 namespace EnergyEvse {
+
+CHIP_ERROR CodegenEnergyEvseCluster::Startup(ServerClusterContext & context)
+{
+    DefaultEvseStorage destination;
+    destination.Init(context.attributeStorage, mPath.mEndpointId);
+    if (auto * source = GetSafeAttributePersistenceProvider(); source != nullptr)
+    {
+        ReturnErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *source, destination));
+    }
+    return EnergyEvseCluster::Startup(context);
+}
 
 Instance::Instance(EndpointId aEndpointId, Delegate & aDelegate, Feature aFeature, OptionalAttributes aOptionalAttrs,
                    EnergyEvseCluster::OptionalCommandSet aOptionalCmds) :
