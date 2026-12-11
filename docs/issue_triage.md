@@ -91,7 +91,6 @@ types or functionality) as well as individual examples.
 
 | Example path                                   | Contact                      | Note(s)      |
 | ---------------------------------------------- | ---------------------------- | ------------ |
-| `examples/air-quality-sensor-app`              |                              | UNMAINTAINED |
 | `examples/all-clusters-app`                    |                              | UNMAINTAINED |
 | `examples/all-clusters-minimal-app`            |                              | UNMAINTAINED |
 | `examples/all-devices-app`                     | Andrei Litvin, Sergio Soares |              |
@@ -105,7 +104,6 @@ types or functionality) as well as individual examples.
 | `examples/closure-app`                         | Satyanaag Bollimpalli        |              |
 | `examples/contact-sensor-app`                  |                              | UNMAINTAINED |
 | `examples/darwin-framework-tool`               | Boris Zbarsky                |              |
-| `examples/dishwasher-app`                      |                              | UNMAINTAINED |
 | `examples/energy-gateway-app`                  | James Harrow                 |              |
 | `examples/energy-management`                   | Louis-Philip Beliveau        |              |
 | `examples/evse-app`                            | James Harrow                 |              |

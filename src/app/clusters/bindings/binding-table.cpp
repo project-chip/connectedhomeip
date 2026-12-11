@@ -70,6 +70,7 @@ void Table::NotifyBindingsChanged(EndpointId endpointId)
 
 CHIP_ERROR Table::Add(const TableEntry & entry)
 {
+    VerifyOrReturnError(mStorage != nullptr, CHIP_ERROR_INCORRECT_STATE);
     if (entry.type == MATTER_UNUSED_BINDING)
     {
         return CHIP_ERROR_INVALID_ARGUMENT;
@@ -275,6 +276,7 @@ CHIP_ERROR Table::LoadEntryFromStorage(uint8_t index, uint8_t & nextIndex)
 
 CHIP_ERROR Table::RemoveAt(Iterator & iter)
 {
+    VerifyOrReturnError(mStorage != nullptr, CHIP_ERROR_INCORRECT_STATE);
     CHIP_ERROR error;
     if (iter.mTable != this || iter.mIndex == kNextNullIndex)
     {

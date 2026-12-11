@@ -133,12 +133,10 @@ class HostApp(Enum):
     JAVA_MATTER_CONTROLLER = auto()
     KOTLIN_MATTER_CONTROLLER = auto()
     CONTACT_SENSOR = auto()
-    DISHWASHER = auto()
     ELECTRICAL_PROTECTION = auto()
     MICROWAVE_OVEN = auto()
     REFRIGERATOR = auto()
     LIT_ICD = auto()
-    AIR_QUALITY_SENSOR = auto()
     NETWORK_MANAGER = auto()
     ENERGY_GATEWAY = auto()
     EVSE = auto()
@@ -226,8 +224,6 @@ class HostApp(Enum):
             return 'kotlin-matter-controller'
         if self == HostApp.CONTACT_SENSOR:
             return 'contact-sensor-app/linux'
-        if self == HostApp.DISHWASHER:
-            return 'dishwasher-app/linux'
         if self == HostApp.MICROWAVE_OVEN:
             return 'microwave-oven-app/linux'
         if self == HostApp.ELECTRICAL_PROTECTION:
@@ -236,8 +232,6 @@ class HostApp(Enum):
             return 'refrigerator-app/linux'
         if self == HostApp.LIT_ICD:
             return 'lit-icd-app/linux'
-        if self == HostApp.AIR_QUALITY_SENSOR:
-            return 'air-quality-sensor-app/linux'
         if self == HostApp.NETWORK_MANAGER:
             return 'network-manager-app/linux'
         if self == HostApp.ENERGY_GATEWAY:
@@ -356,9 +350,6 @@ class HostApp(Enum):
         elif self == HostApp.CONTACT_SENSOR:
             yield 'contact-sensor-app'
             yield 'contact-sensor-app.map'
-        elif self == HostApp.DISHWASHER:
-            yield 'dishwasher-app'
-            yield 'dishwasher-app.map'
         elif self == HostApp.MICROWAVE_OVEN:
             yield 'chip-microwave-oven-app'
             yield 'chip-microwave-oven-app.map'

@@ -21,6 +21,18 @@
 #include <lib/support/CHIPMem.h>
 #include <lib/support/ThreadOperationalDataset.h>
 
+namespace chip {
+namespace Thread {
+
+class OperationalDatasetTestAccess
+{
+public:
+    static void Remove(OperationalDataset & dataset, uint8_t type) { dataset.Remove(type); }
+};
+
+} // namespace Thread
+} // namespace chip
+
 namespace {
 
 using namespace chip;
@@ -335,6 +347,32 @@ TEST_F(TestThreadOperationalDataset, TestExampleDataset)
 TEST_F(TestThreadOperationalDataset, TestExampleDatasetView)
 {
     TestExampleDatasetTemplate<Thread::OperationalDatasetView>();
+}
+
+TEST_F(TestThreadOperationalDataset, TestIsComplete)
+{
+    Thread::OperationalDatasetView view;
+    EXPECT_FALSE(view.IsComplete());
+    ASSERT_EQ(view.Init(ByteSpan(kValidExampleDataset)), CHIP_NO_ERROR);
+    EXPECT_TRUE(view.IsComplete());
+
+    // Thread 1.4.1 section 8.4.2.2.2: Active Timestamp, Channel, Channel Mask, Extended PAN ID, Mesh-Local Prefix,
+    // Network Key, Network Name, PAN ID, PSKc, Security Policy
+    static constexpr uint8_t kRequiredTypes[] = { 14, 0, 53, 2, 7, 5, 3, 1, 4, 12 };
+    for (uint8_t type : kRequiredTypes)
+    {
+        Thread::OperationalDataset incomplete;
+        ASSERT_EQ(incomplete.Init(ByteSpan(kValidExampleDataset)), CHIP_NO_ERROR);
+        Thread::OperationalDatasetTestAccess::Remove(incomplete, type);
+        EXPECT_LT(incomplete.AsByteSpan().size(), sizeof(kValidExampleDataset));
+        EXPECT_FALSE(incomplete.IsComplete()) << "TLV type " << static_cast<int>(type) << " removed";
+    }
+
+    ASSERT_EQ(dataset.Init(ByteSpan(kValidExampleDataset)), CHIP_NO_ERROR);
+    EXPECT_EQ(dataset.SetPendingTimestamp(2), CHIP_NO_ERROR);
+    EXPECT_EQ(dataset.SetDelayTimer(30000), CHIP_NO_ERROR);
+    EXPECT_TRUE(dataset.IsComplete());
+    EXPECT_TRUE(dataset.IsCommissioned());
 }
 
 template <typename T>
