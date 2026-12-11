@@ -457,7 +457,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (NSNumber *)unitTestTimeSynchronizationLossDetectionCadenceOverride:(MTRDevice *)device;
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionReattemptDispatchedForDevice:(MTRDevice *)device;
-- (void)unitTestCASESetupReleasedForReachabilityForDevice:(MTRDevice *)device;
 @end
 #endif
 
@@ -1323,18 +1322,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             bool releaseSetup = setupPhase.HasValue()
                 && (setupPhase.Value() == OperationalSessionSetup::SetupPhase::kAwaitingSigma2
                     || setupPhase.Value() == OperationalSessionSetup::SetupPhase::kWaitingForRetry);
-            if (!releaseSetup) {
-                MTR_LOG("%@ not interrupting CASE setup that is resolving the node's address or past Sigma1", self);
-            } else {
+            if (releaseSetup) {
                 caseSessionMgr->ReleaseSession(peerId);
 #ifdef DEBUG
                 _unitTestCASESetupReleasedForReachabilityCount++;
-                [self _lockAndCallDelegatesWithBlock:^(id testDelegate) {
-                    if ([testDelegate respondsToSelector:@selector(unitTestCASESetupReleasedForReachabilityForDevice:)]) {
-                        [testDelegate unitTestCASESetupReleasedForReachabilityForDevice:self];
-                    }
-                }];
 #endif
+            } else if (setupPhase.HasValue()) {
+                MTR_LOG("%@ not interrupting CASE setup that is resolving the node's address or past Sigma1", self);
             }
         }
     }
