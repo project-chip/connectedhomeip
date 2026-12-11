@@ -253,12 +253,12 @@ private:
     }
 
     Clusters::ColorControlCluster * mColorCluster = nullptr;
-    bool mOn                                     = false;
-    uint8_t mLevel                               = 0;
-    ColorMode mColorMode                         = ColorMode::XY;
-    XyColor_t mXY                                = {};
-    HsvColor_t mHSV                              = {};
-    CtColor_t mCT                                = {};
+    bool mOn                                      = false;
+    uint8_t mLevel                                = 0;
+    ColorMode mColorMode                          = ColorMode::XY;
+    XyColor_t mXY                                 = {};
+    HsvColor_t mHSV                               = {};
+    CtColor_t mCT                                 = {};
 };
 
 TelinkColorLightDriver * gColorLightDriver = nullptr;
