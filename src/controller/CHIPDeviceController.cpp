@@ -2604,7 +2604,8 @@ void DeviceCommissioner::OnDone(app::ReadClient * readClient)
     case CommissioningStage::kReadCommissioningInfo:
         if (readError != CHIP_NO_ERROR)
         {
-            // Reading on would only meet the same failure, and would report it less clearly.
+            // The read failed, so mAttributeCache can't be trusted: an attribute missing from it may still exist on the
+            // commissionee, and commissioning on from that cache could configure the device incorrectly.
             ChipLogError(Controller, "Failed to read commissioning info: %" CHIP_ERROR_FORMAT, readError.Format());
             mAttributeCache.reset();
             CommissioningStageComplete(readError);
