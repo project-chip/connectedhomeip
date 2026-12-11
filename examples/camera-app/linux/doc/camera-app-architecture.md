@@ -164,8 +164,9 @@ camera-app.
     -   **Stream Management:** Acquires and releases audio/video stream
         resources from `CameraAVStreamManager` using `AcquireAudioVideoStreams`
         and `ReleaseAudioVideoStreams`.
-    -   **Privacy:** Handles `LiveStreamPrivacyModeChanged` to end sessions if
-        live stream privacy is enabled.
+    -   **Privacy:** Ends every session when live stream privacy
+        (`LiveStreamPrivacyModeChanged`) or hard privacy
+        (`HardPrivacyModeChanged`) is turned on.
 
 -   **`PushAvStreamTransportManager`:**
 
@@ -192,6 +193,13 @@ camera-app.
     -   **Session Management:** Monitors active recording sessions and can
         restart them to limit maximum session duration, generating new session
         IDs.
+    -   **Privacy:** `PrivacyModesChanged` pauses each transport whose
+        StreamUsage a current privacy mode covers: hard privacy covers every
+        transport, recording privacy covers Recording and Analysis, and live
+        stream privacy covers LiveView. A paused transport ends its current
+        clip, delivers nothing and keeps its TransportStatus. When it resumes,
+        media buffered while it was paused is not delivered, including as
+        pre-roll.
 
 -   **`ZoneManager`:**
 

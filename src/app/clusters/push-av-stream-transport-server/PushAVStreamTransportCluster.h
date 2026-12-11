@@ -79,7 +79,10 @@ public:
      * @brief API for application layer to notify when transport has started
      *
      * This should be called by the application layer when a transport begins streaming.
-     * It will generate the appropriate PushTransportBegin event.
+     * It will generate the appropriate PushTransportBegin event. If the connection was already removed from
+     * CurrentConnections (e.g., on DeallocatePushTransport or ExpiryTime) before a queued start notification runs,
+     * cmafSessionNumber must be supplied; PushTransportBegin is then emitted with ContainerType CMAF and that session
+     * number.
      *
      * @param connectionID The connection ID of the transport that started
      * @param triggerType The type of trigger that started the transport
@@ -102,7 +105,9 @@ public:
      * @brief API for application layer to notify when transport has stopped
      *
      * This should be called by the application layer when a transport stops streaming.
-     * It will generate the appropriate PushTransportEnd event.
+     * It will generate the appropriate PushTransportEnd event. If the connection was already removed from
+     * CurrentConnections (e.g., on DeallocatePushTransport or ExpiryTime) before a queued stop notification runs,
+     * cmafSessionNumber must be supplied so PushTransportEnd can still be emitted for the ended recording.
      *
      * @param connectionID The connection ID of the transport that stopped
      * @param triggerType The type of trigger that started the transport

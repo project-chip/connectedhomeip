@@ -215,12 +215,12 @@ public:
     void SetOnStopCallback(std::function<void()> cb) { mOnStopCallback = std::move(cb); }
 
     /**
-     * @brief Sets the PushAV stream transport server reference for direct API calls
-     * @param server Pointer to the PushAV stream transport server instance
+     * @brief Sets the PushAV stream transport server reference for event notifications
+     * @param server Pointer to the PushAV stream transport server instance (or nullptr when detached)
      */
     void SetPushAvStreamTransportServer(chip::app::Clusters::PushAvStreamTransportServer * server)
     {
-        mPushAvStreamTransportServer = server;
+        mEndpointId.store((server != nullptr) ? server->GetLogic().mEndpointId : chip::kInvalidEndpointId);
     }
 
     /**
@@ -253,14 +253,22 @@ public:
     bool GetRecorderStatus();
 
     /**
+     * @brief Updates the active session's motion-detected clip duration if the recorder is still actively recording.
+     * @param durationS New clip duration in seconds.
+     * @return true if updated for the running session, false if the session has already stopped or is finalizing.
+     */
+    bool TryUpdateMotionDetectedDurationS(uint16_t durationS);
+
+    /**
      * @brief Sets the fabric index for the recording session
      * @param fabricIndex The fabric index to associate with this recorder
      */
     void SetFabricIndex(chip::FabricIndex fabricIndex) { mFabricIndex = fabricIndex; }
 
 private:
-    long unsigned int kMaxQueueSize = 500; ///< Maximum queue size for media packets
-    std::atomic<bool> mRunning{ false };   ///< Recording activity flag
+    long unsigned int kMaxQueueSize = 500;               ///< Maximum queue size for media packets
+    std::atomic<bool> mRunning{ false };                 ///< Recording activity flag
+    std::atomic<uint16_t> mMotionDetectedDurationS{ 0 }; ///< Synchronized motion clip duration for worker reads
 
     /// @name Stream Configuration
     /// @{
@@ -287,6 +295,7 @@ private:
     int64_t mLastVideoPts        = 0;
     int64_t mLastAudioPts        = 0;
     bool mMetadataSet            = false;
+    bool mHeaderWritten          = false;
     bool mUploadMPD              = false; ///< True while the start manifest has not been uploaded
     bool firstSegmentReady       = false;
 
@@ -296,12 +305,12 @@ private:
 
     PushAVUploader * mUploader;
 
-    // Cluster server reference for direct API calls
-    uint16_t mConnectionID                                                          = 0;
-    chip::FabricIndex mFabricIndex                                                  = 0;
-    chip::app::Clusters::PushAvStreamTransportServer * mPushAvStreamTransportServer = nullptr;
+    // Endpoint of the cluster server for event notifications (kInvalidEndpointId when detached)
+    uint16_t mConnectionID         = 0;
+    chip::FabricIndex mFabricIndex = 0;
+    std::atomic<chip::EndpointId> mEndpointId{ chip::kInvalidEndpointId };
     chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum mTriggerType;
-    chip ::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum> mReasonType;
+    chip::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum> mReasonType;
     std::filesystem::path mUploadFileBasePath;
     uint32_t mManifestSnapshotCount = 0; ///< Number of manifest snapshots written, used to give each one its own file name
 

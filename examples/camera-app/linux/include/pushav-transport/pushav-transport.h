@@ -91,12 +91,20 @@ public:
     // Set Transport status
     void SetTransportStatus(chip::app::Clusters::PushAvStreamTransport::TransportStatusEnum status);
 
+    /**
+     * While paused for privacy, the transport delivers no media and starts no recording, whatever its TransportStatus.
+     * Pausing ends the clip being recorded, which generates PushTransportEnd. Resuming restarts a continuous recording if the
+     * transport is Active; other trigger types wait for their next trigger. TransportStatus does not change.
+     */
+    void SetPausedForPrivacy(bool paused);
+    bool IsPausedForPrivacy() const { return mPausedForPrivacy; }
+
     void TriggerTransport(chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum activationReason,
                           const std::vector<int> & zoneIds = { kInvalidZoneId }, int sensitivity = kDefaultSensitivity);
     // Get Transport status
     bool GetTransportStatus()
     {
-        return (mTransportStatus == chip::app::Clusters::PushAvStreamTransport::TransportStatusEnum::kInactive);
+        return (mTransportStatus.load() == chip::app::Clusters::PushAvStreamTransport::TransportStatusEnum::kInactive);
     } // 0:Active 1:Inactive
 
     CHIP_ERROR
@@ -105,11 +113,11 @@ public:
 
     CHIP_ERROR ModifyPushTransport(const chip::app::Clusters::PushAvStreamTransport::TransportOptionsStorage & transportOptions);
 
-    bool HandleTriggerDetected();
+    bool
+    HandleTriggerDetected(bool isManualTrigger,
+                          chip::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum> activationReason);
 
     void InitializeRecorder();
-
-    bool CanSendPacketsToRecorder();
 
     void readFromFile(char * filename, uint8_t ** videoBuffer, size_t * videoBufferBytes);
 
@@ -130,11 +138,8 @@ public:
 
     uint32_t GetCurrentlyUsedBandwidthbps() const { return mCurrentlyUsedBandwidthbps; }
 
-    // Set the cluster server reference for direct API calls
-    void SetPushAvStreamTransportServer(chip::app::Clusters::PushAvStreamTransportServer * server)
-    {
-        mPushAvStreamTransportServer = server;
-    }
+    // Set the cluster server reference for event notifications
+    void SetPushAvStreamTransportServer(chip::app::Clusters::PushAvStreamTransportServer * server);
 
     void ConfigureRecorderTimeSetting(
         const chip::app::Clusters::PushAvStreamTransport::Structs::TransportMotionTriggerTimeControlStruct::DecodableType &
@@ -148,33 +153,39 @@ public:
         mManager = manager;
     }
 
-    uint64_t GetSessionNumber() const { return mSessionNumber; }
+    uint64_t GetSessionNumber() const { return mSessionNumber.load(); }
 
-    // Deletes the persisted SessionNumber. Call only when the transport is deallocated, so a reboot keeps the numbering.
-    void ClearPersistedSessionNumber();
+    // Loads the persisted SessionNumber when restoring a connection across reboot.
+    void LoadPersistedSessionNumber();
+
+    // Deletes the persisted SessionNumber and resets in-memory numbering.
+    CHIP_ERROR ClearPersistedSessionNumber();
 
 private:
-    void CheckAndUpdateSession();
+    void CheckAndUpdateSessionLocked();
+    void PushPacketToRecorder(const chip::ByteSpan & data, int64_t timestampMs, bool isVideo);
     void GeneratePushTransportBeginEvent(uint64_t sessionNumber);
-    void StartRecordingAndStreaming();
+    void StartRecordingAndStreamingLocked();
     // Starts the next CMAF session: increments and persists mSessionNumber, sets mSessionStartedTimestamp and gives the
-    // recorder the new number. Returns the new SessionNumber.
-    uint64_t StartNewSession();
+    // recorder the new number. Returns the new SessionNumber. Caller must hold mRecorderMutex.
+    uint64_t StartNewSessionLocked();
     // False when the transport has no endpoint, because the storage key needs one.
     bool CanPersistSessionNumber() const { return mEndpointId != chip::kInvalidEndpointId; }
     bool ValidateZoneAndSensitivity(
         const std::vector<std::pair<chip::app::DataModel::Nullable<uint16_t>, uint8_t>> & zoneSensitivityList, int zoneId,
         int sensitivity);
 
-    bool mHasAugmented                                                              = false;
-    bool mStreaming                                                                 = false;
+    bool mHasAugmented = false;
+    std::atomic<bool> mStreaming{ false };
+    std::atomic<bool> mPausedForPrivacy{ false };
     std::unique_ptr<PushAVClipRecorder> mRecorder                                   = nullptr;
     std::unique_ptr<PushAVUploader> mUploader                                       = nullptr;
     chip::FabricIndex mFabricIndex                                                  = 0;
     chip::app::Clusters::PushAvStreamTransportServer * mPushAvStreamTransportServer = nullptr;
+    std::atomic<bool> mClusterServerAttached{ false };
     chip::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum> mActivationReason =
         chip::Optional<chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum>();
-    std::chrono::system_clock::time_point mSessionStartedTimestamp;
+    std::chrono::steady_clock::time_point mSessionStartedTimestamp;
     std::chrono::steady_clock::time_point mBlindStartTime;
     PushAVClipRecorder::ClipInfoStruct mClipInfo;
     PushAVClipRecorder::AudioInfoStruct mAudioInfo;
@@ -189,14 +200,15 @@ private:
 
     // Note, a ZoneID within a Zone List can be Null, meaning the entry applies to all zones.
     std::vector<std::pair<chip::app::DataModel::Nullable<uint16_t>, uint8_t>> mZoneSensitivityList;
+    // Configured non-per-zone motion sensitivity threshold (1..10); 0 when unset or null.
+    std::atomic<uint8_t> mMotionSensitivity{ 0 };
 
-    // Dummy implementation to indicate if video can be sent
-    bool mCanSendVideo = false;
+    std::atomic<bool> mCanSendVideo{ false };
+    std::atomic<bool> mCanSendAudio{ false };
 
-    // Dummy implementation to indicate if audio can be sent
-    bool mCanSendAudio = false;
-
-    chip::app::Clusters::PushAvStreamTransport::TransportStatusEnum mTransportStatus;
+    std::atomic<chip::app::Clusters::PushAvStreamTransport::TransportStatusEnum> mTransportStatus{
+        chip::app::Clusters::PushAvStreamTransport::TransportStatusEnum::kInactive
+    };
     chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum mTransportTriggerType;
     chip::EndpointId mEndpointId;
     uint16_t mConnectionID;
@@ -207,6 +219,6 @@ private:
     // SessionNumber of the current or most recent CMAF session; 0 until the first session starts. Persisted.
     std::atomic<uint64_t> mSessionNumber{ 0 };
 
-    // Mutex for synchronizing recorder access
+    // Leaf mutex for synchronizing recorder/uploader/session state (never acquire MediaController or PreRollBuffer locks inside).
     std::mutex mRecorderMutex;
 };

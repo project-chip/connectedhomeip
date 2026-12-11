@@ -113,6 +113,7 @@ void PushAvStreamTransportServerLogic::Shutdown()
     {
         DeviceLayer::SystemLayer().CancelTimer(PushAVStreamTransportDeallocateCallback, static_cast<void *>(timerContext.get()));
     }
+    mTimerContexts.clear();
     mAttributeStorage = nullptr;
 }
 
@@ -2085,11 +2086,12 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportBeginEvent(
     Events::PushTransportBegin::Type event;
     EventNumber eventNumber;
 
-    event.connectionID     = connectionID;
-    event.triggerType      = triggerType;
-    event.activationReason = activationReason;
+    event.connectionID = connectionID;
+    event.triggerType  = triggerType;
+    // Per spec, ActivationReason SHALL only be present when TriggerType is Command.
+    event.activationReason = (triggerType == TransportTriggerTypeEnum::kCommand) ? activationReason : NullOptional;
     event.containerType.SetValue(containerType);
-    event.CMAFSessionNumber = cmafSessionNumber;
+    event.CMAFSessionNumber = (containerType == ContainerFormatEnum::kCmaf) ? cmafSessionNumber : NullOptional;
 
     CHIP_ERROR err = LogEvent(event, mEndpointId, eventNumber);
     if (CHIP_NO_ERROR != err)
@@ -2122,14 +2124,14 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uin
         }
         else
         {
-            event.CMAFSessionNumber = Optional<uint64_t>();
+            event.CMAFSessionNumber = NullOptional;
         }
     }
     else
     {
-        // Fallback values if transport config not found
-        event.containerType.SetValue(ContainerFormatEnum::kCmaf); // Default fallback
-        event.CMAFSessionNumber = Optional<uint64_t>();
+        // Connection was already removed from CurrentConnections; report CMAF container and the caller-supplied session number.
+        event.containerType.SetValue(ContainerFormatEnum::kCmaf);
+        event.CMAFSessionNumber = cmafSessionNumber;
     }
 
     CHIP_ERROR err = LogEvent(event, mEndpointId, eventNumber);
@@ -2149,12 +2151,18 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStarted(uint16_t connect
     ChipLogProgress(Zcl, "NotifyTransportStarted called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
 
-    // Validate that the connection exists
+    // Validate that the connection exists, unless a recorded CMAF session number was supplied for a connection whose
+    // start notification was queued before synchronous removal.
     TransportConfigurationStorage * transportConfig = FindStreamTransportConnection(connectionID);
     if (transportConfig == nullptr)
     {
-        ChipLogError(Zcl, "NotifyTransportStarted: ConnectionID %u not found", connectionID);
-        return Status::NotFound;
+        if (!cmafSessionNumber.HasValue())
+        {
+            ChipLogError(Zcl, "NotifyTransportStarted: ConnectionID %u not found", connectionID);
+            return Status::NotFound;
+        }
+        return GeneratePushTransportBeginEvent(connectionID, triggerType, activationReason, ContainerFormatEnum::kCmaf,
+                                               cmafSessionNumber);
     }
 
     // Get container type from transport configuration
@@ -2192,9 +2200,10 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStopped(uint16_t connect
     ChipLogProgress(Zcl, "NotifyTransportStopped called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
 
-    // Validate that the connection exists
+    // If the connection was already removed (e.g. by DeallocatePushTransport or ExpiryTime before a queued stop
+    // notification ran), we can still emit PushTransportEnd when the caller supplied the recorded CMAF session number.
     TransportConfigurationStorage * transportConfig = FindStreamTransportConnection(connectionID);
-    if (transportConfig == nullptr)
+    if (transportConfig == nullptr && !cmafSessionNumber.HasValue())
     {
         ChipLogError(Zcl, "NotifyTransportStopped: ConnectionID %u not found", connectionID);
         return Status::NotFound;

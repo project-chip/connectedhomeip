@@ -247,7 +247,9 @@ public:
 
     void OnStreamUsagePrioritiesChanged() override {}
 
-    void OnAttributeChanged(AttributeId attributeId) override {}
+    void OnAttributeChanged(AttributeId attributeId) override { changedAttributes.push_back(attributeId); }
+
+    std::vector<AttributeId> changedAttributes;
 
     Protocols::InteractionModel::Status CaptureSnapshot(const DataModel::Nullable<uint16_t> streamID,
                                                         const VideoResolutionStruct & resolution,
@@ -660,6 +662,24 @@ TEST_F(TestCameraAVStreamManagementCluster, TestReadWriteSoftRecordingPrivacyMod
     EXPECT_EQ(mClusterTester.ReadAttribute(Attributes::SoftRecordingPrivacyModeEnabled::Id, softRecordingPrivacyModeEnabled),
               CHIP_NO_ERROR);
     EXPECT_TRUE(softRecordingPrivacyModeEnabled);
+}
+
+// The delegate stops uploads and live views when a soft privacy mode turns on. A value that cannot be stored is not
+// applied, so a retry of the same write stores it and notifies the delegate instead of reporting success unchanged.
+TEST_F(TestCameraAVStreamManagementCluster, TestSoftRecordingPrivacyModeWriteRetriedAfterStoreFailure)
+{
+    EXPECT_SUCCESS(mServer.SetSoftRecordingPrivacyModeEnabled(false));
+    mMockDelegate.changedAttributes.clear();
+
+    mClusterTester.GetTestContext().StorageDelegate().SetRejectWrites(true);
+    EXPECT_FALSE(mClusterTester.WriteAttribute(Attributes::SoftRecordingPrivacyModeEnabled::Id, true).IsSuccess());
+    EXPECT_FALSE(mServer.GetSoftRecordingPrivacyModeEnabled());
+    EXPECT_TRUE(mMockDelegate.changedAttributes.empty());
+
+    mClusterTester.GetTestContext().StorageDelegate().SetRejectWrites(false);
+    EXPECT_TRUE(mClusterTester.WriteAttribute(Attributes::SoftRecordingPrivacyModeEnabled::Id, true).IsSuccess());
+    EXPECT_TRUE(mServer.GetSoftRecordingPrivacyModeEnabled());
+    EXPECT_EQ(mMockDelegate.changedAttributes, (std::vector<AttributeId>{ Attributes::SoftRecordingPrivacyModeEnabled::Id }));
 }
 
 TEST_F(TestCameraAVStreamManagementCluster, TestReadWriteSoftLivestreamPrivacyModeEnabled)

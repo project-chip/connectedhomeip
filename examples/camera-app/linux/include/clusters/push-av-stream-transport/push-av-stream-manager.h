@@ -53,6 +53,7 @@ public:
     ~PushAvStreamTransportManager();
 
     void Init();
+    void Shutdown();
     void SetMediaController(MediaController * mediaController);
     void SetCameraDevice(CameraDeviceInterface * cameraDevice);
     void SetPushAvStreamTransportServer(PushAvStreamTransportServer * server) override;
@@ -119,7 +120,13 @@ public:
 
     void HandleAmbientContextTrigger(uint8_t namespaceId, uint8_t tagId, const std::vector<uint16_t> & aZoneIds);
 
-    void RecordingStreamPrivacyModeChanged(bool privacyModeEnabled);
+    /**
+     * Pauses or resumes each transport to match the current privacy modes. Call after SoftRecordingPrivacyModeEnabled,
+     * SoftLivestreamPrivacyModeEnabled or HardPrivacyModeOn changes. HardPrivacyModeOn pauses every transport,
+     * SoftRecordingPrivacyModeEnabled pauses Recording and Analysis transports, and SoftLivestreamPrivacyModeEnabled pauses
+     * LiveView transports.
+     */
+    void PrivacyModesChanged();
 
     // Method to reset transport sink state - called by transports when starting transmission
     void ResetTransportSinkStateForTransport(PushAVTransport * transport);
@@ -142,6 +149,15 @@ private:
     std::vector<std::vector<uint8_t>> mBufferIntermediateCerts;
 
     CHIP_ERROR IsAnyPrivacyModeActive(bool & isActive);
+
+    // True when a current privacy mode forbids delivering media of the given stream usage.
+    bool IsStreamUsagePausedByPrivacy(StreamUsageEnum streamUsage);
+
+    Protocols::InteractionModel::Status CreatePushTransport(const TransportOptionsStruct & transportOptions,
+                                                            const uint16_t connectionID, FabricIndex accessingFabricIndex,
+                                                            bool isRestored);
+
+    void ApplyMotionZoneOptions(PushAVTransport & transport, const TransportOptionsStruct & transportOptions);
 
     /**
      * @brief Checks if the specified CMAF interface type is supported.

@@ -55,5 +55,8 @@ public:
     // Reset the transport's sink state (before starting transmission)
     // Call when transport wants data: pushav at clip record start, live stream at registration.
     virtual void ResetTransportSinkState(Transport * transport) = 0;
+    // Frames buffered before this call are never delivered to the transport, including as pre-roll. Call before a
+    // transport resumes after a pause during which it must not receive media, such as a privacy mode.
+    virtual void DropBufferedFrames(Transport * transport) = 0;
     virtual void ClearVideoPreRollBuffer() {}
 };

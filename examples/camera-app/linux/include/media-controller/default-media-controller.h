@@ -52,6 +52,7 @@ public:
     Transport * GetTransportForAudioStream(uint16_t audioStreamID) override;
     // Reset the transport's sink state for proper preroll buffering before starting transmission
     void ResetTransportSinkState(Transport * transport) override;
+    void DropBufferedFrames(Transport * transport) override;
     // Purge buffered video frames so pre-update frames are not replayed after a privacy zone update
     void ClearVideoPreRollBuffer() override { mPreRollBuffer.ClearVideoBuffers(); }
 

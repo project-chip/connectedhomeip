@@ -140,7 +140,7 @@ void DefaultMediaController::SetPreRollLength(Transport * transport, uint16_t pr
     auto it = mSinkMap.find(transport);
     if (it != mSinkMap.end() && it->second != nullptr)
     {
-        it->second->requestedPreBufferLengthMs = preRollBufferLength;
+        mPreRollBuffer.SetSinkPreBufferLength(it->second.get(), preRollBufferLength);
         ChipLogProgress(Camera, "Delay updated for transport to %u ms", preRollBufferLength);
     }
     else
@@ -187,13 +187,24 @@ void DefaultMediaController::ResetTransportSinkState(Transport * transport)
     auto it = mSinkMap.find(transport);
     if (it != mSinkMap.end() && it->second != nullptr)
     {
-        it->second->registrationTimeMs     = mPreRollBuffer.NowMs();
-        it->second->hasDeliveredFirstFrame = false;
+        int64_t registrationTimeMs = mPreRollBuffer.ResetSinkState(it->second.get());
         ChipLogProgress(Camera, "Reset sink state for transport: registrationTimeMs=%lld",
-                        static_cast<long long>(it->second->registrationTimeMs));
+                        static_cast<long long>(registrationTimeMs));
     }
     else
     {
         ChipLogError(Camera, "ResetTransportSinkState: Transport not registered");
     }
+}
+
+void DefaultMediaController::DropBufferedFrames(Transport * transport)
+{
+    std::lock_guard<std::mutex> lock(mConnectionsMutex);
+    auto it = mSinkMap.find(transport);
+    if (it == mSinkMap.end() || it->second == nullptr)
+    {
+        ChipLogError(Camera, "DropBufferedFrames: Transport not registered");
+        return;
+    }
+    mPreRollBuffer.DropBufferedFrames(it->second.get());
 }

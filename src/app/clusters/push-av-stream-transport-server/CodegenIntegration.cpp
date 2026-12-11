@@ -62,19 +62,6 @@ public:
     void ReleaseRegistration(unsigned clusterInstanceIndex) override { gServers[clusterInstanceIndex].Destroy(); }
 };
 
-PushAvStreamTransportServer * FindClusterOnEndpoint(EndpointId endpointId)
-{
-    IntegrationDelegate integrationDelegate;
-    return static_cast<PushAvStreamTransportServer *>(CodegenClusterIntegration::FindClusterOnEndpoint(
-        {
-            .endpointId                = endpointId,
-            .clusterId                 = PushAvStreamTransport::Id,
-            .fixedClusterInstanceCount = kPushAvStreamTransportFixedClusterCount,
-            .maxClusterInstanceCount   = kPushAvStreamTransportMaxClusterCount,
-        },
-        integrationDelegate));
-}
-
 } // namespace
 void MatterPushAvStreamTransportClusterInitCallback(EndpointId endpointId)
 {
@@ -125,6 +112,19 @@ CHIP_ERROR CodegenPushAvStreamTransportServer::Startup(ServerClusterContext & co
     }
 
     return PushAvStreamTransportServer::Startup(context);
+}
+
+PushAvStreamTransportServer * FindClusterOnEndpoint(EndpointId endpointId)
+{
+    IntegrationDelegate integrationDelegate;
+    return static_cast<PushAvStreamTransportServer *>(CodegenClusterIntegration::FindClusterOnEndpoint(
+        {
+            .endpointId                = endpointId,
+            .clusterId                 = PushAvStreamTransport::Id,
+            .fixedClusterInstanceCount = kPushAvStreamTransportFixedClusterCount,
+            .maxClusterInstanceCount   = kPushAvStreamTransportMaxClusterCount,
+        },
+        integrationDelegate));
 }
 
 void SetDelegate(EndpointId endpointId, PushAvStreamTransportDelegate * delegate)

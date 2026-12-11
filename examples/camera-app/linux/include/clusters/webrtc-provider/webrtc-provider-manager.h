@@ -99,7 +99,11 @@ public:
 
     void LiveStreamPrivacyModeChanged(bool privacyModeEnabled);
 
+    // HardPrivacyModeOn pauses all streams, so turning it on ends every session with reason PrivacyMode.
+    void HardPrivacyModeChanged(bool hardPrivacyModeOn);
+
 private:
+    void EndAllSessionsForPrivacy();
     std::string ExtractMidFromSdp(const std::string & sdp, const std::string & mediaType);
 
     void ScheduleOfferSend(uint16_t sessionId);
@@ -108,7 +112,9 @@ private:
 
     void ScheduleAnswerSend(uint16_t sessionId);
 
-    void ScheduleEndSend(uint16_t sessionId);
+    // Returns an error if the End cannot be queued. The session is then never ended or cleaned up by the End, so the caller
+    // must clean it up.
+    CHIP_ERROR ScheduleEndSend(uint16_t sessionId);
 
     void RegisterWebrtcTransport(uint16_t sessionId);
 
@@ -165,8 +171,6 @@ private:
     // Handle to the Camera Device interface. For accessing other
     // clusters, if required.
     CameraDeviceInterface * mCameraDevice = nullptr;
-
-    bool mSoftLiveStreamPrivacyEnabled = false;
 
     struct ConnectionTimeoutContext
     {
