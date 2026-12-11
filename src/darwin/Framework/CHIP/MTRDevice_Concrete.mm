@@ -1160,8 +1160,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             _initialSubscribeStart = [NSDate now];
         }
         mtr_weakify(self);
-        if ([self _deviceUsesThread]) {
-            MTR_LOG(" => %@ - device is a thread device, scheduling in pool", self);
+        if ([self _shouldUseSubscriptionPool]) {
+            MTR_LOG(" => %@ - device is or may be a thread device, scheduling in pool", self);
             NSString * description = [NSString stringWithFormat:@"MTRDevice setDelegate first subscription / controller resume (%p)", self];
             [self _scheduleSubscriptionPoolWork:^(MTRAsyncWorkCompletionBlock poolWorkCompletion) {
                 mtr_strongify(self);
@@ -1613,6 +1613,37 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     return (networkCommissioningClusterFeatureMapValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0 ? YES : NO;
 }
 
+// Whether subscription establishment for this device waits for a slot in the controller's
+// subscription pool. A device whose network interface is not known yet, because its root
+// NetworkCommissioning FeatureMap has not been read, may be on Thread, so it waits too: a
+// controller started with no stored attributes would otherwise start CASE and a priming read to
+// every such Thread device at once. Once the root endpoint's server list is known and has no
+// NetworkCommissioning cluster, the FeatureMap will never arrive and the device is not on Thread.
+- (BOOL)_shouldUseSubscriptionPool
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    if ([self _deviceUsesThread]) {
+        return YES;
+    }
+
+    MTRClusterPath * networkCommissioningClusterPath = [MTRClusterPath clusterPathWithEndpointID:@(kRootEndpointId) clusterID:@(MTRClusterIDTypeNetworkCommissioningID)];
+    MTRDeviceClusterData * networkCommissioningClusterData = [self _clusterDataForPath:networkCommissioningClusterPath];
+    if (networkCommissioningClusterData.attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey] != nil) {
+        return NO;
+    }
+
+    auto * rootServerListPath = [MTRAttributePath attributePathWithEndpointID:@(kRootEndpointId)
+                                                                    clusterID:@(MTRClusterIDTypeDescriptorID)
+                                                                  attributeID:@(MTRAttributeIDTypeClusterDescriptorAttributeServerListID)];
+    MTRDeviceDataValueDictionary rootServerListValue = [self _cachedAttributeValueForPath:rootServerListPath];
+    if (rootServerListValue == nil) {
+        return YES;
+    }
+
+    return [[self _serverListForEndpointID:@(kRootEndpointId)] containsObject:@(MTRClusterIDTypeNetworkCommissioningID)];
+}
+
 - (void)_clearSubscriptionPoolWork
 {
     [self _clearSubscriptionPoolWorkWithProvidedDelegate:nil];
@@ -1781,7 +1812,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         std::lock_guard lock(_descriptionLock);
         _lastSubscriptionFailureTimeForDescription = _lastSubscriptionFailureTime;
     }
-    BOOL deviceUsesThread = [self _deviceUsesThread];
+    BOOL usesSubscriptionPool = [self _shouldUseSubscriptionPool];
 
     // If a previous resubscription failed, remove the item from the subscription pool.
     [self _clearSubscriptionPoolWork];
@@ -1821,7 +1852,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     };
 
     int64_t resubscriptionDelayNs = static_cast<int64_t>(resubscriptionDelayMs.unsignedIntValue * NSEC_PER_MSEC);
-    if (deviceUsesThread) {
+    if (usesSubscriptionPool) {
         std::lock_guard lock(_lock);
         // For Thread-enabled devices, schedule the _triggerResubscribeWithReason call to run in the subscription pool
         NSString * description = [NSString stringWithFormat:@"ReadClient resubscription (%p)", self];
@@ -1925,7 +1956,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     // Call _reattemptSubscriptionNowIfNeededWithReason when timer fires - if subscription is
     // in a better state at that time this will be a no-op.
-    BOOL deviceUsesThread = [self _deviceUsesThread];
+    BOOL usesSubscriptionPool = [self _shouldUseSubscriptionPool];
     mtr_weakify(self);
     auto resubscriptionBlock = ^(MTRAsyncWorkCompletionBlock _Nullable poolWorkCompletion) {
         mtr_strongify(self);
@@ -1935,7 +1966,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             std::lock_guard lock(self->_lock);
             if (self->_subscriptionReattemptGeneration != reattemptGeneration) {
                 MTR_LOG("%@ ignoring superseded subscription reattempt timer before dispatch", self);
-                if (deviceUsesThread) {
+                if (usesSubscriptionPool) {
                     // The pool ready handler calls this block right after taking the slot on the device
                     // queue, so the slot is ours or already cleared.
                     [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
@@ -1979,7 +2010,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     };
 
     int64_t resubscriptionDelayNs = static_cast<int64_t>(secondsToWait * NSEC_PER_SEC);
-    if (deviceUsesThread) {
+    if (usesSubscriptionPool) {
         // For Thread-enabled devices, schedule the _reattemptSubscriptionNowIfNeededWithReason call to run in the subscription pool
         NSString * description = [NSString stringWithFormat:@"MTRDevice resubscription (%p)", self];
         [self _scheduleSubscriptionPoolWork:resubscriptionBlock skipIfResetSince:nil inNanoseconds:resubscriptionDelayNs description:description];
