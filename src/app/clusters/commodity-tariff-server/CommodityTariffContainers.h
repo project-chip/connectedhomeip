@@ -181,6 +181,34 @@ public:
 
 namespace Clusters {
 namespace CommodityTariff {
+
+/**
+ * @brief Finds the entry with the given ID in a nullable tariff list.
+ *
+ * @param aList     Nullable list to search.
+ * @param aIdMember Pointer to the struct member holding the entry ID (e.g. &DayEntryStruct::Type::dayEntryID).
+ * @param aId       ID to look for.
+ * @return Pointer to the matching entry, or nullptr if the list is null or has no matching entry.
+ */
+template <typename T>
+const T * FindListEntryById(const DataModel::Nullable<DataModel::List<T>> & aList, uint32_t T::*aIdMember, uint32_t aId)
+{
+    if (aList.IsNull())
+    {
+        return nullptr;
+    }
+
+    for (const auto & item : aList.Value())
+    {
+        if (item.*aIdMember == aId)
+        {
+            return &item;
+        }
+    }
+
+    return nullptr;
+}
+
 /**
  * @struct TariffUpdateCtx
  * @brief Context for validating tariff attribute updates and maintaining referential integrity
