@@ -56,6 +56,7 @@ source_set("jfa-datastore-sync") {
 # provide the chip::JFAMgr() singleton accessor declared in JFAManagerBase.h.
 source_set("jfa-manager-base") {
   sources = [
+    "include/JFAFabricSelection.h",
     "include/JFAManagerBase.h",
     "src/JFAManagerBase.cpp",
   ]

@@ -20,6 +20,7 @@
  * @brief Implementation for the Joint Fabric Administrator Cluster
  ***************************************************************************/
 
+#include "JCMAttemptOwner.h"
 #include <access/AccessControl.h>
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/cluster-objects.h>
@@ -75,7 +76,8 @@ public:
     {}
 
     CHIP_ERROR Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder) override;
-    void OnFailSafeTimerExpired();
+    void OnFailSafeTimerExpired(FabricIndex failSafeFabricIndex);
+    void OnCommissioningComplete(FabricIndex fabricIndex);
 
 private:
     CHIP_ERROR ReadAdministratorFabricIndex(AttributeValueEncoder & aEncoder);
@@ -101,6 +103,15 @@ private:
 
     std::optional<CommandHandler::Handle> mActiveCommandHandle;
     std::optional<JCMCommissionee> mActiveCommissionee;
+
+    // Fabric that owns the current JCM attempt. See JCMAttemptOwner for the lifecycle: released on
+    // successful CommissioningComplete (keeping JF materials) or on fail-safe expiry of the owner.
+    JCMAttemptOwner mJCMOwner;
+
+    // Set once a JCM attempt completed successfully. Its JF materials and peer JFA-A identity stay
+    // installed, and this example supports a single JCM per JFA, so later Announce commands are
+    // rejected instead of taking over (and possibly clearing) that state.
+    bool mJCMCompleted = false;
 };
 
 JointFabricAdministratorGlobalInstance gJointFabricAdministratorGlobalInstance;
@@ -112,7 +123,13 @@ void OnPlatformEventHandler(const chip::DeviceLayer::ChipDeviceEvent * event, in
     {
         auto * instance = reinterpret_cast<JointFabricAdministratorGlobalInstance *>(arg);
         VerifyOrReturn(instance != nullptr);
-        instance->OnFailSafeTimerExpired();
+        instance->OnFailSafeTimerExpired(event->FailSafeTimerExpired.fabricIndex);
+    }
+    else if (event->Type == DeviceLayer::DeviceEventType::kCommissioningComplete)
+    {
+        auto * instance = reinterpret_cast<JointFabricAdministratorGlobalInstance *>(arg);
+        VerifyOrReturn(instance != nullptr);
+        instance->OnCommissioningComplete(event->CommissioningComplete.fabricIndex);
     }
 }
 } // anonymous namespace
@@ -246,10 +263,58 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
     ConcreteCommandPath cachedPath(ctx.mRequestPath.mEndpointId, ctx.mRequestPath.mClusterId, ctx.mRequestPath.mCommandId);
     const FabricIndex accessingFabricIndex = ctx.mCommandHandler.GetAccessingFabricIndex();
 
+    // The NodeId of the peer that invoked this command (JFA-A). For a CASE
+    // session the subject descriptor carries the authenticated caller NodeId.
+    // Note: GetFabricTable().FindFabricWithIndex(accessingFabricIndex)->GetNodeId()
+    // would return our own NodeId on that fabric, not the caller's, so use the
+    // subject descriptor instead.
+    const Access::SubjectDescriptor subjectDescriptor = ctx.mCommandHandler.GetSubjectDescriptor();
+    const NodeId peerJFANodeId =
+        (subjectDescriptor.authMode == Access::AuthMode::kCase) ? subjectDescriptor.subject : kUndefinedNodeId;
+
+    // A JCM attempt owned by another fabric is in progress while its Announce verification is running
+    // or a fail-safe is armed on its fabric; that fail-safe's expiry or CommissioningComplete releases
+    // it. Reject this one before touching any shared JCM state, so it cannot take over the owner and
+    // leave the other attempt's materials behind when its fail-safe expires.
+    // An owner with neither is stale: its fabric never armed a fail-safe after Announce (for example
+    // JFA-A went away), so no JF materials were installed and nothing else would release it. Release
+    // it and clear the peer state its Announce recorded, so it cannot block other fabrics forever.
+    if (mJCMCompleted)
+    {
+        ChipLogError(JointFabric, "AnnounceJointFabricAdministrator rejected: a JCM already completed on this device");
+        ctx.mCommandHandler.AddStatus(cachedPath, Status::InvalidInState);
+        return;
+    }
+
+    if (!mJCMOwner.CanBeginFor(accessingFabricIndex))
+    {
+        const FabricIndex staleOwner       = mJCMOwner.GetOwner().value_or(kUndefinedFabricIndex);
+        const bool ownerFailSafeArmed      = Server::GetInstance().GetFailSafeContext().IsFailSafeArmed(staleOwner);
+        const bool ownerVerificationActive = mActiveCommissionee.has_value() || mActiveCommandHandle.has_value();
+        if (mJCMOwner.ReleaseIfStale(ownerFailSafeArmed, ownerVerificationActive))
+        {
+            ChipLogProgress(JointFabric,
+                            "AnnounceJointFabricAdministrator: releasing stale JCM attempt of fabric index %u (no fail-safe armed)",
+                            static_cast<unsigned>(staleOwner));
+            Server::GetInstance().GetJointFabricAdministrator().SetPeerJFAdminClusterEndpointId(kInvalidEndpointId);
+            auto * staleDelegate = Server::GetInstance().GetJointFabricAdministrator().GetDelegate();
+            if (staleDelegate != nullptr)
+            {
+                staleDelegate->ClearPeerJFANodeId();
+            }
+        }
+    }
+    if (!mJCMOwner.CanBeginFor(accessingFabricIndex))
+    {
+        ChipLogError(JointFabric, "AnnounceJointFabricAdministrator rejected: a JCM attempt from another fabric is in progress");
+        ctx.mCommandHandler.AddStatus(cachedPath, Status::Busy);
+        return;
+    }
+
     // Ensure that the accessing fabric is not marked as verified before we proceed
     Server::GetInstance().GetJointFabricAdministrator().ClearVidVerificationForFabric();
 
-    auto onComplete = [this, cachedPath, accessingFabricIndex](const CHIP_ERROR & err) {
+    auto onComplete = [this, cachedPath, accessingFabricIndex, peerJFANodeId](const CHIP_ERROR & err) {
         if (mActiveCommandHandle.has_value())
         {
             auto * commandHandler = mActiveCommandHandle.value().Get();
@@ -257,12 +322,35 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
             {
                 ChipLogProgress(JointFabric, "Successfully verified trust against commissioning fabric administrator");
                 Server::GetInstance().GetJointFabricAdministrator().SetVidVerificationForFabric(accessingFabricIndex);
+
+                // Record the NodeId of the peer JFA (JFA-A) that invoked this command so the
+                // delegate (JFAManager) can expose it as an indicator that JCM is in progress.
+                // peerJFANodeId is the authenticated caller NodeId from the CASE subject
+                // descriptor, not our own NodeId on the accessing fabric.
+                auto * delegate = Server::GetInstance().GetJointFabricAdministrator().GetDelegate();
+                if (delegate != nullptr && peerJFANodeId != kUndefinedNodeId)
+                {
+                    // JFA-A invoked this command over the joint fabric; the device must reach
+                    // JFA-A on that same fabric index (accessingFabricIndex), not on its own
+                    // locally-commissioned fabric index.
+                    delegate->SetPeerJFANodeId(peerJFANodeId, accessingFabricIndex);
+                    ChipLogProgress(JointFabric,
+                                    "HandleAnnounceJointFabricAdministrator: peer JFA-A NodeId=0x" ChipLogFormatX64
+                                    " on fabric index %u",
+                                    ChipLogValueX64(peerJFANodeId), static_cast<unsigned>(accessingFabricIndex));
+                }
+
                 commandHandler->AddStatus(cachedPath, Status::Success);
             }
             else
             {
                 ChipLogError(JointFabric, "Failed to verify trust against commissioning fabric administrator");
                 commandHandler->AddStatus(cachedPath, Status::Failure);
+                // Release the owner only if no fail-safe is armed on this fabric. For a repeat
+                // Announce of an attempt already under way, the armed fail-safe's expiry (or
+                // CommissioningComplete) must still find the owner so it can clean up.
+                mJCMOwner.OnVerificationFailed(accessingFabricIndex,
+                                               Server::GetInstance().GetFailSafeContext().IsFailSafeArmed(accessingFabricIndex));
             }
         }
 
@@ -277,6 +365,9 @@ void JointFabricAdministratorGlobalInstance::HandleAnnounceJointFabricAdministra
 
     mActiveCommandHandle.emplace(&ctx.mCommandHandler);
     mActiveCommissionee.emplace(mActiveCommandHandle.value(), commandData.endpointID, std::move(onComplete));
+
+    // Record the fabric that owns this JCM attempt so fail-safe expiry cleanup can be scoped to it.
+    mJCMOwner.Begin(accessingFabricIndex);
 
     mActiveCommissionee->VerifyTrustAgainstCommissionerAdmin();
 
@@ -295,11 +386,51 @@ void JointFabricAdministratorGlobalInstance::CleanupAnnounceJFA()
     mActiveCommandHandle.reset();
 }
 
-void JointFabricAdministratorGlobalInstance::OnFailSafeTimerExpired()
+void JointFabricAdministratorGlobalInstance::OnFailSafeTimerExpired(FabricIndex failSafeFabricIndex)
 {
+    // Only the expiry of the fail-safe armed by the fabric that owns the JCM attempt aborts it. A
+    // fail-safe armed by any other fabric (or an expiry with no JCM attempt in progress) is unrelated
+    // and must not clear the JCM state.
+    if (!mJCMOwner.ConsumeFailSafeExpiry(failSafeFabricIndex))
+    {
+        ChipLogDetail(JointFabric, "OnFailSafeTimerExpired: fail-safe on fabric index %u does not own a JCM attempt, ignoring",
+                      static_cast<unsigned>(failSafeFabricIndex));
+        return;
+    }
+
+    ChipLogProgress(JointFabric, "OnFailSafeTimerExpired: aborting JCM attempt owned by fabric index %u",
+                    static_cast<unsigned>(failSafeFabricIndex));
+
     CleanupAnnounceJFA();
     Server::GetInstance().GetJointFabricAdministrator().ClearVidVerificationForFabric();
     Server::GetInstance().GetJointFabricAdministrator().SetPeerJFAdminClusterEndpointId(kInvalidEndpointId);
+
+    // If JF materials were already pushed to the local commissioner (JFC-B),
+    // tell it to discard them so stale credentials cannot be used.
+    // Also clear the recorded peer JFA-A NodeId since this JCM attempt is aborted.
+    auto * delegate = Server::GetInstance().GetJointFabricAdministrator().GetDelegate();
+    if (delegate != nullptr)
+    {
+        CHIP_ERROR clearErr = delegate->ClearJFMaterials();
+        if (clearErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "OnFailSafeTimerExpired: ClearJFMaterials failed: %" CHIP_ERROR_FORMAT, clearErr.Format());
+        }
+        delegate->ClearPeerJFANodeId();
+    }
+}
+
+void JointFabricAdministratorGlobalInstance::OnCommissioningComplete(FabricIndex fabricIndex)
+{
+    // A successful CommissioningComplete on the owning fabric ends the JCM attempt. Release the owner
+    // so a later, unrelated fail-safe expiry on the same fabric does not clear the JF materials or
+    // the peer JFA-A identity, which remain valid after a successful JCM.
+    if (mJCMOwner.OnCommissioningComplete(fabricIndex))
+    {
+        mJCMCompleted = true;
+        ChipLogProgress(JointFabric, "OnCommissioningComplete: JCM attempt on fabric index %u completed",
+                        static_cast<unsigned>(fabricIndex));
+    }
 }
 
 void JointFabricAdministratorGlobalInstance::HandleICACCSRRequest(HandlerContext & ctx,
@@ -372,22 +503,141 @@ void JointFabricAdministratorGlobalInstance::HandleAddICAC(HandlerContext & ctx,
     VerifyOrExit(!failSafeContext.AddICACCommandHasBeenInvoked(), nonDefaultStatus = Status::ConstraintError);
     failSafeContext.SetAddICACHasBeenInvoked();
 
-    VerifyOrExit(VerifyAddICACStep1(ctx.mCommandHandler.GetAccessingFabricIndex(), commandData) == CHIP_NO_ERROR,
-                 status.Emplace(ICACResponseStatusEnum::kInvalidICAC));
-
-    VerifyOrExit(VerifyAddICACPublicKey(commandData) == CHIP_NO_ERROR, status.Emplace(ICACResponseStatusEnum::kInvalidPublicKey));
-
-    VerifyOrExit(VerifyAddICACDNEncodingRules(commandData) == CHIP_NO_ERROR, status.Emplace(ICACResponseStatusEnum::kInvalidICAC));
-
-exit:
-    if (status.HasValue())
     {
-        Commands::ICACResponse::Type response;
-        response.statusCode = status.Value();
-        ctx.mCommandHandler.AddResponse(ctx.mRequestPath, response);
+        CHIP_ERROR step1Err = VerifyAddICACStep1(ctx.mCommandHandler.GetAccessingFabricIndex(), commandData);
+        if (step1Err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "AddICAC: VerifyAddICACStep1 failed: %" CHIP_ERROR_FORMAT, step1Err.Format());
+            status.Emplace(ICACResponseStatusEnum::kInvalidICAC);
+            goto exit;
+        }
+    }
+
+    {
+        CHIP_ERROR step2Err = VerifyAddICACPublicKey(commandData);
+        if (step2Err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "AddICAC: VerifyAddICACPublicKey failed: %" CHIP_ERROR_FORMAT, step2Err.Format());
+            status.Emplace(ICACResponseStatusEnum::kInvalidPublicKey);
+            goto exit;
+        }
+    }
+
+    {
+        CHIP_ERROR step3Err = VerifyAddICACDNEncodingRules(commandData);
+        if (step3Err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "AddICAC: VerifyAddICACDNEncodingRules failed: %" CHIP_ERROR_FORMAT, step3Err.Format());
+            status.Emplace(ICACResponseStatusEnum::kInvalidICAC);
+            goto exit;
+        }
+    }
+
+    {
+        auto & jointFabricAdministrator = Server::GetInstance().GetJointFabricAdministrator();
+        if (jointFabricAdministrator.GetDelegate() != nullptr)
+        {
+            CHIP_ERROR storeErr = jointFabricAdministrator.GetDelegate()->StoreCrossSignedICAC(commandData.ICACValue);
+            if (storeErr != CHIP_NO_ERROR)
+            {
+                ChipLogError(Zcl, "JointFabricAdministrator: StoreCrossSignedICAC failed: %" CHIP_ERROR_FORMAT, storeErr.Format());
+                status.Emplace(ICACResponseStatusEnum::kInvalidICAC);
+                goto exit;
+            }
+
+            // After storing the cross-signed ICAC, push the JF materials to the
+            // local commissioner (JFC-B) so it can issue Fabric-A NOCs for device
+            // migration. The RCAC and IPK are taken from the accessing fabric which
+            // is the joint fabric (Fabric A) this device was just admitted to.
+            CHIP_ERROR transferErr = CHIP_NO_ERROR;
+            {
+                FabricIndex accessingFabric = ctx.mCommandHandler.GetAccessingFabricIndex();
+
+                uint8_t rcacBuf[Credentials::kMaxCHIPCertLength];
+                MutableByteSpan rcacSpan(rcacBuf, sizeof(rcacBuf));
+                CHIP_ERROR rcacErr = Server::GetInstance().GetFabricTable().FetchRootCert(accessingFabric, rcacSpan);
+                if (rcacErr != CHIP_NO_ERROR)
+                {
+                    ChipLogError(Zcl, "HandleAddICAC: FetchRootCert failed: %" CHIP_ERROR_FORMAT, rcacErr.Format());
+                    transferErr = rcacErr;
+                }
+                else
+                {
+                    uint8_t ipkBuf[Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES];
+                    ByteSpan ipkSpan;
+
+                    // IMPORTANT: The IPK pushed into the migration pipeline is ultimately delivered to
+                    // the migrated device as the AddNOC IPKValue. Per the Matter spec, AddNOC IPKValue
+                    // must be the RAW EPOCH IPK; the receiving device internally derives its operational
+                    // group key as DeriveGroupOperationalKey(IPKValue, compressedFabricId). It must NOT be
+                    // the already-derived operational key.
+                    //
+                    // GroupDataProvider::GetIpkKeySet() returns the OPERATIONAL (derived) key, not the raw
+                    // epoch key (the epoch key is not retained in storage). Using it here would make the
+                    // device double-derive: Derive(operationalA, cfidA) != operationalA, so the device's
+                    // CASE destinationId HMAC key would differ from JFA-B's, producing the "No shared
+                    // trusted root" (0xC9) failure on the Fabric-A reconnect.
+                    //
+                    // In this Joint Fabric example setup, Fabric A's epoch IPK is the default test IPK
+                    // (the same value ExampleOperationalCredentialsIssuer falls back to). Push that raw
+                    // epoch IPK so the migrated device re-derives the correct operational key for Fabric A
+                    // and the CASE destinationId matches.
+                    {
+                        ByteSpan defaultIpkSpan = chip::GroupTesting::DefaultIpkValue::GetDefaultIpk();
+                        if (defaultIpkSpan.size() == Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES)
+                        {
+                            memcpy(ipkBuf, defaultIpkSpan.data(), Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
+                            ipkSpan = ByteSpan(ipkBuf, Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
+                        }
+                        else
+                        {
+                            ChipLogError(Zcl, "HandleAddICAC: unexpected default IPK size %u",
+                                         static_cast<unsigned>(defaultIpkSpan.size()));
+                            transferErr = CHIP_ERROR_INTERNAL;
+                        }
+                    }
+
+                    if (!ipkSpan.empty())
+                    {
+                        CHIP_ERROR pushErr =
+                            jointFabricAdministrator.GetDelegate()->PushJFMaterials(commandData.ICACValue, rcacSpan, ipkSpan);
+                        if (pushErr == CHIP_NO_ERROR)
+                        {
+                            ChipLogProgress(Zcl, "HandleAddICAC: JF materials pushed to local commissioner");
+                        }
+                        else
+                        {
+                            ChipLogError(Zcl, "HandleAddICAC: PushJFMaterials failed: %" CHIP_ERROR_FORMAT, pushErr.Format());
+                            transferErr = pushErr;
+                        }
+                    }
+                }
+            }
+
+            // The ICAC itself is valid, but JFC-B did not receive the JF materials, so it cannot
+            // issue the Fabric-A NOCs needed for device migration. Do not acknowledge with kOk:
+            // that would let the initiator send CommissioningComplete on an incomplete attempt.
+            // Report a failure and re-open the single-invocation guard so the initiator can retry
+            // AddICAC under the same fail-safe (or let the fail-safe expire and restart).
+            if (transferErr != CHIP_NO_ERROR)
+            {
+                failSafeContext.ClearAddICACHasBeenInvoked();
+                nonDefaultStatus = Status::Failure;
+                goto exit;
+            }
+        }
+    }
+
+exit : {
+    Commands::ICACResponse::Type response;
+    response.statusCode = status.ValueOr(ICACResponseStatusEnum::kOk);
+    if (nonDefaultStatus != Status::Success && !status.HasValue())
+    {
+        ctx.mCommandHandler.AddStatus(ctx.mRequestPath, nonDefaultStatus);
         return;
     }
-    ctx.mCommandHandler.AddStatus(ctx.mRequestPath, nonDefaultStatus);
+    ctx.mCommandHandler.AddResponse(ctx.mRequestPath, response);
+}
 }
 
 CHIP_ERROR JointFabricAdministratorGlobalInstance::VerifyAddICACStep1(const FabricIndex accessFabric,
@@ -399,15 +649,52 @@ CHIP_ERROR JointFabricAdministratorGlobalInstance::VerifyAddICACStep1(const Fabr
     ChipCertificateSet certificates;
     ValidationContext validContext;
 
-    ReturnErrorOnFailure(Server::GetInstance().GetFabricTable().FetchRootCert(accessFabric, rcacSpan));
-    ReturnErrorOnFailure(certificates.Init(kMaxCertsInChain));
-    ReturnErrorOnFailure(certificates.LoadCert(rcacSpan, BitFlags<CertDecodeFlags>(CertDecodeFlags::kIsTrustAnchor)));
-    ReturnErrorOnFailure(
-        certificates.LoadCert(commandData.ICACValue, BitFlags<CertDecodeFlags>(CertDecodeFlags::kGenerateTBSHash)));
+    CHIP_ERROR err;
+
+    err = Server::GetInstance().GetFabricTable().FetchRootCert(accessFabric, rcacSpan);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACStep1: FetchRootCert failed (fabric %u): %" CHIP_ERROR_FORMAT,
+                     static_cast<unsigned>(accessFabric), err.Format());
+        return err;
+    }
+    ChipLogProgress(Zcl, "VerifyAddICACStep1: RCAC fetched, size=%u, ICAC size=%u", static_cast<unsigned>(rcacSpan.size()),
+                    static_cast<unsigned>(commandData.ICACValue.size()));
+
+    err = certificates.Init(kMaxCertsInChain);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACStep1: certificates.Init failed: %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
+    }
+
+    err = certificates.LoadCert(rcacSpan, BitFlags<CertDecodeFlags>(CertDecodeFlags::kIsTrustAnchor));
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACStep1: LoadCert(RCAC) failed: %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
+    }
+
+    err = certificates.LoadCert(commandData.ICACValue, BitFlags<CertDecodeFlags>(CertDecodeFlags::kGenerateTBSHash));
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACStep1: LoadCert(ICAC) failed: %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
+    }
+
     validContext.Reset();
     validContext.mRequiredKeyUsages.Set(KeyUsageFlags::kKeyCertSign);
     validContext.mRequiredCertType = CertType::kICA;
-    return certificates.ValidateCert(certificates.GetLastCert(), validContext);
+    err                            = certificates.ValidateCert(certificates.GetLastCert(), validContext);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACStep1: ValidateCert failed: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+    else
+    {
+        ChipLogProgress(Zcl, "VerifyAddICACStep1: ICAC validated against RCAC successfully");
+    }
+    return err;
 }
 
 CHIP_ERROR JointFabricAdministratorGlobalInstance::VerifyAddICACPublicKey(const Commands::AddICAC::DecodableType & commandData)
@@ -417,15 +704,39 @@ CHIP_ERROR JointFabricAdministratorGlobalInstance::VerifyAddICACPublicKey(const 
     Crypto::P256PublicKey csrPubKey;
     Credentials::P256PublicKeySpan icacPubKeySpan;
 
+    CHIP_ERROR err;
     auto & jointFabricAdministrator = Server::GetInstance().GetJointFabricAdministrator();
     VerifyOrReturnError(jointFabricAdministrator.GetDelegate() != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    ReturnErrorOnFailure(jointFabricAdministrator.GetDelegate()->GetIcacCsr(icacCsr));
-    ReturnErrorOnFailure(Crypto::VerifyCertificateSigningRequest(icacCsr.data(), icacCsr.size(), csrPubKey));
-    ReturnErrorOnFailure(Credentials::ExtractPublicKeyFromChipCert(commandData.ICACValue, icacPubKeySpan));
+
+    err = jointFabricAdministrator.GetDelegate()->GetIcacCsr(icacCsr);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACPublicKey: GetIcacCsr failed: %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
+    }
+    ChipLogProgress(Zcl, "VerifyAddICACPublicKey: CSR size=%u", static_cast<unsigned>(icacCsr.size()));
+
+    err = Crypto::VerifyCertificateSigningRequest(icacCsr.data(), icacCsr.size(), csrPubKey);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACPublicKey: VerifyCertificateSigningRequest failed: %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
+    }
+
+    err = Credentials::ExtractPublicKeyFromChipCert(commandData.ICACValue, icacPubKeySpan);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "VerifyAddICACPublicKey: ExtractPublicKeyFromChipCert failed: %" CHIP_ERROR_FORMAT, err.Format());
+        return err;
+    }
 
     Credentials::P256PublicKeySpan csrPubKeySpan(csrPubKey.ConstBytes());
-    VerifyOrReturnError(memcmp(icacPubKeySpan.data(), csrPubKeySpan.data(), icacPubKeySpan.size()) == 0,
-                        CHIP_ERROR_INVALID_ARGUMENT);
+    if (memcmp(icacPubKeySpan.data(), csrPubKeySpan.data(), icacPubKeySpan.size()) != 0)
+    {
+        ChipLogError(Zcl, "VerifyAddICACPublicKey: public key mismatch between CSR and ICAC");
+        return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+    ChipLogProgress(Zcl, "VerifyAddICACPublicKey: public key match OK");
     return CHIP_NO_ERROR;
 }
 

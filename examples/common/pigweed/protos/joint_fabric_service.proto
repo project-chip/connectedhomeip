@@ -23,22 +23,63 @@ message OwnershipContext {
   bool jcm = 2; // should be set to true if jf-admin-app has to finalize the jcm process
   bytes trustedIcacPublicKeyB = 3; // see spec., JCM steps
   uint32 peerAdminJFAdminClusterEndpointId = 4;
+  // Compressed fabric id of the fabric on which JFC commissioned this node (the fabric whose
+  // credentials the node's NOC was issued under). JFA uses it to select the matching local fabric
+  // index when finalizing commissioning, instead of inferring it from its current JCM state.
+  // Required: 0 (kUndefinedCompressedFabricId) is rejected by JFA, which never guesses the fabric.
+  uint64 compressed_fabric_id = 5;
 }
 
 enum TransactionType {
   ICAC_CSR = 0;
   CROSS_SIGNED_ICAC = 1;
+  // JFA-A pushes the cross-signed ICAC and Fabric-A RCAC to JFC-B so
+  // that JFC-B can issue NOCs for Fabric-B devices being migrated to Fabric A.
+  // JFC-B acknowledges with a Response of this type once the materials are installed;
+  // response_bytes carries a 1-byte status (0 = installed, non-zero = installation failed).
+  JF_MATERIALS = 2;
+  // JFA-B tells JFC-B to discard previously received JF materials (e.g. on
+  // fail-safe expiry or commissioning abort). JFC-B acknowledges with a Response of this type
+  // once the materials are discarded; response_bytes carries a 1-byte status (0 = cleared) and
+  // request_id echoes the request.
+  CLEAR_JF_MATERIALS = 3;
+  // JFA-B asks JFC-B to issue a Fabric-A NOC from a Fabric-B device CSR so the
+  // device can be migrated into Fabric A (JCM device onboarding, AddNOC step).
+  DEVICE_NOC = 4;
 }
 
 message RequestOptions {
   TransactionType transaction_type = 1;
-  uint64 anchor_fabric_id = 2; // required only for CROSS_SIGNED_ICAC_REQUEST
+  uint64 anchor_fabric_id = 2; // required only for CROSS_SIGNED_ICAC (DEVICE_NOC derives it internally from the stored cross-signed ICAC)
+  bytes csr_bytes = 3;         // required for CROSS_SIGNED_ICAC / DEVICE_NOC: the CSR to sign
+  bytes icac_bytes = 4;        // required only for JF_MATERIALS: cross-signed ICAC (CHIP TLV)
+  bytes rcac_bytes = 5;        // required only for JF_MATERIALS: Fabric-A root CA (CHIP TLV)
+  bytes ipk_bytes = 6;         // required only for JF_MATERIALS: Fabric-A IPK epoch key 0 (16 bytes)
+  uint64 node_id = 7;          // required only for DEVICE_NOC: the device node id to embed in the NOC
+  // required for CROSS_SIGNED_ICAC / DEVICE_NOC / CLEAR_JF_MATERIALS: non-zero id chosen by JFA-B for this request.
+  // JFC-B echoes it in Response.request_id so JFA-B can match a reply to the request that produced it.
+  uint32 request_id = 8;
 }
 
 message Response {
   TransactionType transaction_type = 1;
+  // ICAC_CSR: the ICAC CSR (DER). CROSS_SIGNED_ICAC: the cross-signed ICAC (CHIP TLV).
+  // DEVICE_NOC: the device NOC (CHIP TLV). JF_MATERIALS / CLEAR_JF_MATERIALS: 1-byte status.
   bytes response_bytes = 2;
+  // For DEVICE_NOC: JFC-B also returns the JF materials it holds so JFA-B can populate the
+  // AddTrustedRootCertificate / AddNOC commands without needing a local cached copy.
+  bytes icac_bytes = 3;        // DEVICE_NOC: cross-signed ICAC (CHIP TLV)
+  bytes rcac_bytes = 4;        // DEVICE_NOC: Fabric-A root CA (CHIP TLV)
+  bytes ipk_bytes = 5;         // DEVICE_NOC: Fabric-A IPK epoch key 0 (16 bytes)
+  // CROSS_SIGNED_ICAC / DEVICE_NOC / CLEAR_JF_MATERIALS: RequestOptions.request_id of the request
+  // this reply answers. JFA-B discards a reply whose id does not match the request it is currently
+  // waiting for.
+  uint32 request_id = 6;
+  // CROSS_SIGNED_ICAC / DEVICE_NOC: 0 on success, otherwise the CHIP_ERROR value of the signing
+  // failure. On failure response_bytes and the JF materials fields are empty.
+  uint32 status = 7;
 }
+
 
 service JointFabric {
   /* JFC executes the commissioner role and JFA the administrator steps */
