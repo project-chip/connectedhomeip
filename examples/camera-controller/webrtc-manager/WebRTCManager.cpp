@@ -539,7 +539,7 @@ void WebRTCManager::OnLocalDescriptionGenerated(const std::shared_ptr<rtc::PeerC
     for (const auto & candidate : candidates)
     {
         ICECandidateInfo candidateInfo;
-        candidateInfo.candidate  = std::string(candidate);
+        candidateInfo.candidate  = candidate.candidate();
         candidateInfo.mid        = candidate.mid();
         candidateInfo.mlineIndex = -1; // libdatachannel doesn't provide mlineIndex
 
@@ -587,7 +587,7 @@ void WebRTCManager::OnLocalCandidateGathered(const std::shared_ptr<rtc::PeerConn
     }
 
     ICECandidateInfo candidateInfo;
-    candidateInfo.candidate  = std::string(candidate);
+    candidateInfo.candidate  = candidate.candidate();
     candidateInfo.mid        = candidate.mid();
     candidateInfo.mlineIndex = -1;
 
