@@ -19,12 +19,22 @@
 #include <AppMain.h>
 #include <EnergyGatewayAppCommonMain.h>
 #include <app-common/zap-generated/cluster-objects.h>
+#include <app/clusters/identify-server/IdentifyCluster.h>
 #include <app/util/endpoint-config-api.h>
+#include <data-model-providers/codegen/CodegenDataModelProvider.h>
 #include <lib/support/BitMask.h>
+#include <platform/DefaultTimerDelegate.h>
 
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
+
+namespace {
+
+DefaultTimerDelegate gIdentifyTimerDelegate;
+RegisteredServerCluster<IdentifyCluster> gIdentifyCluster(IdentifyCluster::Config(EndpointId(1), gIdentifyTimerDelegate));
+
+} // namespace
 
 // Define the chip::ArgParser command line structures for extending the command line to support the
 // energy apps
@@ -41,6 +51,8 @@ static chip::ArgParser::OptionSet sCmdLineOptions = { EnergyGatewayAppOptionHand
 void ApplicationInit()
 {
     ChipLogDetail(AppServer, "Energy Gateway App: ApplicationInit()");
+
+    VerifyOrDie(CodegenDataModelProvider::Instance().Registry().Register(gIdentifyCluster.Registration()) == CHIP_NO_ERROR);
 
     // If we are emulating Electrical Energy Tariff device type then call this
     // TODO consider how other clusters / endpoints should be used in this example app
