@@ -184,8 +184,8 @@ void ChannelManager::HandleChangeChannel(CommandResponseHelper<ChangeChannelResp
     }
     else
     {
-        response.status      = chip::app::Clusters::Channel::StatusEnum::kSuccess;
-        response.data        = chip::MakeOptional("data response"_span);
+        response.status = chip::app::Clusters::Channel::StatusEnum::kSuccess;
+        response.data   = chip::MakeOptional("data response"_span);
         SetCurrentChannel(index);
         TEMPORARY_RETURN_IGNORED helper.Success(response);
     }
