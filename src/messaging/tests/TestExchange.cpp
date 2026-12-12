@@ -257,6 +257,29 @@ TEST_F(TestExchange, GivenUpRetransmittingOnMRPSessionAfterRetransmissionsStop)
     EXPECT_TRUE(ec->HasGivenUpRetransmittingUnackedMessage());
 }
 
+TEST_F(TestExchange, NotGivenUpRetransmittingForMessageSentWithoutAckRequest)
+{
+    MockExchangeDelegate delegate;
+    delegate.mKeepExchangeAliveOnMessageReceipt = false;
+
+    auto & loopback             = GetLoopback();
+    loopback.mNumMessagesToDrop = Testing::LoopbackTransport::kUnlimitedMessageCount;
+    auto resetLoopback          = ScopeExit([&]() { loopback.Reset(); });
+
+    ExchangeContext * ec = NewUnauthenticatedExchangeToBob(&delegate);
+    ASSERT_NE(ec, nullptr);
+    ASSERT_TRUE(ec->GetSessionHandle()->AllowsMRP());
+    auto closeExchange = ScopeExit([&]() { ec->Close(); });
+
+    // The message expects a response but asks for no ack, so MRP never retransmits it.
+    EXPECT_EQ(ec->SendMessage(Protocols::SecureChannel::Id, kMsgType_TEST1,
+                              System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize),
+                              SendFlags(SendMessageFlags::kExpectResponse).Set(SendMessageFlags::kNoAutoRequestAck)),
+              CHIP_NO_ERROR);
+    EXPECT_FALSE(ec->IsWaitingForAck());
+    EXPECT_FALSE(ec->HasGivenUpRetransmittingUnackedMessage());
+}
+
 TEST_F(TestExchange, LateAckForGivenUpMessageIsRecognized)
 {
     MockExchangeDelegate delegate;

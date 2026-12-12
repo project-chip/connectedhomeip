@@ -1132,6 +1132,10 @@ TEST_F(TestCASESession, UnacknowledgedSigma2DoesNotBlockNextSigma1)
     // the responder's Sigma2 never reaches it.
     loopback.mNumMessagesToAllowBeforeDropping = 1;
     loopback.mNumMessagesToDrop                = 1000;
+    auto restoreDrops                          = ScopeExit([&]() {
+        loopback.mNumMessagesToDrop                = 0;
+        loopback.mNumMessagesToAllowBeforeDropping = 0;
+    });
 
     ExchangeContext * contextCommissioner1 = NewUnauthenticatedExchangeToBob(&pairingCommissioner1);
     EXPECT_EQ(pairingCommissioner1.EstablishSession(sessionManager, &gCommissionerFabrics,

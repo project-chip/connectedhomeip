@@ -236,10 +236,13 @@ public:
      *
      * Only sessions that use MRP track acknowledgements; on any other session
      * (e.g. TCP) a message is never "waiting for an ack", so this is false.
+     * A message sent without requesting an ack was never retransmitted, so it
+     * is false for that message too.
      */
     bool HasGivenUpRetransmittingUnackedMessage() const
     {
-        return mSession && mSession->AllowsMRP() && IsResponseExpected() && WaitingForResponseOrAck() && !IsWaitingForAck();
+        return mSession && mSession->AllowsMRP() && IsResponseExpected() && WaitingForResponseOrAck() && !IsWaitingForAck() &&
+            mFlags.Has(Flags::kFlagGivenUpMessageCounterIsValid);
     }
 
     /**
