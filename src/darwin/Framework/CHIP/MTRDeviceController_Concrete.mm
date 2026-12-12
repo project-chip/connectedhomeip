@@ -1557,7 +1557,7 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
 - (void)unitTestHoldCommissioningQueueUntil:(dispatch_semaphore_t)semaphore
 {
-    [self unitTestHoldCommissioningQueueUntil:semaphore whenHolding:^{}];
+    [self unitTestHoldCommissioningQueueUntil:semaphore whenHolding:^ {}];
 }
 
 - (void)unitTestHoldCommissioningQueueUntil:(dispatch_semaphore_t)semaphore whenHolding:(dispatch_block_t)holding
