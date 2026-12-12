@@ -20,6 +20,7 @@
 #include <app/ConcreteAttributePath.h>
 #include <app/MessageDef/StatusIB.h>
 #include <app/ReadClient.h>
+#include <app/clusters/time-synchronization-server/TimeSyncDataProvider.h>
 #include <app/clusters/time-synchronization-server/TimeSynchronizationCluster.h>
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <app/server-cluster/testing/AttributeTesting.h>
@@ -35,6 +36,8 @@
 #include <credentials/FabricTable.h>
 #include <credentials/PersistentStorageOpCertStore.h>
 #include <lib/core/CancelableOperation.h>
+#include <lib/core/TLV.h>
+#include <lib/support/DefaultStorageKeyAllocator.h>
 #include <lib/support/Defer.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <protocols/interaction_model/Constants.h>
@@ -113,6 +116,35 @@ struct TestTimeSynchronizationCluster : public ::testing::Test
                                                           .platformManager        = testContext.GetPlatformManager(),
                                                           .interactionModelEngine = testContext.GetInteractionModelEngine() };
 };
+
+// TLV control byte for an anonymous-tagged UTF-8 string whose length is encoded in one byte.
+constexpr uint8_t kAnonymousUtf8String1ByteLength = 0x0c;
+
+// Serializes `entries` copies of `element` into an anonymous TLV array, then overwrites the
+// array's end-of-container byte with a string control byte, so the record ends before that
+// element's length field. Walking the array to its end fails on the truncated element, while
+// reading one element at a time still yields every entry that precedes it. That is what a
+// clipped or corrupted persisted list looks like.
+template <typename T>
+CHIP_ERROR EncodeTruncatedArray(MutableByteSpan & record, size_t entries, const T & element)
+{
+    TLV::TLVWriter writer;
+    TLV::TLVType outerType;
+
+    writer.Init(record.data(), static_cast<uint32_t>(record.size()));
+    ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Array, outerType));
+    for (size_t i = 0; i < entries; i++)
+    {
+        ReturnErrorOnFailure(element.Encode(writer, TLV::AnonymousTag()));
+    }
+    ReturnErrorOnFailure(writer.EndContainer(outerType));
+
+    const size_t written = writer.GetLengthWritten();
+    VerifyOrReturnError(written > 0, CHIP_ERROR_INTERNAL);
+    record.reduce_size(written);
+    record.data()[written - 1] = kAnonymousUtf8String1ByteLength;
+    return CHIP_NO_ERROR;
+}
 
 } // namespace
 
@@ -593,4 +625,68 @@ TEST_F(TestTimeSynchronizationCluster, SetUTCTimeCancelsPlatformTimeRequest)
     Granularity::TypeInfo::DecodableType granularity{};
     EXPECT_EQ(tester.ReadAttribute(Granularity::Id, granularity), CHIP_NO_ERROR);
     EXPECT_EQ(granularity, GranularityEnum::kMillisecondsGranularity);
+}
+
+// A persisted Time Zone list holding more entries than the caller's array, with a truncated
+// element at the end, has to be rejected without writing past that array.
+TEST_F(TestTimeSynchronizationCluster, LoadTimeZoneBoundsStoredList)
+{
+    constexpr size_t kStoredEntries = CHIP_CONFIG_TIME_ZONE_LIST_MAX_SIZE + 2;
+
+    TestPersistentStorageDelegate storage;
+    TimeSyncDataProvider provider;
+    provider.Init(storage);
+
+    // Small field values keep the record inside the provider's load buffer; non-zero ones make an
+    // entry written past the end of the list visible in the guard slot below.
+    Structs::TimeZoneStruct::Type timeZone;
+    timeZone.offset  = 1;
+    timeZone.validAt = 1;
+
+    uint8_t buffer[kStoredEntries * 32 + 8];
+    MutableByteSpan record(buffer);
+    ASSERT_SUCCESS(EncodeTruncatedArray(record, kStoredEntries, timeZone));
+    ASSERT_SUCCESS(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::TSTimeZone().KeyName(), record.data(),
+                                           static_cast<uint16_t>(record.size())));
+
+    // One slot more than the list handed to the provider. In the cluster the bytes after the
+    // array belong to the next member, so the overrun is checked here on a slot the test owns.
+    TimeSyncDataProvider::TimeZoneStore store[CHIP_CONFIG_TIME_ZONE_LIST_MAX_SIZE + 1] = {};
+
+    Span<TimeSyncDataProvider::TimeZoneStore> list(store, CHIP_CONFIG_TIME_ZONE_LIST_MAX_SIZE);
+    TimeSyncDataProvider::TimeZoneObj timeZoneObj{ list, 0 };
+    EXPECT_EQ(provider.LoadTimeZone(timeZoneObj), CHIP_ERROR_TLV_UNDERRUN);
+    EXPECT_EQ(timeZoneObj.validSize, 0u);
+    EXPECT_EQ(store[CHIP_CONFIG_TIME_ZONE_LIST_MAX_SIZE].timeZone.offset, 0);
+    EXPECT_EQ(store[CHIP_CONFIG_TIME_ZONE_LIST_MAX_SIZE].timeZone.validAt, 0u);
+}
+
+// Same for the persisted DST Offset list.
+TEST_F(TestTimeSynchronizationCluster, LoadDSTOffsetBoundsStoredList)
+{
+    constexpr size_t kStoredEntries = CHIP_CONFIG_DST_OFFSET_LIST_MAX_SIZE + 2;
+
+    TestPersistentStorageDelegate storage;
+    TimeSyncDataProvider provider;
+    provider.Init(storage);
+
+    Structs::DSTOffsetStruct::Type dstOffset;
+    dstOffset.offset        = 1;
+    dstOffset.validStarting = 1;
+    dstOffset.validUntil.SetNull();
+
+    uint8_t buffer[kStoredEntries * 32 + 8];
+    MutableByteSpan record(buffer);
+    ASSERT_SUCCESS(EncodeTruncatedArray(record, kStoredEntries, dstOffset));
+    ASSERT_SUCCESS(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::TSDSTOffset().KeyName(), record.data(),
+                                           static_cast<uint16_t>(record.size())));
+
+    Structs::DSTOffsetStruct::Type store[CHIP_CONFIG_DST_OFFSET_LIST_MAX_SIZE + 1] = {};
+
+    DataModel::List<Structs::DSTOffsetStruct::Type> list(store, CHIP_CONFIG_DST_OFFSET_LIST_MAX_SIZE);
+    TimeSyncDataProvider::DSTOffsetObj dstOffsetObj{ list, 0 };
+    EXPECT_EQ(provider.LoadDSTOffset(dstOffsetObj), CHIP_ERROR_TLV_UNDERRUN);
+    EXPECT_EQ(dstOffsetObj.validSize, 0u);
+    EXPECT_EQ(store[CHIP_CONFIG_DST_OFFSET_LIST_MAX_SIZE].offset, 0);
+    EXPECT_EQ(store[CHIP_CONFIG_DST_OFFSET_LIST_MAX_SIZE].validStarting, 0u);
 }
