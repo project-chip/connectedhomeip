@@ -2087,8 +2087,19 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
         // A device that answered Busy is reachable until the wait it asked
         // for is over.
-        if (self->_busyWaitEndTime != nil && [self->_busyWaitEndTime timeIntervalSinceNow] > 0) {
+        NSTimeInterval busyWaitRemaining = [self->_busyWaitEndTime timeIntervalSinceNow];
+        if (self->_busyWaitEndTime != nil && busyWaitRemaining > 0) {
             MTR_LOG("%@ still not subscribed, but waiting until %@ as the device asked; not marking it unreachable", self, self->_busyWaitEndTime);
+            // Check again when the wait is over, unless a subscription is up by then.
+            mtr_weakify(self);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(busyWaitRemaining * NSEC_PER_SEC)), self.queue, ^{
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_markDeviceAsUnreachableIfNeverSubscribed busy-wait recheck called back with nil MTRDevice"));
+
+                if (!HaveSubscriptionEstablishedRightNow(self->_internalDeviceState)) {
+                    [self _markDeviceAsUnreachableIfNeverSubscribed];
+                }
+            });
             return;
         }
 
