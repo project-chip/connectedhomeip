@@ -414,6 +414,39 @@ function cirquetest_run_test() {
     trap - EXIT INT TERM
     __cirquetest_clean_flask "$timed_out"
 
+    # If CIRQUE_PCAP_DIR is set to a separate directory, stage pcaps and key files
+    # into DEVICE_LOG_DIR so flow_visualizer sees both captures and container logs.
+    if [[ -n "${CIRQUE_PCAP_DIR:-}" && -d "$CIRQUE_PCAP_DIR" ]]; then
+        local pcap_real log_real
+        pcap_real=$(cd "$CIRQUE_PCAP_DIR" >/dev/null 2>&1 && pwd -P)
+        log_real=$(cd "$DEVICE_LOG_DIR" >/dev/null 2>&1 && pwd -P)
+        if [[ -n "$pcap_real" && "$pcap_real" != "$log_real" ]]; then
+            local f
+            for f in "$CIRQUE_PCAP_DIR"/*.pcap \
+                "$CIRQUE_PCAP_DIR/thread_network_key.txt" \
+                "$CIRQUE_PCAP_DIR/ieee802154_keys" \
+                "$CIRQUE_PCAP_DIR/matter_session_keys.txt"; do
+                if [[ -f "$f" ]]; then
+                    cp -f "$f" "$DEVICE_LOG_DIR/"
+                fi
+            done
+        fi
+    fi
+
+    # Generate interactive cross-layer flow visualizer HTML & JSON trace
+    if PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}" \
+        timeout --kill-after=15s "${CIRQUE_FLOW_VISUALIZER_TIMEOUT:-120}s" \
+        python3 -m cirque.pcap.flow_visualizer --pcap-dir "$DEVICE_LOG_DIR" \
+        --output "$DEVICE_LOG_DIR/cirque_flow_visualization.html" \
+        --json-output "$DEVICE_LOG_DIR/cirque_flow_trace.json" \
+        --plugin "$TEST_DIR/mcp/matter_flow_plugin.py" \
+        --require-non-empty >/dev/null; then
+        echo "Flow visualizer generated at $DEVICE_LOG_DIR/cirque_flow_visualization.html"
+    else
+        echo "Flow visualizer FAILED (plugin: $TEST_DIR/mcp/matter_flow_plugin.py); see stderr above" >&2
+    fi
+    chmod -R a+rX "$LOG_DIR/$CURRENT_TEST" 2>/dev/null || true
+
     # After test finished, the container is preserved and networks will not be deleted
     # when running locally, which aids debugging, while CI sets CLEANUP_DOCKER_FOR_CI=1.
     if [[ "$CLEANUP_DOCKER_FOR_CI" = "1" ]]; then

@@ -579,6 +579,232 @@ class TestCHIPTestBase(unittest.TestCase):
                 mock.call("dev-00000000-xxxx", "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True),
             )
 
+    def test_save_device_logs_saves_primary_logs_before_optional_exports(self):
+        home = self._make_home()
+        home.non_ap_devices = [{"id": "dev-00000000-xxxx", "type": "android_emulator"}]
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"DEVICE_LOG_DIR": tmpdir}), \
+                mock.patch.object(home, "_save_thread_network_keys", side_effect=self.mod._TestTerminated):
+            with self.assertRaises(self.mod._TestTerminated):
+                home.save_device_logs(deadline=None)
+            saved_logs = list(Path(tmpdir).glob("android_emulator-*-dev-0000.log"))
+            self.assertEqual(len(saved_logs), 1)
+            self.assertIn(b"ready for action", saved_logs[0].read_bytes())
+
+    def test_save_thread_network_keys_bounds_timeout_and_omits_default_key_on_failure(self):
+        home = self._make_home()
+        home.thread_devices = [{"id": "dev-00000000-xxxx", "type": "ThreadBorderRouter"}]
+        home._cleanup_deadline = time.monotonic() + 3.0
+        seen_timeouts = []
+
+        def _failing_exec(device_id, cmd, **kwargs):
+            seen_timeouts.append(kwargs.get("timeout"))
+            raise RuntimeError("ot-ctl failed")
+
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_failing_exec):
+            # Provide a fake cirque.pcap.thread_keys module if cirque isn't on sys.path.
+            fake_thread_keys = mock.MagicMock()
+            fake_thread_keys.parse_ot_ctl_output.return_value = {}
+            with mock.patch.dict(
+                sys.modules,
+                {
+                    "cirque": mock.MagicMock(),
+                    "cirque.pcap": mock.MagicMock(),
+                    "cirque.pcap.thread_keys": fake_thread_keys,
+                },
+            ), self.assertLogs(home.logger, level="WARNING") as logs:
+                home._save_thread_network_keys(tmpdir)
+
+            self.assertEqual(len(seen_timeouts), 1)
+            self.assertIsNotNone(seen_timeouts[0])
+            self.assertLessEqual(seen_timeouts[0], 3.0)
+            fake_thread_keys.write_thread_key_files.assert_not_called()
+            self.assertFalse((Path(tmpdir) / "thread_network_key.txt").exists())
+            self.assertIn("Failed to query Thread active dataset", "\n".join(logs.output))
+
+    def test_execute_device_cmd_with_none_logger_succeeds(self):
+        home = self._make_home()
+        home.logger = None
+        self.state["device_cmd_response"] = {"return_code": 0, "output": "ok\n"}
+        ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok")
+        self.assertEqual(ret["return_code"], 0)
+
+    def test_save_device_logs_skips_optional_collection_under_deadline(self):
+        home = self._make_home()
+        home.non_ap_devices = [{"id": "dev-00000000-xxxx", "type": "android_emulator"}]
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"DEVICE_LOG_DIR": tmpdir}), \
+                mock.patch.object(home, "_save_thread_network_keys") as keys_mock:
+            home.save_device_logs(deadline=time.monotonic() + 5.0)
+            keys_mock.assert_not_called()
+
+            home.save_device_logs(deadline=None)
+            keys_mock.assert_called_once_with(tmpdir)
+
+    def test_save_thread_network_keys_skips_none_thread_capability(self):
+        home = self._make_home()
+        home.thread_devices = []
+        home.non_ap_devices = [
+            {"id": "dev-none-0001", "type": "CHIPEndDevice", "capability": {"Thread": None}},
+            {"id": "dev-real-0002", "type": "CHIPEndDevice", "capability": {"Thread": {}}},
+        ]
+        queried_ids = []
+
+        def _record_exec(device_id, cmd, **kwargs):
+            queried_ids.append(device_id)
+            return {"return_code": 0, "output": ""}
+
+        fake_thread_keys = mock.MagicMock()
+        fake_thread_keys.parse_ot_ctl_output.return_value = {}
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_record_exec), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+        ):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual(queried_ids, ["dev-real-0002"])
+
+    def test_save_thread_network_keys_exports_active_dataset(self):
+        home = self._make_home()
+        home.thread_devices = [
+            {"id": "dev-tbr-0001", "type": "ThreadBorderRouter", "capability": {"Thread": {}}},
+        ]
+        executed = []
+        active_output = (
+            "0e080000000000010000\n"
+            "Active Timestamp: 1\n"
+            "Channel: 15\n"
+            "Network Key: 00112233445566778899aabbccddeeff\n"
+            "Ext PAN ID: dead00beef00cafe\n"
+            "PAN ID: 0x1234\n"
+            "Done\n"
+        )
+
+        def _exec_active(device_id, cmd, **kwargs):
+            executed.append((device_id, cmd))
+            return {"return_code": 0, "output": active_output}
+
+        fake_thread_keys = mock.MagicMock()
+        fake_thread_keys.parse_ot_ctl_output.return_value = {
+            "network_key": "00112233445566778899aabbccddeeff",
+            "pan_id": "0x1234",
+            "ext_pan_id": "dead00beef00cafe",
+            "channel": 15,
+            "dataset_tlvs_hex": "0e080000000000010000",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_exec_active), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+        ):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual(len(executed), 1)
+        self.assertEqual(executed[0][0], "dev-tbr-0001")
+        self.assertIn("ot-ctl dataset active", executed[0][1])
+        self.assertNotIn("networkkey", executed[0][1])
+        fake_thread_keys.parse_ot_ctl_output.assert_called_once_with(active_output)
+        fake_thread_keys.write_thread_key_files.assert_called_once_with(
+            tmpdir,
+            network_key="00112233445566778899aabbccddeeff",
+            pan_id="0x1234",
+            ext_pan_id="dead00beef00cafe",
+            channel=15,
+            dataset_tlvs_hex="0e080000000000010000",
+        )
+
+    def test_save_thread_network_keys_prefers_tbr_and_omits_networkkey_fallback(self):
+        home = self._make_home()
+        # List an uncommissioned CHIPEndDevice before the commissioned ThreadBorderRouter.
+        home.thread_devices = [
+            {"id": "dev-end-0001", "type": "CHIPEndDevice", "capability": {"Thread": {}}},
+            {"id": "dev-tbr-0002", "type": "ThreadBorderRouter", "capability": {"Thread": {}}},
+        ]
+        executed = []
+
+        def _exec_cmd(device_id, cmd, **kwargs):
+            executed.append((device_id, cmd))
+            if device_id == "dev-end-0001":
+                # Simulate an uncommissioned node: no active dataset, only a random networkkey if queried.
+                if "networkkey" in cmd:
+                    return {"return_code": 0, "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nDone\n"}
+                return {"return_code": 0, "output": ""}
+            return {
+                "return_code": 0,
+                "output": "Network Key: 00112233445566778899aabbccddeeff\nPAN ID: 0x1234\nDone\n",
+            }
+
+        def _parse_output(raw_out):
+            if "00112233445566778899aabbccddeeff" in raw_out:
+                return {"network_key": "00112233445566778899aabbccddeeff", "pan_id": "0x1234"}
+            if "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" in raw_out:
+                return {"network_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+            return {}
+
+        fake_thread_keys = mock.MagicMock()
+        fake_thread_keys.parse_ot_ctl_output.side_effect = _parse_output
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_exec_cmd), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+        ):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual([dev_id for dev_id, _ in executed], ["dev-tbr-0002"])
+        self.assertNotIn("networkkey", executed[0][1])
+        fake_thread_keys.write_thread_key_files.assert_called_once_with(
+            tmpdir,
+            network_key="00112233445566778899aabbccddeeff",
+            pan_id="0x1234",
+            ext_pan_id="",
+            channel=None,
+            dataset_tlvs_hex="",
+        )
+
+        # Also verify an uncommissioned end device alone never triggers a networkkey fallback export.
+        executed.clear()
+        fake_thread_keys.write_thread_key_files.reset_mock()
+        home.thread_devices = [
+            {"id": "dev-end-0001", "type": "CHIPEndDevice", "capability": {"Thread": {}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
+                mock.patch.object(home, "execute_device_cmd", side_effect=_exec_cmd), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+        ), self.assertLogs(home.logger, level="WARNING"):
+            home._save_thread_network_keys(tmpdir)
+
+        self.assertEqual([dev_id for dev_id, _ in executed], ["dev-end-0001"])
+        self.assertNotIn("networkkey", executed[0][1])
+        fake_thread_keys.write_thread_key_files.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
