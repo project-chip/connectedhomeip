@@ -71,6 +71,7 @@ CHIP_ERROR DeviceControllerFactory::Init(FactoryInitParams params)
     mEnableServerInteractions  = params.enableServerInteractions;
     mEnableTCPServer           = params.enableTCPServer;
     mPreventDnssdPortOverwrite = params.preventDnssdPortOverwrite;
+    mEnforceUdpSizeLimit       = params.enforceUdpSizeLimit;
     mDataModelProvider         = params.dataModelProvider;
 
     // Initialize the system state. Note that it is left in a somewhat
@@ -100,6 +101,7 @@ CHIP_ERROR DeviceControllerFactory::ReinitSystemStateIfNecessary()
     params.enableServerInteractions  = mEnableServerInteractions;
     params.enableTCPServer           = mEnableTCPServer;
     params.preventDnssdPortOverwrite = mPreventDnssdPortOverwrite;
+    params.enforceUdpSizeLimit       = mEnforceUdpSizeLimit;
     params.groupDataProvider         = mSystemState->GetGroupDataProvider();
     params.sessionKeystore           = mSystemState->GetSessionKeystore();
     params.fabricTable               = mSystemState->Fabrics();
@@ -180,6 +182,7 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
         stateParams.transportMgr->Init(Transport::UdpListenParameters(stateParams.udpEndPointManager)
                                            .SetAddressType(Inet::IPAddressType::kIPv6)
                                            .SetListenPort(params.listenPort)
+                                           .SetEnforceMessageSizeLimit(params.enforceUdpSizeLimit)
 #if INET_CONFIG_ENABLE_IPV4
                                            ,
                                        //
@@ -188,7 +191,8 @@ CHIP_ERROR DeviceControllerFactory::InitSystemState(FactoryInitParams params)
                                        //
                                        Transport::OptionalTransport(Transport::UdpListenParameters(stateParams.udpEndPointManager)
                                                                         .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                                        .SetListenPort(params.listenPort))
+                                                                        .SetListenPort(params.listenPort)
+                                                                        .SetEnforceMessageSizeLimit(params.enforceUdpSizeLimit))
 #endif
 #if CONFIG_NETWORK_LAYER_BLE
                                            ,

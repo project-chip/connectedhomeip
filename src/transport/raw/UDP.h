@@ -86,12 +86,25 @@ public:
         return *this;
     }
 
+    /**
+     * Drop received messages larger than the spec limit (kMaxUDPMessageSizeBytes). Enabled by default;
+     * a controller can disable it to accept oversized messages from non-compliant devices.
+     */
+    bool GetEnforceMessageSizeLimit() const { return mEnforceMessageSizeLimit; }
+    UdpListenParameters & SetEnforceMessageSizeLimit(bool enforce)
+    {
+        mEnforceMessageSizeLimit = enforce;
+
+        return *this;
+    }
+
 private:
     Inet::EndPointManager<Inet::UDPEndPoint> * mEndPointManager;   ///< Associated endpoint factory
     Inet::IPAddressType mAddressType = Inet::IPAddressType::kIPv6; ///< type of listening socket
     uint16_t mListenPort             = CHIP_PORT;                  ///< UDP listen port
     Inet::InterfaceId mInterfaceId   = Inet::InterfaceId::Null();  ///< Interface to listen on
     void * mNativeParams             = nullptr;
+    bool mEnforceMessageSizeLimit    = true; ///< Drop received messages larger than kMaxUDPMessageSizeBytes
 };
 
 /** Implements a transport using UDP. */
@@ -123,6 +136,9 @@ public:
     /// Returns the bound port, or 0 if the transport is not initialized.
     uint16_t GetBoundPort();
 
+    /// Returns true if received messages larger than kMaxUDPMessageSizeBytes are dropped.
+    bool IsMessageSizeLimitEnforced() const { return mEnforceMessageSizeLimit; }
+
     /**
      * Close the open endpoint without destroying the object
      */
@@ -153,6 +169,7 @@ private:
     Inet::UDPEndPointHandle mUDPEndPoint;                                 ///< UDP socket used by the transport
     Inet::IPAddressType mUDPEndpointType = Inet::IPAddressType::kUnknown; ///< Socket listening type
     State mState                         = State::kNotReady;              ///< State of the UDP transport
+    bool mEnforceMessageSizeLimit        = true; ///< Drop received messages larger than kMaxUDPMessageSizeBytes
 };
 
 } // namespace Transport
