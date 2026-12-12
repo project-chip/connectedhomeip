@@ -48,6 +48,11 @@ void WaterHeaterManagementDelegate::SetWaterHeaterManufacturer(WaterHeaterManufa
     mpWaterHeaterManufacturer = &WaterHeaterManufacturer;
 }
 
+void WaterHeaterManagementDelegate::SetWaterTemperatureObserver(WaterTemperatureObserver * observer)
+{
+    mpWaterTemperatureObserver = observer;
+}
+
 /*********************************************************************************
  *
  * Methods implementing the WaterHeaterManagement::Delegate interace
@@ -308,8 +313,7 @@ int16_t WaterHeaterManagementDelegate::GetActiveTargetWaterTemperature() const
     // target temperature.
     // Note, in practise the actual heating is likely to be controlled by the thermostat's occupiedHeatingSetpoint most of the
     // time, and the TemporarySetpoint (if not null) would be overiding the thermostat's occupiedHeatingSetpoint.
-    // However, this code doesn't rely upon the thermostat cluster.
-    // TODO: Implement Thermostat Cluster temperature handling. It's mandatory to be spec conformant.
+    // mTargetWaterTemperature is the thermostat's occupiedHeatingSetpoint.
     int16_t targetTemperature = (mBoostState == BoostStateEnum::kActive && mBoostTemporarySetpoint.HasValue())
         ? mBoostTemporarySetpoint.Value()
         : mTargetWaterTemperature;
@@ -343,6 +347,11 @@ void WaterHeaterManagementDelegate::SetWaterTemperature(int16_t waterTemperature
 {
     mWaterTemperature = waterTemperature;
 
+    if (mpWaterTemperatureObserver != nullptr)
+    {
+        mpWaterTemperatureObserver->OnWaterTemperatureChanged(mWaterTemperature);
+    }
+
     if (mpWaterHeaterMgmtInstance != nullptr && mpWaterHeaterMgmtInstance->HasFeature(Feature::kTankPercent))
     {
         // Recalculate the tankPercentage as the waterTemperature has changed
@@ -357,6 +366,11 @@ void WaterHeaterManagementDelegate::SetTargetWaterTemperature(int16_t targetWate
 {
     mTargetWaterTemperature = targetWaterTemperature;
 
+    if (mpWaterTemperatureObserver != nullptr)
+    {
+        mpWaterTemperatureObserver->OnTargetWaterTemperatureChanged(mTargetWaterTemperature);
+    }
+
     // See if the heat needs to be turned on or off
     ChangeHeatingIfNecessary();
 }
@@ -366,6 +380,11 @@ void WaterHeaterManagementDelegate::DrawOffHotWater(Percent percentageReplaced, 
     // First calculate the new average water temperature
     mWaterTemperature = static_cast<int16_t>(
         (mWaterTemperature * (100 - percentageReplaced) + replacedWaterTemperature * percentageReplaced) / 100);
+
+    if (mpWaterTemperatureObserver != nullptr)
+    {
+        mpWaterTemperatureObserver->OnWaterTemperatureChanged(mWaterTemperature);
+    }
 
     // Replaces percentageReplaced% of the water in the tank with water of a temperature replacedWaterTemperature
     // Only supported if the kTankPercent feature is supported.
