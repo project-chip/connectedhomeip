@@ -157,3 +157,5 @@ dependencies {
 repositories {
     mavenCentral()
 }
+
+apply from: '../../cirque-coverage.gradle'

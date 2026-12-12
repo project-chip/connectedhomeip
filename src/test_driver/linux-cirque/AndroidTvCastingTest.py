@@ -32,7 +32,7 @@ from cirque.nodes.androiddockernode import UiAutomatorHelper
 from helper.AndroidCirqueTestBase import (DEFAULT_ANDROID_RUNNER_IMAGE, DEFAULT_BOOT_TIMEOUT_SEC, DEFAULT_CIRQUE_URL,
                                           DEFAULT_COMMISSION_TIMEOUT_SEC, AndroidCirqueTestBase, check_android_preconditions)
 from helper.CHIPTestBase import TestResult
-from helper.paths import CHIP_REPO_STR
+from helper.paths import CHIP_REPO_STR, android_out_dir
 
 logger = logging.getLogger('AndroidTvCastingTest')
 logger.setLevel(logging.INFO)
@@ -48,14 +48,14 @@ TEST_WIFI_PSK = 'ChipWiFiPassword123'
 ANDROID_BOOT_TIMEOUT_SEC = DEFAULT_BOOT_TIMEOUT_SEC
 ANDROID_COMMISSION_TIMEOUT_SEC = DEFAULT_COMMISSION_TIMEOUT_SEC
 
-TV_APP_APK_PATH = os.path.join(
-    CHIP_REPO_STR, 'out', 'android-x64-tv-server', 'platform-app', 'outputs', 'apk', 'debug', 'platform-app-debug.apk'
+TV_APP_APK_PATH = str(
+    android_out_dir('android-x64-tv-server') / 'platform-app' / 'outputs' / 'apk' / 'debug' / 'platform-app-debug.apk'
 )
-CONTENT_APP_APK_PATH = os.path.join(
-    CHIP_REPO_STR, 'out', 'android-x64-tv-server', 'content-app', 'outputs', 'apk', 'debug', 'content-app-debug.apk'
+CONTENT_APP_APK_PATH = str(
+    android_out_dir('android-x64-tv-server') / 'content-app' / 'outputs' / 'apk' / 'debug' / 'content-app-debug.apk'
 )
-CASTING_APP_APK_PATH = os.path.join(
-    CHIP_REPO_STR, 'out', 'android-x64-tv-casting-app', 'outputs', 'apk', 'debug', 'app-debug.apk'
+CASTING_APP_APK_PATH = str(
+    android_out_dir('android-x64-tv-casting-app') / 'outputs' / 'apk' / 'debug' / 'app-debug.apk'
 )
 ANDROID_RUNNER_IMAGE = DEFAULT_ANDROID_RUNNER_IMAGE
 

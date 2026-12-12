@@ -65,5 +65,6 @@ pw_python_package("build_examples") {
     "test.py",
     "test_glob_matcher.py",
     "build/test_target.py",
+    "builders/test_android.py",
   ]
 }

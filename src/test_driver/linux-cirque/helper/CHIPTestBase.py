@@ -31,6 +31,7 @@ from urllib.parse import urljoin
 
 import requests
 import urllib3
+from helper.paths import CHIP_REPO_STR
 
 # Upper bound for a single request to the Cirque service. Generous enough for
 # the controller scripts run through device_cmd, but avoids hanging forever if
@@ -41,6 +42,38 @@ REQUEST_TIMEOUT_SEC = 600
 CLEANUP_TOTAL_TIMEOUT_SEC = 25
 # Minimum time reserved within CLEANUP_TOTAL_TIMEOUT_SEC for destroy_home().
 DESTROY_HOME_TIMEOUT_SEC = 10
+
+
+# Keep gdb crash backtraces while allowing inferiors to handle SIGTERM and
+# flush gcov .gcda files when CHIPCirqueDaemon broadcasts SIGTERM on teardown.
+GDB_SIGTERM_PASSTHROUGH_FLAGS = (
+    '-ex "handle SIGTERM nostop noprint pass" '
+    '-ex "python import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)"'
+)
+
+_DAEMON_RUN_PREFIX = "CHIPCirqueDaemon.py -- run "
+
+
+def _apply_gdb_sigterm_passthrough(cmd: str) -> str:
+    """Injects SIGTERM pass-through flags into daemon gdb launches before `-ex run`."""
+    if not cmd.startswith(_DAEMON_RUN_PREFIX):
+        return cmd
+    rest = cmd[len(_DAEMON_RUN_PREFIX):]
+    if not rest.startswith("gdb ") or "handle SIGTERM" in rest or " -ex run" not in rest:
+        return cmd
+    return _DAEMON_RUN_PREFIX + rest.replace(" -ex run", f" {GDB_SIGTERM_PASSTHROUGH_FLAGS} -ex run", 1)
+
+
+def _gcov_env_prefix() -> str:
+    """Returns an `env ... ` prefix when GCOV_PREFIX is explicitly set in the environment."""
+    gcov_prefix = os.environ.get("GCOV_PREFIX", "").strip()
+    if not gcov_prefix:
+        return ""
+    parts = [f"GCOV_PREFIX={shlex.quote(gcov_prefix)}"]
+    gcov_strip = os.environ.get("GCOV_PREFIX_STRIP", "").strip()
+    if gcov_strip:
+        parts.append(f"GCOV_PREFIX_STRIP={shlex.quote(gcov_strip)}")
+    return f"env {' '.join(parts)} "
 
 
 class _RequestDeadlineExceeded(requests.exceptions.Timeout):
@@ -248,17 +281,40 @@ class CHIPVirtualHome:
             raise requests.exceptions.JSONDecodeError(exc.msg, exc.doc, exc.pos) from exc
 
     def execute_device_cmd(self, device_id: str, cmd: str, stream: bool = False, *, check: bool = False,
-                           check_description: str | None = None,
-                           timeout: float = REQUEST_TIMEOUT_SEC) -> dict | requests.Response:
-        """Execute a device command, optionally requiring a successful exit status."""
+                           check_description: str | None = None, log_output: bool = True,
+                           timeout: float | None = None,
+                           forward_gcov_env: bool | None = None) -> dict | requests.Response:
+        """Execute a device command, optionally requiring a successful exit status.
+
+        When ``CIRQUE_COVERAGE=1``, daemon ``gdb`` launches receive
+        ``GDB_SIGTERM_PASSTHROUGH_FLAGS`` so crash backtraces are preserved while
+        SIGTERM still flushes ``.gcda`` files.
+
+        When ``GCOV_PREFIX`` (and optionally ``GCOV_PREFIX_STRIP``) is explicitly
+        set in the environment, it is forwarded via ``env`` (preserving Docker
+        ``container.exec_run`` no-shell argv semantics) for
+        ``CHIPCirqueDaemon.py -- run`` launches, commands referencing
+        ``CHIP_REPO_STR``, or when ``forward_gcov_env=True``. Set
+        ``forward_gcov_env=False`` to opt out.
+        """
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
-        self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
+        if os.environ.get("CIRQUE_COVERAGE") == "1":
+            cmd = _apply_gdb_sigterm_passthrough(cmd)
+        gcov_env = _gcov_env_prefix()
+        if gcov_env and "GCOV_PREFIX=" not in cmd and forward_gcov_env is not False:
+            if cmd.startswith(_DAEMON_RUN_PREFIX):
+                cmd = f"{_DAEMON_RUN_PREFIX}{gcov_env}{cmd[len(_DAEMON_RUN_PREFIX):]}"
+            elif forward_gcov_env is True or CHIP_REPO_STR in cmd:
+                cmd = f"{gcov_env}{cmd}"
+        if self.logger is not None:
+            self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
+        req_timeout = REQUEST_TIMEOUT_SEC if timeout is None else timeout
         ret = requests.get(self._build_request_url('device_cmd', [self.home_id, device_id, cmd]),
                            params={'stream': stream},
                            stream=stream,
                            # A streamed response is read by the caller for as long as it needs.
-                           timeout=(timeout, None) if stream else timeout)
+                           timeout=(req_timeout, None) if stream else req_timeout)
         if stream:
             return ret
 
@@ -266,15 +322,22 @@ class CHIPVirtualHome:
         command_ret_code = ret_struct.get('return_code', None)
         if command_ret_code is None:
             # could be 0
-            self.logger.error("cannot get command return code")
+            if self.logger is not None:
+                self.logger.error("cannot get command return code")
             raise Exception("cannot get command return code")
-        self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
+        if self.logger is not None:
+            self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
         command_output = ret_struct.get('output', None)
         if command_output is None:
             # could be empty string
-            self.logger.error("cannot get command output")
+            if self.logger is not None:
+                self.logger.error("cannot get command output")
             raise Exception("cannot get command output")
-        self.logger.info("command output: \n%s", ret_struct.get('output', ''))
+        if self.logger is not None:
+            if log_output:
+                self.logger.info("command output: \n%s", command_output)
+            else:
+                self.logger.info("command output: <%d bytes omitted>", len(command_output))
         if check:
             label = check_description if check_description is not None else f"Command {cmd!r}"
             self.assertEqual(
@@ -559,8 +622,10 @@ class CHIPVirtualHome:
         timestamp = int(time.time())
         log_dir = os.environ.get("DEVICE_LOG_DIR")
         if log_dir is not None and not os.path.exists(log_dir):
-            os.makedirs("logs")
+            os.makedirs(log_dir, exist_ok=True)
 
+        # Save primary device logs first so a SIGTERM (_TestTerminated) during
+        # optional coverage export never drops device logs.
         for device in self.non_ap_devices:
             if deadline is not None and time.monotonic() >= deadline:
                 if self.logger is not None:
