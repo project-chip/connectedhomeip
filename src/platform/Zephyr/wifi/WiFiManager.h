@@ -173,10 +173,10 @@ public:
     static constexpr uint16_t kRouterSolicitationIntervalMs        = 4000;
     static constexpr uint16_t kMaxInitialRouterSolicitationDelayMs = 1000;
     static constexpr uint8_t kRouterSolicitationMaxCount           = 3;
-    static constexpr uint32_t kConnectionRecoveryMinIntervalMs     = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_MINIMUM_INTERVAL;
-    static constexpr uint32_t kConnectionRecoveryMaxIntervalMs     = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_MAXIMUM_INTERVAL;
-    static constexpr uint32_t kConnectionRecoveryJitterMs          = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_JITTER;
-    static constexpr uint32_t kConnectionRecoveryMaxRetries        = CONFIG_CHIP_WIFI_CONNECTION_RECOVERY_MAX_RETRIES_NUMBER;
+    // Join-failure retry backoff: 1s, 2s, 4s, 8s, 16s, then capped at 32s.
+    static constexpr uint32_t kConnectionRecoveryMinIntervalMs = 1000;
+    static constexpr uint32_t kConnectionRecoveryMaxIntervalMs = 32000;
+    static constexpr uint32_t kConnectionRecoveryMaxRetries    = 0; // 0 = retry indefinitely at the max interval
 
     CHIP_ERROR Init();
     CHIP_ERROR Scan(const ByteSpan & ssid, ScanResultCallback resultCallback, ScanDoneCallback doneCallback,
@@ -239,16 +239,9 @@ private:
     static void IPv6AddressChangeHandler(const void * data);
     static void UpdateIpv6InternetConnectivityState();
 
-    // Connection Recovery feature
-    // This feature allows re-scanning and re-connecting the connection to the known network after
-    // a reboot or when a connection is lost. The following attempts will occur with increasing interval.
-    // The connection recovery interval starts from kConnectionRecoveryMinIntervalMs and is doubled
-    // with each occurrence until reaching kConnectionRecoveryMaxIntervalMs.
-    // When the connection recovery interval reaches the maximum value the randomized kConnectionRecoveryJitterMs
-    // from the range [-jitter, +jitter] is added to the value to avoid the periodicity.
-    // To avoid frequent recovery attempts when the signal to an access point is poor quality
-    // The connection recovery interval will be cleared after the defined delay in kConnectionRecoveryDelayToReset.
+    // On join failure, re-scan/re-connect mWantedNetwork with exponential backoff (1s..32s).
     static void Recover(System::Layer * layer, void * param);
+    void ScheduleJoinRetry();
     void ResetRecoveryTime();
     System::Clock::Milliseconds32 CalculateNextRecoveryTime();
 
