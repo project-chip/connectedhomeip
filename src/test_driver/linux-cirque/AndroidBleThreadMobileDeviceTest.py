@@ -677,11 +677,16 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
     _start_thread_end_devices = _start_ble_thread_end_devices
 
     def _stage_chiptool_apk_if_needed(self, req_device_id: str) -> None:
-        # Cirque device ids are Docker container ids, which docker cp accepts directly.
+        # Cirque device ids are container ids, which `<CONTAINER_CLI> cp` accepts directly.
+        container_cli = os.environ.get('CONTAINER_CLI') or (
+            'podman'
+            if os.environ.get('CIRQUE_CONTAINER_RUNTIME', '').strip().lower() == 'podman'
+            else 'docker'
+        )
         try:
             cp_target = f'{req_device_id}:/tmp/CHIPTool.apk'
             cp_res = subprocess.run(
-                ['docker', 'cp', str(CHIP_TOOL_APK_PATH), cp_target],
+                [container_cli, 'cp', str(CHIP_TOOL_APK_PATH), cp_target],
                 capture_output=True,
                 text=True,
                 timeout=30,

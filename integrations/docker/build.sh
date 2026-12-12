@@ -27,6 +27,7 @@ cd "$(dirname "$0")"
 
 GHCR_ORG="ghcr.io"
 ORG=${DOCKER_BUILD_ORG:-project-chip}
+CONTAINER_CLI=${CONTAINER_CLI:-docker}
 
 # directory name is
 IMAGE=${DOCKER_BUILD_IMAGE:-$(basename "$(pwd)")}
@@ -84,7 +85,10 @@ remote_digest() {
     # still compares as non-empty and so silently defeats any comparison
     # between two of these. The unformatted output has carried a "Digest:" line
     # across versions.
-    docker buildx imagetools inspect "$1" 2>/dev/null | awk '$1 == "Digest:" { print $2; exit }'
+    if [ "$(basename "$CONTAINER_CLI")" != "docker" ]; then
+        return 0
+    fi
+    "$CONTAINER_CLI" buildx imagetools inspect "$1" 2>/dev/null | awk '$1 == "Digest:" { print $2; exit }'
 }
 
 set -ex
@@ -131,6 +135,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --clear)
             CLEAR=true
+            shift
+            ;;
+        --cache-from)
+            if [ "$(basename "$CONTAINER_CLI")" != "podman" ]; then
+                BUILD_ARGS+=("$1" "$2")
+            fi
+            shift 2
+            ;;
+        --cache-from=*)
+            if [ "$(basename "$CONTAINER_CLI")" != "podman" ]; then
+                BUILD_ARGS+=("$1")
+            fi
             shift
             ;;
         --build-arg)
@@ -180,9 +196,9 @@ awk 'toupper($1) == "FROM" && $2 ~ /project-chip\// {
     #
     # $VERSION is what the parent would be tagged with too: every image reads the
     # same DOCKER_BUILD_VERSION when set, and the per-image version files match.
-    if docker image inspect "$GHCR_ORG/$ORG/$dep:$VERSION" >/dev/null 2>&1; then
+    if "$CONTAINER_CLI" image inspect "$GHCR_ORG/$ORG/$dep:$VERSION" >/dev/null 2>&1; then
         echo "$me: parent $GHCR_ORG/$ORG/$dep:$VERSION already present"
-    elif docker pull --platform="$TARGET_PLATFORM_TYPE" "$GHCR_ORG/$ORG/$dep:$VERSION"; then
+    elif "$CONTAINER_CLI" pull --platform="$TARGET_PLATFORM_TYPE" "$GHCR_ORG/$ORG/$dep:$VERSION"; then
         echo "$me: pulled parent $GHCR_ORG/$ORG/$dep:$VERSION"
     else
         echo "$me: parent $GHCR_ORG/$ORG/$dep:$VERSION not published, building it"
@@ -196,9 +212,9 @@ if [ "$SKIP_BUILD" = false ]; then
     # images fetch SDKs and toolchains from vendor servers while they build, so
     # a build that does not happen is also an unrelated vendor outage that
     # cannot fail the run. --no-cache means a rebuild was asked for explicitly.
-    if [ "$NO_CACHE" = false ] && docker image inspect "$GHCR_ORG/$ORG/$IMAGE:$VERSION" >/dev/null 2>&1; then
+    if [ "$NO_CACHE" = false ] && "$CONTAINER_CLI" image inspect "$GHCR_ORG/$ORG/$IMAGE:$VERSION" >/dev/null 2>&1; then
         echo "$me: $GHCR_ORG/$ORG/$IMAGE:$VERSION already present, not rebuilding"
-    elif [ "$NO_CACHE" = false ] && docker pull --platform="$TARGET_PLATFORM_TYPE" "$GHCR_ORG/$ORG/$IMAGE:$VERSION"; then
+    elif [ "$NO_CACHE" = false ] && "$CONTAINER_CLI" pull --platform="$TARGET_PLATFORM_TYPE" "$GHCR_ORG/$ORG/$IMAGE:$VERSION"; then
         echo "$me: $GHCR_ORG/$ORG/$IMAGE:$VERSION already published, not rebuilding"
     else
         # Seed the layer cache from the previous version. Most of what changes
@@ -210,20 +226,20 @@ if [ "$SKIP_BUILD" = false ]; then
         # 10# forces base ten: bash reads a leading zero as octal, so "08" and
         # "09" are errors and "010" would quietly mean 8. There is also no
         # predecessor to version zero.
-        if [[ $VERSION =~ ^[0-9]+$ ]] && ((10#$VERSION > 0)); then
+        if [ "$(basename "$CONTAINER_CLI")" != "podman" ] && [[ $VERSION =~ ^[0-9]+$ ]] && ((10#$VERSION > 0)); then
             PREVIOUS="$GHCR_ORG/$ORG/$IMAGE:$((10#$VERSION - 1))"
-            if [ "$NO_CACHE" = false ] && docker pull --platform="$TARGET_PLATFORM_TYPE" "$PREVIOUS"; then
+            if [ "$NO_CACHE" = false ] && "$CONTAINER_CLI" pull --platform="$TARGET_PLATFORM_TYPE" "$PREVIOUS"; then
                 CACHE_ARGS=(--cache-from "$PREVIOUS")
             fi
         fi
-        docker build "${BUILD_ARGS[@]}" "${CACHE_ARGS[@]}" --build-arg BUILDKIT_INLINE_CACHE=1 --platform="$TARGET_PLATFORM_TYPE" --build-arg TARGETPLATFORM="$TARGET_PLATFORM_TYPE" --build-arg VERSION="$VERSION" -t "$GHCR_ORG/$ORG/$IMAGE:$VERSION" .
+        "$CONTAINER_CLI" build "${BUILD_ARGS[@]}" "${CACHE_ARGS[@]}" --build-arg BUILDKIT_INLINE_CACHE=1 --platform="$TARGET_PLATFORM_TYPE" --build-arg TARGETPLATFORM="$TARGET_PLATFORM_TYPE" --build-arg VERSION="$VERSION" -t "$GHCR_ORG/$ORG/$IMAGE:$VERSION" .
         BUILT=true
     fi
-    docker image prune --force
+    "$CONTAINER_CLI" image prune --force
 fi
 
 if [ "$LATEST" = true ]; then
-    docker tag "$GHCR_ORG"/"$ORG"/"$IMAGE":"$VERSION" "$GHCR_ORG"/"$ORG"/"$IMAGE":latest
+    "$CONTAINER_CLI" tag "$GHCR_ORG"/"$ORG"/"$IMAGE":"$VERSION" "$GHCR_ORG"/"$ORG"/"$IMAGE":latest
 fi
 
 if [ "$SQUASH" = true ]; then
@@ -252,7 +268,7 @@ if [ "$PUSH" = true ]; then
     if [ "$VERSION_DIGEST" != "" ]; then
         echo "$me: $IMAGE_REF:$VERSION already published, not pushing"
     else
-        docker push "$IMAGE_REF:$VERSION"
+        "$CONTAINER_CLI" push "$IMAGE_REF:$VERSION"
     fi
 
     if [ "$LATEST" = true ]; then
@@ -261,19 +277,19 @@ if [ "$PUSH" = true ]; then
         if [ "$VERSION_DIGEST" != "" ] && [ "$(remote_digest "$IMAGE_REF:latest")" = "$VERSION_DIGEST" ]; then
             echo "$me: $IMAGE_REF:latest already points at $VERSION, not pushing"
         else
-            docker push "$IMAGE_REF:latest"
+            "$CONTAINER_CLI" push "$IMAGE_REF:latest"
         fi
     fi
 fi
 
 if [ "$CLEAR" = true ]; then
-    docker rmi -f "$GHCR_ORG"/"$ORG"/"$IMAGE":"$VERSION"
+    "$CONTAINER_CLI" rmi -f "$GHCR_ORG"/"$ORG"/"$IMAGE":"$VERSION"
     if [ "$LATEST" = true ]; then
-        docker rmi -f "$GHCR_ORG"/"$ORG"/"$IMAGE":latest
+        "$CONTAINER_CLI" rmi -f "$GHCR_ORG"/"$ORG"/"$IMAGE":latest
     fi
 fi
 
-docker images --filter=reference="$GHCR_ORG/$ORG/*"
+"$CONTAINER_CLI" images --filter=reference="$GHCR_ORG/$ORG/*"
 
 if [ -f "$DOCKER_VOLUME_PATH" ]; then
     df -h "$DOCKER_VOLUME_PATH"

@@ -32,6 +32,182 @@ CIRQUE_TEST_TIMEOUT=${CIRQUE_TEST_TIMEOUT:-900}
 # cleanup only removes containers that belong to this run.
 CIRQUE_RUN_LABEL="org.project-chip.cirque-test-run=${CIRQUE_RUN_ID:-$$}"
 
+# Container runtime selection: auto (default), docker, or podman.
+# CONTAINER_CLI can also be overridden explicitly (e.g. CONTAINER_CLI=podman).
+CIRQUE_CONTAINER_RUNTIME=${CIRQUE_CONTAINER_RUNTIME:-"auto"}
+case "$CIRQUE_CONTAINER_RUNTIME" in
+    auto | docker | podman) ;;
+    *)
+        echo "Unsupported CIRQUE_CONTAINER_RUNTIME: $CIRQUE_CONTAINER_RUNTIME (expected auto, docker, or podman)" >&2
+        exit 2
+        ;;
+esac
+if [[ -z "${CONTAINER_CLI:-}" ]]; then
+    if [[ "$CIRQUE_CONTAINER_RUNTIME" = "podman" ]]; then
+        CONTAINER_CLI="podman"
+    elif [[ "$CIRQUE_CONTAINER_RUNTIME" = "docker" ]]; then
+        CONTAINER_CLI="docker"
+    elif [[ "${DOCKER_HOST:-}" == *podman* ]] || { ! command -v docker >/dev/null 2>&1 && command -v podman >/dev/null 2>&1; }; then
+        CONTAINER_CLI="podman"
+    else
+        CONTAINER_CLI="docker"
+    fi
+elif [[ "$CIRQUE_CONTAINER_RUNTIME" = "auto" && "$(basename "$CONTAINER_CLI")" = "podman" ]]; then
+    CIRQUE_CONTAINER_RUNTIME="podman"
+fi
+export CIRQUE_CONTAINER_RUNTIME CONTAINER_CLI
+
+# Resolve DOCKER_HOST for Podman when unset so docker-py and Flask children
+# connect to the rootless Podman socket without requiring manual exports.
+if [[ -z "${DOCKER_HOST:-}" && ("$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman") ]]; then
+    if [[ -n "${CIRQUE_PODMAN_SOCKET:-}" ]]; then
+        if [[ "$CIRQUE_PODMAN_SOCKET" == *"://"* ]]; then
+            DOCKER_HOST="$CIRQUE_PODMAN_SOCKET"
+        else
+            DOCKER_HOST="unix://$CIRQUE_PODMAN_SOCKET"
+        fi
+    else
+        DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock"
+    fi
+    export DOCKER_HOST
+fi
+
+function __cirquetest_subuid_span() {
+    local subuid_file="${CIRQUE_SUBUID_FILE:-/etc/subuid}"
+    local user_name="$1"
+    local user_uid="$2"
+    if [[ ! -r "$subuid_file" ]]; then
+        echo 0
+        return 0
+    fi
+    awk -F: -v u="$user_name" -v uid="$user_uid" '
+        /^[[:space:]]*(#|$)/ { next }
+        ($1 == u || $1 == uid) && $3 ~ /^[0-9]+$/ { sum += $3 }
+        END { print sum + 0 }
+    ' "$subuid_file"
+}
+
+function __cirquetest_storage_conf_has_ignore_chown() {
+    local conf_file="$1"
+    [[ -r "$conf_file" ]] || return 1
+    awk '
+        /^[[:space:]]*\[/ {
+            in_opt = ($0 ~ /^[[:space:]]*\[storage\.options(\.overlay)?\][[:space:]]*(#.*)?$/)
+            next
+        }
+        in_opt && /^[[:space:]]*ignore_chown_errors[[:space:]]*=[[:space:]]*"?true"?[[:space:]]*(#.*)?$/ {
+            found = 1
+            exit
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$conf_file"
+}
+
+function __cirquetest_storage_conf_get() {
+    local conf_file="$1"
+    local key="$2"
+    [[ -r "$conf_file" ]] || return 1
+    awk -v k="$key" '
+        /^[[:space:]]*\[/ {
+            in_storage = ($0 ~ /^[[:space:]]*\[storage\][[:space:]]*(#.*)?$/)
+            next
+        }
+        in_storage && $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
+            val = $0
+            sub("^[^=]*=[[:space:]]*", "", val)
+            sub(/[[:space:]]*(#.*)?$/, "", val)
+            gsub(/^["'\'']|["'\'']$/, "", val)
+            print val
+            exit
+        }
+    ' "$conf_file"
+}
+
+# Provide an isolated CONTAINERS_STORAGE_CONF fallback for rootless Podman
+# when subuid range < 100000 and existing config lacks ignore_chown_errors,
+# without mutating ~/.config/containers/storage.conf.
+function __cirquetest_configure_podman_storage() {
+    if [[ -n "${CONTAINERS_STORAGE_CONF:-}" ]]; then
+        return 0
+    fi
+    if [[ "$CIRQUE_CONTAINER_RUNTIME" != "podman" && "$(basename "$CONTAINER_CLI")" != "podman" ]]; then
+        return 0
+    fi
+    local user_uid user_name
+    user_uid=$(id -u)
+    if ((user_uid == 0)); then
+        return 0
+    fi
+    user_name=$(id -un 2>/dev/null || printf '%s' "${USER:-}")
+    local subuid_span
+    subuid_span=$(__cirquetest_subuid_span "$user_name" "$user_uid")
+    if ((subuid_span >= 100000)); then
+        return 0
+    fi
+
+    local user_storage_conf="${XDG_CONFIG_HOME:-$HOME/.config}/containers/storage.conf"
+    local sys_storage_conf="${CIRQUE_SYS_STORAGE_CONF:-/etc/containers/storage.conf}"
+    if [[ -r "$user_storage_conf" ]]; then
+        if __cirquetest_storage_conf_has_ignore_chown "$user_storage_conf"; then
+            return 0
+        fi
+    elif __cirquetest_storage_conf_has_ignore_chown "$sys_storage_conf"; then
+        return 0
+    fi
+
+    local driver="" graphroot="" runroot="" info_line=""
+    if command -v "$CONTAINER_CLI" >/dev/null 2>&1; then
+        info_line=$(CONTAINER_HOST= "$CONTAINER_CLI" info --format '{{.Store.GraphDriverName}}|{{.Store.GraphRoot}}|{{.Store.RunRoot}}' 2>/dev/null || true)
+        if [[ "$info_line" == *"|"* ]]; then
+            IFS='|' read -r driver graphroot runroot <<<"$info_line"
+        fi
+    fi
+    [[ "$driver" != "<no value>" ]] || driver=""
+    [[ "$graphroot" != "<no value>" ]] || graphroot=""
+    [[ "$runroot" != "<no value>" ]] || runroot=""
+
+    local conf_src
+    for conf_src in "$user_storage_conf" "$sys_storage_conf"; do
+        [[ -r "$conf_src" ]] || continue
+        [[ -n "$driver" ]] || driver=$(__cirquetest_storage_conf_get "$conf_src" "driver" || true)
+        [[ -n "$graphroot" ]] || graphroot=$(__cirquetest_storage_conf_get "$conf_src" "graphroot" || true)
+        [[ -n "$runroot" ]] || runroot=$(__cirquetest_storage_conf_get "$conf_src" "runroot" || true)
+    done
+    driver="${driver:-overlay}"
+
+    mkdir -p "$LOG_DIR"
+    local fallback_conf="$LOG_DIR/podman-storage.conf"
+    {
+        printf '[storage]\n'
+        printf 'driver = "%s"\n' "$driver"
+        if [[ -n "$graphroot" ]]; then
+            printf 'graphroot = "%s"\n' "$graphroot"
+        fi
+        if [[ -n "$runroot" ]]; then
+            printf 'runroot = "%s"\n' "$runroot"
+        fi
+        printf '\n[storage.options]\n'
+        printf 'ignore_chown_errors = "true"\n'
+        printf '\n[storage.options.overlay]\n'
+        printf 'ignore_chown_errors = "true"\n'
+    } >"$fallback_conf"
+    export CONTAINERS_STORAGE_CONF="$fallback_conf"
+}
+
+__cirquetest_configure_podman_storage
+
+# Sudo-free Python virtual environment resolution:
+# Prepend CIRQUE_VENV/bin to PATH whenever a Cirque venv already exists (and
+# CIRQUE_USE_VENV is not explicitly 0) so bootstrap, run_test, and Flask
+# invocations pick up the venv's python3 and flask automatically.
+CIRQUE_VENV=${CIRQUE_VENV:-${VIRTUAL_ENV:-$HOME/.cache/cirque-venv}}
+if [[ "${CIRQUE_USE_VENV:-}" != "0" && -x "$CIRQUE_VENV/bin/python3" ]]; then
+    case ":$PATH:" in
+        *":$CIRQUE_VENV/bin:"*) ;;
+        *) export PATH="$CIRQUE_VENV/bin:$PATH" ;;
+    esac
+fi
+
 # The image build will clone its own ot-br-posix checkout due to limitations of git submodule.
 # Using the same ot-br-posix version as chip
 OPENTHREAD=$REPO_DIR/third_party/openthread/repo
@@ -155,6 +331,8 @@ function __cirquetest_start_flask() {
         FLASK_DEBUG=0 \
         CIRQUE_DOCKER_LABELS="'"$CIRQUE_RUN_LABEL"'" \
         CIRQUE_SKIP_GLOBAL_PRUNE="1" \
+        CIRQUE_CONTAINER_RUNTIME="'"$CIRQUE_CONTAINER_RUNTIME"'" \
+        CONTAINER_CLI="'"$CONTAINER_CLI"'" \
         PATH="'"$PATH"'":"'"$REPO_DIR"'"/third_party/openthread/repo/build/simulation/examples/apps/ncp/ \
         python3 -m flask run >"'"$LOG_DIR"'"/"'"$CURRENT_TEST"'"/flask.log 2>&1' &
     FLASK_PID=$!
@@ -185,8 +363,8 @@ function __cirquetest_clean_flask() {
     if [[ "$timed_out" = "1" && -n "$DEVICE_LOG_DIR" && -d "$DEVICE_LOG_DIR" ]]; then
         while IFS= read -r cid; do
             [[ -n "$cid" ]] || continue
-            docker logs "$cid" >"$DEVICE_LOG_DIR/timeout_${cid:0:12}.log" 2>&1 || true
-        done < <(docker ps -aq --filter "label=$CIRQUE_RUN_LABEL" 2>/dev/null)
+            "$CONTAINER_CLI" logs "$cid" >"$DEVICE_LOG_DIR/timeout_${cid:0:12}.log" 2>&1 || true
+        done < <("$CONTAINER_CLI" ps -aq --filter "label=$CIRQUE_RUN_LABEL" 2>/dev/null)
     fi
     if [[ -n "$FLASK_PID" ]]; then
         if kill -0 "$FLASK_PID" >/dev/null 2>&1; then
@@ -222,25 +400,25 @@ if isinstance(data, (dict, list)):
     fi
     # Remove containers left behind by this run (e.g. when a test timed out
     # or Flask exited before destroying its home) along with any non-default
-    # Docker networks attached to them.
+    # container networks attached to them.
     local labeled_cids net_name
     local -a networks_to_remove=()
-    labeled_cids=$(docker ps -aq --filter "label=$CIRQUE_RUN_LABEL" 2>/dev/null || true)
+    labeled_cids=$("$CONTAINER_CLI" ps -aq --filter "label=$CIRQUE_RUN_LABEL" 2>/dev/null || true)
     if [[ -n "$labeled_cids" ]]; then
         while IFS= read -r net_name; do
             case "$net_name" in
-                "" | bridge | host | none) ;;
+                "" | bridge | host | none | podman) ;;
                 *) networks_to_remove+=("$net_name") ;;
             esac
         done < <(
             # shellcheck disable=SC2086
-            docker inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' $labeled_cids 2>/dev/null |
+            "$CONTAINER_CLI" inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' $labeled_cids 2>/dev/null |
                 tr ' ' '\n' | sort -u || true
         )
         # shellcheck disable=SC2086
-        docker rm -f $labeled_cids >/dev/null 2>&1 || true
+        "$CONTAINER_CLI" rm -f $labeled_cids >/dev/null 2>&1 || true
         if ((${#networks_to_remove[@]} > 0)); then
-            docker network rm "${networks_to_remove[@]}" >/dev/null 2>&1 || true
+            "$CONTAINER_CLI" network rm "${networks_to_remove[@]}" >/dev/null 2>&1 || true
         fi
     fi
     FLASK_PID=""
@@ -297,15 +475,86 @@ function cirquetest_cachekeyhash() {
     cirquetest_cachekey | shasum | awk '{ print $1 }'
 }
 
+function __cirquetest_should_use_venv() {
+    if [[ "${CIRQUE_USE_VENV:-}" = "1" || -n "${VIRTUAL_ENV:-}" ]]; then
+        return 0
+    fi
+    if [[ "${CIRQUE_USE_VENV:-}" = "0" ]]; then
+        return 1
+    fi
+    if [[ "$(id -u)" -ne 0 || "$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman" ]]; then
+        return 0
+    fi
+    return 1
+}
+
+function __cirquetest_check_host_deps() {
+    if ! command -v socat >/dev/null 2>&1; then
+        echo "ERROR: 'socat' is required for Cirque runtime. Please install socat." >&2
+        return 1
+    fi
+    if ! command -v Xvnc >/dev/null 2>&1; then
+        echo "WARNING: 'Xvnc' not found; continuing without VNC support (only needed for Xvnc capability)." >&2
+    fi
+}
+
+function __cirquetest_bootstrap_python() {
+    local cirque_repo="$REPO_DIR/third_party/cirque/repo"
+    if __cirquetest_should_use_venv; then
+        __cirquetest_check_host_deps
+        if [[ ! -x "$CIRQUE_VENV/bin/python3" ]]; then
+            mkdir -p "$(dirname "$CIRQUE_VENV")"
+            python3 -m venv --system-site-packages "$CIRQUE_VENV"
+        fi
+        case ":$PATH:" in
+            *":$CIRQUE_VENV/bin:"*) ;;
+            *) export PATH="$CIRQUE_VENV/bin:$PATH" ;;
+        esac
+        local venv_python="$CIRQUE_VENV/bin/python3"
+        # Isolate from ~/.local so stale user-site packages do not shadow the venv,
+        # while --system-site-packages keeps apt-installed gi/dbus available.
+        PYTHONNOUSERSITE=1 "$venv_python" -m pip install pycodestyle==2.5.0 wheel 'setuptools<82'
+        (
+            cd "$cirque_repo"
+            PYTHONNOUSERSITE=1 NO_GRPC=1 "$venv_python" -m pip install --no-deps --no-build-isolation -e .
+        )
+        PYTHONNOUSERSITE=1 "$venv_python" -m pip install -r "$cirque_repo/requirements_nogrpc.txt"
+    else
+        (
+            cd "$cirque_repo"
+            pip3 install --break-system-packages pycodestyle==2.5.0 wheel
+            make NO_GRPC=1 CONTAINER_CLI="$CONTAINER_CLI" install -j
+            pip3 install --break-system-packages -r requirements_nogrpc.txt
+        )
+    fi
+}
+
+function __cirquetest_ensure_image() {
+    local image="$1"
+    if "$CONTAINER_CLI" image inspect "$image" >/dev/null 2>&1; then
+        return 0
+    fi
+    local pull_err
+    pull_err=$(mktemp)
+    if "$CONTAINER_CLI" pull "$image" >/dev/null 2>"$pull_err"; then
+        rm -f "$pull_err"
+        return 0
+    fi
+    echo "WARNING: failed to pull $image:" >&2
+    cat "$pull_err" >&2
+    rm -f "$pull_err"
+    return 1
+}
+
 function cirquetest_bootstrap() {
     set -ex
 
+    __cirquetest_bootstrap_python
+
     cd "$REPO_DIR"/third_party/cirque/repo
-    pip3 install --break-system-packages pycodestyle==2.5.0 wheel
-
-    make NO_GRPC=1 install -j
-
-    git config --global --add safe.directory /home/runner/work/connectedhomeip/connectedhomeip
+    if [[ -d /home/runner/work/connectedhomeip/connectedhomeip ]]; then
+        git config --global --add safe.directory /home/runner/work/connectedhomeip/connectedhomeip
+    fi
 
     local cirque_base_dir="$REPO_DIR/integrations/docker/images/stage-2/chip-cirque-device-base"
     local base_version
@@ -314,7 +563,7 @@ function cirquetest_bootstrap() {
     local build_args=(--latest --build-arg "OT_BR_POSIX_CHECKOUT=$OT_BR_POSIX_CHECKOUT")
     local build_version="$base_version"
     local have_base_image=false
-    if docker image inspect "$image_ref:$base_version" >/dev/null 2>&1 || docker pull "$image_ref:$base_version" >/dev/null 2>&1; then
+    if __cirquetest_ensure_image "$image_ref:$base_version"; then
         have_base_image=true
     fi
 
@@ -332,7 +581,7 @@ function cirquetest_bootstrap() {
         local qualify_tag=false
         if [[ "$have_base_image" = true ]]; then
             local baked_checkout
-            baked_checkout=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image_ref:$base_version" 2>/dev/null | sed -n 's/^OT_BR_POSIX_CHECKOUT=//p' | head -n 1 || true)
+            baked_checkout=$("$CONTAINER_CLI" image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image_ref:$base_version" 2>/dev/null | sed -n 's/^OT_BR_POSIX_CHECKOUT=//p' | head -n 1 || true)
             if [[ "$baked_checkout" != "$OT_BR_POSIX_CHECKOUT" ]]; then
                 qualify_tag=true
             fi
@@ -350,21 +599,23 @@ function cirquetest_bootstrap() {
         fi
     fi
 
-    if [[ "$build_version" != "$base_version" ]]; then
+    # Podman/Buildah rejects tagged references in --cache-from and does not
+    # consume Docker BUILDKIT_INLINE_CACHE metadata, so only pass --cache-from
+    # for non-Podman CLIs.
+    if [[ "$build_version" != "$base_version" && "$(basename "$CONTAINER_CLI")" != "podman" ]]; then
         if [[ "$have_base_image" = true ]]; then
             build_args+=(--cache-from "$image_ref:$base_version")
         elif [[ "$base_version" =~ ^[0-9]+$ ]] && ((10#$base_version > 0)); then
             local prev_image="$image_ref:$((10#$base_version - 1))"
-            if docker image inspect "$prev_image" >/dev/null 2>&1 || docker pull "$prev_image" >/dev/null 2>&1; then
+            if __cirquetest_ensure_image "$prev_image"; then
                 build_args+=(--cache-from "$prev_image")
             fi
         fi
     fi
 
-    DOCKER_BUILD_VERSION="$build_version" "$cirque_base_dir/build.sh" "${build_args[@]}"
+    DOCKER_BUILD_VERSION="$build_version" CONTAINER_CLI="$CONTAINER_CLI" "$cirque_base_dir/build.sh" "${build_args[@]}"
 
     __cirquetest_build_ot_lazy
-    pip3 install --break-system-packages -r requirements_nogrpc.txt
 
     echo "OpenThread Version: $OPENTHREAD_CHECKOUT"
     echo "ot-br-posix Version: $OT_BR_POSIX_CHECKOUT"
@@ -417,11 +668,11 @@ function cirquetest_run_test() {
     # After test finished, the container is preserved and networks will not be deleted
     # when running locally, which aids debugging, while CI sets CLEANUP_DOCKER_FOR_CI=1.
     if [[ "$CLEANUP_DOCKER_FOR_CI" = "1" ]]; then
-        echo "Do docker network prune"
+        echo "Do $CONTAINER_CLI network prune"
         # Cirque creates HomeLan networks before attaching containers and does not
-        # apply CIRQUE_DOCKER_LABELS to Docker networks, so prune any remaining
+        # apply CIRQUE_DOCKER_LABELS to container networks, so prune any remaining
         # unattached networks in CI after __cirquetest_clean_flask removes containers.
-        docker network prune -f >/dev/null 2>&1
+        "$CONTAINER_CLI" network prune -f >/dev/null 2>&1
     fi
     echo "Test log can be found at $DEVICE_LOG_DIR"
     return "$exitcode"
@@ -532,16 +783,18 @@ function cirquetest_run_android_tests() {
     __cirquetest_run_tests "${CIRQUE_ANDROID_TESTS[@]}"
 }
 
-subcommand=$1
-shift
+if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then
+    subcommand=$1
+    shift
 
-case $subcommand in
-    *)
-        cirquetest_"$subcommand" "$@"
-        exitcode=$?
-        if ((exitcode == 127)); then
-            echo "Unknown command: $subcommand" >&2
-        fi
-        exit "$exitcode"
-        ;;
-esac
+    case $subcommand in
+        *)
+            cirquetest_"$subcommand" "$@"
+            exitcode=$?
+            if ((exitcode == 127)); then
+                echo "Unknown command: $subcommand" >&2
+            fi
+            exit "$exitcode"
+            ;;
+    esac
+fi
