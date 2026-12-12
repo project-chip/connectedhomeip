@@ -703,7 +703,7 @@ class TestCHIPTestBase(unittest.TestCase):
                         "cirque.pcap": mock.MagicMock(),
                         "cirque.pcap.thread_keys": fake_thread_keys,
                     },
-                ):
+        ):
             home._save_thread_network_keys(log_dir)
             self.assertEqual(fake_thread_keys.write_thread_key_files.call_args.args, (log_dir,))
 
