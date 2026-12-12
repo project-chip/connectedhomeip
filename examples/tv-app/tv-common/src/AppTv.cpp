@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2021 Project CHIP Authors
+ *    Copyright (c) 2021-2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -21,6 +21,7 @@
 
 #include "AppTv.h"
 
+#include <FixedPasscodeCommissioningStorage.h>
 #include <cstdio>
 #include <inttypes.h>
 
@@ -99,12 +100,20 @@ class MyUserPrompter : public UserPrompter
 
     // tv should override this with a dialog prompt
     inline void PromptCommissioningFailed(const char * commissioneeName, CHIP_ERROR error) override { return; }
+
+    inline void PromptFixedPasscodeCommissioningLockout(const char * commissioneeName) override { return; }
 };
 
 MyUserPrompter gMyUserPrompter;
 
 class MyPasscodeService : public PasscodeService
 {
+public:
+    explicit MyPasscodeService(FixedPasscodeCommissioningStorageDelegate & fixedPasscodeStorage) :
+        PasscodeService(fixedPasscodeStorage)
+    {}
+
+private:
     void LookupTargetContentApp(uint16_t vendorId, uint16_t productId, chip::CharSpan rotatingId,
                                 chip::Protocols::UserDirectedCommissioning::TargetAppInfo & info) override
     {
@@ -149,7 +158,18 @@ class MyPasscodeService : public PasscodeService
         }
     }
 };
-MyPasscodeService gMyPasscodeService;
+KvsFixedPasscodeCommissioningStorage gFixedPasscodeCommissioningStorage;
+MyPasscodeService gMyPasscodeService(gFixedPasscodeCommissioningStorage);
+
+CHIP_ERROR SetExampleFixedPasscodeCommissioningPasscode(uint32_t passcode)
+{
+    return gMyPasscodeService.SetFixedPasscodeCommissioningPasscode(passcode);
+}
+
+CHIP_ERROR SetExampleFixedPasscodeCommissioningEnabled(bool enabled, bool & stateChanged)
+{
+    return gMyPasscodeService.SetFixedPasscodeCommissioningEnabled(enabled, stateChanged);
+}
 
 class MyAppInstallationService : public AppInstallationService
 {
