@@ -323,6 +323,10 @@ void DeviceOnOff::Unregister()
     {
         LogErrorOnFailure(registry.Unregister(&mGroups.Cluster()));
         mGroups.Destroy();
+        for (const FabricInfo & fabric : Server::GetInstance().GetFabricTable())
+        {
+            LogErrorOnFailure(Credentials::GetGroupDataProvider()->RemoveEndpoint(fabric.GetFabricIndex(), mEndpointId));
+        }
     }
     if (mOnOff.IsConstructed())
     {
@@ -337,7 +341,7 @@ void DeviceOnOff::Unregister()
     }
     if (mScenesManagement.IsConstructed())
     {
-        LogErrorOnFailure(registry.Unregister(&mScenesManagement.Cluster()));
+        LogErrorOnFailure(registry.Unregister(&mScenesManagement.Cluster(), chip::app::ClusterShutdownType::kPermanentRemove));
         mScenesManagement.Destroy();
     }
 
