@@ -27,7 +27,10 @@
 #include <app/AttributeAccessInterfaceRegistry.h>
 #include <app/CommandHandlerInterfaceRegistry.h>
 #include <app/clusters/ecosystem-information-server/ecosystem-information-server.h>
+#include <app/clusters/identify-server/IdentifyCluster.h>
+#include <data-model-providers/codegen/CodegenDataModelProvider.h>
 #include <lib/support/CHIPArgParser.hpp>
+#include <platform/DefaultTimerDelegate.h>
 
 #if defined(PW_RPC_FABRIC_BRIDGE_SERVICE) && PW_RPC_FABRIC_BRIDGE_SERVICE
 #include "RpcClient.h"
@@ -59,6 +62,9 @@ uint16_t gLocalServerPort       = 33002;
 
 constexpr uint16_t kOptionFabricAdminServerPortNumber = 0xFF01;
 constexpr uint16_t kOptionLocalServerPortNumber       = 0xFF02;
+
+DefaultTimerDelegate sTimerDelegate;
+RegisteredServerCluster<IdentifyCluster> gAggregatorIdentifyCluster(IdentifyCluster::Config(1, sTimerDelegate));
 
 ArgParser::OptionDef sProgramCustomOptionDefs[] = {
     { "fabric-admin-server-port", ArgParser::kArgumentRequired, kOptionFabricAdminServerPortNumber },
@@ -257,6 +263,8 @@ void ApplicationInit()
     ChipLogDetail(NotSpecified, "Fabric-Bridge: ApplicationInit()");
 
     MatterEcosystemInformationPluginServerInitCallback();
+    VerifyOrDie(CodegenDataModelProvider::Instance().Registry().Register(gAggregatorIdentifyCluster.Registration()) ==
+                CHIP_NO_ERROR);
     VerifyOrDieWithMsg(CommandHandlerInterfaceRegistry::Instance().RegisterCommandHandler(
                            &bridge::gBridgedDeviceInformationCommandHandler) == CHIP_NO_ERROR,
                        NotSpecified, "Failed to register bridged device command handler");

@@ -26,6 +26,7 @@
 #include <app/AttributeAccessInterfaceRegistry.h>
 #include <app/ConcreteAttributePath.h>
 #include <app/EventLogging.h>
+#include <app/clusters/identify-server/IdentifyCluster.h>
 #include <app/clusters/temperature-measurement-server/CodegenIntegration.h>
 #include <app/reporting/reporting.h>
 #include <app/util/af-types.h>
@@ -39,6 +40,7 @@
 #include <lib/support/CHIPMem.h>
 #include <lib/support/ZclString.h>
 #include <platform/CommissionableDataProvider.h>
+#include <platform/DefaultTimerDelegate.h>
 #include <setup_payload/QRCodeSetupPayloadGenerator.h>
 #include <setup_payload/SetupPayload.h>
 
@@ -72,6 +74,9 @@ namespace {
 
 NamedPipeCommands sChipNamedPipeCommands;
 BridgeCommandDelegate sBridgeCommandDelegate;
+
+DefaultTimerDelegate sTimerDelegate;
+RegisteredServerCluster<IdentifyCluster> gAggregatorIdentifyCluster(IdentifyCluster::Config(1, sTimerDelegate));
 
 // Current ZCL implementation of Struct uses a max-size array of 254 bytes
 const int kDescriptorAttributeArraySize = 254;
@@ -798,6 +803,9 @@ void * bridge_polling_thread(void * context)
 
 void ApplicationInit()
 {
+    VerifyOrDie(CodegenDataModelProvider::Instance().Registry().Register(gAggregatorIdentifyCluster.Registration()) ==
+                CHIP_NO_ERROR);
+
     // Clear out the device database
     memset(gDevices, 0, sizeof(gDevices));
 
