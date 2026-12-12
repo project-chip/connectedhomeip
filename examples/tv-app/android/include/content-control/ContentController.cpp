@@ -37,7 +37,7 @@ bool ContentController::HandleGetEnabled()
 
 CHIP_ERROR ContentController::HandleGetOnDemandRatings(chip::app::AttributeValueEncoder & aEncoder)
 {
-    return aEncoder.Encode(chip::CharSpan());
+    return aEncoder.EncodeEmptyList();
 }
 
 chip::CharSpan ContentController::HandleGetOnDemandRatingThreshold()
@@ -47,7 +47,7 @@ chip::CharSpan ContentController::HandleGetOnDemandRatingThreshold()
 
 CHIP_ERROR ContentController::HandleGetScheduledContentRatings(chip::app::AttributeValueEncoder & aEncoder)
 {
-    return aEncoder.Encode(chip::CharSpan());
+    return aEncoder.EncodeEmptyList();
 }
 
 chip::CharSpan ContentController::HandleGetScheduledContentRatingThreshold()
