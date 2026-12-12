@@ -496,6 +496,25 @@ private:
     uint32_t mFailingReads;
 };
 
+// Fails the same way as EncodeErrorIgnoringDataModel, and makes every later report fail to build once the first read of
+// kEncodeErrorIgnoringAttributeId has happened.
+class ReportBuildFailingAfterFirstChunkDataModel : public EncodeErrorIgnoringDataModel
+{
+public:
+    ReportBuildFailingAfterFirstChunkDataModel() : EncodeErrorIgnoringDataModel(CHIP_ERROR_NO_MEMORY, 1) {}
+
+    chip::app::DataModel::ActionReturnStatus ReadAttribute(const chip::app::DataModel::ReadAttributeRequest & request,
+                                                           chip::app::AttributeValueEncoder & encoder) override
+    {
+        auto status = EncodeErrorIgnoringDataModel::ReadAttribute(request, encoder);
+        if (request.path.mAttributeId == kEncodeErrorIgnoringAttributeId)
+        {
+            chip::app::InteractionModelEngine::GetInstance()->GetReportingEngine().SetWriterReserved(UINT32_MAX);
+        }
+        return status;
+    }
+};
+
 // Records the last status received for each attribute (Success for attribute data).
 class AttributeStatusCallback : public chip::app::ReadClient::Callback
 {
@@ -656,6 +675,7 @@ public:
     void TestReadIgnoredEncodeErrorGivesAttributeStatus();
     void TestReadIgnoredOutOfSpaceEncodeErrorChunksReport();
     void TestReadReportBuildFailureSendsStatusResponse();
+    void TestReadLaterChunkBuildFailureSendsStatusResponse();
     void TestReadReportFailure();
     void TestReadRoundtrip();
     void TestReadRoundtripWithDataVersionFilter();
@@ -4662,6 +4682,30 @@ void TestReadInteraction::TestReadReportBuildFailureSendsStatusResponse()
         EXPECT_EQ(callback.mError, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
         EXPECT_FALSE(callback.mSubscriptionEstablished);
         EXPECT_TRUE(callback.mStatuses.empty());
+    }
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadLaterChunkBuildFailureSendsStatusResponse)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadLaterChunkBuildFailureSendsStatusResponse)
+void TestReadInteraction::TestReadLaterChunkBuildFailureSendsStatusResponse()
+{
+    auto & reportingEngine = InteractionModelEngine::GetInstance()->GetReportingEngine();
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        // The first chunk is sent, then the report for the next chunk cannot be built.
+        ReportBuildFailingAfterFirstChunkDataModel provider;
+        AttributeStatusCallback callback;
+        ReadMockAttributes(provider, type,
+                           { Testing::MockAttributeId(1), EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId,
+                             Testing::MockAttributeId(3) },
+                           callback);
+        reportingEngine.SetWriterReserved(0);
+
+        EXPECT_EQ(callback.mError, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+        EXPECT_FALSE(callback.mSubscriptionEstablished);
+        EXPECT_EQ(callback.mStatuses.size(), 1u);
+        EXPECT_EQ(callback.mStatuses.count(EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId), 0u);
     }
 }
 
