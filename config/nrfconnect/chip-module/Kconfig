@@ -293,7 +293,7 @@ endif # CHIP_FACTORY_DATA_NRFCONNECT_BACKEND
 
 # See config/zephyr/Kconfig for full definition
 config CHIP_FACTORY_RESET_ERASE_SETTINGS
-	default y if !CHIP_CRYPTO_PSA_DAC_PRIV_KEY_ITS || BUILD_WITH_TFM
+	default y if (!CHIP_CRYPTO_PSA_DAC_PRIV_KEY_ITS && !CHIP_CRYPTO_PSA_DAC_PRIV_KEY_FALLBACK) || BUILD_WITH_TFM
 
 config CHIP_FACTORY_RESET_TIME_MEASUREMENT
 	bool "Measure time of factory reset"
@@ -312,7 +312,7 @@ if CHIP_CRYPTO_PSA_MIGRATE_DAC_PRIV_KEY
 
 choice CHIP_CRYPTO_PSA_DAC_PRIV_KEY_MIGRATION_DEST
 	prompt "Destination for DAC private key migration"
-	default CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU if CRACEN_KMU
+	default CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU if (CRACEN_KMU || CRACEN_LIB_KMU)
 	default CHIP_CRYPTO_PSA_DAC_PRIV_KEY_ITS
 
 config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_ITS
@@ -325,7 +325,7 @@ config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_ITS
 
 config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU
 	bool "Migrate DAC private key from factory data to CRACEN KMU"
-	depends on CRACEN_KMU
+	depends on (CRACEN_KMU || CRACEN_LIB_KMU)
 	help
 	  Move DAC private key from the factory data set to the CRACEN Key Management Unit (KMU) secure
 	  storage and remove it. After the first boot of the device the DAC private key will be
@@ -334,9 +334,17 @@ config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU
 
 endchoice
 
+config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_FALLBACK
+	bool "Fallback to legacy key for attestation signing"
+	default y
+	depends on CRACEN_KMU || CRACEN_LIB_KMU
+	help
+	  Allows the device to sign attestation certificates with the legacy key when the key is stored
+	  in a different storage than currently selected.
+
 config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU_SLOT_ID
 	int "Destination DAC private key slot ID inside CRACEN KMU"
-	depends on CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU
+	depends on CRACEN_KMU || CRACEN_LIB_KMU
 	range 0 179 # Allow using the application usage space only
 	default 176 if CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU_ENCRYPTED
 	default 178
@@ -344,7 +352,7 @@ config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU_SLOT_ID
 config CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU_ENCRYPTED
 	bool "Encrypt DAC private key in CRACEN KMU"
 	default y
-	depends on CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU
+	depends on CRACEN_KMU || CRACEN_LIB_KMU
 	help
 	  Encrypt the DAC private key in the CRACEN KMU secure storage.
 
@@ -352,7 +360,7 @@ endif # CHIP_CRYPTO_PSA_MIGRATE_DAC_PRIV_KEY
 
 config CHIP_STORE_KEYS_IN_KMU
 	bool "Use KMU to store crypto keys"
-	depends on CRACEN_KMU
+	depends on (CRACEN_KMU || CRACEN_LIB_KMU)
 	select EXPERIMENTAL
 	help
 	  Stores cryptographic materials like keys in the KMU if available on the device.
@@ -372,7 +380,7 @@ config CHIP_KMU_SLOT_RANGE_START
 
 config CHIP_KMU_SLOT_RANGE_END
 	int "Last available KMU slot for Matter crypto materials"
-	default 175 if CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU
+	default 175 if CHIP_CRYPTO_PSA_DAC_PRIV_KEY_KMU || CHIP_CRYPTO_PSA_DAC_PRIV_KEY_FALLBACK
 	default 180
 	help
 	  Defines the last available KMU slot for storing Matter-related keys.
