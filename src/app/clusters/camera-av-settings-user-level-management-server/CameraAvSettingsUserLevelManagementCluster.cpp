@@ -170,7 +170,7 @@ void CameraAvSettingsUserLevelManagementCluster::AddMoveCapableVideoStream(uint1
 void CameraAvSettingsUserLevelManagementCluster::UpdateMoveCapableVideoStream(uint16_t aVideoStreamID,
                                                                               Globals::Structs::ViewportStruct::Type aViewport)
 {
-    mLogic.UpdateMoveCapableVideoStream(aVideoStreamID, aViewport);
+    RETURN_SAFELY_IGNORED mLogic.UpdateMoveCapableVideoStream(aVideoStreamID, aViewport);
 }
 
 /**
