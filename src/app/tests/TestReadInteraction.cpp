@@ -52,6 +52,7 @@
 #include <protocols/interaction_model/Constants.h>
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <tuple>
 #include <vector>
@@ -459,6 +460,60 @@ public:
     }
 };
 
+// Value whose encoding fails with the given error after the AttributeReportIB around it has been started.
+struct ValueFailingToEncode
+{
+    static constexpr bool kIsFabricScoped = false;
+    CHIP_ERROR mError;
+    CHIP_ERROR Encode(chip::TLV::TLVWriter &, chip::TLV::Tag) const { return mError; }
+};
+
+// Reads kEncodeErrorIgnoringAttributeId the way an attribute access interface that ignores encoding errors does: the first
+// mFailingReads reads fail to encode the value and still report success. Later reads encode the value normally.
+class EncodeErrorIgnoringDataModel : public chip::app::TestImCustomDataModel
+{
+public:
+    static constexpr chip::AttributeId kEncodeErrorIgnoringAttributeId = chip::Testing::MockAttributeId(2);
+
+    EncodeErrorIgnoringDataModel(CHIP_ERROR encodeError, uint32_t failingReads) :
+        mEncodeError(encodeError), mFailingReads(failingReads)
+    {}
+
+    chip::app::DataModel::ActionReturnStatus ReadAttribute(const chip::app::DataModel::ReadAttributeRequest & request,
+                                                           chip::app::AttributeValueEncoder & encoder) override
+    {
+        if (request.path.mAttributeId != kEncodeErrorIgnoringAttributeId || mFailingReads == 0)
+        {
+            return TestImCustomDataModel::ReadAttribute(request, encoder);
+        }
+        mFailingReads--;
+        RETURN_SAFELY_IGNORED encoder.Encode(ValueFailingToEncode{ mEncodeError });
+        return CHIP_NO_ERROR;
+    }
+
+private:
+    CHIP_ERROR mEncodeError;
+    uint32_t mFailingReads;
+};
+
+// Records the last status received for each attribute (Success for attribute data).
+class AttributeStatusCallback : public chip::app::ReadClient::Callback
+{
+public:
+    void OnAttributeData(const chip::app::ConcreteDataAttributePath & aPath, chip::TLV::TLVReader * apData,
+                         const chip::app::StatusIB & aStatus) override
+    {
+        mStatuses[aPath.mAttributeId] = aStatus.mStatus;
+    }
+    void OnError(CHIP_ERROR aError) override { mError = aError; }
+    void OnDone(chip::app::ReadClient *) override {}
+    void OnSubscriptionEstablished(chip::SubscriptionId) override { mSubscriptionEstablished = true; }
+
+    std::map<chip::AttributeId, chip::Protocols::InteractionModel::Status> mStatuses;
+    CHIP_ERROR mError             = CHIP_NO_ERROR;
+    bool mSubscriptionEstablished = false;
+};
+
 class WildcardEventCallback : public MockInteractionModelApp
 {
 public:
@@ -598,6 +653,8 @@ public:
     void TestReadHandlerMalformedSubscribeRequest();
     void TestReadHandlerSetMaxReportingInterval();
     void TestReadInvalidAttributePathRoundtrip();
+    void TestReadIgnoredEncodeErrorGivesAttributeStatus();
+    void TestReadIgnoredOutOfSpaceEncodeErrorChunksReport();
     void TestReadReportFailure();
     void TestReadRoundtrip();
     void TestReadRoundtripWithDataVersionFilter();
@@ -662,6 +719,11 @@ public:
 
     static void GenerateReportData(System::PacketBufferHandle & aPayload, ReportType aReportType, bool aSuppressResponse,
                                    bool aHasSubscriptionId);
+
+    // Reads or subscribes to aPaths of kMockEndpoint2/MockClusterId(3) served by aProvider, then checks that no read handler
+    // other than an established subscription and no exchange is left behind.
+    void ReadMockAttributes(DataModel::Provider & aProvider, ReadClient::InteractionType aType,
+                            std::initializer_list<AttributeId> aAttributeIds, AttributeStatusCallback & aCallback);
 
 protected:
     chip::MonotonicallyIncreasingCounter<chip::EventNumber> mEventCounter;
@@ -4483,6 +4545,103 @@ void TestReadInteraction::TestReadReportFailure()
     EXPECT_EQ(engine->GetNumActiveReadClients(), 0u);
     engine->Shutdown();
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+void TestReadInteraction::ReadMockAttributes(DataModel::Provider & aProvider, ReadClient::InteractionType aType,
+                                             std::initializer_list<AttributeId> aAttributeIds, AttributeStatusCallback & aCallback)
+{
+    auto * engine = InteractionModelEngine::GetInstance();
+    {
+        struct RestoreDataModel
+        {
+            InteractionModelEngine * engine;
+            DataModel::Provider * provider;
+            ~RestoreDataModel()
+            {
+                engine->Shutdown();
+                engine->SetDataModelProvider(provider);
+            }
+        } restore{ engine, engine->SetDataModelProvider(&aProvider) };
+        ASSERT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), gReportScheduler), CHIP_NO_ERROR);
+
+        std::vector<AttributePathParams> paths;
+        for (AttributeId attributeId : aAttributeIds)
+        {
+            paths.emplace_back(Testing::kMockEndpoint2, Testing::MockClusterId(3), attributeId);
+        }
+
+        ReadPrepareParams readPrepareParams(GetSessionBobToAlice());
+        readPrepareParams.mpAttributePathParamsList    = paths.data();
+        readPrepareParams.mAttributePathParamsListSize = paths.size();
+        readPrepareParams.mMaxIntervalCeilingSeconds   = 1;
+
+        ReadClient readClient(engine, &GetExchangeManager(), aCallback, aType);
+        EXPECT_EQ(readClient.SendRequest(readPrepareParams), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        EXPECT_EQ(engine->GetNumActiveReadHandlers(), aCallback.mSubscriptionEstablished ? 1u : 0u);
+    }
+    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadIgnoredEncodeErrorGivesAttributeStatus)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadIgnoredEncodeErrorGivesAttributeStatus)
+void TestReadInteraction::TestReadIgnoredEncodeErrorGivesAttributeStatus()
+{
+    using Protocols::InteractionModel::Status;
+    constexpr AttributeId kBadAttributeId = EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId;
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        {
+            // The bad attribute is in the middle whichever order the paths are processed in.
+            EncodeErrorIgnoringDataModel provider(CHIP_ERROR_INTERNAL, UINT32_MAX);
+            AttributeStatusCallback callback;
+            ReadMockAttributes(provider, type, { Testing::MockAttributeId(1), kBadAttributeId, Testing::MockAttributeId(3) },
+                               callback);
+
+            EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
+            EXPECT_EQ(callback.mSubscriptionEstablished, type == ReadClient::InteractionType::Subscribe);
+            EXPECT_TRUE((callback.mStatuses ==
+                         std::map<AttributeId, Status>{ { Testing::MockAttributeId(1), Status::Success },
+                                                        { kBadAttributeId, Status::Failure },
+                                                        { Testing::MockAttributeId(3), Status::Success } }));
+        }
+        {
+            // The bad attribute is the last one in the report.
+            EncodeErrorIgnoringDataModel provider(CHIP_ERROR_INTERNAL, UINT32_MAX);
+            AttributeStatusCallback callback;
+            ReadMockAttributes(provider, type, { kBadAttributeId }, callback);
+
+            EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
+            EXPECT_EQ(callback.mSubscriptionEstablished, type == ReadClient::InteractionType::Subscribe);
+            EXPECT_TRUE((callback.mStatuses == std::map<AttributeId, Status>{ { kBadAttributeId, Status::Failure } }));
+        }
+    }
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadIgnoredOutOfSpaceEncodeErrorChunksReport)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadIgnoredOutOfSpaceEncodeErrorChunksReport)
+void TestReadInteraction::TestReadIgnoredOutOfSpaceEncodeErrorChunksReport()
+{
+    using Protocols::InteractionModel::Status;
+    constexpr AttributeId kBadAttributeId = EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId;
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        // The first encode of the bad attribute runs out of space, as at the end of a full report: the report has to be
+        // chunked before that attribute, and it is encoded in the next chunk.
+        EncodeErrorIgnoringDataModel provider(CHIP_ERROR_NO_MEMORY, 1);
+        AttributeStatusCallback callback;
+        ReadMockAttributes(provider, type, { Testing::MockAttributeId(1), kBadAttributeId, Testing::MockAttributeId(3) }, callback);
+
+        EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
+        EXPECT_EQ(callback.mSubscriptionEstablished, type == ReadClient::InteractionType::Subscribe);
+        EXPECT_TRUE((callback.mStatuses ==
+                     std::map<AttributeId, Status>{ { Testing::MockAttributeId(1), Status::Success },
+                                                    { kBadAttributeId, Status::Success },
+                                                    { Testing::MockAttributeId(3), Status::Success } }));
+    }
 }
 
 TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestSubscribeRoundtripChunkStatusReportTimeout)
