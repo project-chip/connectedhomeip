@@ -65,11 +65,11 @@ constexpr EndpointId kTestEndpointId = 2;
 // Another endpoint, with a list attribute only.
 constexpr EndpointId kTestEndpointId3 = 3;
 // Another endpoint, for adding / enabling during running.
-constexpr EndpointId kTestEndpointId4    = 4;
-constexpr EndpointId kTestEndpointId5    = 5;
+constexpr EndpointId kTestEndpointId4 = 4;
+constexpr EndpointId kTestEndpointId5 = 5;
 // Like kTestEndpointId, but its attribute access interface ignores encoding errors.
 constexpr EndpointId kTestEndpointIdIgnoringEncodeErrors = 6;
-constexpr AttributeId kTestListAttribute = 6;
+constexpr AttributeId kTestListAttribute                 = 6;
 constexpr AttributeId kTestBadAttribute =
     7; // Reading this attribute will return CHIP_ERROR_NO_MEMORY but nothing is actually encoded.
 
