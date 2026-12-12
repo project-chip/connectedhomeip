@@ -2,6 +2,43 @@
 
 ## API changes and code migration
 
+### `CameraAVStreamManagementCluster`
+
+`CameraAVStreamManagementCluster::Init()` has been removed. Configuration
+validation and persisted attribute loading now run inside
+`CameraAVStreamManagementCluster::Startup()` when the cluster is registered with
+the data model provider.
+
+To migrate existing callers:
+
+-   Remove calls to `CameraAVStreamManagementCluster::Init()`.
+-   Pass initial attribute defaults through
+    `InitArguments::defaultAttributeValues` instead of calling persisting
+    `Set*()` methods before load (which previously overwrote persisted values in
+    storage on boot). When `Feature::kVideo` is enabled, supply a valid
+    `defaultAttributeValues.viewport`; `Startup()` validates enabled feature
+    defaults (`viewport`, `imageRotation`, and speaker/microphone level bounds).
+-   Sync restored attribute values to hardware inside
+    `CameraAVStreamManagementDelegate::PersistentAttributesLoadedCallback()`.
+    `Startup()` does not call `OnAttributeChanged()` for loaded values.
+
+Before:
+
+```cpp
+mAVStreamMgmtServer.Create(std::move(args));
+CodegenDataModelProvider::Instance().Registry().Register(mAVStreamMgmtServer.Registration());
+mAVStreamMgmtServer.Cluster().SetViewport(hal.GetViewport());
+mAVStreamMgmtServer.Cluster().Init();
+```
+
+After:
+
+```cpp
+args.defaultAttributeValues.viewport = hal.GetViewport();
+mAVStreamMgmtServer.Create(std::move(args));
+CodegenDataModelProvider::Instance().Registry().Register(mAVStreamMgmtServer.Registration());
+```
+
 ### `AttributePersistenceProvider`
 
 `AttributePersistenceProvider` was moved to `src/app/persistence` and its

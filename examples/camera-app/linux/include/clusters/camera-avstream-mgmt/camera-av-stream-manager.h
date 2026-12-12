@@ -117,6 +117,8 @@ public:
     void SyncCurrentFrameRateFromHAL();
 
 private:
+    void SyncAttributeToHAL(AttributeId attributeId);
+
     CHIP_ERROR AllocatedVideoStreamsLoaded();
 
     CHIP_ERROR AllocatedAudioStreamsLoaded();

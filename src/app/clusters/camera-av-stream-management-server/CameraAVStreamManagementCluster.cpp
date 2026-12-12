@@ -61,6 +61,25 @@ CameraAVStreamManagementCluster::CameraAVStreamManagementCluster(InitArguments &
     mMaxContentBufferSize(aArgs.maxContentBufferSize), mMicrophoneCapabilities(std::move(aArgs.microphoneCapabilities)),
     mSpeakerCapabilities(std::move(aArgs.spkrCapabilities)), mTwoWayTalkSupport(aArgs.twoWayTalkSupport),
     mSnapshotCapabilitiesList(std::move(aArgs.snapshotCapabilities)), mMaxNetworkBandwidth(aArgs.maxNetworkBandwidth),
+    mCurrentFrameRate(aArgs.defaultAttributeValues.currentFrameRate), mHDRModeEnabled(aArgs.defaultAttributeValues.hdrModeEnabled),
+    mSoftRecordingPrivacyModeEnabled(aArgs.defaultAttributeValues.softRecordingPrivacyModeEnabled),
+    mSoftLivestreamPrivacyModeEnabled(aArgs.defaultAttributeValues.softLivestreamPrivacyModeEnabled),
+    mHardPrivacyModeOn(aArgs.defaultAttributeValues.hardPrivacyModeOn), mNightVision(aArgs.defaultAttributeValues.nightVision),
+    mNightVisionIllum(aArgs.defaultAttributeValues.nightVisionIllum), mViewport(aArgs.defaultAttributeValues.viewport),
+    mSpeakerMuted(aArgs.defaultAttributeValues.speakerMuted), mSpeakerVolumeLevel(aArgs.defaultAttributeValues.speakerVolumeLevel),
+    mSpeakerMaxLevel(aArgs.defaultAttributeValues.speakerMaxLevel), mSpeakerMinLevel(aArgs.defaultAttributeValues.speakerMinLevel),
+    mMicrophoneMuted(aArgs.defaultAttributeValues.microphoneMuted),
+    mMicrophoneVolumeLevel(aArgs.defaultAttributeValues.microphoneVolumeLevel),
+    mMicrophoneMaxLevel(aArgs.defaultAttributeValues.microphoneMaxLevel),
+    mMicrophoneMinLevel(aArgs.defaultAttributeValues.microphoneMinLevel),
+    mMicrophoneAGCEnabled(aArgs.defaultAttributeValues.microphoneAGCEnabled),
+    mImageRotation(aArgs.defaultAttributeValues.imageRotation),
+    mImageFlipHorizontal(aArgs.defaultAttributeValues.imageFlipHorizontal),
+    mImageFlipVertical(aArgs.defaultAttributeValues.imageFlipVertical),
+    mLocalVideoRecordingEnabled(aArgs.defaultAttributeValues.localVideoRecordingEnabled),
+    mLocalSnapshotRecordingEnabled(aArgs.defaultAttributeValues.localSnapshotRecordingEnabled),
+    mStatusLightEnabled(aArgs.defaultAttributeValues.statusLightEnabled),
+    mStatusLightBrightness(aArgs.defaultAttributeValues.statusLightBrightness),
     mSupportedStreamUsages(std::move(aArgs.supportedStreamUsages)), mStreamUsagePriorities(std::move(aArgs.streamUsagePriorities))
 {
     mDelegate.SetCameraAVStreamManagementCluster(this);
@@ -73,7 +92,15 @@ CameraAVStreamManagementCluster::~CameraAVStreamManagementCluster()
     mDelegate.SetCameraAVStreamManagementCluster(nullptr);
 }
 
-CHIP_ERROR CameraAVStreamManagementCluster::Init()
+CHIP_ERROR CameraAVStreamManagementCluster::Startup(ServerClusterContext & context)
+{
+    ReturnErrorOnFailure(ValidateConfiguration());
+    ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
+    LoadPersistentAttributes();
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR CameraAVStreamManagementCluster::ValidateConfiguration() const
 {
     // Constraint checks for RateDistortionTardeOffPoints vector
     for (const auto & rateDistortionTradeOffPoints : mRateDistortionTradeOffPointsList)
@@ -156,12 +183,37 @@ CHIP_ERROR CameraAVStreamManagementCluster::Init()
                          mPath.mEndpointId));
     }
 
-    // Load persisted attributes now that the cluster context is available (set during Startup()).
-    // Init() is expected to be called after Startup(); the IsStarted() guard prevents callers that
-    // invoke Init() without an established context from dereferencing a null context.
-    if (IsStarted())
+    if (HasFeature(Feature::kVideo))
     {
-        LoadPersistentAttributes();
+        VerifyOrReturnError(IsValidViewport(mViewport), CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default Viewport (%u,%u)-(%u,%u)",
+                                         mPath.mEndpointId, mViewport.x1, mViewport.y1, mViewport.x2, mViewport.y2));
+    }
+
+    if (SupportsOptAttr(OptionalAttribute::kImageRotation))
+    {
+        VerifyOrReturnError(mImageRotation <= kMaxImageRotationDegrees, CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default ImageRotation %u (max %u)",
+                                         mPath.mEndpointId, mImageRotation, kMaxImageRotationDegrees));
+    }
+
+    if (HasFeature(Feature::kSpeaker))
+    {
+        VerifyOrReturnError(mSpeakerMaxLevel <= kMaxSpeakerLevel && mSpeakerMinLevel <= mSpeakerMaxLevel &&
+                                mSpeakerVolumeLevel >= mSpeakerMinLevel && mSpeakerVolumeLevel <= mSpeakerMaxLevel,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default speaker levels (min=%u, vol=%u, max=%u)",
+                                         mPath.mEndpointId, mSpeakerMinLevel, mSpeakerVolumeLevel, mSpeakerMaxLevel));
+    }
+
+    if (HasFeature(Feature::kAudio))
+    {
+        VerifyOrReturnError(mMicrophoneMaxLevel <= kMaxMicrophoneLevel && mMicrophoneMinLevel <= mMicrophoneMaxLevel &&
+                                mMicrophoneVolumeLevel >= mMicrophoneMinLevel && mMicrophoneVolumeLevel <= mMicrophoneMaxLevel,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl,
+                                         "CameraAVStreamMgmt[ep=%d]: Invalid default microphone levels (min=%u, vol=%u, max=%u)",
+                                         mPath.mEndpointId, mMicrophoneMinLevel, mMicrophoneVolumeLevel, mMicrophoneMaxLevel));
     }
 
     return CHIP_NO_ERROR;
@@ -270,6 +322,7 @@ CameraAVStreamManagementCluster::ReadAndEncodeStreamUsagePriorities(const Attrib
 
 CHIP_ERROR CameraAVStreamManagementCluster::SetStreamUsagePriorities(const std::vector<Globals::StreamUsageEnum> & newPriorities)
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     mStreamUsagePriorities = newPriorities;
     ReturnErrorOnFailure(StoreStreamUsagePriorities());
     mDelegate.OnAttributeChanged(Attributes::StreamUsagePriorities::Id);
@@ -1108,11 +1161,12 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetNightVision(TriStateAutoEnum aNig
 {
     if (mNightVision != aNightVision)
     {
-        mNightVision     = aNightVision;
+        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
         auto path        = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::NightVision::Id);
-        auto nightVision = to_underlying(mNightVision);
+        auto nightVision = to_underlying(aNightVision);
         AttributePersistence attrPersistence{ mContext->attributeStorage };
         ReturnErrorOnFailure(attrPersistence.StoreNativeEndianValue(path, nightVision));
+        mNightVision = aNightVision;
         mDelegate.OnAttributeChanged(Attributes::NightVision::Id);
         NotifyAttributeChanged(Attributes::NightVision::Id);
     }
@@ -1123,44 +1177,52 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetNightVisionIllum(TriStateAutoEnum
 {
     if (mNightVisionIllum != aNightVisionIllum)
     {
-        mNightVisionIllum = aNightVisionIllum;
+        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
         auto path = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::NightVisionIllum::Id);
-        auto nightVisionIllum = to_underlying(mNightVisionIllum);
+        auto nightVisionIllum = to_underlying(aNightVisionIllum);
         AttributePersistence attrPersistence{ mContext->attributeStorage };
         ReturnErrorOnFailure(attrPersistence.StoreNativeEndianValue(path, nightVisionIllum));
+        mNightVisionIllum = aNightVisionIllum;
         mDelegate.OnAttributeChanged(Attributes::NightVisionIllum::Id);
         NotifyAttributeChanged(Attributes::NightVisionIllum::Id);
     }
     return CHIP_NO_ERROR;
 }
 
+bool CameraAVStreamManagementCluster::IsValidViewport(const Globals::Structs::ViewportStruct::Type & aViewport) const
+{
+    if (mVideoSensorParams.sensorWidth == 0 || mVideoSensorParams.sensorHeight == 0)
+    {
+        return false;
+    }
+
+    if (aViewport.x1 >= aViewport.x2 || aViewport.y1 >= aViewport.y2 || aViewport.x2 > mVideoSensorParams.sensorWidth ||
+        aViewport.y2 > mVideoSensorParams.sensorHeight)
+    {
+        return false;
+    }
+
+    const uint16_t requestedWidth  = static_cast<uint16_t>(aViewport.x2 - aViewport.x1);
+    const uint16_t requestedHeight = static_cast<uint16_t>(aViewport.y2 - aViewport.y1);
+    if (requestedWidth < mMinViewPortResolution.width || requestedHeight < mMinViewPortResolution.height)
+    {
+        return false;
+    }
+
+    // Compare aspect ratios truncated to 2 decimal places so equivalent ratios (e.g. 16:9 for 480p vs 1080p) match.
+    const float requestedAR = floorf((static_cast<float>(requestedWidth) / requestedHeight) * 100) / 100;
+    const float deviceAR =
+        floorf((static_cast<float>(mVideoSensorParams.sensorWidth) / mVideoSensorParams.sensorHeight) * 100) / 100;
+    return requestedAR == deviceAR;
+}
+
 CHIP_ERROR CameraAVStreamManagementCluster::SetViewport(const Globals::Structs::ViewportStruct::Type & aViewport)
 {
-    // The following validation steps are required
-    // 1. the new viewport is not larger than the sensor max
-    // 2. the new viewport is not snaller than the sensor min
-    // 3. the new viewport has the same aspect ratio as the sensor
-    //
-    uint16_t requestedWidth  = static_cast<uint16_t>(aViewport.x2 - aViewport.x1);
-    uint16_t requestedHeight = static_cast<uint16_t>(aViewport.y2 - aViewport.y1);
-    if ((requestedWidth < mMinViewPortResolution.width) || (requestedHeight < mMinViewPortResolution.height) ||
-        (requestedWidth > mVideoSensorParams.sensorWidth) || (requestedHeight > mVideoSensorParams.sensorHeight))
-    {
-        ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: SetViewport with invalid viewport dimensions", mPath.mEndpointId);
-        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
-    }
+    VerifyOrReturnError(IsValidViewport(aViewport), CHIP_IM_GLOBAL_STATUS(ConstraintError),
+                        ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid Viewport (%u,%u)-(%u,%u)", mPath.mEndpointId,
+                                     aViewport.x1, aViewport.y1, aViewport.x2, aViewport.y2));
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
-    // Get the ARs to no more than 2DP.  Otherwise you get mismatches e.g. 16:9 ratio calculation for 480p isn't the same as
-    // 1080p beyond 2DP.
-    float requestedAR = floorf((static_cast<float>(requestedWidth) / requestedHeight) * 100) / 100;
-    float deviceAR    = floorf((static_cast<float>(mVideoSensorParams.sensorWidth) / mVideoSensorParams.sensorHeight) * 100) / 100;
-
-    // Ensure that the aspect ration of the viewport matches the aspect ratio of the sensor
-    if (requestedAR != deviceAR)
-    {
-        ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: SetViewport with mismatching aspect ratio.", mPath.mEndpointId);
-        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
-    }
     mViewport = aViewport;
 
     TEMPORARY_RETURN_IGNORED StoreViewport(mViewport);
@@ -1286,11 +1348,12 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightBrightness(Globals::Th
 {
     if (mStatusLightBrightness != aStatusLightBrightness)
     {
-        mStatusLightBrightness = aStatusLightBrightness;
+        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
         auto path = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::StatusLightBrightness::Id);
-        auto statusLightBrightness = to_underlying(mStatusLightBrightness);
+        auto statusLightBrightness = to_underlying(aStatusLightBrightness);
         AttributePersistence attrPersistence{ mContext->attributeStorage };
         ReturnErrorOnFailure(attrPersistence.StoreNativeEndianValue(path, statusLightBrightness));
+        mStatusLightBrightness = aStatusLightBrightness;
         mDelegate.OnAttributeChanged(Attributes::StatusLightBrightness::Id);
         NotifyAttributeChanged(Attributes::StatusLightBrightness::Id);
     }
@@ -1299,6 +1362,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightBrightness(Globals::Th
 
 void CameraAVStreamManagementCluster::LoadPersistentAttributes()
 {
+    VerifyOrReturn(mContext != nullptr);
     AttributePersistence attrPersistence{ mContext->attributeStorage };
 
     // Load HDR Mode Enabled
@@ -1420,8 +1484,19 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         Globals::Structs::ViewportStruct::Type viewport;
         if (LoadViewport(viewport) == CHIP_NO_ERROR)
         {
-            mViewport = viewport;
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded Viewport", mPath.mEndpointId);
+            if (IsValidViewport(viewport))
+            {
+                mViewport = viewport;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded Viewport", mPath.mEndpointId);
+            }
+            else
+            {
+                ChipLogError(Zcl,
+                             "CameraAVStreamMgmt[ep=%d]: Persisted Viewport (%u,%u)-(%u,%u) is invalid. Keeping default "
+                             "(%u,%u)-(%u,%u)",
+                             mPath.mEndpointId, viewport.x1, viewport.y1, viewport.x2, viewport.y2, mViewport.x1, mViewport.y1,
+                             mViewport.x2, mViewport.y2);
+            }
         }
         else
         {
@@ -1448,12 +1523,22 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
     // Load SpeakerVolumeLevel
     {
         const uint8_t defaultValue = mSpeakerVolumeLevel;
+        uint8_t loadedValue        = defaultValue;
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::SpeakerVolumeLevel::Id),
-                mSpeakerVolumeLevel, defaultValue))
+                loadedValue, defaultValue))
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded SpeakerVolumeLevel as %u", mPath.mEndpointId,
-                          mSpeakerVolumeLevel);
+            if (loadedValue >= mSpeakerMinLevel && loadedValue <= mSpeakerMaxLevel)
+            {
+                mSpeakerVolumeLevel = loadedValue;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded SpeakerVolumeLevel as %u", mPath.mEndpointId,
+                              mSpeakerVolumeLevel);
+            }
+            else
+            {
+                ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Persisted SpeakerVolumeLevel %u outside [%u, %u]. Keeping default %u",
+                             mPath.mEndpointId, loadedValue, mSpeakerMinLevel, mSpeakerMaxLevel, mSpeakerVolumeLevel);
+            }
         }
         else
         {
@@ -1481,12 +1566,23 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
     // Load MicrophoneVolumeLevel
     {
         const uint8_t defaultValue = mMicrophoneVolumeLevel;
+        uint8_t loadedValue        = defaultValue;
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::MicrophoneVolumeLevel::Id),
-                mMicrophoneVolumeLevel, defaultValue))
+                loadedValue, defaultValue))
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded MicrophoneVolumeLevel as %u", mPath.mEndpointId,
-                          mMicrophoneVolumeLevel);
+            if (loadedValue >= mMicrophoneMinLevel && loadedValue <= mMicrophoneMaxLevel)
+            {
+                mMicrophoneVolumeLevel = loadedValue;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded MicrophoneVolumeLevel as %u", mPath.mEndpointId,
+                              mMicrophoneVolumeLevel);
+            }
+            else
+            {
+                ChipLogError(Zcl,
+                             "CameraAVStreamMgmt[ep=%d]: Persisted MicrophoneVolumeLevel %u outside [%u, %u]. Keeping default %u",
+                             mPath.mEndpointId, loadedValue, mMicrophoneMinLevel, mMicrophoneMaxLevel, mMicrophoneVolumeLevel);
+            }
         }
         else
         {
@@ -1515,11 +1611,21 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
     // Load ImageRotation
     {
         const uint16_t defaultValue = mImageRotation;
+        uint16_t loadedValue        = defaultValue;
         if (attrPersistence.LoadNativeEndianValue<uint16_t>(
-                ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::ImageRotation::Id),
-                mImageRotation, defaultValue))
+                ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::ImageRotation::Id), loadedValue,
+                defaultValue))
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded ImageRotation as %u", mPath.mEndpointId, mImageRotation);
+            if (loadedValue <= kMaxImageRotationDegrees)
+            {
+                mImageRotation = loadedValue;
+                ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded ImageRotation as %u", mPath.mEndpointId, mImageRotation);
+            }
+            else
+            {
+                ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Persisted ImageRotation %u exceeds %u. Keeping default %u",
+                             mPath.mEndpointId, loadedValue, kMaxImageRotationDegrees, mImageRotation);
+            }
         }
         else
         {
@@ -1645,6 +1751,7 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
 
 CHIP_ERROR CameraAVStreamManagementCluster::StoreViewport(const Globals::Structs::ViewportStruct::Type & viewport)
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kViewportStructMaxSerializedSize];
     MutableByteSpan bufferSpan(buffer);
     TLV::TLVWriter writer;
@@ -1660,6 +1767,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::StoreViewport(const Globals::Structs
 
 CHIP_ERROR CameraAVStreamManagementCluster::LoadViewport(Globals::Structs::ViewportStruct::Type & viewport)
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kViewportStructMaxSerializedSize];
     MutableByteSpan bufferSpan(buffer);
 
@@ -1677,6 +1785,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::LoadViewport(Globals::Structs::Viewp
 
 CHIP_ERROR CameraAVStreamManagementCluster::StoreStreamUsagePriorities()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kStreamUsagePrioritiesTlvSize];
     MutableByteSpan bufferSpan(buffer);
     TLV::TLVWriter writer;
@@ -1699,6 +1808,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::StoreStreamUsagePriorities()
 
 CHIP_ERROR CameraAVStreamManagementCluster::LoadStreamUsagePriorities()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     uint8_t buffer[kStreamUsagePrioritiesTlvSize];
     MutableByteSpan bufferSpan(buffer);
 
@@ -1775,6 +1885,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::PersistAndNotify()
 template <AttributeId attributeId>
 CHIP_ERROR CameraAVStreamManagementCluster::StoreAllocatedStreams()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     using Traits = StreamTraits<attributeId>;
 
     uint8_t buffer[Traits::kMaxSerializedSize];
@@ -1804,6 +1915,7 @@ CHIP_ERROR CameraAVStreamManagementCluster::StoreAllocatedStreams()
 template <AttributeId attributeId>
 CHIP_ERROR CameraAVStreamManagementCluster::LoadAllocatedStreams()
 {
+    VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     using Traits = StreamTraits<attributeId>;
 
     uint8_t buffer[Traits::kMaxSerializedSize];
