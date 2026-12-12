@@ -406,6 +406,9 @@ function cirquetest_run_test() {
     fi
     export DEVICE_LOG_DIR="$LOG_DIR/$CURRENT_TEST"/device_logs
     mkdir -p "$DEVICE_LOG_DIR"
+    # Captures in a shared CIRQUE_PCAP_DIR are only staged if newer than this.
+    local test_start_marker
+    test_start_marker=$(mktemp)
     FLASK_PID=""
     FLASK_CLEANED=0
     trap '__cirquetest_on_interrupt INT' INT
@@ -415,6 +418,7 @@ function cirquetest_run_test() {
         trap - EXIT INT TERM
         exitcode=1
         __cirquetest_clean_flask 0
+        rm -f "$test_start_marker"
         echo "Test log can be found at $DEVICE_LOG_DIR"
         return 1
     fi
@@ -434,8 +438,11 @@ function cirquetest_run_test() {
     trap - EXIT INT TERM
     __cirquetest_clean_flask "$timed_out"
 
-    # If CIRQUE_PCAP_DIR is set to a separate directory, stage pcaps and key files
-    # into DEVICE_LOG_DIR so flow_visualizer sees both captures and container logs.
+    # If CIRQUE_PCAP_DIR is set to a separate (possibly shared) directory, stage
+    # this test's captures into DEVICE_LOG_DIR so flow_visualizer sees both
+    # captures and container logs. Files older than the test start belong to
+    # earlier tests and are skipped. Thread keys are already written to
+    # DEVICE_LOG_DIR by CHIPTestBase.
     if [[ -n "${CIRQUE_PCAP_DIR:-}" && -d "$CIRQUE_PCAP_DIR" ]]; then
         local pcap_real log_real
         pcap_real=$(cd "$CIRQUE_PCAP_DIR" >/dev/null 2>&1 && pwd -P)
@@ -443,27 +450,31 @@ function cirquetest_run_test() {
         if [[ -n "$pcap_real" && "$pcap_real" != "$log_real" ]]; then
             local f
             for f in "$CIRQUE_PCAP_DIR"/*.pcap \
-                "$CIRQUE_PCAP_DIR/thread_network_key.txt" \
-                "$CIRQUE_PCAP_DIR/ieee802154_keys" \
                 "$CIRQUE_PCAP_DIR/matter_session_keys.txt"; do
-                if [[ -f "$f" ]]; then
+                if [[ -f "$f" && "$f" -nt "$test_start_marker" ]]; then
                     cp -f "$f" "$DEVICE_LOG_DIR/"
                 fi
             done
         fi
     fi
+    rm -f "$test_start_marker"
 
-    # Generate interactive cross-layer flow visualizer HTML & JSON trace
-    if PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}" \
+    # Generate the interactive cross-layer flow HTML & JSON trace for every test
+    # (pass or fail); set CIRQUE_FLOW_VISUALIZER=0 to skip. Failures here never
+    # change the test result.
+    local flow_plugin="$TEST_DIR/helper/matter_flow_plugin.py"
+    if [[ "${CIRQUE_FLOW_VISUALIZER:-1}" == "0" ]]; then
+        echo "Flow visualizer skipped (CIRQUE_FLOW_VISUALIZER=0)"
+    elif PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}" \
         timeout --kill-after=15s "${CIRQUE_FLOW_VISUALIZER_TIMEOUT:-120}s" \
         python3 -m cirque.pcap.flow_visualizer --pcap-dir "$DEVICE_LOG_DIR" \
         --output "$DEVICE_LOG_DIR/cirque_flow_visualization.html" \
         --json-output "$DEVICE_LOG_DIR/cirque_flow_trace.json" \
-        --plugin "$TEST_DIR/mcp/matter_flow_plugin.py" \
-        --require-non-empty >/dev/null; then
+        --plugin "$flow_plugin" \
+        --require-non-empty; then
         echo "Flow visualizer generated at $DEVICE_LOG_DIR/cirque_flow_visualization.html"
     else
-        echo "Flow visualizer FAILED (plugin: $TEST_DIR/mcp/matter_flow_plugin.py); see stderr above" >&2
+        echo "Flow visualizer FAILED (plugin: $flow_plugin); see stderr above" >&2
     fi
     chmod -R a+rX "$LOG_DIR/$CURRENT_TEST" 2>/dev/null || true
 

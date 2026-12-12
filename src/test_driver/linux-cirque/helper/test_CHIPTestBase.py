@@ -579,22 +579,81 @@ class TestCHIPTestBase(unittest.TestCase):
                 mock.call("dev-00000000-xxxx", "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True),
             )
 
-    def test_save_device_logs_saves_primary_logs_before_optional_exports(self):
+    def _run_body_with_mocks(self, home, tmpdir, *, setup_side_effect=None, keys_side_effect=None):
+        calls = []
+
+        def _save_logs(**kwargs):
+            # Stands in for a subclass override (e.g. AndroidCirqueTestBase) that
+            # collects extra diagnostics after the base device logs.
+            calls.append("save_device_logs")
+
+        def _save_keys(log_dir):
+            calls.append(("keys", log_dir))
+            if keys_side_effect is not None:
+                raise keys_side_effect
+
+        with mock.patch.dict(os.environ, {"DEVICE_LOG_DIR": tmpdir}), \
+                mock.patch.object(home, "setup", side_effect=setup_side_effect, create=True), \
+                mock.patch.object(home, "test_routine", create=True), \
+                mock.patch.object(home, "save_device_logs", side_effect=_save_logs), \
+                mock.patch.object(home, "_save_thread_network_keys", side_effect=_save_keys), \
+                mock.patch.object(home, "destroy_home"):
+            result = home._run_test_body(save_logs=True)
+        return result, calls
+
+    def test_thread_key_export_runs_after_all_device_logs(self):
+        home = self._make_home()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (test_ret, terminated), calls = self._run_body_with_mocks(home, tmpdir)
+        self.assertEqual(calls, ["save_device_logs", ("keys", tmpdir)])
+        self.assertEqual(test_ret, self.mod.TestResult.OK)
+        self.assertFalse(terminated)
+
+    def test_thread_key_export_runs_for_failing_tests(self):
+        home = self._make_home()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (test_ret, terminated), calls = self._run_body_with_mocks(
+                home, tmpdir, setup_side_effect=AssertionError("boom"))
+        self.assertEqual(calls, ["save_device_logs", ("keys", tmpdir)])
+        self.assertEqual(test_ret, self.mod.TestResult.TEST_FAILURE)
+        self.assertFalse(terminated)
+
+    def test_sigterm_during_thread_key_export_is_reported_as_terminated(self):
+        home = self._make_home()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (test_ret, terminated), calls = self._run_body_with_mocks(
+                home, tmpdir, keys_side_effect=self.mod._TestTerminated())
+        self.assertEqual(calls, ["save_device_logs", ("keys", tmpdir)])
+        self.assertEqual(test_ret, self.mod.TestResult.OK)
+        self.assertTrue(terminated)
+
+    def test_thread_key_export_is_skipped_after_sigterm(self):
+        home = self._make_home()
+
+        def _sigterm_during_setup():
+            home._cleanup_deadline = time.monotonic() + 5.0
+            raise self.mod._TestTerminated()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (_, terminated), calls = self._run_body_with_mocks(
+                home, tmpdir, setup_side_effect=_sigterm_during_setup)
+        self.assertEqual(calls, ["save_device_logs"])
+        self.assertTrue(terminated)
+
+    def test_save_device_logs_does_not_export_thread_keys(self):
         home = self._make_home()
         home.non_ap_devices = [{"id": "dev-00000000-xxxx", "type": "android_emulator"}]
         with tempfile.TemporaryDirectory() as tmpdir, \
                 mock.patch.dict(os.environ, {"DEVICE_LOG_DIR": tmpdir}), \
-                mock.patch.object(home, "_save_thread_network_keys", side_effect=self.mod._TestTerminated):
-            with self.assertRaises(self.mod._TestTerminated):
-                home.save_device_logs(deadline=None)
+                mock.patch.object(home, "_save_thread_network_keys") as keys_mock:
+            home.save_device_logs(deadline=None)
+            keys_mock.assert_not_called()
             saved_logs = list(Path(tmpdir).glob("android_emulator-*-dev-0000.log"))
             self.assertEqual(len(saved_logs), 1)
-            self.assertIn(b"ready for action", saved_logs[0].read_bytes())
 
     def test_save_thread_network_keys_bounds_timeout_and_omits_default_key_on_failure(self):
         home = self._make_home()
         home.thread_devices = [{"id": "dev-00000000-xxxx", "type": "ThreadBorderRouter"}]
-        home._cleanup_deadline = time.monotonic() + 3.0
         seen_timeouts = []
 
         def _failing_exec(device_id, cmd, **kwargs):
@@ -602,7 +661,6 @@ class TestCHIPTestBase(unittest.TestCase):
             raise RuntimeError("ot-ctl failed")
 
         with tempfile.TemporaryDirectory() as tmpdir, \
-                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
                 mock.patch.object(home, "execute_device_cmd", side_effect=_failing_exec):
             # Provide a fake cirque.pcap.thread_keys module if cirque isn't on sys.path.
             fake_thread_keys = mock.MagicMock()
@@ -617,9 +675,7 @@ class TestCHIPTestBase(unittest.TestCase):
             ), self.assertLogs(home.logger, level="WARNING") as logs:
                 home._save_thread_network_keys(tmpdir)
 
-            self.assertEqual(len(seen_timeouts), 1)
-            self.assertIsNotNone(seen_timeouts[0])
-            self.assertLessEqual(seen_timeouts[0], 3.0)
+            self.assertEqual(seen_timeouts, [self.mod.OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC])
             fake_thread_keys.write_thread_key_files.assert_not_called()
             self.assertFalse((Path(tmpdir) / "thread_network_key.txt").exists())
             self.assertIn("Failed to query Thread active dataset", "\n".join(logs.output))
@@ -631,17 +687,25 @@ class TestCHIPTestBase(unittest.TestCase):
         ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok")
         self.assertEqual(ret["return_code"], 0)
 
-    def test_save_device_logs_skips_optional_collection_under_deadline(self):
+    def test_save_thread_network_keys_writes_to_log_dir_not_shared_pcap_dir(self):
         home = self._make_home()
-        home.non_ap_devices = [{"id": "dev-00000000-xxxx", "type": "android_emulator"}]
-        with tempfile.TemporaryDirectory() as tmpdir, \
-                mock.patch.dict(os.environ, {"DEVICE_LOG_DIR": tmpdir}), \
-                mock.patch.object(home, "_save_thread_network_keys") as keys_mock:
-            home.save_device_logs(deadline=time.monotonic() + 5.0)
-            keys_mock.assert_not_called()
-
-            home.save_device_logs(deadline=None)
-            keys_mock.assert_called_once_with(tmpdir)
+        home.thread_devices = [{"id": "dev-00000000-xxxx", "type": "ThreadBorderRouter"}]
+        fake_thread_keys = mock.MagicMock()
+        fake_thread_keys.parse_ot_ctl_output.return_value = {"network_key": "00112233445566778899aabbccddeeff"}
+        with tempfile.TemporaryDirectory() as log_dir, \
+                tempfile.TemporaryDirectory() as shared_pcap_dir, \
+                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": shared_pcap_dir}), \
+                mock.patch.object(home, "execute_device_cmd", return_value={"output": ""}), \
+                mock.patch.dict(
+                    sys.modules,
+                    {
+                        "cirque": mock.MagicMock(),
+                        "cirque.pcap": mock.MagicMock(),
+                        "cirque.pcap.thread_keys": fake_thread_keys,
+                    },
+                ):
+            home._save_thread_network_keys(log_dir)
+            self.assertEqual(fake_thread_keys.write_thread_key_files.call_args.args, (log_dir,))
 
     def test_save_thread_network_keys_skips_none_thread_capability(self):
         home = self._make_home()
@@ -659,7 +723,6 @@ class TestCHIPTestBase(unittest.TestCase):
         fake_thread_keys = mock.MagicMock()
         fake_thread_keys.parse_ot_ctl_output.return_value = {}
         with tempfile.TemporaryDirectory() as tmpdir, \
-                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
                 mock.patch.object(home, "execute_device_cmd", side_effect=_record_exec), \
                 mock.patch.dict(
                     sys.modules,
@@ -702,7 +765,6 @@ class TestCHIPTestBase(unittest.TestCase):
             "dataset_tlvs_hex": "0e080000000000010000",
         }
         with tempfile.TemporaryDirectory() as tmpdir, \
-                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
                 mock.patch.object(home, "execute_device_cmd", side_effect=_exec_active), \
                 mock.patch.dict(
                     sys.modules,
@@ -759,7 +821,6 @@ class TestCHIPTestBase(unittest.TestCase):
         fake_thread_keys = mock.MagicMock()
         fake_thread_keys.parse_ot_ctl_output.side_effect = _parse_output
         with tempfile.TemporaryDirectory() as tmpdir, \
-                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
                 mock.patch.object(home, "execute_device_cmd", side_effect=_exec_cmd), \
                 mock.patch.dict(
                     sys.modules,
@@ -789,7 +850,6 @@ class TestCHIPTestBase(unittest.TestCase):
             {"id": "dev-end-0001", "type": "CHIPEndDevice", "capability": {"Thread": {}}},
         ]
         with tempfile.TemporaryDirectory() as tmpdir, \
-                mock.patch.dict(os.environ, {"CIRQUE_PCAP_DIR": tmpdir}), \
                 mock.patch.object(home, "execute_device_cmd", side_effect=_exec_cmd), \
                 mock.patch.dict(
                     sys.modules,

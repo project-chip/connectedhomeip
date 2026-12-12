@@ -17,14 +17,15 @@ The Cirque core only dissects Bluetooth, Wi-Fi and Thread link/transport
 layers. This plugin classifies Matter traffic from the raw facts the core
 keeps on each FlowEvent:
   - BTP handshake in ATT writes (`details['att_value_hex']` starting with
-    65 6c / 6c 65) and BTP on ATT indications/notifications,
+    65 6c) and BTP on ATT notifications/indications,
   - commissionable-node advertisements (`details['ad_service_uuids']`
     containing 0xFFF6),
   - operational messages on UDP port 5540 (`details['src_port']` /
     `details['dst_port']`),
 and maps recorded events onto the Matter commissioning stages:
-ADV_DISCOVERY, GATT_CONNECT, PASE_HANDSHAKE, FAILSAFE_ARMED, NETWORK_CONFIG,
-OPERATIONAL_CERT_ISSUED, CASE_CONNECT, CLUSTER_CONTROL.
+ADV_DISCOVERY, GATT_CONNECT, PASE_HANDSHAKE, FAILSAFE_ARMED, WIFI_PROVISIONED,
+THREAD_PROVISIONED, NETWORK_CONFIG, OPERATIONAL_CERT_ISSUED, CASE_CONNECT,
+CLUSTER_CONTROL.
 
 Two dissectors keep these concerns apart:
   - matter_packet_dissector only touches events dissected from a capture
@@ -36,9 +37,9 @@ It follows the Cirque flow plugin contract (FLOW_DISSECTORS / FLOW_LAYERS), so
 it works from the Cirque CLI:
 
   python3 -m cirque.pcap.flow_visualizer --pcap-dir DIR --output OUT.html \
-      --plugin src/test_driver/linux-cirque/mcp/matter_flow_plugin.py
+      --plugin src/test_driver/linux-cirque/helper/matter_flow_plugin.py
 
-and when loaded as a flow plugin by the Cirque MCP server.
+scripts/tests/cirque_tests.sh runs exactly this after each Cirque test.
 """
 
 from __future__ import annotations
@@ -55,7 +56,11 @@ from cirque.pcap.flow_visualizer import list_log_files, matter_message_key
 MATTER_LAYER = 'MATTER'
 MATTER_BLE_SERVICE_UUID = '0xfff6'
 MATTER_UDP_PORT = 5540
-BTP_HANDSHAKE_MAGIC = (b'\x65\x6c', b'\x6c\x65')
+# BTP capabilities request and response both start with these bytes
+# (CAPABILITIES_MSG_CHECK_BYTE_1/2 in src/ble/BleLayer.cpp).
+BTP_HANDSHAKE_MAGIC = (b'\x65\x6c',)
+# ATT Handle Value Notification / Indication.
+ATT_VALUE_OPCODES = ('0x1b', '0x1d')
 
 # SecureChannel protocol opcodes (src/protocols/secure_channel/Constants.h).
 SECURE_CHANNEL_OPCODES = {
@@ -136,7 +141,7 @@ def _recorded_btp_version(event: FlowEvent) -> str | None:
             pass
     att_value = _hex_to_bytes(details.get('att_value_hex'))
     if len(att_value) >= 3 and att_value[:2] in BTP_HANDSHAKE_MAGIC:
-        is_response = str(details.get('att_opcode', '')).lower() == '0x1d' or (
+        is_response = str(details.get('att_opcode', '')).lower() in ATT_VALUE_OPCODES or (
             len(att_value) == 6 and 'response' in (event.title or '').lower()
         )
         if is_response:
@@ -187,7 +192,7 @@ def matter_packet_dissector(event: FlowEvent) -> FlowEvent | None:
             encap = f'Matter BTP {ver_label}'
             if encap not in event.encapsulation:
                 event.encapsulation.append(encap)
-    elif att_opcode == '0x1d':  # ATT Handle Value Indication
+    elif att_opcode in ATT_VALUE_OPCODES:
         if len(att_value) >= 3 and att_value[:2] in BTP_HANDSHAKE_MAGIC:
             version = att_value[2] & 0x0F
             event.layer = MATTER_LAYER
@@ -366,13 +371,12 @@ def _classify_matter_udp(event: FlowEvent) -> None:
     )
 
 
-# ConnectNetwork carries no network type on device DMG logs, so it checks
-# controller `commissioning_step` first, then falls back to the stage of the
-# last AddOrUpdate*Network seen in the same log (Wi-Fi or Thread).
-_ADD_NETWORK_STAGES = {
-    'AddOrUpdateWiFiNetwork': 'WIFI_PROVISIONED',
-    'AddOrUpdateThreadNetwork': 'THREAD_PROVISIONED',
-}
+# ConnectNetwork carries no network type on device DMG logs. This plugin only
+# stages it from the controller's `commissioning_step`; ordering against the
+# preceding AddOrUpdate*Network is left to the Cirque core, which re-stages
+# ConnectNetwork across all sources after the dissectors run
+# (flow_visualizer._stage_connect_network_by_added_network).
+_PROVISIONED_STAGES = ('WIFI_PROVISIONED', 'THREAD_PROVISIONED')
 _CONNECT_STEP_STAGES = {
     'WiFiNetworkEnable': 'WIFI_PROVISIONED',
     'ThreadNetworkEnable': 'THREAD_PROVISIONED',
@@ -381,40 +385,25 @@ _CONNECT_STEP_STAGES = {
 
 def _command_stage(
     command: str,
-    log_file: str,
-    network_stage_by_log: dict[str, str] | None = None,
     current_stage: str | None = None,
     commissioning_step: str | None = None,
 ) -> str:
-    if command == 'ConnectNetwork' and commissioning_step in _CONNECT_STEP_STAGES:
-        stage = _CONNECT_STEP_STAGES[commissioning_step]
-        if network_stage_by_log is not None:
-            network_stage_by_log[log_file] = stage
-        return stage
-
-    if network_stage_by_log is not None:
-        if command in _ADD_NETWORK_STAGES:
-            network_stage_by_log[log_file] = _ADD_NETWORK_STAGES[command]
-        elif command == 'ConnectNetwork' and log_file in network_stage_by_log:
-            return network_stage_by_log[log_file]
-        return COMMAND_STAGES.get(command, 'CLUSTER_CONTROL')
-
-    if command == 'ConnectNetwork' and current_stage in _ADD_NETWORK_STAGES.values():
-        return current_stage
+    if command == 'ConnectNetwork':
+        if commissioning_step in _CONNECT_STEP_STAGES:
+            return _CONNECT_STEP_STAGES[commissioning_step]
+        if current_stage in _PROVISIONED_STAGES:
+            return current_stage
     return COMMAND_STAGES.get(command, 'CLUSTER_CONTROL')
 
 
-def matter_log_dissector(
-    event: FlowEvent,
-    *,
-    network_stage_by_log: dict[str, str] | None = None,
-) -> FlowEvent | None:
+def matter_log_dissector(event: FlowEvent) -> FlowEvent | None:
     """Classifies container .log events that carry Matter exchange or session traffic.
 
-    Single-argument calls (`network_stage_by_log=None`) are stateless:
-    `ConnectNetwork` uses `details['commissioning_step']` (`WiFiNetworkEnable`
-    or `ThreadNetworkEnable`) when present, preserves an existing Wi-Fi/Thread
-    stage, and otherwise defaults to `THREAD_PROVISIONED`.
+    Stateless and idempotent: `ConnectNetwork` uses
+    `details['commissioning_step']` (`WiFiNetworkEnable` or
+    `ThreadNetworkEnable`) when present, preserves an existing Wi-Fi/Thread
+    stage, and otherwise defaults to `THREAD_PROVISIONED` until the Cirque core
+    re-stages it from the preceding AddOrUpdate*Network.
     """
     details = event.details
     if 'log_file' not in details:
@@ -426,8 +415,6 @@ def matter_log_dissector(
         event.layer = MATTER_LAYER
         event.stage = _command_stage(
             command,
-            str(details['log_file']),
-            network_stage_by_log=network_stage_by_log,
             current_stage=event.stage,
             commissioning_step=details.get('commissioning_step'),
         )
@@ -565,7 +552,7 @@ def matter_stage_dissector(event: FlowEvent) -> FlowEvent | None:
         )
         if version is not None and is_handshake:
             is_response = (
-                str(event.details.get('att_opcode', '')).lower() == '0x1d'
+                str(event.details.get('att_opcode', '')).lower() in ATT_VALUE_OPCODES
                 or 'response' in (event.title or '').lower()
             )
             suffix = ' Response' if is_response else ''
@@ -593,12 +580,14 @@ def matter_stage_dissector(event: FlowEvent) -> FlowEvent | None:
 
 
 def parse_log_file(log_path: str) -> list[FlowEvent]:
-    """Extracts and Matter-classifies FlowEvents from a Cirque container .log file."""
-    raw_events = _cirque_dissect_log_file(log_path)
-    network_stage_by_log: dict[str, str] = {}
+    """Extracts and Matter-classifies FlowEvents from a Cirque container .log file.
+
+    matter_log_dissector is idempotent, so running it again as a registered
+    FLOW_DISSECTORS entry in the Cirque CLI pipeline leaves these unchanged.
+    """
     classified: list[FlowEvent] = []
-    for ev in raw_events:
-        res = matter_log_dissector(ev, network_stage_by_log=network_stage_by_log)
+    for ev in _cirque_dissect_log_file(log_path):
+        res = matter_log_dissector(ev)
         classified.append(res if res is not None else ev)
     return classified
 

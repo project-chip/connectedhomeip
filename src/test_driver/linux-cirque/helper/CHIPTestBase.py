@@ -135,6 +135,14 @@ class CHIPVirtualHome:
             except Exception:
                 test_ret = TestResult.SYSTEM_FAILURE
                 traceback.print_exc(file=sys.stderr)
+            # Optional exports run only after every save_device_logs() override
+            # has collected its logs, so a SIGTERM here never drops device logs.
+            log_dir = os.environ.get("DEVICE_LOG_DIR")
+            if log_dir and not terminated and self._cleanup_deadline is None:
+                try:
+                    self._save_thread_network_keys(log_dir)
+                except _TestTerminated:
+                    terminated = True
         try:
             if self._cleanup_deadline is not None:
                 destroy_timeout = max(1.0, self._cleanup_deadline - time.monotonic())
@@ -562,25 +570,9 @@ class CHIPVirtualHome:
         self.ap_devices = [device for device in self.device_config.values()
                            if device['type'] == 'wifi_ap']
 
-    def _optional_cmd_timeout(self, deadline: float | None = None,
-                              cap: float = OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC) -> float | None:
-        """Returns a bounded per-command timeout, or None if the deadline has expired."""
-        effective_deadline = deadline
-        if self._cleanup_deadline is not None:
-            effective_deadline = (
-                self._cleanup_deadline
-                if effective_deadline is None
-                else min(effective_deadline, self._cleanup_deadline)
-            )
-        if effective_deadline is None:
-            return cap
-        remaining = effective_deadline - time.monotonic()
-        if remaining <= 0:
-            return None
-        return min(cap, remaining)
-
-    def _save_thread_network_keys(self, log_dir, deadline: float | None = None):
-        out_dir = os.environ.get("CIRQUE_PCAP_DIR") or log_dir
+    def _save_thread_network_keys(self, log_dir):
+        """Writes the active Thread dataset keys into this test's `log_dir`."""
+        out_dir = log_dir
         if not out_dir or not os.path.isdir(out_dir):
             return
         candidates = list(getattr(self, "thread_devices", []) or [])
@@ -606,17 +598,12 @@ class CHIPVirtualHome:
             dev_id = dev.get("id") if isinstance(dev, dict) else None
             if not dev_id:
                 continue
-            cmd_timeout = self._optional_cmd_timeout(deadline)
-            if cmd_timeout is None:
-                if self.logger is not None:
-                    self.logger.warning("Cleanup deadline reached; skipping Thread network key export")
-                return
             try:
                 res = self.execute_device_cmd(
                     dev_id,
                     'sh -c "ot-ctl dataset active -x 2>/dev/null; '
                     'ot-ctl dataset active 2>/dev/null"',
-                    timeout=cmd_timeout,
+                    timeout=OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC,
                 )
                 raw_out = res.get("output", "") if isinstance(res, dict) else ""
                 info = parse_ot_ctl_output(raw_out)
@@ -658,8 +645,6 @@ class CHIPVirtualHome:
         if log_dir is not None and not os.path.exists(log_dir):
             os.makedirs(log_dir, exist_ok=True)
 
-        # Save primary device logs first so a SIGTERM (_TestTerminated) during
-        # optional Thread key export never drops device logs.
         for device in self.non_ap_devices:
             if deadline is not None and time.monotonic() >= deadline:
                 if self.logger is not None:
@@ -682,9 +667,6 @@ class CHIPVirtualHome:
                 self.logger.debug("device log name: \n%s", f_name)
             with open(os.path.join(log_dir, f_name), 'wb') as fp:
                 fp.write(ret_log)
-
-        if log_dir is not None and deadline is None and self._cleanup_deadline is None:
-            self._save_thread_network_keys(log_dir)
 
     def start_wpa_supplicant(self, device_id: str) -> dict:
         """Start the station's supplicant with its control socket and D-Bus API."""

@@ -233,6 +233,46 @@ class MatterHeaderTest(unittest.TestCase):
         self.assertEqual(rsp.sublayer, 'BTP')
         self.assertEqual(rsp.title, 'Matter BTP v4 Handshake Response')
 
+        # The same response on an ATT Notification (0x1b) is classified too.
+        notify_rsp = fv.FlowEvent(
+            event_id='btp_rsp_notify',
+            timestamp=1.0,
+            layer='BLE',
+            sublayer='ATT',
+            stage='GATT_CONNECT',
+            src='b',
+            dst='a',
+            title='ATT Notification',
+            summary='',
+            details={
+                'pcap_file': 'bt_medium.pcap',
+                'att_opcode': '0x1b',
+                'att_value_hex': '656c04f40006',
+            },
+        )
+        notify_rsp = matter_flow_plugin.matter_packet_dissector(notify_rsp)
+        self.assertEqual(notify_rsp.title, 'Matter BTP v4 Handshake Response')
+
+        # A write starting with the reversed bytes 6c 65 is not a BTP handshake.
+        reversed_magic = fv.FlowEvent(
+            event_id='reversed_magic',
+            timestamp=1.0,
+            layer='BLE',
+            sublayer='ATT',
+            stage='GATT_CONNECT',
+            src='a',
+            dst='b',
+            title='ATT Write',
+            summary='',
+            details={
+                'pcap_file': 'bt_medium.pcap',
+                'att_opcode': '0x12',
+                'att_value_hex': '6c6504000000',
+            },
+        )
+        reversed_magic = matter_flow_plugin.matter_packet_dissector(reversed_magic)
+        self.assertEqual(reversed_magic.layer, 'BLE')
+        self.assertEqual(reversed_magic.title, 'ATT Write')
         # Arbitrary non-BTP ATT Notification (0x1b) / Indication (0x1d) must not be tagged
         for opcode in ('0x1b', '0x1d'):
             non_btp = fv.FlowEvent(
@@ -737,7 +777,11 @@ class MatterLogTest(unittest.TestCase):
             network_cmd('1791928974.100', '0x0000_0003'),
             network_cmd('1791928974.200', '0x0000_0006'),
         ])
-        events = matter_flow_plugin.parse_log_directory(self.temp_dir)
+        events = fv.merge_and_sort_flow_events(
+            matter_flow_plugin.parse_log_directory(self.temp_dir),
+            [],
+            dissectors=matter_flow_plugin.FLOW_DISSECTORS,
+        )
         stages = {(ev.details.get('log_file'), ev.details.get('matter_command')): ev.stage
                   for ev in events}
         by_log = {}
@@ -849,30 +893,6 @@ class MatterLogTest(unittest.TestCase):
             )
             res = matter_flow_plugin.matter_log_dissector(ev)
             self.assertEqual(res.stage, expected_stage, (step, initial_stage))
-
-        # Explicit commissioning_step also takes precedence over a stale network_stage_by_log entry.
-        network_stage_by_log = {wifi_logcat: 'THREAD_PROVISIONED'}
-        wifi_ev = fv.FlowEvent(
-            event_id='override_log_state',
-            timestamp=3.0,
-            layer='GENERAL',
-            sublayer='IM',
-            stage='NETWORK_CONFIG',
-            src='Controller',
-            dst='Device',
-            title='NetworkCommissioning:ConnectNetwork (TX)',
-            summary='',
-            details={
-                'log_file': wifi_logcat,
-                'matter_command': 'ConnectNetwork',
-                'commissioning_step': 'WiFiNetworkEnable',
-            },
-        )
-        res = matter_flow_plugin.matter_log_dissector(
-            wifi_ev, network_stage_by_log=network_stage_by_log
-        )
-        self.assertEqual(res.stage, 'WIFI_PROVISIONED')
-        self.assertEqual(network_stage_by_log[wifi_logcat], 'WIFI_PROVISIONED')
 
 
 class CommissioningFlowEndToEndTest(unittest.TestCase):
