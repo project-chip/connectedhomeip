@@ -322,7 +322,7 @@ public:
             for (const auto & candidate : candidates)
             {
                 ICECandidateInfo candidateInfo;
-                candidateInfo.candidate  = std::string(candidate);
+                candidateInfo.candidate  = candidate.candidate();
                 candidateInfo.mid        = candidate.mid();
                 candidateInfo.mlineIndex = -1; // libdatachannel doesn't provide mlineIndex
 
@@ -335,7 +335,7 @@ public:
 
         mPeerConnection->onLocalCandidate([onICECandidate](rtc::Candidate candidate) {
             ICECandidateInfo candidateInfo;
-            candidateInfo.candidate = std::string(candidate);
+            candidateInfo.candidate = candidate.candidate();
             candidateInfo.mid       = candidate.mid();
 
             // Note: libdatachannel doesn't directly provide mlineIndex, so we use -1 to indicate it is not present.
