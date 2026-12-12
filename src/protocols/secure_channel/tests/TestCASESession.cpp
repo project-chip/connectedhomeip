@@ -972,6 +972,42 @@ TEST_F(TestCASESession, ClientReceivesBusyTest)
     gPairingServer.Shutdown();
 }
 
+// A peer that acknowledges none of the Sigma1 transmissions has not received it, so no Sigma2 can follow. The
+// initiator reports the timeout once its retransmissions run out, which lets the caller try the peer's next
+// address, instead of waiting out the rest of the Sigma1 response timeout.
+TEST_F(TestCASESession, UnacknowledgedSigma1TimesOutWhenRetransmissionsRunOut)
+{
+    TemporarySessionManager sessionManager(*this);
+    TestCASESecurePairingDelegate delegateCommissioner;
+    CASESession pairingCommissioner;
+    pairingCommissioner.SetGroupDataProvider(&gCommissionerGroupDataProvider);
+
+    auto & loopback = GetLoopback();
+    // Drop Sigma1 and every retransmission of it.
+    loopback.mNumMessagesToDrop   = CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS + 1;
+    loopback.mDroppedMessageCount = 0;
+
+    ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
+    contextCommissioner->GetSessionHandle()->AsUnauthenticatedSession()->SetRemoteSessionParameters(
+        ReliableMessageProtocolConfig(System::Clock::Milliseconds32(64), System::Clock::Milliseconds32(64)));
+
+    EXPECT_EQ(pairingCommissioner.EstablishSession(sessionManager, &gCommissionerFabrics,
+                                                   ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner,
+                                                   nullptr, nullptr, &delegateCommissioner, NullOptional),
+              CHIP_NO_ERROR);
+
+    // The retransmissions run out within about a second at these intervals. The Sigma1 response timeout adds the
+    // expected Sigma1 processing time and the initiator's own retransmission budget, so it ends several seconds later.
+    GetIOContext().DriveIOUntil(System::Clock::Milliseconds32(3000), [&] { return delegateCommissioner.mNumPairingErrors > 0; });
+
+    EXPECT_EQ(loopback.mDroppedMessageCount, static_cast<uint32_t>(CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS + 1));
+    EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 1u);
+    EXPECT_EQ(delegateCommissioner.mLastError, CHIP_ERROR_TIMEOUT);
+
+    loopback.mNumMessagesToDrop   = 0;
+    loopback.mDroppedMessageCount = 0;
+}
+
 #if CHIP_WITH_NLFAULTINJECTION
 
 /* This tests that Corrupting Signature during a CASE Handshake will lead to CASE Failing and to the Correct Error returned.
