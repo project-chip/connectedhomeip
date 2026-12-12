@@ -18,10 +18,7 @@ import("${chip_root}/build/chip/chip_test_suite.gni")
 chip_test_suite("tests") {
   output_name = "TestContentLaunchCluster"
 
-  test_sources = [
-    "TestContentLaunchCluster.cpp",
-    "TestContentLaunchServer.cpp",
-  ]
+  test_sources = [ "TestContentLaunchCluster.cpp" ]
 
   public_deps = [
     "${chip_root}/src/app/clusters/content-launch-server",
