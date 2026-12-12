@@ -169,7 +169,8 @@ public:
         using UnderlyingType = std::remove_cv_t<std::remove_reference_t<decltype(to_underlying(aArg))>>;
         static_assert(!std::is_same_v<UnderlyingType, T>, "Encode will call itself recursively");
 
-        CHIP_DM_ENCODING_MAYBE_FAIL_UNKNOWN_ENUM_VALUE(aArg);
+        CHIP_ERROR err = CheckEnumValueEncodable(aArg);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, RecordEncodeResult(err));
 
         return Encode(to_underlying(aArg));
     }
@@ -271,6 +272,14 @@ private:
 
     // Remembers the first failed Encode or EncodeList result for EncodeError(), and returns aEncodeStatus.
     CHIP_ERROR RecordEncodeResult(CHIP_ERROR aEncodeStatus);
+
+    // Returns the error that an Encode of aValue fails with before writing anything, or CHIP_NO_ERROR.
+    template <typename T>
+    static CHIP_ERROR CheckEnumValueEncodable([[maybe_unused]] const T & aValue)
+    {
+        CHIP_DM_ENCODING_MAYBE_FAIL_UNKNOWN_ENUM_VALUE(aValue);
+        return CHIP_NO_ERROR;
+    }
 
     // EncodeListItem may be given an extra FabricIndex argument as a second
     // arg, or not.  Represent that via a parameter pack (which might be

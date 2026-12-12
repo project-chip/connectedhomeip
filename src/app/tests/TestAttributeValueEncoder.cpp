@@ -29,6 +29,7 @@
 #include <lib/core/TLVTags.h>
 #include <lib/core/TLVWriter.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -156,9 +157,17 @@ TEST(TestAttributeValueEncoder, TestEncodeErrorReportsFailedEncode)
 {
     {
         TestSetup test{};
-        EXPECT_EQ(test.encoder.Encode(true), CHIP_NO_ERROR);
-        EXPECT_EQ(test.encoder.EncodeError(), CHIP_NO_ERROR);
+        EXPECT_SUCCESS(test.encoder.Encode(true));
+        EXPECT_SUCCESS(test.encoder.EncodeError());
     }
+#if !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
+    {
+        TestSetup test{};
+        CHIP_ERROR err = test.encoder.Encode(Clusters::OnOff::StartUpOnOffEnum::kUnknownEnumValue);
+        EXPECT_EQ(err, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        EXPECT_EQ(test.encoder.EncodeError(), err);
+    }
+#endif // !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
     {
         // Too small for the AttributeReportIB.
         LimitedTestSetup<20> test{};
