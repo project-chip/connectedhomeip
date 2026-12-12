@@ -170,6 +170,10 @@ struct BrowseHandler : public GenericContext
 
     DnssdServiceProtocol protocol;
 
+    // Browses started on this context's connection, one per domain, that have not answered that the domain has no such
+    // service.
+    uint8_t activeDomainBrowses = 0;
+
     virtual void OnBrowse(DNSServiceFlags flags, const char * name, const char * type, const char * domain,
                           uint32_t interfaceId)                                                                  = 0;
     virtual void OnBrowseAdd(const char * name, const char * type, const char * domain, uint32_t interfaceId)    = 0;
@@ -283,6 +287,10 @@ struct ResolveContext : public GenericContext
     ResolveContextWithType resolveContextWithSRPType    = { this, true };
     ResolveContextWithType resolveContextWithNonSRPType = { this, false };
 
+    // Resolves started on this context's connection, one per domain, that have not answered that the domain has no such
+    // instance.
+    uint8_t activeDomainResolves = 0;
+
     // browseCausingResolve can be null.
     ResolveContext(void * cbContext, DnssdResolveCallback cb, chip::Inet::IPAddressType cbAddressType,
                    const char * instanceNameToResolve, BrowseContext * browseCausingResolve,
@@ -301,6 +309,11 @@ struct ResolveContext : public GenericContext
     bool HasInterface();
     bool Matches(const char * otherInstanceName) const { return instanceName == otherInstanceName; }
 };
+
+void OnBrowse(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * name,
+              const char * type, const char * domain, void * context);
+void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * fullname,
+               const char * hostname, uint16_t port, uint16_t txtLen, const unsigned char * txtRecord, void * context);
 
 } // namespace Dnssd
 } // namespace chip

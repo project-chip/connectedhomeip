@@ -187,13 +187,23 @@ CHIP_ERROR Register(void * context, DnssdPublishCallback callback, uint32_t inte
     return MdnsContexts::GetInstance().Add(sdCtx);
 }
 
-static void OnBrowse(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * name,
-                     const char * type, const char * domain, void * context)
+} // namespace
+
+void OnBrowse(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * name,
+              const char * type, const char * domain, void * context)
 {
     auto sdCtx = reinterpret_cast<BrowseHandler *>(context);
+    if (kDNSServiceErr_NoSuchName == err && sdCtx->activeDomainBrowses > 1)
+    {
+        // One domain (typically default.service.arpa.) has no such service; the browse on the other domain goes on.
+        sdCtx->activeDomainBrowses--;
+        return;
+    }
     VerifyOrReturn(kDNSServiceErr_NoError == err, TEMPORARY_RETURN_IGNORED sdCtx->Finalize(err));
     sdCtx->OnBrowse(flags, name, type, domain, interfaceId);
 }
+
+namespace {
 
 CHIP_ERROR BrowseOnDomain(BrowseHandler * sdCtx, uint32_t interfaceId, const char * type, const char * domain)
 {
@@ -201,6 +211,7 @@ CHIP_ERROR BrowseOnDomain(BrowseHandler * sdCtx, uint32_t interfaceId, const cha
 
     auto err = DNSServiceBrowse(&sdRef, kDNSServiceFlagsShareConnection, interfaceId, type, domain, OnBrowse, sdCtx);
     VerifyOrReturnError(kDNSServiceErr_NoError == err, sdCtx->Finalize(err));
+    sdCtx->activeDomainBrowses++;
     return CHIP_NO_ERROR;
 }
 
@@ -295,9 +306,10 @@ static void GetAddrInfo(ResolveContext * sdCtx)
     }
 }
 
-static void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err,
-                      const char * fullname, const char * hostname, uint16_t port, uint16_t txtLen, const unsigned char * txtRecord,
-                      void * context)
+} // namespace
+
+void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, DNSServiceErrorType err, const char * fullname,
+               const char * hostname, uint16_t port, uint16_t txtLen, const unsigned char * txtRecord, void * context)
 {
     ChipLogProgress(Discovery, "Mdns: %s flags: %d, interface: %u, fullname: %s, hostname: %s, port: %u, err: %" PRIi32 " (%s)",
                     __func__, flags, (unsigned) interfaceId, StringOrNullMarker(fullname), StringOrNullMarker(hostname),
@@ -314,6 +326,12 @@ static void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t inter
     {
         sdCtx->OnNewInterface(interfaceId, fullname, hostname, port, txtLen, txtRecord, contextWithType->isSRPResolve);
     }
+    else if (kDNSServiceErr_NoSuchName == err && sdCtx->activeDomainResolves > 1)
+    {
+        // One domain (typically default.service.arpa.) has no such instance; the resolve on the other domain goes on.
+        sdCtx->activeDomainResolves--;
+        VerifyOrReturn(sdCtx->HasInterface());
+    }
 
     if (!(flags & kDNSServiceFlagsMoreComing))
     {
@@ -321,6 +339,8 @@ static void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t inter
         GetAddrInfo(sdCtx);
     }
 }
+
+namespace {
 
 static CHIP_ERROR ResolveWithContext(ResolveContext * sdCtx, uint32_t interfaceId, const char * type, const char * name,
                                      const char * domain, ResolveContextWithType * contextWithType)
@@ -330,6 +350,7 @@ static CHIP_ERROR ResolveWithContext(ResolveContext * sdCtx, uint32_t interfaceI
     auto err =
         DNSServiceResolve(&sdRef, kDNSServiceFlagsShareConnection, interfaceId, name, type, domain, OnResolve, contextWithType);
     VerifyOrReturnError(kDNSServiceErr_NoError == err, sdCtx->Finalize(err));
+    sdCtx->activeDomainResolves++;
     return CHIP_NO_ERROR;
 }
 
