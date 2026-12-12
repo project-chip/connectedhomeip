@@ -34,6 +34,10 @@ sudo apt install \
   libcurl4-openssl-dev
 ```
 
+Push AV uploads pass their TLS certificates to curl in memory, which needs curl
+7.77.0 or later. Ubuntu 22.04 and later meet this. Debian 11 (bullseye) ships
+curl 7.74.0, so install curl 7.77.0 or later there before building.
+
 ### 2. Building
 
 1. Initialize the Build Environment This command configures your shell with the

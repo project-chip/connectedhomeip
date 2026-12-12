@@ -1,6 +1,5 @@
-/**
- *
- *    Copyright (c) 2021 Project CHIP Authors
+/*
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -17,17 +16,47 @@
 
 #pragma once
 
-#include "content-launch-delegate.h"
-#include <app-common/zap-generated/cluster-objects.h>
+#include <app/clusters/content-launch-server/content-launch-delegate.h>
+#include <app/server-cluster/DefaultServerCluster.h>
+#include <clusters/ContentLauncher/Enums.h>
+#include <clusters/ContentLauncher/Ids.h>
+#include <lib/support/BitFlags.h>
 
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace ContentLauncher {
+namespace chip::app::Clusters {
 
-void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate);
+/// Server implementation of the Content Launcher cluster.
+///
+/// The cluster has no attribute storage. Attribute values, FeatureMap and command handling are
+/// forwarded to the delegate on every request. The attribute and command lists are derived from
+/// the FeatureMap returned by the delegate.
+class ContentLaunchCluster : public DefaultServerCluster
+{
+public:
+    /// The delegate must outlive this cluster instance.
+    ContentLaunchCluster(EndpointId endpointId, ContentLauncher::Delegate & delegate);
 
-} // namespace ContentLauncher
-} // namespace Clusters
-} // namespace app
-} // namespace chip
+    DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
+                                                AttributeValueEncoder & encoder) override;
+
+    CHIP_ERROR Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder) override;
+
+    /// The delegate owns the attribute values below. The application calls the matching method after
+    /// changing a value so that the cluster data version is increased and subscribers are notified.
+    void NotifyAcceptHeaderChanged() { NotifyAttributeChanged(ContentLauncher::Attributes::AcceptHeader::Id); }
+    void NotifySupportedStreamingProtocolsChanged()
+    {
+        NotifyAttributeChanged(ContentLauncher::Attributes::SupportedStreamingProtocols::Id);
+    }
+    void NotifyMovableChanged() { NotifyAttributeChanged(ContentLauncher::Attributes::Movable::Id); }
+    void NotifyPresetsChanged() { NotifyAttributeChanged(ContentLauncher::Attributes::Presets::Id); }
+
+private:
+    BitFlags<ContentLauncher::Feature> Features() const
+    {
+        return BitFlags<ContentLauncher::Feature>(mDelegate.GetFeatureMap(mPath.mEndpointId));
+    }
+
+    ContentLauncher::Delegate & mDelegate;
+};
+
+} // namespace chip::app::Clusters

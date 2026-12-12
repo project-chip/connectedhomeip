@@ -20,12 +20,14 @@
 
 #include <esp_err.h>
 #include <esp_netif_net_stack.h>
+#include <freertos/FreeRTOS.h>
 #include <lwip/ip4_addr.h>
 #include <lwip/ip6_addr.h>
 
 #include "platform/CHIPDeviceLayer.h"
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/ESP32/ESP32Utils.h>
 
@@ -312,19 +314,71 @@ size_t GetResultSize(mdns_result_t * result)
     return ret;
 }
 
+static size_t GetBrowsedInstanceCount(const BrowsedInstance * instance)
+{
+    size_t count = 0;
+    for (; instance != nullptr; instance = instance->mNext)
+    {
+        count++;
+    }
+    return count;
+}
+
+namespace {
+
+/// Subtype and service of a browse type "<subtype>._sub.<service>".
+struct SubtypeName
+{
+    char mSubtype[kDnssdFullTypeAndProtocolMaxSize + 1] = {};
+    const char * mService                               = nullptr; // Points into the parsed string.
+
+    bool HasSubtype() const { return mSubtype[0] != '\0'; }
+};
+
+/// If `type` has no subtype, the subtype is empty and `mService` is `type`.
+SubtypeName ParseSubtypeName(const char * type)
+{
+    static constexpr char kSubLabel[] = "._sub.";
+    SubtypeName name;
+    name.mService        = type;
+    const char * sub     = strstr(type, kSubLabel);
+    size_t subtypeLength = sub != nullptr ? static_cast<size_t>(sub - type) : 0;
+    if (subtypeLength > 0 && subtypeLength < sizeof(name.mSubtype))
+    {
+        memcpy(name.mSubtype, type, subtypeLength);
+        name.mService = sub + sizeof(kSubLabel) - 1;
+    }
+    return name;
+}
+
+} // namespace
+
 static CHIP_ERROR OnBrowseDone(BrowseContext * ctx)
 {
     CHIP_ERROR error              = CHIP_NO_ERROR;
     mdns_result_t * currentResult = nullptr;
     size_t servicesIndex          = 0;
+    SubtypeName subtypeName;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
     mdns_result_t * delegatedResults = nullptr;
 #endif
     VerifyOrExit(ctx && ctx->mBrowseCb, error = CHIP_ERROR_INVALID_ARGUMENT);
-    ctx->mServiceSize = GetResultSize(ctx->mPtrQueryResult);
+    subtypeName       = ParseSubtypeName(ctx->mType);
+    ctx->mServiceSize = GetResultSize(ctx->mPtrQueryResult) + GetBrowsedInstanceCount(ctx->mBrowsedInstances);
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
-    mdns_lookup_delegated_service(NULL, ctx->mType, GetProtocolString(ctx->mProtocol), kMaxResults - ctx->mServiceSize,
-                                  &delegatedResults);
+    if (ctx->mServiceSize < kMaxResults)
+    {
+        size_t maxResults = kMaxResults - ctx->mServiceSize;
+        if (subtypeName.HasSubtype())
+        {
+            mdns_lookup_delegated_service_with_subtype(NULL, subtypeName.mService, GetProtocolString(ctx->mProtocol),
+                                                       subtypeName.mSubtype, maxResults, &delegatedResults);
+        }
+        else
+        {
+            mdns_lookup_delegated_service(NULL, ctx->mType, GetProtocolString(ctx->mProtocol), maxResults, &delegatedResults);
+        }
+    }
     while (delegatedResults)
     {
         mdns_result_t * tmp    = delegatedResults->next;
@@ -335,47 +389,56 @@ static CHIP_ERROR OnBrowseDone(BrowseContext * ctx)
     }
 #endif // ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
 
-    if (ctx->mPtrQueryResult && ctx->mServiceSize > 0)
+    if (ctx->mServiceSize > 0)
     {
-        if (ctx->mServiceSize > 0)
+        ctx->mService = static_cast<DnssdService *>(chip::Platform::MemoryCalloc(ctx->mServiceSize, sizeof(DnssdService)));
+        if (!ctx->mService)
         {
-            ctx->mService = static_cast<DnssdService *>(chip::Platform::MemoryCalloc(ctx->mServiceSize, sizeof(DnssdService)));
-            if (!ctx->mService)
+            ChipLogError(DeviceLayer, "Failed to alloc memory for Dnssd services");
+            ctx->mServiceSize = 0;
+            error             = CHIP_ERROR_NO_MEMORY;
+            ExitNow();
+        }
+        servicesIndex = 0;
+        for (BrowsedInstance * instance = ctx->mBrowsedInstances; instance != nullptr; instance = instance->mNext)
+        {
+            DnssdService & service = ctx->mService[servicesIndex++];
+            Platform::CopyString(service.mName, instance->mName);
+            Platform::CopyString(service.mType, subtypeName.mService);
+            service.mProtocol      = ctx->mProtocol;
+            service.mAddressType   = Inet::IPAddressType::kAny;
+            service.mTransportType = ctx->mAddressType;
+            service.mTtlSeconds    = instance->mTtlSeconds;
+            service.mInterface =
+                ctx->mInterfaceId != chip::Inet::InterfaceId::Null() ? ctx->mInterfaceId : GetServiceInterfaceId(instance->mNetif);
+        }
+        currentResult = ctx->mPtrQueryResult;
+        while (currentResult)
+        {
+            Platform::CopyString(ctx->mService[servicesIndex].mName, currentResult->instance_name);
+            Platform::CopyString(ctx->mService[servicesIndex].mHostName, currentResult->hostname);
+            Platform::CopyString(ctx->mService[servicesIndex].mType, currentResult->service_type);
+            ctx->mService[servicesIndex].mProtocol      = ctx->mProtocol;
+            ctx->mService[servicesIndex].mAddressType   = MapAddressType(currentResult->ip_protocol);
+            ctx->mService[servicesIndex].mTransportType = ctx->mAddressType;
+            ctx->mService[servicesIndex].mPort          = currentResult->port;
+            ctx->mService[servicesIndex].mTextEntries =
+                GetTextEntry(currentResult->txt, currentResult->txt_value_len, currentResult->txt_count);
+            ctx->mService[servicesIndex].mTextEntrySize = currentResult->txt_count;
+            ctx->mService[servicesIndex].mSubTypes      = NULL;
+            ctx->mService[servicesIndex].mSubTypeSize   = 0;
+            ctx->mService[servicesIndex].mInterface     = ctx->mInterfaceId != chip::Inet::InterfaceId::Null()
+                    ? ctx->mInterfaceId
+                    : GetServiceInterfaceId(currentResult->esp_netif);
+            if (currentResult->addr)
             {
-                ChipLogError(DeviceLayer, "Failed to alloc memory for Dnssd services");
-                ctx->mServiceSize = 0;
-                error             = CHIP_ERROR_NO_MEMORY;
-                ExitNow();
+                Inet::IPAddress IPAddr;
+                error = GetIPAddress(IPAddr, currentResult->addr);
+                SuccessOrExit(error);
+                ctx->mService[servicesIndex].mAddress.emplace(IPAddr);
             }
-            currentResult = ctx->mPtrQueryResult;
-            servicesIndex = 0;
-            while (currentResult)
-            {
-                Platform::CopyString(ctx->mService[servicesIndex].mName, currentResult->instance_name);
-                Platform::CopyString(ctx->mService[servicesIndex].mHostName, currentResult->hostname);
-                Platform::CopyString(ctx->mService[servicesIndex].mType, currentResult->service_type);
-                ctx->mService[servicesIndex].mProtocol      = ctx->mProtocol;
-                ctx->mService[servicesIndex].mAddressType   = MapAddressType(currentResult->ip_protocol);
-                ctx->mService[servicesIndex].mTransportType = ctx->mAddressType;
-                ctx->mService[servicesIndex].mPort          = currentResult->port;
-                ctx->mService[servicesIndex].mTextEntries =
-                    GetTextEntry(currentResult->txt, currentResult->txt_value_len, currentResult->txt_count);
-                ctx->mService[servicesIndex].mTextEntrySize = currentResult->txt_count;
-                ctx->mService[servicesIndex].mSubTypes      = NULL;
-                ctx->mService[servicesIndex].mSubTypeSize   = 0;
-                ctx->mService[servicesIndex].mInterface     = ctx->mInterfaceId != chip::Inet::InterfaceId::Null()
-                        ? ctx->mInterfaceId
-                        : GetServiceInterfaceId(currentResult->esp_netif);
-                if (currentResult->addr)
-                {
-                    Inet::IPAddress IPAddr;
-                    error = GetIPAddress(IPAddr, currentResult->addr);
-                    SuccessOrExit(error);
-                    ctx->mService[servicesIndex].mAddress.emplace(IPAddr);
-                }
-                currentResult = currentResult->next;
-                servicesIndex++;
-            }
+            currentResult = currentResult->next;
+            servicesIndex++;
         }
     }
 exit:
@@ -624,10 +687,302 @@ static void MdnsQueryNotifier(mdns_search_once_t * searchHandle)
     LogErrorOnFailure(chip::DeviceLayer::PlatformMgr().ScheduleWork(MdnsQueryDone, reinterpret_cast<intptr_t>(searchHandle)));
 }
 
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0) && defined(CONFIG_MDNS_ENABLE_BROWSE)
+// mdns_query_async_new() cannot ask for a subtype, so a subtype browse runs an mdns browse for kTimeoutMilli.
+
+namespace {
+
+/// A browse result, passed from the mdns task to the CHIP thread.
+struct MdnsBrowseEvent
+{
+    char mType[kDnssdFullTypeAndProtocolMaxSize + 1]; // "<subtype>._sub.<service>"
+    char mProto[kDnssdProtocolTextMaxSize + 1];
+    char mName[Common::kInstanceNameMaxLength + 1];
+    esp_netif_t * mNetif;
+    uint8_t mIpProtocol;  // Bit (1 << mdns_ip_protocol_t)
+    uint32_t mTtlSeconds; // 0 if the instance was removed
+    MdnsBrowseEvent * mNext;
+};
+
+// Results queued by the mdns task. One work item handles them all, so a burst does not fill the CHIP event queue.
+portMUX_TYPE sBrowseEventsLock       = portMUX_INITIALIZER_UNLOCKED;
+MdnsBrowseEvent * sBrowseEvents      = nullptr;
+MdnsBrowseEvent ** sBrowseEventsTail = &sBrowseEvents;
+bool sBrowseEventsWorkScheduled      = false;
+size_t sBrowseEventsCount            = 0;
+
+// One event per IP protocol per result. Limits memory when the CHIP thread stops taking events, such as after a shutdown.
+constexpr size_t kMaxBrowseEvents = 2 * kMaxResults;
+
+} // namespace
+
+static bool UsesMdnsBrowse(const BrowseContext * ctx, const char * type, const char * proto)
+{
+    return ctx->mUsesMdnsBrowse && strcasecmp(ctx->mType, type) == 0 && strcasecmp(GetProtocolString(ctx->mProtocol), proto) == 0;
+}
+
+/// Returns nullptr if no mdns browse runs for `type` and `proto`.
+static BrowseContext * FindMdnsBrowseContext(const char * type, const char * proto)
+{
+    for (MdnsQuery * query = sQueryList; query != nullptr; query = query->next)
+    {
+        if (query->ctx->mContextType == ContextType::Browse &&
+            UsesMdnsBrowse(static_cast<BrowseContext *>(query->ctx), type, proto))
+        {
+            return static_cast<BrowseContext *>(query->ctx);
+        }
+    }
+    return nullptr;
+}
+
+/// Adds the instance, or updates it if `ctx` already has it. Keeps at most kMaxResults.
+static void AddBrowsedInstance(BrowseContext * ctx, const char * name, esp_netif_t * netif, uint8_t ipProtocols,
+                               uint32_t ttlSeconds)
+{
+    size_t count = 0;
+    for (BrowsedInstance * instance = ctx->mBrowsedInstances; instance != nullptr; instance = instance->mNext, count++)
+    {
+        if (instance->mNetif == netif && strcasecmp(instance->mName, name) == 0)
+        {
+            instance->mIpProtocols |= ipProtocols;
+            instance->mTtlSeconds = ttlSeconds;
+            return;
+        }
+    }
+    VerifyOrReturn(count < kMaxResults);
+    BrowsedInstance * instance = Platform::New<BrowsedInstance>();
+    VerifyOrReturn(instance != nullptr);
+    Platform::CopyString(instance->mName, name);
+    instance->mNetif       = netif;
+    instance->mIpProtocols = ipProtocols;
+    instance->mTtlSeconds  = ttlSeconds;
+    instance->mNext        = ctx->mBrowsedInstances;
+    ctx->mBrowsedInstances = instance;
+}
+
+/// Removes the instance once it is gone on every IP protocol.
+static void RemoveBrowsedInstance(BrowseContext * ctx, const char * name, esp_netif_t * netif, uint8_t ipProtocols)
+{
+    for (BrowsedInstance ** instance = &ctx->mBrowsedInstances; *instance != nullptr; instance = &(*instance)->mNext)
+    {
+        if ((*instance)->mNetif == netif && strcasecmp((*instance)->mName, name) == 0)
+        {
+            (*instance)->mIpProtocols &= static_cast<uint8_t>(~ipProtocols);
+            if ((*instance)->mIpProtocols == 0)
+            {
+                BrowsedInstance * removed = *instance;
+                *instance                 = removed->mNext;
+                Platform::Delete(removed);
+            }
+            return;
+        }
+    }
+}
+
+/// Updates every context that uses the event's browse.
+static void ApplyMdnsBrowseEvent(const MdnsBrowseEvent & event)
+{
+    for (MdnsQuery * query = sQueryList; query != nullptr; query = query->next)
+    {
+        if (query->ctx->mContextType != ContextType::Browse)
+        {
+            continue;
+        }
+        BrowseContext * ctx = static_cast<BrowseContext *>(query->ctx);
+        if (!UsesMdnsBrowse(ctx, event.mType, event.mProto))
+        {
+            continue;
+        }
+        if (event.mTtlSeconds == 0)
+        {
+            RemoveBrowsedInstance(ctx, event.mName, event.mNetif, event.mIpProtocol);
+        }
+        else
+        {
+            AddBrowsedInstance(ctx, event.mName, event.mNetif, event.mIpProtocol, event.mTtlSeconds);
+        }
+    }
+}
+
+/// Applies all queued browse results. Runs in the CHIP thread.
+static void ProcessMdnsBrowseEvents()
+{
+    portENTER_CRITICAL(&sBrowseEventsLock);
+    MdnsBrowseEvent * event    = sBrowseEvents;
+    sBrowseEvents              = nullptr;
+    sBrowseEventsTail          = &sBrowseEvents;
+    sBrowseEventsWorkScheduled = false;
+    sBrowseEventsCount         = 0;
+    portEXIT_CRITICAL(&sBrowseEventsLock);
+
+    while (event != nullptr)
+    {
+        MdnsBrowseEvent * next = event->mNext;
+        ApplyMdnsBrowseEvent(*event);
+        Platform::Delete(event);
+        event = next;
+    }
+}
+
+static void OnMdnsBrowseEventsWork(intptr_t)
+{
+    ProcessMdnsBrowseEvents();
+}
+
+/// Runs in the mdns task. `result` is valid only during this call.
+static void MdnsBrowseNotifier(mdns_result_t * result)
+{
+    VerifyOrReturn(result->instance_name != nullptr && result->service_type != nullptr && result->proto != nullptr &&
+                   result->subtype != nullptr && result->ip_protocol < MDNS_IP_PROTOCOL_MAX);
+    MdnsBrowseEvent * event = Platform::New<MdnsBrowseEvent>();
+    if (event == nullptr)
+    {
+        ChipLogError(DeviceLayer, "Dropped mdns browse result: no memory");
+        return;
+    }
+    StringBuilderBase type(event->mType, sizeof(event->mType));
+    type.Add(result->subtype).Add("._sub.").Add(result->service_type);
+    if (!type.Fit())
+    {
+        Platform::Delete(event);
+        return;
+    }
+    Platform::CopyString(event->mProto, result->proto);
+    Platform::CopyString(event->mName, result->instance_name);
+    event->mNetif      = result->esp_netif;
+    event->mIpProtocol = static_cast<uint8_t>(1u << result->ip_protocol);
+    event->mTtlSeconds = result->ttl;
+    event->mNext       = nullptr;
+
+    portENTER_CRITICAL(&sBrowseEventsLock);
+    bool queued       = sBrowseEventsCount < kMaxBrowseEvents;
+    bool scheduleWork = false;
+    if (queued)
+    {
+        *sBrowseEventsTail = event;
+        sBrowseEventsTail  = &event->mNext;
+        sBrowseEventsCount++;
+        scheduleWork               = !sBrowseEventsWorkScheduled;
+        sBrowseEventsWorkScheduled = true;
+    }
+    portEXIT_CRITICAL(&sBrowseEventsLock);
+
+    if (!queued)
+    {
+        Platform::Delete(event);
+        ChipLogError(DeviceLayer, "Dropped mdns browse result: too many pending");
+        return;
+    }
+    if (scheduleWork && DeviceLayer::PlatformMgr().ScheduleWork(OnMdnsBrowseEventsWork) != CHIP_NO_ERROR)
+    {
+        // The results stay queued for the next result or the browse timeout.
+        portENTER_CRITICAL(&sBrowseEventsLock);
+        sBrowseEventsWorkScheduled = false;
+        portEXIT_CRITICAL(&sBrowseEventsLock);
+        ChipLogError(DeviceLayer, "Failed to schedule mdns browse results");
+    }
+}
+
+/// Call only when no context uses the browse.
+/// If the start fails, deletes any browse left by a failed delete and tries once more.
+static bool StartMdnsBrowse(const SubtypeName & name, const char * proto)
+{
+    if (mdns_browse_new_with_subtype(name.mService, proto, name.mSubtype, MdnsBrowseNotifier) != nullptr)
+    {
+        return true;
+    }
+    return mdns_browse_delete_with_subtype(name.mService, proto, name.mSubtype) == ESP_OK &&
+        mdns_browse_new_with_subtype(name.mService, proto, name.mSubtype, MdnsBrowseNotifier) != nullptr;
+}
+
+/// Stops `ctx` using the mdns browse, and deletes the browse when no context uses it.
+/// Contexts share it because mdns allows only one browse per subtype.
+static void StopMdnsBrowse(BrowseContext * ctx)
+{
+    VerifyOrReturn(ctx->mUsesMdnsBrowse);
+    ctx->mUsesMdnsBrowse = false;
+    const char * proto   = GetProtocolString(ctx->mProtocol);
+    VerifyOrReturn(FindMdnsBrowseContext(ctx->mType, proto) == nullptr);
+    SubtypeName name = ParseSubtypeName(ctx->mType);
+    esp_err_t err    = mdns_browse_delete_with_subtype(name.mService, proto, name.mSubtype);
+    if (err != ESP_OK)
+    {
+        ChipLogError(DeviceLayer, "Failed to stop mdns browse for %s.%s: %s", ctx->mType, proto, esp_err_to_name(err));
+    }
+}
+
+/// Reports the results of the BrowseContext `appState`, then frees it.
+static void OnMdnsBrowseTimeout(System::Layer *, void * appState)
+{
+    BrowseContext * ctx = static_cast<BrowseContext *>(appState);
+    ProcessMdnsBrowseEvents();
+    StopMdnsBrowse(ctx);
+    LogErrorOnFailure(OnBrowseDone(ctx));
+}
+
+/// Browses `type` and reports the results after kTimeoutMilli. Joins a running browse of the same type.
+static CHIP_ERROR EspDnssdSubtypeBrowse(const char * type, const SubtypeName & name, DnssdServiceProtocol protocol,
+                                        Inet::IPAddressType addressType, Inet::InterfaceId interface, DnssdBrowseCallback callback,
+                                        void * context)
+{
+    const char * proto  = GetProtocolString(protocol);
+    BrowseContext * ctx = Platform::New<BrowseContext>(type, protocol, interface, nullptr, addressType, callback, context);
+    VerifyOrReturnError(ctx != nullptr, CHIP_ERROR_NO_MEMORY);
+
+    BrowseContext * running = FindMdnsBrowseContext(type, proto);
+    if (running != nullptr)
+    {
+        // mdns does not repeat results it already reported, so copy what the running browse has found.
+        for (BrowsedInstance * instance = running->mBrowsedInstances; instance != nullptr; instance = instance->mNext)
+        {
+            AddBrowsedInstance(ctx, instance->mName, instance->mNetif, instance->mIpProtocols, instance->mTtlSeconds);
+        }
+    }
+    else if (!StartMdnsBrowse(name, proto))
+    {
+        Platform::Delete(ctx);
+        return CHIP_ERROR_INTERNAL;
+    }
+    ctx->mUsesMdnsBrowse = true;
+
+    CHIP_ERROR error = AddQueryList(ctx);
+    if (error != CHIP_NO_ERROR)
+    {
+        StopMdnsBrowse(ctx);
+        Platform::Delete(ctx);
+        return error;
+    }
+    error = DeviceLayer::SystemLayer().StartTimer(System::Clock::Milliseconds32(kTimeoutMilli), OnMdnsBrowseTimeout, ctx);
+    if (error != CHIP_NO_ERROR)
+    {
+        StopMdnsBrowse(ctx);
+        LogErrorOnFailure(RemoveMdnsQuery(ctx));
+    }
+    return error;
+}
+#endif // ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0) && defined(CONFIG_MDNS_ENABLE_BROWSE)
+
 CHIP_ERROR EspDnssdBrowse(const char * type, DnssdServiceProtocol protocol, chip::Inet::IPAddressType addressType,
                           chip::Inet::InterfaceId interface, DnssdBrowseCallback callback, void * context,
                           intptr_t * browseIdentifier)
 {
+    VerifyOrReturnError(type != nullptr && callback != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(strlen(type) <= kDnssdFullTypeAndProtocolMaxSize, CHIP_ERROR_INVALID_ARGUMENT);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0) && defined(CONFIG_MDNS_ENABLE_BROWSE)
+    SubtypeName subtypeName = ParseSubtypeName(type);
+    if (subtypeName.HasSubtype())
+    {
+        CHIP_ERROR subtypeBrowseError =
+            EspDnssdSubtypeBrowse(type, subtypeName, protocol, addressType, interface, callback, context);
+        if (subtypeBrowseError == CHIP_NO_ERROR)
+        {
+            *browseIdentifier = reinterpret_cast<intptr_t>(nullptr);
+            return CHIP_NO_ERROR;
+        }
+        ChipLogError(DeviceLayer, "Failed to start mdns browse for %s: %" CHIP_ERROR_FORMAT ". Using a one-shot query.", type,
+                     subtypeBrowseError.Format());
+    }
+#endif
     CHIP_ERROR error = CHIP_NO_ERROR;
     mdns_search_once_t * queryHandle =
         mdns_query_async_new(NULL, type, GetProtocolString(protocol), MDNS_TYPE_PTR, kTimeoutMilli, kMaxResults, MdnsQueryNotifier);

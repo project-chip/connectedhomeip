@@ -17,6 +17,7 @@
  */
 
 #include "pushav-clip-recorder.h"
+#include <app/clusters/push-av-stream-transport-server/CodegenIntegration.h>
 #include <climits>
 #include <cstring>
 #include <filesystem>
@@ -26,6 +27,7 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
+#include <limits>
 #include <platform/PlatformManager.h>
 #include <regex>
 #include <sys/stat.h>
@@ -50,8 +52,6 @@ extern "C" {
 #define IS_H264_FRAME_NALU_HEAD(frame)                                                                                             \
     (((frame)[0] == 0x00) && ((frame)[1] == 0x00) && (((frame)[2] == 0x01) || (((frame)[2] == 0x00) && ((frame)[3] == 0x01))))
 
-AVDictionary * options = NULL;
-
 PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStruct & aAudioInfo, VideoInfoStruct & aVideoInfo,
                                        PushAVUploader * aUploader) :
     mClipInfo(aClipInfo),
@@ -67,6 +67,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
     mLastAudioPts           = 0;
     mClipInfo.mClipStartPTS = 0;
     mMetadataSet            = false;
+    mHeaderWritten          = false;
     mDeinitializeRecorder   = false;
     mUploadMPD              = mClipInfo.mUploadManifest;
     mCurrentClipStartPts    = AV_NOPTS_VALUE;
@@ -74,6 +75,7 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
 
     mVideoInfo.mVideoOutputStreamId = -1;
     mAudioInfo.mAudioOutputStreamId = -1;
+    mMotionDetectedDurationS.store(mClipInfo.mMotionDetectedDurationS);
 
     if (mClipInfo.mHasVideo)
     {
@@ -90,7 +92,10 @@ PushAVClipRecorder::PushAVClipRecorder(ClipInfoStruct & aClipInfo, AudioInfoStru
         mAudioInfo.mAudioOutputStreamId = streamIndex++;
     }
     SetRecorderStatus(false); // Start off as not running
-    mUploader->setStreamIdNameMap(mStreamIdNameMap);
+    if (mUploader != nullptr)
+    {
+        mUploader->setStreamIdNameMap(mStreamIdNameMap);
+    }
     ChipLogProgress(Camera, "PushAVClipRecorder initialized for Track name: %s, output path: %s", mClipInfo.mTrackName.c_str(),
                     mClipInfo.mOutputPath.c_str());
 }
@@ -112,6 +117,23 @@ PushAVClipRecorder::~PushAVClipRecorder()
         ChipLogProgress(Camera, "Waiting for worker thread to complete for connection %u", mConnectionID);
         mWorkerThread.join();
         ChipLogProgress(Camera, "Worker thread completed for connection %u", mConnectionID);
+    }
+
+    // Drain any queued packets that may remain after the worker exits.
+    {
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        while (!mVideoQueue.empty())
+        {
+            AVPacket * packet = mVideoQueue.front();
+            mVideoQueue.pop();
+            av_packet_free(&packet);
+        }
+        while (!mAudioQueue.empty())
+        {
+            AVPacket * packet = mAudioQueue.front();
+            mAudioQueue.pop();
+            av_packet_free(&packet);
+        }
     }
 
     std::filesystem::path mpdPath = mUploadFileBasePath / "index.mpd";
@@ -320,7 +342,7 @@ void AppendSegmentTimeline(std::vector<std::string> & outputLines, const std::st
 
 struct TransportStoppedEvent
 {
-    chip::app::Clusters::PushAvStreamTransportServer * server;
+    chip::EndpointId endpointId;
     uint16_t connectionID;
     chip::app::Clusters::PushAvStreamTransport::TransportTriggerTypeEnum triggerType;
     uint64_t sessionNumber;
@@ -330,7 +352,10 @@ struct TransportStoppedEvent
 void NotifyTransportStoppedOnChipThread(intptr_t arg)
 {
     auto * event = reinterpret_cast<TransportStoppedEvent *>(arg);
-    event->server->NotifyTransportStopped(event->connectionID, event->triggerType, chip::MakeOptional(event->sessionNumber));
+    if (auto * server = chip::app::Clusters::PushAvStreamTransport::FindClusterOnEndpoint(event->endpointId); server != nullptr)
+    {
+        server->NotifyTransportStopped(event->connectionID, event->triggerType, chip::MakeOptional(event->sessionNumber));
+    }
     chip::Platform::Delete(event);
 }
 
@@ -385,6 +410,12 @@ bool PushAVClipRecorder::IsH264IFrame(const uint8_t * data, unsigned int length)
 
 AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int64_t timestampMs, bool isVideo)
 {
+    if (size < 0 || (size > 0 && data == nullptr))
+    {
+        ChipLogError(Camera, "ERROR: Invalid packet buffer or size (%d)!", size);
+        return nullptr;
+    }
+
     AVPacket * packet = av_packet_alloc();
     if (!packet)
     {
@@ -397,7 +428,10 @@ AVPacket * PushAVClipRecorder::CreatePacket(const uint8_t * data, int size, int6
         av_packet_free(&packet);
         return nullptr;
     }
-    memcpy(packet->data, data, static_cast<size_t>(size));
+    if (size > 0)
+    {
+        memcpy(packet->data, data, static_cast<size_t>(size));
+    }
 
     if (isVideo)
     {
@@ -490,11 +524,12 @@ void PushAVClipRecorder::Start()
     }
 
     WaitForWorkerExit();
+    mMotionDetectedDurationS.store(mClipInfo.mMotionDetectedDurationS);
 
     SetRecorderStatus(true);
     mWorkerThread = std::thread(&PushAVClipRecorder::StartClipRecording, this);
-    ChipLogProgress(Camera, "Recording started for sessionID: %" PRIu64 " Track name: %s", mClipInfo.mSessionNumber,
-                    mClipInfo.mTrackName.c_str());
+    ChipLogProgress(Camera, "Recording started for sessionID: %llu Track name: %s",
+                    static_cast<unsigned long long>(mClipInfo.mSessionNumber), mClipInfo.mTrackName.c_str());
 }
 
 void PushAVClipRecorder::WaitForWorkerExit()
@@ -507,19 +542,42 @@ void PushAVClipRecorder::WaitForWorkerExit()
 
 void PushAVClipRecorder::Stop()
 {
-    mDeinitializeRecorder = true;
-    // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
-    const uint64_t sessionNumber = mClipInfo.mSessionNumber;
-    if (GetRecorderStatus())
+    uint64_t sessionNumber = 0;
+    bool wasRunning        = false;
     {
-        SetRecorderStatus(false);
+        std::lock_guard<std::mutex> lock(mQueueMutex);
+        mDeinitializeRecorder = true;
+        // Read before clearing the status: once the recorder is not running, a new trigger can set the next session number.
+        sessionNumber = mClipInfo.mSessionNumber;
+        if (GetRecorderStatus())
+        {
+            wasRunning = true;
+            SetRecorderStatus(false);
 
+            while (!mVideoQueue.empty())
+            {
+                AVPacket * packet = mVideoQueue.front();
+                mVideoQueue.pop();
+                av_packet_free(&packet);
+            }
+            while (!mAudioQueue.empty())
+            {
+                AVPacket * packet = mAudioQueue.front();
+                mAudioQueue.pop();
+                av_packet_free(&packet);
+            }
+        }
+    }
+
+    if (wasRunning)
+    {
         // The event is posted to the CHIP event queue, which runs work in order, so this End is reported before the Begin of
         // any session started after it.
-        if (mPushAvStreamTransportServer != nullptr)
+        const chip::EndpointId endpointId = mEndpointId.load();
+        if (endpointId != chip::kInvalidEndpointId)
         {
             auto * event = chip::Platform::New<TransportStoppedEvent>(
-                TransportStoppedEvent{ mPushAvStreamTransportServer, mConnectionID, mTriggerType, sessionNumber });
+                TransportStoppedEvent{ endpointId, mConnectionID, mTriggerType, sessionNumber });
 
             CHIP_ERROR err = CHIP_ERROR_NO_MEMORY;
             if (event != nullptr)
@@ -537,23 +595,7 @@ void PushAVClipRecorder::Stop()
         }
         else
         {
-            ChipLogError(Camera, "PushAVClipRecorder::Stop - Cluster server reference is null for connection %u", mConnectionID);
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(mQueueMutex);
-            while (!mVideoQueue.empty())
-            {
-                AVPacket * packet = mVideoQueue.front();
-                mVideoQueue.pop();
-                av_packet_free(&packet);
-            }
-            while (!mAudioQueue.empty())
-            {
-                AVPacket * packet = mAudioQueue.front();
-                mAudioQueue.pop();
-                av_packet_free(&packet);
-            }
+            ChipLogDetail(Camera, "PushAVClipRecorder::Stop - Cluster server detached for connection %u", mConnectionID);
         }
     }
     else
@@ -562,7 +604,7 @@ void PushAVClipRecorder::Stop()
     }
     mCondition.notify_all();
 
-    ChipLogProgress(Camera, "Recording stopped for sessionID: %" PRIu64 " Track name: %s", sessionNumber,
+    ChipLogProgress(Camera, "Recording stopped for sessionID: %llu Track name: %s", static_cast<unsigned long long>(sessionNumber),
                     mClipInfo.mTrackName.c_str());
 }
 
@@ -574,6 +616,12 @@ void PushAVClipRecorder::PushPacket(const uint8_t * data, size_t size, int64_t t
         return;
     }
 
+    if (size > static_cast<size_t>(std::numeric_limits<int>::max()))
+    {
+        ChipLogError(Camera, "ERROR: Packet size exceeds supported limit");
+        return;
+    }
+
     AVPacket * packet = CreatePacket(data, static_cast<int>(size), timestampMs, isVideo);
     if (!packet)
     {
@@ -582,6 +630,11 @@ void PushAVClipRecorder::PushPacket(const uint8_t * data, size_t size, int64_t t
     }
 
     std::lock_guard<std::mutex> lock(mQueueMutex);
+    if (!GetRecorderStatus())
+    {
+        av_packet_free(&packet);
+        return;
+    }
     std::queue<AVPacket *> & queue = isVideo ? mVideoQueue : mAudioQueue;
     if (queue.size() >= kMaxQueueSize)
     {
@@ -627,9 +680,6 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
     av_opt_set(mFormatContext->priv_data, "init_seg_name", initSegPattern.c_str(), 0);
     av_opt_set(mFormatContext->priv_data, "media_seg_name", mediaSegPattern.c_str(), 0);
     av_opt_set_int(mFormatContext->priv_data, "use_template", 1, 0);
-    av_dict_set_int(&options, "dash_segment_type", 1, 0);
-    av_dict_set_int(&options, "use_timeline", 0, 0);
-    av_dict_set(&options, "strict", "experimental", 0);
     if (mClipInfo.mHasVideo && (AddStreamToOutput(AVMEDIA_TYPE_VIDEO) == RecorderStatus::kFail))
     {
         ChipLogError(Camera, "ERROR: adding video stream to output");
@@ -650,11 +700,18 @@ RecorderStatus PushAVClipRecorder::SetupOutput(const std::string & outputPrefix,
         }
     }
 
-    if (avformat_write_header(mFormatContext, &options) < 0)
+    AVDictionary * options = nullptr;
+    av_dict_set_int(&options, "dash_segment_type", 1, 0);
+    av_dict_set_int(&options, "use_timeline", 0, 0);
+    av_dict_set(&options, "strict", "experimental", 0);
+    int writeHeaderResult = avformat_write_header(mFormatContext, &options);
+    av_dict_free(&options);
+    if (writeHeaderResult < 0)
     {
         ChipLogError(Camera, "Error: writing output header");
         return RecorderStatus::kFail;
     }
+    mHeaderWritten = true;
     return RecorderStatus::kSuccess;
 }
 
@@ -748,7 +805,6 @@ RecorderStatus PushAVClipRecorder::AddStreamToOutput(AVMediaType type)
         mAudioEncoderContext->bit_rate              = mAudioInfo.mBitRate;
         mAudioEncoderContext->time_base             = (AVRational){ 1, mAudioInfo.mSampleRate };
         mAudioEncoderContext->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-
 #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
         const AVSampleFormat * sampleFmts = nullptr;
         int numSampleFmts                 = 0;
@@ -780,9 +836,11 @@ RecorderStatus PushAVClipRecorder::AddStreamToOutput(AVMediaType type)
         }
         mAudioEncoderContext->sample_fmt = audioCodec->sample_fmts[0];
 #endif
-        AVDictionary * opts = NULL;
+        AVDictionary * opts = nullptr;
         av_dict_set(&opts, "strict", "experimental", 0);
-        if (avcodec_open2(mAudioEncoderContext, audioCodec, &opts) < 0)
+        int openCodecResult = avcodec_open2(mAudioEncoderContext, audioCodec, &opts);
+        av_dict_free(&opts);
+        if (openCodecResult < 0)
         {
             ChipLogError(Camera, "Error: Cannot open audio encoder for audio stream");
             return RecorderStatus::kFail;
@@ -949,12 +1007,21 @@ RecorderStatus PushAVClipRecorder::ProcessBuffersAndWrite()
 
     if (pkt->pts < 0)
     {
-        ChipLogError(Camera, "Warning Negative PTS detected: %" PRId64, pkt->pts);
+        ChipLogError(Camera, "Warning Negative PTS detected: %lld", static_cast<long long>(pkt->pts));
         pkt->pts = (pkt->dts != AV_NOPTS_VALUE) ? pkt->dts : 0;
     }
     if (av_interleaved_write_frame(mFormatContext, pkt) < 0)
     {
         ChipLogError(Camera, "Error writing frame to output file");
+        av_packet_free(&pkt);
+        if (useVideo)
+        {
+            mVideoQueue.pop();
+        }
+        else
+        {
+            mAudioQueue.pop();
+        }
         FinalizeCurrentClip(ClipFinalizationReason::kErrorOccurred);
         return RecorderStatus::kWarning;
     }
@@ -977,10 +1044,14 @@ void PushAVClipRecorder::CleanupOutput()
 {
     if (mFormatContext)
     {
-        av_interleaved_write_frame(mFormatContext, nullptr);
-        if (av_write_trailer(mFormatContext) < 0)
+        if (mHeaderWritten)
         {
-            ChipLogError(Camera, "Error writing trailer to output file");
+            av_interleaved_write_frame(mFormatContext, nullptr);
+            if (av_write_trailer(mFormatContext) < 0)
+            {
+                ChipLogError(Camera, "Error writing trailer to output file");
+            }
+            mHeaderWritten = false;
         }
         if (!(mFormatContext->oformat->flags & AVFMT_NOFILE) && mFormatContext->pb)
         {
@@ -1268,7 +1339,7 @@ void PushAVClipRecorder::FinalizeCurrentClip(ClipFinalizationReason reason)
     int64_t clipLengthInPTS = currentPts - mCurrentClipStartPts;
     // Final duration has to be (clipDuration + preRollLen) seconds
     const int64_t remainingDuration =
-        mClipInfo.mMotionDetectedDurationS - mClipInfo.mElapsedTimeS + (mClipInfo.mPreRollLengthMs / 1000);
+        static_cast<int64_t>(mMotionDetectedDurationS.load()) - mClipInfo.mElapsedTimeS + (mClipInfo.mPreRollLengthMs / 1000);
     int64_t clipDuration = 0;
 
     if ((mClipInfo.mTriggerType != 2) && remainingDuration <= 0)
@@ -1424,4 +1495,16 @@ void PushAVClipRecorder::SetRecorderStatus(bool status)
 bool PushAVClipRecorder::GetRecorderStatus()
 {
     return mRunning;
+}
+
+bool PushAVClipRecorder::TryUpdateMotionDetectedDurationS(uint32_t durationS)
+{
+    std::lock_guard<std::mutex> lock(mQueueMutex);
+    if (!GetRecorderStatus() || mDeinitializeRecorder.load())
+    {
+        return false;
+    }
+    mClipInfo.mMotionDetectedDurationS = durationS;
+    mMotionDetectedDurationS.store(durationS);
+    return true;
 }
