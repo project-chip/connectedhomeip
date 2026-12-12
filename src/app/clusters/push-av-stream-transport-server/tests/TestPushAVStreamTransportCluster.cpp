@@ -557,7 +557,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, AllocatePushTransportRejectsEndpoin
 
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
 
@@ -618,7 +617,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedDeallocatesConnect
     TestTLSClientManagementDelegate tlsClientManagementDelegate;
     server.GetLogic().SetDelegate(&mockDelegate);
     server.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(server.Init(), CHIP_NO_ERROR);
 
     Testing::MockCommandHandler commandHandler;
     ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
@@ -723,7 +721,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedKeepsConnectionEvi
     TestTLSClientManagementDelegate tlsClientManagementDelegate;
     server.GetLogic().SetDelegate(&mockDelegate);
     server.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(server.Init(), CHIP_NO_ERROR);
 
     Testing::MockCommandHandler commandHandler;
     ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
@@ -748,16 +745,16 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedKeepsConnectionEvi
     server.Shutdown(ClusterShutdownType::kClusterShutdown);
 
     PushAvStreamTransportServer restartedServer(1, BitFlags<Feature>(1), fabricHelper.GetFabricTable());
+    restartedServer.SetDelegate(&mockDelegate);
+    restartedServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
     ASSERT_EQ(restartedServer.Startup(failingContext), CHIP_NO_ERROR);
-    restartedServer.GetLogic().SetDelegate(&mockDelegate);
-    restartedServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(restartedServer.Init(), CHIP_NO_ERROR);
     EXPECT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
 
-    // With writes working again, a subsequent load drops the stale entry still in storage and
+    // With writes working again, a subsequent restart drops the stale entry still in storage and
     // corrects the persisted list.
     failingProvider.FailWrites(false);
-    EXPECT_EQ(restartedServer.Init(), CHIP_NO_ERROR);
+    restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_EQ(restartedServer.Startup(failingContext), CHIP_NO_ERROR);
     EXPECT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
 
     restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
@@ -781,7 +778,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedSetsTransportInact
     ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
     server.GetLogic().SetDelegate(&busyDelegate);
     server.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(server.Init(), CHIP_NO_ERROR);
 
     Testing::MockCommandHandler commandHandler;
     ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
@@ -871,7 +867,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, TransportsHoldReferenceOnTLSEndpoin
 
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     Testing::MockCommandHandler allocateHandler;
     allocateHandler.SetFabricIndex(1);
@@ -978,7 +973,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, ExpiredTransportReleasesTLSEndpoint
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -1002,7 +996,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfNewTransportReleasesTL
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     mClusterTester.GetTestContext().StorageDelegate().SetRejectWrites(true);
 
@@ -1033,7 +1026,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_Restor
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     AllocateTransportUsingTLSEndpoint(mServer, 1);
@@ -1047,7 +1039,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_Restor
     // First boot of the upgraded firmware: CurrentConnections is loaded from storage.
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 3);
 
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 2);
@@ -1062,7 +1053,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_LaterB
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
@@ -1070,7 +1060,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_LaterB
     // Once the counts are correct, booting again (including attaching the TLS delegate again) adds nothing.
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
 
@@ -1078,7 +1067,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_LaterB
     tlsClientManagementDelegate.referenceCounts[1] = 3;
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 3);
 }
 
@@ -1092,7 +1080,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_Raises
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -1121,7 +1108,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, ModifyPushTransportChecksTLSEndpoin
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -1550,7 +1536,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, Test_AllocateTransport_AllocateTran
     // Set the delegate to the server logic
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
 
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -1885,7 +1870,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, Test_AllocateTransport_Persistence_
     // Set the delegate to the server logic
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
 
@@ -1905,7 +1889,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, Test_AllocateTransport_Persistence_
 
     // Start the Server back up
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     auto currentConnection = mServer.GetLogic().mCurrentConnections[0];
     // Validate persisted fields
@@ -1994,8 +1977,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, Test_AllocateTransport_Persistence_
 
     // Start the Server back up
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
-
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     // The number of currentConnections in persisted storage should be 0.
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
@@ -2105,7 +2086,6 @@ TEST_F(MockEventLogging, Test_AllocateTransport_ModifyTransport_FindTransport_Fi
     // Set the delegate to the server logic
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
 
@@ -2393,7 +2373,6 @@ TEST_F(MockEventLogging, Test_AllocateTransport_SetTransportStatus_ManuallyTrigg
 
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -2517,7 +2496,6 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
 
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -2816,7 +2794,6 @@ TEST_F(MockEventLoggingNoPerZoneSensitivity, Test_AllocateTransport_UpdateMotion
 
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -3056,7 +3033,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, MigrationTest_NoStoredValue)
     TestPushAVStreamTransportDelegateImpl mockDelegate;
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     EXPECT_TRUE(mServer.GetLogic().mCurrentConnections.empty());
 }
 
@@ -3092,7 +3068,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, MigrationTest_LegacyCurrentConnecti
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
     uint16_t allocatedConnectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
@@ -3120,7 +3095,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, MigrationTest_LegacyCurrentConnecti
             .KeyName()));
 
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].connectionID, allocatedConnectionID);
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
@@ -3354,6 +3328,130 @@ TEST_F(MockEventLogging, NotifyTransportStoppedAfterDeallocationEmitsSuppliedCMA
         ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
         EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), 3u);
     }
+}
+
+namespace {
+
+class RecordingPersistenceDelegate : public TestPushAVStreamTransportDelegateImpl
+{
+public:
+    void SetPushAvStreamTransportServer(PushAvStreamTransportServer * server) override { mServer = server; }
+
+    CHIP_ERROR PersistentAttributesLoadedCallback() override
+    {
+        mLoadedCallbackCount++;
+        if (mServer != nullptr)
+        {
+            mLoadedConnectionIds.clear();
+            for (const auto & connection : mServer->GetLogic().mCurrentConnections)
+            {
+                mLoadedConnectionIds.push_back(connection.connectionID);
+            }
+        }
+        return CHIP_NO_ERROR;
+    }
+
+    PushAvStreamTransportServer * mServer = nullptr;
+    size_t mLoadedCallbackCount           = 0;
+    std::vector<uint16_t> mLoadedConnectionIds;
+};
+
+} // namespace
+
+TEST_F(TestPushAVStreamTransportServerLogic, TestStartupNotifiesDelegateWhenSetBeforeStartup)
+{
+    TestPushAVStreamTransportDelegateImpl setupDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    mServer.SetDelegate(&setupDelegate);
+    mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    ASSERT_SUCCESS(mServer.Startup(mClusterTester.GetServerClusterContext()));
+
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(mFabricIndex);
+    ConcreteCommandPath commandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = MakeContinuousTransportOptions(1);
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, commandPath, commandData), std::nullopt);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), 1u);
+    uint16_t allocatedConnectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    PushAvStreamTransportServer restartedServer(1, BitFlags<Feature>(1), mFabricHelper.GetFabricTable());
+    RecordingPersistenceDelegate delegate;
+    restartedServer.SetDelegate(&delegate);
+    EXPECT_EQ(delegate.mServer, &restartedServer);
+    EXPECT_EQ(delegate.mLoadedCallbackCount, 0u);
+
+    ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+    auto shutdownRestarted = ScopeExit([&]() { restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown); });
+    EXPECT_EQ(delegate.mLoadedCallbackCount, 1u);
+    ASSERT_EQ(delegate.mLoadedConnectionIds.size(), 1u);
+    EXPECT_EQ(delegate.mLoadedConnectionIds[0], allocatedConnectionID);
+
+    restartedServer.SetDelegate(&delegate);
+    EXPECT_EQ(delegate.mLoadedCallbackCount, 1u);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, TestSetDelegateAfterStartupNotifiesDelegateWithLoadedConnections)
+{
+    TestPushAVStreamTransportDelegateImpl setupDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    mServer.SetDelegate(&setupDelegate);
+    mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    ASSERT_SUCCESS(mServer.Startup(mClusterTester.GetServerClusterContext()));
+
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(mFabricIndex);
+    ConcreteCommandPath commandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = MakeContinuousTransportOptions(1);
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, commandPath, commandData), std::nullopt);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), 1u);
+    uint16_t allocatedConnectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    PushAvStreamTransportServer restartedServer(1, BitFlags<Feature>(1), mFabricHelper.GetFabricTable());
+    ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+    auto shutdownRestarted = ScopeExit([&]() { restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown); });
+    ASSERT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), 1u);
+
+    RecordingPersistenceDelegate delegate;
+    restartedServer.SetDelegate(&delegate);
+    EXPECT_EQ(delegate.mServer, &restartedServer);
+    EXPECT_EQ(delegate.mLoadedCallbackCount, 1u);
+    ASSERT_EQ(delegate.mLoadedConnectionIds.size(), 1u);
+    EXPECT_EQ(delegate.mLoadedConnectionIds[0], allocatedConnectionID);
+
+    restartedServer.SetDelegate(&delegate);
+    EXPECT_EQ(delegate.mLoadedCallbackCount, 1u);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, TestSetTLSDelegateAfterStartupRaisesLowReferenceCounts)
+{
+    TestPushAVStreamTransportDelegateImpl setupDelegate;
+    TestTLSClientManagementDelegateReportingCounts setupTlsDelegate;
+    mServer.SetDelegate(&setupDelegate);
+    mServer.SetTLSClientManagementDelegate(&setupTlsDelegate);
+    ASSERT_SUCCESS(mServer.Startup(mClusterTester.GetServerClusterContext()));
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 2);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), 3u);
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    PushAvStreamTransportServer restartedServer(1, BitFlags<Feature>(1), mFabricHelper.GetFabricTable());
+    ASSERT_SUCCESS(restartedServer.Startup(mClusterTester.GetServerClusterContext()));
+    auto shutdownRestarted = ScopeExit([&]() { restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown); });
+    ASSERT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), 3u);
+
+    TestTLSClientManagementDelegateReportingCounts restartedTlsDelegate;
+    restartedTlsDelegate.referenceCounts[1] = 1;
+    restartedTlsDelegate.referenceCounts[2] = 0;
+
+    restartedServer.SetTLSClientManagementDelegate(&restartedTlsDelegate);
+    EXPECT_EQ(restartedTlsDelegate.referenceCounts[1], 2);
+    EXPECT_EQ(restartedTlsDelegate.referenceCounts[2], 1);
 }
 
 } // namespace PushAvStreamTransport
