@@ -196,6 +196,33 @@ TEST_F(ThermostatSchedulesTestFixture, SetActiveScheduleRequestSucceedsAndGenera
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatSchedulesTestFixture, SetActiveScheduleRequestWithActiveHandleGeneratesNoEvent)
+{
+    mSchedulesDelegate.SeedBuiltInSchedule(0x01);
+
+    ThermostatCluster cluster(kTestEndpointId,
+                              BitFlags<Feature>(Feature::kHeating, Feature::kMatterScheduleConfiguration, Feature::kEvents),
+                              MakeConfig(), mThermostatDelegate, mHeatingDelegate, mSchedulesDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    Commands::SetActiveScheduleRequest::Type request;
+    const uint8_t handle[] = { 0x01 };
+    request.scheduleHandle = ByteSpan(handle);
+    EXPECT_TRUE(tester.Invoke(request).IsSuccess());
+    while (tester.GetNextGeneratedEvent().has_value())
+    {
+    }
+    tester.GetDirtyList().clear();
+
+    EXPECT_TRUE(tester.Invoke(request).IsSuccess());
+    EXPECT_FALSE(tester.IsAttributeDirty(ActiveScheduleHandle::Id));
+    EXPECT_FALSE(tester.GetNextGeneratedEvent().has_value());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatSchedulesTestFixture, WriteToSchedulesOutsideAtomicWriteIsRejected)
 {
     ThermostatCluster cluster(kTestEndpointId, Features(), MakeConfig(), mThermostatDelegate, mHeatingDelegate, mSchedulesDelegate);
