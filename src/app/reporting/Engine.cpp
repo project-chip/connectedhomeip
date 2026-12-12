@@ -751,6 +751,7 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
     uint16_t reservedSize                = 0;
     bool hasMoreChunks                   = false;
     bool needCloseReadHandler            = false;
+    bool messageSendAttempted            = false;
     size_t reportBufferMaxSize           = 0;
 
     // Reserved size for the MoreChunks boolean flag, which takes up 1 byte for the control tag and 1 byte for the context tag.
@@ -831,7 +832,8 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
         {
             ChipLogError(DataManagement,
                          "No data actually encoded but hasMoreChunks flag is set, close read handler! (attribute too big?)");
-            err = apReadHandler->SendStatusReport(Protocols::InteractionModel::Status::ResourceExhausted);
+            messageSendAttempted = true;
+            err                  = apReadHandler->SendStatusReport(Protocols::InteractionModel::Status::ResourceExhausted);
             if (err == CHIP_NO_ERROR)
             {
                 needCloseReadHandler = true;
@@ -862,7 +864,8 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
     SuccessOrExit(err);
 
     ChipLogDetail(DataManagement, "<RE> Sending report (payload has %" PRIu32 " bytes)...", reportDataWriter.GetLengthWritten());
-    err = SendReport(apReadHandler, std::move(bufHandle), hasMoreChunks);
+    messageSendAttempted = true;
+    err                  = SendReport(apReadHandler, std::move(bufHandle), hasMoreChunks);
     SuccessOrExitAction(
         err, ChipLogError(DataManagement, "<RE> Error sending out report data with %" CHIP_ERROR_FORMAT "!", err.Format()));
 
@@ -870,6 +873,14 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
                   mCurReadHandlerIdx, hasMoreChunks ? "more messages" : "no more messages");
 
 exit:
+    if (err != CHIP_NO_ERROR && !messageSendAttempted && (apReadHandler->IsPriming() || apReadHandler->IsChunkedReport()))
+    {
+        // The peer is waiting on this exchange for a ReportData or a StatusResponse, so answer with a status.
+        ChipLogError(DataManagement, "<RE> Failed to build report data: %" CHIP_ERROR_FORMAT, err.Format());
+        LogErrorOnFailure(apReadHandler->SendStatusReport(
+            IsOutOfWriterSpaceError(err) ? Protocols::InteractionModel::Status::ResourceExhausted : StatusIB(err).mStatus));
+    }
+
     if (err != CHIP_NO_ERROR || (apReadHandler->IsType(ReadHandler::InteractionType::Read) && !hasMoreChunks) ||
         needCloseReadHandler)
     {
