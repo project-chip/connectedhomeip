@@ -655,6 +655,7 @@ public:
     void TestReadInvalidAttributePathRoundtrip();
     void TestReadIgnoredEncodeErrorGivesAttributeStatus();
     void TestReadIgnoredOutOfSpaceEncodeErrorChunksReport();
+    void TestReadReportBuildFailureSendsStatusResponse();
     void TestReadReportFailure();
     void TestReadRoundtrip();
     void TestReadRoundtripWithDataVersionFilter();
@@ -4641,6 +4642,26 @@ void TestReadInteraction::TestReadIgnoredOutOfSpaceEncodeErrorChunksReport()
                      std::map<AttributeId, Status>{ { Testing::MockAttributeId(1), Status::Success },
                                                     { kBadAttributeId, Status::Success },
                                                     { Testing::MockAttributeId(3), Status::Success } }));
+    }
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadReportBuildFailureSendsStatusResponse)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadReportBuildFailureSendsStatusResponse)
+void TestReadInteraction::TestReadReportBuildFailureSendsStatusResponse()
+{
+    auto & reportingEngine = InteractionModelEngine::GetInstance()->GetReportingEngine();
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        // No report fits in the packet buffer, as when it cannot be allocated.
+        reportingEngine.SetWriterReserved(UINT32_MAX);
+        AttributeStatusCallback callback;
+        ReadMockAttributes(TestImCustomDataModel::Instance(), type, { Testing::MockAttributeId(1) }, callback);
+        reportingEngine.SetWriterReserved(0);
+
+        EXPECT_EQ(callback.mError, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+        EXPECT_FALSE(callback.mSubscriptionEstablished);
+        EXPECT_TRUE(callback.mStatuses.empty());
     }
 }
 
