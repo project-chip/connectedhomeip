@@ -229,6 +229,12 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
     requestArgs.audioStreams          = audioStreams;
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
 
+    std::vector<ICEServerInfo> iceServers;
+    if (args.iceServers.HasValue())
+    {
+        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
+    }
+
     if (transport == nullptr)
     {
         mWebrtcTransportMap[args.sessionId]                            = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
@@ -267,8 +273,6 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
 
     if (args.iceServers.HasValue())
     {
-        std::vector<ICEServerInfo> iceServers;
-        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
         transport->SetICEServers(iceServers);
     }
     else
@@ -454,9 +458,22 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
     requestArgs.audioStreams          = audioStreams;
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
 
+    std::vector<ICEServerInfo> iceServers;
+    if (args.iceServers.HasValue())
+    {
+        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
+    }
+
     WebrtcTransport * transport = GetTransport(args.sessionId);
     if (transport == nullptr)
     {
+        if (mWebrtcTransportMap.size() >= kMaxConcurrentWebRTCSessions)
+        {
+            ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
+                            kMaxConcurrentWebRTCSessions);
+            return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
+        }
+
         mWebrtcTransportMap[args.sessionId]                            = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
         mSessionIdMap[ScopedNodeId(args.peerNodeId, args.fabricIndex)] = args.sessionId;
         transport                                                      = mWebrtcTransportMap[args.sessionId].get();
@@ -467,16 +484,28 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
             [this](bool connected, const uint16_t sessionId) { this->OnConnectionStateChanged(connected, sessionId); });
     }
 
-    // Check resource availability before proceeding
-    // If we cannot allocate resources, respond with a response status of RESOURCE_EXHAUSTED
-    if (mWebrtcTransportMap.size() > kMaxConcurrentWebRTCSessions)
+    transport->SetRequestArgs(requestArgs);
+
+    const auto & storedArgs = transport->GetRequestArgs();
+    if (!storedArgs.videoStreams.empty())
     {
-        ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
-                        kMaxConcurrentWebRTCSessions);
-        return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
+        outSession.videoStreams.SetValue(
+            DataModel::List<const uint16_t>(storedArgs.videoStreams.data(), storedArgs.videoStreams.size()));
+    }
+    else
+    {
+        outSession.videoStreams.ClearValue();
     }
 
-    transport->SetRequestArgs(requestArgs);
+    if (!storedArgs.audioStreams.empty())
+    {
+        outSession.audioStreams.SetValue(
+            DataModel::List<const uint16_t>(storedArgs.audioStreams.data(), storedArgs.audioStreams.size()));
+    }
+    else
+    {
+        outSession.audioStreams.ClearValue();
+    }
 
     // Store SFrameConfig in Transport base class if provided for later use in frame encryption
     if (args.sFrameConfig.HasValue())
@@ -487,8 +516,6 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
 
     if (args.iceServers.HasValue())
     {
-        std::vector<ICEServerInfo> iceServers;
-        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
         transport->SetICEServers(iceServers);
     }
     else
@@ -1068,6 +1095,12 @@ void WebRTCProviderManager::CleanupSession(uint16_t sessionId)
     // Remove from session maps
     mSessionIdMap.erase(ScopedNodeId(args.peerNodeId, args.fabricIndex));
 
+    // Delegate-initiated teardown (timeout, privacy mode, over-limit SolicitOffer) does not go through cluster EndSession.
+    if (mWebRTCTransportProvider != nullptr)
+    {
+        mWebRTCTransportProvider->RemoveSession(sessionId);
+    }
+
     // Finally, remove and destroy the transport
     mWebrtcTransportMap.erase(sessionId);
 
@@ -1200,13 +1233,6 @@ void WebRTCProviderManager::OnConnectionStateChanged(bool connected, const uint1
         TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
             ChipLogProgress(Camera, "Peer connection closed for session %u, cleaning up resources", sessionId);
             CleanupSession(sessionId);
-
-            // Remove from current sessions list in the WebRTC Transport Provider
-            // This MUST be called on the Matter thread with the stack lock held
-            if (mWebRTCTransportProvider != nullptr)
-            {
-                mWebRTCTransportProvider->RemoveSession(sessionId);
-            }
         });
     }
 }
