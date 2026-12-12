@@ -31,6 +31,7 @@ from urllib.parse import urljoin
 
 import requests
 import urllib3
+from helper.paths import CHIP_REPO_STR
 
 # Upper bound for a single request to the Cirque service. Generous enough for
 # the controller scripts run through device_cmd, but avoids hanging forever if
@@ -41,6 +42,38 @@ REQUEST_TIMEOUT_SEC = 600
 CLEANUP_TOTAL_TIMEOUT_SEC = 25
 # Minimum time reserved within CLEANUP_TOTAL_TIMEOUT_SEC for destroy_home().
 DESTROY_HOME_TIMEOUT_SEC = 10
+
+
+# Keep gdb crash backtraces while allowing inferiors to handle SIGTERM and
+# flush gcov .gcda files when CHIPCirqueDaemon broadcasts SIGTERM on teardown.
+GDB_SIGTERM_PASSTHROUGH_FLAGS = (
+    '-ex "handle SIGTERM nostop noprint pass" '
+    '-ex "python import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)"'
+)
+
+_DAEMON_RUN_PREFIX = "CHIPCirqueDaemon.py -- run "
+
+
+def _apply_gdb_sigterm_passthrough(cmd: str) -> str:
+    """Injects SIGTERM pass-through flags into daemon gdb launches before `-ex run`."""
+    if not cmd.startswith(_DAEMON_RUN_PREFIX):
+        return cmd
+    rest = cmd[len(_DAEMON_RUN_PREFIX):]
+    if not rest.startswith("gdb ") or "handle SIGTERM" in rest or " -ex run" not in rest:
+        return cmd
+    return _DAEMON_RUN_PREFIX + rest.replace(" -ex run", f" {GDB_SIGTERM_PASSTHROUGH_FLAGS} -ex run", 1)
+
+
+def _gcov_env_prefix() -> str:
+    """Returns an `env ... ` prefix when GCOV_PREFIX is explicitly set in the environment."""
+    gcov_prefix = os.environ.get("GCOV_PREFIX", "").strip()
+    if not gcov_prefix:
+        return ""
+    parts = [f"GCOV_PREFIX={shlex.quote(gcov_prefix)}"]
+    gcov_strip = os.environ.get("GCOV_PREFIX_STRIP", "").strip()
+    if gcov_strip:
+        parts.append(f"GCOV_PREFIX_STRIP={shlex.quote(gcov_strip)}")
+    return f"env {' '.join(parts)} "
 
 
 class _RequestDeadlineExceeded(requests.exceptions.Timeout):
@@ -249,10 +282,31 @@ class CHIPVirtualHome:
 
     def execute_device_cmd(self, device_id: str, cmd: str, stream: bool = False, *, check: bool = False,
                            check_description: str | None = None,
-                           timeout: float = REQUEST_TIMEOUT_SEC) -> dict | requests.Response:
-        """Execute a device command, optionally requiring a successful exit status."""
+                           timeout: float = REQUEST_TIMEOUT_SEC,
+                           forward_gcov_env: bool | None = None) -> dict | requests.Response:
+        """Execute a device command, optionally requiring a successful exit status.
+
+        When ``CIRQUE_COVERAGE=1``, daemon ``gdb`` launches receive
+        ``GDB_SIGTERM_PASSTHROUGH_FLAGS`` so crash backtraces are preserved while
+        SIGTERM still flushes ``.gcda`` files.
+
+        When ``GCOV_PREFIX`` (and optionally ``GCOV_PREFIX_STRIP``) is explicitly
+        set in the environment, it is forwarded via ``env`` (preserving Docker
+        ``container.exec_run`` no-shell argv semantics) for
+        ``CHIPCirqueDaemon.py -- run`` launches, commands referencing
+        ``CHIP_REPO_STR``, or when ``forward_gcov_env=True``. Set
+        ``forward_gcov_env=False`` to opt out.
+        """
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
+        if os.environ.get("CIRQUE_COVERAGE") == "1":
+            cmd = _apply_gdb_sigterm_passthrough(cmd)
+        gcov_env = _gcov_env_prefix()
+        if gcov_env and "GCOV_PREFIX=" not in cmd and forward_gcov_env is not False:
+            if cmd.startswith(_DAEMON_RUN_PREFIX):
+                cmd = f"{_DAEMON_RUN_PREFIX}{gcov_env}{cmd[len(_DAEMON_RUN_PREFIX):]}"
+            elif forward_gcov_env is True or CHIP_REPO_STR in cmd:
+                cmd = f"{gcov_env}{cmd}"
         self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
         ret = requests.get(self._build_request_url('device_cmd', [self.home_id, device_id, cmd]),
                            params={'stream': stream},
