@@ -65,13 +65,6 @@ bool IsValidScheduleEntry(const ScheduleStructWithOwnedMembers & schedule)
     }
 }
 
-/**
- * @brief Checks if the schedule is built-in
- *
- * @param[in] schedule The schedule to check.
- *
- * @return true If the schedule is built-in, false otherwise.
- */
 bool NullableHandlesMatch(const DataModel::Nullable<ByteSpan> & handle, const DataModel::Nullable<ByteSpan> & handleToMatch)
 {
     if (handle.IsNull() || handleToMatch.IsNull())
@@ -81,6 +74,13 @@ bool NullableHandlesMatch(const DataModel::Nullable<ByteSpan> & handle, const Da
     return handle.Value().data_equal(handleToMatch.Value());
 }
 
+/**
+ * @brief Checks if the schedule is built-in
+ *
+ * @param[in] schedule The schedule to check.
+ *
+ * @return true If the schedule is built-in, false otherwise.
+ */
 bool IsBuiltIn(const ScheduleStructWithOwnedMembers & schedule)
 {
     return schedule.GetBuiltIn().ValueOr(false);
