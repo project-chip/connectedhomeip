@@ -9724,8 +9724,8 @@ endpoint 0 {
     callback attribute channelList;
     callback attribute lineup;
     callback attribute currentChannel;
-    ram      attribute featureMap default = 0;
-    callback attribute clusterRevision default = 1;
+    callback attribute featureMap default = 0;
+    callback attribute clusterRevision;
 
     handle command ChangeChannel;
     handle command ChangeChannelByNumber;

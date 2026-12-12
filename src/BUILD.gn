@@ -73,6 +73,7 @@ if (chip_build_tests) {
       "${chip_root}/src/app/clusters/bridged-device-basic-information-server/tests",
       "${chip_root}/src/app/clusters/camera-av-stream-management-server/tests",
       "${chip_root}/src/app/clusters/camera-av-settings-user-level-management-server/tests",
+      "${chip_root}/src/app/clusters/channel-server/tests",
       "${chip_root}/src/app/clusters/chime-server/tests",
       "${chip_root}/src/app/clusters/closure-control-server/tests",
       "${chip_root}/src/app/clusters/closure-dimension-server/tests",
