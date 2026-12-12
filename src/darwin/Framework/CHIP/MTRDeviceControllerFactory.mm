@@ -1158,8 +1158,14 @@ MTR_DIRECT_MEMBERS
 
 - (nullable MTRDeviceController_Concrete *)_findPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
-    std::lock_guard lock(_controllersLock);
-    for (MTRDeviceController_Concrete * controller in _controllers) {
+    // Check the controllers without holding _controllersLock: the check takes each controller's own lock, which a
+    // controller holds while it shuts down and calls controllerShuttingDown:, which takes _controllersLock.
+    NSArray<MTRDeviceController_Concrete *> * controllers;
+    {
+        std::lock_guard lock(_controllersLock);
+        controllers = [_controllers copy];
+    }
+    for (MTRDeviceController_Concrete * controller in controllers) {
         // TODO: Once we know our controllers are MTRDeviceController_Concrete, move
         // matchesPendingShutdownControllerWithOperationalCertificate and clearPendingShutdown to that
         // interface and remove them from base MTRDeviceController_Internal.
