@@ -52,12 +52,20 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 @property (atomic, copy, nullable) dispatch_block_t onTimeSynchronizationLossDetected;
 @property (atomic) BOOL forceTimeUpdateShortDelayToZero;
 @property (atomic, nullable) NSNumber * timeSynchronizationLossDetectionCadenceOverride;
+// Seconds after a report during which _deviceMayBeReachable is ignored; nil keeps the default.
+@property (atomic, nullable) NSNumber * activeCommunicationThresholdOverride;
 // Called after a subscription reattempt timer has handed its work to the Matter queue.
 @property (atomic, copy, nullable) dispatch_block_t onSubscriptionReattemptDispatched;
 @end
 
 @interface MTRDeviceTestDelegateWithSubscriptionSetupOverride : MTRDeviceTestDelegate
 @property (atomic) BOOL skipSetupSubscription;
+@end
+
+// Holds the CASE completion of each subscription setup instead of letting it run.
+@interface MTRDeviceTestDelegateHoldingCASECompletion : MTRDeviceTestDelegate
+// Called on the Matter queue with each held completion; call deliver there later. When nil, completions run at once.
+@property (atomic, copy, nullable) void (^onCASECompletionHeld)(void (^deliver)(NSError * _Nullable error));
 @end
 
 NS_ASSUME_NONNULL_END
