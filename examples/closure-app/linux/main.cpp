@@ -19,17 +19,29 @@
 #include "ClosureDimensionEndpoint.h"
 #include "ClosureManager.h"
 #include <AppMain.h>
+#include <app/clusters/identify-server/IdentifyCluster.h>
+#include <data-model-providers/codegen/CodegenDataModelProvider.h>
+#include <platform/DefaultTimerDelegate.h>
 
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters::ClosureControl;
 using namespace chip::app::Clusters::ClosureDimension;
 
+namespace {
+
+DefaultTimerDelegate gIdentifyTimerDelegate;
+RegisteredServerCluster<Clusters::IdentifyCluster> gIdentifyCluster(Clusters::IdentifyCluster::Config(EndpointId(1),
+                                                                                                      gIdentifyTimerDelegate));
+
+} // namespace
+
 void ApplicationInit()
 {
     DeviceLayer::PlatformMgr().LockChipStack();
 
     ChipLogDetail(NotSpecified, "ApplicationInit Start()");
+    VerifyOrDie(CodegenDataModelProvider::Instance().Registry().Register(gIdentifyCluster.Registration()) == CHIP_NO_ERROR);
     ClosureManager::GetInstance().Init();
     ChipLogDetail(NotSpecified, "ApplicationInit Complete()");
     DeviceLayer::PlatformMgr().UnlockChipStack();

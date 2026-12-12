@@ -93,6 +93,8 @@ bool IsOperating(RvcOperationalState::RvcOperationalStateCluster & cluster)
 
 SimulatedRoboticVacuumCleaner::SimulatedRoboticVacuumCleaner(const Context & context) :
     RoboticVacuumCleaner(RoboticVacuumCleaner::Config{
+        .timerDelegate            = context.timerDelegate,
+        .identifyDelegate         = mIdentifyDelegate,
         .operationalStateDelegate = *this,
         .runModeDelegate          = mRunModeAppDelegate,
         .diagnosticDataProvider   = context.diagnosticDataProvider,

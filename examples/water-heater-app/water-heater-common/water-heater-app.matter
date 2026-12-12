@@ -3158,12 +3158,15 @@ endpoint 1 {
 
   server cluster Thermostat {
     callback attribute localTemperature;
-    callback attribute controlSequenceOfOperation;
+    callback attribute absMinHeatSetpointLimit default = 0;
+    callback attribute absMaxHeatSetpointLimit default = 10000;
+    callback attribute occupiedHeatingSetpoint default = 6000;
+    callback attribute controlSequenceOfOperation default = 2;
     callback attribute systemMode;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    callback attribute featureMap default = 0;
+    callback attribute featureMap default = 1;
     callback attribute clusterRevision;
 
     handle command SetpointRaiseLower;

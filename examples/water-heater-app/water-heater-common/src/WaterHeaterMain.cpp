@@ -18,7 +18,10 @@
 
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
+#include <app/MessageDef/StatusIB.h>
+#include <app/clusters/thermostat-server/CodegenIntegration.h>
 #include <app/clusters/water-heater-management-server/water-heater-management-server.h>
+#include <app/server/Server.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 #include <DeviceEnergyManagementDelegateImpl.h>
@@ -75,6 +78,135 @@ std::unique_ptr<WaterHeaterManagementDelegate> gWaterHeaterMgmtDelegate;
 std::unique_ptr<WaterHeaterManagementInstance> gWaterHeaterMgmtInstance;
 std::unique_ptr<WaterHeaterManufacturer> gWaterHeaterManufacturer;
 
+using WaterHeaterThermostatCluster =
+    Thermostat::ThermostatCluster<Thermostat::Delegate, Thermostat::ThermostatHeatingSetpoints::Delegate>;
+
+// Heating-only Thermostat on the water heater endpoint. LocalTemperature is the tank water temperature and
+// OccupiedHeatingSetpoint is the tank's target temperature, kept in step with the Water Heater Management delegate.
+class WaterHeaterThermostatDelegate : public Thermostat::Delegate,
+                                      public Thermostat::ThermostatHeatingSetpoints::Delegate,
+                                      public WaterTemperatureObserver
+{
+public:
+    static constexpr Thermostat::temperature kAbsMinHeatSetpointLimit = 0;
+    static constexpr Thermostat::temperature kAbsMaxHeatSetpointLimit = 10000;
+
+    void SetEndpointId(EndpointId endpointId) { mEndpointId = endpointId; }
+    Thermostat::temperature GetSetpoint() const { return mOccupiedHeatingSetpoint; }
+
+    // Thermostat::Delegate
+    FabricTable & GetFabricTable() const override { return Server::GetInstance().GetFabricTable(); }
+
+    DataModel::Nullable<Thermostat::temperature> GetLocalTemperature() const override { return mLocalTemperature; }
+    Protocols::InteractionModel::Status SetLocalTemperature(DataModel::Nullable<Thermostat::temperature> localTemperature,
+                                                            bool & changed) override
+    {
+        changed           = (mLocalTemperature != localTemperature);
+        mLocalTemperature = localTemperature;
+        return Protocols::InteractionModel::Status::Success;
+    }
+
+    Thermostat::SystemModeEnum GetSystemMode() const override { return mSystemMode; }
+    Protocols::InteractionModel::Status SetSystemMode(Thermostat::SystemModeEnum systemMode, bool & changed) override
+    {
+        changed = false;
+        VerifyOrReturnValue(systemMode == Thermostat::SystemModeEnum::kOff || systemMode == Thermostat::SystemModeEnum::kHeat,
+                            Protocols::InteractionModel::Status::ConstraintError);
+        changed     = (mSystemMode != systemMode);
+        mSystemMode = systemMode;
+        return Protocols::InteractionModel::Status::Success;
+    }
+
+    Thermostat::ControlSequenceOfOperationEnum GetControlSequenceOfOperation() const override
+    {
+        return Thermostat::ControlSequenceOfOperationEnum::kHeatingOnly;
+    }
+    Protocols::InteractionModel::Status SetControlSequenceOfOperation(Thermostat::ControlSequenceOfOperationEnum sequence,
+                                                                      bool & changed) override
+    {
+        changed = false;
+        return sequence == Thermostat::ControlSequenceOfOperationEnum::kHeatingOnly
+            ? Protocols::InteractionModel::Status::Success
+            : Protocols::InteractionModel::Status::ConstraintError;
+    }
+
+    Protocols::InteractionModel::Status GetRunningMode(Thermostat::ThermostatRunningModeEnum &) const override
+    {
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+    Protocols::InteractionModel::Status SetRunningMode(Thermostat::ThermostatRunningModeEnum, bool & changed) override
+    {
+        changed = false;
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+    Protocols::InteractionModel::Status GetRunningState(BitMask<Thermostat::RelayStateBitmap> &) const override
+    {
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+    Protocols::InteractionModel::Status SetRunningState(BitMask<Thermostat::RelayStateBitmap>, bool & changed) override
+    {
+        changed = false;
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+    Protocols::InteractionModel::Status SetRemoteSensing(BitMask<Thermostat::RemoteSensingBitmap>, bool & changed) override
+    {
+        changed = false;
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+
+    // Thermostat::ThermostatHeatingSetpoints::Delegate
+    Protocols::InteractionModel::Status GetOccupiedHeatingSetpoint(Thermostat::temperature & setpoint) const override
+    {
+        setpoint = mOccupiedHeatingSetpoint;
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status SetOccupiedHeatingSetpoint(Thermostat::temperature setpoint, bool & changed) override
+    {
+        changed                  = (mOccupiedHeatingSetpoint != setpoint);
+        mOccupiedHeatingSetpoint = setpoint;
+        if (gWaterHeaterMgmtDelegate)
+        {
+            gWaterHeaterMgmtDelegate->SetTargetWaterTemperature(setpoint);
+        }
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status GetAbsMinHeatSetpointLimit(Thermostat::temperature & limit) const override
+    {
+        limit = kAbsMinHeatSetpointLimit;
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status GetAbsMaxHeatSetpointLimit(Thermostat::temperature & limit) const override
+    {
+        limit = kAbsMaxHeatSetpointLimit;
+        return Protocols::InteractionModel::Status::Success;
+    }
+
+    // WaterTemperatureObserver
+    void OnWaterTemperatureChanged(int16_t waterTemperature) override
+    {
+        WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+        VerifyOrReturn(cluster != nullptr);
+        LogErrorOnFailure(StatusIB(cluster->SetLocalTemperature(DataModel::MakeNullable(waterTemperature))).ToChipError());
+    }
+    void OnTargetWaterTemperatureChanged(int16_t targetWaterTemperature) override
+    {
+        VerifyOrReturn(mOccupiedHeatingSetpoint != targetWaterTemperature);
+        mOccupiedHeatingSetpoint = targetWaterTemperature;
+
+        WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+        VerifyOrReturn(cluster != nullptr);
+        cluster->NotifyAttributeChanged(Thermostat::Attributes::OccupiedHeatingSetpoint::Id);
+    }
+
+private:
+    EndpointId mEndpointId                                         = kInvalidEndpointId;
+    DataModel::Nullable<Thermostat::temperature> mLocalTemperature = DataModel::NullNullable;
+    Thermostat::SystemModeEnum mSystemMode                         = Thermostat::SystemModeEnum::kHeat;
+    Thermostat::temperature mOccupiedHeatingSetpoint               = 6000;
+};
+
+WaterHeaterThermostatDelegate gThermostatDelegate;
+
 /*
  *  @brief  Creates a Delegate and Instance for Water Heater Management cluster
  *
@@ -122,6 +254,8 @@ CHIP_ERROR WaterHeaterManagementInit(EndpointId endpointId)
     }
 
     gWaterHeaterMgmtDelegate->SetWaterHeaterManagementInstance(*gWaterHeaterMgmtInstance);
+    gWaterHeaterMgmtDelegate->SetWaterTemperatureObserver(&gThermostatDelegate);
+    gWaterHeaterMgmtDelegate->SetTargetWaterTemperature(gThermostatDelegate.GetSetpoint());
 
     return CHIP_NO_ERROR;
 }
@@ -266,6 +400,12 @@ CHIP_ERROR EnergyManagementCommonClustersInit(chip::EndpointId endpointId)
 }
 
 } // namespace
+
+void MatterThermostatClusterInitCallback(EndpointId endpointId)
+{
+    gThermostatDelegate.SetEndpointId(endpointId);
+    Thermostat::ServerInit<WaterHeaterThermostatCluster>(endpointId, gThermostatDelegate, gThermostatDelegate);
+}
 
 DeviceEnergyManagement::DeviceEnergyManagementDelegate * GetDEMDelegate()
 {

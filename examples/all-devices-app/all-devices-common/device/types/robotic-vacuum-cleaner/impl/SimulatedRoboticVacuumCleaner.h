@@ -19,6 +19,7 @@
 
 #include <app/clusters/service-area-server/ServiceAreaCluster.h>
 #include <clusters/RvcOperationalState/Enums.h>
+#include <device/capabilities/identify/LoggingIdentifyDelegate.h>
 #include <device/capabilities/service-area/impl/LoggingServiceAreaStorageDelegate.h>
 #include <device/types/robotic-vacuum-cleaner/RoboticVacuumCleaner.h>
 #include <lib/support/TimerDelegate.h>
@@ -207,6 +208,7 @@ private:
     static constexpr uint32_t kChargingSimulationDurationSec = 30;
 
     TimerDelegate & mTimerDelegate;
+    LoggingIdentifyDelegate mIdentifyDelegate;
     Clusters::ServiceArea::LoggingServiceAreaStorageDelegate mServiceAreaStorageDelegate;
     LazyRegisteredServerCluster<Clusters::ServiceArea::ServiceAreaCluster> mServiceAreaCluster;
     RunModeAppDelegate mRunModeAppDelegate{ *this };
