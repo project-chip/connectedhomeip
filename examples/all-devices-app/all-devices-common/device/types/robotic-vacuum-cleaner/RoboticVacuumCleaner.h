@@ -17,10 +17,12 @@
 
 #pragma once
 
+#include <app/clusters/identify-server/IdentifyCluster.h>
 #include <app/clusters/mode-base-server/AppDelegate.h>
 #include <app/clusters/mode-base-server/ModeBaseCluster.h>
 #include <app/clusters/operational-state-server/RvcOperationalStateCluster.h>
 #include <device/api/SingleEndpoint.h>
+#include <lib/support/TimerDelegate.h>
 #include <platform/DiagnosticDataProvider.h>
 
 #include <cstdint>
@@ -28,7 +30,7 @@
 namespace chip::app {
 
 // Generic RVC device: owns only the clusters the Robotic Vacuum Cleaner device type mandates
-// (RVC Operational State, RVC Run Mode) and wires them to whatever delegate implementation is
+// (Identify, RVC Operational State, RVC Run Mode) and wires them to whatever delegate implementation is
 // supplied. RVC Clean Mode and Service Area are optional per the device type definition, so this
 // base class does not assume their presence or configuration; subclasses that want them override
 // RegisterOptionalClusters()/UnregisterOptionalClusters() to add and configure their own (see
@@ -38,6 +40,8 @@ class RoboticVacuumCleaner : public SingleEndpoint
 public:
     struct Config
     {
+        TimerDelegate & timerDelegate;
+        Clusters::IdentifyDelegate & identifyDelegate;
         Clusters::OperationalState::OperationalStateCluster::Delegate & operationalStateDelegate;
         Clusters::ModeBase::AppDelegate & runModeDelegate;
         DeviceLayer::DiagnosticDataProvider & diagnosticDataProvider;
@@ -69,6 +73,10 @@ protected:
     virtual void UnregisterOptionalClusters(CodeDrivenDataModelProvider & provider) {}
 
 private:
+    TimerDelegate & mTimerDelegate;
+    Clusters::IdentifyDelegate & mIdentifyDelegate;
+    LazyRegisteredServerCluster<Clusters::IdentifyCluster> mIdentifyCluster;
+
     Clusters::OperationalState::OperationalStateCluster::Delegate & mOperationalStateDelegate;
     LazyRegisteredServerCluster<Clusters::RvcOperationalState::RvcOperationalStateCluster> mOperationalStateCluster;
 
