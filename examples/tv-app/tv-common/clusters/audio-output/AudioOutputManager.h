@@ -36,9 +36,16 @@ public:
     bool HandleSelectOutput(const uint8_t & index) override;
     char * Data(uint8_t index) { return mCharDataBuffer[index]; }
 
+    void SetEndpointId(chip::EndpointId endpoint) { mEndpointId = endpoint; }
+
 protected:
     uint8_t mCurrentOutput;
     std::vector<OutputInfoType> mOutputs;
     // Magic numbers are here on purpose, please allocate memory
     char mCharDataBuffer[10][32];
+
+private:
+    void SetCurrentOutput(uint8_t currentOutput);
+
+    chip::EndpointId mEndpointId = chip::kInvalidEndpointId;
 };

@@ -140,10 +140,18 @@ size_t MediaPlaybackManager::GetCurrentContentIndex()
     return gCurrentContentIndex;
 }
 
+void MediaPlaybackManager::SetCurrentState(PlaybackStateEnum currentState)
+{
+    VerifyOrReturn(mCurrentState != currentState);
+
+    mCurrentState = currentState;
+    MatterReportingAttributeChangeCallback(mEndpointId, Id, Attributes::CurrentState::Id);
+}
+
 void MediaPlaybackManager::HandlePlay(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)
 {
     // TODO: Insert code here
-    mCurrentState  = PlaybackStateEnum::kPlaying;
+    SetCurrentState(PlaybackStateEnum::kPlaying);
     mPlaybackSpeed = 1;
 
     Commands::PlaybackResponse::Type response;
@@ -155,7 +163,7 @@ void MediaPlaybackManager::HandlePlay(CommandResponseHelper<Commands::PlaybackRe
 void MediaPlaybackManager::HandlePause(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)
 {
     // TODO: Insert code here
-    mCurrentState  = PlaybackStateEnum::kPaused;
+    SetCurrentState(PlaybackStateEnum::kPaused);
     mPlaybackSpeed = 0;
 
     Commands::PlaybackResponse::Type response;
@@ -167,7 +175,7 @@ void MediaPlaybackManager::HandlePause(CommandResponseHelper<Commands::PlaybackR
 void MediaPlaybackManager::HandleStop(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)
 {
     // TODO: Insert code here
-    mCurrentState     = PlaybackStateEnum::kNotPlaying;
+    SetCurrentState(PlaybackStateEnum::kNotPlaying);
     mPlaybackSpeed    = 0;
     mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
 
@@ -191,7 +199,7 @@ void MediaPlaybackManager::HandleFastForward(CommandResponseHelper<Commands::Pla
         return;
     }
 
-    mCurrentState  = PlaybackStateEnum::kPlaying;
+    SetCurrentState(PlaybackStateEnum::kPlaying);
     mPlaybackSpeed = (mPlaybackSpeed <= 0 ? 1 : mPlaybackSpeed * 2);
     if (mPlaybackSpeed > kPlaybackMaxForwardSpeed)
     {
@@ -208,7 +216,7 @@ void MediaPlaybackManager::HandleFastForward(CommandResponseHelper<Commands::Pla
 void MediaPlaybackManager::HandlePrevious(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)
 {
     // TODO: Insert code here
-    mCurrentState     = PlaybackStateEnum::kPlaying;
+    SetCurrentState(PlaybackStateEnum::kPlaying);
     mPlaybackSpeed    = 1;
     mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
 
@@ -232,7 +240,7 @@ void MediaPlaybackManager::HandleRewind(CommandResponseHelper<Commands::Playback
         return;
     }
 
-    mCurrentState  = PlaybackStateEnum::kPlaying;
+    SetCurrentState(PlaybackStateEnum::kPlaying);
     mPlaybackSpeed = (mPlaybackSpeed >= 0 ? -1 : mPlaybackSpeed * 2);
     if (mPlaybackSpeed < kPlaybackMaxRewindSpeed)
     {
@@ -300,7 +308,7 @@ void MediaPlaybackManager::HandleSeek(CommandResponseHelper<Commands::PlaybackRe
 void MediaPlaybackManager::HandleNext(CommandResponseHelper<Commands::PlaybackResponse::Type> & helper)
 {
     // TODO: Insert code here
-    mCurrentState     = PlaybackStateEnum::kPlaying;
+    SetCurrentState(PlaybackStateEnum::kPlaying);
     mPlaybackSpeed    = 1;
     mPlaybackPosition = { 0, chip::app::DataModel::Nullable<uint64_t>(0) };
 
