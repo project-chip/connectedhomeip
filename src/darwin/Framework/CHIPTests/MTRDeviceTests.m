@@ -8773,6 +8773,79 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertGreaterThan(values.count, 100);
 }
 
+- (void)test051_ExcessivelyReportingDeviceIsResubscribedWithMinIntervalFloor
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+
+    // Thresholds short enough that reports injected every 0.2 s make the device count as reporting
+    // excessively within a few seconds: below 1 s on average, for longer than 3 s.
+    NSTimeInterval baseTestDelayTime = 1;
+    MTRDeviceStorageBehaviorConfiguration * config = [MTRDeviceStorageBehaviorConfiguration
+        configurationWithReportToPersistenceDelayTime:baseTestDelayTime
+                      reportToPersistenceDelayTimeMax:baseTestDelayTime * 2
+                            recentReportTimesMaxCount:5
+                  timeBetweenReportsTooShortThreshold:baseTestDelayTime * 2
+               timeBetweenReportsTooShortMinThreshold:baseTestDelayTime
+                reportToPersistenceDelayMaxMultiplier:5
+          deviceReportingExcessivelyIntervalThreshold:baseTestDelayTime * 3];
+    [device setStorageBehaviorConfiguration:config];
+
+    XCTestExpectation * gotReportsExpectation = [self expectationWithDescription:@"Initial subscription reports received"];
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onReportEnd = ^{
+        [gotReportsExpectation fulfill];
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onReportEnd = nil;
+    };
+    [device setDelegate:delegate queue:queue];
+    [self waitForExpectations:@[ gotReportsExpectation ] timeout:60];
+
+    XCTAssertEqual([device unitTestSubscriptionMinIntervalFloorSeconds], 0);
+
+    // Note the subscription reset, and the ReadClient created after it for the new subscription.
+    XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"Subscription reset"];
+    XCTestExpectation * resubscribedExpectation = [self expectationWithDescription:@"New ReadClient created after the reset"];
+    __block os_unfair_lock resetLock = OS_UNFAIR_LOCK_INIT;
+    __block BOOL subscriptionWasReset = NO;
+    delegate.onSubscriptionReset = ^{
+        os_unfair_lock_lock(&resetLock);
+        subscriptionWasReset = YES;
+        os_unfair_lock_unlock(&resetLock);
+        [subscriptionResetExpectation fulfill];
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onSubscriptionReset = nil;
+    };
+    delegate.onReadClientCreated = ^{
+        os_unfair_lock_lock(&resetLock);
+        BOOL afterReset = subscriptionWasReset;
+        os_unfair_lock_unlock(&resetLock);
+        if (afterReset) {
+            [resubscribedExpectation fulfill];
+            __strong __auto_type strongDelegate = weakDelegate;
+            strongDelegate.onReadClientCreated = nil;
+        }
+    };
+
+    // Report a changing value every 0.2 s for 8 s, so there is always data to persist.
+    unsigned int testValue = 1;
+    for (int i = 0; i < 40; i++) {
+        [device unitTestInjectAttributeReport:[self _testAttributeReportWithValue:testValue dataVersion:testValue + 100000] fromSubscription:YES];
+        testValue++;
+        usleep((useconds_t) (0.2 * USEC_PER_SEC));
+    }
+
+    // The device has been reporting excessively for longer than the threshold, so the subscription
+    // must be set up again with timeBetweenReportsTooShortMinThreshold as its minimum interval floor.
+    XCTAssertEqual([device unitTestSubscriptionMinIntervalFloorSeconds], 1);
+    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
+
+    // The floor lasts for the life of the MTRDevice; don't leave it on the shared device for later tests.
+    [sController removeDevice:device];
+}
+
 @end
 
 @interface MTRDeviceResubscriptionTimerTests : MTRTestCase
