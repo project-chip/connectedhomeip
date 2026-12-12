@@ -33,6 +33,9 @@ CHIP_ERROR AsyncTransferFacilitator::Init(System::Layer * layer, Messaging::Exch
 
     mSystemLayer = layer;
     mExchange.Grab(exchangeCtx);
+    // The response timeout below is the whole transfer's idle timeout, minutes on a slow link.  Once MRP gives up on a
+    // message, wait only as long as a late reply could take, not out the rest of that timeout.
+    mExchange->SetShortenResponseWaitOnRetransmitFailure(true);
     mTimeout                          = timeout;
     mProcessingOutputEvents           = false;
     mDestroySelfAfterProcessingEvents = false;

@@ -184,6 +184,10 @@ protected:
         ///     IsResponseExpected() is true).
         /// (2) We have received neither a response nor an ack for that message.
         kFlagWaitingForResponseOrAck = (1u << 11),
+
+        /// When set, and MRP gives up retransmitting a message that expects a response, the response timer is shortened to
+        /// the time the peer could still take to deliver the response on its own retransmissions.
+        kFlagShortenResponseWaitOnRetransmitFailure = (1u << 12),
     };
 
     BitFlags<Flags> mFlags; // Internal state flags
