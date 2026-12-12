@@ -82,6 +82,11 @@ public:
 
     void FireTimeoutCallback() { Controller::SetUpCodePairer::OnDeviceDiscoveredTimeoutCallback(nullptr, mPairer); }
 
+    bool IsDiscoveryTimerActive() const
+    {
+        return mPairer->mSystemLayer->IsTimerActive(Controller::SetUpCodePairer::OnDeviceDiscoveredTimeoutCallback, mPairer);
+    }
+
 private:
     Controller::SetUpCodePairer * mPairer = nullptr;
 };

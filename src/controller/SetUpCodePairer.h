@@ -101,6 +101,21 @@ public:
     {
         return RendezvousParameters::operator==(other) && mLongDiscriminator == other.mLongDiscriminator;
     }
+
+    // Whether this newly discovered candidate would repeat `attempt`, a candidate a PASE attempt has
+    // already used.  Before the attempt, ConnectToDiscoveredDevice gave it the setup passcode and
+    // discriminator of the payload that matches mLongDiscriminator; a newly discovered candidate
+    // has neither yet, so it takes the attempt's before the CanCoalesceWith comparison.
+    bool RepeatsAttempt(const SetUpCodePairerParameters & attempt) const
+    {
+        SetUpCodePairerParameters candidate(*this);
+        candidate.SetSetupPINCode(attempt.GetSetupPINCode());
+        if (attempt.HasDiscriminator())
+        {
+            candidate.SetSetupDiscriminator(*attempt.GetSetupDiscriminator());
+        }
+        return candidate.CanCoalesceWith(attempt);
+    }
 };
 
 enum class SetupCodePairerBehaviour : uint8_t
@@ -249,8 +264,9 @@ private:
                                               std::optional<uint16_t> matchedLongDiscriminator);
 
     // Append newly discovered parameters to mDiscoveredParameters, unless they would drive the same
-    // PASE attempt as something already queued (see SetUpCodePairerParameters::CanCoalesceWith), in
-    // which case they are dropped.
+    // PASE attempt as something already queued, the attempt in progress, or an attempt that already
+    // failed (see SetUpCodePairerParameters::CanCoalesceWith and RepeatsAttempt), in which case they
+    // are dropped.
     void EnqueueDiscoveredParametersIfNotDuplicate(SetUpCodePairerParameters && params);
 
     static void OnDeviceDiscoveredTimeoutCallback(System::Layer * layer, void * context);
@@ -309,6 +325,11 @@ private:
     // a CHIP_ERROR_TIMEOUT, the discovered parameters will be used to ask the
     // mdns daemon to invalidate its caches.
     Optional<SetUpCodePairerParameters> mCurrentPASEParameters;
+
+    // UDP candidates whose PASE attempt already failed in this pairing.  Rediscovering one of them
+    // (for example the same address on another interface, or a later re-resolve) does not queue it again.
+    // Cleared when the pairing ends, so a retry can attempt them again.
+    std::deque<SetUpCodePairerParameters> mFailedPASEParameters;
 
     // mWaitingForPASE is true if we have called either
     // EstablishPASEConnection or PairDevice on mCommissioner and are now just

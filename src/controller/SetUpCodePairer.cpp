@@ -792,6 +792,22 @@ void SetUpCodePairer::EnqueueDiscoveredParametersIfNotDuplicate(SetUpCodePairerP
         }
     }
 
+    // A copy of the candidate a PASE attempt is using right now, or of one whose attempt already
+    // failed, would only repeat that attempt.
+    if (mCurrentPASEParameters.HasValue() && params.RepeatsAttempt(mCurrentPASEParameters.Value()))
+    {
+        ChipLogDetail(Controller, "SetUpCodePairer: dropping discovered rendezvous parameters for the PASE attempt in progress");
+        return;
+    }
+    for (const SetUpCodePairerParameters & failed : mFailedPASEParameters)
+    {
+        if (params.RepeatsAttempt(failed))
+        {
+            ChipLogDetail(Controller, "SetUpCodePairer: dropping discovered rendezvous parameters whose PASE attempt failed");
+            return;
+        }
+    }
+
     mDiscoveredParameters.emplace_back(std::move(params));
 }
 
@@ -875,6 +891,7 @@ void SetUpCodePairer::ResetDiscoveryState()
 
     mDiscoveredParameters.clear();
     mCurrentPASEParameters.ClearValue();
+    mFailedPASEParameters.clear();
     mLastPASEError = CHIP_NO_ERROR;
 
     mSetupPayloads.clear();
@@ -977,7 +994,21 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
             ChipLogError(Controller, "Error when verifying the validity of an address: %" CHIP_ERROR_FORMAT, err.Format());
         }
     }
-    mCurrentPASEParameters.ClearValue();
+    if (mCurrentPASEParameters.HasValue())
+    {
+        mFailedPASEParameters.push_back(mCurrentPASEParameters.Value());
+        mCurrentPASEParameters.ClearValue();
+    }
+
+    // DNS-SD keeps running through a PASE attempt (see OnDeviceDiscoveredTimeoutCallback).  If this
+    // attempt has left nothing else to try, give DNS-SD a full discovery window from now: the
+    // commissionee may be advertising on another network that came up during the attempt.
+    if (mWaitingForDiscovery[kIPTransport] && mDiscoveredParameters.empty())
+    {
+        mSystemLayer->CancelTimer(OnDeviceDiscoveredTimeoutCallback, this);
+        LogErrorOnFailure(mSystemLayer->StartTimer(System::Clock::Milliseconds32(kDeviceDiscoveredTimeout),
+                                                   OnDeviceDiscoveredTimeoutCallback, this));
+    }
 
     // We failed to establish PASE.  Try the next thing we have discovered, if
     // any.
@@ -987,6 +1018,10 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
         mLastPASEError = error;
         return;
     }
+
+    // This pairing has failed.  Its failed candidates must not block a retry that hands us the same
+    // commissionee again without a fresh PairDevice reset.
+    mFailedPASEParameters.clear();
 
     MATTER_LOG_METRIC_END(kMetricSetupCodePairerPairDevice, error);
     if (pairingDelegate != nullptr)
@@ -1033,13 +1068,14 @@ void SetUpCodePairer::OnDeviceDiscoveredTimeoutCallback(System::Layer * layer, v
     ChipLogError(Controller, "Discovery timed out");
     auto * pairer = static_cast<SetUpCodePairer *>(context);
 
-    // If a PASE attempt is in progress, do not stop physical-proximity
-    // transports (BLE, Wi-Fi PAF, NFC) — they have their own completion/timeout
-    // mechanisms.  DNS-SD, however, runs indefinitely, so stop it now to
-    // prevent DiscoveryInProgress() from being true forever.
+    // If a PASE attempt is in progress, keep every transport running.  The
+    // physical-proximity transports (BLE, Wi-Fi PAF, NFC) have their own
+    // completion/timeout mechanisms.  DNS-SD keeps finding commissionees that
+    // start advertising during the attempt; if the attempt fails with nothing
+    // else to try, OnPairingComplete starts a new discovery window, and this
+    // callback stops DNS-SD when that window ends.
     if (pairer->mWaitingForPASE)
     {
-        LogErrorOnFailure(pairer->StopDiscoveryOverDNSSD());
         return;
     }
 
