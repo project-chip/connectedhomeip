@@ -23,6 +23,7 @@
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
 #include <app/ConcreteAttributePath.h>
+#include <app/util/attribute-storage.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceConfig.h>
 
@@ -64,10 +65,16 @@ static MessagesManager messagesManager;
 static std::map<chip::EndpointId, std::unique_ptr<TargetNavigatorManager>> targetNavigatorManagers;
 static WakeOnLanManager wakeOnLanManager;
 
-// These managers report changes of the attributes they hold, so each endpoint gets its own manager.
+// These managers report changes of the attributes they hold, so each endpoint gets its own manager. Content app endpoints
+// are dynamic and are served by the delegates of their content app, so they get no manager.
 template <typename Manager>
 Manager * GetManager(std::map<chip::EndpointId, std::unique_ptr<Manager>> & managers, chip::EndpointId endpoint)
 {
+    if (emberAfGetDynamicIndexFromEndpoint(endpoint) != kEmberInvalidEndpointIndex)
+    {
+        return nullptr;
+    }
+
     std::unique_ptr<Manager> & manager = managers[endpoint];
     if (!manager)
     {
