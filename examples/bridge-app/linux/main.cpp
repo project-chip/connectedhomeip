@@ -75,8 +75,23 @@ namespace {
 NamedPipeCommands sChipNamedPipeCommands;
 BridgeCommandDelegate sBridgeCommandDelegate;
 
+class AggregatorIdentifyDelegate : public IdentifyDelegate
+{
+public:
+    void OnIdentifyStart(IdentifyCluster & cluster) override { ChipLogProgress(NotSpecified, "Bridge: aggregator Identify start"); }
+    void OnIdentifyStop(IdentifyCluster & cluster) override { ChipLogProgress(NotSpecified, "Bridge: aggregator Identify stop"); }
+    void OnTriggerEffect(IdentifyCluster & cluster) override
+    {
+        ChipLogProgress(NotSpecified, "Bridge: aggregator Identify effect %u, variant %u",
+                        to_underlying(cluster.GetEffectIdentifier()), to_underlying(cluster.GetEffectVariant()));
+    }
+    bool IsTriggerEffectEnabled() const override { return true; }
+};
+
 DefaultTimerDelegate sTimerDelegate;
-RegisteredServerCluster<IdentifyCluster> gAggregatorIdentifyCluster(IdentifyCluster::Config(1, sTimerDelegate));
+AggregatorIdentifyDelegate sAggregatorIdentifyDelegate;
+RegisteredServerCluster<IdentifyCluster>
+    gAggregatorIdentifyCluster(IdentifyCluster::Config(1, sTimerDelegate).WithDelegate(&sAggregatorIdentifyDelegate));
 
 // Current ZCL implementation of Struct uses a max-size array of 254 bytes
 const int kDescriptorAttributeArraySize = 254;

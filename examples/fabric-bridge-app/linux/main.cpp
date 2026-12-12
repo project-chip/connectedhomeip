@@ -63,8 +63,29 @@ uint16_t gLocalServerPort       = 33002;
 constexpr uint16_t kOptionFabricAdminServerPortNumber = 0xFF01;
 constexpr uint16_t kOptionLocalServerPortNumber       = 0xFF02;
 
+class AggregatorIdentifyDelegate : public IdentifyDelegate
+{
+public:
+    void OnIdentifyStart(IdentifyCluster & cluster) override
+    {
+        ChipLogProgress(NotSpecified, "Fabric-Bridge: aggregator Identify start");
+    }
+    void OnIdentifyStop(IdentifyCluster & cluster) override
+    {
+        ChipLogProgress(NotSpecified, "Fabric-Bridge: aggregator Identify stop");
+    }
+    void OnTriggerEffect(IdentifyCluster & cluster) override
+    {
+        ChipLogProgress(NotSpecified, "Fabric-Bridge: aggregator Identify effect %u, variant %u",
+                        to_underlying(cluster.GetEffectIdentifier()), to_underlying(cluster.GetEffectVariant()));
+    }
+    bool IsTriggerEffectEnabled() const override { return true; }
+};
+
 DefaultTimerDelegate sTimerDelegate;
-RegisteredServerCluster<IdentifyCluster> gAggregatorIdentifyCluster(IdentifyCluster::Config(1, sTimerDelegate));
+AggregatorIdentifyDelegate sAggregatorIdentifyDelegate;
+RegisteredServerCluster<IdentifyCluster>
+    gAggregatorIdentifyCluster(IdentifyCluster::Config(1, sTimerDelegate).WithDelegate(&sAggregatorIdentifyDelegate));
 
 ArgParser::OptionDef sProgramCustomOptionDefs[] = {
     { "fabric-admin-server-port", ArgParser::kArgumentRequired, kOptionFabricAdminServerPortNumber },
