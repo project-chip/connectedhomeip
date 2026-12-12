@@ -521,14 +521,19 @@ Audio capture and playback use dedicated pipelines (`CreateAudioPipeline`,
 
 -   **Audio Streaming (`CreateAudioPipeline`):**
 
-    -   **Source:** `pulsesrc` (or `audiotestsrc` for testing).
-    -   **Caps Negotiation:** `capsfilter` to set sample rate, channels.
-    -   **Format Conversion:** `audioconvert` and `audioresample`.
+    -   **Source:** `autoaudiosrc` (falling back to `pulsesrc` then `alsasrc` if
+        the factory is unavailable), or `audiotestsrc` when
+        `--camera-test-audiosrc` is enabled.
+    -   **Format Conversion & Caps Negotiation:** `audioconvert` and
+        `audioresample`, followed by a `capsfilter` enforcing `S16LE` at the
+        allocated sample rate and channel count.
     -   **Encoding:** `opusenc` for Opus encoding.
     -   **Sink:** `appsink` with the `OnNewAudioSampleFromAppSink` callback,
         which passes encoded Opus buffers to
         `DefaultMediaController::DistributeAudio`.
-    -   **Lifecycle:** Started by `CameraDevice::StartAudioStream`, stopped by
+    -   **Lifecycle:** Started by `CameraDevice::StartAudioStream` (which moves
+        the pipeline to `READY` first and rejects `autoaudiosrc`'s silent fake
+        fallback when no real capture backend opens), stopped by
         `CameraDevice::StopAudioStream`.
 
 -   **Snapshot Stream Branch (`CreateSnapshotBranchBin`):**
