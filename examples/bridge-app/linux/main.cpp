@@ -96,9 +96,8 @@ const int16_t initialMeasuredValue = 100;
 // Endpoint definitions will be reused across multiple endpoints for every instance of the
 // endpoint type.
 // There will be no intrinsic storage for the endpoint attributes declared here.
-// Instead, all attributes will be treated as EXTERNAL, and therefore all reads
-// or writes to the attributes must be handled within the emberAfExternalAttributeWriteCallback
-// and emberAfExternalAttributeReadCallback functions declared herein. This fits
+// Instead, all attributes will be treated as EXTERNAL, and are served by the
+// cluster instances and attribute access interfaces registered for them. This fits
 // the typical model of a bridge, since a bridge typically maintains its own
 // state database representing the devices connected to it.
 
@@ -112,20 +111,22 @@ const int16_t initialMeasuredValue = 100;
 // (taken from matter-devices.xml)
 #define DEVICE_TYPE_TEMP_SENSOR 0x0302
 
-// Device Version for dynamic endpoints:
-#define DEVICE_VERSION_DEFAULT 1
+// Device type revisions for dynamic endpoints, from the device library of the specification version the bridge implements.
+#define DEVICE_VERSION_BRIDGED_NODE 3
+#define DEVICE_VERSION_ON_OFF_LIGHT 4
+#define DEVICE_VERSION_POWER_SOURCE 1
+#define DEVICE_VERSION_TEMP_SENSOR 3
 
 // ---------------------------------------------------------------------------
 //
 // LIGHT ENDPOINT: contains the following clusters:
-//   - On/Off
+//   - Identify
+//   - Groups
+//   - Scenes Management
+//   - On/Off (with the Lighting feature)
 //   - Descriptor
 //   - Bridged Device Basic Information
-
-// Declare On/Off cluster attributes
-DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(onOffAttrs)
-DECLARE_DYNAMIC_ATTRIBUTE(OnOff::Attributes::OnOff::Id, BOOLEAN, 1, 0), /* on/off */
-    DECLARE_DYNAMIC_ATTRIBUTE_LIST_END();
+// Only Descriptor is declared here; the other clusters are code-driven instances that DeviceOnOff registers.
 
 // Declare Descriptor cluster attributes
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(descriptorAttrs)
@@ -139,21 +140,8 @@ DECLARE_DYNAMIC_ATTRIBUTE(Descriptor::Attributes::DeviceTypeList::Id, ARRAY, kDe
     DECLARE_DYNAMIC_ATTRIBUTE_LIST_END();
 
 // Declare Cluster List for Bridged Light endpoint
-// TODO: It's not clear whether it would be better to get the command lists from
-// the ZAP config on our last fixed endpoint instead.
-constexpr CommandId onOffIncomingCommands[] = {
-    app::Clusters::OnOff::Commands::Off::Id,
-    app::Clusters::OnOff::Commands::On::Id,
-    app::Clusters::OnOff::Commands::Toggle::Id,
-    app::Clusters::OnOff::Commands::OffWithEffect::Id,
-    app::Clusters::OnOff::Commands::OnWithRecallGlobalScene::Id,
-    app::Clusters::OnOff::Commands::OnWithTimedOff::Id,
-    kInvalidCommandId,
-};
-
 DECLARE_DYNAMIC_CLUSTER_LIST_BEGIN(bridgedLightClusters)
-DECLARE_DYNAMIC_CLUSTER(OnOff::Id, onOffAttrs, ZAP_CLUSTER_MASK(SERVER), onOffIncomingCommands, nullptr),
-    DECLARE_DYNAMIC_CLUSTER(Descriptor::Id, descriptorAttrs, ZAP_CLUSTER_MASK(SERVER), nullptr, nullptr),
+DECLARE_DYNAMIC_CLUSTER(Descriptor::Id, descriptorAttrs, ZAP_CLUSTER_MASK(SERVER), nullptr, nullptr),
     DECLARE_DYNAMIC_CLUSTER_LIST_END;
 
 // Declare Bridged Light endpoint
@@ -207,6 +195,7 @@ DECLARE_DYNAMIC_ATTRIBUTE(TemperatureMeasurement::Attributes::MeasuredValue::Id,
 // ---------------------------------------------------------------------------
 //
 // TEMPERATURE SENSOR ENDPOINT: contains the following clusters:
+//   - Identify
 //   - Temperature measurement
 //   - Descriptor
 //   - Bridged Device Basic Information
@@ -255,7 +244,6 @@ DataVersion gComposedTempSensor2DataVersions[MATTER_ARRAY_SIZE(bridgedTempSensor
 
 #define ZCL_DESCRIPTOR_CLUSTER_REVISION (1u)
 #define ZCL_FIXED_LABEL_CLUSTER_REVISION (1u)
-#define ZCL_ON_OFF_CLUSTER_REVISION (4u)
 #define ZCL_TEMPERATURE_SENSOR_CLUSTER_REVISION (1u)
 #define ZCL_TEMPERATURE_SENSOR_FEATURE_MAP (0u)
 #define ZCL_POWER_SOURCE_CLUSTER_REVISION (2u)
@@ -307,6 +295,7 @@ int AddDeviceEndpoint(Device * dev, EmberAfEndpointType * ep, const Span<const E
                                                      {
                                                          .uniqueId = dev->GetUniqueId(),
                                                      })));
+                    VerifyOrDie(dev->RegisterDeviceTypeClusters() == CHIP_NO_ERROR);
 
                     return index;
                 }
@@ -399,29 +388,6 @@ std::vector<Room *> GetRoomListInfo(chip::EndpointId parentId)
     return gRooms;
 }
 
-namespace {
-void CallReportingCallback(intptr_t closure)
-{
-    auto path = reinterpret_cast<app::ConcreteAttributePath *>(closure);
-    MatterReportingAttributeChangeCallback(*path);
-    Platform::Delete(path);
-}
-
-void ScheduleReportingCallback(Device * dev, ClusterId cluster, AttributeId attribute)
-{
-    auto * path = Platform::New<app::ConcreteAttributePath>(dev->GetEndpointId(), cluster, attribute);
-    TEMPORARY_RETURN_IGNORED PlatformMgr().ScheduleWork(CallReportingCallback, reinterpret_cast<intptr_t>(path));
-}
-} // anonymous namespace
-
-void HandleDeviceOnOffStatusChanged(DeviceOnOff * dev, DeviceOnOff::Changed_t itemChangedMask)
-{
-    if (itemChangedMask & DeviceOnOff::kChanged_OnOff)
-    {
-        ScheduleReportingCallback(dev, OnOff::Id, OnOff::Attributes::OnOff::Id);
-    }
-}
-
 void HandleDevicePowerSourceStatusChanged(DevicePowerSource * dev, DevicePowerSource::Changed_t itemChangedMask)
 {
     using namespace app::Clusters;
@@ -447,72 +413,6 @@ void HandleDeviceTempSensorStatusChanged(DeviceTempSensor * dev, DeviceTempSenso
     {
         LogErrorOnFailure(TemperatureMeasurement::SetMeasuredValue(dev->GetEndpointId(), dev->GetMeasuredValue()));
     }
-}
-
-Protocols::InteractionModel::Status HandleReadOnOffAttribute(DeviceOnOff * dev, chip::AttributeId attributeId, uint8_t * buffer,
-                                                             uint16_t maxReadLength)
-{
-    ChipLogProgress(DeviceLayer, "HandleReadOnOffAttribute: attrId=%d, maxReadLength=%d", attributeId, maxReadLength);
-
-    if ((attributeId == OnOff::Attributes::OnOff::Id) && (maxReadLength == 1))
-    {
-        *buffer = dev->IsOn() ? 1 : 0;
-    }
-    else if ((attributeId == OnOff::Attributes::ClusterRevision::Id) && (maxReadLength == 2))
-    {
-        uint16_t rev = ZCL_ON_OFF_CLUSTER_REVISION;
-        memcpy(buffer, &rev, sizeof(rev));
-    }
-    else
-    {
-        return Protocols::InteractionModel::Status::Failure;
-    }
-
-    return Protocols::InteractionModel::Status::Success;
-}
-
-Protocols::InteractionModel::Status HandleWriteOnOffAttribute(DeviceOnOff * dev, chip::AttributeId attributeId, uint8_t * buffer)
-{
-    ChipLogProgress(DeviceLayer, "HandleWriteOnOffAttribute: attrId=%d", attributeId);
-
-    if ((attributeId == OnOff::Attributes::OnOff::Id) && (dev->IsReachable()))
-    {
-        if (*buffer)
-        {
-            dev->SetOnOff(true);
-        }
-        else
-        {
-            dev->SetOnOff(false);
-        }
-    }
-    else
-    {
-        return Protocols::InteractionModel::Status::Failure;
-    }
-
-    return Protocols::InteractionModel::Status::Success;
-}
-
-Protocols::InteractionModel::Status emberAfExternalAttributeReadCallback(EndpointId endpoint, ClusterId clusterId,
-                                                                         const EmberAfAttributeMetadata * attributeMetadata,
-                                                                         uint8_t * buffer, uint16_t maxReadLength)
-{
-    uint16_t endpointIndex = emberAfGetDynamicIndexFromEndpoint(endpoint);
-
-    Protocols::InteractionModel::Status ret = Protocols::InteractionModel::Status::Failure;
-
-    if ((endpointIndex < CHIP_DEVICE_CONFIG_DYNAMIC_ENDPOINT_COUNT) && (gDevices[endpointIndex] != nullptr))
-    {
-        Device * dev = gDevices[endpointIndex];
-
-        if (clusterId == OnOff::Id)
-        {
-            ret = HandleReadOnOffAttribute(static_cast<DeviceOnOff *>(dev), attributeMetadata->attributeId, buffer, maxReadLength);
-        }
-    }
-
-    return ret;
 }
 
 class BridgedPowerSourceAttrAccess : public AttributeAccessInterface
@@ -577,24 +477,6 @@ public:
 
 BridgedPowerSourceAttrAccess gPowerAttrAccess;
 
-Protocols::InteractionModel::Status emberAfExternalAttributeWriteCallback(EndpointId endpoint, ClusterId clusterId,
-                                                                          const EmberAfAttributeMetadata * attributeMetadata,
-                                                                          uint8_t * buffer)
-{
-    uint16_t endpointIndex = emberAfGetDynamicIndexFromEndpoint(endpoint);
-
-    VerifyOrReturnValue(endpointIndex < CHIP_DEVICE_CONFIG_DYNAMIC_ENDPOINT_COUNT, Protocols::InteractionModel::Status::Failure);
-    Device * dev = gDevices[endpointIndex];
-    VerifyOrReturnValue(dev && dev->IsReachable(), Protocols::InteractionModel::Status::Failure);
-
-    if (clusterId == OnOff::Id)
-    {
-        return HandleWriteOnOffAttribute(static_cast<DeviceOnOff *>(dev), attributeMetadata->attributeId, buffer);
-    }
-
-    return Protocols::InteractionModel::Status::Failure;
-}
-
 void runOnOffRoomAction(Room * room, bool actionOn, EndpointId endpointId, uint16_t actionID, uint32_t invokeID, bool hasInvokeID)
 {
     if (hasInvokeID)
@@ -630,16 +512,16 @@ void runOnOffRoomAction(Room * room, bool actionOn, EndpointId endpointId, uint1
     }
 }
 
-const EmberAfDeviceType gBridgedOnOffDeviceTypes[] = { { DEVICE_TYPE_LO_ON_OFF_LIGHT, DEVICE_VERSION_DEFAULT },
-                                                       { DEVICE_TYPE_BRIDGED_NODE, DEVICE_VERSION_DEFAULT } };
+const EmberAfDeviceType gBridgedOnOffDeviceTypes[] = { { DEVICE_TYPE_LO_ON_OFF_LIGHT, DEVICE_VERSION_ON_OFF_LIGHT },
+                                                       { DEVICE_TYPE_BRIDGED_NODE, DEVICE_VERSION_BRIDGED_NODE } };
 
-const EmberAfDeviceType gBridgedComposedDeviceTypes[] = { { DEVICE_TYPE_BRIDGED_NODE, DEVICE_VERSION_DEFAULT },
-                                                          { DEVICE_TYPE_POWER_SOURCE, DEVICE_VERSION_DEFAULT } };
+const EmberAfDeviceType gBridgedComposedDeviceTypes[] = { { DEVICE_TYPE_BRIDGED_NODE, DEVICE_VERSION_BRIDGED_NODE },
+                                                          { DEVICE_TYPE_POWER_SOURCE, DEVICE_VERSION_POWER_SOURCE } };
 
-const EmberAfDeviceType gComposedTempSensorDeviceTypes[] = { { DEVICE_TYPE_TEMP_SENSOR, DEVICE_VERSION_DEFAULT } };
+const EmberAfDeviceType gComposedTempSensorDeviceTypes[] = { { DEVICE_TYPE_TEMP_SENSOR, DEVICE_VERSION_TEMP_SENSOR } };
 
-const EmberAfDeviceType gBridgedTempSensorDeviceTypes[] = { { DEVICE_TYPE_TEMP_SENSOR, DEVICE_VERSION_DEFAULT },
-                                                            { DEVICE_TYPE_BRIDGED_NODE, DEVICE_VERSION_DEFAULT } };
+const EmberAfDeviceType gBridgedTempSensorDeviceTypes[] = { { DEVICE_TYPE_TEMP_SENSOR, DEVICE_VERSION_TEMP_SENSOR },
+                                                            { DEVICE_TYPE_BRIDGED_NODE, DEVICE_VERSION_BRIDGED_NODE } };
 
 #define POLL_INTERVAL_MS (100)
 uint8_t poll_prescale = 0;
@@ -812,8 +694,6 @@ void ApplicationInit()
     // Setup Mock Devices
     Light1.SetReachable(true);
     Light2.SetReachable(true);
-    Light1.SetChangeCallback(&HandleDeviceOnOffStatusChanged);
-    Light2.SetChangeCallback(&HandleDeviceOnOffStatusChanged);
 
     TempSensor1.SetReachable(true);
     TempSensor2.SetReachable(true);
@@ -825,10 +705,6 @@ void ApplicationInit()
     ActionLight2.SetReachable(true);
     ActionLight3.SetReachable(true);
     ActionLight4.SetReachable(true);
-    ActionLight1.SetChangeCallback(&HandleDeviceOnOffStatusChanged);
-    ActionLight2.SetChangeCallback(&HandleDeviceOnOffStatusChanged);
-    ActionLight3.SetChangeCallback(&HandleDeviceOnOffStatusChanged);
-    ActionLight4.SetChangeCallback(&HandleDeviceOnOffStatusChanged);
 
     gComposedDevice.SetReachable(true);
     ComposedTempSensor1.SetReachable(true);

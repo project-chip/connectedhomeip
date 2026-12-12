@@ -20,6 +20,9 @@
 #include "Device.h"
 
 #include <app/clusters/basic-information/CodegenIntegration.h>
+#include <app/clusters/scenes-server/SceneTableImpl.h>
+#include <app/server/Server.h>
+#include <credentials/GroupDataProvider.h>
 #include <crypto/RandUtils.h>
 #include <data-model-providers/codegen/CodegenDataModelProvider.h>
 #include <platform/CHIPDeviceLayer.h>
@@ -48,6 +51,8 @@ public:
 
 static EmberBridgeVersionUpdate gEmberVersionUpdate;
 
+static chip::app::DefaultTimerDelegate gClusterTimerDelegate;
+
 Device::Device(const char * szDeviceName, std::string szLocation)
 {
     chip::Platform::CopyString(mName, szDeviceName);
@@ -62,6 +67,35 @@ void Device::Unregister()
         LogErrorOnFailure(chip::app::CodegenDataModelProvider::Instance().Registry().Unregister(&mBridgedDevice.Cluster()));
         mBridgedDevice.Destroy();
     }
+    if (mIdentify.IsConstructed())
+    {
+        LogErrorOnFailure(chip::app::CodegenDataModelProvider::Instance().Registry().Unregister(&mIdentify.Cluster()));
+        mIdentify.Destroy();
+    }
+}
+
+CHIP_ERROR Device::RegisterIdentify()
+{
+    VerifyOrDie(!mIdentify.IsConstructed());
+
+    mIdentify.Create(app::Clusters::IdentifyCluster::Config(mEndpointId, gClusterTimerDelegate).WithDelegate(this));
+    return chip::app::CodegenDataModelProvider::Instance().Registry().Register(mIdentify.Registration());
+}
+
+void Device::OnIdentifyStart(app::Clusters::IdentifyCluster & cluster)
+{
+    ChipLogProgress(DeviceLayer, "Device[%s]: Identify start", mName);
+}
+
+void Device::OnIdentifyStop(app::Clusters::IdentifyCluster & cluster)
+{
+    ChipLogProgress(DeviceLayer, "Device[%s]: Identify stop", mName);
+}
+
+void Device::OnTriggerEffect(app::Clusters::IdentifyCluster & cluster)
+{
+    ChipLogProgress(DeviceLayer, "Device[%s]: Identify effect %u, variant %u", mName, to_underlying(cluster.GetEffectIdentifier()),
+                    to_underlying(cluster.GetEffectVariant()));
 }
 
 Status Device::OnNodeLabelChanged(const std::string & newNodeLabel)
@@ -196,6 +230,17 @@ bool DeviceOnOff::IsOn()
 
 void DeviceOnOff::SetOnOff(bool aOn)
 {
+    if (mOnOff.IsConstructed())
+    {
+        // The cluster calls OnOnOffChanged if the value changes.
+        LogErrorOnFailure(mOnOff.Cluster().SetOnOff(aOn));
+        return;
+    }
+    UpdateOnOff(aOn);
+}
+
+void DeviceOnOff::UpdateOnOff(bool aOn)
+{
     bool changed;
 
     changed = aOn ^ mOn;
@@ -225,6 +270,105 @@ void DeviceOnOff::HandleDeviceChange(Device * device, Device::Changed_t changeMa
     {
         mChanged_CB(this, (DeviceOnOff::Changed_t) changeMask);
     }
+}
+
+CHIP_ERROR DeviceOnOff::RegisterDeviceTypeClusters()
+{
+    using namespace chip::app::Clusters;
+
+    VerifyOrDie(!mScenesManagement.IsConstructed() && !mOnOff.IsConstructed() && !mGroups.IsConstructed());
+    auto & registry = chip::app::CodegenDataModelProvider::Instance().Registry();
+
+    ReturnErrorOnFailure(RegisterIdentify());
+
+    mScenesManagement.Create(mEndpointId,
+                             ScenesManagementCluster::Context{
+                                 .groupDataProvider  = Credentials::GetGroupDataProvider(),
+                                 .fabricTable        = &Server::GetInstance().GetFabricTable(),
+                                 .features           = {},
+                                 .sceneTableProvider = *this,
+                                 .supportsCopyScene  = true,
+                             });
+    ReturnErrorOnFailure(registry.Register(mScenesManagement.Registration()));
+
+    mOnOff.Create(mEndpointId,
+                  OnOffLightingCluster::Context{
+                      .timerDelegate             = gClusterTimerDelegate,
+                      .effectDelegate            = *this,
+                      .scenesIntegrationDelegate = &mScenesManagement.Cluster(),
+                  });
+    mOnOff.Cluster().AddDelegate(this);
+    ReturnErrorOnFailure(registry.Register(mOnOff.Registration()));
+
+    mGroups.Create(mEndpointId,
+                   GroupsCluster::Context{
+                       .groupDataProvider   = *Credentials::GetGroupDataProvider(),
+                       .scenesIntegration   = &mScenesManagement.Cluster(),
+                       .identifyIntegration = &mIdentify.Cluster(),
+                   });
+    ReturnErrorOnFailure(registry.Register(mGroups.Registration()));
+
+    {
+        ScopedSceneTable table(*this);
+        table->RegisterHandler(&mOnOff.Cluster());
+    }
+    return CHIP_NO_ERROR;
+}
+
+void DeviceOnOff::Unregister()
+{
+    auto & registry = chip::app::CodegenDataModelProvider::Instance().Registry();
+
+    if (mGroups.IsConstructed())
+    {
+        LogErrorOnFailure(registry.Unregister(&mGroups.Cluster()));
+        mGroups.Destroy();
+    }
+    if (mOnOff.IsConstructed())
+    {
+        if (mOnOff.Cluster().IsInList())
+        {
+            app::Clusters::ScopedSceneTable table(*this);
+            table->UnregisterHandler(&mOnOff.Cluster());
+        }
+        LogErrorOnFailure(registry.Unregister(&mOnOff.Cluster()));
+        mOnOff.Cluster().RemoveDelegate(this);
+        mOnOff.Destroy();
+    }
+    if (mScenesManagement.IsConstructed())
+    {
+        LogErrorOnFailure(registry.Unregister(&mScenesManagement.Cluster()));
+        mScenesManagement.Destroy();
+    }
+
+    Device::Unregister();
+}
+
+void DeviceOnOff::OnOffStartup(bool on)
+{
+    UpdateOnOff(on);
+}
+
+void DeviceOnOff::OnOnOffChanged(bool on)
+{
+    UpdateOnOff(on);
+}
+
+app::DataModel::ActionReturnStatus DeviceOnOff::TriggerDelayedAllOff(app::Clusters::OnOff::DelayedAllOffEffectVariantEnum variant)
+{
+    ChipLogProgress(DeviceLayer, "Device[%s]: delayed all off, variant %u", mName, to_underlying(variant));
+    return Status::Success;
+}
+
+app::DataModel::ActionReturnStatus DeviceOnOff::TriggerDyingLight(app::Clusters::OnOff::DyingLightEffectVariantEnum variant)
+{
+    ChipLogProgress(DeviceLayer, "Device[%s]: dying light, variant %u", mName, to_underlying(variant));
+    return Status::Success;
+}
+
+app::Clusters::ScenesManagementSceneTable * DeviceOnOff::Take()
+{
+    return scenes::GetSceneTableImpl(mEndpointId, scenes::kMaxScenesPerEndpoint);
 }
 
 DeviceSwitch::DeviceSwitch(const char * szDeviceName, std::string szLocation, uint32_t aFeatureMap) :

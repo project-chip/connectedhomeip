@@ -19,6 +19,12 @@
 #pragma once
 
 #include <app/clusters/bridged-device-basic-information-server/BridgedDeviceBasicInformationCluster.h>
+#include <app/clusters/groups-server/GroupsCluster.h>
+#include <app/clusters/identify-server/IdentifyCluster.h>
+#include <app/clusters/on-off-server/OnOffDelegate.h>
+#include <app/clusters/on-off-server/OnOffEffectDelegate.h>
+#include <app/clusters/on-off-server/OnOffLightingCluster.h>
+#include <app/clusters/scenes-server/ScenesManagementCluster.h>
 #include <app/server-cluster/ServerClusterInterfaceRegistry.h>
 #include <app/util/attribute-storage.h>
 
@@ -29,7 +35,7 @@
 #include <sys/types.h>
 #include <vector>
 
-class Device : public chip::app::Clusters::BridgedDeviceBasicInformationDelegate
+class Device : public chip::app::Clusters::BridgedDeviceBasicInformationDelegate, public chip::app::Clusters::IdentifyDelegate
 {
 public:
     static const int kDeviceNameSize     = 32;
@@ -71,12 +77,22 @@ public:
 
     );
 
+    /// Registers the clusters that the device type of this device requires on its endpoint,
+    /// other than Descriptor and Bridged Device Basic Information.
+    virtual CHIP_ERROR RegisterDeviceTypeClusters() { return CHIP_NO_ERROR; }
+
     /// Clears internal status: unregisters dynamic endpoints and resets internal
     /// state.
-    void Unregister();
+    virtual void Unregister();
 
     // BridgedDeviceBasicInformationDelegate
     chip::Protocols::InteractionModel::Status OnNodeLabelChanged(const std::string & newNodeLabel) override;
+
+    // IdentifyDelegate
+    void OnIdentifyStart(chip::app::Clusters::IdentifyCluster & cluster) override;
+    void OnIdentifyStop(chip::app::Clusters::IdentifyCluster & cluster) override;
+    void OnTriggerEffect(chip::app::Clusters::IdentifyCluster & cluster) override;
+    bool IsTriggerEffectEnabled() const override { return true; }
 
 private:
     virtual void HandleDeviceChange(Device * device, Device::Changed_t changeMask) = 0;
@@ -89,10 +105,19 @@ protected:
     chip::EndpointId mParentEndpointId = chip::kInvalidEndpointId;
     std::string mZone;
 
+    CHIP_ERROR RegisterIdentify();
+
     chip::app::LazyRegisteredServerCluster<chip::app::Clusters::BridgedDeviceBasicInformationCluster> mBridgedDevice;
+    chip::app::LazyRegisteredServerCluster<chip::app::Clusters::IdentifyCluster> mIdentify;
 };
 
-class DeviceOnOff : public Device
+/// A bridged On/Off Light: the On/Off cluster with the Lighting feature, Identify, Groups and
+/// Scenes Management. The On/Off cluster owns the Matter state and reports every change to the
+/// device through OnOffDelegate.
+class DeviceOnOff : public Device,
+                    public chip::app::Clusters::OnOffDelegate,
+                    public chip::app::Clusters::OnOffEffectDelegate,
+                    public chip::app::Clusters::ScenesManagementTableProvider
 {
 public:
     enum Changed_t
@@ -109,12 +134,34 @@ public:
     using DeviceCallback_fn = std::function<void(DeviceOnOff *, DeviceOnOff::Changed_t)>;
     void SetChangeCallback(DeviceCallback_fn aChanged_CB);
 
+    CHIP_ERROR RegisterDeviceTypeClusters() override;
+    void Unregister() override;
+
+    // OnOffDelegate
+    void OnOffStartup(bool on) override;
+    void OnOnOffChanged(bool on) override;
+
+    // OnOffEffectDelegate
+    chip::app::DataModel::ActionReturnStatus
+    TriggerDelayedAllOff(chip::app::Clusters::OnOff::DelayedAllOffEffectVariantEnum variant) override;
+    chip::app::DataModel::ActionReturnStatus
+    TriggerDyingLight(chip::app::Clusters::OnOff::DyingLightEffectVariantEnum variant) override;
+
+    // ScenesManagementTableProvider
+    chip::app::Clusters::ScenesManagementSceneTable * Take() override;
+    void Release(chip::app::Clusters::ScenesManagementSceneTable *) override {}
+
 private:
-    void HandleDeviceChange(Device * device, Device::Changed_t changeMask);
+    void HandleDeviceChange(Device * device, Device::Changed_t changeMask) override;
+    void UpdateOnOff(bool aOn);
 
 private:
     bool mOn;
     DeviceCallback_fn mChanged_CB;
+
+    chip::app::LazyRegisteredServerCluster<chip::app::Clusters::ScenesManagementCluster> mScenesManagement;
+    chip::app::LazyRegisteredServerCluster<chip::app::Clusters::OnOffLightingCluster> mOnOff;
+    chip::app::LazyRegisteredServerCluster<chip::app::Clusters::GroupsCluster> mGroups;
 };
 
 class DeviceSwitch : public Device
@@ -162,6 +209,8 @@ public:
 
     DeviceTempSensor(const char * szDeviceName, std::string szLocation, int16_t min, int16_t max, int16_t measuredValue);
 
+    CHIP_ERROR RegisterDeviceTypeClusters() override { return RegisterIdentify(); }
+
     inline int16_t GetMeasuredValue() { return mMeasurement; };
     void SetMeasuredValue(int16_t measurement);
 
@@ -172,7 +221,7 @@ public:
     const int16_t mMax;
 
 private:
-    void HandleDeviceChange(Device * device, Device::Changed_t changeMask);
+    void HandleDeviceChange(Device * device, Device::Changed_t changeMask) override;
 
 private:
     int16_t mMeasurement;
