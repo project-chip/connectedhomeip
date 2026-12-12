@@ -161,7 +161,18 @@ public:
      */
     void NotifyEventHandled(const TransferSession::OutputEventType eventType, StatusCode status);
 
-private:
+protected:
+    /**
+     * Same as the CHIP_ERROR overload, for a subclass that failed to handle the event with "error" but needs the peer
+     * to get "status" rather than GetBdxStatusCodeFromChipError(error).  mTransferEndError is set to "error".
+     *
+     * Note: NotifyEventHandled is allowed to destroy the AsyncResponder before the call returns.
+     *          Callers must be careful about this.
+     *
+     * @param[in] eventType The OutputEventType that was handled by the subclass.
+     * @param[in] error The error that occurred when handling the event.
+     * @param[in] status The BDX status to report to the peer.
+     */
     void NotifyEventHandled(const TransferSession::OutputEventType eventType, CHIP_ERROR error, StatusCode status);
 };
 

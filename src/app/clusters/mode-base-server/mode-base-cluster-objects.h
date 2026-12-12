@@ -70,7 +70,12 @@ constexpr ClusterEntry kThermostatMode  = { ThermostatMode::Id, ThermostatMode::
 constexpr ClusterEntry kWaterHeaterMode = { WaterHeaterMode::Id, WaterHeaterMode::kRevision };
 
 // All aliased clusters share mandatory attributes and commands (except MicrowaveOvenMode).
-namespace Commands = DeviceEnergyManagementMode::Commands;
+// The CoreModes feature is only allowed on ThermostatMode.
+namespace Commands {
+namespace ChangeToMode          = DeviceEnergyManagementMode::Commands::ChangeToMode;
+namespace ChangeToModeResponse  = DeviceEnergyManagementMode::Commands::ChangeToModeResponse;
+namespace ChangeToModeByCoreTag = ThermostatMode::Commands::ChangeToModeByCoreTag;
+} // namespace Commands
 
 namespace Attributes {
 
@@ -107,7 +112,7 @@ inline constexpr DataModel::AttributeEntry kMetadataEntry(OnMode::Id, BitFlags<D
                                                           Access::Privilege::kView, Access::Privilege::kOperate);
 } // namespace OnMode
 
-namespace CoreModeTags = DeviceEnergyManagementMode::Attributes::CoreModeTags;
+namespace CoreModeTags = ThermostatMode::Attributes::CoreModeTags;
 
 constexpr std::array<DataModel::AttributeEntry, 2> kMandatoryMetadata = {
     SupportedModes::kMetadataEntry,
@@ -151,7 +156,7 @@ enum class StatusCode : uint8_t
 enum class Feature : uint32_t
 {
     kOnOff     = 0x1,
-    kCoreModes = to_underlying(DeviceEnergyManagementMode::Feature::kCoreModes),
+    kCoreModes = to_underlying(ThermostatMode::Feature::kCoreModes),
 };
 
 } // namespace chip::app::Clusters::ModeBase

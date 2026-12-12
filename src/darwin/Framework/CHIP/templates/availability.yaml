@@ -11631,7 +11631,7 @@
       enums:
           Globals:
               # Not a data model type at all; DCL-only
-              SoftwareVersionCertificationStatusEnum
+              - SoftwareVersionCertificationStatusEnum
 
 - release: "Future"
   versions: "future"
@@ -11665,10 +11665,20 @@
           - ProximityRanging
           - SmokeConcentrationMeasurement
           - WaterTankLevelMonitoring
+          # New in 1.7, needs checking
+          - MediaFileManagement
+          - AudioControl
+          - CommissioningProxy
+          - ThermostatMode
+          # Targeting 1.8?
+          - TemperatureControlledCabinetTopology
       attributes:
           AccessControl:
               # In-progress for new groups setup (groupcast)
               - AuxiliaryACL
+          AccountLogin:
+              # New Oauth feature in 1.7, needs checking
+              - OAuthLoggedIn
           BasicInformation:
               # In-progress for maybe Matter 1.5
               - ConfigurationVersion
@@ -11679,6 +11689,10 @@
               - ConfigurationVersion
               # In-progress for ???
               - DeviceLocation
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - Movable
+              - Presets
           Descriptor:
               # In-progress for maybe Matter 1.5
               - EndpointUniqueID
@@ -11697,6 +11711,17 @@
           GroupKeyManagement:
               # In-progress for new groups setup (groupcast)
               - GroupcastAdoption
+          MediaPlayback:
+              # New in 1.7, needs checking
+              - AvailableCommands
+              - ContentInfo
+          Messages:
+              # New in 1.7, needs checking
+              - SupportedMimeTypes
+              - SupportedLanguageCodes
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking
+              - PQCDeviceAttestationProfile
           OccupancySensing:
               # In-progress for ???
               - PredictedOccupancy
@@ -11712,6 +11737,15 @@
               - MaxThermostatSuggestions
               - ThermostatSuggestionNotFollowingReason
               - ThermostatSuggestions
+              # New in 1.7, needs checking, thermostat sensors feature
+              - SensorSchedule
+              - NumberOfSensorScheduleTransitions
+              - EnabledSensorHandles
+              - AvailableSensorHandles
+              - Sensors
+              # New in 1.7, needs checking, critical protection feature
+              - CriticalOverheatProtection
+              - CriticalFreezeProtection
           ThreadNetworkDiagnostics:
               # In-progress for maybe Matter 1.5
               - ExtAddress
@@ -11724,6 +11758,15 @@
               # for now just start doing that for new additions to it.
               - UnsupportedAttributeRequiringAdminPrivilege
       commands:
+          AccountLogin:
+              # New Oauth feature in 1.7, needs checking
+              - GetDeviceAuthURI
+              - GetDeviceAuthURIResponse
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - PlayPreset
+              - ContentReplicationRequest
+              - ContentReplicationResponse
           DeviceEnergyManagement:
               # In progress for PowerRangeAdjustment feature
               - PowerRangeAdjustRequest
@@ -11742,25 +11785,72 @@
               # Ideally none of UnitTesting would be exposed as public API, but
               # for now just start doing that for new additions to it.
               - TestCheckCommandFlags
+      command fields:
+          ContentLauncher:
+              LaunchURL:
+                  # New in 1.5, needs checking
+                  - playbackPreferences
+                  # New in 1.7, needs checking
+                  - contentType
+                  - contentHeaders
+                  - offsetMillisecs
+                  - queueType
+                  # nextUrl additionally does not match the spec name (nextURL), so will presumably get renamed in the XML
+                  - nextUrl
+              LaunchContent:
+                  # New in 1.7, needs checking
+                  - contentAppVendorID
+                  - contentAppProductID
+          Messages:
+              PresentMessagesRequest:
+                  # New in 1.7, needs checking
+                  - languageCode
+                  - messageURI
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking?
+              CertificateChainRequest:
+                  - cryptoProfile
+                  - segmentID
+                  - maxSegmentSize
+              CertificateChainResponse:
+                  - totalDocumentSize
+                  - nextSegmentID
       structs:
           DeviceEnergyManagement:
               # In progress for PowerRangeAdjustment feature
               - PowerRangeAdjustStruct
+          ContentLauncher:
+              # New in 1.7, and the names do not match the spec names!
+              - ContentAppInfo
+              - LaunchUrlInfo
+              - ReplicationInfo
+              # New in 1.7, needs checking
+              - ContentPresetStruct
           GeneralDiagnostics:
               # In progress for ???
               - DeviceLoadStruct
           GroupKeyManagement:
               # In-progress for new groups setup (groupcast)
               - GroupcastAdoptionStruct
+          MediaPlayback:
+              # New in 1.7, needs checking
+              - ContentInfoStruct
           OccupancySensing:
               # In-progress for ???
               - PredictedOccupancyStruct
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking?
+              - CryptoProfileChainStruct
+              - PQCDeviceAttestationProfileStruct
           PowerTopology:
               # In-progress for ???
               - CircuitNodeStruct
           Thermostat:
               # In-progress for Matter 1.5: Thermostat Suggestions feature
               - ThermostatSuggestionStruct
+              # New in 1.7, needs checking, thermostat sensors feature
+              - ThermostatSensorStruct
+              - SensorScheduleTransitionStruct
           Globals:
               # In-progress for maybe Matter 1.5
               - CurrencyStruct
@@ -11792,6 +11882,11 @@
                   # In-progress for maybe Matter 1.5
                   - apparentEnergy
                   - reactiveEnergy
+          Messages:
+              MessageStruct:
+                  # New in 1.7, needs checking
+                  - languageCode
+                  - messageURI
           OperationalCredentials:
               # In-progress for Matter 1.5: VID Verification feature
               FabricDescriptorStruct:
@@ -11802,10 +11897,16 @@
           AccessControl:
               # In-progress for new groups setup (groupcast)
               - AuxiliaryAccessUpdated
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - ContentReplication
           DeviceEnergyManagement:
               # In progress for PowerRangeAdjustment feature
               - PowerRangeAdjustStart
               - PowerRangeAdjustEnd
+          Messages:
+              # New in 1.7, needs checking
+              - MessageNotPresented
           Thermostat:
               # Thermostat Events is in-progress for Matter 1.6
               - ActivePresetChange
@@ -11825,6 +11926,9 @@
           AccessControl:
               # In-progress for new groups setup (groupcast)
               - AccessControlAuxiliaryTypeEnum
+          ContentLauncher:
+              # New in 1.7, needs checking
+              - QueueTypeEnum
           DoorLock:
               # In-progress for ??? (got converted to type, but naming of values is suspect)
               - StatusCodeEnum
@@ -11844,7 +11948,29 @@
               - TariffPriceTypeEnum
               - TariffUnitEnum
               - WebRTCEndReasonEnum
+              # New in 1.5?
+              - ClosureTag
+              - ClosurePanelTag
+              # Still provisional in the spec as of 1.7
+              - MediumType
+              # Not a spec name, cased wrong
+              - SemanticTagNamespaceId
+          MediaPlayback:
+              # New in 1.7, needs checking
+              - MediaType
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking
+              - AttestationCryptoProfileEnum
       enum values:
+          ContentLauncher:
+              StatusEnum:
+                  # New in 1.7, needs checking
+                  - InvalidData
+                  - AccountMismatch
+                  - ContentAppNotAvailable
+                  - ReplicationNotAllowed
+                  - ReplicationNotSupported
+                  - PresetNotFound
           DeviceEnergyManagement:
               # In-progress for PowerRangeAdjustment feature
               CauseEnum:
@@ -11936,8 +12062,15 @@
                   - DBPM
                   - PCFT
       bitmaps:
+          AccountLogin:
+              # New Oauth feature in 1.7, needs checking
+              - Feature
           BooleanState:
               # In-progress for ??
+              - Feature
+          OperationalCredentials:
+              # New in 1.7 with PQC, needs checking
+              - AttestationCryptoProfileBitmap
               - Feature
           Thermostat:
               # In-progress for Matter 1.6: Thermostat Suggestions feature
@@ -11951,6 +12084,12 @@
               Feature:
                   # In-progress for ????
                   - FaultEvents
+          ContentLauncher:
+              Feature:
+                  # New in 1.7, needs checking
+                  - ContentQueueing
+                  - ContentReplication
+                  - Presets
           DeviceEnergyManagement:
               Feature:
                   # In progress for PowerRangeAdjustment feature
@@ -11960,6 +12099,16 @@
                   # In-progress for Matter 1.5
                   - ApparentEnergy
                   - ReactiveEnergy
+          Messages:
+              Feature:
+                  # New in 1.7, needs checking
+                  - SpokenMessages
+                  - AudioMessages
+                  - MultiModalMessages
+              MessageControlBitmap:
+                  # New in 1.7, needs checking
+                  - SpokenMessage
+                  - AudioMessage
           OccupancySensing:
               Feature:
                   # In-progress for ???
@@ -11975,6 +12124,8 @@
                   - Events
                   # Thermostat Suggestions is in-progress for Matter 1.6
                   - ThermostatSuggestions
+                  # New in 1.7, needs checking, thermostat sensors feature
+                  - ThermostatSensors
       device types:
           # In-progress for maybe Matter 1.5
           - AudioDoorbell
@@ -12005,3 +12156,24 @@
           - ElectricalDistributionEnclosure
           - HumidifierDehumidifier
           - ProximityRanger
+          # New in 1.5, needs checking
+          - IrrigationSystem
+          # New in 1.7, needs checking
+          - StreamingAudioPlayer
+          - CastingAudioPlayer
+          - HumidityConditioner
+          - CommissioningByProxy
+          - ArcFaultCircuitInterrupter
+          - ElectricalSurgeProtector
+          - ResidualCurrentCircuitBreaker
+          - AuxiliaryLoadSwitch
+          # In progress as of 1.7, not finalized yet.
+          - AVAnalysisNode
+  removed:
+      clusters:
+          # For unit tests only, does not need to be in our API.
+          - TestHiddenManufacturerSpecific
+      enums:
+          Globals:
+              # Not a data model type at all; DCL-only
+              - CertificationTypeEnum

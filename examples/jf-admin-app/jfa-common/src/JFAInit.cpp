@@ -88,6 +88,7 @@ void JFAEventHandler(const ChipDeviceEvent * event, intptr_t arg)
 
 CHIP_ERROR JFAInitialize(Server & server)
 {
+    ReturnErrorOnFailure(server.GetJointFabricDatastore().Init(&server.GetPersistentStorage()));
     ReturnErrorOnFailure(JFAMgr().Init(server));
     ReturnErrorOnFailure(JFADSync().Init(server));
 
