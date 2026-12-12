@@ -42,6 +42,9 @@ public interface BleManager {
   boolean hasFlag(long flag);
 
   // BlePlatformDelegate
+  // GATT I/O downcalls (onSubscribeCharacteristic, onUnsubscribeCharacteristic, onGetMTU,
+  // onSendWriteRequest) run while holding the CHIP stack lock and must not call back synchronously
+  // into AndroidChipPlatform or ChipDeviceController.
   boolean onSubscribeCharacteristic(int connId, byte[] svcId, byte[] charId);
 
   boolean onUnsubscribeCharacteristic(int connId, byte[] svcId, byte[] charId);

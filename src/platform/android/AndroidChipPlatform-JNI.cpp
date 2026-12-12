@@ -33,6 +33,7 @@
 #include <platform/ConfigurationManager.h>
 #include <platform/ConnectivityManager.h>
 #include <platform/KeyValueStoreManager.h>
+#include <platform/PlatformManager.h>
 #include <platform/internal/BLEManager.h>
 #include <platform/internal/NFCCommissioningManager.h>
 
@@ -201,8 +202,7 @@ JNI_METHOD(void, handleWriteConfirmation)
 (JNIEnv * env, jobject self, jint conn, jbyteArray svcId, jbyteArray charId)
 {
 #if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-    chip::DeviceLayer::StackLock lock;
-    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(conn);
+    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(static_cast<intptr_t>(conn));
 
     chip::Ble::ChipBleUUID svcUUID;
     chip::Ble::ChipBleUUID charUUID;
@@ -211,7 +211,12 @@ JNI_METHOD(void, handleWriteConfirmation)
     VerifyOrReturn(JavaBytesToUUID(env, charId, charUUID),
                    ChipLogError(DeviceLayer, "handleWriteConfirmation() called with invalid characteristic ID"));
 
-    chip::DeviceLayer::Internal::BLEMgrImpl().HandleWriteConfirmation(connObj, &svcUUID, &charUUID);
+    DeviceLayer::ChipDeviceEvent event{};
+    event.Type                                        = DeviceLayer::DeviceEventType::kPlatformAndroidBLEWriteConfirmation;
+    event.Platform.BLECharacteristicEvent.mConnection = connObj;
+    event.Platform.BLECharacteristicEvent.mSvcId      = svcUUID;
+    event.Platform.BLECharacteristicEvent.mCharId     = charUUID;
+    LogErrorOnFailure(DeviceLayer::PlatformMgr().PostEvent(&event));
 #endif
 }
 
@@ -219,10 +224,17 @@ JNI_METHOD(void, handleIndicationReceived)
 (JNIEnv * env, jobject self, jint conn, jbyteArray svcId, jbyteArray charId, jbyteArray value)
 {
 #if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-    chip::DeviceLayer::StackLock lock;
-    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(conn);
-    const auto valueBegin               = env->GetByteArrayElements(value, nullptr);
-    const auto valueLength              = env->GetArrayLength(value);
+    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(static_cast<intptr_t>(conn));
+    VerifyOrReturn(value != nullptr, ChipLogError(DeviceLayer, "handleIndicationReceived() called with null value"));
+    const jsize valueLength = env->GetArrayLength(value);
+    VerifyOrReturn(valueLength >= 0, ChipLogError(DeviceLayer, "handleIndicationReceived() called with negative value length"));
+    const auto valueBegin = env->GetByteArrayElements(value, nullptr);
+    if (valueBegin == nullptr)
+    {
+        env->ExceptionClear();
+        ChipLogError(DeviceLayer, "handleIndicationReceived() failed to read value bytes");
+        return;
+    }
 
     chip::Ble::ChipBleUUID svcUUID;
     chip::Ble::ChipBleUUID charUUID;
@@ -233,12 +245,26 @@ JNI_METHOD(void, handleIndicationReceived)
     VerifyOrExit(JavaBytesToUUID(env, charId, charUUID),
                  ChipLogError(DeviceLayer, "handleIndicationReceived() called with invalid characteristic ID"));
 
-    buffer = System::PacketBufferHandle::NewWithData(valueBegin, valueLength);
+    buffer = System::PacketBufferHandle::NewWithData(valueBegin, static_cast<size_t>(valueLength));
     VerifyOrExit(!buffer.IsNull(), ChipLogError(DeviceLayer, "Failed to allocate packet buffer"));
 
-    chip::DeviceLayer::Internal::BLEMgrImpl().HandleIndicationReceived(connObj, &svcUUID, &charUUID, std::move(buffer));
+    {
+        DeviceLayer::ChipDeviceEvent event{};
+        event.Type                                       = DeviceLayer::DeviceEventType::kPlatformAndroidBLEIndicationReceived;
+        event.Platform.BLEIndicationReceived.mConnection = connObj;
+        event.Platform.BLEIndicationReceived.mSvcId      = svcUUID;
+        event.Platform.BLEIndicationReceived.mCharId     = charUUID;
+        event.Platform.BLEIndicationReceived.mData       = std::move(buffer).UnsafeRelease();
+
+        CHIP_ERROR err = DeviceLayer::PlatformMgr().PostEvent(&event);
+        if (err != CHIP_NO_ERROR)
+        {
+            System::PacketBufferHandle::Adopt(event.Platform.BLEIndicationReceived.mData);
+            ChipLogError(DeviceLayer, "Failed to post BLE indication event: %" CHIP_ERROR_FORMAT, err.Format());
+        }
+    }
 exit:
-    env->ReleaseByteArrayElements(value, valueBegin, 0);
+    env->ReleaseByteArrayElements(value, valueBegin, JNI_ABORT);
 #endif
 }
 
@@ -246,8 +272,7 @@ JNI_METHOD(void, handleSubscribeComplete)
 (JNIEnv * env, jobject self, jint conn, jbyteArray svcId, jbyteArray charId)
 {
 #if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-    chip::DeviceLayer::StackLock lock;
-    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(conn);
+    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(static_cast<intptr_t>(conn));
 
     chip::Ble::ChipBleUUID svcUUID;
     chip::Ble::ChipBleUUID charUUID;
@@ -256,7 +281,12 @@ JNI_METHOD(void, handleSubscribeComplete)
     VerifyOrReturn(JavaBytesToUUID(env, charId, charUUID),
                    ChipLogError(DeviceLayer, "handleSubscribeComplete() called with invalid characteristic ID"));
 
-    chip::DeviceLayer::Internal::BLEMgrImpl().HandleSubscribeComplete(connObj, &svcUUID, &charUUID);
+    DeviceLayer::ChipDeviceEvent event{};
+    event.Type                                        = DeviceLayer::DeviceEventType::kPlatformAndroidBLESubscribeComplete;
+    event.Platform.BLECharacteristicEvent.mConnection = connObj;
+    event.Platform.BLECharacteristicEvent.mSvcId      = svcUUID;
+    event.Platform.BLECharacteristicEvent.mCharId     = charUUID;
+    LogErrorOnFailure(DeviceLayer::PlatformMgr().PostEvent(&event));
 #endif
 }
 
@@ -264,8 +294,7 @@ JNI_METHOD(void, handleUnsubscribeComplete)
 (JNIEnv * env, jobject self, jint conn, jbyteArray svcId, jbyteArray charId)
 {
 #if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-    chip::DeviceLayer::StackLock lock;
-    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(conn);
+    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(static_cast<intptr_t>(conn));
 
     chip::Ble::ChipBleUUID svcUUID;
     chip::Ble::ChipBleUUID charUUID;
@@ -274,17 +303,25 @@ JNI_METHOD(void, handleUnsubscribeComplete)
     VerifyOrReturn(JavaBytesToUUID(env, charId, charUUID),
                    ChipLogError(DeviceLayer, "handleUnsubscribeComplete() called with invalid characteristic ID"));
 
-    chip::DeviceLayer::Internal::BLEMgrImpl().HandleUnsubscribeComplete(connObj, &svcUUID, &charUUID);
+    DeviceLayer::ChipDeviceEvent event{};
+    event.Type                                        = DeviceLayer::DeviceEventType::kPlatformAndroidBLEUnsubscribeComplete;
+    event.Platform.BLECharacteristicEvent.mConnection = connObj;
+    event.Platform.BLECharacteristicEvent.mSvcId      = svcUUID;
+    event.Platform.BLECharacteristicEvent.mCharId     = charUUID;
+    LogErrorOnFailure(DeviceLayer::PlatformMgr().PostEvent(&event));
 #endif
 }
 
 JNI_METHOD(void, handleConnectionError)(JNIEnv * env, jobject self, jint conn)
 {
 #if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
-    chip::DeviceLayer::StackLock lock;
-    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(conn);
+    BLE_CONNECTION_OBJECT const connObj = reinterpret_cast<BLE_CONNECTION_OBJECT>(static_cast<intptr_t>(conn));
 
-    chip::DeviceLayer::Internal::BLEMgrImpl().HandleConnectionError(connObj, BLE_ERROR_APP_CLOSED_CONNECTION);
+    DeviceLayer::ChipDeviceEvent event{};
+    event.Type                                    = DeviceLayer::DeviceEventType::kPlatformAndroidBLEConnectionError;
+    event.Platform.BLEConnectionError.mConnection = connObj;
+    event.Platform.BLEConnectionError.mError      = BLE_ERROR_APP_CLOSED_CONNECTION;
+    LogErrorOnFailure(DeviceLayer::PlatformMgr().PostEvent(&event));
 #endif
 }
 

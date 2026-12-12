@@ -207,7 +207,46 @@ uint16_t BLEManagerImpl::_NumConnections()
 
 void BLEManagerImpl::_OnPlatformEvent(const ChipDeviceEvent * event)
 {
-    ChipLogDetail(DeviceLayer, "%s", __FUNCTION__);
+    switch (event->Type)
+    {
+    case DeviceEventType::kPlatformAndroidBLEWriteConfirmation:
+        HandleWriteConfirmation(event->Platform.BLECharacteristicEvent.mConnection, &event->Platform.BLECharacteristicEvent.mSvcId,
+                                &event->Platform.BLECharacteristicEvent.mCharId);
+        break;
+    case DeviceEventType::kPlatformAndroidBLEIndicationReceived:
+        HandleIndicationReceived(event->Platform.BLEIndicationReceived.mConnection, &event->Platform.BLEIndicationReceived.mSvcId,
+                                 &event->Platform.BLEIndicationReceived.mCharId,
+                                 PacketBufferHandle::Adopt(event->Platform.BLEIndicationReceived.mData));
+        break;
+    case DeviceEventType::kPlatformAndroidBLESubscribeComplete:
+        HandleSubscribeComplete(event->Platform.BLECharacteristicEvent.mConnection, &event->Platform.BLECharacteristicEvent.mSvcId,
+                                &event->Platform.BLECharacteristicEvent.mCharId);
+        break;
+    case DeviceEventType::kPlatformAndroidBLEUnsubscribeComplete:
+        HandleUnsubscribeComplete(event->Platform.BLECharacteristicEvent.mConnection,
+                                  &event->Platform.BLECharacteristicEvent.mSvcId, &event->Platform.BLECharacteristicEvent.mCharId);
+        break;
+    case DeviceEventType::kPlatformAndroidBLEConnectionError:
+        HandleConnectionError(event->Platform.BLEConnectionError.mConnection, event->Platform.BLEConnectionError.mError);
+        break;
+    case DeviceEventType::kPlatformAndroidBLEConnectSuccess:
+        if (BleConnectionDelegate::OnConnectionComplete != nullptr)
+        {
+            BleConnectionDelegate::OnConnectionComplete(event->Platform.BLEConnectSuccess.mAppState,
+                                                        event->Platform.BLEConnectSuccess.mConnection);
+        }
+        break;
+    case DeviceEventType::kPlatformAndroidBLEConnectFailed:
+        if (BleConnectionDelegate::OnConnectionError != nullptr)
+        {
+            BleConnectionDelegate::OnConnectionError(event->Platform.BLEConnectFailed.mAppState,
+                                                     event->Platform.BLEConnectFailed.mError);
+        }
+        break;
+    default:
+        ChipLogDetail(DeviceLayer, "%s: unhandled event %u", __FUNCTION__, event->Type);
+        break;
+    }
 }
 
 BleLayer * BLEManagerImpl::_GetBleLayer()
@@ -221,9 +260,11 @@ BleLayer * BLEManagerImpl::_GetBleLayer()
 CHIP_ERROR BLEManagerImpl::SubscribeCharacteristic(BLE_CONNECTION_OBJECT conId, const ChipBleUUID * svcId,
                                                    const ChipBleUUID * charId)
 {
-    chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturnLogError(env != nullptr, CHIP_JNI_ERROR_NO_ENV);
+
+    JniLocalReferenceScope scope(env);
     jbyteArray svcIdObj;
     jbyteArray charIdObj;
     intptr_t tmpConnObj;
@@ -232,7 +273,6 @@ CHIP_ERROR BLEManagerImpl::SubscribeCharacteristic(BLE_CONNECTION_OBJECT conId, 
 
     VerifyOrExit(mBLEManagerObject.HasValidObjectRef(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mOnSubscribeCharacteristicMethod != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrExit(env != NULL, err = CHIP_JNI_ERROR_NO_ENV);
 
     err = JniReferences::GetInstance().N2J_ByteArray(env, static_cast<const uint8_t *>(svcId->bytes), 16, svcIdObj);
     SuccessOrExit(err);
@@ -260,9 +300,11 @@ exit:
 CHIP_ERROR BLEManagerImpl::UnsubscribeCharacteristic(BLE_CONNECTION_OBJECT conId, const ChipBleUUID * svcId,
                                                      const ChipBleUUID * charId)
 {
-    chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturnLogError(env != nullptr, CHIP_JNI_ERROR_NO_ENV);
+
+    JniLocalReferenceScope scope(env);
     jbyteArray svcIdObj;
     jbyteArray charIdObj;
     intptr_t tmpConnObj;
@@ -271,7 +313,6 @@ CHIP_ERROR BLEManagerImpl::UnsubscribeCharacteristic(BLE_CONNECTION_OBJECT conId
 
     VerifyOrExit(mBLEManagerObject.HasValidObjectRef(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mOnUnsubscribeCharacteristicMethod != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrExit(env != NULL, err = CHIP_JNI_ERROR_NO_ENV);
 
     err = JniReferences::GetInstance().N2J_ByteArray(env, static_cast<const uint8_t *>(svcId->bytes), 16, svcIdObj);
     SuccessOrExit(err);
@@ -298,6 +339,7 @@ exit:
 
 CHIP_ERROR BLEManagerImpl::CloseConnection(BLE_CONNECTION_OBJECT conId)
 {
+    // Unlock because BleManager.onCloseConnection notifies app BleCallback implementations that may call ChipDeviceController.
     chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
@@ -326,7 +368,6 @@ exit:
 
 uint16_t BLEManagerImpl::GetMTU(BLE_CONNECTION_OBJECT conId) const
 {
-    chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
     intptr_t tmpConnObj;
@@ -363,9 +404,11 @@ CHIP_ERROR BLEManagerImpl::SendIndication(BLE_CONNECTION_OBJECT conId, const Chi
 CHIP_ERROR BLEManagerImpl::SendWriteRequest(BLE_CONNECTION_OBJECT conId, const Ble::ChipBleUUID * svcId,
                                             const Ble::ChipBleUUID * charId, chip::System::PacketBufferHandle pBuf)
 {
-    chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturnLogError(env != nullptr, CHIP_JNI_ERROR_NO_ENV);
+
+    JniLocalReferenceScope scope(env);
     jbyteArray svcIdObj;
     jbyteArray charIdObj;
     jbyteArray characteristicDataObj;
@@ -374,7 +417,6 @@ CHIP_ERROR BLEManagerImpl::SendWriteRequest(BLE_CONNECTION_OBJECT conId, const B
     ChipLogProgress(DeviceLayer, "Received SendWriteRequest");
     VerifyOrExit(mBLEManagerObject.HasValidObjectRef(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mOnSendWriteRequestMethod != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrExit(env != NULL, err = CHIP_JNI_ERROR_NO_ENV);
 
     err = JniReferences::GetInstance().N2J_ByteArray(env, static_cast<const uint8_t *>(svcId->bytes), 16, svcIdObj);
     SuccessOrExit(err);
@@ -410,6 +452,8 @@ exit:
 
 void BLEManagerImpl::NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId)
 {
+    // Unlock because BleManager.onNotifyChipConnectionClosed notifies app BleCallback implementations that may call
+    // ChipDeviceController.
     chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
@@ -437,14 +481,20 @@ exit:
 
 void BLEManagerImpl::OnConnectSuccess(void * appState, BLE_CONNECTION_OBJECT connObj)
 {
-    chip::DeviceLayer::StackLock lock;
-    BleConnectionDelegate::OnConnectionComplete(appState, connObj);
+    ChipDeviceEvent event{};
+    event.Type                                   = DeviceEventType::kPlatformAndroidBLEConnectSuccess;
+    event.Platform.BLEConnectSuccess.mAppState   = appState;
+    event.Platform.BLEConnectSuccess.mConnection = connObj;
+    LogErrorOnFailure(PlatformMgr().PostEvent(&event));
 }
 
 void BLEManagerImpl::OnConnectFailed(void * appState, CHIP_ERROR err)
 {
-    chip::DeviceLayer::StackLock lock;
-    BleConnectionDelegate::OnConnectionError(appState, err);
+    ChipDeviceEvent event{};
+    event.Type                                = DeviceEventType::kPlatformAndroidBLEConnectFailed;
+    event.Platform.BLEConnectFailed.mAppState = appState;
+    event.Platform.BLEConnectFailed.mError    = err;
+    LogErrorOnFailure(PlatformMgr().PostEvent(&event));
 }
 
 void BLEManagerImpl::NewConnection(BleLayer * bleLayer, void * appState, const SetupDiscriminator & connDiscriminator)
