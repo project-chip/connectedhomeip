@@ -29,6 +29,7 @@
 #include <lib/core/TLVTags.h>
 #include <lib/core/TLVWriter.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -150,6 +151,44 @@ TEST(TestAttributeValueEncoder, TestEncodeBool)
         // clang-format on
     };
     VERIFY_BUFFER_STATE(test, expected);
+}
+
+TEST(TestAttributeValueEncoder, TestEncodeErrorReportsFailedEncode)
+{
+    {
+        TestSetup test{};
+        EXPECT_SUCCESS(test.encoder.Encode(true));
+        EXPECT_SUCCESS(test.encoder.EncodeError());
+    }
+#if !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
+    {
+        TestSetup test{};
+        CHIP_ERROR err = test.encoder.Encode(Clusters::OnOff::StartUpOnOffEnum::kUnknownEnumValue);
+        EXPECT_EQ(err, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        EXPECT_EQ(test.encoder.EncodeError(), err);
+    }
+#endif // !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
+    {
+        // Too small for the AttributeReportIB.
+        LimitedTestSetup<20> test{};
+        CHIP_ERROR err = test.encoder.Encode(true);
+        EXPECT_TRUE(err == CHIP_ERROR_NO_MEMORY || err == CHIP_ERROR_BUFFER_TOO_SMALL);
+        EXPECT_EQ(test.encoder.EncodeError(), err);
+    }
+    {
+        // Too small for the whole list.
+        bool list[] = { true, false, false, true, true, false };
+        LimitedTestSetup<30> test{};
+        CHIP_ERROR err = test.encoder.EncodeList([&list](const auto & encoder) -> CHIP_ERROR {
+            for (auto & item : list)
+            {
+                ReturnErrorOnFailure(encoder.Encode(item));
+            }
+            return CHIP_NO_ERROR;
+        });
+        EXPECT_TRUE(err == CHIP_ERROR_NO_MEMORY || err == CHIP_ERROR_BUFFER_TOO_SMALL);
+        EXPECT_EQ(test.encoder.EncodeError(), err);
+    }
 }
 
 TEST(TestAttributeValueEncoder, TestEncodeListOfBools1)

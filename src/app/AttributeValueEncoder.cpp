@@ -138,5 +138,14 @@ void AttributeValueEncoder::PostEncodeListItem(CHIP_ERROR aEncodeStatus, const T
     mEncodedAtLeastOneListItem = true;
 }
 
+CHIP_ERROR AttributeValueEncoder::RecordEncodeResult(CHIP_ERROR aEncodeStatus)
+{
+    if (mEncodeError == CHIP_NO_ERROR)
+    {
+        mEncodeError = aEncodeStatus;
+    }
+    return aEncodeStatus;
+}
+
 } // namespace app
 } // namespace chip
