@@ -26,6 +26,7 @@
 #import "MTRDeviceTestDelegate.h"
 #import "MTRDevice_Internal.h"
 #import "MTRErrorTestUtils.h"
+#import "MTRError_Test.h"
 #import "MTRFabricInfoChecker.h"
 #import "MTRTestCase+ServerAppRunner.h"
 #import "MTRTestCase.h"
@@ -41,6 +42,27 @@ static const uint16_t kSubscriptionTimeoutInSeconds = 60;
 static NSString * kOnboardingPayload = @"MT:-24J0AFN00KA0648G00";
 static const uint16_t kTestVendorId = 0xFFF1u;
 static const uint16_t kSubscriptionPoolBaseTimeoutInSeconds = 30;
+
+static NSData * CSACertificationDeclarationSigningKey001(void)
+{
+    return [[NSData alloc]
+        initWithBase64EncodedString:@"MIICBzCCAa2gAwIBAgIHY3NhY2RrMTAKBggqhkjOPQQDAjBSMQwwCgYDVQQKDANDU0ExLDAqBgNV"
+                                     "BAMMI01hdHRlciBDZXJ0aWZpY2F0aW9uIGFuZCBUZXN0aW5nIENBMRQwEgYKKwYBBAGConwCAQwE"
+                                     "QzVBMDAgFw0yMjEwMDMxOTI4NTVaGA8yMDcyMDkyMDE5Mjg1NVowWDEMMAoGA1UECgwDQ1NBMTIw"
+                                     "MAYDVQQDDClDZXJ0aWZpY2F0aW9uIERlY2xhcmF0aW9uIFNpZ25pbmcgS2V5IDAwMTEUMBIGCisG"
+                                     "AQQBgqJ8AgEMBEM1QTAwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATN7uk+RPi3K+PRqcB+IZaL"
+                                     "mv/ztAPwXhZp17Hlyu5vx3FLQufiNpXpLNdjVHOigK5ojze7lInhFim5uU/3sJkpo2YwZDASBgNV"
+                                     "HRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQU/jQ/lZlHdjth7kU5ExM4"
+                                     "SU/mfY4wHwYDVR0jBBgwFoAUl+Rp0MUEFMJvxwH3fpR3OQmN9qUwCgYIKoZIzj0EAwIDSAAwRQIg"
+                                     "EDWOcdKsVGtUh3evHbBd1lq4aS7yQtOp6GrOQ3/zXBsCIQDxorh2RXSaI8m2RCcoWaiWa0nLzQep"
+                                     "Nm3C2jrQVJmC2Q=="
+                            options:0];
+}
+
+static NSData * NonCSACertificationDeclarationCertificate(void)
+{
+    return [MTRCertificates createRootCertificate:[[MTRTestKeys alloc] init] issuerID:nil fabricID:nil error:nil];
+}
 
 @interface MTRPerControllerStorageTestsSuspensionDelegate : NSObject <MTRDeviceControllerDelegate>
 @property (nonatomic, strong) XCTestExpectation * expectation;
@@ -2221,6 +2243,86 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 // TODO: This might want to go in a separate test file, with some shared setup
 // across multiple tests, maybe.  Would need to factor out
 // startControllerWithRootKeys into a test helper.
+- (void)doTestControllerStartupWithCDCertificates:(NSArray<NSData *> *)cdCertificates
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:@(456)
+                                                                  nodeID:@(123)
+                                                                 storage:storageDelegate
+                                                   caseAuthenticatedTags:nil
+                                                          paramsModifier:^(MTRDeviceControllerExternalCertificateParameters * params) {
+                                                              params.certificationDeclarationCertificates = cdCertificates;
+                                                          }
+                                                                   error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
+- (void)testControllerStartupSkipsNonCSACDCertificate
+{
+    __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
+    XCTAssertNotNil(notCDSigningCert);
+
+    [self doTestControllerStartupWithCDCertificates:@[ notCDSigningCert ]];
+}
+
+- (void)testControllerStartupSkipsNonCSACDCertificateAfterValidCertificate
+{
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+    __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
+    XCTAssertNotNil(notCDSigningCert);
+
+    [self doTestControllerStartupWithCDCertificates:@[ cdSigningCert, notCDSigningCert ]];
+}
+
+- (void)testControllerStartupAcceptsRepeatedCSACertificate
+{
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    // More copies than the CD trust store's CHIP_CONFIG_NUM_CD_KEY_SLOTS; a compiled-in key takes no slot.
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:@(456)
+                                                                  nodeID:@(123)
+                                                                 storage:storageDelegate
+                                                   caseAuthenticatedTags:nil
+                                                          paramsModifier:^(MTRDeviceControllerExternalCertificateParameters * params) {
+                                                              params.certificationDeclarationCertificates = @[ cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert ];
+                                                          }
+                                                                   error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
 - (void)testControllerServer
 {
     __auto_type queue = dispatch_get_main_queue();
