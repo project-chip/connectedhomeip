@@ -178,4 +178,12 @@ config CHIP_LAST_FABRIC_REMOVED_ACTION_DELAY
 	  After removing the last fabric the device will wait for the defined time and then perform
 	  an action chosen by the CHIP_LAST_FABRIC_REMOVED_ACTION option. This schedule will allow for
 	  avoiding race conditions before the device removes non-volatile data.
+
+# Selected here rather than in Kconfig, which the generic Zephyr CHIP module
+# always parses. Other platforms define CHIP_WIFI defaults that depend on
+# OPENTHREAD, which depends on NETWORKING, so selecting NETWORKING there would
+# create a dependency loop in applications that use those platforms' defaults.
+config CHIP_WIFI
+	select NETWORKING
+
 endif # CHIP

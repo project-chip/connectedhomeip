@@ -23,6 +23,13 @@
 # including this file.
 #
 
+# The nRF Connect platform builds the CHIP library with its own GN project and
+# platform layer, so delegate to its CMake integration.
+if(CONFIG_CHIP_NRF_PLATFORM)
+    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../nrfconnect/chip-module nrfconnect)
+    return()
+endif()
+
 if(CONFIG_CHIP)
     include(ExternalProject)
     include(../zephyr-util.cmake)
