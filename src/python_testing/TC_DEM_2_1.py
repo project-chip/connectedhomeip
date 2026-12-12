@@ -110,8 +110,10 @@ class TC_DEM_2_1(MatterTestCommissionedDevice, DEMTestBase):
                      "Verify that the DUT response contains either a null value or a PowerAdjustCapabilityStruct value which contains a list of PowerAdjustStruct values and a valid Cause PowerAdjustReasonEnum (enum8) value."),
             TestStep("9", "If PFR or SFR feature is supported on the cluster, TH reads from the DUT the Forecast attribute.",
                      "Verify that the DUT response contains either a null value or a valid ForecastStruct value."),
-            TestStep("10", "If PA, STA, PAU, FA or CON feature is supported on the cluster, TH reads from the DUT the OptOutState attribute.",
+            TestStep("10", "If PA, PRA, STA, PAU, FA or CON feature is supported on the cluster, TH reads from the DUT the OptOutState attribute.",
                      "Verify that the DUT response contains an OptOutStateEnum (enum8) value."),
+            TestStep("11", "If PRA feature is supported on the cluster, TH reads from the DUT the PowerRangeAdjustment attribute.",
+                     "Verify that the DUT response contains either a null value or a PowerRangeAdjustStruct value which contains either a MinPower, a MaxPower or both MinPower & MaxPower, a valid Cause PowerAdjustReasonEnum (enum8) value and an EndTime which is in the future."),
         ]
 
     @async_test_body
@@ -210,12 +212,32 @@ class TC_DEM_2_1(MatterTestCommissionedDevice, DEMTestBase):
 
         self.step("10")
         if Clusters.DeviceEnergyManagement.Bitmaps.Feature.kPowerAdjustment & feature_map or \
+                Clusters.DeviceEnergyManagement.Bitmaps.Feature.kPowerRangeAdjustment & feature_map or \
                 Clusters.DeviceEnergyManagement.Bitmaps.Feature.kStartTimeAdjustment & feature_map or \
                 Clusters.DeviceEnergyManagement.Bitmaps.Feature.kPausable & feature_map or \
                 Clusters.DeviceEnergyManagement.Bitmaps.Feature.kForecastAdjustment & feature_map or \
                 Clusters.DeviceEnergyManagement.Bitmaps.Feature.kConstraintBasedAdjustment & feature_map:
             opt_out_state = await self.read_dem_attribute_expect_success(attribute="OptOutState")
             log.info("OptOutState is %s:%s", opt_out_state.name, opt_out_state)
+            asserts.assert_is_instance(opt_out_state, Clusters.DeviceEnergyManagement.Enums.OptOutStateEnum)
+
+        self.step("11")
+        if Clusters.DeviceEnergyManagement.Bitmaps.Feature.kPowerRangeAdjustment & feature_map:
+            power_range_adjustment = await self.read_dem_attribute_expect_success(attribute="PowerRangeAdjustment")
+            log.info("PowerRangeAdjustment is %s", power_range_adjustment)
+
+            if power_range_adjustment is not NullValue:
+                asserts.assert_is_instance(power_range_adjustment,
+                                           Clusters.DeviceEnergyManagement.Structs.PowerRangeAdjustStruct)
+
+                asserts.assert_true(power_range_adjustment.minPower is not NullValue or power_range_adjustment.maxPower is not NullValue,
+                                    "PowerRangeAdjustment must contain a MinPower, a MaxPower or both.")
+
+                asserts.assert_is_instance(power_range_adjustment.cause,
+                                           Clusters.DeviceEnergyManagement.Enums.PowerAdjustReasonEnum)
+
+                asserts.assert_greater(power_range_adjustment.endTime, self.get_current_utc_time_in_seconds(),
+                                       "PowerRangeAdjustment EndTime must be in the future.")
 
 
 if __name__ == "__main__":
