@@ -41,6 +41,8 @@ public:
                               const CharSpan & data) override;
     uint16_t GetClusterRevision(chip::EndpointId endpoint) override;
 
+    void SetEndpointId(chip::EndpointId endpoint) { mEndpointId = endpoint; }
+
 protected:
     // NOTE: the ids for each target start at 1 so that we can reserve 0 as "no current target"
     static const uint8_t kNoCurrentTarget = 0;
@@ -48,6 +50,10 @@ protected:
     uint8_t mCurrentTarget;
 
 private:
+    void SetCurrentTarget(uint8_t currentTarget);
+
+    chip::EndpointId mEndpointId = chip::kInvalidEndpointId;
+
     // TODO: set this based upon meta data from app
     static constexpr uint16_t kClusterRevision = 2;
 };

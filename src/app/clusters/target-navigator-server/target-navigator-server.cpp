@@ -162,6 +162,13 @@ CHIP_ERROR TargetNavigatorAttrAccess::Read(const app::ConcreteReadAttributePath 
         VerifyOrReturnError(!isDelegateNull(delegate, endpoint), CHIP_NO_ERROR);
 
         return ReadRevisionAttribute(endpoint, aEncoder, delegate);
+    case app::Clusters::TargetNavigator::Attributes::FeatureMap::Id:
+        // Content app endpoints are dynamic and have no attribute storage for the global attributes.
+        if (emberAfGetDynamicIndexFromEndpoint(endpoint) != kEmberInvalidEndpointIndex)
+        {
+            return aEncoder.Encode(static_cast<uint32_t>(0));
+        }
+        break;
     default:
         break;
     }

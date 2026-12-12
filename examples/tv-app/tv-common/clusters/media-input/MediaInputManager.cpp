@@ -17,6 +17,8 @@
 
 #include "MediaInputManager.h"
 
+#include <app/reporting/reporting.h>
+
 #include <string>
 
 using namespace chip;
@@ -63,11 +65,19 @@ bool MediaInputManager::HandleSelectInput(const uint8_t index)
         if (input.index == index)
         {
             mediaInputSelected = true;
-            mCurrentInput      = index;
+            SetCurrentInput(index);
         }
     }
 
     return mediaInputSelected;
+}
+
+void MediaInputManager::SetCurrentInput(uint8_t currentInput)
+{
+    VerifyOrReturn(mCurrentInput != currentInput);
+
+    mCurrentInput = currentInput;
+    MatterReportingAttributeChangeCallback(mEndpointId, Id, Attributes::CurrentInput::Id);
 }
 
 bool MediaInputManager::HandleShowInputStatus()

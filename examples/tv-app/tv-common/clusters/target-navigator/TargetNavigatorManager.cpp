@@ -18,6 +18,7 @@
 #include "TargetNavigatorManager.h"
 
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/reporting/reporting.h>
 #include <app/util/config.h>
 #include <lib/support/Span.h>
 
@@ -66,11 +67,19 @@ void TargetNavigatorManager::HandleNavigateTarget(CommandResponseHelper<Navigate
         TEMPORARY_RETURN_IGNORED helper.Success(response);
         return;
     }
-    mCurrentTarget = static_cast<uint8_t>(target);
+    SetCurrentTarget(static_cast<uint8_t>(target));
 
     response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;
     TEMPORARY_RETURN_IGNORED helper.Success(response);
+}
+
+void TargetNavigatorManager::SetCurrentTarget(uint8_t currentTarget)
+{
+    VerifyOrReturn(mCurrentTarget != currentTarget);
+
+    mCurrentTarget = currentTarget;
+    MatterReportingAttributeChangeCallback(mEndpointId, Id, Attributes::CurrentTarget::Id);
 }
 
 uint16_t TargetNavigatorManager::GetClusterRevision(chip::EndpointId endpoint)
