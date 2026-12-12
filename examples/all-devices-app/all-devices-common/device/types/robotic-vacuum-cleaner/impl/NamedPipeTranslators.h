@@ -14,20 +14,13 @@
  *    limitations under the License.
  */
 
-#include "OOBAccessors.h"
-#include <lib/support/CodeUtils.h>
-#include <oob-accessors/clusters/RvcOOBAccessor.h>
+#pragma once
+
+#include <device/types/robotic-vacuum-cleaner/impl/SimulatedRoboticVacuumCleaner.h>
+#include <posix/named_pipe/Dispatcher.h>
 
 namespace chip::app {
 
-void RegisterOOBAccessors(RoboticVacuumCleaner & device, OOBAccessorRegistry & registry)
-{
-    // Base RoboticVacuumCleaner does not provide simulation hooks.
-}
-
-void RegisterOOBAccessors(SimulatedRoboticVacuumCleaner & device, OOBAccessorRegistry & registry)
-{
-    LogErrorOnFailure(registry.Register(std::make_unique<RvcOOBAccessor>(device, device.GetEndpointId())));
-}
+void RegisterNamedPipeTranslators(SimulatedRoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
 
 } // namespace chip::app
