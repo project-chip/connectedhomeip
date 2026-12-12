@@ -104,6 +104,8 @@ MTR_TESTABLE_DIRECT_MEMBERS
                          networkCommissioningStatus:(nullable NSNumber *)networkCommissioningStatus
                            connectNetworkErrorValue:(nullable NSNumber *)connectNetworkErrorValue
                                           debugText:(nullable NSString *)debugText;
+// Must be called on the Matter queue.
+- (void)unitTestInjectBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
 @end
 
 @interface MTRBaseDevice (TestDebug)
