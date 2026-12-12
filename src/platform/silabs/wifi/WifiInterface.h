@@ -323,11 +323,31 @@ public:
     }
 
     /**
-     * @brief Function resets reconnection attempt interval back to the minimum value
+     * @brief Function resets reconnection attempt interval back to the minimum value.
+     *        Also resets the last connection failure status, since it marks the start of a new connection attempt series.
      */
     void ResetConnectionRetryInterval();
 
+    /**
+     * @brief Returns why the most recent station connection attempt failed.
+     *
+     * @return kOtherConnectionFailure if no attempt has failed since the last ResetConnectionRetryInterval() call
+     */
+    // TODO: This should be removed/reworked after the change is bought from the matter_sdk
+    chip::app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum GetLastConnectFailureStatus() const
+    {
+        return mLastConnectFailureStatus;
+    }
+
 protected:
+    /**
+     * @brief Records why a station connection attempt failed, for GetLastConnectFailureStatus()
+     */
+    void SetLastConnectFailureStatus(chip::app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum status)
+    {
+        mLastConnectFailureStatus = status;
+    }
+
     /**
      * @brief Function notifies the PlatformManager that an IPv6 event occured on the WiFi interface.
      *
@@ -393,6 +413,8 @@ protected:
 
 private:
     osTimerId_t mRetryTimer;
+    chip::app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum mLastConnectFailureStatus =
+        chip::app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum::kOtherConnectionFailure;
 };
 
 } // namespace Silabs

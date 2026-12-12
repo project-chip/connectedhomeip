@@ -177,7 +177,8 @@ void WifiInterface::ScheduleConnectionAttempt()
 void WifiInterface::ResetConnectionRetryInterval()
 {
     ChipLogDetail(DeviceLayer, "ResetConnectionRetryInterval: Resetting state to default");
-    retryInterval = kWlanMinRetryIntervalsInSec;
+    retryInterval             = kWlanMinRetryIntervalsInSec;
+    mLastConnectFailureStatus = chip::app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum::kOtherConnectionFailure;
 }
 
 } // namespace Silabs

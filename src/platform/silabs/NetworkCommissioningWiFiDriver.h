@@ -27,7 +27,7 @@ namespace NetworkCommissioning {
 namespace {
 inline constexpr uint8_t kMaxWiFiNetworks                  = 1;
 inline constexpr uint8_t kWiFiScanNetworksTimeOutSeconds   = 10;
-inline constexpr uint8_t kWiFiConnectNetworkTimeoutSeconds = 20;
+inline constexpr uint8_t kWiFiConnectNetworkTimeoutSeconds = 30;
 } // namespace
 
 CHIP_ERROR GetConnectedNetwork(Network & network);
@@ -124,6 +124,7 @@ public:
     static SlWiFiDriver * GetInstance() { return mDriver; }
 
 private:
+    static void OnConnectWiFiNetworkTimeout(System::Layer * layer, void * context);
     bool NetworkMatch(const Silabs::WifiInterface::WiFiCredentials & network, ByteSpan networkId);
     bool StartScanWiFiNetworks(ByteSpan ssid);
     static void OnScanWiFiNetworkDone(NetworkCommissioning::WiFiScanResponse * aScanResult);
