@@ -126,6 +126,9 @@ public:
         {
             mOAuthAccountLoginDelegate->SetEndpointId(id);
         }
+        mChannelDelegate.SetEndpointId(id);
+        mMediaPlaybackDelegate.SetEndpointId(id);
+        mTargetNavigatorDelegate.SetEndpointId(id);
     }
 
 protected:

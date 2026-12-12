@@ -75,6 +75,8 @@ public:
     /// Index into the content catalog of whatever is currently playing.
     static size_t GetCurrentContentIndex();
 
+    void SetEndpointId(chip::EndpointId endpoint) { mEndpointId = endpoint; }
+
 protected:
     // NOTE: it does not make sense to have default state of playing with a speed of 0, but
     // the CI test cases expect these values, and need to be fixed.
@@ -133,6 +135,10 @@ protected:
     static const int kPlaybackMaxRewindSpeed  = -10;
 
 private:
+    void SetCurrentState(chip::app::Clusters::MediaPlayback::PlaybackStateEnum currentState);
+
+    chip::EndpointId mEndpointId = chip::kInvalidEndpointId;
+
     // TODO: set this based upon meta data from app
     static constexpr uint32_t kEndpointFeatureMap =
         chip::BitFlags<chip::app::Clusters::MediaPlayback::Feature>(

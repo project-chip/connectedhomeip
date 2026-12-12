@@ -41,6 +41,9 @@
 #include "target-navigator/TargetNavigatorManager.h"
 #include "wake-on-lan/WakeOnLanManager.h"
 
+#include <map>
+#include <memory>
+
 namespace {
 static AccountLoginManager accountLoginManager;
 static ApplicationBasicManager applicationBasicManager;
@@ -49,17 +52,30 @@ static ApplicationLauncherManager applicationLauncherManager(true);
 #else  // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
 static ApplicationLauncherManager applicationLauncherManager(false);
 #endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-static AudioOutputManager audioOutputManager;
-static ChannelManager channelManager;
+static std::map<chip::EndpointId, std::unique_ptr<AudioOutputManager>> audioOutputManagers;
+static std::map<chip::EndpointId, std::unique_ptr<ChannelManager>> channelManagers;
 static ContentControlManager contentControlManager;
 static ContentLauncherManager contentLauncherManager;
 static KeypadInputManager keypadInputManager;
 static LowPowerManager lowPowerManager;
-static MediaInputManager mediaInputManager;
-static MediaPlaybackManager mediaPlaybackManager;
+static std::map<chip::EndpointId, std::unique_ptr<MediaInputManager>> mediaInputManagers;
+static std::map<chip::EndpointId, std::unique_ptr<MediaPlaybackManager>> mediaPlaybackManagers;
 static MessagesManager messagesManager;
-static TargetNavigatorManager targetNavigatorManager;
+static std::map<chip::EndpointId, std::unique_ptr<TargetNavigatorManager>> targetNavigatorManagers;
 static WakeOnLanManager wakeOnLanManager;
+
+// These managers report changes of the attributes they hold, so each endpoint gets its own manager.
+template <typename Manager>
+Manager * GetManager(std::map<chip::EndpointId, std::unique_ptr<Manager>> & managers, chip::EndpointId endpoint)
+{
+    std::unique_ptr<Manager> & manager = managers[endpoint];
+    if (!manager)
+    {
+        manager = std::make_unique<Manager>();
+        manager->SetEndpointId(endpoint);
+    }
+    return manager.get();
+}
 } // namespace
 
 using namespace ::chip;
@@ -127,7 +143,7 @@ void emberAfApplicationLauncherClusterInitCallback(EndpointId endpoint)
 void emberAfAudioOutputClusterInitCallback(EndpointId endpoint)
 {
     ChipLogProgress(Zcl, "TV Linux App: AudioOutput::SetDefaultDelegate");
-    AudioOutput::SetDefaultDelegate(endpoint, &audioOutputManager);
+    AudioOutput::SetDefaultDelegate(endpoint, GetManager(audioOutputManagers, endpoint));
 }
 
 void emberAfContentControlClusterInitCallback(EndpointId endpoint)
@@ -145,7 +161,7 @@ void emberAfContentLauncherClusterInitCallback(EndpointId endpoint)
 void emberAfChannelClusterInitCallback(EndpointId endpoint)
 {
     ChipLogProgress(Zcl, "TV Linux App: Channel::SetDefaultDelegate");
-    Channel::SetDefaultDelegate(endpoint, &channelManager);
+    Channel::SetDefaultDelegate(endpoint, GetManager(channelManagers, endpoint));
 }
 
 void emberAfKeypadInputClusterInitCallback(EndpointId endpoint)
@@ -163,13 +179,13 @@ void emberAfLowPowerClusterInitCallback(EndpointId endpoint)
 void emberAfMediaInputClusterInitCallback(EndpointId endpoint)
 {
     ChipLogProgress(Zcl, "TV Linux App: MediaInput::SetDefaultDelegate");
-    MediaInput::SetDefaultDelegate(endpoint, &mediaInputManager);
+    MediaInput::SetDefaultDelegate(endpoint, GetManager(mediaInputManagers, endpoint));
 }
 
 void emberAfMediaPlaybackClusterInitCallback(EndpointId endpoint)
 {
     ChipLogProgress(Zcl, "TV Linux App: MediaPlayback::SetDefaultDelegate");
-    MediaPlayback::SetDefaultDelegate(endpoint, &mediaPlaybackManager);
+    MediaPlayback::SetDefaultDelegate(endpoint, GetManager(mediaPlaybackManagers, endpoint));
 }
 
 void emberAfMessagesClusterInitCallback(EndpointId endpoint)
@@ -187,7 +203,7 @@ MessagesManager * GetMessagesManager()
 void emberAfTargetNavigatorClusterInitCallback(EndpointId endpoint)
 {
     ChipLogProgress(Zcl, "TV Linux App: TargetNavigator::SetDefaultDelegate");
-    TargetNavigator::SetDefaultDelegate(endpoint, &targetNavigatorManager);
+    TargetNavigator::SetDefaultDelegate(endpoint, GetManager(targetNavigatorManagers, endpoint));
 }
 
 void emberAfWakeOnLanClusterInitCallback(EndpointId endpoint)

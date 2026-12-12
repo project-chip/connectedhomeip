@@ -17,6 +17,7 @@
 
 #include "ChannelManager.h"
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/reporting/reporting.h>
 #include <app/util/config.h>
 
 #include <string>
@@ -185,8 +186,7 @@ void ChannelManager::HandleChangeChannel(CommandResponseHelper<ChangeChannelResp
     {
         response.status      = chip::app::Clusters::Channel::StatusEnum::kSuccess;
         response.data        = chip::MakeOptional("data response"_span);
-        mCurrentChannel      = matchedChannels[0];
-        mCurrentChannelIndex = index;
+        SetCurrentChannel(index);
         TEMPORARY_RETURN_IGNORED helper.Success(response);
     }
 }
@@ -203,9 +203,8 @@ bool ChannelManager::HandleChangeChannelByNumber(const uint16_t & majorNumber, c
             // verify if channel changed by comparing values of current channel with the requested channel
             if (channel.minorNumber != mCurrentChannel.minorNumber || channel.majorNumber != mCurrentChannel.majorNumber)
             {
-                channelChanged       = true;
-                mCurrentChannelIndex = index;
-                mCurrentChannel      = channel;
+                channelChanged = true;
+                SetCurrentChannel(index);
             }
         }
         index++;
@@ -226,9 +225,17 @@ bool ChannelManager::HandleSkipChannel(const int16_t & count)
         newChannelIndex = newChannelIndex + channelsSize;
     }
 
-    mCurrentChannelIndex = static_cast<uint16_t>(newChannelIndex);
-    mCurrentChannel      = mChannels[mCurrentChannelIndex];
+    SetCurrentChannel(static_cast<uint16_t>(newChannelIndex));
     return true;
+}
+
+void ChannelManager::SetCurrentChannel(uint16_t index)
+{
+    VerifyOrReturn(index != mCurrentChannelIndex);
+
+    mCurrentChannelIndex = index;
+    mCurrentChannel      = mChannels[mCurrentChannelIndex];
+    MatterReportingAttributeChangeCallback(mEndpointId, Id, Attributes::CurrentChannel::Id);
 }
 
 void ChannelManager::HandleGetProgramGuide(
