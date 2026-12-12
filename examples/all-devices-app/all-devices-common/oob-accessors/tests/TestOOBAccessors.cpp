@@ -782,9 +782,12 @@ public:
     bool IsTriggerEffectEnabled() const override { return false; }
 };
 
-// The IdentifyDelegate subobject is a base listed before BridgedDeviceManager, so it outlives the
-// base destructor that unregisters the default aggregator and its Identify cluster.
-class MockBridgedDeviceManager : private MockIdentifyDelegate, public BridgedDeviceManager
+// Both delegate subobjects are bases listed before BridgedDeviceManager: the Identify delegate
+// outlives the base destructor that unregisters the default aggregator, and the Basic Information
+// delegate outlives the unregistering of the bridged nodes and their clusters.
+class MockBridgedDeviceManager : private MockIdentifyDelegate,
+                                 private Clusters::BridgedDeviceBasicInformationDelegate,
+                                 public BridgedDeviceManager
 {
 public:
     MockBridgedDeviceManager(CodeDrivenDataModelProvider & provider, EndpointIdAllocator & allocator, TimerDelegate & delegate) :
@@ -802,7 +805,12 @@ public:
 
     DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel) override
     {
-        return { std::make_unique<BridgedNode>(mTimerDelegate, "very-unique-test-id", nodeLabel), nullptr, nullptr };
+        // The cast must stay in this member: converting the derived object to its privately
+        // inherited base inside a template (make_unique's forwarding) is an inaccessible conversion.
+        return { std::make_unique<BridgedNode>(mTimerDelegate,
+                                               static_cast<Clusters::BridgedDeviceBasicInformationDelegate &>(*this),
+                                               "very-unique-test-id", nodeLabel),
+                 nullptr, nullptr };
     }
 
     DeviceRegistrationEntryOfConcreteType<Aggregator> CreateAggregator() override

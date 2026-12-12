@@ -48,12 +48,15 @@ protected:
     Testing::TestServerClusterContext mContext;
     CodeDrivenDataModelProvider mProvider{ mContext.StorageDelegate(), mContext.AttributePersistenceProvider() };
     TimerDelegateMock mTimerDelegate;
+    // The device type only forwards the delegate to the cluster's NodeLabel callback; this test
+    // does not observe NodeLabel changes, so the default success-only delegate is enough.
+    Clusters::BridgedDeviceBasicInformationDelegate mNodeLabelDelegate;
 };
 
 TEST_F(TestBridgedNode, TestFullFamilyComposition)
 {
     DynamicEndpointIdAllocator allocator;
-    BridgedNode bridgedNode(mTimerDelegate, "uniqueId", "nodeLabel");
+    BridgedNode bridgedNode(mTimerDelegate, mNodeLabelDelegate, "uniqueId", "nodeLabel");
 
     // oven with one cavity and a surface
     LoggingOven oven(mTimerDelegate);
