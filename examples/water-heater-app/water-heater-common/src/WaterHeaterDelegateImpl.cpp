@@ -371,6 +371,12 @@ void WaterHeaterManagementDelegate::SetTargetWaterTemperature(int16_t targetWate
         mpWaterTemperatureObserver->OnTargetWaterTemperatureChanged(mTargetWaterTemperature);
     }
 
+    if (mpWaterHeaterMgmtInstance != nullptr && mpWaterHeaterMgmtInstance->HasFeature(Feature::kTankPercent))
+    {
+        // Recalculate the tankPercentage as the target temperature has changed
+        SetTankPercentage(CalculateTankPercentage());
+    }
+
     // See if the heat needs to be turned on or off
     ChangeHeatingIfNecessary();
 }
