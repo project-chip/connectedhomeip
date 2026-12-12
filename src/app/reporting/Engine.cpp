@@ -181,6 +181,18 @@ DataModel::ActionReturnStatus RetrieveClusterData(DataModel::Provider * dataMode
         status = dataModel->ReadAttribute(readRequest, attributeValueEncoder);
     }
 
+    if (status.IsSuccess() && attributeValueEncoder.EncodeError() != CHIP_NO_ERROR)
+    {
+        // The read ignored a failed encode, which may have left an incomplete AttributeReportIB in the report. Handle it
+        // as if the read had returned that error, so that the report is rolled back, and chunked or given a status for this path.
+        ChipLogError(DataManagement,
+                     "Read of clusterId: " ChipLogFormatMEI ", attributeId: " ChipLogFormatMEI
+                     " ignored an encoding error: %" CHIP_ERROR_FORMAT,
+                     ChipLogValueMEI(path.mClusterId), ChipLogValueMEI(path.mAttributeId),
+                     attributeValueEncoder.EncodeError().Format());
+        status = attributeValueEncoder.EncodeError();
+    }
+
     if (status.IsSuccess())
     {
         // TODO: this callback being only executed on success is awkward. The Write callback is always done

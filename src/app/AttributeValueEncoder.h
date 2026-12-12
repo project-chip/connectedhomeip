@@ -160,7 +160,7 @@ public:
     CHIP_ERROR Encode(const T & aArg)
     {
         mTriedEncode = true;
-        return EncodeAttributeReportIB(aArg);
+        return RecordEncodeResult(EncodeAttributeReportIB(aArg));
     }
 
     template <typename T, std::enable_if_t<IsBaseType<T> && IsMatterEnum<T>, bool> = true>
@@ -207,8 +207,6 @@ public:
      *
      * When EncodeList returns an error, the consumers must abort the encoding, and return the exact error to the caller.
      *
-     * TODO: Can we hold a error state in the AttributeValueEncoder itself?
-     *
      * Consumers are allowed to make either one call to EncodeList or one call to Encode to handle a read.
      *
      */
@@ -220,7 +218,7 @@ public:
         // EmptyList acts as the beginning of the whole array type attribute report.
         // An empty list is encoded iff both mCurrentEncodingListIndex and mEncodeState.mCurrentEncodingListIndex are invalid
         // values. After encoding the empty list, mEncodeState.mCurrentEncodingListIndex and mCurrentEncodingListIndex are set to 0.
-        ReturnErrorOnFailure(EnsureListStarted());
+        ReturnErrorOnFailure(RecordEncodeResult(EnsureListStarted()));
         CHIP_ERROR err = aCallback(ListEncodeHelper(*this));
 
         // Even if encoding list items failed, make sure we EnsureListEnded().
@@ -233,10 +231,18 @@ public:
             // The Encode procedure finished without any error, clear the state.
             mEncodeState.Reset();
         }
-        return err;
+        return RecordEncodeResult(err);
     }
 
     bool TriedEncode() const { return mTriedEncode; }
+
+    /**
+     * The error returned by the first Encode or EncodeList call that failed, or CHIP_NO_ERROR if none failed.
+     *
+     * A failed encode may leave an incomplete AttributeReportIB behind, so a read that ignored such an error and reported
+     * success must still be handled as a failed read.
+     */
+    CHIP_ERROR EncodeError() const { return mEncodeError; }
 
     const Access::SubjectDescriptor & GetSubjectDescriptor() const { return mSubjectDescriptor; }
 
@@ -262,6 +268,9 @@ private:
 
     // Does any cleanup work needed after attempting to encode a list item.
     void PostEncodeListItem(CHIP_ERROR aEncodeStatus, const TLV::TLVWriter & aCheckpoint);
+
+    // Remembers the first failed Encode or EncodeList result for EncodeError(), and returns aEncodeStatus.
+    CHIP_ERROR RecordEncodeResult(CHIP_ERROR aEncodeStatus);
 
     // EncodeListItem may be given an extra FabricIndex argument as a second
     // arg, or not.  Represent that via a parameter pack (which might be
@@ -346,6 +355,7 @@ private:
     bool mEncodedAtLeastOneListItem     = false;
     ListIndex mCurrentEncodingListIndex = kInvalidListIndex;
     AttributeEncodeState mEncodeState;
+    CHIP_ERROR mEncodeError = CHIP_NO_ERROR;
 };
 
 } // namespace app

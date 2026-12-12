@@ -67,6 +67,8 @@ constexpr EndpointId kTestEndpointId3 = 3;
 // Another endpoint, for adding / enabling during running.
 constexpr EndpointId kTestEndpointId4    = 4;
 constexpr EndpointId kTestEndpointId5    = 5;
+// Like kTestEndpointId, but its attribute access interface ignores encoding errors.
+constexpr EndpointId kTestEndpointIdIgnoringEncodeErrors = 6;
 constexpr AttributeId kTestListAttribute = 6;
 constexpr AttributeId kTestBadAttribute =
     7; // Reading this attribute will return CHIP_ERROR_NO_MEMORY but nothing is actually encoded.
@@ -373,6 +375,12 @@ CHIP_ERROR TestAttrAccess::Read(const app::ConcreteReadAttributePath & aPath, ap
         return err;
     }
 
+    if (aPath.mEndpointId == kTestEndpointIdIgnoringEncodeErrors)
+    {
+        RETURN_SAFELY_IGNORED aEncoder.Encode((uint8_t) gIterationCount);
+        return CHIP_NO_ERROR;
+    }
+
     switch (aPath.mAttributeId)
     {
     case kTestListAttribute:
@@ -536,6 +544,66 @@ TEST_F(TestReadChunking, TestChunking)
         }
     }
 
+    emberAfClearDynamicEndpoint(0);
+}
+
+// Similar to the test above, but the attribute access interface ignores the encoding error of the attribute that does not fit
+// in the packet any more. The report must still be chunked before that attribute, for reads and for subscription priming.
+TEST_F(TestReadChunking, TestChunkingWithAttributeAccessIgnoringEncodeErrors)
+{
+    auto sessionHandle                   = GetSessionBobToAlice();
+    app::InteractionModelEngine * engine = app::InteractionModelEngine::GetInstance();
+
+    // Initialize the ember side server logic
+    engine->SetDataModelProvider(CodegenDataModelProviderInstance(nullptr /* delegate */));
+    InitDataModelHandler();
+
+    // Register our fake dynamic endpoint.
+    DataVersion dataVersionStorage[MATTER_ARRAY_SIZE(testEndpointClusters)];
+    EXPECT_SUCCESS(
+        emberAfSetDynamicEndpoint(0, kTestEndpointIdIgnoringEncodeErrors, &testEndpoint, Span<DataVersion>(dataVersionStorage)));
+
+    app::AttributePathParams attributePath(kTestEndpointIdIgnoringEncodeErrors, app::Clusters::UnitTesting::Id);
+    app::ReadPrepareParams readParams(sessionHandle);
+
+    readParams.mpAttributePathParamsList    = &attributePath;
+    readParams.mAttributePathParamsListSize = 1;
+    readParams.mMaxIntervalCeilingSeconds   = 1;
+
+    constexpr size_t maxPacketSize = kMaxSecureSduLengthBytes;
+
+    // Sweep from packets that hold a single attribute to packets that hold all of them, so that a packet ends in each one.
+    for (uint32_t packetSize = 80; packetSize < 250 && !HasFailure(); packetSize++)
+    {
+        gIterationCount = packetSize;
+
+        engine->GetReportingEngine().SetWriterReserved(static_cast<uint32_t>(maxPacketSize - packetSize));
+
+        for (auto type : { app::ReadClient::InteractionType::Read, app::ReadClient::InteractionType::Subscribe })
+        {
+            ChipLogDetail(DataManagement, "Running iteration %d (%s)\n", static_cast<int>(packetSize),
+                          type == app::ReadClient::InteractionType::Read ? "read" : "subscribe");
+
+            TestReadCallback readCallback;
+            {
+                app::ReadClient readClient(engine, &GetExchangeManager(), readCallback.mBufferedCallback, type);
+
+                EXPECT_EQ(readClient.SendRequest(readParams), CHIP_NO_ERROR);
+
+                DrainAndServiceIO();
+            }
+            engine->ShutdownAllSubscriptionHandlers();
+
+            EXPECT_EQ(readCallback.mReadError, CHIP_NO_ERROR);
+            EXPECT_TRUE(readCallback.mOnReportEnd);
+            EXPECT_EQ(readCallback.mOnSubscriptionEstablished, type == app::ReadClient::InteractionType::Subscribe);
+            EXPECT_EQ(readCallback.mAttributeCount, 6 + MATTER_ARRAY_SIZE(GlobalAttributesNotInMetadata));
+            EXPECT_EQ(engine->GetNumActiveReadHandlers(), 0u);
+            EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+        }
+    }
+
+    engine->GetReportingEngine().SetWriterReserved(0);
     emberAfClearDynamicEndpoint(0);
 }
 
