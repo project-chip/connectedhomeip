@@ -83,6 +83,15 @@ bool PresetHandlesExistAndMatch(const PresetStructWithOwnedMembers & preset, con
         preset.GetPresetHandle().Value().data_equal(presetToMatch.GetPresetHandle().Value());
 }
 
+bool NullableHandlesMatch(const DataModel::Nullable<ByteSpan> & handle, const DataModel::Nullable<ByteSpan> & handleToMatch)
+{
+    if (handle.IsNull() || handleToMatch.IsNull())
+    {
+        return handle.IsNull() && handleToMatch.IsNull();
+    }
+    return handle.Value().data_equal(handleToMatch.Value());
+}
+
 /**
  * @brief Finds an entry in the pending presets list that matches a preset.
  *        The presetHandle of the two presets must match.
@@ -537,6 +546,11 @@ Status ThermostatPresets::SetActivePreset(DataModel::Nullable<ByteSpan> presetHa
     {
         ChipLogError(Zcl, "Failed to set ActivePresetHandle with error %" CHIP_ERROR_FORMAT, err.Format());
         return StatusIB(err).mStatus;
+    }
+
+    if (oldPresetHandle.HasValue() && NullableHandlesMatch(oldPresetHandle.Value(), presetHandle))
+    {
+        return Status::Success;
     }
 
     mCluster.NotifyAttributeChanged(ActivePresetHandle::Id);
