@@ -17,6 +17,7 @@
 #include <app/ConcreteAttributePath.h>
 #include <app/InteractionModelEngine.h>
 #include <app/clusters/energy-evse-server/EnergyEvseCluster.h>
+#include <app/persistence/AttributePersistence.h>
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/EnergyEvse/Metadata.h>
 
@@ -41,7 +42,50 @@ CHIP_ERROR EnergyEvseCluster::Startup(ServerClusterContext & context)
                      mPath.mEndpointId);
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
-    return DefaultServerCluster::Startup(context);
+    ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
+    LoadPersistentAttributes();
+    return CHIP_NO_ERROR;
+}
+
+void EnergyEvseCluster::LoadPersistentAttributes()
+{
+    AttributePersistence persistence(mContext->attributeStorage);
+
+    int64_t userMaximumChargeCurrent = mUserMaximumChargeCurrent;
+    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id),
+                                          userMaximumChargeCurrent, mUserMaximumChargeCurrent))
+    {
+        if (userMaximumChargeCurrent >= 0)
+        {
+            mUserMaximumChargeCurrent = userMaximumChargeCurrent;
+        }
+        else
+        {
+            ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted UserMaximumChargeCurrent");
+        }
+    }
+
+    uint32_t randomizationDelayWindow = mRandomizationDelayWindow;
+    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id),
+                                          randomizationDelayWindow, mRandomizationDelayWindow))
+    {
+        if (randomizationDelayWindow <= kMaxRandomizationDelayWindowSec)
+        {
+            mRandomizationDelayWindow = randomizationDelayWindow;
+        }
+        else
+        {
+            ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted RandomizationDelayWindow");
+        }
+    }
+
+    const DataModel::Nullable<uint16_t> defaultApproximateEVEfficiency = mApproximateEVEfficiency;
+    persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id),
+                                      mApproximateEVEfficiency, defaultApproximateEVEfficiency);
+
+    const DataModel::Nullable<uint32_t> defaultSessionID = mSessionID;
+    persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, SessionID::Id), mSessionID,
+                                      defaultSessionID);
 }
 
 CHIP_ERROR EnergyEvseCluster::SetState(StateEnum newValue)
@@ -137,6 +181,12 @@ CHIP_ERROR EnergyEvseCluster::SetUserMaximumChargeCurrent(int64_t newValue)
 {
     VerifyOrReturnError(mUserMaximumChargeCurrent != newValue, CHIP_NO_ERROR);
     VerifyOrReturnError(newValue >= 0, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    if (mContext != nullptr)
+    {
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id), newValue));
+    }
     mUserMaximumChargeCurrent = newValue;
     mDelegate.OnUserMaximumChargeCurrentChanged(newValue);
     NotifyAttributeChanged(UserMaximumChargeCurrent::Id);
@@ -147,6 +197,12 @@ CHIP_ERROR EnergyEvseCluster::SetRandomizationDelayWindow(uint32_t newValue)
 {
     VerifyOrReturnError(mRandomizationDelayWindow != newValue, CHIP_NO_ERROR);
     VerifyOrReturnError(newValue <= kMaxRandomizationDelayWindowSec, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    if (mContext != nullptr)
+    {
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id), newValue));
+    }
     mRandomizationDelayWindow = newValue;
     mDelegate.OnRandomizationDelayWindowChanged(newValue);
     NotifyAttributeChanged(RandomizationDelayWindow::Id);
@@ -192,6 +248,12 @@ CHIP_ERROR EnergyEvseCluster::SetNextChargeTargetSoC(DataModel::Nullable<Percent
 CHIP_ERROR EnergyEvseCluster::SetApproximateEVEfficiency(DataModel::Nullable<uint16_t> newValue)
 {
     VerifyOrReturnError(mApproximateEVEfficiency != newValue, CHIP_NO_ERROR);
+    if (mContext != nullptr)
+    {
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(persistence.StoreNativeEndianValue(
+            ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id), newValue));
+    }
     mApproximateEVEfficiency = newValue;
     mDelegate.OnApproximateEVEfficiencyChanged(newValue);
     NotifyAttributeChanged(ApproximateEVEfficiency::Id);
@@ -253,6 +315,12 @@ CHIP_ERROR EnergyEvseCluster::SetVehicleID(DataModel::Nullable<CharSpan> newValu
 CHIP_ERROR EnergyEvseCluster::SetSessionID(DataModel::Nullable<uint32_t> newValue)
 {
     VerifyOrReturnError(mSessionID != newValue, CHIP_NO_ERROR);
+    if (mContext != nullptr)
+    {
+        AttributePersistence persistence(mContext->attributeStorage);
+        ReturnErrorOnFailure(
+            persistence.StoreNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, SessionID::Id), newValue));
+    }
     mSessionID = newValue;
     mDelegate.OnSessionIDChanged(newValue);
     NotifyAttributeChanged(SessionID::Id);

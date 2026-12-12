@@ -17,7 +17,7 @@
  */
 
 #include <EnergyEvseManager.h>
-#include <app/SafeAttributePersistenceProvider.h>
+#include <app/persistence/AttributePersistence.h>
 #include <app/server/Server.h>
 #include <platform/CHIPDeviceLayer.h>
 
@@ -48,51 +48,36 @@ bool IsEnabledAtStartup(const chip::app::DataModel::Nullable<uint32_t> & enabled
 
 CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
 {
-
-    SafeAttributePersistenceProvider * aProvider = GetSafeAttributePersistenceProvider();
+    AttributePersistenceProvider * aProvider = GetCluster().GetAttributePersistenceProvider();
     if (aProvider == nullptr)
     {
-        ChipLogError(AppServer, "GetSafeAttributePersistenceProvider returned NULL");
+        ChipLogError(AppServer, "GetAttributePersistenceProvider returned NULL");
         return CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE;
     }
     EndpointId aEndpointId = mDelegate->GetEndpointId();
-    CHIP_ERROR err;
-
-    if (aProvider == nullptr)
-    {
-        ChipLogError(AppServer, "GetSafeAttributePersistenceProvider returned NULL");
-        return CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE;
-    }
+    AttributePersistence persistence(*aProvider);
 
     // Restore ChargingEnabledUntil value - via Instance (which owns the data).
     // A fresh installation stays Disabled until an EnableCharging command is received.
     DataModel::Nullable<uint32_t> tempChargingEnabledUntil;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::ChargingEnabledUntil::Id),
-                                     tempChargingEnabledUntil);
-    bool chargingEnabledUntilStored = err == CHIP_NO_ERROR;
-    if (err == CHIP_NO_ERROR)
+    bool chargingEnabledUntilStored =
+        persistence.LoadNativeEndianValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::ChargingEnabledUntil::Id),
+                                          tempChargingEnabledUntil, DataModel::Nullable<uint32_t>());
+    if (chargingEnabledUntilStored)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded ChargingEnabledUntil from NVM");
         LogErrorOnFailure(SetChargingEnabledUntil(tempChargingEnabledUntil));
     }
-    else
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted ChargingEnabledUntil value");
-    }
 
     // Restore DischargingEnabledUntil value - via Instance (which owns the data)
     DataModel::Nullable<uint32_t> tempDischargingEnabledUntil;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::DischargingEnabledUntil::Id),
-                                     tempDischargingEnabledUntil);
-    bool dischargingEnabledUntilStored = err == CHIP_NO_ERROR;
-    if (err == CHIP_NO_ERROR)
+    bool dischargingEnabledUntilStored = persistence.LoadNativeEndianValue(
+        ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::DischargingEnabledUntil::Id), tempDischargingEnabledUntil,
+        DataModel::Nullable<uint32_t>());
+    if (dischargingEnabledUntilStored)
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded DischargingEnabledUntil from NVM");
         LogErrorOnFailure(SetDischargingEnabledUntil(tempDischargingEnabledUntil));
-    }
-    else
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted DischargingEnabledUntil value");
     }
 
     const bool chargingEnabled    = chargingEnabledUntilStored && IsEnabledAtStartup(tempChargingEnabledUntil);
@@ -110,45 +95,31 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
         ReturnErrorOnFailure(SetSupplyState(SupplyStateEnum::kDischargingEnabled));
     }
 
-    int64_t tempMinimumChargeCurrent;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MinimumChargeCurrent::Id),
-                                     tempMinimumChargeCurrent);
-    if (err == CHIP_NO_ERROR)
+    int64_t tempMinimumChargeCurrent = 0;
+    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MinimumChargeCurrent::Id),
+                                          tempMinimumChargeCurrent, int64_t(0)))
     {
         ChipLogDetail(AppServer, "EVSE: successfully loaded MinimumChargeCurrent from NVM");
         ReturnErrorOnFailure(SetMinimumChargeCurrent(tempMinimumChargeCurrent));
     }
-    else if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted MinimumChargeCurrent value");
-    }
 
     // These keys hold the raw command limits, not the derived maximum-current
     // attributes. They are written only by the enable, disable, and expiry paths.
-    int64_t maximumChargingCurrent;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumChargeCurrent::Id),
-                                     maximumChargingCurrent);
-    if (err == CHIP_NO_ERROR)
+    int64_t maximumChargingCurrent = 0;
+    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumChargeCurrent::Id),
+                                          maximumChargingCurrent, int64_t(0)))
     {
         VerifyOrReturnError(maximumChargingCurrent >= kMinimumChargeCurrentLimit, CHIP_ERROR_INVALID_ARGUMENT);
         mDelegate->mMaximumChargingCurrentLimitFromCommand = maximumChargingCurrent;
     }
-    else if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted charging command current limit");
-    }
 
-    int64_t maximumDischargingCurrent;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumDischargeCurrent::Id),
-                                     maximumDischargingCurrent);
-    if (err == CHIP_NO_ERROR)
+    int64_t maximumDischargingCurrent = 0;
+    if (persistence.LoadNativeEndianValue(
+            ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumDischargeCurrent::Id), maximumDischargingCurrent,
+            int64_t(0)))
     {
         VerifyOrReturnError(maximumDischargingCurrent >= kMinimumChargeCurrentLimit, CHIP_ERROR_INVALID_ARGUMENT);
         mDelegate->mMaximumDischargingCurrentLimitFromCommand = maximumDischargingCurrent;
-    }
-    else if (err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted discharging command current limit");
     }
 
     // A stored deadline that elapsed while the EVSE was off disables that mode, so clear its deadline and
@@ -157,70 +128,39 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     const DataModel::Nullable<uint32_t> disableTime(0);
     if (chargingEnabledUntilStored && !chargingEnabled)
     {
-        LogErrorOnFailure(aProvider->WriteScalarValue(
+        LogErrorOnFailure(persistence.StoreNativeEndianValue(
             ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::ChargingEnabledUntil::Id), disableTime));
         LogErrorOnFailure(SetChargingEnabledUntil(disableTime));
-        LogErrorOnFailure(aProvider->WriteScalarValue(
+        LogErrorOnFailure(persistence.StoreNativeEndianValue(
             ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MinimumChargeCurrent::Id), int64_t(0)));
         LogErrorOnFailure(SetMinimumChargeCurrent(0));
         mDelegate->mMaximumChargingCurrentLimitFromCommand = 0;
-        LogErrorOnFailure(aProvider->WriteScalarValue(
+        LogErrorOnFailure(persistence.StoreNativeEndianValue(
             ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumChargeCurrent::Id), int64_t(0)));
     }
     if (dischargingEnabledUntilStored && !dischargingEnabled)
     {
-        LogErrorOnFailure(aProvider->WriteScalarValue(
+        LogErrorOnFailure(persistence.StoreNativeEndianValue(
             ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::DischargingEnabledUntil::Id), disableTime));
         LogErrorOnFailure(SetDischargingEnabledUntil(disableTime));
         mDelegate->mMaximumDischargingCurrentLimitFromCommand = 0;
-        LogErrorOnFailure(aProvider->WriteScalarValue(
+        LogErrorOnFailure(persistence.StoreNativeEndianValue(
             ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::MaximumDischargeCurrent::Id), int64_t(0)));
     }
 
-    // Restore UserMaximumChargeCurrent value - via Instance (which owns the data)
-    int64_t tempUserMaximumChargeCurrent;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id),
-                                     tempUserMaximumChargeCurrent);
-    if (err == CHIP_NO_ERROR)
-    {
-        ChipLogDetail(AppServer, "EVSE: successfully loaded UserMaximumChargeCurrent from NVM");
-        LogErrorOnFailure(SetUserMaximumChargeCurrent(tempUserMaximumChargeCurrent));
-    }
-    else if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    // UserMaximumChargeCurrent, RandomizationDelayWindow, and ApproximateEVEfficiency are restored by
+    // EnergyEvseCluster::Startup(). Trigger the factory-reset CircuitCapacity default only when nothing is stored.
+    uint8_t userMaxBuf[sizeof(int64_t)];
+    MutableByteSpan userMaxSpan(userMaxBuf);
+    CHIP_ERROR err = aProvider->ReadValue(
+        ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id), userMaxSpan);
+    if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
         ReturnErrorOnFailure(mDelegate->InitializeUserMaximumChargeCurrent());
     }
-    else
+    else if (err != CHIP_NO_ERROR)
     {
         ChipLogError(AppServer, "EVSE: Unable to restore persisted UserMaximumChargeCurrent value");
-    }
-
-    // Restore RandomizationDelayWindow value - via Instance (which owns the data)
-    uint32_t tempRandomizationDelayWindow;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::RandomizationDelayWindow::Id),
-                                     tempRandomizationDelayWindow);
-    if (err == CHIP_NO_ERROR)
-    {
-        ChipLogDetail(AppServer, "EVSE: successfully loaded RandomizationDelayWindow from NVM");
-        LogErrorOnFailure(SetRandomizationDelayWindow(tempRandomizationDelayWindow));
-    }
-    else
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted RandomizationDelayWindow value");
-    }
-
-    // Restore ApproximateEVEfficiency value - via Instance (which owns the data)
-    DataModel::Nullable<uint16_t> tempApproxEVEfficiency;
-    err = aProvider->ReadScalarValue(ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::ApproximateEVEfficiency::Id),
-                                     tempApproxEVEfficiency);
-    if (err == CHIP_NO_ERROR)
-    {
-        ChipLogDetail(AppServer, "EVSE: successfully loaded ApproximateEVEfficiency from NVM");
-        LogErrorOnFailure(SetApproximateEVEfficiency(tempApproxEVEfficiency));
-    }
-    else
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted ApproximateEVEfficiency value");
     }
 
     // The restored command limits are only applied once the effective limits are recomputed
