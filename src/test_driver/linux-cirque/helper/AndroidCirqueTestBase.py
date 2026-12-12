@@ -13,6 +13,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import base64
+import binascii
 import os
 import re
 import shlex
@@ -20,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -39,6 +42,10 @@ DEFAULT_BOOT_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_BOOT_TIMEOUT', '
 DEFAULT_COMMISSION_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_COMMISSION_TIMEOUT', '180'))
 ANDROID_COMMISSION_TIMEOUT_SEC = DEFAULT_COMMISSION_TIMEOUT_SEC
 REST_COMMISSION_LOGCAT_PROBE_TIMEOUT_SEC = 20.0
+# Per-command timeout cap for optional teardown exports (Android coverage).
+OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC = 15
+_COV_B64_BEGIN = "___COV_B64_BEGIN___"
+_COV_B64_END = "___COV_B64_END___"
 
 CHIPTOOL_LOGCAT_FILTER_CMD = (
     'timeout 15 adb shell "logcat -d | grep -E \'CTL|ChipTool|CHIP|DeviceProvisioningFragment|OnOffClientFragment|'
@@ -504,10 +511,228 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             out_path = os.path.join(log_dir, f'android_emulator-{timestamp}-{dev_id[:8]}-{suffix}')
             self._save_bounded_emulator_file(out_path, dev_id, cmd, (timeout, deadline))
 
+    COVERAGE_PACKAGES: tuple[str, ...] = (
+        "com.google.chip.chiptool",
+        "com.matter.tv.server",
+        "com.example.contentapp",
+        "com.chip.casting",
+    )
+
+    def _optional_cmd_timeout(
+        self,
+        deadline: float | None = None,
+        cap: float = OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC,
+    ) -> float | None:
+        """Returns a bounded per-command timeout, or None if the deadline has expired."""
+        effective_deadline = deadline
+        cleanup_deadline = getattr(self, '_cleanup_deadline', None)
+        if cleanup_deadline is not None:
+            effective_deadline = (
+                cleanup_deadline
+                if effective_deadline is None
+                else min(effective_deadline, cleanup_deadline)
+            )
+        if effective_deadline is None:
+            return cap
+        remaining = effective_deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        return min(cap, remaining)
+
+    @staticmethod
+    def _extract_sentinel_base64(raw_output: str) -> str | None:
+        """Extracts whitespace-stripped base64 strictly between standalone sentinel lines."""
+        lines = [line.rstrip("\r") for line in raw_output.splitlines()]
+        try:
+            begin_idx = lines.index(_COV_B64_BEGIN)
+            end_idx = lines.index(_COV_B64_END, begin_idx + 1)
+        except ValueError:
+            return None
+        payload = re.sub(r"[\r\n\s]+", "", "".join(lines[begin_idx + 1:end_idx]))
+        return payload or None
+
+    @staticmethod
+    def _parse_coverage_broadcast_status(output: str) -> dict[str, str]:
+        """Parses key=value status pairs from am broadcast result data."""
+        match = re.search(r'data="([^"]+)"', output)
+        if not match:
+            return {}
+        status: dict[str, str] = {}
+        for part in match.group(1).split(";"):
+            key, sep, val = part.partition("=")
+            if sep:
+                status[key.strip()] = val.strip()
+        return status
+
+    def collect_android_coverage(
+        self,
+        device_id: str,
+        packages: tuple[str, ...] | list[str],
+        deadline: float | None = None,
+    ) -> None:
+        """Broadcasts DUMP_COVERAGE and pulls .ec/.profraw files when CIRQUE_COVERAGE=1."""
+        if os.environ.get("CIRQUE_COVERAGE") != "1":
+            return
+        log_dir = os.environ.get("DEVICE_LOG_DIR")
+        if not log_dir:
+            return
+        os.makedirs(log_dir, exist_ok=True)
+        for pkg in packages:
+            cmd_timeout = self._optional_cmd_timeout(deadline)
+            if cmd_timeout is None:
+                break
+            try:
+                pm_res = self.execute_device_cmd(
+                    device_id, f"adb shell pm path {shlex.quote(pkg)}", timeout=cmd_timeout
+                )
+                if str(pm_res.get("return_code", "1")) != "0" or not (pm_res.get("output") or "").strip():
+                    continue
+
+                cmd_timeout = self._optional_cmd_timeout(deadline)
+                if cmd_timeout is None:
+                    break
+                token = uuid.uuid4().hex[:12]
+                rm_inner = (
+                    "rm -f files/coverage*.ec files/coverage*.ec.tmp "
+                    "files/coverage*.profraw files/coverage*.profraw.tmp && "
+                    'for f in files/coverage*.ec files/coverage*.profraw; do '
+                    '[ ! -e "$f" ] || exit 1; done'
+                )
+                device_rm_cmd = f"run-as {shlex.quote(pkg)} sh -c {shlex.quote(rm_inner)}"
+                rm_res = self.execute_device_cmd(
+                    device_id,
+                    f"sh -c {shlex.quote(f'adb shell {shlex.quote(device_rm_cmd)}')}",
+                    timeout=cmd_timeout,
+                )
+                if str(rm_res.get("return_code", "1")) != "0":
+                    if self.logger is not None:
+                        self.logger.warning(
+                            "Could not confirm stale coverage removal for %s (return_code=%s); skipping package",
+                            pkg,
+                            rm_res.get("return_code"),
+                        )
+                    continue
+
+                cmd_timeout = self._optional_cmd_timeout(deadline)
+                if cmd_timeout is None:
+                    break
+                bcast_res = self.execute_device_cmd(
+                    device_id,
+                    f"adb shell am broadcast -a {shlex.quote(pkg)}.DUMP_COVERAGE "
+                    f"-p {shlex.quote(pkg)} --es coverage_token {shlex.quote(token)}",
+                    timeout=cmd_timeout,
+                )
+                if str(bcast_res.get("return_code", "1")) != "0":
+                    if self.logger is not None:
+                        self.logger.warning(
+                            "Coverage dump broadcast failed for %s (return_code=%s); skipping package",
+                            pkg,
+                            bcast_res.get("return_code"),
+                        )
+                    continue
+
+                bcast_out = bcast_res.get("output") or ""
+                bcast_status = self._parse_coverage_broadcast_status(bcast_out)
+                if bcast_status.get("jacoco") == "failed" and self.logger is not None:
+                    self.logger.warning(
+                        "JaCoCo coverage dump failed for %s (%s)",
+                        pkg,
+                        bcast_out.strip(),
+                    )
+                if bcast_status.get("native") == "failed" and self.logger is not None:
+                    self.logger.warning(
+                        "Native LLVM coverage flush failed for %s (%s)",
+                        pkg,
+                        bcast_out.strip(),
+                    )
+
+                sleep_budget = self._optional_cmd_timeout(deadline, cap=1.0)
+                if sleep_budget is None:
+                    break
+                if sleep_budget > 0:
+                    time.sleep(sleep_budget)
+
+                pulled_files: set[str] = set()
+                for remote_name, dest_name in (
+                    (f"coverage_{token}.ec", "coverage.ec"),
+                    (f"coverage_{token}.profraw", "coverage.profraw"),
+                ):
+                    cmd_timeout = self._optional_cmd_timeout(deadline)
+                    if cmd_timeout is None:
+                        break
+                    out_path = os.path.join(log_dir, f"{device_id[:8]}_{pkg}_{dest_name}")
+                    remote_test_cmd = f"run-as {shlex.quote(pkg)} test -s files/{shlex.quote(remote_name)}"
+                    remote_b64_inner = f"base64 files/{shlex.quote(remote_name)} 2>/dev/null"
+                    remote_b64_cmd = f"run-as {shlex.quote(pkg)} sh -c {shlex.quote(remote_b64_inner)}"
+                    cmd = (
+                        f"adb shell {shlex.quote(remote_test_cmd)} 2>/dev/null "
+                        f"&& printf '%s\\n' {_COV_B64_BEGIN} "
+                        f"&& adb shell {shlex.quote(remote_b64_cmd)} 2>/dev/null "
+                        f"&& printf '%s\\n' {_COV_B64_END}"
+                    )
+                    res = self.execute_device_cmd(
+                        device_id,
+                        f"sh -c {shlex.quote(cmd)}",
+                        log_output=False,
+                        timeout=cmd_timeout,
+                    )
+                    if str(res.get("return_code", "1")) != "0":
+                        continue
+                    payload = self._extract_sentinel_base64(res.get("output") or "")
+                    if not payload:
+                        if self.logger is not None:
+                            self.logger.warning(
+                                "Missing or empty sentinel-framed coverage payload for %s (%s); skipping",
+                                pkg,
+                                remote_name,
+                            )
+                        continue
+                    try:
+                        data = base64.b64decode(payload, validate=True)
+                    except (binascii.Error, ValueError) as exc:
+                        if self.logger is not None:
+                            self.logger.warning(
+                                "Invalid base64 coverage payload for %s (%s): %s; skipping",
+                                pkg,
+                                remote_name,
+                                exc,
+                            )
+                        continue
+                    if data:
+                        with open(out_path, "wb") as f:
+                            f.write(data)
+                        pulled_files.add(dest_name)
+                if "coverage.ec" not in pulled_files and self.logger is not None:
+                    self.logger.warning(
+                        "No JaCoCo .ec coverage artifact pulled for %s",
+                        pkg,
+                    )
+                if (
+                    "coverage.profraw" not in pulled_files
+                    and bcast_status.get("native") not in (None, "skipped")
+                    and self.logger is not None
+                ):
+                    self.logger.warning(
+                        "No native .profraw coverage artifact pulled for %s",
+                        pkg,
+                    )
+            except Exception as exc:
+                if self.logger is not None:
+                    self.logger.warning("Android coverage collection failed for %s: %s", pkg, exc)
+
     def save_device_logs(self, timeout=REQUEST_TIMEOUT_SEC, deadline=None):
         super().save_device_logs(timeout=timeout, deadline=deadline)
         if deadline is not None and time.monotonic() >= deadline:
             return
+        if (
+            deadline is None
+            and getattr(self, '_cleanup_deadline', None) is None
+            and os.environ.get('DEVICE_LOG_DIR')
+            and os.environ.get('CIRQUE_COVERAGE') == '1'
+        ):
+            for device in getattr(self, 'non_ap_devices', ()):
+                if device.get('type') in ('android_emulator', 'Android_Emulator'):
+                    self.collect_android_coverage(device['id'], self.COVERAGE_PACKAGES)
         timestamp = int(time.time())
         if deadline is None:
             save_android_emulator_diagnostics(self, timestamp)
@@ -805,6 +1030,8 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     def _find_chiptool_apk(self, req_device_id: str) -> str | None:
         apk_candidates = (
             str(CHIP_TOOL_APK_PATH),
+            f'{CHIP_REPO_STR}/out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk',
+            '/connectedhomeip/out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk',
             f'{CHIP_REPO_STR}/out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk',
             '/connectedhomeip/out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk',
             '/tmp/CHIPTool.apk',

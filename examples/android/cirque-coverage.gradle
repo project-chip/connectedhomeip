@@ -1,0 +1,340 @@
+/*
+ *   Copyright (c) 2026 Project CHIP Authors
+ *   All rights reserved.
+ *
+ *   Licensed under the Apache License, Version 2.0 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Collections
+import java.util.TreeMap
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.regex.Pattern
+import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.Directory
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.file.RegularFile
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.Copy
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+
+abstract class GenerateCirqueJacocoPropertiesTask extends DefaultTask {
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void generate() {
+        File dir = outputDir.get().asFile
+        dir.mkdirs()
+        new File(dir, 'jacoco-agent.properties').setText('output=none\n', 'UTF-8')
+    }
+}
+
+abstract class WriteCirqueCoverageExcludesTask extends DefaultTask {
+    @Input
+    abstract ListProperty<String> getExcludePatterns()
+
+    @Input
+    abstract ListProperty<String> getHeaderComments()
+
+    @OutputFile
+    abstract RegularFileProperty getOutputFile()
+
+    @TaskAction
+    void writeExcludes() {
+        File out = outputFile.get().asFile
+        out.parentFile.mkdirs()
+        List<String> lines = []
+        lines.addAll(headerComments.get())
+        lines.addAll(excludePatterns.get())
+        out.setText(lines.join('\n') + '\n', 'UTF-8')
+    }
+}
+
+abstract class InstrumentCirqueCoverageClassesTask extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ListProperty<RegularFile> getInputJars()
+
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ListProperty<Directory> getInputDirectories()
+
+    @Classpath
+    abstract ConfigurableFileCollection getJacocoCliClasspath()
+
+    @Input
+    abstract ListProperty<String> getExcludePatterns()
+
+    @OutputFile
+    abstract RegularFileProperty getOutputJar()
+
+    @Inject
+    abstract ExecOperations getExecOperations()
+
+    static Pattern globToRegex(String glob) {
+        StringBuilder sb = new StringBuilder('^')
+        int i = 0
+        int n = glob.length()
+        while (i < n) {
+            char c = glob.charAt(i)
+            if (c == '*' && i + 1 < n && glob.charAt(i + 1) == '*') {
+                if (i + 2 < n && glob.charAt(i + 2) == '/') {
+                    sb.append('(?:.*/)?')
+                    i += 3
+                } else {
+                    sb.append('.*')
+                    i += 2
+                }
+            } else if (c == '*') {
+                sb.append('[^/]*')
+                i++
+            } else if (c == '?') {
+                sb.append('[^/]')
+                i++
+            } else if ('\\.[]{}()+-^$|'.indexOf((int) c) >= 0) {
+                sb.append('\\').append(c)
+                i++
+            } else {
+                sb.append(c)
+                i++
+            }
+        }
+        sb.append('$')
+        return Pattern.compile(sb.toString())
+    }
+
+    static boolean isExcluded(String entryPath, List<Pattern> patterns) {
+        for (Pattern pattern : patterns) {
+            if (pattern.matcher(entryPath).matches()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    @TaskAction
+    void instrument() {
+        List<Pattern> compiledExcludes = excludePatterns.get().collect {
+            InstrumentCirqueCoverageClassesTask.globToRegex(it)
+        }
+        File rawDir = new File(temporaryDir, 'raw')
+        File instDir = new File(temporaryDir, 'inst')
+        rawDir.deleteDir()
+        instDir.deleteDir()
+        rawDir.mkdirs()
+        instDir.mkdirs()
+
+        Path rawRoot = rawDir.toPath().toAbsolutePath().normalize()
+        Map<String, byte[]> passthroughEntries = new TreeMap<>()
+        Set<String> stagedClasses = new LinkedHashSet<>()
+
+        Closure<Void> processEntry = { String rawPath, byte[] bytes ->
+            String entryPath = rawPath.replace('\\', '/')
+            if (entryPath.isEmpty() || entryPath.endsWith('/')) {
+                return
+            }
+            if (stagedClasses.contains(entryPath) || passthroughEntries.containsKey(entryPath)) {
+                return
+            }
+            if (entryPath.endsWith('.class')) {
+                boolean alreadyInstrumented = new String(bytes, StandardCharsets.ISO_8859_1).contains('$jacocoData')
+                if (alreadyInstrumented || InstrumentCirqueCoverageClassesTask.isExcluded(entryPath, compiledExcludes)) {
+                    passthroughEntries.put(entryPath, bytes)
+                } else {
+                    File stagedFile = new File(rawDir, entryPath)
+                    Path stagedPath = stagedFile.toPath().toAbsolutePath().normalize()
+                    if (!stagedPath.startsWith(rawRoot)) {
+                        throw new GradleException("Class entry escapes staging directory: ${entryPath}")
+                    }
+                    stagedPath.parent.toFile().mkdirs()
+                    Files.write(stagedPath, bytes)
+                    stagedClasses.add(entryPath)
+                }
+            } else {
+                passthroughEntries.put(entryPath, bytes)
+            }
+        }
+
+        for (Directory dir : inputDirectories.get().sort(false) { it.asFile.absolutePath }) {
+            File root = dir.asFile
+            if (!root.exists()) {
+                continue
+            }
+            Path rootPath = root.toPath()
+            Files.walk(rootPath).withCloseable { stream ->
+                stream.filter { Files.isRegularFile(it) }.sorted().forEach { Path filePath ->
+                    String relPath = rootPath.relativize(filePath).toString()
+                    processEntry.call(relPath, Files.readAllBytes(filePath))
+                }
+            }
+        }
+
+        for (RegularFile jarFile : inputJars.get().sort(false) { it.asFile.absolutePath }) {
+            File file = jarFile.asFile
+            if (!file.exists()) {
+                continue
+            }
+            new ZipFile(file).withCloseable { ZipFile zf ->
+                Collections.list(zf.entries()).sort(false) { it.name }.each { entry ->
+                    if (!entry.isDirectory()) {
+                        byte[] bytes = zf.getInputStream(entry).withCloseable { it.bytes }
+                        processEntry.call(entry.name, bytes)
+                    }
+                }
+            }
+        }
+
+        if (!stagedClasses.isEmpty()) {
+            execOperations.javaexec { spec ->
+                spec.classpath(jacocoCliClasspath)
+                spec.mainClass.set('org.jacoco.cli.internal.Main')
+                spec.args('instrument', rawDir.absolutePath, '--dest', instDir.absolutePath)
+            }
+        }
+
+        File outJarFile = outputJar.get().asFile
+        outJarFile.parentFile.mkdirs()
+        Set<String> writtenEntries = new LinkedHashSet<>()
+
+        new JarOutputStream(new FileOutputStream(outJarFile)).withCloseable { JarOutputStream jos ->
+            Path instRoot = instDir.toPath()
+            if (instDir.exists()) {
+                Files.walk(instRoot).withCloseable { stream ->
+                    stream.filter { Files.isRegularFile(it) }.sorted().forEach { Path filePath ->
+                        String relPath = instRoot.relativize(filePath).toString().replace('\\', '/')
+                        if (writtenEntries.add(relPath)) {
+                            JarEntry entry = new JarEntry(relPath)
+                            entry.setTime(0L)
+                            jos.putNextEntry(entry)
+                            jos.write(Files.readAllBytes(filePath))
+                            jos.closeEntry()
+                        }
+                    }
+                }
+            }
+
+            passthroughEntries.each { String entryPath, byte[] bytes ->
+                if (writtenEntries.add(entryPath)) {
+                    JarEntry entry = new JarEntry(entryPath)
+                    entry.setTime(0L)
+                    jos.putNextEntry(entry)
+                    jos.write(bytes)
+                    jos.closeEntry()
+                }
+            }
+        }
+    }
+}
+
+// Always wire the shared debug CoverageDumpHelper source directory so debug CoverageReceiver
+// wrappers compile in both coverage and non-coverage debug builds.
+def cirqueCoverageHelperSrcDir = new File(buildscript.sourceFile.parentFile, 'coverage/src/debug/java')
+android.sourceSets.debug.java.srcDirs += cirqueCoverageHelperSrcDir
+
+def enableCirqueCoverage = providers.gradleProperty('cirqueCoverage')
+    .map { it.toBoolean() }
+    .getOrElse(false)
+
+if (enableCirqueCoverage) {
+    def jacocoVersion = '0.8.11'
+    configurations {
+        cirqueJacocoCli {
+            transitive = false
+        }
+    }
+    dependencies {
+        cirqueJacocoCli "org.jacoco:org.jacoco.cli:${jacocoVersion}:nodeps@jar"
+        debugImplementation "org.jacoco:org.jacoco.agent:${jacocoVersion}:runtime"
+    }
+
+    def stageJacocoCliTask = tasks.register('stageCirqueJacocoCli', Copy) {
+        from(configurations.named('cirqueJacocoCli'))
+        into(layout.buildDirectory.dir('outputs/cirque-coverage/cli'))
+        rename('.*', 'jacococli.jar')
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+    }
+
+    def rawExtraExcludes = project.hasProperty('cirqueCoverageExcludes')
+        ? project.property('cirqueCoverageExcludes')
+        : []
+    def extraExcludes = rawExtraExcludes instanceof Collection
+        ? rawExtraExcludes.collect { it.toString() }
+        : rawExtraExcludes.toString().split('[,;]').collect { it.trim() }.findAll { !it.isEmpty() }
+    def allExcludes = [
+        '**/CoverageReceiver*.class',
+        '**/CoverageDumpHelper*.class',
+        '**/R.class',
+        '**/R$*.class',
+        '**/BuildConfig.class',
+    ] + extraExcludes
+
+    def manifestHeaders = []
+    if (project.hasProperty('matterEnableGms')) {
+        manifestHeaders.add("# matterEnableGms=${project.property('matterEnableGms').toString().toBoolean()}")
+    }
+
+    def writeExcludesTask = tasks.register('writeCirqueCoverageExcludes', WriteCirqueCoverageExcludesTask) {
+        excludePatterns.set(allExcludes)
+        headerComments.set(manifestHeaders)
+        outputFile.set(layout.buildDirectory.file('outputs/cirque-coverage/cirque-coverage-excludes.txt'))
+    }
+
+    androidComponents.onVariants(androidComponents.selector().withBuildType('debug')) { variant ->
+        def capName = variant.name.substring(0, 1).toUpperCase(Locale.ROOT) + variant.name.substring(1)
+
+        def generatePropsTask = tasks.register("generate${capName}CirqueJacocoProperties", GenerateCirqueJacocoPropertiesTask) {
+            outputDir.set(layout.buildDirectory.dir("generated/cirque-jacoco-res/${variant.name}"))
+        }
+        variant.sources.resources.addGeneratedSourceDirectory(
+            generatePropsTask,
+            { it.outputDir }
+        )
+
+        def instrumentTask = tasks.register("instrument${capName}CirqueCoverageClasses", InstrumentCirqueCoverageClassesTask) {
+            jacocoCliClasspath.from(configurations.named('cirqueJacocoCli'))
+            excludePatterns.set(allExcludes)
+            dependsOn(stageJacocoCliTask, writeExcludesTask)
+        }
+
+        def agpClassLoader = androidComponents.getClass().classLoader
+        def scopedArtifactsScope = agpClassLoader.loadClass('com.android.build.api.variant.ScopedArtifacts$Scope')
+        def scopedArtifactClasses = agpClassLoader.loadClass('com.android.build.api.artifact.ScopedArtifact$CLASSES')
+
+        variant.artifacts.forScope(scopedArtifactsScope.PROJECT)
+            .use(instrumentTask)
+            .toTransform(
+                scopedArtifactClasses.INSTANCE,
+                { it.inputJars },
+                { it.inputDirectories },
+                { it.outputJar }
+            )
+    }
+}
