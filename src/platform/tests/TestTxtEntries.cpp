@@ -54,10 +54,10 @@ struct FakeTxtIterator
         return true;
     }
 
-    static Span<const Entry> sEntries;
+    static std::vector<Entry> sEntries;
 };
 
-Span<const FakeTxtIterator::Entry> FakeTxtIterator::sEntries;
+std::vector<FakeTxtIterator::Entry> FakeTxtIterator::sEntries;
 
 FakeTxtIterator::Entry MakeEntry(const char * key, const char * value)
 {
@@ -82,13 +82,12 @@ bool IsInBuffer(const void * ptr, ByteSpan buffer)
 
 struct TestTxtEntries : public ::testing::Test
 {
-    void TearDown() override { FakeTxtIterator::sEntries = Span<const FakeTxtIterator::Entry>(); }
+    void TearDown() override { FakeTxtIterator::sEntries.clear(); }
 };
 
 TEST_F(TestTxtEntries, CopiesKeysAndValuesIntoBuffer)
 {
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("SII", "5000"), MakeEntry("SAI", "300"), MakeEntry("DN", "") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("SII", "5000"), MakeEntry("SAI", "300"), MakeEntry("DN", "") };
     Dnssd::TextEntry entryStorage[4];
     uint8_t buffer[64];
     Span<Dnssd::TextEntry> entries(entryStorage);
@@ -110,9 +109,7 @@ TEST_F(TestTxtEntries, CopiesKeysAndValuesIntoBuffer)
 
 TEST_F(TestTxtEntries, SkipsEntriesWithoutKeyOrValue)
 {
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("ICD", nullptr), MakeEntry("CM", "1"), MakeEntry(nullptr, "1"),
-                                                  MakeEntry("T", "0") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("ICD", nullptr), MakeEntry("CM", "1"), MakeEntry(nullptr, "1"), MakeEntry("T", "0") };
     Dnssd::TextEntry entryStorage[2];
     uint8_t buffer[64];
     Span<Dnssd::TextEntry> entries(entryStorage);
@@ -128,9 +125,7 @@ TEST_F(TestTxtEntries, StopsWhenEntriesAreFull)
 {
     constexpr size_t kEntryCapacity = 3;
 
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("k0", "v"), MakeEntry("k1", "v"), MakeEntry("k2", "v"),
-                                                  MakeEntry("k3", "v") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("k0", "v"), MakeEntry("k1", "v"), MakeEntry("k2", "v"), MakeEntry("k3", "v") };
 
     // The entry after the span checks that nothing is written past the span.
     Dnssd::TextEntry entryStorage[kEntryCapacity + 1] = {};
@@ -150,8 +145,7 @@ TEST_F(TestTxtEntries, StopsWhenEntriesAreFull)
 
 TEST_F(TestTxtEntries, FailsWhenBufferIsTooSmall)
 {
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("SII", "5000") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("SII", "5000") };
     Dnssd::TextEntry entryStorage[4];
     uint8_t buffer[6];
     Span<Dnssd::TextEntry> entries(entryStorage);
@@ -162,8 +156,7 @@ TEST_F(TestTxtEntries, FailsWhenBufferIsTooSmall)
 
 TEST_F(TestTxtEntries, FailsWhenBufferIsFullAfterSomeEntries)
 {
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("CM", "1"), MakeEntry("SII", "5000") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("CM", "1"), MakeEntry("SII", "5000") };
     Dnssd::TextEntry entryStorage[4];
     uint8_t buffer[8];
     Span<Dnssd::TextEntry> entries(entryStorage);
@@ -196,8 +189,7 @@ TEST_F(TestTxtEntries, AcceptsNoEntries)
 
 TEST_F(TestTxtEntries, ParseSetsServiceTextEntries)
 {
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("SII", "5000"), MakeEntry("T", "0") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("SII", "5000"), MakeEntry("T", "0") };
     TxtEntries<FakeTxtIterator, 4, 64> storage;
     Dnssd::DnssdService service;
 
@@ -213,9 +205,7 @@ TEST_F(TestTxtEntries, ParseKeepsAtMostMaxEntries)
 {
     constexpr size_t kMaxEntries = 3;
 
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("k0", "v"), MakeEntry("k1", "v"), MakeEntry("k2", "v"),
-                                                  MakeEntry("k3", "v") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("k0", "v"), MakeEntry("k1", "v"), MakeEntry("k2", "v"), MakeEntry("k3", "v") };
 
     // The entry after the storage checks that nothing is written past it.
     struct
@@ -236,8 +226,7 @@ TEST_F(TestTxtEntries, ParseKeepsAtMostMaxEntries)
 
 TEST_F(TestTxtEntries, ParseClearsServiceTextEntriesOnFailure)
 {
-    const FakeTxtIterator::Entry txtEntries[] = { MakeEntry("SII", "5000") };
-    FakeTxtIterator::sEntries                 = Span<const FakeTxtIterator::Entry>(txtEntries);
+    FakeTxtIterator::sEntries = { MakeEntry("SII", "5000") };
     TxtEntries<FakeTxtIterator, 4, 6> storage;
     Dnssd::DnssdService service;
     service.mTextEntrySize = 1;

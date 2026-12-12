@@ -123,6 +123,7 @@ public:
     void OnDownloadStateChanged(OTADownloader::State state,
                                 app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum reason) override;
     void OnUpdateProgressChanged(app::DataModel::Nullable<uint8_t> percent) override;
+    bool OnDownloadRestartRequested() override;
 
     //////////// DefaultOTARequestor public APIs ///////////////
 
@@ -134,6 +135,8 @@ public:
                     OTARequestorAttributes & attributes, DefaultOTARequestorEventGenerator & eventGenerator);
 
 private:
+    friend class TestDefaultOTARequestorDownload;
+
     using QueryImageResponseDecodableType  = app::Clusters::OtaSoftwareUpdateProvider::Commands::QueryImageResponse::DecodableType;
     using ApplyUpdateResponseDecodableType = app::Clusters::OtaSoftwareUpdateProvider::Commands::ApplyUpdateResponse::DecodableType;
 
@@ -177,13 +180,13 @@ private:
                 return CHIP_NO_ERROR;
             }
 
-            mDownloader->OnMessageReceived(payloadHeader, std::move(payload));
-
             // For a receiver using BDX Protocol, all received messages will require a response except for a StatusReport
             if (!payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
             {
                 ec->WillSendMessage();
             }
+
+            mDownloader->OnMessageReceived(payloadHeader, std::move(payload));
 
             return CHIP_NO_ERROR;
         }
@@ -219,8 +222,8 @@ private:
         }
 
     private:
-        chip::Messaging::ExchangeContext * mExchangeCtx;
-        chip::BDXDownloader * mDownloader;
+        chip::Messaging::ExchangeContext * mExchangeCtx = nullptr;
+        chip::BDXDownloader * mDownloader               = nullptr;
     };
 
     /**

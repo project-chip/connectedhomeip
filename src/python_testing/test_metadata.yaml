@@ -82,52 +82,6 @@ not_automated:
       reason:
           Currently isn't enabled because we don't have any examples with
           conformant PICS
-    - name: TC_OCC_3_1.py
-      reason:
-          There are CI issues for the test cases that implements manually
-          controlling sensor device for the occupancy state ON/OFF change
-    - name: TC_OCC_3_2.py
-      reason:
-          There are CI issues for the test cases that implements manually
-          controlling sensor device for the occupancy state ON/OFF change
-    - name: TestCommissioningTimeSync.py
-      reason: Code/Test not being used or not shared code for any other tests
-    - name: TestConformanceSupport.py
-      reason: Unit test - does not run against an app
-    - name: TestChoiceConformanceSupport.py
-      reason: Unit test - does not run against an app
-    - name: TestConformanceTest.py
-      reason:
-          Unit test of the conformance test (TC_DeviceConformance) - does not
-          run against an app
-    - name: TestDefaultWarnings.py
-      reason: Unit test - does not run against an app
-    - name: TestIdChecks.py
-      reason: Unit test - does not run against an app
-    - name: TestCreateNewController.py
-      reason: Unit test - does not run against an app
-    - name: TestPASESessionDefaults.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingDataType.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingDeviceType.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingNamespace.py
-      reason: Unit test - does not run against an app
-    - name: TestConformanceTest.py
-      reason: Unit test - does not run against an app
-    - name: TestPics.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingSelection.py
-      reason: Unit test - does not run against an app
-    - name: TestMatterTestingSupport.py
-      reason: Unit test - does not run against an app
-    - name: TestSpecParsingSupport.py
-      reason: Unit test - does not run against an app
-    - name: TestTimeSyncTrustedTimeSource.py
-      reason:
-          Unit test and shared code for
-          scripts/tests/TestTimeSyncTrustedTimeSourceRunner.py
     - name: TC_AttributeBoundarySweep.py
       reason:
           Diagnostic sweep, not a certification test. It writes in-range values
@@ -138,18 +92,12 @@ not_automated:
       reason:
           Python code that runs all the python tests from src/python_testing
           (This code itself run via tests.yaml)
-    - name: fake_device_builder.py
-      reason: Unit test helper code, not a standalone test
     - name: hello_external_runner.py
       reason: Code/Test not being used or not shared code for any other tests
     - name: hello_test.py
       reason: Is a template for tests
     - name: test_plan_table_generator.py
       reason: Code/Test not being used or not shared code for any other tests
-    - name: TC_WEBRTC_1_5.py
-      reason:
-          Depends on Python WebRTC bindings and Camera App. Will be enabled once
-          local tests are fully verified.
     - name: TC_WEBRTC_1_6.py
       reason: Depends on a browser peer for webrtc. CI is not supported.
     - name: TC_DD_1_5.py
@@ -191,11 +139,6 @@ not_automated:
           Requires user input; tested via the wrapper script
           src/python_testing/test_testing/test_TC_DD_1_11.py rather than being
           run directly.
-    # Items below MUST be fixed eventually.
-    - name: TC_MCORE_FS_1_4.py
-      reason:
-          Very flaky in CI.
-          https://github.com/project-chip/connectedhomeip/issues/71932
 
 # Tests requiring a specific runtime environment. CI configures these
 # separately; `local.py python-tests` skips them. Runs that need a specific

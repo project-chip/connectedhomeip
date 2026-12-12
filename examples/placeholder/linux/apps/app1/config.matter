@@ -6972,9 +6972,9 @@ cluster RelativeHumidityMeasurement = 1029 {
   revision 5;
 
   readonly attribute nullable int16u measuredValue = 0;
-  readonly attribute nullable int16u minMeasuredValue = 1;
-  readonly attribute nullable int16u maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable int16u minMeasuredValue = 1;
+  readonly fixed attribute nullable int16u maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6987,9 +6987,9 @@ cluster RelativeHumidityMeasurement = 1029 {
   revision 5;
 
   readonly attribute nullable int16u measuredValue = 0;
-  readonly attribute nullable int16u minMeasuredValue = 1;
-  readonly attribute nullable int16u maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable int16u minMeasuredValue = 1;
+  readonly fixed attribute nullable int16u maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -9780,15 +9780,15 @@ endpoint 0 {
   }
 
   server cluster MediaPlayback {
-    ram      attribute currentState;
-    ram      attribute startTime;
-    ram      attribute duration;
+    callback attribute currentState;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed default = 1;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart default = 1;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute playbackSpeed default = 1;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
+    callback attribute featureMap default = 0;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;

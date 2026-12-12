@@ -67,6 +67,10 @@ _available_devices = [
     "AMBIENT_CONTEXT_SENSOR",
   ],
   [
+    "basic-video-player",
+    "BASIC_VIDEO_PLAYER",
+  ],
+  [
     "battery-storage",
     "BATTERY_STORAGE",
   ],
@@ -85,6 +89,10 @@ _available_devices = [
   [
     "closure-controller",
     "CLOSURE_CONTROLLER",
+  ],
+  [
+    "color-dimmer-switch",
+    "COLOR_DIMMER_SWITCH",
   ],
   [
     "color-temperature-light",
@@ -113,6 +121,10 @@ _available_devices = [
   [
     "dimmable-plug-in-unit",
     "DIMMABLE_PLUG_IN_UNIT",
+  ],
+  [
+    "dimmer-switch",
+    "DIMMER_SWITCH",
   ],
   [
     "dishwasher",

@@ -132,3 +132,8 @@ tests:
 CI:
     - name: tv
       app: tv
+    - name: "Test against all-devices/basic-video-player"
+      app: all-devices
+      args:
+          - --device
+          - basic-video-player

@@ -21,6 +21,7 @@
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/ids/Clusters.h>
 #include <app/reporting/reporting.h>
+#include <clusters/Thermostat/Attributes.h>
 #include <lib/support/Span.h>
 #include <lib/support/logging/CHIPLogging.h>
 
@@ -168,6 +169,15 @@ ThermostatSensorsDelegate::GetPendingSensorScheduleTransitionAtIndex(size_t inde
         return CHIP_NO_ERROR;
     }
     return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
+}
+
+std::optional<System::Clock::Milliseconds16> ThermostatSensorsDelegate::GetMaxAtomicWriteTimeout(chip::AttributeId attributeId)
+{
+    if (attributeId == Attributes::SensorSchedule::Id)
+    {
+        return System::Clock::Milliseconds16(5000);
+    }
+    return std::nullopt;
 }
 
 void ThermostatSensorsDelegate::InitializePendingSensorScheduleTransitions()
