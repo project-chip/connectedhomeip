@@ -787,14 +787,16 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
     XCTestExpectation * startReturned = [self expectationWithDescription:@"start returned"];
     __block MTRDeviceController * secondController;
+    __block NSError * startError;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-        NSError * startError;
+        NSError * error;
         secondController = [self startControllerWithRootKeys:rootKeys
                                              operationalKeys:operationalKeys
                                                     fabricID:fabricID
                                                       nodeID:nodeID
                                                      storage:storageDelegate
-                                                       error:&startError];
+                                                       error:&error];
+        startError = error;
         [startReturned fulfill];
     });
     // Allow the start time to look for a controller pending shutdown while the shutdown is still held.
@@ -805,6 +807,9 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
     [self waitForExpectations:@[ shutdownReturned, startReturned ] timeout:10];
     XCTAssertFalse([controller isRunning]);
+    XCTAssertNil(startError);
+    XCTAssertNotNil(secondController);
+    XCTAssertTrue([secondController isRunning]);
     [secondController shutdown];
 }
 
