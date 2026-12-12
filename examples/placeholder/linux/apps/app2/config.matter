@@ -239,7 +239,7 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
-enum SemanticTagNamespaceId : enum8 {
+enum SemanticTagNamespaceID : enum8 {
   kCompassDirection = 2;
   kCompassLocation = 3;
   kDirection = 4;
@@ -249,7 +249,7 @@ enum SemanticTagNamespaceId : enum8 {
   kPosition = 8;
   kElectricalMeasurement = 10;
   kCommodityTariffChronology = 11;
-  kCommodityTariffDirection = 13;
+  kCommodityTariffCommodity = 13;
   kLaundry = 14;
   kPowerSource = 15;
   kCommonArea = 16;

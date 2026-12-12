@@ -48,7 +48,7 @@ using SemanticTag = EndpointComposition::SemanticTag;
 
 const SemanticTag kPositionTopTag = {
     .mfgCode     = DataModel::NullNullable,
-    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
 };
 

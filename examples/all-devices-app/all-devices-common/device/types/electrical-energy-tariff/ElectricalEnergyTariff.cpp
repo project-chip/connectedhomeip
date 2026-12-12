@@ -27,7 +27,7 @@ namespace {
 using SemanticTag = EndpointComposition::SemanticTag;
 
 constexpr uint8_t kCommodityTariffChronologyNamespaceId =
-    to_underlying(Clusters::Globals::SemanticTagNamespaceId::kCommodityTariffChronology);
+    to_underlying(Clusters::Globals::SemanticTagNamespaceID::kCommodityTariffChronology);
 
 bool ContainsStandardTag(Span<const SemanticTag> tagList, uint8_t namespaceId, uint8_t tag)
 {

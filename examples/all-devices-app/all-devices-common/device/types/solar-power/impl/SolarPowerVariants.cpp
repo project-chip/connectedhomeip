@@ -23,7 +23,7 @@ namespace {
 
 using Role        = SimulatedElectricalSensor::Role;
 using PanelConfig = SimulatedSolarPower::PanelConfig;
-using NS          = Clusters::Globals::SemanticTagNamespaceId;
+using NS          = Clusters::Globals::SemanticTagNamespaceID;
 
 constexpr uint8_t kTagAcPhase1 = 0x02;
 constexpr uint8_t kTagAcPhase2 = 0x03;
@@ -132,7 +132,7 @@ Span<const EndpointComposition::SemanticTag> PhaseCTag()
 
 const EndpointComposition::SemanticTag kBaselineTag[] = {
     { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kNumber),
+      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber),
       .tag         = 1 },
 };
 
@@ -145,7 +145,7 @@ SimulatedSolarPower::Config BaselineConfig()
 
 const EndpointComposition::SemanticTag kFourParallelPanelsTag[] = {
     { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kNumber),
+      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber),
       .tag         = 2 },
 };
 
@@ -165,7 +165,7 @@ SimulatedSolarPower::Config FourParallelPanelsConfig()
 
 const EndpointComposition::SemanticTag kTwoStringsTag[] = {
     { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kNumber),
+      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber),
       .tag         = 3 },
 };
 
@@ -183,7 +183,7 @@ SimulatedSolarPower::Config TwoStringsConfig()
 
 const EndpointComposition::SemanticTag kTwoStringsFourPanelsTag[] = {
     { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kNumber),
+      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber),
       .tag         = 4 },
 };
 
@@ -203,7 +203,7 @@ SimulatedSolarPower::Config TwoStringsFourPanelsConfig()
 
 const EndpointComposition::SemanticTag kThreePhaseTag[] = {
     { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kNumber),
+      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber),
       .tag         = 5 },
 };
 
