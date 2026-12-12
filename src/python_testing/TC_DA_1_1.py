@@ -93,6 +93,10 @@ from matter.tlv import TLVReader
 
 logger = logging.getLogger(__name__)
 
+# Rendezvous Information bits of the onboarding payload
+RENDEZVOUS_BLE = 1 << 1
+RENDEZVOUS_ON_NETWORK = 1 << 2
+
 '''
 Purpose
 This test case validates the following condition:
@@ -176,11 +180,21 @@ class TC_DA_1_1(MatterTestCommissionedDevice):
             # identity. With no VID/PID claim in the QR, PASE discovery matches the DUT
             # on long discriminator and passcode alone instead of rejecting DUTs whose
             # advertised VID/PID differ from fabricated values.
+            #
+            # PASE discovery only uses the transports the QR code lists. A DUT commissioned
+            # over BLE loses its network credentials in the factory reset and is then
+            # discoverable only over BLE, so the QR code lists BLE for those DUTs.
+            commissioning_method = (self.matter_test_config.in_test_commissioning_method
+                                    or self.matter_test_config.commissioning_method)
+            capabilities = RENDEZVOUS_ON_NETWORK
+            if commissioning_method in ("ble-wifi", "ble-thread"):
+                capabilities |= RENDEZVOUS_BLE
             setup_params = SetupParameters(
                 discriminator=setupPayloadInfo[0].filter_value,
                 passcode=setupPayloadInfo[0].passcode,
                 vendor_id=0,
-                product_id=0
+                product_id=0,
+                capabilities=capabilities
             )
             setup_code = setup_params.qr_code
 
