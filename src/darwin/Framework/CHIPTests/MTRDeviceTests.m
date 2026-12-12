@@ -8898,6 +8898,46 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller shutdown];
 }
 
+// A never-subscribed check that runs during a Busy wait checks again once the
+// wait is over, so a device that still has no subscription then is marked
+// unreachable without another check being scheduled.
+- (void)test005_NeverSubscribedCheckDuringBusyWaitRunsAgainWhenTheWaitEnds
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344405) controller:controller];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_queue_create("busy-wait-recheck", DISPATCH_QUEUE_SERIAL)];
+
+    NSError * busy = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil];
+    [controller syncRunOnWorkQueue:^{
+        device.reattemptingSubscription = NO;
+        [device _handleSessionError:busy retryDelay:@(0.5)];
+    } error:nil];
+
+    // The only check runs during the wait, so it must not mark the device unreachable yet.
+    [device _markDeviceAsUnreachableIfNeverSubscribed];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    XCTAssertNotEqual(device.state, MTRDeviceStateUnreachable);
+
+    // No further check is scheduled by the test; the device must still become unreachable after the wait.
+    __auto_type * becameUnreachable = [self expectationWithDescription:@"Device became unreachable after the Busy wait"];
+    __block BOOL fulfilled = NO;
+    delegate.onNotReachable = ^{
+        if (!fulfilled) {
+            fulfilled = YES;
+            [becameUnreachable fulfill];
+        }
+    };
+    [self waitForExpectations:@[ becameUnreachable ] timeout:5];
+    XCTAssertEqual(device.state, MTRDeviceStateUnreachable);
+
+    [controller shutdown];
+}
+
 - (void)_checkSupersededResubscriptionTimersWithThread:(BOOL)thread
                                  subscriptionPoolWidth:(NSInteger)poolWidth
                                 blockingMatterQueueFor:(NSTimeInterval)blockSeconds
