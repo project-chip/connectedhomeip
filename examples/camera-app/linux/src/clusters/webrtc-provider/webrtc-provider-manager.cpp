@@ -424,6 +424,19 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
         audioStreams = args.audioStreams.Value();
     }
 
+    // For a stream type a re-offer does not name, the session keeps using its current streams.
+    if (WebrtcTransport * existing = GetTransport(args.sessionId); existing != nullptr)
+    {
+        if (!args.videoStreams.HasValue())
+        {
+            videoStreams = existing->GetRequestArgs().videoStreams;
+        }
+        if (!args.audioStreams.HasValue())
+        {
+            audioStreams = existing->GetRequestArgs().audioStreams;
+        }
+    }
+
     // Set deprecated single-stream fields for backward compatibility
     // Use the first stream from the arrays if available
     if (!videoStreams.empty())
@@ -1362,10 +1375,15 @@ CHIP_ERROR WebRTCProviderManager::AcquireAudioVideoStreams(uint16_t sessionId)
         return CHIP_ERROR_INTERNAL;
     }
 
-    WebrtcTransport::RequestArgs args = transport->GetRequestArgs();
+    // A re-offer acquires the streams of its new RequestArgs, then releases those the session held before. Acquiring first
+    // keeps a stream that both offers use above 0 throughout.
+    WebrtcTransport::HeldStreams previous = transport->GetHeldStreams();
+    WebrtcTransport::RequestArgs args     = transport->GetRequestArgs();
 
-    return mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(args.audioStreams,
-                                                                                                args.videoStreams);
+    auto & avsmController = mCameraDevice->GetCameraAVStreamMgmtController();
+    ReturnErrorOnFailure(avsmController.OnTransportAcquireAudioVideoStreams(args.audioStreams, args.videoStreams));
+    transport->SetHeldStreams({ args.audioStreams, args.videoStreams });
+    return avsmController.OnTransportReleaseAudioVideoStreams(previous.audioStreams, previous.videoStreams);
 }
 
 CHIP_ERROR WebRTCProviderManager::ReleaseAudioVideoStreams(uint16_t sessionId)
@@ -1377,10 +1395,13 @@ CHIP_ERROR WebRTCProviderManager::ReleaseAudioVideoStreams(uint16_t sessionId)
         return CHIP_ERROR_INTERNAL;
     }
 
-    WebrtcTransport::RequestArgs args = transport->GetRequestArgs();
+    // Only the streams the session acquired are released. Releasing others would remove references that other sessions and
+    // transports hold.
+    WebrtcTransport::HeldStreams held = transport->GetHeldStreams();
+    transport->SetHeldStreams({});
 
-    return mCameraDevice->GetCameraAVStreamMgmtController().OnTransportReleaseAudioVideoStreams(args.audioStreams,
-                                                                                                args.videoStreams);
+    return mCameraDevice->GetCameraAVStreamMgmtController().OnTransportReleaseAudioVideoStreams(held.audioStreams,
+                                                                                                held.videoStreams);
 }
 
 void WebRTCProviderManager::StartConnectionTimer(uint16_t sessionId)
