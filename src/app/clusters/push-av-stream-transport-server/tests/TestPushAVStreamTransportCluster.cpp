@@ -16,6 +16,7 @@
  *    limitations under the License.
  */
 #include <map>
+#include <optional>
 #include <vector>
 
 #include <pw_unit_test/framework.h>
@@ -505,6 +506,7 @@ public:
                                            LoadedEndpointCallback callback) override
     {
         VerifyOrReturnError(endpointID != kUnprovisionedTLSEndpointID, CHIP_ERROR_NOT_FOUND);
+        VerifyOrReturnError(!failingEndpointID.has_value() || endpointID != *failingEndpointID, CHIP_ERROR_READ_FAILED);
         TlsClientManagement::Structs::TLSEndpointStruct::DecodableType endpoint;
         endpoint.endpointID = endpointID;
         endpoint.caid       = 0;
@@ -517,6 +519,9 @@ public:
     }
 
     static constexpr uint16_t kNoClientCertTLSEndpointID = 98;
+
+    // Loading this endpoint fails, as when its stored certificates cannot be read.
+    std::optional<uint16_t> failingEndpointID;
 };
 
 class TestPushAVStreamTransportServerLogic : public ::testing::Test
@@ -1074,6 +1079,41 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfModifiedTransportResto
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].GetTransportOptionsPtr()->TLSEndpointID, 1);
     EXPECT_EQ(mockDelegate.modifiedTLSEndpointIDs, (std::vector<uint16_t>{ 2, 1 }));
     EXPECT_EQ(mockDelegate.setTLSCertsCalls, 3);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[2], 0);
+}
+
+// The undo of a modification passes the delegate the previous options only with the previous TLS endpoint's certificates.
+// If those cannot be loaded, the undo is not attempted, because the delegate would combine the previous options with the
+// certificates of the endpoint the failed modification named.
+TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfModifiedTransportSkipsUndoWithoutPreviousCertificates)
+{
+    RecordingDelegate mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
+    uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+
+    mClusterTester.GetTestContext().StorageDelegate().SetRejectWrites(true);
+    tlsClientManagementDelegate.failingEndpointID = 1;
+
+    Testing::MockCommandHandler modifyHandler;
+    modifyHandler.SetFabricIndex(1);
+    ConcreteCommandPath kModifyPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::ModifyPushTransport::Id };
+    Commands::ModifyPushTransport::DecodableType modifyData;
+    modifyData.connectionID     = connectionID;
+    modifyData.transportOptions = MakeContinuousTransportOptions(2);
+    EXPECT_EQ(mServer.GetLogic().HandleModifyPushTransport(modifyHandler, kModifyPath, modifyData), std::nullopt);
+
+    EXPECT_EQ(modifyHandler.GetLastStatus().status.GetStatus(), Status::Failure);
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].GetTransportOptionsPtr()->TLSEndpointID, 1);
+    EXPECT_EQ(mockDelegate.modifiedTLSEndpointIDs, (std::vector<uint16_t>{ 2 }));
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[2], 0);
 }

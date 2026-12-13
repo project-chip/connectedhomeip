@@ -1530,12 +1530,17 @@ PushAvStreamTransportServerLogic::HandleModifyPushTransport(CommandHandler & han
             status = Status::Failure;                                               // Reflect storage failure
 
             // The delegate takes the certificates of the TLS endpoint that the options name before it modifies a transport.
-            LogErrorOnFailure(LoadTLSEndpointCertificates(fabricIndex, previousTLSEndpointID));
-            Status rollbackStatus = mDelegate->ModifyPushTransport(connectionID, *oldTransportOptionsPtr);
+            // Without them, the delegate would combine the previous options with the new endpoint's certificates, so the
+            // undo is not attempted.
+            CHIP_ERROR certErr    = LoadTLSEndpointCertificates(fabricIndex, previousTLSEndpointID);
+            Status rollbackStatus = (certErr == CHIP_NO_ERROR)
+                ? mDelegate->ModifyPushTransport(connectionID, *oldTransportOptionsPtr)
+                : Status::Failure;
             if (rollbackStatus != Status::Success)
             {
-                ChipLogError(Zcl, "HandleModifyPushTransport[ep=%d]: Delegate rollback failed: %u", mEndpointId,
-                             to_underlying(rollbackStatus));
+                ChipLogError(Zcl,
+                             "HandleModifyPushTransport[ep=%d]: Delegate rollback failed: %u, certificates: %" CHIP_ERROR_FORMAT,
+                             mEndpointId, to_underlying(rollbackStatus), certErr.Format());
             }
         }
         else
