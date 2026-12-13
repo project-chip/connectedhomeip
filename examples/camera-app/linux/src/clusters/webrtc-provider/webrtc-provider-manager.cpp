@@ -160,7 +160,7 @@ void WebRTCProviderManager::CloseConnection()
 
     // Clean up all the Webrtc Transports
     mWebrtcTransportMap.clear();
-    mSessionIdMap.clear();
+    mSessionCaseCallbacks.clear();
 }
 
 void WebRTCProviderManager::SetMediaController(MediaController * mediaController)
@@ -232,7 +232,6 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
     if (transport == nullptr)
     {
         mWebrtcTransportMap[args.sessionId]                            = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
-        mSessionIdMap[ScopedNodeId(args.peerNodeId, args.fabricIndex)] = args.sessionId;
         transport                                                      = mWebrtcTransportMap[args.sessionId].get();
         transport->SetCallbacks(
             [this](const std::string & sdp, SDPType type, const uint16_t sessionId) {
@@ -469,7 +468,6 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
     if (transport == nullptr)
     {
         mWebrtcTransportMap[args.sessionId]                            = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
-        mSessionIdMap[ScopedNodeId(args.peerNodeId, args.fabricIndex)] = args.sessionId;
         transport                                                      = mWebrtcTransportMap[args.sessionId].get();
         transport->SetCallbacks(
             [this](const std::string & sdp, SDPType type, const uint16_t sessionId) {
@@ -916,13 +914,7 @@ void WebRTCProviderManager::ScheduleOfferSend(uint16_t sessionId)
 
         transport->SetCommandType(WebrtcTransport::CommandType::kOffer);
 
-        // Attempt to find or establish a CASE session to the target PeerId.
-        CASESessionManager * caseSessionMgr = Server::GetInstance().GetCASESessionManager();
-        VerifyOrDie(caseSessionMgr != nullptr);
-
-        // WebRTC Answer requires a large payload session establishment.
-        caseSessionMgr->FindOrEstablishSession(args.peerId, &mOnConnectedCallback, &mOnConnectionFailureCallback,
-                                               TransportPayloadCapability::kLargePayload);
+        EstablishCaseSession(sessionId, args.peerId);
     });
 }
 
@@ -943,13 +935,7 @@ void WebRTCProviderManager::ScheduleAnswerSend(uint16_t sessionId)
 
         transport->SetCommandType(WebrtcTransport::CommandType::kAnswer);
 
-        // Attempt to find or establish a CASE session to the target PeerId.
-        CASESessionManager * caseSessionMgr = Server::GetInstance().GetCASESessionManager();
-        VerifyOrDie(caseSessionMgr != nullptr);
-
-        // WebRTC Answer requires a large payload session establishment.
-        caseSessionMgr->FindOrEstablishSession(peerId, &mOnConnectedCallback, &mOnConnectionFailureCallback,
-                                               TransportPayloadCapability::kLargePayload);
+        EstablishCaseSession(sessionId, peerId);
     });
 }
 
@@ -970,13 +956,7 @@ CHIP_ERROR WebRTCProviderManager::ScheduleEndSend(uint16_t sessionId)
 
         transport->SetCommandType(WebrtcTransport::CommandType::kEnd);
 
-        // Attempt to find or establish a CASE session to the target PeerId.
-        CASESessionManager * caseSessionMgr = Server::GetInstance().GetCASESessionManager();
-        VerifyOrDie(caseSessionMgr != nullptr);
-
-        // WebRTC Answer requires a large payload session establishment.
-        caseSessionMgr->FindOrEstablishSession(peerId, &mOnConnectedCallback, &mOnConnectionFailureCallback,
-                                               TransportPayloadCapability::kLargePayload);
+        EstablishCaseSession(sessionId, peerId);
     });
 }
 
@@ -997,37 +977,48 @@ void WebRTCProviderManager::ScheduleICECandidatesSend(uint16_t sessionId)
 
         transport->SetCommandType(WebrtcTransport::CommandType::kICECandidates);
 
-        // Attempt to find or establish a CASE session to the target PeerId.
-        CASESessionManager * caseSessionMgr = Server::GetInstance().GetCASESessionManager();
-        VerifyOrDie(caseSessionMgr != nullptr);
-
-        // WebRTC Answer requires a large payload session establishment.
-        caseSessionMgr->FindOrEstablishSession(peerId, &mOnConnectedCallback, &mOnConnectionFailureCallback,
-                                               TransportPayloadCapability::kLargePayload);
+        EstablishCaseSession(sessionId, peerId);
     });
+}
+
+void WebRTCProviderManager::EstablishCaseSession(uint16_t sessionId, const ScopedNodeId & peerId)
+{
+    auto & callbacks = mSessionCaseCallbacks[sessionId];
+    if (!callbacks)
+    {
+        callbacks = std::make_unique<SessionCaseCallbacks>(this, sessionId);
+    }
+
+    CASESessionManager * caseSessionMgr = Server::GetInstance().GetCASESessionManager();
+    VerifyOrDie(caseSessionMgr != nullptr);
+
+    // WebRTC commands carry SDP and candidate lists, so they need a large payload session.
+    caseSessionMgr->FindOrEstablishSession(peerId, &callbacks->onConnected, &callbacks->onConnectionFailure,
+                                           TransportPayloadCapability::kLargePayload);
 }
 
 void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::ExchangeManager & exchangeMgr,
                                               const SessionHandle & sessionHandle)
 {
-    WebRTCProviderManager * self = reinterpret_cast<WebRTCProviderManager *>(context);
-    VerifyOrReturn(self != nullptr, ChipLogError(Camera, "OnDeviceConnected:: context is null"));
+    auto * callbacks = static_cast<SessionCaseCallbacks *>(context);
+    VerifyOrReturn(callbacks != nullptr && callbacks->manager != nullptr,
+                   ChipLogError(Camera, "OnDeviceConnected:: context is null"));
+    // CleanupSession() below can destroy the callbacks, so their fields are copied first.
+    WebRTCProviderManager * self = callbacks->manager;
+    uint16_t sessionId           = callbacks->sessionId;
 
-    // Derive sessionId from sessionHandle by looking up the peer ScopedNodeId (NodeId + FabricIndex)
-    ScopedNodeId peerScopedNodeId = sessionHandle->GetPeer();
-    auto sessionIt                = self->mSessionIdMap.find(peerScopedNodeId);
-    if (sessionIt == self->mSessionIdMap.end())
-    {
-        ChipLogError(Camera, "OnDeviceConnected:: no session found for peer ScopedNodeId: [%d:" ChipLogFormatX64 "]",
-                     peerScopedNodeId.GetFabricIndex(), ChipLogValueX64(peerScopedNodeId.GetNodeId()));
-        return;
-    }
-
-    uint16_t sessionId          = sessionIt->second;
     WebrtcTransport * transport = self->GetTransport(sessionId);
     if (transport == nullptr)
     {
         ChipLogError(Camera, "OnDeviceConnected:: transport not found for sessionId: %u", sessionId);
+        return;
+    }
+
+    // The requestor accepts a command only if its session ID names a session whose peer and fabric are the sender of the
+    // command, so the command goes only to the session's own requestor.
+    if (sessionHandle->GetPeer() != transport->GetRequestArgs().peerId)
+    {
+        ChipLogError(Camera, "OnDeviceConnected:: CASE session peer is not the requestor of session %u", sessionId);
         return;
     }
 
@@ -1075,14 +1066,14 @@ void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::Exchang
 void WebRTCProviderManager::OnDeviceConnectionFailure(void * context, const ScopedNodeId & peerId, CHIP_ERROR err)
 {
     LogErrorOnFailure(err);
-    WebRTCProviderManager * self = reinterpret_cast<WebRTCProviderManager *>(context);
-    VerifyOrReturn(self != nullptr, ChipLogError(Camera, "OnDeviceConnectionFailure: context is null"));
+    auto * callbacks = static_cast<SessionCaseCallbacks *>(context);
+    VerifyOrReturn(callbacks != nullptr && callbacks->manager != nullptr,
+                   ChipLogError(Camera, "OnDeviceConnectionFailure: context is null"));
+    WebRTCProviderManager * self = callbacks->manager;
+    uint16_t sessionId           = callbacks->sessionId;
 
     // A session sending End has already stopped its media and is ended on the camera, so it is cleaned up as after a
     // delivered End. Otherwise a requestor that cannot be reached would keep the session and its streams allocated.
-    auto sessionIt = self->mSessionIdMap.find(peerId);
-    VerifyOrReturn(sessionIt != self->mSessionIdMap.end());
-    uint16_t sessionId          = sessionIt->second;
     WebrtcTransport * transport = self->GetTransport(sessionId);
     if (transport != nullptr && transport->IsEnding())
     {
@@ -1104,17 +1095,14 @@ void WebRTCProviderManager::CleanupSession(uint16_t sessionId)
     // cluster and update the reference counts.
     TEMPORARY_RETURN_IGNORED ReleaseAudioVideoStreams(sessionId);
 
-    // Capture args before cleanup in case the transport is invalidated
-    WebrtcTransport::RequestArgs args = transport->GetRequestArgs();
-
     // Unregister the transport from the media controller
     UnregisterWebrtcTransport(sessionId);
 
     // Close the peer connection
     transport->ClosePeerConnection();
 
-    // Remove from session maps
-    mSessionIdMap.erase(ScopedNodeId(args.peerNodeId, args.fabricIndex));
+    // Destroying the callbacks cancels a CASE setup still pending for this session.
+    mSessionCaseCallbacks.erase(sessionId);
 
     // Finally, remove and destroy the transport
     mWebrtcTransportMap.erase(sessionId);

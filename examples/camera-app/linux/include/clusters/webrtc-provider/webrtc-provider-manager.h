@@ -43,9 +43,7 @@ using WebRTCEndReasonEnum      = chip::app::Clusters::Globals::WebRTCEndReasonEn
 class WebRTCProviderManager : public Delegate
 {
 public:
-    WebRTCProviderManager() :
-        mOnConnectedCallback(OnDeviceConnected, this), mOnConnectionFailureCallback(OnDeviceConnectionFailure, this)
-    {}
+    WebRTCProviderManager() = default;
 
     ~WebRTCProviderManager() { CloseConnection(); };
 
@@ -157,12 +155,28 @@ private:
 
     WebrtcTransport * GetTransport(uint16_t sessionId);
 
-    chip::Callback::Callback<chip::OnDeviceConnected> mOnConnectedCallback;
-    chip::Callback::Callback<chip::OnDeviceConnectionFailure> mOnConnectionFailureCallback;
+    // The CASE callbacks of one session, with the session as their context. A requestor can have several sessions, and CASE
+    // setups to different requestors can overlap, so each session needs its own: queuing a Callback cancels its earlier
+    // registration. A later command of the same session does replace an earlier one still waiting for CASE, which is
+    // correct because the transport's pending command type is what is sent.
+    struct SessionCaseCallbacks
+    {
+        SessionCaseCallbacks(WebRTCProviderManager * aManager, uint16_t aSessionId) :
+            manager(aManager), sessionId(aSessionId), onConnected(OnDeviceConnected, this),
+            onConnectionFailure(OnDeviceConnectionFailure, this)
+        {}
+
+        WebRTCProviderManager * manager;
+        uint16_t sessionId;
+        chip::Callback::Callback<chip::OnDeviceConnected> onConnected;
+        chip::Callback::Callback<chip::OnDeviceConnectionFailure> onConnectionFailure;
+    };
+
+    // Finds or establishes a CASE session to the requestor, then sends the session's pending command.
+    void EstablishCaseSession(uint16_t sessionId, const chip::ScopedNodeId & peerId);
 
     std::unordered_map<uint16_t, std::unique_ptr<WebrtcTransport>> mWebrtcTransportMap;
-    // This is to retrieve the sessionIds for a given ScopedNodeId (NodeId + FabricIndex)
-    std::map<ScopedNodeId, uint16_t> mSessionIdMap;
+    std::unordered_map<uint16_t, std::unique_ptr<SessionCaseCallbacks>> mSessionCaseCallbacks;
 
     MediaController * mMediaController = nullptr;
 
