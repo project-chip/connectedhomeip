@@ -27,6 +27,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CIRQUE_ROOT = os.path.abspath(
@@ -34,9 +35,22 @@ CIRQUE_ROOT = os.path.abspath(
         SCRIPT_DIR, '..', '..', '..', '..', 'third_party', 'cirque', 'repo'
     )
 )
-for path in (SCRIPT_DIR, CIRQUE_ROOT):
-    if path not in sys.path:
-        sys.path.insert(0, path)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+# Insert CIRQUE_ROOT after any explicit PYTHONPATH entries so an explicit
+# override (e.g. a newer Cirque checkout) wins, while the bundled submodule
+# still takes precedence over an older cirque package in site-packages.
+if CIRQUE_ROOT not in sys.path:
+    env_paths = {
+        os.path.abspath(p)
+        for p in os.environ.get('PYTHONPATH', '').split(os.pathsep)
+        if p
+    }
+    insert_at = 0
+    for idx, entry in enumerate(sys.path):
+        if entry and os.path.abspath(entry) in env_paths:
+            insert_at = idx + 1
+    sys.path.insert(insert_at, CIRQUE_ROOT)
 
 from cirque.capabilities.pcapcapability import DLT_EN10MB, PcapWriter  # noqa: E402 isort:skip
 from cirque.pcap import flow_visualizer as fv  # noqa: E402 isort:skip
@@ -893,6 +907,65 @@ class MatterLogTest(unittest.TestCase):
             )
             res = matter_flow_plugin.matter_log_dissector(ev)
             self.assertEqual(res.stage, expected_stage, (step, initial_stage))
+
+    def test_command_stage_delegates_to_cirque_when_exported_and_falls_back(self):
+        with mock.patch.object(
+            fv,
+            'matter_command_stage',
+            return_value='DELEGATED_STAGE',
+            create=True,
+        ) as delegated:
+            stage = matter_flow_plugin._command_stage(
+                'ConnectNetwork',
+                current_stage='THREAD_PROVISIONED',
+                commissioning_step='WiFiNetworkEnable',
+            )
+        self.assertEqual(stage, 'DELEGATED_STAGE')
+        delegated.assert_called_once_with(
+            'ConnectNetwork',
+            commissioning_step='WiFiNetworkEnable',
+            current_stage='THREAD_PROVISIONED',
+        )
+
+        # Fallback path when cirque.pcap.flow_visualizer does not export matter_command_stage.
+        with mock.patch.object(fv, 'matter_command_stage', None, create=True):
+            self.assertEqual(
+                matter_flow_plugin._command_stage(
+                    'ConnectNetwork',
+                    current_stage='THREAD_PROVISIONED',
+                    commissioning_step='WiFiNetworkEnable',
+                ),
+                'WIFI_PROVISIONED',
+            )
+            self.assertEqual(
+                matter_flow_plugin._command_stage(
+                    'ConnectNetwork',
+                    current_stage='WIFI_PROVISIONED',
+                ),
+                'WIFI_PROVISIONED',
+            )
+            self.assertEqual(
+                matter_flow_plugin._command_stage('ArmFailSafe'),
+                'FAILSAFE_ARMED',
+            )
+            self.assertEqual(
+                matter_flow_plugin._command_stage('UnknownCommand'),
+                'CLUSTER_CONTROL',
+            )
+
+    def test_decode_matter_message_matches_typed_dict_contract(self):
+        allowed_keys = set(matter_flow_plugin.MatterMessageHeader.__annotations__)
+        required_keys = {'session_id', 'session_type', 'message_counter'}
+        for payload in (
+            SIGMA1 + bytes(8),
+            SIGMA2 + bytes(8),
+            struct.pack('<BHBI', 0x00, 0xEC5C, 0x00, 77) + bytes(16),
+            struct.pack('<BHBI', 0x00, 0, 0x00, 99) + struct.pack('<BBHHH', 0x10, 0x30, 7, 0x1234, 0x0000),
+        ):
+            msg = matter_flow_plugin.decode_matter_message(payload)
+            self.assertIsInstance(msg, dict)
+            self.assertTrue(required_keys.issubset(msg.keys()))
+            self.assertTrue(set(msg.keys()).issubset(allowed_keys))
 
 
 class CommissioningFlowEndToEndTest(unittest.TestCase):

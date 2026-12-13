@@ -47,8 +47,9 @@ from __future__ import annotations
 import os
 import re
 import struct
-from typing import Any
+from typing import Any, TypedDict
 
+from cirque.pcap import flow_visualizer as _cirque_flow_visualizer
 from cirque.pcap.flow_visualizer import FlowEvent
 from cirque.pcap.flow_visualizer import dissect_log_file as _cirque_dissect_log_file
 from cirque.pcap.flow_visualizer import list_log_files, matter_message_key
@@ -236,7 +237,29 @@ def matter_packet_dissector(event: FlowEvent) -> FlowEvent | None:
     return event
 
 
-def decode_matter_message(payload: bytes) -> dict[str, Any] | None:
+class _MatterMessageHeaderBase(TypedDict):
+    """Required fields of a decoded Matter message header (Matter Core spec 4.4)."""
+
+    session_id: int
+    session_type: int
+    message_counter: int
+
+
+class MatterMessageHeader(_MatterMessageHeaderBase, total=False):
+    """Decoded Matter message header fields (Matter Core spec 4.4)."""
+
+    src_node_id: str
+    dst_node_id: str
+    dst_group_id: int
+    truncated: bool
+    vendor_id: int
+    protocol_id: int
+    opcode: int
+    exchange_id: int
+    ack_counter: int
+
+
+def decode_matter_message(payload: bytes) -> MatterMessageHeader | None:
     """Decodes a Matter message header (Matter Core spec 4.4).
 
     For the unsecured session (session ID 0, unicast) the exchange header is
@@ -249,7 +272,7 @@ def decode_matter_message(payload: bytes) -> dict[str, Any] | None:
     if flags >> 4 or flags & 0x03 == 0x03 or sec_flags & 0x80:
         return None  # unknown version, reserved DSIZ or privacy-obfuscated
     session_type = sec_flags & 0x03
-    info: dict[str, Any] = {
+    info: MatterMessageHeader = {
         'session_id': session_id,
         'session_type': session_type,
         'message_counter': counter,
@@ -279,7 +302,8 @@ def decode_matter_message(payload: bytes) -> dict[str, Any] | None:
             info['vendor_id'] = struct.unpack_from('<H', payload, pos)[0]
             pos += 2
         info['protocol_id'] = struct.unpack_from('<H', payload, pos)[0]
-        info.update(opcode=opcode, exchange_id=exchange_id)
+        info['opcode'] = opcode
+        info['exchange_id'] = exchange_id
         if ex_flags & 0x02:
             info['ack_counter'] = struct.unpack_from('<I', payload, pos + 2)[0]
     except struct.error:  # Truncated capture: keep the fields decoded so far.
@@ -388,6 +412,13 @@ def _command_stage(
     current_stage: str | None = None,
     commissioning_step: str | None = None,
 ) -> str:
+    cirque_stage = getattr(_cirque_flow_visualizer, 'matter_command_stage', None)
+    if cirque_stage is not None:
+        return cirque_stage(
+            command,
+            commissioning_step=commissioning_step,
+            current_stage=current_stage,
+        )
     if command == 'ConnectNetwork':
         if commissioning_step in _CONNECT_STEP_STAGES:
             return _CONNECT_STEP_STAGES[commissioning_step]
