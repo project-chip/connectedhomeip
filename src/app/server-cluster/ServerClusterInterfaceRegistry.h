@@ -21,6 +21,7 @@
 #include <app/server-cluster/ServerClusterInterface.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 #include <cstdint>
@@ -43,8 +44,10 @@ struct ServerClusterRegistration
     /// whether it is registered without accessing the registry.
     ServerClusterRegistration * next;
 
-    constexpr ServerClusterRegistration(ServerClusterInterface & interface, ServerClusterRegistration * next_item = nullptr) :
-        serverClusterInterface(&interface), next(next_item)
+    constexpr ServerClusterRegistration(ServerClusterInterface & interface CHIP_LIFETIME_BOUND,
+                                        ServerClusterRegistration * next_item = nullptr) :
+        serverClusterInterface(&interface),
+        next(next_item)
     {}
     ServerClusterRegistration(ServerClusterRegistration && other) = default;
 

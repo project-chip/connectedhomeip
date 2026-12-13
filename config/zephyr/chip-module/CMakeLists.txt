@@ -138,6 +138,16 @@ if(CONFIG_CHIP)
     matter_add_gn_arg_string("zephyr_ar" ${CMAKE_AR})
     matter_add_gn_arg_string("zephyr_cc" ${CMAKE_C_COMPILER})
     matter_add_gn_arg_string("zephyr_cxx" ${CMAKE_CXX_COMPILER})
+    if(CMAKE_CXX_COMPILER_LAUNCHER)
+        list(JOIN CMAKE_CXX_COMPILER_LAUNCHER " " _matter_compiler_launcher)
+        matter_add_gn_arg_string("pw_command_launcher" ${_matter_compiler_launcher})
+        # Keep the absolute paths in the debug info so that the debugger finds the
+        # sources from any directory. With CCACHE_NOHASHDIR, these paths can be
+        # wrong: ccache can return an object compiled in another directory.
+        if(NOT DEFINED ENV{CCACHE_NOHASHDIR})
+            matter_add_gn_arg_bool("strip_absolute_paths_from_debug_symbols" FALSE)
+        endif()
+    endif()
 
     if(BOARD STREQUAL "native_sim")
         matter_add_gn_arg_string("target_cpu" "x86")
@@ -206,21 +216,6 @@ if(CONFIG_CHIP)
 
     include(${CHIP_ROOT}/config/zephyr/app/enable-gnu-std.cmake)
     chip_enable_gnu_std(chip)
-
-    # //src/data-model-providers/codedriven is a GN source_set and is not part of
-    # libCHIP.a, so the module compiles the code-driven provider itself.
-    if(CONFIG_CHIP_DATA_MODEL_CODEDRIVEN)
-        zephyr_library_named(chip_codedriven_data_model)
-        target_sources(chip_codedriven_data_model PRIVATE
-            ${CHIP_ROOT}/src/app/StorageDelegateWrapper.cpp
-            ${CHIP_ROOT}/src/app/server-cluster/ServerClusterInterfaceRegistry.cpp
-            ${CHIP_ROOT}/src/app/persistence/DefaultAttributePersistenceProvider.cpp
-            ${CHIP_ROOT}/src/data-model-providers/codedriven/CodeDrivenDataModelProvider.cpp
-            ${CHIP_ROOT}/src/data-model-providers/codedriven/endpoint/EndpointInterfaceRegistry.cpp
-            ${CHIP_ROOT}/src/data-model-providers/codedriven/endpoint/SpanEndpoint.cpp
-        )
-        target_link_libraries(chip_codedriven_data_model PRIVATE chip)
-    endif()
 
     if (CONFIG_CHIP_MALLOC_SYS_HEAP_OVERRIDE)
         target_link_options(chip INTERFACE

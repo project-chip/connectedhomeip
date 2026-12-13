@@ -15,6 +15,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+#include <map>
 #include <vector>
 
 #include <pw_unit_test/framework.h>
@@ -24,12 +25,17 @@
 #include <app/DefaultSafeAttributePersistenceProvider.h>
 #include <app/EventManagement.h>
 #include <app/InteractionModelEngine.h>
+#include <app/MessageDef/EventDataIB.h>
+#include <app/MessageDef/EventReportIB.h>
 #include <app/clusters/push-av-stream-transport-server/MigratePushAvStreamTransportServerStorage.h>
 #include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportCluster.h>
 #include <app/clusters/tls-client-management-server/TLSClientManagementCluster.h>
+#include <app/persistence/AttributePersistenceProvider.h>
 #include <app/server-cluster/testing/ClusterTester.h>
+#include <app/server-cluster/testing/FabricTestFixture.h>
 #include <app/server-cluster/testing/MockCommandHandler.h>
 #include <app/tests/AppTestContext.h>
+#include <credentials/FabricTable.h>
 #include <lib/core/Optional.h>
 #include <lib/core/StringBuilderAdapters.h>
 #include <lib/core/TLVDebug.h>
@@ -50,7 +56,7 @@ using namespace Clusters;
 using namespace Clusters::PushAvStreamTransport;
 
 static uint8_t gDebugEventBuffer[120];
-static uint8_t gInfoEventBuffer[120];
+static uint8_t gInfoEventBuffer[1024];
 static uint8_t gCritEventBuffer[120];
 static CircularEventBuffer gCircularEventBuffer[3];
 
@@ -73,17 +79,26 @@ public:
 
         EventManagement::CreateEventManagement(&GetExchangeManager(), std::size(logStorageResources), gCircularEventBuffer,
                                                logStorageResources, &mEventCounter);
+
+        ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR);
     }
 
     void TearDown() override
     {
+        mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+        ASSERT_EQ(mFabricHelper.TearDownTestFabric(mFabricIndex), CHIP_NO_ERROR);
         EventManagement::DestroyEventManagement();
         AppContext::TearDown();
     }
 
 protected:
     MonotonicallyIncreasingCounter<EventNumber> mEventCounter;
-    Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>(1) };
+    // Connections are fabric-scoped, so the cluster is tested against a commissioned test fabric.
+    FabricIndex mFabricIndex = 1;
+    chip::Testing::TestServerClusterContext mFabricContext; // provides storage for the test fabric
+    chip::Testing::FabricTestFixture mFabricHelper{ &mFabricContext.StorageDelegate() };
+    Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>(1),
+                                                   mFabricHelper.GetFabricTable() };
     chip::Testing::ClusterTester mClusterTester;
 };
 
@@ -106,17 +121,25 @@ public:
 
         EventManagement::CreateEventManagement(&GetExchangeManager(), std::size(logStorageResources), gCircularEventBuffer,
                                                logStorageResources, &mEventCounter);
+
+        ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR);
     }
 
     void TearDown() override
     {
+        mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+        ASSERT_EQ(mFabricHelper.TearDownTestFabric(mFabricIndex), CHIP_NO_ERROR);
         EventManagement::DestroyEventManagement();
         AppContext::TearDown();
     }
 
 protected:
     MonotonicallyIncreasingCounter<EventNumber> mEventCounter;
-    Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>() };
+    FabricIndex mFabricIndex = 1;
+    chip::Testing::TestServerClusterContext mFabricContext; // provides storage for the test fabric
+    chip::Testing::FabricTestFixture mFabricHelper{ &mFabricContext.StorageDelegate() };
+    Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>(),
+                                                   mFabricHelper.GetFabricTable() };
     chip::Testing::ClusterTester mClusterTester;
 };
 
@@ -158,11 +181,14 @@ public:
         return Status::Success;
     }
 
+    std::vector<uint16_t> deallocatedConnectionIds;
+
     Protocols::InteractionModel::Status DeallocatePushTransport(const uint16_t connectionID) override
     {
         pushavStreams.erase(std::remove_if(pushavStreams.begin(), pushavStreams.end(),
                                            [connectionID](const PushAvStream & stream) { return stream.id == connectionID; }),
                             pushavStreams.end());
+        deallocatedConnectionIds.push_back(connectionID);
         ChipLogProgress(Zcl, "Deallocated Push AV Stream with ID: %d", connectionID);
         return Status::Success;
     }
@@ -330,8 +356,10 @@ public:
     void SetTLSCerts(Tls::CertificateTable::BufferedClientCert & clientCertEntry,
                      Tls::CertificateTable::BufferedRootCert & rootCertEntry) override
     {
-        // No-op implementation for tests
+        setTLSCertsCalls++;
     }
+
+    int setTLSCertsCalls = 0;
 
     void SetPushAvStreamTransportServer(PushAvStreamTransportServer * server) override
     {
@@ -346,6 +374,26 @@ public:
 
 private:
     std::vector<Clusters::PushAvStreamTransport::PushAvStream> pushavStreams;
+};
+
+// Records SetTransportStatus calls and refuses deallocation, as a delegate does while a
+// transport is uploading.
+class BusyDeallocateDelegate : public TestPushAVStreamTransportDelegateImpl
+{
+public:
+    Protocols::InteractionModel::Status DeallocatePushTransport(const uint16_t connectionID) override
+    {
+        return Protocols::InteractionModel::Status::Busy;
+    }
+
+    Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
+                                                           TransportStatusEnum transportStatus) override
+    {
+        mSetStatusCalls.emplace_back(connectionIDList, transportStatus);
+        return TestPushAVStreamTransportDelegateImpl::SetTransportStatus(connectionIDList, transportStatus);
+    }
+
+    std::vector<std::pair<std::vector<uint16_t>, TransportStatusEnum>> mSetStatusCalls;
 };
 
 class TestTLSClientManagementDelegate : public TLSClientManagementDelegate
@@ -394,8 +442,14 @@ public:
     CHIP_ERROR MutateEndpointReferenceCount(EndpointId matterEndpoint, FabricIndex fabric, uint16_t endpointID,
                                             int8_t delta) override
     {
+        VerifyOrReturnError(endpointID != kUnprovisionedTLSEndpointID, CHIP_ERROR_NOT_FOUND);
+        referenceCounts[endpointID] += delta;
         return CHIP_NO_ERROR;
     }
+
+    static constexpr uint16_t kUnprovisionedTLSEndpointID = 99;
+
+    std::map<uint16_t, int> referenceCounts;
 };
 
 // Yields an endpoint whose ccdid is null. TlsClientManagement stores such an endpoint, since a null ccdid
@@ -414,6 +468,29 @@ public:
     }
 };
 
+// Reports the ReferenceCount recorded in referenceCounts, as a delegate that persists the count does. The endpoint
+// kNoClientCertTLSEndpointID is provisioned without a client certificate.
+class TestTLSClientManagementDelegateReportingCounts : public TestTLSClientManagementDelegate
+{
+public:
+    CHIP_ERROR FindProvisionedEndpointByID(EndpointId matterEndpoint, FabricIndex fabric, uint16_t endpointID,
+                                           LoadedEndpointCallback callback) override
+    {
+        VerifyOrReturnError(endpointID != kUnprovisionedTLSEndpointID, CHIP_ERROR_NOT_FOUND);
+        TlsClientManagement::Structs::TLSEndpointStruct::DecodableType endpoint;
+        endpoint.endpointID = endpointID;
+        endpoint.caid       = 0;
+        if (endpointID != kNoClientCertTLSEndpointID)
+        {
+            endpoint.ccdid.SetNonNull(1);
+        }
+        endpoint.referenceCount = static_cast<uint8_t>(referenceCounts[endpointID]);
+        return callback(endpoint);
+    }
+
+    static constexpr uint16_t kNoClientCertTLSEndpointID = 98;
+};
+
 class TestPushAVStreamTransportServerLogic : public ::testing::Test
 {
 public:
@@ -422,8 +499,19 @@ public:
     static void SetUpTestSuite() { ASSERT_EQ(Platform::MemoryInit(), CHIP_NO_ERROR); }
     static void TearDownTestSuite() { Platform::MemoryShutdown(); }
 
+    void SetUp() override { ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR); }
+    void TearDown() override
+    {
+        mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+        ASSERT_EQ(mFabricHelper.TearDownTestFabric(mFabricIndex), CHIP_NO_ERROR);
+    }
+
 protected:
-    PushAvStreamTransportServer mServer{ 1, BitFlags<Feature>(1) };
+    // Connections are fabric-scoped, so the cluster is tested against a commissioned test fabric.
+    FabricIndex mFabricIndex = 1;
+    chip::Testing::TestServerClusterContext mFabricContext; // provides storage for the test fabric
+    chip::Testing::FabricTestFixture mFabricHelper{ &mFabricContext.StorageDelegate() };
+    PushAvStreamTransportServer mServer{ 1, BitFlags<Feature>(1), mFabricHelper.GetFabricTable() };
     chip::Testing::ClusterTester mClusterTester;
 };
 
@@ -483,6 +571,596 @@ TEST_F(TestPushAVStreamTransportServerLogic, AllocatePushTransportRejectsEndpoin
     const auto & status = commandHandler.GetStatuses()[0].status;
     ASSERT_TRUE(status.GetClusterSpecificCode().has_value());
     EXPECT_EQ(status.GetClusterSpecificCode().value(), to_underlying(StatusCodeEnum::kInvalidTLSEndpoint));
+}
+
+// Removing a fabric deallocates only that fabric's connections; other fabrics' connections survive.
+TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedDeallocatesConnections)
+{
+    chip::Testing::TestServerClusterContext context;
+    chip::Testing::FabricTestFixture fabricHelper{ &context.StorageDelegate() };
+
+    FabricIndex fabric1 = 1;
+    ASSERT_EQ(fabricHelper.SetUpTestFabric(fabric1), CHIP_NO_ERROR);
+    FabricIndex fabric2 = 2;
+    ASSERT_EQ(fabricHelper.AddAdditionalTestFabric(fabric2), CHIP_NO_ERROR);
+
+    PushAvStreamTransportServer server(1, BitFlags<Feature>(1), fabricHelper.GetFabricTable());
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
+
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    ContainerOptionsStruct containerOptions;
+    TransportTriggerOptionsDecodableStruct triggerOptions;
+    TransportOptionsDecodableStruct transportOptions;
+
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+    cmafContainerOptions.metadataEnabled.ClearValue();
+
+    containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+
+    triggerOptions.triggerType = TransportTriggerTypeEnum::kContinuous;
+
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID    = 1;
+    transportOptions.url              = Span(url.data(), url.size());
+    transportOptions.triggerOptions   = triggerOptions;
+    transportOptions.containerOptions = containerOptions;
+    transportOptions.expiryTime.ClearValue();
+
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    server.GetLogic().SetDelegate(&mockDelegate);
+    server.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(server.Init(), CHIP_NO_ERROR);
+
+    Testing::MockCommandHandler commandHandler;
+    ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = transportOptions;
+
+    commandHandler.SetFabricIndex(fabric1);
+    EXPECT_EQ(server.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
+    commandHandler.SetFabricIndex(fabric2);
+    EXPECT_EQ(server.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
+
+    ASSERT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 2);
+    uint16_t fabric1ConnectionID = server.GetLogic().mCurrentConnections[0].connectionID;
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 2);
+
+    // Removing fabric1 fires OnFabricRemoved: fabric1's connection is deallocated, fabric2's remains.
+    EXPECT_EQ(fabricHelper.GetFabricTable().Delete(fabric1), CHIP_NO_ERROR);
+
+    ASSERT_EQ(mockDelegate.deallocatedConnectionIds.size(), (size_t) 1);
+    EXPECT_EQ(mockDelegate.deallocatedConnectionIds[0], fabric1ConnectionID);
+
+    ASSERT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 1);
+    EXPECT_EQ(server.GetLogic().mCurrentConnections[0].GetFabricIndex(), fabric2);
+
+    // TLS Client Management deletes fabric1's TLS endpoints with the fabric, so the removed connection does not release
+    // its reference. The mock counts per endpoint ID, which both fabrics use.
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 2);
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_EQ(fabricHelper.TearDownTestFabric(fabric2), CHIP_NO_ERROR);
+}
+
+// Persisting CurrentConnections to storage, with writes failing on demand.
+class FailWritesAttributePersistenceProvider : public AttributePersistenceProvider
+{
+public:
+    FailWritesAttributePersistenceProvider(AttributePersistenceProvider & backing) : mBacking(backing) {}
+
+    void FailWrites(bool enabled) { mFailWrites = enabled; }
+
+    CHIP_ERROR WriteValue(const ConcreteAttributePath & aPath, const ByteSpan & aValue) override
+    {
+        VerifyOrReturnError(!mFailWrites, CHIP_ERROR_WRITE_FAILED);
+        return mBacking.WriteValue(aPath, aValue);
+    }
+
+    CHIP_ERROR ReadValue(const ConcreteAttributePath & aPath, MutableByteSpan & aValue) override
+    {
+        return mBacking.ReadValue(aPath, aValue);
+    }
+
+private:
+    AttributePersistenceProvider & mBacking;
+    bool mFailWrites = false;
+};
+
+// A storage failure while persisting a fabric removal keeps the connection evicted instead of
+// restoring an entry whose fabric is gone, and a restart drops the stale entry from storage.
+TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedKeepsConnectionEvictedOnStoreFailure)
+{
+    chip::Testing::TestServerClusterContext context;
+    chip::Testing::FabricTestFixture fabricHelper{ &context.StorageDelegate() };
+
+    FabricIndex fabric1 = 1;
+    ASSERT_EQ(fabricHelper.SetUpTestFabric(fabric1), CHIP_NO_ERROR);
+
+    FailWritesAttributePersistenceProvider failingProvider(context.AttributePersistenceProvider());
+    app::ServerClusterContext failingContext{ context.Get().provider, context.Get().storage, failingProvider,
+                                              context.Get().interactionContext };
+
+    PushAvStreamTransportServer server(1, BitFlags<Feature>(1), fabricHelper.GetFabricTable());
+    ASSERT_EQ(server.Startup(failingContext), CHIP_NO_ERROR);
+
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    ContainerOptionsStruct containerOptions;
+    TransportTriggerOptionsDecodableStruct triggerOptions;
+    TransportOptionsDecodableStruct transportOptions;
+
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+    cmafContainerOptions.metadataEnabled.ClearValue();
+
+    containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+
+    triggerOptions.triggerType = TransportTriggerTypeEnum::kContinuous;
+
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID    = 1;
+    transportOptions.url              = Span(url.data(), url.size());
+    transportOptions.triggerOptions   = triggerOptions;
+    transportOptions.containerOptions = containerOptions;
+    transportOptions.expiryTime.ClearValue();
+
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    server.GetLogic().SetDelegate(&mockDelegate);
+    server.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(server.Init(), CHIP_NO_ERROR);
+
+    Testing::MockCommandHandler commandHandler;
+    ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = transportOptions;
+
+    commandHandler.SetFabricIndex(fabric1);
+    EXPECT_EQ(server.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
+    ASSERT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 1);
+
+    failingProvider.FailWrites(true);
+
+    EXPECT_EQ(fabricHelper.GetFabricTable().Delete(fabric1), CHIP_NO_ERROR);
+
+    ASSERT_EQ(mockDelegate.deallocatedConnectionIds.size(), (size_t) 1);
+    // The storage write fails, but the entry must stay evicted rather than being restored.
+    EXPECT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 0);
+
+    // Simulate a restart with failing storage writes: the stale entry is loaded, dropped by the
+    // filter, and stays evicted even though persisting the corrected list fails.
+    failingProvider.FailWrites(true);
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    PushAvStreamTransportServer restartedServer(1, BitFlags<Feature>(1), fabricHelper.GetFabricTable());
+    ASSERT_EQ(restartedServer.Startup(failingContext), CHIP_NO_ERROR);
+    restartedServer.GetLogic().SetDelegate(&mockDelegate);
+    restartedServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(restartedServer.Init(), CHIP_NO_ERROR);
+    EXPECT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
+
+    // With writes working again, a subsequent load drops the stale entry still in storage and
+    // corrects the persisted list.
+    failingProvider.FailWrites(false);
+    EXPECT_EQ(restartedServer.Init(), CHIP_NO_ERROR);
+    EXPECT_EQ(restartedServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
+
+    restartedServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_EQ(fabricHelper.TearDownTestFabric(fabric1), CHIP_NO_ERROR);
+}
+
+// A delegate that refuses deallocation (Busy) still gets its transports set inactive, and the
+// removed fabric's entries are torn down.
+TEST_F(TestPushAVStreamTransportServerLogic, TestFabricRemovedSetsTransportInactiveWhenDeallocateBusy)
+{
+    chip::Testing::TestServerClusterContext context;
+    chip::Testing::FabricTestFixture fabricHelper{ &context.StorageDelegate() };
+
+    FabricIndex fabric1 = 1;
+    ASSERT_EQ(fabricHelper.SetUpTestFabric(fabric1), CHIP_NO_ERROR);
+
+    BusyDeallocateDelegate busyDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+
+    PushAvStreamTransportServer server(1, BitFlags<Feature>(1), fabricHelper.GetFabricTable());
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
+    server.GetLogic().SetDelegate(&busyDelegate);
+    server.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(server.Init(), CHIP_NO_ERROR);
+
+    Testing::MockCommandHandler commandHandler;
+    ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType commandData;
+
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    ContainerOptionsStruct containerOptions;
+    TransportTriggerOptionsDecodableStruct triggerOptions;
+    TransportOptionsDecodableStruct transportOptions;
+
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+    cmafContainerOptions.metadataEnabled.ClearValue();
+
+    containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+
+    triggerOptions.triggerType = TransportTriggerTypeEnum::kContinuous;
+
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID    = 1;
+    transportOptions.url              = Span(url.data(), url.size());
+    transportOptions.triggerOptions   = triggerOptions;
+    transportOptions.containerOptions = containerOptions;
+    transportOptions.expiryTime.ClearValue();
+
+    commandData.transportOptions = transportOptions;
+
+    commandHandler.SetFabricIndex(fabric1);
+    EXPECT_EQ(server.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
+    ASSERT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 1);
+    uint16_t connectionID = server.GetLogic().mCurrentConnections[0].connectionID;
+
+    EXPECT_EQ(fabricHelper.GetFabricTable().Delete(fabric1), CHIP_NO_ERROR);
+
+    // The upload is stopped before deallocation is attempted.
+    ASSERT_EQ(busyDelegate.mSetStatusCalls.size(), (size_t) 1);
+    EXPECT_EQ(busyDelegate.mSetStatusCalls[0].second, TransportStatusEnum::kInactive);
+    EXPECT_EQ(busyDelegate.mSetStatusCalls[0].first, std::vector<uint16_t>({ connectionID }));
+
+    // The entry is removed even though the delegate returned Busy.
+    EXPECT_EQ(server.GetLogic().mCurrentConnections.size(), (size_t) 0);
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_EQ(fabricHelper.TearDownTestFabric(fabric1), CHIP_NO_ERROR);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, TransportsHoldReferenceOnTLSEndpoint)
+{
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    ContainerOptionsStruct containerOptions;
+    TransportTriggerOptionsDecodableStruct triggerOptions;
+    TransportOptionsDecodableStruct transportOptions;
+
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+    cmafContainerOptions.metadataEnabled.ClearValue();
+
+    containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+
+    triggerOptions.triggerType = TransportTriggerTypeEnum::kContinuous;
+
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID    = 1;
+    transportOptions.url              = Span(url.data(), url.size());
+    transportOptions.triggerOptions   = triggerOptions;
+    transportOptions.containerOptions = containerOptions;
+    transportOptions.expiryTime.ClearValue();
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    Testing::MockCommandHandler allocateHandler;
+    allocateHandler.SetFabricIndex(1);
+    ConcreteCommandPath kAllocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType allocateData;
+    allocateData.transportOptions = transportOptions;
+
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(allocateHandler, kAllocatePath, allocateData), std::nullopt);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
+    uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
+
+    ConcreteCommandPath kModifyPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::ModifyPushTransport::Id };
+
+    // Moving the transport to an unprovisioned TLS endpoint is rejected and keeps the existing reference.
+    {
+        Testing::MockCommandHandler modifyHandler;
+        modifyHandler.SetFabricIndex(1);
+        Commands::ModifyPushTransport::DecodableType modifyData;
+        modifyData.connectionID                   = connectionID;
+        modifyData.transportOptions               = transportOptions;
+        modifyData.transportOptions.TLSEndpointID = TestTLSClientManagementDelegate::kUnprovisionedTLSEndpointID;
+
+        EXPECT_EQ(mServer.GetLogic().HandleModifyPushTransport(modifyHandler, kModifyPath, modifyData), std::nullopt);
+        const auto & status = modifyHandler.GetLastStatus().status;
+        ASSERT_TRUE(status.GetClusterSpecificCode().has_value());
+        EXPECT_EQ(status.GetClusterSpecificCode().value(), to_underlying(StatusCodeEnum::kInvalidTLSEndpoint));
+        EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].GetTransportOptionsPtr()->TLSEndpointID, 1);
+        EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
+    }
+
+    // Moving the transport to another provisioned TLS endpoint moves the reference.
+    {
+        Testing::MockCommandHandler modifyHandler;
+        modifyHandler.SetFabricIndex(1);
+        Commands::ModifyPushTransport::DecodableType modifyData;
+        modifyData.connectionID                   = connectionID;
+        modifyData.transportOptions               = transportOptions;
+        modifyData.transportOptions.TLSEndpointID = 2;
+
+        EXPECT_EQ(mServer.GetLogic().HandleModifyPushTransport(modifyHandler, kModifyPath, modifyData), std::nullopt);
+        EXPECT_TRUE(modifyHandler.GetLastStatus().status.IsSuccess());
+        EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].GetTransportOptionsPtr()->TLSEndpointID, 2);
+        EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 0);
+        EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[2], 1);
+    }
+
+    Testing::MockCommandHandler deallocateHandler;
+    deallocateHandler.SetFabricIndex(1);
+    ConcreteCommandPath kDeallocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::DeallocatePushTransport::Id };
+    Commands::DeallocatePushTransport::DecodableType deallocateData;
+    deallocateData.connectionID = connectionID;
+
+    EXPECT_EQ(mServer.GetLogic().HandleDeallocatePushTransport(deallocateHandler, kDeallocatePath, deallocateData), std::nullopt);
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[2], 0);
+}
+
+// Options for a continuous CMAF transport that uses tlsEndpointID. The strings are literals, so the options stay valid.
+static TransportOptionsDecodableStruct MakeContinuousTransportOptions(uint16_t tlsEndpointID)
+{
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(CharSpan::fromCharString("video"));
+
+    ContainerOptionsStruct containerOptions;
+    containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+
+    TransportTriggerOptionsDecodableStruct triggerOptions;
+    triggerOptions.triggerType = TransportTriggerTypeEnum::kContinuous;
+
+    TransportOptionsDecodableStruct transportOptions;
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID    = tlsEndpointID;
+    transportOptions.url              = CharSpan::fromCharString("https://192.168.1.100:554/stream/");
+    transportOptions.triggerOptions   = triggerOptions;
+    transportOptions.containerOptions = containerOptions;
+    return transportOptions;
+}
+
+// Allocates a continuous CMAF transport for fabric 1 that uses tlsEndpointID.
+static void AllocateTransportUsingTLSEndpoint(PushAvStreamTransportServer & server, uint16_t tlsEndpointID)
+{
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = MakeContinuousTransportOptions(tlsEndpointID);
+
+    Testing::MockCommandHandler handler;
+    handler.SetFabricIndex(1);
+    ConcreteCommandPath kAllocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    EXPECT_EQ(server.GetLogic().HandleAllocatePushTransport(handler, kAllocatePath, commandData), std::nullopt);
+    EXPECT_TRUE(handler.HasResponse());
+}
+
+// The expiry timer removes the transport through the same path as DeallocatePushTransport and releases the reference.
+TEST_F(TestPushAVStreamTransportServerLogic, ExpiredTransportReleasesTLSEndpointReference)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
+
+    PushAvStreamTransportServerLogic::PushAVStreamTransportDeallocateCallbackContext context{
+        &mServer.GetLogic(), mServer.GetLogic().mCurrentConnections[0].connectionID
+    };
+    PushAvStreamTransportServerLogic::PushAVStreamTransportDeallocateCallback(nullptr, &context);
+
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 0);
+}
+
+// A transport whose connection cannot be stored is not allocated, so it must not keep its reference.
+TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfNewTransportReleasesTLSEndpointReference)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    mClusterTester.GetTestContext().StorageDelegate().SetRejectWrites(true);
+
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = MakeContinuousTransportOptions(1);
+    Testing::MockCommandHandler handler;
+    handler.SetFabricIndex(1);
+    ConcreteCommandPath kAllocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(handler, kAllocatePath, commandData), std::nullopt);
+
+    EXPECT_FALSE(handler.HasResponse());
+    ASSERT_TRUE(handler.HasStatus());
+    EXPECT_FALSE(handler.GetLastStatus().status.IsSuccess());
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 0);
+}
+
+// The two tests below cover upgrading from firmware that did not count push transports in the ReferenceCount of their
+// TLS endpoint. That firmware persisted CurrentConnections, but the TLS endpoints those transports use kept a stored
+// ReferenceCount of 0. The first boot of the upgraded firmware must give the restored transports their references, and
+// later boots must not add them again.
+
+TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_RestoredTransportsTakeReferences)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 2);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 3);
+
+    // Recreate the state the earlier firmware left behind: the transports are stored, but their TLS endpoints count no
+    // references.
+    tlsClientManagementDelegate.referenceCounts.clear();
+
+    // First boot of the upgraded firmware: CurrentConnections is loaded from storage.
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 3);
+
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 2);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[2], 1);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_LaterBootsKeepReferenceCounts)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
+
+    // Once the counts are correct, booting again (including attaching the TLS delegate again) adds nothing.
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
+
+    // Counts are only raised: references beyond this cluster's transports, held by other users of the endpoint, are kept.
+    tlsClientManagementDelegate.referenceCounts[1] = 3;
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 3);
+}
+
+// Connections loaded from storage are not bounded by this build's CHIP_CONFIG_MAX_NUM_PUSH_TRANSPORTS, so the deficit can
+// be larger than the INT8_MAX delta one MutateEndpointReferenceCount() call takes.
+TEST_F(TestPushAVStreamTransportServerLogic, UpgradeFromUncountedFirmware_RaisesDeficitAboveInt8Max)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
+
+    constexpr size_t kConnectionCount             = INT8_MAX + 3;
+    const TransportConfigurationStorage allocated = mServer.GetLogic().mCurrentConnections[0];
+    for (size_t i = 1; i < kConnectionCount; ++i)
+    {
+        TransportConfigurationStorage connection = allocated;
+        connection.connectionID                  = static_cast<uint16_t>(allocated.connectionID + i);
+        mServer.GetLogic().mCurrentConnections.push_back(connection);
+    }
+    tlsClientManagementDelegate.referenceCounts.clear();
+
+    // Setting the TLS delegate runs the same reconciliation as a boot.
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], static_cast<int>(kConnectionCount));
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, ModifyPushTransportChecksTLSEndpointAndReloadsCertificates)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
+    uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+    EXPECT_EQ(mockDelegate.setTLSCertsCalls, 1);
+
+    ConcreteCommandPath kModifyPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::ModifyPushTransport::Id };
+    constexpr uint16_t kNoClientCertEndpoint = TestTLSClientManagementDelegateReportingCounts::kNoClientCertTLSEndpointID;
+
+    // A TLS endpoint without a client certificate is rejected, as AllocatePushTransport rejects it, and nothing changes.
+    {
+        Testing::MockCommandHandler modifyHandler;
+        modifyHandler.SetFabricIndex(1);
+        Commands::ModifyPushTransport::DecodableType modifyData;
+        modifyData.connectionID     = connectionID;
+        modifyData.transportOptions = MakeContinuousTransportOptions(kNoClientCertEndpoint);
+
+        EXPECT_EQ(mServer.GetLogic().HandleModifyPushTransport(modifyHandler, kModifyPath, modifyData), std::nullopt);
+        const auto & status = modifyHandler.GetLastStatus().status;
+        ASSERT_TRUE(status.GetClusterSpecificCode().has_value());
+        EXPECT_EQ(status.GetClusterSpecificCode().value(), to_underlying(StatusCodeEnum::kInvalidTLSEndpoint));
+        EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].GetTransportOptionsPtr()->TLSEndpointID, 1);
+        EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 1);
+        EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[kNoClientCertEndpoint], 0);
+    }
+
+    // A valid TLS endpoint's certificates are passed to the delegate again, so the transport uses the new endpoint's.
+    {
+        Testing::MockCommandHandler modifyHandler;
+        modifyHandler.SetFabricIndex(1);
+        Commands::ModifyPushTransport::DecodableType modifyData;
+        modifyData.connectionID     = connectionID;
+        modifyData.transportOptions = MakeContinuousTransportOptions(2);
+
+        EXPECT_EQ(mServer.GetLogic().HandleModifyPushTransport(modifyHandler, kModifyPath, modifyData), std::nullopt);
+        EXPECT_TRUE(modifyHandler.GetLastStatus().status.IsSuccess());
+        EXPECT_EQ(mockDelegate.setTLSCertsCalls, 2);
+        EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].GetTransportOptionsPtr()->TLSEndpointID, 2);
+    }
 }
 
 TEST_F(TestPushAVStreamTransportServerLogic, TestTransportOptionsConstraints)
@@ -1903,7 +2581,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(zonesList));
+        updateData.motionZones.SetNonNull(zonesList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -1949,7 +2627,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(noSensDecodedList));
+        updateData.motionZones.SetNonNull(noSensDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -1993,7 +2671,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(updateDecodedList));
+        updateData.motionZones.SetNonNull(updateDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2040,7 +2718,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::NullNullable);
+        updateData.motionZones.SetNull();
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2257,7 +2935,7 @@ TEST_F(MockEventLoggingNoPerZoneSensitivity, Test_AllocateTransport_UpdateMotion
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(sensDecodedList));
+        updateData.motionZones.SetNonNull(sensDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2293,7 +2971,7 @@ TEST_F(MockEventLoggingNoPerZoneSensitivity, Test_AllocateTransport_UpdateMotion
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(updateDecodedList));
+        updateData.motionZones.SetNonNull(updateDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2446,6 +3124,236 @@ TEST_F(TestPushAVStreamTransportServerLogic, MigrationTest_LegacyCurrentConnecti
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].connectionID, allocatedConnectionID);
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+namespace {
+
+template <typename DecodableEventType>
+CHIP_ERROR ReadLatestLoggedInfoEvent(EventHeader & outHeader, DecodableEventType & outEvent)
+{
+    TLV::TLVReader reader;
+    CircularEventBufferWrapper bufWrapper;
+    ReturnErrorOnFailure(EventManagement::GetInstance().GetEventReader(reader, PriorityLevel::Info, &bufWrapper));
+
+    bool found = false;
+    while (reader.Next() == CHIP_NO_ERROR)
+    {
+        TLV::TLVReader itemReader(reader);
+        EventReportIB::Parser reportParser;
+        ReturnErrorOnFailure(reportParser.Init(itemReader));
+
+        EventDataIB::Parser dataParser;
+        ReturnErrorOnFailure(reportParser.GetEventData(&dataParser));
+
+        EventHeader header;
+        ReturnErrorOnFailure(dataParser.DecodeEventHeader(header));
+        if (header.mPath.mClusterId == Clusters::PushAvStreamTransport::Id &&
+            header.mPath.mEventId == DecodableEventType::GetEventId())
+        {
+            TLV::TLVReader dataReader;
+            ReturnErrorOnFailure(dataParser.GetData(&dataReader));
+            DecodableEventType candidate;
+            ReturnErrorOnFailure(DataModel::Decode(dataReader, candidate));
+            outEvent  = candidate;
+            outHeader = header;
+            found     = true;
+        }
+    }
+
+    return found ? CHIP_NO_ERROR : CHIP_ERROR_NOT_FOUND;
+}
+
+} // namespace
+
+TEST_F(MockEventLogging, NotifyTransportEventsReportResolvedSessionAndActivationReasonConformance)
+{
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+
+    TransportOptionsDecodableStruct transportOptions;
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID                  = 1;
+    transportOptions.url                            = Span(url.data(), url.size());
+    transportOptions.triggerOptions.triggerType     = TransportTriggerTypeEnum::kContinuous;
+    transportOptions.containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    transportOptions.containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+    transportOptions.expiryTime.ClearValue();
+
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(1);
+    ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = transportOptions;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.SetDelegate(&mockDelegate);
+    mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), static_cast<size_t>(1));
+    const uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+
+    // 1. Without a supplied session number, NotifyTransportStarted uses delegate's GetCMAFSessionNumber() (connectionID + 2000)
+    //    and retains ActivationReason when TriggerType == kCommand (rejecting missing ActivationReason for kCommand).
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional),
+              Status::ConstraintError);
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand,
+                                             MakeOptional(TriggerActivationReasonEnum::kUserInitiated)),
+              Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportBegin::DecodableType beginEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, beginEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(beginEvent.connectionID, connectionID);
+        EXPECT_EQ(beginEvent.triggerType, TransportTriggerTypeEnum::kCommand);
+        ASSERT_TRUE(beginEvent.activationReason.HasValue());
+        EXPECT_EQ(beginEvent.activationReason.Value(), TriggerActivationReasonEnum::kUserInitiated);
+        ASSERT_TRUE(beginEvent.containerType.HasValue());
+        EXPECT_EQ(beginEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), static_cast<uint64_t>(connectionID) + 2000u);
+    }
+
+    // 2. With a supplied session number and TriggerType != kCommand, NotifyTransportStarted overrides the delegate's session
+    //    number and omits ActivationReason per Matter spec conformance (TriggerType == Command).
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kMotion,
+                                             MakeOptional(TriggerActivationReasonEnum::kAutomation),
+                                             MakeOptional(static_cast<uint64_t>(7))),
+              Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportBegin::DecodableType beginEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, beginEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(beginEvent.connectionID, connectionID);
+        EXPECT_EQ(beginEvent.triggerType, TransportTriggerTypeEnum::kMotion);
+        EXPECT_FALSE(beginEvent.activationReason.HasValue());
+        ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), 7u);
+    }
+
+    // 3. NotifyTransportStopped uses delegate's session number when omitted, and the supplied session number when provided.
+    EXPECT_EQ(mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kMotion), Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportEnd::DecodableType endEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, endEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(endEvent.connectionID, connectionID);
+        ASSERT_TRUE(endEvent.containerType.HasValue());
+        EXPECT_EQ(endEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), static_cast<uint64_t>(connectionID) + 2000u);
+    }
+
+    EXPECT_EQ(
+        mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kMotion, MakeOptional(static_cast<uint64_t>(7))),
+        Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportEnd::DecodableType endEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, endEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(endEvent.connectionID, connectionID);
+        ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), 7u);
+    }
+}
+
+TEST_F(MockEventLogging, NotifyTransportStoppedAfterDeallocationEmitsSuppliedCMAFSessionNumber)
+{
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+
+    TransportOptionsDecodableStruct transportOptions;
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID              = 1;
+    transportOptions.url                        = Span(url.data(), url.size());
+    transportOptions.triggerOptions.triggerType = TransportTriggerTypeEnum::kCommand;
+    transportOptions.triggerOptions.maxPreRollLen.SetValue(1000);
+    transportOptions.containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    transportOptions.containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+    transportOptions.expiryTime.ClearValue();
+
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(1);
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.SetDelegate(&mockDelegate);
+    mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    ConcreteCommandPath allocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType allocateData;
+    allocateData.transportOptions = transportOptions;
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, allocatePath, allocateData), std::nullopt);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), static_cast<size_t>(1));
+    const uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+
+    ConcreteCommandPath deallocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::DeallocatePushTransport::Id };
+    Commands::DeallocatePushTransport::DecodableType deallocateData;
+    deallocateData.connectionID = connectionID;
+    EXPECT_EQ(mServer.GetLogic().HandleDeallocatePushTransport(commandHandler, deallocatePath, deallocateData), std::nullopt);
+    ASSERT_TRUE(mServer.GetLogic().mCurrentConnections.empty());
+
+    // Without a supplied CMAFSessionNumber, unknown/removed connections still return NotFound.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional), Status::NotFound);
+    EXPECT_EQ(mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kCommand), Status::NotFound);
+
+    // When a stop notification queued before synchronous deallocation runs afterward with its recorded CMAFSessionNumber,
+    // PushTransportEnd is still logged with that session number.
+    EXPECT_EQ(
+        mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kCommand, MakeOptional(static_cast<uint64_t>(3))),
+        Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportEnd::DecodableType endEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, endEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(endEvent.connectionID, connectionID);
+        ASSERT_TRUE(endEvent.containerType.HasValue());
+        EXPECT_EQ(endEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), 3u);
+    }
+
+    // A Command start notification queued before deallocation still requires ActivationReason.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional,
+                                             MakeOptional(static_cast<uint64_t>(3))),
+              Status::ConstraintError);
+
+    // A start notification queued before the deallocation also runs afterward with its recorded CMAFSessionNumber.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand,
+                                             MakeOptional(TriggerActivationReasonEnum::kUserInitiated),
+                                             MakeOptional(static_cast<uint64_t>(3))),
+              Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportBegin::DecodableType beginEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, beginEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(beginEvent.connectionID, connectionID);
+        EXPECT_EQ(beginEvent.triggerType, TransportTriggerTypeEnum::kCommand);
+        ASSERT_TRUE(beginEvent.activationReason.HasValue());
+        EXPECT_EQ(beginEvent.activationReason.Value(), TriggerActivationReasonEnum::kUserInitiated);
+        ASSERT_TRUE(beginEvent.containerType.HasValue());
+        EXPECT_EQ(beginEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), 3u);
+    }
 }
 
 } // namespace PushAvStreamTransport

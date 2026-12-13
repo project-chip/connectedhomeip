@@ -336,6 +336,10 @@ config("strict_warnings") {
     configs += [ "$dir_pw_build:clang_thread_safety_warnings" ]
   }
 
+  if (is_clang || current_os == "mac" || current_os == "ios") {
+    cflags_cc += [ "-Wlifetime-safety-permissive" ]
+  }
+
   if (!is_asan && (current_os == "linux" || current_os == "android")) {
     ldflags += [ "-Wl,-z,defs" ]
   }
@@ -511,6 +515,11 @@ config("sanitize_memory") {
     "-L" + rebase_path("${msan_sysroot}/lib", root_build_dir),
     "-lc++",
     "-lc++abi",
+
+    # Use the MSan runtime from build_msan_sysroot.sh, built against the host
+    # glibc, instead of the one prebuilt with Pigweed's clang.
+    "-resource-dir=" +
+        rebase_path("${msan_sysroot}/clang-resource", root_build_dir),
   ]
   defines = [ "CHIP_MEMORY_SANITIZER_ENABLED=1" ]
 }
