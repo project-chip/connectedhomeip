@@ -53,6 +53,7 @@ import matter.clusters as Clusters
 from matter import ChipDeviceCtrl
 from matter.clusters import Globals
 from matter.clusters.Types import NullValue
+from matter.exceptions import ChipStackError
 from matter.interaction_model import InteractionModelError
 from matter.testing.decorators import async_test_body
 from matter.testing.matter_testing import MatterTestCommissionedDevice
@@ -148,19 +149,23 @@ class TestWebRTCSessionStreamReferenceCount(MatterTestCommissionedDevice, WEBRTC
             asserts.assert_equal(video, kMaxConcurrentSessions, "Video stream ReferenceCount after the refused session ended")
             asserts.assert_equal(audio, kMaxConcurrentSessions, "Audio stream ReferenceCount after the refused session ended")
         finally:
-            # Closing the local peers does not end the camera's sessions, and later tests need free session slots. Each
-            # session is ended even if another fails to, and a cleanup failure does not hide the test's own failure.
+            # Closing the local peers does not end the camera's sessions, and later tests need free session slots.
+            await self.end_sessions_for_cleanup(acceptedSessionIDs)
             try:
-                for sessionID in acceptedSessionIDs:
-                    try:
-                        await self.end_session(sessionID)
-                    except InteractionModelError as e:
-                        log.warning("Ending session %s during cleanup failed: %s", sessionID, e)
-            finally:
                 await webrtcManager.close_all()
+            except Exception as e:
+                log.warning("Closing the WebRTC peers during cleanup failed: %s", e)
 
     async def end_session(self, sessionID: int):
         await self.send_single_cmd(cmd=webrtcp.Commands.EndSession(webRTCSessionID=sessionID), endpoint=self.get_endpoint())
+
+    async def end_sessions_for_cleanup(self, sessionIDs: list[int]):
+        """Ends each session, logging failures, so one failure does not skip the rest or hide the test's own failure."""
+        for sessionID in sessionIDs:
+            try:
+                await self.end_session(sessionID)
+            except (InteractionModelError, ChipStackError) as e:
+                log.warning("Ending session %s during cleanup failed: %s", sessionID, e)
 
     async def provide_offer(self, sessionID, videoStreamID: int | None, audioStreamID: int | None) -> int:
         """Sends ProvideOffer naming the given streams. A stream type passed as None is left out of the command."""
@@ -195,23 +200,31 @@ class TestWebRTCSessionStreamReferenceCount(MatterTestCommissionedDevice, WEBRTC
 
         log.info("A new session takes one count on each of its streams")
         sessionID = await self.provide_offer(NullValue, videoStreamID, audioStreamID)
-        await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the offer")
-        await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the offer")
+        ended = False
+        try:
+            await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the offer")
+            await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the offer")
 
-        log.info("A re-offer on the session keeps its single count")
-        reofferSessionID = await self.provide_offer(sessionID, videoStreamID, audioStreamID)
-        asserts.assert_equal(reofferSessionID, sessionID, "The re-offer created a new session")
-        await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the re-offer")
-        await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the re-offer")
+            log.info("A re-offer on the session keeps its single count")
+            reofferSessionID = await self.provide_offer(sessionID, videoStreamID, audioStreamID)
+            asserts.assert_equal(reofferSessionID, sessionID, "The re-offer created a new session")
+            await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the re-offer")
+            await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the re-offer")
 
-        log.info("A re-offer naming only audio streams keeps the session's video streams and counts")
-        await self.provide_offer(sessionID, None, audioStreamID)
-        await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the audio-only re-offer")
-        await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the audio-only re-offer")
+            log.info("A re-offer naming only audio streams keeps the session's video streams and counts")
+            await self.provide_offer(sessionID, None, audioStreamID)
+            await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1),
+                                               "after the audio-only re-offer")
+            await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the audio-only re-offer")
 
-        log.info("Ending the session releases its count")
-        await self.end_session(sessionID)
-        await self.assert_reference_counts(videoStreamID, audioStreamID, (video, audio), "after the session ended")
+            log.info("Ending the session releases its count")
+            await self.end_session(sessionID)
+            ended = True
+            await self.assert_reference_counts(videoStreamID, audioStreamID, (video, audio), "after the session ended")
+        finally:
+            # A failed check must not leave the session holding its streams and its session slot.
+            if not ended:
+                await self.end_sessions_for_cleanup([sessionID])
 
 
 if __name__ == "__main__":
