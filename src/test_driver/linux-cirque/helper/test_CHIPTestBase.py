@@ -632,7 +632,7 @@ class TestCHIPTestBase(unittest.TestCase):
 
         def _sigterm_during_setup():
             home._cleanup_deadline = time.monotonic() + 5.0
-            raise self.mod._TestTerminated()
+            raise self.mod._TestTerminated
 
         with tempfile.TemporaryDirectory() as tmpdir:
             (_, terminated), calls = self._run_body_with_mocks(
