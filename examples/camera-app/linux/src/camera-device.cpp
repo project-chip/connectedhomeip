@@ -82,19 +82,20 @@ struct EncoderPrivacyProbeContext
     std::atomic<uint64_t> prevSeenGen{ 0 };
 };
 
-// The steady-clock time, in nanoseconds, at which the media in a sample was captured, or 0 if it cannot be determined. The
-// sources timestamp each buffer with its capture running time, so the pipeline clock gives how long ago that was, which
-// covers the time the media spent in queues and encoders.
-int64_t SampleCaptureSteadyTimeNs(GstAppSink * appsink, GstSample * sample)
+// The steady-clock time, in nanoseconds, at which a buffer that has reached element was captured, or 0 if it cannot be
+// determined. The sources timestamp each buffer with its capture running time, so the pipeline clock gives how long ago
+// that was, which covers the time the media spent in queues and encoders. The steady clock is read first, so a delay
+// before the pipeline clock is read makes the result earlier, never later.
+int64_t CaptureSteadyTimeNs(GstElement * element, const GstSegment * segment, GstClockTime pts)
 {
-    GstBuffer * buffer         = gst_sample_get_buffer(sample);
-    const GstSegment * segment = gst_sample_get_segment(sample);
-    if (buffer == nullptr || segment == nullptr || !GST_BUFFER_PTS_IS_VALID(buffer))
+    const int64_t steadyNow =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (element == nullptr || segment == nullptr || !GST_CLOCK_TIME_IS_VALID(pts))
     {
         return 0;
     }
-    const guint64 runningTime = gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer));
-    GstClock * clock          = gst_element_get_clock(GST_ELEMENT(appsink));
+    const guint64 runningTime = gst_segment_to_running_time(segment, GST_FORMAT_TIME, pts);
+    GstClock * clock          = gst_element_get_clock(element);
     if (runningTime == GST_CLOCK_TIME_NONE || clock == nullptr)
     {
         if (clock != nullptr)
@@ -104,12 +105,34 @@ int64_t SampleCaptureSteadyTimeNs(GstAppSink * appsink, GstSample * sample)
         return 0;
     }
     const GstClockTime now      = gst_clock_get_time(clock);
-    const GstClockTime captured = gst_element_get_base_time(GST_ELEMENT(appsink)) + runningTime;
+    const GstClockTime captured = gst_element_get_base_time(element) + runningTime;
     gst_object_unref(clock);
 
-    const int64_t steadyNow =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     return steadyNow - ((now > captured) ? static_cast<int64_t>(now - captured) : 0);
+}
+
+int64_t SampleCaptureSteadyTimeNs(GstAppSink * appsink, GstSample * sample)
+{
+    GstBuffer * buffer = gst_sample_get_buffer(sample);
+    return CaptureSteadyTimeNs(GST_ELEMENT(appsink), gst_sample_get_segment(sample),
+                               (buffer != nullptr) ? GST_BUFFER_PTS(buffer) : GST_CLOCK_TIME_NONE);
+}
+
+// The capture time of a raw buffer arriving on pad, from the pad's current segment.
+int64_t PadBufferCaptureSteadyTimeNs(GstPad * pad, GstBuffer * buffer)
+{
+    GstEvent * segmentEvent    = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
+    const GstSegment * segment = nullptr;
+    if (segmentEvent != nullptr)
+    {
+        gst_event_parse_segment(segmentEvent, &segment);
+    }
+    const int64_t captured = CaptureSteadyTimeNs(GST_ELEMENT(GST_PAD_PARENT(pad)), segment, GST_BUFFER_PTS(buffer));
+    if (segmentEvent != nullptr)
+    {
+        gst_event_unref(segmentEvent);
+    }
+    return captured;
 }
 
 GQuark GetPrivacyGenQuark()
@@ -144,6 +167,13 @@ GstPadProbeReturn OnEncoderPrivacySinkProbe(GstPad * pad, GstPadProbeInfo * info
     if (buffer == nullptr)
     {
         return GST_PAD_PROBE_OK;
+    }
+
+    // A frame captured during privacy is dropped before it is encoded, so the keyframe forced when privacy ends is encoded
+    // from a frame that is delivered.
+    if ((*holder)->device->CapturedBeforePrivacyEnded(PadBufferCaptureSteadyTimeNs(pad, buffer)))
+    {
+        return GST_PAD_PROBE_DROP;
     }
 
     buffer                        = gst_buffer_make_writable(buffer);
@@ -2750,7 +2780,7 @@ void CameraDevice::DistributeVideoIfCurrentGeneration(const uint8_t * data, size
                                                       uint64_t bufferGen, int64_t captureSteadyTimeNs)
 {
     std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
-    if (bufferGen < mPrivacyZoneGeneration || CapturedBeforePrivacyEnded(captureSteadyTimeNs))
+    if (bufferGen < mPrivacyZoneGeneration || CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs))
     {
         return;
     }
@@ -2761,7 +2791,7 @@ void CameraDevice::DistributeAudioIfCapturedAfterPrivacy(const uint8_t * data, s
                                                          int64_t timestamp, int64_t captureSteadyTimeNs)
 {
     std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
-    if (CapturedBeforePrivacyEnded(captureSteadyTimeNs))
+    if (CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs))
     {
         return;
     }
@@ -2770,7 +2800,26 @@ void CameraDevice::DistributeAudioIfCapturedAfterPrivacy(const uint8_t * data, s
 
 bool CameraDevice::CapturedBeforePrivacyEnded(int64_t captureSteadyTimeNs) const
 {
-    return captureSteadyTimeNs != 0 && captureSteadyTimeNs < mPrivacyEndedSteadyTimeNs;
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    return CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs);
+}
+
+bool CameraDevice::CapturedBeforePrivacyEndedLocked(int64_t captureSteadyTimeNs) const
+{
+    if (mPrivacyEndedSteadyTimeNs == 0)
+    {
+        return false;
+    }
+    if (captureSteadyTimeNs == 0)
+    {
+        static std::atomic<bool> loggedUnknown{ false };
+        if (!loggedUnknown.exchange(true))
+        {
+            ChipLogError(Camera, "Media without a capture time is dropped, since it may have been captured during privacy");
+        }
+        return true;
+    }
+    return captureSteadyTimeNs < mPrivacyEndedSteadyTimeNs;
 }
 
 void CameraDevice::DropMediaCapturedDuringPrivacy()

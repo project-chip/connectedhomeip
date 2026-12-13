@@ -355,6 +355,11 @@ public:
 
     bool ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration = nullptr);
 
+    // True if media captured at captureSteadyTimeNs (steady clock, nanoseconds) was captured before the last privacy mode
+    // turned off. Once a privacy mode has turned off, media whose capture time is unknown (0) is treated as captured before
+    // then, since it cannot be shown to be from after.
+    bool CapturedBeforePrivacyEnded(int64_t captureSteadyTimeNs) const;
+
     uint64_t GetPrivacyZoneGeneration() const;
 
     // Hands encoded media to the media controller unless it was masked with outdated privacy zones or captured before the
@@ -500,8 +505,8 @@ private:
     // delivered after a transport resumes.
     void DropMediaCapturedDuringPrivacy();
 
-    // Media whose capture time is unknown (0) is not treated as captured during privacy. Caller holds mPrivacyZonesMutex.
-    bool CapturedBeforePrivacyEnded(int64_t captureSteadyTimeNs) const;
+    // Caller holds mPrivacyZonesMutex.
+    bool CapturedBeforePrivacyEndedLocked(int64_t captureSteadyTimeNs) const;
 
     mutable std::mutex mPrivacyZonesMutex;
     std::map<uint16_t, chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage> mPrivacyZones;
