@@ -357,11 +357,13 @@ public:
 
     uint64_t GetPrivacyZoneGeneration() const;
 
+    // Hands encoded media to the media controller unless it was masked with outdated privacy zones or captured before the
+    // last privacy mode turned off. captureSteadyTimeNs is 0 when the capture time is unknown.
     void DistributeVideoIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t videoStreamID, int64_t timestamp,
-                                            uint64_t bufferGen);
+                                            uint64_t bufferGen, int64_t captureSteadyTimeNs);
 
-    void DistributeAudioIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t audioStreamID, int64_t timestamp,
-                                            uint64_t bufferGen);
+    void DistributeAudioIfCapturedAfterPrivacy(const uint8_t * data, size_t size, uint16_t audioStreamID, int64_t timestamp,
+                                               int64_t captureSteadyTimeNs);
 
     bool GetCameraSupportsPerZoneDetect() override { return true; }
     bool IsValidAnalysisZone(uint16_t zoneId) override;
@@ -493,16 +495,19 @@ private:
     std::map<uint16_t, int64_t> mVideoStreamPtsOffsetMs;
     std::map<uint16_t, int64_t> mAudioStreamPtsOffsetMs;
 
-    // Starts a new privacy generation when a privacy mode turns off. Frames captured before it, including those still inside
-    // an encoder, are then dropped before they reach the media controller, so no frame captured during privacy is delivered
-    // after a transport resumes. Must run before the transports are resumed.
-    void DropFramesCapturedDuringPrivacy();
+    // Called when a privacy mode turns off, before any transport resumes. Media captured before then, including media still
+    // in a queue or an encoder, is dropped before it reaches the media controller, so nothing captured during privacy is
+    // delivered after a transport resumes.
+    void DropMediaCapturedDuringPrivacy();
+
+    // Media whose capture time is unknown (0) is not treated as captured during privacy. Caller holds mPrivacyZonesMutex.
+    bool CapturedBeforePrivacyEnded(int64_t captureSteadyTimeNs) const;
 
     mutable std::mutex mPrivacyZonesMutex;
     std::map<uint16_t, chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage> mPrivacyZones;
-    // Incremented whenever the privacy zones change or a privacy mode turns off. Encoded buffers carry the generation in which
-    // they were captured.
     uint64_t mPrivacyZoneGeneration = 0;
+    // Steady-clock time, in nanoseconds, at which a privacy mode last turned off; 0 if none has. Guarded by mPrivacyZonesMutex.
+    int64_t mPrivacyEndedSteadyTimeNs = 0;
 };
 
 } // namespace Camera
