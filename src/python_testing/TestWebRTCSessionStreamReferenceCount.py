@@ -53,6 +53,7 @@ import matter.clusters as Clusters
 from matter import ChipDeviceCtrl
 from matter.clusters import Globals
 from matter.clusters.Types import NullValue
+from matter.interaction_model import InteractionModelError
 from matter.testing.decorators import async_test_body
 from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import default_matter_test_main
@@ -147,21 +148,39 @@ class TestWebRTCSessionStreamReferenceCount(MatterTestCommissionedDevice, WEBRTC
             asserts.assert_equal(video, kMaxConcurrentSessions, "Video stream ReferenceCount after the refused session ended")
             asserts.assert_equal(audio, kMaxConcurrentSessions, "Audio stream ReferenceCount after the refused session ended")
         finally:
-            # Closing the local peers does not end the camera's sessions, and later tests need free session slots.
-            for sessionID in acceptedSessionIDs:
-                await self.end_session(sessionID)
-            await webrtcManager.close_all()
+            # Closing the local peers does not end the camera's sessions, and later tests need free session slots. Each
+            # session is ended even if another fails to, and a cleanup failure does not hide the test's own failure.
+            try:
+                for sessionID in acceptedSessionIDs:
+                    try:
+                        await self.end_session(sessionID)
+                    except InteractionModelError as e:
+                        log.warning("Ending session %s during cleanup failed: %s", sessionID, e)
+            finally:
+                await webrtcManager.close_all()
 
     async def end_session(self, sessionID: int):
         await self.send_single_cmd(cmd=webrtcp.Commands.EndSession(webRTCSessionID=sessionID), endpoint=self.get_endpoint())
 
-    async def provide_offer(self, sessionID, videoStreamID: int, audioStreamID: int) -> int:
+    async def provide_offer(self, sessionID, videoStreamID: int | None, audioStreamID: int | None) -> int:
+        """Sends ProvideOffer naming the given streams. A stream type passed as None is left out of the command."""
         response = await self.send_single_cmd(
             cmd=webrtcp.Commands.ProvideOffer(
                 webRTCSessionID=sessionID, sdp=kOfferSdp, streamUsage=Globals.Enums.StreamUsageEnum.kLiveView,
-                originatingEndpointID=self.get_endpoint(), videoStreams=[videoStreamID], audioStreams=[audioStreamID]),
+                originatingEndpointID=self.get_endpoint(),
+                videoStreams=None if videoStreamID is None else [videoStreamID],
+                audioStreams=None if audioStreamID is None else [audioStreamID]),
             endpoint=self.get_endpoint(), payloadCapability=ChipDeviceCtrl.TransportPayloadCapability.LARGE_PAYLOAD)
         return response.webRTCSessionID
+
+    async def assert_session_streams(self, sessionID: int, videoStreamID: int, audioStreamID: int, when: str):
+        """Checks that CurrentSessions lists the streams the session uses, which a later re-offer keeps for a type it omits."""
+        sessions = await self.read_single_attribute_check_success(
+            endpoint=self.get_endpoint(), cluster=webrtcp, attribute=webrtcp.Attributes.CurrentSessions)
+        session = next((s for s in sessions if s.id == sessionID), None)
+        asserts.assert_is_not_none(session, f"Session {sessionID} is not in CurrentSessions {when}")
+        asserts.assert_equal(session.videoStreams, [videoStreamID], f"CurrentSessions video streams {when}")
+        asserts.assert_equal(session.audioStreams, [audioStreamID], f"CurrentSessions audio streams {when}")
 
     async def assert_reference_counts(self, videoStreamID: int, audioStreamID: int, expected: tuple[int, int], when: str):
         video, audio = await self.read_reference_counts(videoStreamID, audioStreamID)
@@ -177,11 +196,18 @@ class TestWebRTCSessionStreamReferenceCount(MatterTestCommissionedDevice, WEBRTC
         log.info("A new session takes one count on each of its streams")
         sessionID = await self.provide_offer(NullValue, videoStreamID, audioStreamID)
         await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the offer")
+        await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the offer")
 
         log.info("A re-offer on the session keeps its single count")
         reofferSessionID = await self.provide_offer(sessionID, videoStreamID, audioStreamID)
         asserts.assert_equal(reofferSessionID, sessionID, "The re-offer created a new session")
         await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the re-offer")
+        await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the re-offer")
+
+        log.info("A re-offer naming only audio streams keeps the session's video streams and counts")
+        await self.provide_offer(sessionID, None, audioStreamID)
+        await self.assert_reference_counts(videoStreamID, audioStreamID, (video + 1, audio + 1), "after the audio-only re-offer")
+        await self.assert_session_streams(sessionID, videoStreamID, audioStreamID, "after the audio-only re-offer")
 
         log.info("Ending the session releases its count")
         await self.end_session(sessionID)

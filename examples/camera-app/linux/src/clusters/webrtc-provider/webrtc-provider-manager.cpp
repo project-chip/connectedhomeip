@@ -491,6 +491,28 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
 
     transport->SetRequestArgs(requestArgs);
 
+    // CurrentSessions records the streams the session now uses. A re-offer starts from the stored session, so a list that is
+    // now empty is cleared rather than left at its previous value. The cluster copies these lists.
+    const auto & storedArgs = transport->GetRequestArgs();
+    if (!storedArgs.videoStreams.empty())
+    {
+        outSession.videoStreams.SetValue(
+            DataModel::List<const uint16_t>(storedArgs.videoStreams.data(), storedArgs.videoStreams.size()));
+    }
+    else
+    {
+        outSession.videoStreams.ClearValue();
+    }
+    if (!storedArgs.audioStreams.empty())
+    {
+        outSession.audioStreams.SetValue(
+            DataModel::List<const uint16_t>(storedArgs.audioStreams.data(), storedArgs.audioStreams.size()));
+    }
+    else
+    {
+        outSession.audioStreams.ClearValue();
+    }
+
     // Store SFrameConfig in Transport base class if provided for later use in frame encryption
     if (args.sFrameConfig.HasValue())
     {
