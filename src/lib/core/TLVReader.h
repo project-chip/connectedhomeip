@@ -494,7 +494,7 @@ public:
      * @retval #CHIP_ERROR_INVALID_UTF8    If character string validation is enabled (see
      *                                      SetCharStringValidation) and the value is not valid UTF-8.
      * @retval #CHIP_ERROR_INVALID_TLV_CHAR_STRING If character string validation is enabled and the
-     *                                      value, or its textual component before the first IS1, ends with '\0'.
+     *                                      value, or the part of it before the first IS1 (0x1F), ends with '\0'.
      *
      */
     CHIP_ERROR Get(CharSpan & v) const;
