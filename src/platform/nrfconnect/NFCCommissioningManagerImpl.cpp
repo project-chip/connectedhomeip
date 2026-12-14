@@ -25,6 +25,7 @@
 #include <platform/nrfconnect/NFCCommissioningManagerImpl.h>
 
 #include <lib/core/CHIPEncoding.h>
+#include <lib/support/BufferWriter.h>
 #include <lib/support/BytesToHex.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
@@ -77,10 +78,10 @@ constexpr uint8_t kCapabilityContainer[] = {
     0x06, // NDEF File Control TLV: Type, Length
     kNdefFileId[0],
     kNdefFileId[1],
-    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) >> 8),
-    static_cast<uint8_t>((NFCCommissioningManagerImpl::kNdefFileBufferSize) &0xFF), // Max NDEF file size
-    0x00,                                                                           // Read access granted
-    0xFF,                                                                           // Write access denied
+    static_cast<uint8_t>(NFCCommissioningManagerImpl::kNdefFileBufferSize >> 8),
+    static_cast<uint8_t>(NFCCommissioningManagerImpl::kNdefFileBufferSize & 0xFF), // Max NDEF file size
+    0x00,                                                                          // Read access granted
+    0xFF,                                                                          // Write access denied
 };
 
 // ISO/IEC 7816-4 status words used below
@@ -111,6 +112,11 @@ constexpr uint8_t kInsGetResponse = 0xC0;
 // TRANSPORT command CLA byte: bit 0x10 is the ISO/IEC 7816-4 command-chaining bit.
 constexpr uint8_t kClaTransport   = 0x80;
 constexpr uint8_t kClaChainingBit = 0x10;
+
+// CLA, INS, P1, P2 and Lc.
+constexpr size_t kTransportHeaderSize = 5;
+// A TRANSPORT command carries at least one data byte, so a 5-byte APDU (ISO/IEC 7816-4 case 2) is rejected.
+constexpr size_t kMinTransportCommandSize = kTransportHeaderSize + 1;
 
 // ISO/IEC 7816-4 short-form Le coding: a value of 0 means "256 bytes expected".
 size_t DecodeShortLe(uint8_t leByte)
@@ -188,8 +194,12 @@ void NFCCommissioningManagerImpl::StartNfcCommissioning()
 
 void NFCCommissioningManagerImpl::HandleCommissioningComplete()
 {
-    mBlockMatterAidSelection       = false;
-    mNfcEmulationPausedForFailSafe = false;
+    {
+        // Serialize with the NFC thread, which checks these flags and pauses the emulation under the lock.
+        SessionLock lock;
+        mBlockMatterAidSelection       = false;
+        mNfcEmulationPausedForFailSafe = false;
+    }
     ChipLogProgress(DeviceLayer, "Commissioning complete: stopping NFC commissioning");
     NFCCommissioningMgr().Shutdown();
 }
@@ -433,6 +443,8 @@ CHIP_ERROR NFCCommissioningManagerImpl::SendToNfcTag(const Transport::PeerAddres
 
     SessionLock lock;
 
+    // The peer address does not change between sessions, so only the generation identifies a reply to a reset session.
+    VerifyOrReturnError(mDeliveredGeneration == mSessionGeneration, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(address == mPeerAddress, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(mSelectedApplication == SelectedApplication::kMatter, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(!mOutgoing.continuationPending, CHIP_ERROR_INCORRECT_STATE);
@@ -461,15 +473,7 @@ void NFCCommissioningManagerImpl::OnT4TEvent(void * context, nfc_t4t_event_t eve
                                              uint32_t flags)
 {
     auto * self = static_cast<NFCCommissioningManagerImpl *>(context);
-    if (self == nullptr)
-    {
-        return;
-    }
-
-    if (self->mNfcEmulationPausedForFailSafe)
-    {
-        return;
-    }
+    VerifyOrReturn(self != nullptr);
 
     switch (event)
     {
@@ -543,6 +547,9 @@ void NFCCommissioningManagerImpl::HandleDataIndication(const uint8_t * data, siz
 {
     SessionLock lock;
 
+    // Commands queued by the NFC stack before the emulation was paused are not answered.
+    VerifyOrReturn(!mNfcEmulationPausedForFailSafe);
+
     if (!mRxApdu.overflow && mRxApdu.length + dataLength > sizeof(mRxApduBuffer))
     {
         ChipLogError(DeviceLayer, "Incoming APDU exceeds maximum size of %u bytes, dropping it",
@@ -575,9 +582,8 @@ void NFCCommissioningManagerImpl::HandleDataIndication(const uint8_t * data, siz
         return;
     }
 
-    const CommandApduReassembly reassembly = mRxApdu;
-    mRxApdu                                = {};
-    ProcessCommandApdu(mRxApduBuffer, reassembly.length, reassembly.fragmentCount);
+    ProcessCommandApdu(mRxApduBuffer, mRxApdu.length, mRxApdu.fragmentCount);
+    mRxApdu = {};
 }
 
 // ===== APDU layer
@@ -681,23 +687,33 @@ void NFCCommissioningManagerImpl::HandleSelectByNameCommand(const uint8_t * aid,
 
     if (aidLength == sizeof(kNdefAid) && memcmp(aid, kNdefAid, sizeof(kNdefAid)) == 0)
     {
-        if (mBlockMatterAidSelection)
-        {
-            mSelectedApplication = SelectedApplication::kNone;
-            mSelectedFile        = SelectedFile::kNone;
-            SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
-            ChipLogProgress(DeviceLayer,
-                            "Rejecting NDEF Tag Application selection: commissioning fail-safe is active, waiting for fail-safe "
-                            "to complete");
-            return;
-        }
-
-        mSelectedApplication = SelectedApplication::kNdef;
-        SendStatusResponse(kSwSuccess1, kSwSuccess2);
-        ChipLogProgress(DeviceLayer, "NDEF Tag Application selected");
+        HandleNdefAidSelected();
         return;
     }
 
+    RejectUnrecognizedAid(aidLength);
+}
+
+void NFCCommissioningManagerImpl::HandleNdefAidSelected()
+{
+    if (mBlockMatterAidSelection)
+    {
+        mSelectedApplication = SelectedApplication::kNone;
+        mSelectedFile        = SelectedFile::kNone;
+        SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
+        ChipLogProgress(DeviceLayer,
+                        "Rejecting NDEF Tag Application selection: commissioning fail-safe is active, waiting for fail-safe "
+                        "to complete");
+        return;
+    }
+
+    mSelectedApplication = SelectedApplication::kNdef;
+    SendStatusResponse(kSwSuccess1, kSwSuccess2);
+    ChipLogProgress(DeviceLayer, "NDEF Tag Application selected");
+}
+
+void NFCCommissioningManagerImpl::RejectUnrecognizedAid(size_t aidLength)
+{
     mSelectedApplication = SelectedApplication::kNone;
     SendStatusResponse(kSwFileOrAppletNotFound1, kSwFileOrAppletNotFound2);
     ChipLogProgress(DeviceLayer, "Ignoring SELECT of unrecognized AID (%u byte(s))", static_cast<unsigned int>(aidLength));
@@ -768,14 +784,12 @@ void NFCCommissioningManagerImpl::HandleMatterAidSelected()
     mPeerAddress                    = Transport::PeerAddress::NFC(formatAndDiscriminator);
 
     uint8_t response[8];
-    response[0] = kNtlProtocolVersion;
-    response[1] = 0x00; // reserved
-    response[2] = static_cast<uint8_t>(formatAndDiscriminator >> 8);
-    response[3] = static_cast<uint8_t>(formatAndDiscriminator & 0xFF);
-    response[4] = static_cast<uint8_t>(vendorId >> 8);
-    response[5] = static_cast<uint8_t>(vendorId & 0xFF);
-    response[6] = static_cast<uint8_t>(productId >> 8);
-    response[7] = static_cast<uint8_t>(productId & 0xFF);
+    Encoding::BigEndian::BufferWriter(response, sizeof(response))
+        .Put8(kNtlProtocolVersion)
+        .Put8(0x00) // reserved
+        .Put16(formatAndDiscriminator)
+        .Put16(vendorId)
+        .Put16(productId);
 
     SendDataResponse(response, sizeof(response), kSwSuccess1, kSwSuccess2);
     ChipLogProgress(DeviceLayer, "Matter AID selected: commissioning session started");
@@ -805,8 +819,8 @@ void NFCCommissioningManagerImpl::HandleReadBinaryCommand(const uint8_t * apdu, 
         return;
     }
 
-    size_t offset = (static_cast<size_t>(apdu[2]) << 8) | apdu[3];
-    size_t le     = DecodeShortLe(apdu[4]);
+    const size_t offset = Encoding::BigEndian::Get16(&apdu[2]);
+    const size_t le     = DecodeShortLe(apdu[4]);
 
     const uint8_t * fileData;
     size_t fileLength;
@@ -821,13 +835,14 @@ void NFCCommissioningManagerImpl::HandleReadBinaryCommand(const uint8_t * apdu, 
         fileLength = mNdefFileLength;
     }
 
-    if (offset > fileLength)
+    // An offset at the end of the file would read no data.
+    if (offset >= fileLength)
     {
         SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
         return;
     }
 
-    size_t available = std::min(le, fileLength - offset);
+    const size_t available = std::min(le, fileLength - offset);
     SendDataResponse(&fileData[offset], available, kSwSuccess1, kSwSuccess2);
 }
 
@@ -840,38 +855,38 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
         return;
     }
 
-    uint8_t cla  = apdu[0];
-    bool chained = (cla & kClaChainingBit) != 0;
-    if ((cla & ~kClaChainingBit) != kClaTransport)
+    const uint8_t cla  = static_cast<uint8_t>(apdu[0] & ~kClaChainingBit);
+    const bool chained = (apdu[0] & kClaChainingBit) != 0;
+    if (cla != kClaTransport)
     {
         SendStatusResponse(kSwClassNotSupported1, kSwClassNotSupported2);
-        ChipLogError(DeviceLayer, "Rejecting TRANSPORT command: unsupported CLA byte 0x%02X", cla);
+        ChipLogError(DeviceLayer, "Rejecting TRANSPORT command: unsupported CLA byte 0x%02X", apdu[0]);
         return;
     }
 
-    if (apduLength < 6)
+    if (apduLength < kMinTransportCommandSize)
     {
         SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
         return;
     }
 
-    uint16_t totalLength = static_cast<uint16_t>((apdu[2] << 8) | apdu[3]);
-    uint8_t lc           = apdu[4];
-    bool hasLe           = (apduLength == static_cast<size_t>(5 + lc + 1));
+    const uint16_t totalLength = Encoding::BigEndian::Get16(&apdu[2]);
+    const uint8_t lc           = apdu[4];
+    const bool hasLe           = (apduLength == static_cast<size_t>(kTransportHeaderSize + lc + 1));
 
-    if (apduLength != static_cast<size_t>(5 + lc) && !hasLe)
+    if (apduLength != static_cast<size_t>(kTransportHeaderSize + lc) && !hasLe)
     {
         ChipLogError(DeviceLayer,
                      "TRANSPORT command length mismatch: got %u byte APDU but Lc=%u implies %u (Case 3, no Le) or %u "
                      "(Case 4, with Le) bytes; likely an ISO-DEP chaining/reassembly failure below the APDU layer",
-                     static_cast<unsigned int>(apduLength), lc, static_cast<unsigned int>(5 + lc),
-                     static_cast<unsigned int>(5 + lc + 1));
+                     static_cast<unsigned int>(apduLength), lc, static_cast<unsigned int>(kTransportHeaderSize + lc),
+                     static_cast<unsigned int>(kTransportHeaderSize + lc + 1));
         SendStatusResponse(kSwNotEnoughMemory1, kSwNotEnoughMemory2);
         return;
     }
 
-    const uint8_t * fragment = &apdu[5];
-    size_t le                = hasLe ? DecodeShortLe(apdu[5 + lc]) : 256;
+    const uint8_t * fragment = &apdu[kTransportHeaderSize];
+    const size_t le          = hasLe ? DecodeShortLe(apdu[kTransportHeaderSize + lc]) : 256;
 
     // A polling TRANSPORT command carries no data.
     if (lc == 0 && (mAwaitingApplicationResponse || !mOutgoing.message.IsNull()))
@@ -909,7 +924,7 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
         SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
         return;
     }
-    else if (static_cast<uint32_t>(mIncoming.receivedLength) + lc > mIncoming.expectedLength)
+    else if (mIncoming.message->DataLength() + lc > mIncoming.expectedLength)
     {
         mIncoming = {};
         SendStatusResponse(kSwNotEnoughMemory1, kSwNotEnoughMemory2);
@@ -923,7 +938,7 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
     if (!mOutgoing.message.IsNull())
     {
         ChipLogError(DeviceLayer, "New TRANSPORT request received: discarding %u unread byte(s) of the previous response",
-                     static_cast<unsigned int>(mOutgoing.message->DataLength() - mOutgoing.offset));
+                     static_cast<unsigned int>(mOutgoing.message->DataLength()));
     }
     else if (mAwaitingApplicationResponse)
     {
@@ -940,13 +955,11 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
             SendStatusResponse(kSwNotEnoughMemory1, kSwNotEnoughMemory2);
             return;
         }
-        mIncoming.message->SetDataLength(totalLength);
         mIncoming.expectedLength = totalLength;
-        mIncoming.receivedLength = 0;
     }
 
-    memcpy(mIncoming.message->Start() + mIncoming.receivedLength, fragment, lc);
-    mIncoming.receivedLength = static_cast<uint16_t>(mIncoming.receivedLength + lc);
+    memcpy(mIncoming.message->Start() + mIncoming.message->DataLength(), fragment, lc);
+    mIncoming.message->SetDataLength(mIncoming.message->DataLength() + lc);
 
     if (chained)
     {
@@ -954,7 +967,7 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
         return;
     }
 
-    if (mIncoming.receivedLength != mIncoming.expectedLength)
+    if (mIncoming.message->DataLength() != mIncoming.expectedLength)
     {
         mIncoming = {};
         SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
@@ -1026,11 +1039,9 @@ int NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
         return SendDataResponse(nullptr, 0, kSwSuccess1, kSwSuccess2);
     }
 
-    size_t totalLength = mOutgoing.message->DataLength();
-    size_t remaining   = totalLength - mOutgoing.offset;
-    size_t chunkLength = std::min(remaining, le);
-
-    const uint8_t * chunk = mOutgoing.message->Start() + mOutgoing.offset;
+    const size_t remaining   = mOutgoing.message->DataLength();
+    const size_t chunkLength = std::min(remaining, le);
+    const uint8_t * chunk    = mOutgoing.message->Start();
 
     if (remaining - chunkLength == 0)
     {
@@ -1050,7 +1061,7 @@ int NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
         {
             return err;
         }
-        mOutgoing.offset += chunkLength;
+        mOutgoing.message->ConsumeHead(chunkLength);
         mOutgoing.continuationPending = true;
     }
     return 0;
@@ -1089,10 +1100,19 @@ void NFCCommissioningManagerImpl::DeliverIncomingMessage()
         [](intptr_t arg) {
             auto * ctx = reinterpret_cast<Context *>(arg);
 
-            // Keep the lock while delivering, so the NFC thread cannot reset the session in the meantime. The lock is
-            // recursive, so the Matter stack can reply from OnNfcTagResponse() through SendToNfcTag().
-            SessionLock lock;
-            if (ctx->generation != ctx->self->mSessionGeneration)
+            // The lock is not held while the Matter stack processes the message, so the NFC thread is not blocked
+            // meanwhile. If the session is reset after this check, SendToNfcTag() rejects a reply to the message, and
+            // the reset notifies the Matter stack through OnNfcTagError().
+            bool sessionReset;
+            {
+                SessionLock lock;
+                sessionReset = (ctx->generation != ctx->self->mSessionGeneration);
+                if (!sessionReset)
+                {
+                    ctx->self->mDeliveredGeneration = ctx->generation;
+                }
+            }
+            if (sessionReset)
             {
                 ChipLogProgress(DeviceLayer, "Dropped incoming NFC message: its NFC session was reset");
             }

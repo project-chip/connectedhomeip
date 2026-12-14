@@ -158,7 +158,10 @@ private:
     /** Stops tag emulation while fail-safe rollback is in progress. */
     void PauseNfcTagEmulationForFailSafe();
 
-    /** Returns true when there is no in-flight ISO-DEP/Matter session state. */
+    /**
+     * Returns true when there is no in-flight ISO-DEP/Matter session state.
+     * Caller must hold the session mutex.
+     */
     bool IsSessionIdle() const;
 
     /**
@@ -231,6 +234,18 @@ private:
      * in an NFC session; prepares for APDU communication for commissioning.
      */
     void HandleMatterAidSelected();
+
+    /**
+     * Handles the selection of the NDEF Tag Application, which serves the onboarding payload.
+     * Caller must hold the session mutex.
+     */
+    void HandleNdefAidSelected();
+
+    /**
+     * Rejects a SELECT command of an unrecognized AID and clears application selection.
+     * Caller must hold the session mutex.
+     */
+    void RejectUnrecognizedAid(size_t aidLength);
 
     /**
      * Handles a READ BINARY APDU command, returning the requested part of the current file
@@ -346,16 +361,16 @@ private:
     // Matter message being received in TRANSPORT commands.
     struct IncomingMessage
     {
+        // Holds the received part of the message.
         System::PacketBufferHandle message;
         uint16_t expectedLength = 0;
-        uint16_t receivedLength = 0;
     };
 
     // Matter message being sent in TRANSPORT and GET RESPONSE responses.
     struct OutgoingMessage
     {
+        // Holds the part of the message that has not been sent yet.
         System::PacketBufferHandle message;
-        size_t offset = 0;
         // Set while the rest of the message waits for GET RESPONSE.
         bool continuationPending = false;
     };
@@ -376,6 +391,10 @@ private:
     // thread by an earlier NFC activation can be discarded. Protected by the session mutex.
     uint32_t mSessionGeneration = 0;
 
+    // Session generation of the last message passed to the Matter stack. ISO-DEP is half-duplex, so a reply always
+    // answers that message: SendToNfcTag() rejects the reply if the session was reset since. Protected by the session mutex.
+    uint32_t mDeliveredGeneration = 0;
+
     // Set once an incoming message has been fully reassembled and handed off to the Matter stack.
     bool mAwaitingApplicationResponse = false;
 
@@ -384,8 +403,9 @@ private:
     // during fail-safe rollback. Atomic, as it is accessed from both the Matter and NFC threads.
     std::atomic<bool> mBlockMatterAidSelection = false;
 
-    // Set when tag emulation is stopped during fail-safe rollback. While set, all NFC
-    // callbacks are ignored to avoid corrupting the NFC platform ring buffer on re-tap.
+    // Set when tag emulation is stopped during fail-safe rollback. While set, NFC callbacks
+    // queued before the stop neither change the session nor answer the reader, to avoid
+    // corrupting the NFC platform ring buffer on re-tap.
     // Atomic, as it is accessed from both the Matter and NFC threads.
     std::atomic<bool> mNfcEmulationPausedForFailSafe = false;
 };
