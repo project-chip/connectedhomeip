@@ -587,11 +587,21 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     }
 }
 
-- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams
+static void SetStartupError(NSError * __autoreleasing * error, CHIP_ERROR errorCode)
+{
+    if (error != nil) {
+        *error = [MTRError errorForCHIPErrorCode:(errorCode == CHIP_NO_ERROR ? CHIP_ERROR_INTERNAL : errorCode)];
+    }
+}
+
+- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams error:(NSError * __autoreleasing *)error
 {
     __block BOOL commissionerInitialized = NO;
+    __block CHIP_ERROR errorCode = CHIP_ERROR_INTERNAL;
+
     if ([self isRunning]) {
         MTR_LOG_ERROR("%@ Unexpected duplicate call to startup", self);
+        SetStartupError(error, errorCode);
         return NO;
     }
 
@@ -599,6 +609,8 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
         if ([self isRunning]) {
             return;
         }
+
+        errorCode = CHIP_ERROR_INVALID_ARGUMENT;
 
         if (startupParams.vendorID == nil || [startupParams.vendorID unsignedShortValue] == chip::VendorId::Common) {
             // Shouldn't be using the "standard" vendor ID for actual devices.
@@ -623,7 +635,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
             return;
         }
 
-        CHIP_ERROR errorCode = CHIP_ERROR_INCORRECT_STATE;
+        errorCode = CHIP_ERROR_INCORRECT_STATE;
 
         // create a MTRP256KeypairBridge here and pass it to the operationalCredentialsDelegate
         chip::Crypto::P256Keypair * signingKeypair = nullptr;
@@ -752,10 +764,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
             }
 
             for (NSData * cdSigningCert in startupParams.certificationDeclarationCertificates) {
-                errorCode = cdTrustStore->AddTrustedKey(AsByteSpan(cdSigningCert));
-                if ([self checkForStartError:errorCode logMsg:kDeviceControllerErrorCDCertStoreInit]) {
-                    return;
-                }
+                RETURN_SAFELY_IGNORED cdTrustStore->AddTrustedKey(AsByteSpan(cdSigningCert));
             }
         }
 
@@ -807,6 +816,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     if (commissionerInitialized == NO) {
         MTR_LOG_ERROR("%@ startup failed", self);
         [self cleanupAfterStartup];
+        SetStartupError(error, errorCode);
         return NO;
     }
 
@@ -814,10 +824,18 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     // we can just move the internals of
     // setOperationalCertificateIssuer into the sync-dispatched block
     // above.
-    if (![self setOperationalCertificateIssuer:startupParams.operationalCertificateIssuer
-                                         queue:startupParams.operationalCertificateIssuerQueue]) {
+    if ((startupParams.operationalCertificateIssuer == nil) != (startupParams.operationalCertificateIssuerQueue == nil)) {
         MTR_LOG_ERROR("%@ operationalCertificateIssuer and operationalCertificateIssuerQueue must both be nil or both be non-nil", self);
         [self cleanupAfterStartup];
+        SetStartupError(error, CHIP_ERROR_INVALID_ARGUMENT);
+        return NO;
+    }
+
+    if (![self setOperationalCertificateIssuer:startupParams.operationalCertificateIssuer
+                                         queue:startupParams.operationalCertificateIssuerQueue]) {
+        MTR_LOG_ERROR("%@ failed to set the operational certificate issuer", self);
+        [self cleanupAfterStartup];
+        SetStartupError(error, CHIP_ERROR_INTERNAL);
         return NO;
     }
 

@@ -1750,7 +1750,7 @@ cluster ElectricalGridConditions = 160 {
 }
 
 /** The CommodityTariffCluster provides the mechanism for communicating Commodity Tariff information within the premises. */
-provisional cluster CommodityTariff = 1792 {
+cluster CommodityTariff = 1792 {
   revision 2;
 
   enum AuxiliaryLoadSettingEnum : enum8 {
