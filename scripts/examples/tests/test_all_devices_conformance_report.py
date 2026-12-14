@@ -27,7 +27,15 @@ from unittest import mock
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 # pylint: disable=wrong-import-position
-from all_devices_conformance_report import csv_to_html_report, discover_devices, parse_test_logs  # noqa: E402
+from all_devices_conformance_report import (  # noqa: E402
+    build_target,
+    clear_stale_results,
+    csv_to_html_report,
+    discover_devices,
+    generate_csv_summaries,
+    parse_test_logs,
+    record_missing_results,
+)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -197,6 +205,74 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertIn('<span class="meta-tag">Endpoint ID: 2</span>', rendered)
         self.assertIn('<span class="meta-tag">Feature: 0x01</span>', rendered)
         self.assertIn('<span class="meta-tag">Event: 0x00</span>', rendered)
+
+    def test_build_target_propagates_failure_and_honors_skip(self) -> None:
+        with mock.patch("all_devices_conformance_report.subprocess.run") as run_mock:
+            build_target("linux-x64-all-devices", skip_building=True)
+        run_mock.assert_not_called()
+
+        err = subprocess.CalledProcessError(2, "build")
+        with (
+            mock.patch("all_devices_conformance_report.subprocess.run", side_effect=err),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            build_target("linux-x64-all-devices", skip_building=False)
+
+    def test_clear_stale_results_removes_only_top_level_logs_and_csvs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "old.txt").write_text("log", encoding="utf-8")
+            (tmp_path / "old_summary.csv").write_text("csv", encoding="utf-8")
+            (tmp_path / "keep.html").write_text("html", encoding="utf-8")
+            subdir = tmp_path / "publish"
+            subdir.mkdir()
+            (subdir / "nested.csv").write_text("nested", encoding="utf-8")
+
+            clear_stale_results(str(tmp_path))
+
+            self.assertFalse((tmp_path / "old.txt").exists())
+            self.assertFalse((tmp_path / "old_summary.csv").exists())
+            self.assertTrue((tmp_path / "keep.html").exists())
+            self.assertTrue((subdir / "nested.csv").exists())
+
+    def test_generate_csv_summaries_returns_only_written_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            stale_csv = tmp_path / "stale_summary.csv"
+            stale_csv.write_text("stale", encoding="utf-8")
+
+            written = generate_csv_summaries({"TC_Beta": [["fan", "PASS", 0, "cmd", ""]]}, str(tmp_path))
+
+            self.assertEqual(written, [str(tmp_path / "TC_Beta_summary.csv")])
+            self.assertTrue(Path(written[0]).is_file())
+
+    def test_record_missing_results_marks_crashed_empty_and_absent_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "TC_A_crashed.txt").write_text(
+                "run_python_test.py --app app --device crashed\nSegmentation fault\n",
+                encoding="utf-8",
+            )
+            (tmp_path / "TC_A_empty.txt").write_text("", encoding="utf-8")
+
+            results: dict[str, list[list[str | int]]] = {
+                "TC_A": [["ok-dev", "PASS", 0, "cmd ok", ""]],
+            }
+            record_missing_results(results, ["TC_A", "TC_B"], ["ok-dev", "crashed", "empty", "absent"], str(tmp_path))
+
+        by_dev_a = {row[0]: row for row in results["TC_A"]}
+        self.assertEqual(set(by_dev_a), {"ok-dev", "crashed", "empty", "absent"})
+        self.assertEqual(by_dev_a["ok-dev"][1], "PASS")
+        self.assertEqual(by_dev_a["crashed"][1:4], ["INVALID", 1, "run_python_test.py --app app --device crashed"])
+        self.assertIn("Segmentation fault", str(by_dev_a["crashed"][4]))
+        self.assertEqual(by_dev_a["empty"][1:3], ["INVALID", 1])
+        self.assertIn("Log file was empty.", str(by_dev_a["empty"][4]))
+        self.assertEqual(by_dev_a["absent"][1:3], ["INVALID", 1])
+        self.assertIn("TC_A_absent.txt", str(by_dev_a["absent"][4]))
+
+        # Entire suite with zero parsed logs still produces INVALID rows for all requested devices.
+        self.assertEqual(len(results["TC_B"]), 4)
+        self.assertTrue(all(row[1] == "INVALID" for row in results["TC_B"]))
 
 
 if __name__ == "__main__":

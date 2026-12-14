@@ -170,6 +170,47 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
     return all_tests_results
 
 
+def clear_stale_results(results_dir: str) -> None:
+    """Remove prior .txt logs and .csv summaries before a fresh test run."""
+    for pattern in ("*.txt", "*.csv"):
+        for path in glob.glob(os.path.join(results_dir, pattern)):
+            if os.path.isfile(path):
+                os.remove(path)
+
+
+def record_missing_results(
+    results: dict[str, list[list[str | int]]],
+    tests: list[str],
+    devices: list[str],
+    results_dir: str,
+) -> None:
+    """Record any requested (test, device) pair missing from parsed results as INVALID."""
+    for test_name in tests:
+        rows = results.setdefault(test_name, [])
+        seen_devices = {str(row[0]) for row in rows if row}
+        for device_type in devices:
+            if device_type in seen_devices:
+                continue
+            log_path = os.path.join(results_dir, f"{test_name}_{device_type}.txt")
+            test_cmd = ""
+            if os.path.isfile(log_path):
+                with open(log_path, errors="replace") as f:
+                    lines = f.readlines()
+                for line in lines:
+                    if "run_python_test.py" in line:
+                        test_cmd = "run_python_test.py " + line.split("run_python_test.py", 1)[1].strip()
+                        break
+                tail = "".join(lines[-100:]).strip()
+                suffix = f" Last log lines:\n{tail}" if tail else " Log file was empty."
+                message = "Test produced no parseable result. Possible startup crash or timeout." + suffix
+            else:
+                message = f"Test did not produce a log file ({os.path.basename(log_path)})."
+            print(f"\t{device_type}\tINVALID\t1 errors (missing/unparseable result).")
+            rows.append([device_type, "INVALID", 1, test_cmd, message])
+            seen_devices.add(device_type)
+        rows.sort(key=lambda row: str(row[0]))
+
+
 def run_tests(
     tests: list[str],
     executable_path: str | None,
@@ -231,25 +272,27 @@ def build_target(target: str, skip_building: bool) -> None:
     try:
         print(f"Building: {target}")
         print(command)
-        result = subprocess.run(command, shell=True, capture_output=False, text=True)
-        result.check_returncode()  # Raise CalledProcessError if build fails
+        subprocess.run(command, shell=True, capture_output=False, text=True, check=True)
     except subprocess.CalledProcessError as e:
-        print(f"Error building {target}:")
-        print(f"  Return code: {e.returncode}")
-        print(f"  stdout: {e.stdout}")
-        print(f"  stderr: {e.stderr}")
+        print(f"Error building {target} (exit code {e.returncode}).")
+        raise
     except Exception as e:
         print(f"Error building {target}: {e}")
+        raise
 
 
-def generate_csv_summaries(all_tests_results_dict: dict[str, list[list[str | int]]], out_dir: str) -> None:
+def generate_csv_summaries(all_tests_results_dict: dict[str, list[list[str | int]]], out_dir: str) -> list[str]:
     """
     Generates CSV summaries of test results.
 
     Args:
       all_tests_results_dict: Dictionary of test results.
       out_dir: Directory to save CSV files.
+
+    Returns:
+      Paths to the generated CSV summary files.
     """
+    csv_paths: list[str] = []
     for test_name, test_results in all_tests_results_dict.items():
         csv_filename = os.path.join(out_dir, f"{test_name}_summary.csv")
         with open(csv_filename, 'w', newline='') as f:
@@ -260,6 +303,8 @@ def generate_csv_summaries(all_tests_results_dict: dict[str, list[list[str | int
             writer.writerows(test_results)
 
         print("CSV test summary saved to " + csv_filename)
+        csv_paths.append(csv_filename)
+    return csv_paths
 
 
 def _parse_error_blocks(raw_error: str) -> list[dict[str, object]]:
@@ -570,19 +615,23 @@ if __name__ == "__main__":
     if args.skip_testing:
         print("Testing ...skipped")
         devices: list[str] = []
-    elif not executable_path:
-        raise SystemExit(f"Executable not found in {target_out_dir}; pass --app-path or remove --skip-building.")
-    elif args.device_type:
-        devices = [args.device_type]
     else:
-        devices = discover_devices(executable_path)
+        if not executable_path:
+            raise SystemExit(f"Executable not found in {target_out_dir}; pass --app-path or remove --skip-building.")
+        devices = [args.device_type] if args.device_type else discover_devices(executable_path)
+        clear_stale_results(TMP_RESULTS_DIR)
     run_tests(tests, executable_path, devices, TMP_RESULTS_DIR, args.skip_testing, args.python_env)
 
     print(f"Parsing all test output logs in {TMP_RESULTS_DIR}...")
-    test_logs = glob.glob(os.path.join(TMP_RESULTS_DIR, "*.txt"))
+    if args.skip_testing:
+        test_logs = glob.glob(os.path.join(TMP_RESULTS_DIR, "*.txt"))
+    else:
+        test_logs = [os.path.join(TMP_RESULTS_DIR, f"{test_name}_{device_type}.txt")
+                     for test_name in tests for device_type in devices]
     aggregated_results_dict = parse_test_logs(test_logs)
-    generate_csv_summaries(aggregated_results_dict, TMP_RESULTS_DIR)
-    csv_summaries_paths = glob.glob(os.path.join(TMP_RESULTS_DIR, "*.csv"))
+    if not args.skip_testing:
+        record_missing_results(aggregated_results_dict, tests, devices, TMP_RESULTS_DIR)
+    csv_summaries_paths = generate_csv_summaries(aggregated_results_dict, TMP_RESULTS_DIR)
 
     if not args.skip_html:
         os.makedirs(args.html_out_dir, exist_ok=True)
