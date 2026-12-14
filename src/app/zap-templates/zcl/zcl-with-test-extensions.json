@@ -406,11 +406,11 @@
             "NextDayEntry"
         ],
         "Commodity Metering": [
-            "ClusterRevision",
             "MeteredQuantity",
             "MeteredQuantityTimestamp",
             "TariffUnit",
-            "MaximumMeteredQuantities"
+            "MaximumMeteredQuantities",
+            "ClusterRevision"
         ],
         "Descriptor": [
             "ClusterRevision",
