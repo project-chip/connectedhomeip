@@ -134,6 +134,10 @@ config MBEDTLS_PSA_KEY_SLOT_COUNT
 config CHIP_FACTORY_DATA
 	bool "Use provisioned factory data for credentials and commissionable data"
 	default n
+	depends on !CHIP_FACTORY_DATA_CUSTOM_BACKEND
+	help
+	  Enables the platform's default factory data provider. It cannot be used
+	  with CHIP_FACTORY_DATA_CUSTOM_BACKEND, which enables a custom provider.
 
 config SHELL
 	default y
