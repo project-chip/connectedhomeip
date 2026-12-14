@@ -35,9 +35,19 @@ CHIP_ERROR MigrateUserMaximumChargeCurrent(EndpointId endpointId, SafeAttributeP
     const ConcreteAttributePath path(endpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id);
     uint8_t existingAttributeBuffer[sizeof(int64_t)] = {};
     MutableByteSpan existingAttributeSpan(existingAttributeBuffer);
-    if (dstProvider.ReadValue(path, existingAttributeSpan) != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    CHIP_ERROR destinationReadErr = dstProvider.ReadValue(path, existingAttributeSpan);
+    if (destinationReadErr == CHIP_NO_ERROR || destinationReadErr == CHIP_ERROR_BUFFER_TOO_SMALL)
     {
         return CHIP_NO_ERROR;
+    }
+    if (destinationReadErr != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        ChipLogError(DataManagement,
+                     "AttributeMigration: Error reading Attribute '" ChipLogFormatMEI "' from cluster '" ChipLogFormatMEI
+                     "' (err=%" CHIP_ERROR_FORMAT ")",
+                     ChipLogValueMEI(Attributes::UserMaximumChargeCurrent::Id), ChipLogValueMEI(EnergyEvse::Id),
+                     destinationReadErr.Format());
+        return destinationReadErr;
     }
 
     int64_t value  = 0;

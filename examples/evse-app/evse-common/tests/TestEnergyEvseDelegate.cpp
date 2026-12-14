@@ -896,6 +896,35 @@ TEST_F(TestEnergyEvseManagerLoad, FailedDestinationWriteKeepsUserMaximumForMigra
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
 }
 
+TEST_F(TestEnergyEvseManagerLoad, FailedDestinationReadKeepsUserMaximumForMigrationRetry)
+{
+    DefaultSafeAttributePersistenceProvider safeProvider;
+    ASSERT_SUCCESS(safeProvider.Init(&mStorage));
+    ASSERT_SUCCESS(safeProvider.WriteScalarValue(Path(Attributes::UserMaximumChargeCurrent::Id), int64_t(16000)));
+    ScopedSafeAttributePersistenceProvider safeProviderScope(safeProvider);
+    mStorage.AddPoisonKey(PoisonKey(Attributes::UserMaximumChargeCurrent::Id), -2, -1);
+
+    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
+    ASSERT_TRUE(mManager.UserMaximumChargeCurrentMigrationFailed());
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
+
+    int64_t stored = -1;
+    EXPECT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+    ASSERT_SUCCESS(safeProvider.ReadScalarValue(Path(Attributes::UserMaximumChargeCurrent::Id), stored));
+    EXPECT_EQ(stored, 16000);
+
+    mStorage.ClearPoisonKeys();
+    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
+    EXPECT_FALSE(mManager.UserMaximumChargeCurrentMigrationFailed());
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
+    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
+}
+
 TEST_F(TestEnergyEvseManagerLoad, MigrationReadFailureDoesNotDefaultUserMaximumWithKnownCircuitCapacity)
 {
     DefaultSafeAttributePersistenceProvider safeProvider;
