@@ -64,8 +64,8 @@ TEST_F(TestCommodityMeteringCluster, AttributeListTest)
 TEST_F(TestCommodityMeteringCluster, ReadDefaultAttributesTest)
 {
     CommodityMeteringCluster cluster(kRootEndpointId);
-    ASSERT_SUCCESS(cluster.Startup(testContext.Get()));
     ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
     uint16_t revision{};
     ASSERT_SUCCESS(tester.ReadAttribute(ClusterRevision::Id, revision));
@@ -97,16 +97,15 @@ TEST_F(TestCommodityMeteringCluster, ReadDefaultAttributesTest)
 TEST_F(TestCommodityMeteringCluster, MeteredQuantityTimestampTest)
 {
     CommodityMeteringCluster cluster(kRootEndpointId);
-    ASSERT_SUCCESS(cluster.Startup(testContext.Get()));
     ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
     EXPECT_TRUE(cluster.GetMeteredQuantityTimestamp().IsNull());
 
     ASSERT_SUCCESS(cluster.SetMeteredQuantityTimestamp(DataModel::MakeNullable<uint32_t>(123456)));
     EXPECT_EQ(cluster.GetMeteredQuantityTimestamp(), DataModel::MakeNullable<uint32_t>(123456));
-    EXPECT_TRUE(
-        tester.GetDirtyList().Contains(ConcreteAttributePath(kRootEndpointId, CommodityMetering::Id, MeteredQuantityTimestamp::Id)));
-    tester.GetDirtyList().Clear();
+    EXPECT_TRUE(tester.IsAttributeDirty(MeteredQuantityTimestamp::Id));
+    tester.GetDirtyList().clear();
 
     DataModel::Nullable<uint32_t> readVal;
     ASSERT_SUCCESS(tester.ReadAttribute(MeteredQuantityTimestamp::Id, readVal));
@@ -118,8 +117,7 @@ TEST_F(TestCommodityMeteringCluster, MeteredQuantityTimestampTest)
 
     ASSERT_SUCCESS(cluster.SetMeteredQuantityTimestamp(DataModel::NullNullable));
     EXPECT_TRUE(cluster.GetMeteredQuantityTimestamp().IsNull());
-    EXPECT_TRUE(
-        tester.GetDirtyList().Contains(ConcreteAttributePath(kRootEndpointId, CommodityMetering::Id, MeteredQuantityTimestamp::Id)));
+    EXPECT_TRUE(tester.IsAttributeDirty(MeteredQuantityTimestamp::Id));
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
@@ -127,8 +125,8 @@ TEST_F(TestCommodityMeteringCluster, MeteredQuantityTimestampTest)
 TEST_F(TestCommodityMeteringCluster, TariffUnitTest)
 {
     CommodityMeteringCluster cluster(kRootEndpointId);
-    ASSERT_SUCCESS(cluster.Startup(testContext.Get()));
     ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
     ASSERT_SUCCESS(cluster.SetTariffUnit(DataModel::MakeNullable(Globals::TariffUnitEnum::kKWh)));
     EXPECT_EQ(cluster.GetTariffUnit(), DataModel::MakeNullable(Globals::TariffUnitEnum::kKWh));
@@ -149,8 +147,8 @@ TEST_F(TestCommodityMeteringCluster, TariffUnitTest)
 TEST_F(TestCommodityMeteringCluster, MaximumMeteredQuantitiesTest)
 {
     CommodityMeteringCluster cluster(kRootEndpointId);
-    ASSERT_SUCCESS(cluster.Startup(testContext.Get()));
     ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
     EXPECT_EQ(cluster.SetMaximumMeteredQuantities(DataModel::MakeNullable<uint16_t>(0)), CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_TRUE(cluster.GetMaximumMeteredQuantities().IsNull());
@@ -171,8 +169,8 @@ TEST_F(TestCommodityMeteringCluster, MaximumMeteredQuantitiesTest)
 TEST_F(TestCommodityMeteringCluster, MeteredQuantityTest)
 {
     CommodityMeteringCluster cluster(kRootEndpointId);
-    ASSERT_SUCCESS(cluster.Startup(testContext.Get()));
     ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
     static constexpr uint32_t kIds1[] = { 1011, 1012 };
     static constexpr uint32_t kIds2[] = { 1021, 1022, 1023 };
@@ -192,10 +190,10 @@ TEST_F(TestCommodityMeteringCluster, MeteredQuantityTest)
 
     // Set valid list.
     ASSERT_SUCCESS(cluster.SetMaximumMeteredQuantities(DataModel::MakeNullable<uint16_t>(2)));
-    tester.GetDirtyList().Clear();
+    tester.GetDirtyList().clear();
     ASSERT_SUCCESS(
         cluster.SetMeteredQuantity(DataModel::MakeNullable(DataModel::List<Structs::MeteredQuantityStruct::Type>(entries))));
-    EXPECT_TRUE(tester.GetDirtyList().Contains(ConcreteAttributePath(kRootEndpointId, CommodityMetering::Id, MeteredQuantity::Id)));
+    EXPECT_TRUE(tester.IsAttributeDirty(MeteredQuantity::Id));
 
     MeteredQuantity::TypeInfo::DecodableType readList;
     ASSERT_SUCCESS(tester.ReadAttribute(MeteredQuantity::Id, readList));
@@ -210,7 +208,7 @@ TEST_F(TestCommodityMeteringCluster, MeteredQuantityTest)
     ASSERT_SUCCESS(it.GetStatus());
 
     // Setting identical list should not mark dirty.
-    tester.GetDirtyList().Clear();
+    tester.GetDirtyList().clear();
     ASSERT_SUCCESS(
         cluster.SetMeteredQuantity(DataModel::MakeNullable(DataModel::List<Structs::MeteredQuantityStruct::Type>(entries))));
     EXPECT_TRUE(tester.GetDirtyList().empty());
