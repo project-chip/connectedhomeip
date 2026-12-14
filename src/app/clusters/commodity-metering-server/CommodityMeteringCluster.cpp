@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2024 Project CHIP Authors
+ *    Copyright (c) 2026 Project CHIP Authors
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,49 +17,42 @@
  */
 #include "CommodityMeteringCluster.h"
 
+#include <algorithm>
 #include <cstdint>
-#include <protocols/interaction_model/StatusCode.h>
+#include <limits>
 
-#include <app/AttributeAccessInterface.h>
-#include <app/AttributeAccessInterfaceRegistry.h>
-#include <app/EventLogging.h>
-#include <app/reporting/reporting.h>
-#include <app/util/attribute-storage.h>
+#include <app/server-cluster/AttributeListBuilder.h>
+#include <clusters/CommodityMetering/Metadata.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/Span.h>
 
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::DataModel;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::Globals;
-using namespace chip::app::Clusters::Globals::Structs;
 using namespace chip::app::Clusters::CommodityMetering;
 using namespace chip::app::Clusters::CommodityMetering::Attributes;
-
 using chip::Protocols::InteractionModel::Status;
 
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace CommodityMetering {
-
-// Some constraints for lists limitation
-constexpr uint8_t kMaxTariffComponentIDsPerMeteredQuantityEntry = 128;
-constexpr uint8_t kMaximumMeteredQuantitiesMinValue             = 1;
 namespace {
 
-inline bool operator==(const Span<const uint32_t> & a, const Span<const uint32_t> & b)
+constexpr uint8_t kMaxTariffComponentIDsPerMeteredQuantityEntry = 128;
+constexpr uint16_t kMaximumMeteredQuantitiesMinValue            = 1;
+
+bool SpanEqual(const Span<const uint32_t> & a, const Span<const uint32_t> & b)
 {
     return std::equal(a.begin(), a.end(), b.begin(), b.end());
 }
 
-inline bool operator==(const Structs::MeteredQuantityStruct::Type & lhs, const Structs::MeteredQuantityStruct::Type & rhs)
+bool MeteredQuantityStructEqual(const CommodityMetering::Structs::MeteredQuantityStruct::Type & lhs,
+                                const CommodityMetering::Structs::MeteredQuantityStruct::Type & rhs)
 {
-    return (lhs.tariffComponentIDs == rhs.tariffComponentIDs) && (lhs.quantity == rhs.quantity);
+    return SpanEqual(lhs.tariffComponentIDs, rhs.tariffComponentIDs) && (lhs.quantity == rhs.quantity);
 }
 
-template <typename T>
-bool NullableListsEqual(const DataModel::Nullable<DataModel::List<T>> & a, const DataModel::Nullable<DataModel::List<T>> & b)
+bool NullableListsEqual(const DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> & a,
+                        const DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> & b)
 {
     if (a.IsNull() || b.IsNull())
     {
@@ -73,11 +66,10 @@ bool NullableListsEqual(const DataModel::Nullable<DataModel::List<T>> & a, const
 
     for (size_t i = 0; i < a.Value().size(); i++)
     {
-        if (a.Value()[i] == b.Value()[i])
+        if (!MeteredQuantityStructEqual(a.Value()[i], b.Value()[i]))
         {
-            continue;
+            return false;
         }
-        return false;
     }
     return true;
 }
@@ -88,7 +80,6 @@ struct SpanCopier
     static CHIP_ERROR Copy(const Span<const T> & source, DataModel::List<const T> & destination,
                            size_t maxElements = std::numeric_limits<size_t>::max())
     {
-
         if (!destination.empty())
         {
             return CHIP_ERROR_IN_USE;
@@ -113,9 +104,8 @@ struct SpanCopier
         return CHIP_NO_ERROR;
     }
 };
-} // namespace
 
-static void CleanUpIDs(DataModel::List<const uint32_t> & IDs)
+void CleanUpIDs(DataModel::List<const uint32_t> & IDs)
 {
     if (!IDs.empty() && IDs.data())
     {
@@ -124,7 +114,7 @@ static void CleanUpIDs(DataModel::List<const uint32_t> & IDs)
     }
 }
 
-static void CleanupMeteredQuantityData(DataModel::List<Structs::MeteredQuantityStruct::Type> & aValue)
+void CleanupMeteredQuantityData(DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type> & aValue)
 {
     if (aValue.data() != nullptr)
     {
@@ -134,36 +124,12 @@ static void CleanupMeteredQuantityData(DataModel::List<Structs::MeteredQuantityS
         }
 
         Platform::MemoryFree(aValue.data());
-        aValue = DataModel::List<Structs::MeteredQuantityStruct::Type>();
+        aValue = DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>();
     }
 }
 
-Instance::~Instance()
-{
-    if (!mMeteredQuantity.IsNull())
-    {
-        CleanupMeteredQuantityData(mMeteredQuantity.Value());
-    }
-    Shutdown();
-}
-
-CHIP_ERROR Instance::Init()
-{
-    mMeteredQuantity.SetNull();
-    mMeteredQuantityTimestamp.SetNull();
-    mTariffUnit.SetNull();
-    mMaximumMeteredQuantities.SetNull();
-    VerifyOrReturnError(AttributeAccessInterfaceRegistry::Instance().Register(this), CHIP_ERROR_INCORRECT_STATE);
-    return CHIP_NO_ERROR;
-}
-
-void Instance::Shutdown()
-{
-    AttributeAccessInterfaceRegistry::Instance().Unregister(this);
-}
-
-static CHIP_ERROR CopyMeteredQuantityEntry(const Structs::MeteredQuantityStruct::Type & src,
-                                           Structs::MeteredQuantityStruct::Type & dest)
+CHIP_ERROR CopyMeteredQuantityEntry(const CommodityMetering::Structs::MeteredQuantityStruct::Type & src,
+                                    CommodityMetering::Structs::MeteredQuantityStruct::Type & dest)
 {
     dest.quantity = src.quantity;
 
@@ -171,56 +137,63 @@ static CHIP_ERROR CopyMeteredQuantityEntry(const Structs::MeteredQuantityStruct:
                                       kMaxTariffComponentIDsPerMeteredQuantityEntry);
 }
 
-CHIP_ERROR Instance::SetMeteredQuantity(const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & newValue)
-{
-    assertChipStackLockedByCurrentThread();
+} // namespace
 
+namespace chip::app::Clusters {
+
+CommodityMeteringCluster::CommodityMeteringCluster(EndpointId endpointId) :
+    DefaultServerCluster(ConcreteClusterPath(endpointId, CommodityMetering::Id))
+{}
+
+CommodityMeteringCluster::~CommodityMeteringCluster()
+{
+    if (!mMeteredQuantity.IsNull())
+    {
+        CleanupMeteredQuantityData(mMeteredQuantity.Value());
+    }
+}
+
+CHIP_ERROR CommodityMeteringCluster::SetMeteredQuantity(
+    const DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> & newValue)
+{
     if (NullableListsEqual(newValue, mMeteredQuantity))
     {
         return CHIP_NO_ERROR;
     }
 
-    if (!mMeteredQuantity.IsNull())
-    {
-        CleanupMeteredQuantityData(mMeteredQuantity.Value());
-    }
-
     if (newValue.IsNull())
     {
+        if (!mMeteredQuantity.IsNull())
+        {
+            CleanupMeteredQuantityData(mMeteredQuantity.Value());
+        }
         mMeteredQuantity.SetNull();
-    }
-    else if (mMaximumMeteredQuantities.IsNull())
-    {
-        return CHIP_ERROR_INCORRECT_STATE;
     }
     else
     {
-        uint16_t len = static_cast<uint16_t>(newValue.Value().size());
+        VerifyOrReturnError(!mMaximumMeteredQuantities.IsNull(), CHIP_ERROR_INCORRECT_STATE);
 
-        if (len > mMaximumMeteredQuantities.Value())
-        {
-            return CHIP_ERROR_INVALID_LIST_LENGTH;
-        }
+        size_t len = newValue.Value().size();
+        VerifyOrReturnError(len <= mMaximumMeteredQuantities.Value(), CHIP_ERROR_INVALID_LIST_LENGTH);
 
         if (len == 0)
         {
-            mMeteredQuantity = MakeNullable(DataModel::List<Structs::MeteredQuantityStruct::Type>());
+            if (!mMeteredQuantity.IsNull())
+            {
+                CleanupMeteredQuantityData(mMeteredQuantity.Value());
+            }
+            mMeteredQuantity = MakeNullable(DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>());
         }
         else
         {
-            Platform::ScopedMemoryBuffer<Structs::MeteredQuantityStruct::Type> buffer;
-
-            if (!buffer.Calloc(len))
-            {
-                return CHIP_ERROR_NO_MEMORY;
-            }
+            Platform::ScopedMemoryBuffer<CommodityMetering::Structs::MeteredQuantityStruct::Type> buffer;
+            VerifyOrReturnError(buffer.Calloc(len).Get() != nullptr, CHIP_ERROR_NO_MEMORY);
 
             for (size_t idx = 0; idx < len; idx++)
             {
                 CHIP_ERROR err = CopyMeteredQuantityEntry(newValue.Value()[idx], buffer[idx]);
                 if (err != CHIP_NO_ERROR)
                 {
-                    // Clean up any partially copied IDs
                     for (size_t cleanupIdx = 0; cleanupIdx < idx; cleanupIdx++)
                     {
                         CleanUpIDs(buffer[cleanupIdx].tariffComponentIDs);
@@ -230,19 +203,21 @@ CHIP_ERROR Instance::SetMeteredQuantity(const DataModel::Nullable<DataModel::Lis
                 }
             }
 
+            if (!mMeteredQuantity.IsNull())
+            {
+                CleanupMeteredQuantityData(mMeteredQuantity.Value());
+            }
             mMeteredQuantity = MakeNullable(DataModel::List(buffer.Release(), len));
         }
     }
 
-    MatterReportingAttributeChangeCallback(mEndpointId, CommodityMetering::Id, MeteredQuantity::Id);
+    NotifyAttributeChanged(MeteredQuantity::Id);
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR Instance::SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t> newValue)
+CHIP_ERROR CommodityMeteringCluster::SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t> newValue)
 {
-    DataModel::Nullable<uint32_t> oldValue = mMeteredQuantityTimestamp;
-
-    if (oldValue != newValue)
+    if (SetAttributeValue(mMeteredQuantityTimestamp, newValue, MeteredQuantityTimestamp::Id))
     {
         if (newValue.IsNull())
         {
@@ -252,123 +227,85 @@ CHIP_ERROR Instance::SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t> n
         {
             ChipLogDetail(AppServer, "MeteredQuantityTimestamp updated to %lu", static_cast<unsigned long int>(newValue.Value()));
         }
-
-        mMeteredQuantityTimestamp = newValue;
-
-        MatterReportingAttributeChangeCallback(mEndpointId, CommodityMetering::Id, MeteredQuantityTimestamp::Id);
     }
-
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR Instance::SetTariffUnit(DataModel::Nullable<Globals::TariffUnitEnum> newValue)
+CHIP_ERROR CommodityMeteringCluster::SetTariffUnit(DataModel::Nullable<Globals::TariffUnitEnum> newValue)
 {
-    DataModel::Nullable<Globals::TariffUnitEnum> oldValue = mTariffUnit;
-
-    if (oldValue != newValue)
+    if (!newValue.IsNull())
     {
-        if (newValue.IsNull())
-        {
-            mTariffUnit.SetNull();
-        }
-        else if (EnsureKnownEnumValue(newValue.Value()) != Globals::TariffUnitEnum::kUnknownEnumValue)
-        {
-            mTariffUnit = newValue;
-            ChipLogDetail(AppServer, "Endpoint: %d - mTariffUnit updated to %d", mEndpointId, to_underlying(mTariffUnit.Value()));
-        }
-        else
-        {
-            return CHIP_IM_GLOBAL_STATUS(ConstraintError);
-        }
-
-        MatterReportingAttributeChangeCallback(mEndpointId, CommodityMetering::Id, TariffUnit::Id);
+        VerifyOrReturnError(EnsureKnownEnumValue(newValue.Value()) != Globals::TariffUnitEnum::kUnknownEnumValue,
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
     }
 
+    if (SetAttributeValue(mTariffUnit, newValue, TariffUnit::Id) && !mTariffUnit.IsNull())
+    {
+        ChipLogDetail(AppServer, "Endpoint: %d - mTariffUnit updated to %d", mPath.mEndpointId, to_underlying(mTariffUnit.Value()));
+    }
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR Instance::SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t> newValue)
+CHIP_ERROR CommodityMeteringCluster::SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t> newValue)
 {
-    DataModel::Nullable<uint16_t> oldValue = mMaximumMeteredQuantities;
+    if (!newValue.IsNull())
+    {
+        VerifyOrReturnError(newValue.Value() >= kMaximumMeteredQuantitiesMinValue, CHIP_ERROR_INVALID_ARGUMENT);
+    }
 
-    if (oldValue != newValue)
+    if (SetAttributeValue(mMaximumMeteredQuantities, newValue, MaximumMeteredQuantities::Id))
     {
         if (newValue.IsNull())
         {
             ChipLogDetail(AppServer, "MaximumMeteredQuantities updated to Null");
         }
-        else if (newValue.Value() >= kMaximumMeteredQuantitiesMinValue)
+        else
         {
             ChipLogDetail(AppServer, "MaximumMeteredQuantities updated to %lu", static_cast<unsigned long int>(newValue.Value()));
         }
-        else
-        {
-            return CHIP_ERROR_INVALID_ARGUMENT;
-        }
-
-        mMaximumMeteredQuantities = newValue;
-
-        MatterReportingAttributeChangeCallback(mEndpointId, CommodityMetering::Id, MaximumMeteredQuantities::Id);
     }
-
     return CHIP_NO_ERROR;
 }
 
-// AttributeAccessInterface
-CHIP_ERROR Instance::Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder)
+DataModel::ActionReturnStatus CommodityMeteringCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
+                                                                      AttributeValueEncoder & encoder)
 {
-    ChipLogProgress(Zcl, "Commodity Metering read attr %" PRIu32 " on endpoint %" PRIu32, static_cast<uint32_t>(aPath.mAttributeId),
-                    static_cast<uint32_t>(mEndpointId));
-
-    switch (aPath.mAttributeId)
+    switch (request.path.mAttributeId)
     {
+    case ClusterRevision::Id:
+        return encoder.Encode(CommodityMetering::kRevision);
+    case FeatureMap::Id:
+        return encoder.Encode(static_cast<uint32_t>(0));
     case MeteredQuantity::Id: {
-        if (GetMeteredQuantity().IsNull())
+        if (mMeteredQuantity.IsNull())
         {
-            return aEncoder.EncodeNull();
+            return encoder.EncodeNull();
         }
-        else
-        {
-            auto & list = GetMeteredQuantity().Value();
-            ReturnErrorOnFailure(aEncoder.EncodeList([&list](const auto & encoder) {
-                for (const auto & item : list)
-                {
-                    CHIP_ERROR err = encoder.Encode(item);
-                    if (err != CHIP_NO_ERROR)
-                    {
-                        return err;
-                    }
-                }
-                return CHIP_NO_ERROR;
-            }));
-        }
-        break;
+        auto & list = mMeteredQuantity.Value();
+        return encoder.EncodeList([&list](const auto & listEncoder) {
+            for (const auto & item : list)
+            {
+                ReturnErrorOnFailure(listEncoder.Encode(item));
+            }
+            return CHIP_NO_ERROR;
+        });
     }
-
     case MeteredQuantityTimestamp::Id:
-        ReturnErrorOnFailure(aEncoder.Encode(GetMeteredQuantityTimestamp()));
-        break;
-
+        return encoder.Encode(mMeteredQuantityTimestamp);
     case TariffUnit::Id:
-        ReturnErrorOnFailure(aEncoder.Encode(GetTariffUnit()));
-        break;
-
+        return encoder.Encode(mTariffUnit);
     case MaximumMeteredQuantities::Id:
-        ReturnErrorOnFailure(aEncoder.Encode(GetMaximumMeteredQuantities()));
-        break;
-
+        return encoder.Encode(mMaximumMeteredQuantities);
     default:
-        break;
+        return Status::UnsupportedAttribute;
     }
-    return CHIP_NO_ERROR;
 }
 
-} // namespace CommodityMetering
-} // namespace Clusters
-} // namespace app
-} // namespace chip
+CHIP_ERROR CommodityMeteringCluster::Attributes(const ConcreteClusterPath & path,
+                                                ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder)
+{
+    AttributeListBuilder listBuilder(builder);
+    return listBuilder.Append(Span(kMandatoryMetadata), {});
+}
 
-// -----------------------------------------------------------------------------
-// Plugin initialization
-
-void MatterCommodityMeteringPluginServerInitCallback() {}
+} // namespace chip::app::Clusters

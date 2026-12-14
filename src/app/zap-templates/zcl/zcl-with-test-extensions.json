@@ -406,6 +406,7 @@
             "NextDayEntry"
         ],
         "Commodity Metering": [
+            "ClusterRevision",
             "MeteredQuantity",
             "MeteredQuantityTimestamp",
             "TariffUnit",
