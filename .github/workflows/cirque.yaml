@@ -76,37 +76,47 @@ jobs:
                 restore-keys: |
                   cirque-linux-${{ matrix.name }}-ccache-${{ runner.os }}-
             - name: Build Linux Cirque target
+              shell: bash
               env:
                 GITHUB_ACTION_RUN: '1'
+                CIRQUE_COVERAGE: '1'
                 CCACHE_MAXSIZE: '2G'
                 BUILD_NAME: ${{ matrix.name }}
                 BUILD_FLAG: ${{ matrix.flag }}
               run: |
                 scripts/build/gn_gen_cirque.sh "$BUILD_FLAG"
+                base_files=()
                 case "$BUILD_NAME" in
                   debug)
-                    tar -cf "cirque-linux-${BUILD_NAME}.tar" \
-                      out/debug/linux_x64_gcc/chip-echo-requester \
-                      out/debug/linux_x64_gcc/chip-echo-responder \
-                      out/debug/linux_x64_gcc/chip-im-initiator \
-                      out/debug/linux_x64_gcc/chip-im-responder \
-                      out/debug/lit_icd/lit-icd-app \
-                      out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl \
+                    base_files=(
+                      out/debug/linux_x64_gcc/chip-echo-requester
+                      out/debug/linux_x64_gcc/chip-echo-responder
+                      out/debug/linux_x64_gcc/chip-im-initiator
+                      out/debug/linux_x64_gcc/chip-im-responder
+                      out/debug/lit_icd/lit-icd-app
+                      out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl
                       out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl
+                    )
                     ;;
                   tv-app)
-                    tar -cf "cirque-linux-${BUILD_NAME}.tar" \
-                      out/debug/tv-app/chip-tv-app
+                    base_files=(out/debug/tv-app/chip-tv-app)
                     ;;
                   tv-casting-app)
-                    tar -cf "cirque-linux-${BUILD_NAME}.tar" \
-                      out/debug/tv-casting-app/chip-tv-casting-app
+                    base_files=(out/debug/tv-casting-app/chip-tv-casting-app)
                     ;;
                   *)
                     echo "Unknown build target: $BUILD_NAME" >&2
                     exit 2
                     ;;
                 esac
+                gcno_list="$(mktemp)"
+                trap 'rm -f "$gcno_list"' EXIT
+                find out/debug -name '*.gcno' -print0 2>/dev/null > "$gcno_list" || true
+                if [ -s "$gcno_list" ]; then
+                  tar -cf "cirque-linux-${BUILD_NAME}.tar" "${base_files[@]}" --null -T - < "$gcno_list"
+                else
+                  tar -cf "cirque-linux-${BUILD_NAME}.tar" "${base_files[@]}"
+                fi
                 ls -lh "cirque-linux-${BUILD_NAME}.tar"
                 rm -rf out
             - name: Evict stale ccache entries
@@ -141,7 +151,7 @@ jobs:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
 
     cirque_build_linux_all_clusters:
-        name: Cirque Linux Build (all-clusters)
+        name: Cirque Linux Build (all-clusters, ${{ matrix.name }})
 
         runs-on: ubuntu-latest
         timeout-minutes: 60
@@ -155,6 +165,17 @@ jobs:
             volumes:
                 - "/:/runner-root-volume"
 
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: linux
+                      coverage: '1'
+                      artifact_name: cirque-linux-all-clusters
+                    - name: android
+                      coverage: '0'
+                      artifact_name: cirque-android-all-clusters
+
         steps:
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,25 +183,39 @@ jobs:
               uses: ./.github/actions/checkout-submodules-and-bootstrap
               with:
                 platform: linux
-                bootstrap-log-name: bootstrap-logs-cirque-linux-all-clusters
+                bootstrap-log-name: bootstrap-logs-cirque-linux-all-clusters-${{ matrix.name }}
             - name: Restore ccache
               id: ccache-restore
               if: ${{ !env.ACT }}
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                 path: .ccache
-                key: cirque-linux-all-clusters-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
+                key: cirque-linux-all-clusters-${{ matrix.name }}-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
                 restore-keys: |
-                  cirque-linux-all-clusters-ccache-${{ runner.os }}-
+                  cirque-linux-all-clusters-${{ matrix.name }}-ccache-${{ runner.os }}-
             - name: Build Linux all-clusters-app
+              shell: bash
               env:
                 GITHUB_ACTION_RUN: '1'
+                CIRQUE_COVERAGE: ${{ matrix.coverage }}
+                ARTIFACT_NAME: ${{ matrix.artifact_name }}
                 CCACHE_MAXSIZE: '2G'
               run: |
                 scripts/build/gn_gen_cirque.sh --all-clusters-only
-                tar -cf "cirque-linux-all-clusters.tar" \
-                  out/debug/standalone/chip-all-clusters-app
-                ls -lh "cirque-linux-all-clusters.tar"
+                gcno_list="$(mktemp)"
+                trap 'rm -f "$gcno_list"' EXIT
+                if [ "$CIRQUE_COVERAGE" = "1" ]; then
+                  find out/debug -name '*.gcno' -print0 2>/dev/null > "$gcno_list" || true
+                fi
+                if [ -s "$gcno_list" ]; then
+                  tar -cf "${ARTIFACT_NAME}.tar" \
+                    out/debug/standalone/chip-all-clusters-app \
+                    --null -T - < "$gcno_list"
+                else
+                  tar -cf "${ARTIFACT_NAME}.tar" \
+                    out/debug/standalone/chip-all-clusters-app
+                fi
+                ls -lh "${ARTIFACT_NAME}.tar"
                 rm -rf out
             - name: Evict stale ccache entries
               if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
@@ -190,7 +225,7 @@ jobs:
               continue-on-error: true
               uses: ./.github/actions/delete-cache
               with:
-                cache-key: cirque-linux-all-clusters-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
+                cache-key: cirque-linux-all-clusters-${{ matrix.name }}-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
                 github-token: ${{ secrets.GITHUB_TOKEN }}
             - name: Save ccache
               if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
@@ -198,13 +233,13 @@ jobs:
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                 path: .ccache
-                key: cirque-linux-all-clusters-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
+                key: cirque-linux-all-clusters-${{ matrix.name }}-ccache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque.sh', 'build_overrides/**') }}
             - name: Upload Linux all-clusters-app artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ !env.ACT }}
               with:
-                name: cirque-linux-all-clusters
-                path: cirque-linux-all-clusters.tar
+                name: ${{ matrix.artifact_name }}
+                path: ${{ matrix.artifact_name }}.tar
                 if-no-files-found: error
                 retention-days: 3
             - name: Notify Slack on Failure
@@ -331,11 +366,18 @@ jobs:
               env:
                 CIRQUE_SHARD: ${{ matrix.shard }}
               run: |
+                  # Build jobs run in a container at /__w/<repo>/<repo> (3 leading path
+                  # components) while Cirque tests run at $GITHUB_WORKSPACE, so explicitly
+                  # remap libgcov .gcda output paths into the runner workspace.
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
                      --env CIRQUE_SHARD="$CIRQUE_SHARD" \
+                     --env CIRQUE_COVERAGE=1 \
+                     --env CIRQUE_SKIP_GENHTML=1 \
+                     --env GCOV_PREFIX="$GITHUB_WORKSPACE" \
+                     --env GCOV_PREFIX_STRIP=3 \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
@@ -343,6 +385,34 @@ jobs:
                        git config --global --add safe.directory '*' \
                        && scripts/tests/cirque_tests.sh run_all_tests --shard \"\$CIRQUE_SHARD/3\" \
                       "
+
+            - name: Prepare shard coverage tracefile
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  if [ -s /tmp/cirque_test_output/aggregated_coverage/lcov.info ]; then
+                    sudo chown -R "$(id -u):$(id -g)" /tmp/cirque_test_output/aggregated_coverage 2>/dev/null || true
+                    cp -f /tmp/cirque_test_output/aggregated_coverage/lcov.info \
+                      /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
+                    chmod 0644 /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
+                  fi
+
+            - name: Upload shard coverage tracefile
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ always() && !env.ACT }}
+              with:
+                  name: cirque-coverage-shard-${{ matrix.shard }}
+                  path: /tmp/cirque_test_output/aggregated_coverage/lcov-shard-${{ matrix.shard }}.info
+                  if-no-files-found: warn
+                  retention-days: 3
+
+            - name: Prune raw coverage files before log upload
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' -o -name '*.ec' \) -delete 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info /tmp/cirque_test_output/aggregated_coverage/jacoco.info 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
 
             - name: Uploading Binaries
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -375,9 +445,9 @@ jobs:
             fail-fast: false
             matrix:
                 target:
-                    - android-x64-chip-tool
-                    - android-x64-tv-server
-                    - android-x64-tv-casting-app
+                    - android-x64-chip-tool-coverage
+                    - android-x64-tv-server-coverage
+                    - android-x64-tv-casting-app-coverage
 
         steps:
             - name: Checkout
@@ -411,9 +481,14 @@ jobs:
                 restore-keys: |
                   cirque-android-${{ matrix.target }}-cache-${{ runner.os }}-
             - name: Build Android x64 APK
+              shell: bash
               env:
                 ANDROID_TARGET: ${{ matrix.target }}
               run: |
+                  is_coverage=0
+                  case "$ANDROID_TARGET" in
+                    *-coverage) is_coverage=1 ;;
+                  esac
                   for attempt in 1 2 3; do
                     if third_party/java_deps/set_up_java_deps.sh; then
                       break
@@ -443,25 +518,75 @@ jobs:
                     ./scripts/run_in_build_env.sh \
                       "./scripts/build/build_examples.py --target $ANDROID_TARGET build"
                   fi
+                  cov_list="$(mktemp)"
+                  trap 'rm -f "$cov_list"' EXIT
+                  find "out/$ANDROID_TARGET" \( -path '*/lib/jni/*/*.so' -o -path '*/classes/*' -o -path '*/kotlin-classes/*' -o -name 'jacococli.jar' -o -name 'cirque-coverage-excludes.txt' \) ! -path '*/obj/*' ! -path '*/instrumented/*' ! -path '*/intermediates/classes/*' ! -path '*/instrument*CirqueCoverageClasses/*' -type f -print0 2>/dev/null > "$cov_list" || true
+                  if [ "$is_coverage" -eq 1 ] && ! grep -zqE '(^|/)jacococli\.jar$' "$cov_list"; then
+                    echo "::error::Required JaCoCo CLI jar (jacococli.jar) not found under out/$ANDROID_TARGET" >&2
+                    exit 1
+                  fi
+                  if [ "$is_coverage" -eq 1 ] && ! grep -zqE '(^|/)cirque-coverage-excludes\.txt$' "$cov_list"; then
+                    echo "::error::Required JaCoCo excludes manifest (cirque-coverage-excludes.txt) not found under out/$ANDROID_TARGET" >&2
+                    exit 1
+                  fi
+                  ndk_llvm_files=()
+                  if [ "$ANDROID_TARGET" = "android-x64-chip-tool-coverage" ]; then
+                    ndk_base="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+                    if [ -n "$ndk_base" ]; then
+                      ndk_base="$(realpath "$ndk_base")"
+                    fi
+                    ndk_llvm_root="${ndk_base}/toolchains/llvm/prebuilt/linux-x86_64"
+                    if [ -d "$ndk_llvm_root" ]; then
+                      ndk_llvm_root="$(realpath "$ndk_llvm_root")"
+                    fi
+                    if [ -x "$ndk_llvm_root/bin/llvm-profdata" ] && [ -x "$ndk_llvm_root/bin/llvm-cov" ]; then
+                      stage_root="out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64"
+                      mkdir -p "$stage_root/bin"
+                      cp -L "$ndk_llvm_root/bin/llvm-profdata" "$ndk_llvm_root/bin/llvm-cov" "$stage_root/bin/"
+                      while IFS= read -r lib_path; do
+                        case "$lib_path" in
+                          "$ndk_llvm_root"/*)
+                            rel_lib="${lib_path#"$ndk_llvm_root"/}"
+                            mkdir -p "$stage_root/$(dirname "$rel_lib")"
+                            cp -L "$lib_path" "$stage_root/$rel_lib"
+                            ;;
+                        esac
+                      done < <(ldd "$ndk_llvm_root/bin/llvm-profdata" "$ndk_llvm_root/bin/llvm-cov" 2>/dev/null | awk '/=> \//{print $3}' | sort -u)
+                      ndk_llvm_files+=(out/android-ndk-llvm)
+                    elif [ "$is_coverage" -eq 1 ]; then
+                      echo "::error::Required NDK LLVM coverage tools (llvm-profdata, llvm-cov) not found under ${ndk_llvm_root}/bin" >&2
+                      exit 1
+                    fi
+                  fi
+                  base_files=()
                   case "$ANDROID_TARGET" in
-                    android-x64-chip-tool)
-                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
+                    android-x64-chip-tool-coverage)
+                      base_files=(
+                        out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk
+                        "${ndk_llvm_files[@]}"
+                      )
                       ;;
-                    android-x64-tv-server)
-                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk \
-                        out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
+                    android-x64-tv-server-coverage)
+                      base_files=(
+                        out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk
+                        out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk
+                      )
                       ;;
-                    android-x64-tv-casting-app)
-                      tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" \
-                        out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                    android-x64-tv-casting-app-coverage)
+                      base_files=(
+                        out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk
+                      )
                       ;;
                     *)
                       echo "Unknown Android target: $ANDROID_TARGET" >&2
                       exit 2
                       ;;
                   esac
+                  if [ -s "$cov_list" ]; then
+                    tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" "${base_files[@]}" --null -T - < "$cov_list"
+                  else
+                    tar -cf "cirque-android-apk-${ANDROID_TARGET}.tar" "${base_files[@]}"
+                  fi
                   ls -lh "cirque-android-apk-${ANDROID_TARGET}.tar"
                   rm -rf out
             - name: Evict stale ccache entries
@@ -572,7 +697,7 @@ jobs:
               uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
               if: ${{ !env.ACT }}
               with:
-                  name: cirque-linux-all-clusters
+                  name: cirque-android-all-clusters
                   path: /tmp/cirque-android-artifacts
             - name: Extract Android APKs and all-clusters-app
               if: ${{ !env.ACT }}
@@ -582,10 +707,10 @@ jobs:
                   done
                   rm -rf /tmp/cirque-android-artifacts
                   test -x out/debug/standalone/chip-all-clusters-app
-                  test -s out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
-                  test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
-                  test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
-                  test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk
+                  test -s out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk
             - name: Build Binaries (Local ACT fallback)
               if: ${{ env.ACT }}
               run: |
@@ -606,10 +731,10 @@ jobs:
                          && chown -R $(id -u):$(id -g) out \
                         "
                   fi
-                  if [[ ! -s out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk || \
-                        ! -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk || \
-                        ! -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk || \
-                        ! -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk ]]; then
+                  if [[ ! -s out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk || \
+                        ! -s out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk || \
+                        ! -s out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk || \
+                        ! -s out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk ]]; then
                     docker pull ghcr.io/project-chip/chip-build-android:215
                     docker run --rm -w "$PWD" -v "$PWD:$PWD" ghcr.io/project-chip/chip-build-android:215 \
                       sh -c " \
@@ -623,16 +748,16 @@ jobs:
                              if [ \"\$attempt\" -eq 3 ]; then exit 1; fi; \
                              sleep \$((attempt * 10)); \
                            done \
-                        && ./scripts/run_in_build_env.sh './scripts/build/build_examples.py --target android-x64-chip-tool --target android-x64-tv-server --target android-x64-tv-casting-app build' \
+                        && ./scripts/run_in_build_env.sh './scripts/build/build_examples.py --target android-x64-chip-tool-coverage --target android-x64-tv-server-coverage --target android-x64-tv-casting-app-coverage build' \
                         && rm -rf .environment \
                         && chown -R $(id -u):$(id -g) out third_party/java_deps third_party/android_deps examples \
                       "
                   fi
                   test -x out/debug/standalone/chip-all-clusters-app
-                  test -s out/android-x64-chip-tool/outputs/apk/debug/app-debug.apk
-                  test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
-                  test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
-                  test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-chip-tool-coverage/outputs/apk/debug/app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/platform-app/outputs/apk/debug/platform-app-debug.apk
+                  test -s out/android-x64-tv-server-coverage/content-app/outputs/apk/debug/content-app-debug.apk
+                  test -s out/android-x64-tv-casting-app-coverage/outputs/apk/debug/app-debug.apk
             - name: Export Android SDK path for cache paths
               # The `env` expression context only contains workflow-defined variables, not the
               # runner image's ANDROID_HOME, so publish it through GITHUB_ENV first.
@@ -674,13 +799,36 @@ jobs:
               # (use_virtual_wifi_tcp) and Bluetooth (use_virtual_bt_tcp) transports between
               # sibling Cirque containers, plus KVM (udev rule above) for the emulators.
               run: |
+                  ndk_docker_args=()
+                  ndk_mount_dest=""
+                  ndk_host_dir="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+                  if [ -x "$PWD/out/android-ndk-llvm/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" ]; then
+                    ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$PWD/out/android-ndk-llvm")
+                  elif [ -n "$ndk_host_dir" ] && [ -d "$ndk_host_dir" ]; then
+                    ndk_host_dir="$(realpath "$ndk_host_dir")"
+                    ndk_mount_dest="$ndk_host_dir"
+                    ndk_docker_args+=(--env "ANDROID_NDK_ROOT=$ndk_host_dir" --volume "$ndk_host_dir:$ndk_host_dir:ro")
+                  fi
+                  source "$PWD/scripts/tests/cirque_host_tool_mounts.sh"
+                  java_docker_args=()
+                  if java_home_real="$(cirque_resolve_java_home)"; then
+                    cirque_append_java_docker_args java_docker_args "$java_home_real" \
+                      "$PWD" /tmp "${ANDROID_HOME:-}" "$ndk_mount_dest"
+                  else
+                    echo "::error::No executable host JDK found for Android JaCoCo coverage reporting" >&2
+                    exit 1
+                  fi
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
+                     --env CIRQUE_COVERAGE=1 \
+                     --env CIRQUE_SKIP_GENHTML=1 \
                      --env ANDROID_HOME="$ANDROID_HOME" \
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
+                     "${ndk_docker_args[@]}" \
+                     "${java_docker_args[@]}" \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
@@ -691,12 +839,135 @@ jobs:
                        && scripts/tests/cirque_tests.sh run_android_tests \
                       "
 
+            - name: Prepare Android coverage tracefile
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  if [ -s /tmp/cirque_test_output/aggregated_coverage/lcov.info ]; then
+                    sudo chown -R "$(id -u):$(id -g)" /tmp/cirque_test_output/aggregated_coverage 2>/dev/null || true
+                    cp -f /tmp/cirque_test_output/aggregated_coverage/lcov.info \
+                      /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                    chmod 0644 /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                  fi
+
+            - name: Upload Android coverage tracefile
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ always() && !env.ACT }}
+              with:
+                  name: cirque-coverage-android
+                  path: /tmp/cirque_test_output/aggregated_coverage/lcov-android.info
+                  if-no-files-found: warn
+                  retention-days: 3
+
+            - name: Prune raw coverage files before log upload
+              if: ${{ always() && !env.ACT }}
+              run: |
+                  sudo find /tmp/cirque_test_output -type f \( -name 'lcov_raw.info' -o -name '*.profraw' -o -name '*.ec' \) -delete 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/coverage_report/html /tmp/cirque_test_output/coverage_report/lcov.info 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/lcov*.info /tmp/cirque_test_output/aggregated_coverage/jacoco.info 2>/dev/null || true
+                  sudo rm -rf /tmp/cirque_test_output/aggregated_coverage/html 2>/dev/null || true
+                  sudo rm -f /tmp/cirque_test_output/aggregated_coverage/*.profdata 2>/dev/null || true
+
             - name: Uploading Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ always() && !env.ACT }}
               with:
                   name: cirque_android_log-${{steps.outsuffix.outputs.value}}-logs
                   path: /tmp/cirque_test_output/
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    cirque_coverage:
+        name: Cirque Coverage Report
+        needs:
+            - cirque
+            - cirque_android
+        if: ${{ !cancelled() && github.actor != 'restyled-io[bot]' && !(needs.cirque.result == 'skipped' && needs.cirque_android.result == 'skipped') }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Maximize runner disk
+              uses: ./.github/actions/maximize-runner-disk
+            - name: Artifact suffix
+              id: outsuffix
+              uses: haya14busa/action-cond@94f77f7a80cd666cb3155084e428254fea4281fd # v1
+              with:
+                  cond: ${{ github.event.pull_request.number == '' }}
+                  if_true: "${{ github.sha }}"
+                  if_false: "pull-${{ github.event.pull_request.number }}"
+            - name: Download shard coverage tracefiles
+              if: ${{ !env.ACT }}
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              with:
+                  pattern: cirque-coverage-*
+                  merge-multiple: true
+                  path: coverage-tracefiles
+            - name: Merge coverage tracefiles and generate report
+              if: ${{ !env.ACT }}
+              env:
+                  CIRQUE_LINUX_RESULT: ${{ needs.cirque.result }}
+                  CIRQUE_ANDROID_RESULT: ${{ needs.cirque_android.result }}
+              run: |
+                  missing_shards=()
+                  if [ "$CIRQUE_LINUX_RESULT" = "success" ]; then
+                    for shard in 1 2 3; do
+                      if [ ! -s "coverage-tracefiles/lcov-shard-${shard}.info" ]; then
+                        missing_shards+=("lcov-shard-${shard}.info")
+                      fi
+                    done
+                  fi
+                  if [ "$CIRQUE_ANDROID_RESULT" = "success" ]; then
+                    if [ ! -s "coverage-tracefiles/lcov-android.info" ]; then
+                      missing_shards+=("lcov-android.info")
+                    elif ! grep -Eq '^SF:.*\.(java|kt|kts)$' "coverage-tracefiles/lcov-android.info"; then
+                      missing_shards+=("lcov-android.info (missing JaCoCo Java/Kotlin records)")
+                    fi
+                  fi
+                  if [ "${#missing_shards[@]}" -gt 0 ]; then
+                    echo "::error::Missing or empty expected shard coverage tracefile(s): ${missing_shards[*]}"
+                    exit 1
+                  fi
+                  tracefiles=()
+                  while IFS= read -r -d '' tf; do
+                    if [ -s "$tf" ]; then
+                      tracefiles+=("$tf")
+                    fi
+                  done < <(find coverage-tracefiles -type f -name 'lcov-*.info' -print0 2>/dev/null | sort -z || true)
+                  if [ "${#tracefiles[@]}" -eq 0 ]; then
+                    echo "::warning::No non-empty shard coverage tracefiles found to merge."
+                    exit 0
+                  fi
+                  require_jacoco=0
+                  if [ "$CIRQUE_ANDROID_RESULT" = "success" ]; then
+                    require_jacoco=1
+                  fi
+                  mkdir -p out/coverage_final
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    --env "CIRQUE_REQUIRE_ANDROID_JACOCO=$require_jacoco" \
+                    -- sh -c '
+                      git config --global --add safe.directory "*" \
+                      && python3 src/test_driver/linux-cirque/helper/coverage_report.py \
+                        --merge-tracefiles "$@" \
+                        --output-dir out/coverage_final \
+                        --chip-root "$PWD"
+                    ' _ "${tracefiles[@]}"
+                  sudo chown -R "$(id -u):$(id -g)" out/coverage_final || true
+                  sudo chmod -R a+rX out/coverage_final || true
+                  test -s out/coverage_final/html/index.html
+                  test -s out/coverage_final/coverage_summary.md
+                  cat out/coverage_final/coverage_summary.md >> "$GITHUB_STEP_SUMMARY"
+            - name: Upload merged coverage report
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ !cancelled() && !env.ACT }}
+              with:
+                  name: cirque_coverage-${{ steps.outsuffix.outputs.value }}
+                  path: out/coverage_final/
+                  if-no-files-found: warn
+                  retention-days: 7
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure

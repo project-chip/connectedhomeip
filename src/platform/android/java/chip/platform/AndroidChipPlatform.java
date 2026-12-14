@@ -18,6 +18,40 @@
 package chip.platform;
 
 public final class AndroidChipPlatform {
+  private static final String COVERAGE_LOG_TAG = "AndroidChipPlatform";
+  private static final Object sCoverageFlushLock = new Object();
+
+  private static native boolean nativeFlushCoverageProfile(String profilePath);
+
+  /**
+   * Flushes native LLVM coverage profile counters to {@code profilePath}.
+   *
+   * <p>Calls are serialized internally to prevent concurrent profile buffer allocations and
+   * concurrent writes to the same output path (the JNI implementation writes via {@code
+   * __llvm_profile_write_buffer}). Returns {@code false} when {@code profilePath} is null or empty,
+   * no CHIP native library is loaded, or the binary was not built with coverage instrumentation.
+   */
+  public static boolean flushCoverageProfile(String profilePath) {
+    if (profilePath == null || profilePath.isEmpty()) {
+      android.util.Log.w(COVERAGE_LOG_TAG, "Coverage flush skipped: empty profile path");
+      return false;
+    }
+    synchronized (sCoverageFlushLock) {
+      try {
+        return nativeFlushCoverageProfile(profilePath);
+      } catch (UnsatisfiedLinkError e) {
+        android.util.Log.d(
+            COVERAGE_LOG_TAG,
+            "Coverage flush skipped: no CHIP native library loaded in process",
+            e);
+        return false;
+      } catch (Throwable t) {
+        android.util.Log.w(COVERAGE_LOG_TAG, "Coverage flush failed", t);
+        return false;
+      }
+    }
+  }
+
   private BleManager mBleManager = null;
   private NfcCommissioningManager mNfcCommissioningManager = null;
 

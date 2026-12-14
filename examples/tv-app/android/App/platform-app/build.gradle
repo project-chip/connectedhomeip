@@ -75,3 +75,5 @@ dependencies {
     implementation 'com.google.zxing:core:3.5.2'
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
 }
+
+apply from: '../../../../android/cirque-coverage.gradle'
