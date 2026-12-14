@@ -145,6 +145,7 @@ silabs_executable("all_devices_app") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/capabilities/color-light:color-converter",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/aggregator",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/air-purifier",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/basic-video-player",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/boolean-state-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/chime",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/color-dimmer-switch",
