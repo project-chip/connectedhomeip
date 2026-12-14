@@ -377,13 +377,17 @@ JFARpc * JFAManagerBase::GetJFARpc()
     return mJFARpc;
 }
 
-void JFAManagerBase::HandleCommissioningCompleteEvent()
+void JFAManagerBase::HandleCommissioningCompleteEvent(FabricIndex fabricIndex)
 {
-    // If this device just completed JCM as a commissionee (JFA-B) and we learned the peer JFA-A
-    // NodeId, migrate every Fabric-B device from the local datastore NodeList into Fabric A.
-    if (GetPeerJFANodeId() != kUndefinedNodeId)
+    // Migrate every Fabric-B device from the local datastore NodeList into Fabric A only when this
+    // device (JFA-B) just completed JCM: CommissioningComplete came from the peer JFA-A on the
+    // joint fabric after AddICAC installed the JF materials. Commissioning onto any other fabric,
+    // or a later CommissioningComplete for the same JCM, does not start it again.
+    if (GetPeerJFANodeId() != kUndefinedNodeId && fabricIndex == mPeerJFAFabricIndex && mJFMaterialsActive &&
+        !mMigrationStartedForJCM)
     {
         ChipLogProgress(JointFabric, "HandleCommissioningCompleteEvent: JCM done, starting device migration to Fabric A");
+        mMigrationStartedForJCM = true;
         StartDeviceMigration();
     }
 
@@ -1191,8 +1195,9 @@ void JFAManagerBase::OnClearJFMaterialsRetryTimer(System::Layer * layer, void * 
 
 void JFAManagerBase::SetPeerJFANodeId(NodeId nodeId, FabricIndex fabricIndex)
 {
-    mPeerJFANodeId      = nodeId;
-    mPeerJFAFabricIndex = fabricIndex;
+    mPeerJFANodeId          = nodeId;
+    mPeerJFAFabricIndex     = fabricIndex;
+    mMigrationStartedForJCM = false;
     ChipLogProgress(JointFabric, "SetPeerJFANodeId: peer JFA-A NodeId=0x" ChipLogFormatX64 " on fabric index %u",
                     ChipLogValueX64(nodeId), static_cast<unsigned>(fabricIndex));
 }

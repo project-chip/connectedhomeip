@@ -132,7 +132,8 @@ public:
     // pending. Both must be called with the CHIP stack lock held.
     bool TryBeginFinalization();
     void EndFinalization();
-    virtual void HandleCommissioningCompleteEvent();
+    // fabricIndex is the fabric on which CommissioningComplete was received.
+    virtual void HandleCommissioningCompleteEvent(FabricIndex fabricIndex);
 
     // Called when the system transitions to "network ready" (DNS-SD up).
     // Default: no-op. Platforms that need to restore state after a reboot
@@ -273,6 +274,10 @@ protected:
     // AnnounceJointFabricAdministrator and the ICAC exchange) devices are still commissioned into
     // the local fabric and must be finalized over jfFabricIndex.
     bool mJFMaterialsActive = false;
+
+    // Set once device migration has been started for the current JCM attempt. Reset by
+    // SetPeerJFANodeId when a new attempt is announced, so migration starts at most once per JCM.
+    bool mMigrationStartedForJCM = false;
 
     // True while a CLEAR_JF_MATERIALS request for an aborted JCM attempt has not been handed to
     // JFC-B yet (JFARpc missing or the stream write failed). While set, the clear is retried every
