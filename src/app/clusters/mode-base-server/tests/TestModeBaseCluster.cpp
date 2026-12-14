@@ -156,6 +156,34 @@ struct TestModeBaseCluster : public ::testing::Test
     ModeBaseCluster::OptionalAttributeSet optionalAttributeSet;
 };
 
+<<<<<<< HEAD
+=======
+TEST_F(TestModeBaseCluster, OrdinaryModeClustersReportOperateMetadata)
+{
+    for (const auto & clusterEntry :
+         { kDeviceEnergyManagementMode, kDishwasherMode, kEnergyEvseMode, kLaundryWasherMode, kOvenMode,
+           kRefrigeratorAndTemperatureControlledCabinetMode, kRvcCleanMode, kRvcRunMode, kWaterHeaterMode })
+    {
+        for (const bool coreModes : { false, true })
+        {
+            ModeBaseCluster cluster(kRootEndpointId, clusterEntry,
+                                    MakeConfig(coreModes ? BitMask<Feature>(Feature::kCoreModes) : BitMask<Feature>()));
+            if (coreModes)
+            {
+                EXPECT_TRUE(IsAcceptedCommandsListEqualTo(cluster,
+                                                          { DeviceEnergyManagementMode::Commands::ChangeToMode::kMetadataEntry,
+                                                            Commands::ChangeToModeByCoreTag::kMetadataEntry }));
+            }
+            else
+            {
+                EXPECT_TRUE(
+                    IsAcceptedCommandsListEqualTo(cluster, { DeviceEnergyManagementMode::Commands::ChangeToMode::kMetadataEntry }));
+            }
+        }
+    }
+}
+
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
 TEST_F(TestModeBaseCluster, StartupInitializesCurrentModeToFirstSupportedMode)
 {
     ModeBaseCluster cluster(kRootEndpointId, kTestCluster, MakeConfig());
@@ -507,7 +535,11 @@ TEST_F(TestModeBaseCluster, AcceptedCommandsWithCoreModesFeature)
 
     EXPECT_TRUE(IsAcceptedCommandsListEqualTo(cluster,
                                               {
+<<<<<<< HEAD
                                                   Commands::ChangeToMode::kMetadataEntry,
+=======
+                                                  DishwasherMode::Commands::ChangeToMode::kMetadataEntry,
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
                                                   Commands::ChangeToModeByCoreTag::kMetadataEntry,
                                               }));
 }

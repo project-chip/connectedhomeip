@@ -12005,3 +12005,27 @@
           - ElectricalDistributionEnclosure
           - HumidifierDehumidifier
           - ProximityRanger
+<<<<<<< HEAD
+=======
+          # New in 1.5, needs checking
+          - IrrigationSystem
+          # New in 1.7, needs checking
+          - StreamingAudioPlayer
+          - CastingAudioPlayer
+          - HumidityConditioner
+          - CommissioningByProxy
+          - ArcFaultCircuitInterrupter
+          - ElectricalSurgeProtector
+          - ResidualCurrentCircuitBreaker
+          - AuxiliaryLoadSwitch
+          # In progress as of 1.7, not finalized yet.
+          - AVAnalysisNode
+  removed:
+      clusters:
+          # For unit tests only, does not need to be in our API.
+          - TestHiddenManufacturerSpecific
+      enums:
+          Globals:
+              # Not a data model type at all; DCL-only
+              - CertificationTypeEnum
+>>>>>>> d60ec3f (Regenerate mode base and derived cluster XML (#75857))
