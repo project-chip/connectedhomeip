@@ -485,6 +485,13 @@ class CHIPVirtualHome:
                 break
         return False
 
+    def _fail_assertion(self, note=None):
+        if note:
+            if self.logger is not None:
+                self.logger.error(note)
+            raise AssertionError(note)
+        raise AssertionError
+
     def assertTrue(self, exp, note=None):
         '''
         assert{True|False}
@@ -492,27 +499,19 @@ class CHIPVirtualHome:
         python unittest style functions that raise exceptions when condition not met
         '''
         if exp is not True:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def assertFalse(self, exp, note=None):
         if exp is not False:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def assertEqual(self, val1, val2, note=None):
         if val1 != val2:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def assertNotEqual(self, val1, val2, note=None):
         if val1 == val2:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def _build_request_url(self, end_point, args=[]):
         if len(args) == 0:

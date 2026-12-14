@@ -470,12 +470,12 @@ function cirquetest_run_test() {
 
     # Generate the interactive cross-layer flow HTML & JSON trace.
     # CIRQUE_FLOW_VISUALIZER controls when to run:
-    #   1|on|always             - always generate (default, locally and in CI)
-    #   on-failure|fail|failure - generate only when the test fails
+    #   on-failure|fail|failure - generate only when the test fails (default)
+    #   1|on|always             - always generate (even on passing runs)
     #   0|off|never             - skip
     # Failures here never change the test result.
     local flow_plugin="$TEST_DIR/helper/matter_flow_plugin.py"
-    local flow_viz_mode="${CIRQUE_FLOW_VISUALIZER:-1}"
+    local flow_viz_mode="${CIRQUE_FLOW_VISUALIZER:-on-failure}"
     local run_flow_viz=1
     case "$flow_viz_mode" in
         0 | off | never)

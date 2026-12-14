@@ -684,8 +684,27 @@ class TestCHIPTestBase(unittest.TestCase):
         home = self._make_home()
         home.logger = None
         self.state["device_cmd_response"] = {"return_code": 0, "output": "ok\n"}
-        ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok")
+        ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok", check=True)
         self.assertEqual(ret["return_code"], 0)
+
+    def test_execute_device_cmd_check_true_with_none_logger_raises_assertion_error(self):
+        home = self._make_home()
+        home.logger = None
+        self.state["device_cmd_response"] = {"return_code": 2, "output": "boom"}
+        with self.assertRaisesRegex(AssertionError, r"CHIPEndDevice\(dev-0000\.\.\.\).*return_code=2.*boom"):
+            home.execute_device_cmd("dev-00000000-xxxx", "false", check=True)
+
+    def test_assert_helpers_with_none_logger_raise_assertion_error(self):
+        home = self._make_home()
+        home.logger = None
+        with self.assertRaisesRegex(AssertionError, "not true"):
+            home.assertTrue(False, "not true")
+        with self.assertRaisesRegex(AssertionError, "not false"):
+            home.assertFalse(True, "not false")
+        with self.assertRaisesRegex(AssertionError, "not equal"):
+            home.assertEqual(1, 2, "not equal")
+        with self.assertRaisesRegex(AssertionError, "still equal"):
+            home.assertNotEqual(1, 1, "still equal")
 
     def test_save_thread_network_keys_writes_to_log_dir_not_shared_pcap_dir(self):
         home = self._make_home()
