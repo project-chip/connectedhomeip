@@ -1183,16 +1183,17 @@ void WebRTCProviderManager::OnConnectionStateChanged(bool connected, const uint1
 {
     ChipLogProgress(Camera, "Connection state changed for session %u: %s", sessionId, connected ? "connected" : "disconnected");
 
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
+    // libdatachannel calls this on its own thread while holding its callback lock, so all work goes to the Matter thread.
+    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId, connected]() {
         // Cancel any pending connection timeout timer for this session
         CancelConnectionTimer(sessionId);
+        if (connected)
+        {
+            RegisterWebrtcTransport(sessionId);
+        }
     });
 
-    if (connected)
-    {
-        RegisterWebrtcTransport(sessionId);
-    }
-    else
+    if (!connected)
     {
         // Schedule cleanup on Matter thread to ensure proper locking when calling RemoveSession.
         // Safe to capture 'this' by value: WebRTCProviderManager is a member of the global CameraDevice

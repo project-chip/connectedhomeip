@@ -137,6 +137,10 @@ public:
     RequestArgs & GetRequestArgs();
 
 private:
+    // Clears the local tracks so SendVideo and SendAudio stop sending. Close the peer connection only after this returns:
+    // libdatachannel holds its callback lock while calling code that sends media, so closing under mTrackStatusLock can deadlock.
+    void ClearLocalTracks();
+
     CommandType mCommandType = CommandType::kUndefined;
     State mState             = State::Idle;
 
