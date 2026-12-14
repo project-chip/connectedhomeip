@@ -3171,7 +3171,6 @@ TEST_F(MockEventLogging, NotifyTransportEventsReportResolvedSessionAndActivation
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.SetDelegate(&mockDelegate);
     mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), static_cast<size_t>(1));
     const uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
@@ -3270,7 +3269,6 @@ TEST_F(MockEventLogging, NotifyTransportStoppedAfterDeallocationEmitsSuppliedCMA
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.SetDelegate(&mockDelegate);
     mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     ConcreteCommandPath allocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
     Commands::AllocatePushTransport::DecodableType allocateData;
