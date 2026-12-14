@@ -23,7 +23,6 @@
 #include <clusters/Identify/Attributes.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <lib/support/CodeUtils.h>
-#include <lib/support/TimerDelegateMock.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <platform/CHIPDeviceLayer.h>
 
@@ -122,6 +121,18 @@ TEST_F(TestSimulatedRoboticVacuumCleaner, RegisterAddsTheIdentifyCluster)
     ASSERT_SUCCESS(device.Register(kEndpoint, mProvider));
     EXPECT_EQ(device.GetEndpointId(), kEndpoint);
 
+    // The read must go through the provider: a cluster member alone would also exist when the
+    // cluster was never registered on the endpoint.
+    ReadOnlyBufferBuilder<DataModel::ServerClusterEntry> builder;
+    ASSERT_EQ(mProvider.ServerClusters(kEndpoint, builder), CHIP_NO_ERROR);
+    auto clusters      = builder.TakeBuffer();
+    bool identifyFound = false;
+    for (const auto & entry : clusters)
+    {
+        identifyFound = identifyFound || entry.clusterId == Identify::Id;
+    }
+    EXPECT_TRUE(identifyFound);
+
     ClusterTester identifyTester(device.IdentifyCluster());
     uint16_t identifyTime = 0xFFFF;
     ASSERT_EQ(identifyTester.ReadAttribute(Identify::Attributes::IdentifyTime::Id, identifyTime), CHIP_NO_ERROR);
@@ -155,33 +166,42 @@ TEST_F(TestSimulatedRoboticVacuumCleaner, UnregisterCancelsTheIdentifyTimer)
     mTimerDelegate.AdvanceClock(System::Clock::Seconds16(10));
 }
 
-// A second device registering the same endpoint fails when the endpoint is added; the registration
-// transaction rolls the partially built registration back and leaves the device unregistered.
+// The optional-cluster step of Register() fails late, after the mandatory clusters were already
+// added: the registration transaction must roll the partial registration back, and the endpoint
+// must be free for a subsequent registration.
+class FailingOptionalClusters : public SimulatedRoboticVacuumCleaner
+{
+public:
+    using SimulatedRoboticVacuumCleaner::SimulatedRoboticVacuumCleaner;
+
+protected:
+    CHIP_ERROR RegisterOptionalClusters(EndpointId endpoint, CodeDrivenDataModelProvider & provider) override
+    {
+        return CHIP_ERROR_INTERNAL;
+    }
+};
+
 TEST_F(TestSimulatedRoboticVacuumCleaner, RollsBackAPartialRegistration)
 {
-    SimulatedRoboticVacuumCleaner first(SimulatedRoboticVacuumCleaner::Context{
+    FailingOptionalClusters device(SimulatedRoboticVacuumCleaner::Context{
         .timerDelegate          = mTimerDelegate,
         .identifyDelegate       = mIdentifyDelegate,
         .diagnosticDataProvider = DeviceLayer::GetDiagnosticDataProvider(),
     });
-    ASSERT_SUCCESS(first.Register(kEndpoint, mProvider));
-    EXPECT_EQ(first.GetEndpointId(), kEndpoint);
+    EXPECT_NE(device.Register(kEndpoint, mProvider), CHIP_NO_ERROR);
+    EXPECT_EQ(device.GetEndpointId(), kInvalidEndpointId);
 
-    SimulatedRoboticVacuumCleaner second(SimulatedRoboticVacuumCleaner::Context{
+    // None of the rolled back clusters may leak into the provider: the endpoint accepts a fresh
+    // registration, which only succeeds when no leftover endpoint or cluster is registered.
+    SimulatedRoboticVacuumCleaner retry(SimulatedRoboticVacuumCleaner::Context{
         .timerDelegate          = mTimerDelegate,
         .identifyDelegate       = mIdentifyDelegate,
         .diagnosticDataProvider = DeviceLayer::GetDiagnosticDataProvider(),
     });
-    EXPECT_NE(second.Register(kEndpoint, mProvider), CHIP_NO_ERROR);
-    EXPECT_EQ(second.GetEndpointId(), kInvalidEndpointId);
+    ASSERT_SUCCESS(retry.Register(kEndpoint, mProvider));
+    EXPECT_EQ(retry.GetEndpointId(), kEndpoint);
 
-    // The rollback removed only the second device's clusters; the first device is still registered.
-    ClusterTester identifyTester(first.IdentifyCluster());
-    uint16_t identifyTime = 0xFFFF;
-    ASSERT_EQ(identifyTester.ReadAttribute(Identify::Attributes::IdentifyTime::Id, identifyTime), CHIP_NO_ERROR);
-    EXPECT_EQ(identifyTime, static_cast<uint16_t>(0));
-
-    first.Unregister(mProvider);
+    retry.Unregister(mProvider);
 }
 
 } // namespace
