@@ -48,6 +48,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'air-purifier',
     'air-quality-sensor',
     'ambient-context-sensor',
+    'basic-video-player',
     'battery-storage',
     'bridged-node',
     'chime',

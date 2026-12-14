@@ -113,6 +113,7 @@ void PushAvStreamTransportServerLogic::Shutdown()
     {
         DeviceLayer::SystemLayer().CancelTimer(PushAVStreamTransportDeallocateCallback, static_cast<void *>(timerContext.get()));
     }
+    mTimerContexts.clear();
     mAttributeStorage = nullptr;
 }
 
@@ -1852,10 +1853,10 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
     }
 
     // Validate MotionZones
-    if (commandData.motionZones.HasValue() && !commandData.motionZones.Value().IsNull())
+    if (!commandData.motionZones.IsNull())
     {
         size_t zoneListSize = 0;
-        auto iterCount      = commandData.motionZones.Value().Value().begin();
+        auto iterCount      = commandData.motionZones.Value().begin();
         while (iterCount.Next())
         {
             zoneListSize++;
@@ -1879,7 +1880,7 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
         std::set<uint16_t> zoneIDsFound;
         bool nullFound = false;
 
-        auto iterDup = commandData.motionZones.Value().Value().begin();
+        auto iterDup = commandData.motionZones.Value().begin();
         while (iterDup.Next())
         {
             auto & zoneOpt = iterDup.GetValue();
@@ -1940,7 +1941,7 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
             return std::nullopt;
         }
 
-        auto iterZones = commandData.motionZones.Value().Value().begin();
+        auto iterZones = commandData.motionZones.Value().begin();
         while (iterZones.Next())
         {
             auto & zoneOpt = iterZones.GetValue();
@@ -1979,16 +1980,13 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
         updatedTransportOptionsPtr->UpdateMotionSensitivity(commandData.motionSensitivity);
     }
 
-    if (commandData.motionZones.HasValue())
+    CHIP_ERROR updateErr = updatedTransportOptionsPtr->UpdateMotionZones(commandData.motionZones);
+    if (updateErr != CHIP_NO_ERROR)
     {
-        CHIP_ERROR updateErr = updatedTransportOptionsPtr->UpdateMotionZones(commandData.motionZones);
-        if (updateErr != CHIP_NO_ERROR)
-        {
-            ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Failed to update motion zones: %" CHIP_ERROR_FORMAT,
-                         mEndpointId, updateErr.Format());
-            handler.AddStatus(commandPath, Status::InvalidCommand);
-            return std::nullopt;
-        }
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Failed to update motion zones: %" CHIP_ERROR_FORMAT, mEndpointId,
+                     updateErr.Format());
+        handler.AddStatus(commandPath, Status::InvalidCommand);
+        return std::nullopt;
     }
 
     Status status = mDelegate->UpdateMotionZoneOptions(connectionID, *updatedTransportOptionsPtr);
@@ -2085,14 +2083,21 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportBeginEvent(
     const Optional<TriggerActivationReasonEnum> activationReason, const ContainerFormatEnum containerType,
     const Optional<uint64_t> cmafSessionNumber)
 {
+    // Per spec, ActivationReason is mandatory when TriggerType is Command and omitted otherwise.
+    if (triggerType == TransportTriggerTypeEnum::kCommand && !activationReason.HasValue())
+    {
+        ChipLogError(Zcl, "GeneratePushTransportBeginEvent: ActivationReason is required when TriggerType is Command");
+        return Status::ConstraintError;
+    }
+
     Events::PushTransportBegin::Type event;
     EventNumber eventNumber;
 
     event.connectionID     = connectionID;
     event.triggerType      = triggerType;
-    event.activationReason = activationReason;
+    event.activationReason = (triggerType == TransportTriggerTypeEnum::kCommand) ? activationReason : NullOptional;
     event.containerType.SetValue(containerType);
-    event.CMAFSessionNumber = cmafSessionNumber;
+    event.CMAFSessionNumber = (containerType == ContainerFormatEnum::kCmaf) ? cmafSessionNumber : NullOptional;
 
     CHIP_ERROR err = LogEvent(event, mEndpointId, eventNumber);
     if (CHIP_NO_ERROR != err)
@@ -2125,14 +2130,14 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uin
         }
         else
         {
-            event.CMAFSessionNumber = Optional<uint64_t>();
+            event.CMAFSessionNumber = NullOptional;
         }
     }
     else
     {
-        // Fallback values if transport config not found
-        event.containerType.SetValue(ContainerFormatEnum::kCmaf); // Default fallback
-        event.CMAFSessionNumber = Optional<uint64_t>();
+        // Connection was already removed from CurrentConnections; report CMAF container and the caller-supplied session number.
+        event.containerType.SetValue(ContainerFormatEnum::kCmaf);
+        event.CMAFSessionNumber = cmafSessionNumber;
     }
 
     CHIP_ERROR err = LogEvent(event, mEndpointId, eventNumber);
@@ -2152,12 +2157,18 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStarted(uint16_t connect
     ChipLogProgress(Zcl, "NotifyTransportStarted called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
 
-    // Validate that the connection exists
+    // Validate that the connection exists, unless a recorded CMAF session number was supplied for a connection whose
+    // start notification was queued before synchronous removal.
     TransportConfigurationStorage * transportConfig = FindStreamTransportConnection(connectionID);
     if (transportConfig == nullptr)
     {
-        ChipLogError(Zcl, "NotifyTransportStarted: ConnectionID %u not found", connectionID);
-        return Status::NotFound;
+        if (!cmafSessionNumber.HasValue())
+        {
+            ChipLogError(Zcl, "NotifyTransportStarted: ConnectionID %u not found", connectionID);
+            return Status::NotFound;
+        }
+        return GeneratePushTransportBeginEvent(connectionID, triggerType, activationReason, ContainerFormatEnum::kCmaf,
+                                               cmafSessionNumber);
     }
 
     // Get container type from transport configuration
@@ -2195,9 +2206,10 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStopped(uint16_t connect
     ChipLogProgress(Zcl, "NotifyTransportStopped called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
 
-    // Validate that the connection exists
+    // If the connection was already removed (e.g. by DeallocatePushTransport or ExpiryTime before a queued stop
+    // notification ran), we can still emit PushTransportEnd when the caller supplied the recorded CMAF session number.
     TransportConfigurationStorage * transportConfig = FindStreamTransportConnection(connectionID);
-    if (transportConfig == nullptr)
+    if (transportConfig == nullptr && !cmafSessionNumber.HasValue())
     {
         ChipLogError(Zcl, "NotifyTransportStopped: ConnectionID %u not found", connectionID);
         return Status::NotFound;

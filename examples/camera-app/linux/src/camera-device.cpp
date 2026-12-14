@@ -712,6 +712,9 @@ void CameraDevice::Shutdown()
     }
 
     StopCameraCapturePipeline();
+
+    // Tear down PushAV transports while CHIP memory and PlatformMgr are still initialized.
+    mPushAVTransportManager.Shutdown();
 }
 
 CameraError CameraDevice::InitializeCameraDevice()

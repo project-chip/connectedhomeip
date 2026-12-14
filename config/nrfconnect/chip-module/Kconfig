@@ -14,7 +14,12 @@
 #   limitations under the License.
 #
 
-rsource "../../zephyr/Kconfig"
+# nRF Connect platform configuration. It is sourced by the generic Zephyr CHIP
+# module Kconfig (config/zephyr/chip-module/Kconfig), as for other vendors.
+# Besides Nordic SoCs, it applies to the native simulator when the nRF Connect
+# SDK is present, which is used to run unit tests (src/test_driver/nrfconnect).
+
+if ZEPHYR_NRF_MODULE && (SOC_FAMILY_NORDIC_NRF || BOARD_NATIVE_SIM)
 
 config CHIP
 	imply NVS if !SOC_FLASH_NRF_RRAM
@@ -126,9 +131,19 @@ config CHIP_TASK_STACK_SIZE
 	help
 	  Configures the stack size available for the CHIP (Matter) thread.
 
+# Not a member of the CHIP_FACTORY_DATA_BACKEND choice, because other platforms
+# define it as a regular option, too.
+config CHIP_FACTORY_DATA_CUSTOM_BACKEND
+	bool "Custom factory data provider"
+	select CHIP_FACTORY_DATA
+	help
+	  Enables user's custom factory data provider implementation. This option
+	  cannot be used with the options from the CHIP_FACTORY_DATA_BACKEND choice.
+
 choice CHIP_FACTORY_DATA_BACKEND
 	prompt "Factory data provider implementation"
 	default CHIP_FACTORY_DATA_NRFCONNECT_BACKEND
+	depends on !CHIP_FACTORY_DATA_CUSTOM_BACKEND
 
 config CHIP_FACTORY_DATA_NRFCONNECT_BACKEND
 	bool "nRF Connect factory data provider"
@@ -137,12 +152,6 @@ config CHIP_FACTORY_DATA_NRFCONNECT_BACKEND
 	  Enables the default nRF Connect factory data provider implementation that
 	  supports reading the factory data encoded in the CBOR format from the
 	  flash memory partition.
-
-config CHIP_FACTORY_DATA_CUSTOM_BACKEND
-	bool "Custom factory data provider"
-	select CHIP_FACTORY_DATA
-	help
-	  Enables user's custom factory data provider implementation.
 
 config CHIP_FACTORY_DATA_NONE
 	bool "No factory data provider"
@@ -444,7 +453,7 @@ config CHIP_WIFI
 	select WIFI_NRF70
 	select WIFI
 	select WIFI_NM_WPA_SUPPLICANT
-	select NETWORKING
+	# NETWORKING is selected in Kconfig.features
 	imply NRF_SECURITY
 	imply MBEDTLS_ENTROPY_C
 	imply MBEDTLS_PSA_CRYPTO_C
@@ -527,3 +536,5 @@ config CHIP_BLE_MULTI_IDENTITY_SUPPORT
     identity.
 
 endif # CHIP
+
+endif # ZEPHYR_NRF_MODULE && (SOC_FAMILY_NORDIC_NRF || BOARD_NATIVE_SIM)

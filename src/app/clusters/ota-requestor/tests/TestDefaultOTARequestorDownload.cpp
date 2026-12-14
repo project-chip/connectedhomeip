@@ -333,6 +333,12 @@ protected:
         h.requestor.mOtaRequestorDriver = &h.driver;
         h.requestor.mBdxDownloader      = &h.downloader;
         h.requestor.mFileDesignator     = "test.ota"_span;
+        // StartDownload refuses to start without the provider the download comes from.
+        OTARequestorInterface::ProviderLocationType provider;
+        provider.providerNodeID = GetBobFabric()->GetNodeId();
+        provider.fabricIndex    = GetBobFabricIndex();
+        provider.endpoint       = 0;
+        h.requestor.mProviderLocation.SetValue(provider);
         h.downloader.SetImageProcessorDelegate(&h.processor);
         h.responseTimeout = GetSessionAliceToBob()->ComputeRoundTripTimeout(kBdxTimeout, /* isFirstMessageOnExchange = */ true);
         ReturnErrorOnFailure(h.requestor.StartDownload(GetExchangeManager(), GetSessionAliceToBob()));
