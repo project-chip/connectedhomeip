@@ -1000,10 +1000,11 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
         mCurrentPASEParameters.ClearValue();
     }
 
-    // DNS-SD keeps running through a PASE attempt (see OnDeviceDiscoveredTimeoutCallback).  If this
-    // attempt has left nothing else to try, give DNS-SD a full discovery window from now: the
-    // commissionee may be advertising on another network that came up during the attempt.
-    if (mWaitingForDiscovery[kIPTransport] && mDiscoveredParameters.empty())
+    // DNS-SD keeps running through a PASE attempt (see OnDeviceDiscoveredTimeoutCallback), so give it
+    // a full discovery window from now: the commissionee may be advertising on another network that
+    // came up during the attempt, and if the next queued candidate cannot start PASE either, this
+    // window is what ends the pairing.
+    if (mWaitingForDiscovery[kIPTransport])
     {
         mSystemLayer->CancelTimer(OnDeviceDiscoveredTimeoutCallback, this);
         LogErrorOnFailure(mSystemLayer->StartTimer(System::Clock::Milliseconds32(kDeviceDiscoveredTimeout),

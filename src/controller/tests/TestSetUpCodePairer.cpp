@@ -449,6 +449,34 @@ TEST_F(TestSetUpCodePairer, TransientPASEFailure_LoneCandidateIsRetriedOnlyByThe
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 1u);
 }
 
+// The discovery window can end during a PASE attempt while another candidate waits in the queue.  If
+// the attempt fails and that candidate cannot even start PASE, the pairer is left waiting on DNS-SD;
+// it must then have a discovery window that ends, or the pairing never completes.
+TEST_F(TestSetUpCodePairer, PASEFailureAfterDiscoveryTimeout_NextCandidateFailsToStart_StartsNewDiscoveryWindow)
+{
+    Access().SetRemoteId(1);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+    SetupPayload payload;
+    payload.setUpPINCode = 20202021;
+    payload.discriminator.SetLongValue(kDiscriminatorA);
+    Access().SetSetupPayload(payload);
+    StartPASEAttempt(Access(),
+                     SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
+    Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(ParseIP("2001:db8::2"), MakeInterfaceId(1)), kDiscriminatorA);
+    ASSERT_EQ(Access().GetDiscoveredParametersCount(), 1u);
+    Access().FireTimeoutCallback();
+
+    // The commissioner in this fixture is not initialized, so the queued candidate fails to start PASE.
+    Access().CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
+
+    EXPECT_NE(Access().GetRemoteId(), kUndefinedNodeId);
+    EXPECT_TRUE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    EXPECT_TRUE(Access().IsDiscoveryTimerActive());
+
+    Access().FireTimeoutCallback();
+    EXPECT_EQ(Access().GetRemoteId(), kUndefinedNodeId);
+}
+
 // When the discovery window ends while a PASE attempt is in progress, DNS-SD must keep running so a
 // commissionee that starts advertising another address during the attempt is still found.
 TEST_F(TestSetUpCodePairer, DiscoveryTimeoutDuringPASE_KeepsDNSSDRunning)
