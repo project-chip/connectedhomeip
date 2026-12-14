@@ -46,7 +46,8 @@ jobs:
     rootfs:
         name: Build OpenWrt rootfs
 
-        if: github.actor != 'restyled-io[bot]'
+        # Disabled due to https://github.com/project-chip/connectedhomeip/issues/75928
+        if: false && github.actor != 'restyled-io[bot]'
 
         # The action runs the OpenWrt SDK in docker, so this job can't run in the chip-build container.
         runs-on: ubuntu-latest
