@@ -153,6 +153,9 @@ public:
     // Deletes the persisted SessionNumber. Call only when the transport is deallocated, so a reboot keeps the numbering.
     void ClearPersistedSessionNumber();
 
+    // Same, for a connection that has no PushAVTransport, such as one whose restore failed after a reboot.
+    static void ClearPersistedSessionNumber(chip::EndpointId endpointId, uint16_t connectionID);
+
 private:
     void CheckAndUpdateSession();
     void GeneratePushTransportBeginEvent(uint64_t sessionNumber);

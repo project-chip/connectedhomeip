@@ -506,12 +506,17 @@ uint64_t PushAVTransport::StartNewSession()
 
 void PushAVTransport::ClearPersistedSessionNumber()
 {
-    VerifyOrReturn(CanPersistSessionNumber());
+    ClearPersistedSessionNumber(mEndpointId, mConnectionID);
+}
 
-    CHIP_ERROR err = KeyValueStoreMgr().Delete(SessionNumberKey(mEndpointId, mConnectionID).KeyName());
+void PushAVTransport::ClearPersistedSessionNumber(chip::EndpointId endpointId, uint16_t connectionID)
+{
+    VerifyOrReturn(endpointId != chip::kInvalidEndpointId);
+
+    CHIP_ERROR err = KeyValueStoreMgr().Delete(SessionNumberKey(endpointId, connectionID).KeyName());
     if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
-        ChipLogError(Camera, "Transport[%u] Failed to delete SessionNumber: %" CHIP_ERROR_FORMAT, mConnectionID, err.Format());
+        ChipLogError(Camera, "Transport[%u] Failed to delete SessionNumber: %" CHIP_ERROR_FORMAT, connectionID, err.Format());
     }
 }
 

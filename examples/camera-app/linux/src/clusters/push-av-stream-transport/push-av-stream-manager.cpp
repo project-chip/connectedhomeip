@@ -212,6 +212,11 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
         ChipLogProgress(Camera, "PushAvStreamTransportManager, no runtime transport for Connection :[%u], nothing to deallocate",
                         connectionID);
         mTransportOptionsMap.erase(connectionID);
+        // Connection IDs restart after a reboot, so a later transport could otherwise reuse this one's SessionNumber.
+        if (mPushAvStreamTransportServer != nullptr)
+        {
+            PushAVTransport::ClearPersistedSessionNumber(mPushAvStreamTransportServer->GetLogic().mEndpointId, connectionID);
+        }
         return Status::Success;
     }
     mTotalUsedBandwidthbps -= mTransportMap[connectionID].get()->GetCurrentlyUsedBandwidthbps();
@@ -229,8 +234,40 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
 #ifndef TLS_CLUSTER_NOT_ENABLED
     // Certificates passed by SetTLSCerts() for this call are not kept after it.
     auto clearCertBuffers = MakeDefer([this] { ClearTLSCertBuffers(); });
+
+    if (mBufferClientCert.empty() || mBufferClientCertKey.empty())
+    {
+        ChipLogError(Camera, "PushAvStreamTransportManager: No TLS client certificate or key for Connection: [%u]", connectionID);
+        return Status::Failure;
+    }
 #endif
 
+    Status status = ApplyTransportOptions(connectionID, transportOptions);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+
+#ifndef TLS_CLUSTER_NOT_ENABLED
+    mTransportMap[connectionID].get()->SetTLSCert(mBufferRootCert, mBufferClientCert, mBufferClientCertKey,
+                                                  mBufferIntermediateCerts);
+#endif
+
+    ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
+    return Status::Success;
+}
+
+Protocols::InteractionModel::Status
+PushAvStreamTransportManager::UpdateMotionZoneOptions(const uint16_t connectionID, const TransportOptionsStorage & transportOptions)
+{
+    // The certificate buffers may still hold another fabric's certificates from an Allocate that failed in the cluster
+    // before reaching the delegate, so the transport keeps its own certificates.
+    return ApplyTransportOptions(connectionID, transportOptions);
+}
+
+Protocols::InteractionModel::Status
+PushAvStreamTransportManager::ApplyTransportOptions(const uint16_t connectionID, const TransportOptionsStorage & transportOptions)
+{
     if (mTransportMap.find(connectionID) == mTransportMap.end())
     {
         ChipLogError(Camera, "PushAvStreamTransportManager, failed to find Connection :[%u]", connectionID);
@@ -244,16 +281,6 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                      ErrorStr(err));
         return Status::Failure;
     }
-
-#ifndef TLS_CLUSTER_NOT_ENABLED
-    // ModifyPushTransport passes the TLS endpoint's certificates through SetTLSCerts() first. UpdateMotionZoneOptions
-    // reaches this function without them, and the transport keeps its current certificates.
-    if (!mBufferClientCert.empty() && !mBufferClientCertKey.empty())
-    {
-        mTransportMap[connectionID].get()->SetTLSCert(mBufferRootCert, mBufferClientCert, mBufferClientCertKey,
-                                                      mBufferIntermediateCerts);
-    }
-#endif
 
     uint32_t newTransportBandwidthbps = 0;
     GetBandwidthForStreams(transportOptions.videoStreamID, transportOptions.audioStreamID, newTransportBandwidthbps);
@@ -269,9 +296,6 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                   connectionID, newTransportBandwidthbps, mTotalUsedBandwidthbps);
 
     mTransportOptionsMap[connectionID] = transportOptions;
-
-    ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
-
     return Status::Success;
 }
 
@@ -322,8 +346,9 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::SetTransportSt
         anyTransportUpdated = true;
     }
 
-    // A connection without a runtime transport is one whose restore failed. It has nothing to stop, so Inactive
-    // succeeds and the cluster stores it. Active fails if no transport was started.
+    // Missing mTransportMap entries are connections that failed restore on boot:
+    // - Inactive: succeed (nothing running to stop) so the cluster can clear Active in storage.
+    // - Active: fail if no transport was started.
     if (transportStatus == TransportStatusEnum::kActive && !anyTransportUpdated)
     {
         return Status::Failure;
@@ -695,20 +720,6 @@ PushAvStreamTransportManager::PersistentAttributesLoadedCallback()
             const auto transportOptionsPtr = transportConfig.GetTransportOptionsPtr();
             if (transportOptionsPtr)
             {
-                // The certificates loaded for this connection, including the private key, are not kept past this iteration,
-                // whichever step below fails. AllocatePushTransport gives the transport its own copies.
-                auto clearCertBuffers = MakeDefer([this] { ClearTLSCertBuffers(); });
-
-                CHIP_ERROR certError = mPushAvStreamTransportServer->GetLogic().LoadTLSEndpointCertificates(
-                    transportConfig.GetFabricIndex(), transportOptionsPtr->TLSEndpointID);
-                if (certError != CHIP_NO_ERROR)
-                {
-                    ChipLogError(Zcl,
-                                 "Failed to load TLS certificates for connection ID: %u, not re-allocating: %" CHIP_ERROR_FORMAT,
-                                 connectionID, certError.Format());
-                    continue;
-                }
-
                 // PushAVTransport uses the manager's stream parameters, which SetVideoStream/SetAudioStream fill from
                 // the allocated streams. The persisted options hold the selected stream IDs.
                 if (transportOptionsPtr->videoStreamID.HasValue() && !transportOptionsPtr->videoStreamID.Value().IsNull() &&
@@ -721,6 +732,17 @@ PushAvStreamTransportManager::PersistentAttributesLoadedCallback()
                     SetAudioStream(transportOptionsPtr->audioStreamID.Value().Value()) != Status::Success)
                 {
                     ChipLogError(Zcl, "Audio stream of connection ID: %u not found, not re-allocating", connectionID);
+                    continue;
+                }
+
+                // Loaded last, so AllocatePushTransport always runs next and clears the certificate buffers.
+                CHIP_ERROR certError = mPushAvStreamTransportServer->GetLogic().LoadTLSEndpointCertificates(
+                    transportConfig.GetFabricIndex(), transportOptionsPtr->TLSEndpointID);
+                if (certError != CHIP_NO_ERROR)
+                {
+                    ChipLogError(Zcl,
+                                 "Failed to load TLS certificates for connection ID: %u, not re-allocating: %" CHIP_ERROR_FORMAT,
+                                 connectionID, certError.Format());
                     continue;
                 }
 

@@ -396,13 +396,15 @@ void CameraApp::InitCameraDeviceClusters()
 
     CreateAndInitializeCameraAVStreamMgmt();
 
-    // Only init PushAV once AVSM is init. The TLS delegates must be set before SetDelegate(), see CodegenIntegration.h.
+    // SetDelegate() restores persisted push transports, which loads their TLS certificates, so the TLS delegates are
+    // set first (see CodegenIntegration.h).
     Clusters::PushAvStreamTransport::SetTLSClientManagementDelegate(mEndpoint,
                                                                     &Clusters::TlsClientManagementCommandDelegate::GetInstance());
 
     Clusters::PushAvStreamTransport::SetTLSCertificateManagementDelegate(
         mEndpoint, &Clusters::TlsCertificateManagementCommandDelegate::GetInstance());
 
+    // Restored transports use the AV Stream Management cluster's allocated streams, so it must be initialized first.
     Clusters::PushAvStreamTransport::SetDelegate(mEndpoint, &(mCameraDevice->GetPushAVTransportDelegate()));
 
     // Set the WebRTCTransportProvider server in the manager
