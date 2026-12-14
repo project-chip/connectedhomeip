@@ -45,7 +45,7 @@ constexpr int64_t kMinimumCurrent_mA          = 6000;
 constexpr int64_t kMaximumChargeCurrent_mA    = 20000;
 constexpr int64_t kMaximumDischargeCurrent_mA = 16000;
 
-class EmptySafeAttributePersistenceProvider : public SafeAttributePersistenceProvider
+class EmptySafeAttributePersistenceProvider : public DefaultSafeAttributePersistenceProvider
 {
 public:
     CHIP_ERROR SafeWriteValue(const ConcreteAttributePath &, const ByteSpan &) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
@@ -59,7 +59,7 @@ public:
 class ScopedSafeAttributePersistenceProvider
 {
 public:
-    explicit ScopedSafeAttributePersistenceProvider(SafeAttributePersistenceProvider & provider) :
+    explicit ScopedSafeAttributePersistenceProvider(DefaultSafeAttributePersistenceProvider & provider) :
         mPreviousProvider(GetSafeAttributePersistenceProvider())
     {
         SetSafeAttributePersistenceProvider(&provider);
@@ -72,7 +72,8 @@ public:
     }
 
 private:
-    SafeAttributePersistenceProvider * mPreviousProvider;
+    using ProviderPointer = decltype(GetSafeAttributePersistenceProvider());
+    ProviderPointer mPreviousProvider;
 };
 
 // Records every State reported to the application, to check for transient states
