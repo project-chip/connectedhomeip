@@ -189,9 +189,9 @@ struct FactoryInitParams
     // Note: Setting this parameter to a nonzero value is not spec-compliant.
     Optional<uint32_t> minimumLITBackoffInterval;
 
-    // Controls whether received UDP messages larger than the spec limit (1232 bytes) are dropped.
-    // Setting this to false accepts them from non-compliant in-field devices.
-    bool enforceUdpSizeLimit = true;
+    // Drop received UDP messages larger than 1232 bytes, as the spec requires.
+    // Off by default so controllers still accept them from non-compliant in-field devices.
+    bool enforceUdpSizeLimit = false;
 };
 
 class DeviceControllerFactory
@@ -330,7 +330,7 @@ private:
     bool mEnableServerInteractions                                      = false;
     bool mEnableTCPServer                                               = false;
     bool mPreventDnssdPortOverwrite                                     = false;
-    bool mEnforceUdpSizeLimit                                           = true;
+    bool mEnforceUdpSizeLimit                                           = false;
 };
 
 } // namespace Controller

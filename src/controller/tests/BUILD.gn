@@ -75,9 +75,10 @@ chip_test_suite("tests") {
     test_sources += [ "TestBleFallback.cpp" ]
   }
 
-  # Initializes the platform device layer and binds UDP sockets, so it only
-  # runs as its own host process.
-  if (chip_device_platform == "darwin" || chip_device_platform == "linux") {
+  # Uses the real device layer and UDP sockets, so it runs only on Linux and
+  # Darwin hosts.
+  if (chip_support_commissioning_in_controller && chip_build_controller &&
+      (chip_device_platform == "darwin" || chip_device_platform == "linux")) {
     test_sources += [ "TestDeviceControllerFactory.cpp" ]
   }
 

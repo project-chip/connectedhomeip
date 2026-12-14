@@ -24,6 +24,7 @@
 #include "NetworkTestHelpers.h"
 
 #include <errno.h>
+#include <optional>
 
 #include <pw_unit_test/framework.h>
 
@@ -247,13 +248,20 @@ protected:
 
     // Spec "Message Size Requirements": a message received over UDP that does not fit in the minimal IPv6 MTU
     // (1280 bytes, including the 48 bytes of IPv6 and UDP headers) SHALL NOT be processed.
-    void CheckMessageSizeLimitTest(const IPAddress & addr, bool enforce = true)
+    //
+    // With `enforce` unset, the UdpListenParameters default applies. Devices use that default, so it must
+    // drop oversized messages.
+    void CheckMessageSizeLimitTest(const IPAddress & addr, std::optional<bool> enforce = std::nullopt)
     {
+        Transport::UdpListenParameters params(mIOContext->GetUDPEndPointManager());
+        params.SetAddressType(addr.Type()).SetListenPort(0);
+        if (enforce.has_value())
+        {
+            params.SetEnforceMessageSizeLimit(*enforce);
+        }
+
         Transport::UDP udp;
-        ASSERT_SUCCESS(udp.Init(Transport::UdpListenParameters(mIOContext->GetUDPEndPointManager())
-                                    .SetAddressType(addr.Type())
-                                    .SetListenPort(0)
-                                    .SetEnforceMessageSizeLimit(enforce)));
+        ASSERT_SUCCESS(udp.Init(params));
 
         MessageSizeTransportMgrDelegate delegate;
         TransportMgrBase transportMgrBase;
@@ -265,13 +273,12 @@ protected:
         ASSERT_FALSE(oversized.IsNull());
         ASSERT_FALSE(largest.IsNull());
 
-        // Send the oversized message first: once the largest allowed one is delivered, the oversized one has been
-        // handled, and it must have reached the delegate only if the limit is not enforced.
+        // Send the oversized message first, so it has been handled by the time the second one arrives.
         const auto self = Transport::PeerAddress::UDP(addr, udp.GetBoundPort());
         EXPECT_SUCCESS(udp.SendMessage(self, std::move(oversized)));
         EXPECT_SUCCESS(udp.SendMessage(self, std::move(largest)));
 
-        const int expectedCount = enforce ? 1 : 2;
+        const int expectedCount = enforce.value_or(true) ? 1 : 2;
         mIOContext->DriveIOUntil(System::Clock::Seconds16(1),
                                  [&delegate, expectedCount]() { return delegate.mReceivedCount >= expectedCount; });
 
@@ -320,6 +327,13 @@ TEST_F(TestUDP, CheckMessageSizeLimitTest6)
     IPAddress addr;
     IPAddress::FromString("::1", addr);
     CheckMessageSizeLimitTest(addr);
+}
+
+TEST_F(TestUDP, CheckMessageSizeLimitEnabledTest6)
+{
+    IPAddress addr;
+    IPAddress::FromString("::1", addr);
+    CheckMessageSizeLimitTest(addr, /* enforce = */ true);
 }
 
 TEST_F(TestUDP, CheckMessageSizeLimitDisabledTest6)

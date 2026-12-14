@@ -61,14 +61,17 @@ public:
         return DeviceControllerFactory::GetInstance().Init(params);
     }
 
-    // Returns the size limit setting of the IPv6 UDP transport (index 0), after checking that the IPv4 one
-    // (index 1, if enabled) has the same setting.
+    // Returns whether the IPv6 transport enforces the size limit. Also checks that the IPv4 transport, if
+    // bound, has the same setting (it stays unbound on IPv6-only hosts).
     static bool UdpSizeLimitEnforced()
     {
         auto & transports = DeviceControllerFactory::GetInstance().GetSystemState()->TransportMgr()->GetTransport();
         bool enforced     = transports.GetImplAtIndex<0>().IsMessageSizeLimitEnforced();
 #if INET_CONFIG_ENABLE_IPV4
-        EXPECT_EQ(transports.GetImplAtIndex<1>().IsMessageSizeLimitEnforced(), enforced);
+        if (transports.GetImplAtIndex<1>().GetBoundPort() != 0)
+        {
+            EXPECT_EQ(transports.GetImplAtIndex<1>().IsMessageSizeLimitEnforced(), enforced);
+        }
 #endif
         return enforced;
     }
@@ -80,18 +83,18 @@ private:
     Credentials::GroupDataProviderImpl mGroups;
 };
 
-TEST_F(TestDeviceControllerFactory, UdpSizeLimitEnforcedByDefault)
+TEST_F(TestDeviceControllerFactory, UdpSizeLimitNotEnforcedByDefault)
 {
     ASSERT_SUCCESS(InitFactory(FactoryInitParams()));
-    EXPECT_TRUE(UdpSizeLimitEnforced());
+    EXPECT_FALSE(UdpSizeLimitEnforced());
 }
 
-TEST_F(TestDeviceControllerFactory, UdpSizeLimitOptOutKeptWhenSystemStateIsRecreated)
+TEST_F(TestDeviceControllerFactory, UdpSizeLimitOptInKeptWhenSystemStateIsRecreated)
 {
     FactoryInitParams params;
-    params.enforceUdpSizeLimit = false;
+    params.enforceUdpSizeLimit = true;
     ASSERT_SUCCESS(InitFactory(params));
-    EXPECT_FALSE(UdpSizeLimitEnforced());
+    EXPECT_TRUE(UdpSizeLimitEnforced());
 
     auto & factory = DeviceControllerFactory::GetInstance();
     factory.RetainSystemState();
@@ -100,7 +103,7 @@ TEST_F(TestDeviceControllerFactory, UdpSizeLimitOptOutKeptWhenSystemStateIsRecre
 
     ASSERT_SUCCESS(factory.EnsureAndRetainSystemState());
     EXPECT_FALSE(factory.GetSystemState()->IsShutDown());
-    EXPECT_FALSE(UdpSizeLimitEnforced());
+    EXPECT_TRUE(UdpSizeLimitEnforced());
     EXPECT_TRUE(factory.ReleaseSystemState());
 }
 

@@ -87,8 +87,8 @@ public:
     }
 
     /**
-     * Drop received messages larger than the spec limit (kMaxUDPMessageSizeBytes). Enabled by default;
-     * a controller can disable it to accept oversized messages from non-compliant devices.
+     * Drop received messages larger than kMaxUDPMessageSizeBytes. On by default; turn it off to accept
+     * oversized messages from non-compliant devices.
      */
     bool GetEnforceMessageSizeLimit() const { return mEnforceMessageSizeLimit; }
     UdpListenParameters & SetEnforceMessageSizeLimit(bool enforce)
