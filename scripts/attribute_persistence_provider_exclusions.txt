@@ -78,3 +78,4 @@ src/app/clusters/energy-evse-server/CodegenIntegration.cpp
 src/app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.cpp
 src/app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.h
 src/app/clusters/energy-evse-server/tests/TestEnergyEvseClusterBackwardsCompatibility.cpp
+examples/evse-app/evse-common/tests/TestEnergyEvseDelegate.cpp

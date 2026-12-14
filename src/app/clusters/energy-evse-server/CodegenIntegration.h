@@ -32,10 +32,11 @@ class CodegenEnergyEvseCluster : public EnergyEvseCluster
 public:
     using EnergyEvseCluster::EnergyEvseCluster;
     CHIP_ERROR Startup(ServerClusterContext & context) override;
-    bool UserMaximumChargeCurrentMigrationFailed() const { return mUserMaximumChargeCurrentMigrationFailed; }
 
 private:
-    bool mUserMaximumChargeCurrentMigrationFailed = false;
+    friend class Instance;
+    bool UserMaximumChargeCurrentMigrationPending() const { return mUserMaximumChargeCurrentMigrationPending; }
+    bool mUserMaximumChargeCurrentMigrationPending = false;
 };
 
 class Instance
@@ -50,7 +51,6 @@ public:
     bool HasFeature(Feature aFeature) const;
     bool SupportsOptAttr(OptionalAttributes aOptionalAttrs) const;
     bool SupportsStartDiagnostics() const;
-    bool UserMaximumChargeCurrentMigrationFailed() const;
 
     // Attribute accessors - pass through to cluster
     StateEnum GetState() const;
@@ -124,6 +124,9 @@ public:
 
     EnergyEvseCluster & GetCluster() { return mCluster.Cluster(); }
     const EnergyEvseCluster & GetCluster() const { return mCluster.Cluster(); }
+
+protected:
+    bool UserMaximumChargeCurrentMigrationPending() const;
 
 private:
     RegisteredServerCluster<CodegenEnergyEvseCluster> mCluster;

@@ -30,8 +30,13 @@ namespace EnergyEvse {
 namespace {
 
 CHIP_ERROR MigrateUserMaximumChargeCurrent(EndpointId endpointId, SafeAttributePersistenceProvider & safeProvider,
-                                           AttributePersistenceProvider & dstProvider)
+                                           AttributePersistenceProvider & dstProvider, bool * migrationPending)
 {
+    if (migrationPending != nullptr)
+    {
+        *migrationPending = false;
+    }
+
     const ConcreteAttributePath path(endpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id);
     uint8_t existingAttributeBuffer[sizeof(int64_t)] = {};
     MutableByteSpan existingAttributeSpan(existingAttributeBuffer);
@@ -42,6 +47,10 @@ CHIP_ERROR MigrateUserMaximumChargeCurrent(EndpointId endpointId, SafeAttributeP
     }
     if (destinationReadErr != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
+        if (migrationPending != nullptr)
+        {
+            *migrationPending = true;
+        }
         ChipLogError(DataManagement,
                      "AttributeMigration: Error reading Attribute '" ChipLogFormatMEI "' from cluster '" ChipLogFormatMEI
                      "' (err=%" CHIP_ERROR_FORMAT ")",
@@ -58,6 +67,10 @@ CHIP_ERROR MigrateUserMaximumChargeCurrent(EndpointId endpointId, SafeAttributeP
     }
     if (err != CHIP_NO_ERROR)
     {
+        if (migrationPending != nullptr)
+        {
+            *migrationPending = true;
+        }
         ChipLogError(DataManagement,
                      "AttributeMigration: Error reading SafeAttribute '" ChipLogFormatMEI "' from cluster '" ChipLogFormatMEI
                      "' (err=%" CHIP_ERROR_FORMAT ")",
@@ -70,6 +83,10 @@ CHIP_ERROR MigrateUserMaximumChargeCurrent(EndpointId endpointId, SafeAttributeP
     err = persistence.StoreNativeEndianValue(path, value);
     if (err != CHIP_NO_ERROR)
     {
+        if (migrationPending != nullptr)
+        {
+            *migrationPending = true;
+        }
         ChipLogError(DataManagement,
                      "AttributeMigration: Error writing Attribute '" ChipLogFormatMEI "' from cluster '" ChipLogFormatMEI
                      "' (err=%" CHIP_ERROR_FORMAT ")",
@@ -92,7 +109,7 @@ CHIP_ERROR MigrateUserMaximumChargeCurrent(EndpointId endpointId, SafeAttributeP
 
 CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & safeProvider,
                                           AttributePersistenceProvider & dstProvider,
-                                          bool * userMaximumChargeCurrentMigrationFailed)
+                                          bool * userMaximumChargeCurrentMigrationPending)
 {
     static constexpr AttrMigrationData attributesToUpdate[] = {
         { Attributes::ChargingEnabledUntil::Id, sizeof(uint32_t), true /* isScalar */ },
@@ -111,11 +128,8 @@ CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePe
 
     CHIP_ERROR err = MigrateFromSafeToAttributePersistenceProvider(safeProvider, dstProvider, { endpointId, EnergyEvse::Id },
                                                                    Span(attributesToUpdate), buffer);
-    CHIP_ERROR userMaximumChargeCurrentErr = MigrateUserMaximumChargeCurrent(endpointId, safeProvider, dstProvider);
-    if (userMaximumChargeCurrentMigrationFailed != nullptr)
-    {
-        *userMaximumChargeCurrentMigrationFailed = userMaximumChargeCurrentErr != CHIP_NO_ERROR;
-    }
+    CHIP_ERROR userMaximumChargeCurrentErr =
+        MigrateUserMaximumChargeCurrent(endpointId, safeProvider, dstProvider, userMaximumChargeCurrentMigrationPending);
 
     return err == CHIP_NO_ERROR && userMaximumChargeCurrentErr == CHIP_NO_ERROR ? CHIP_NO_ERROR : CHIP_ERROR_HAD_FAILURES;
 }

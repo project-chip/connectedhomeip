@@ -156,7 +156,7 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
         ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id), userMaxSpan);
     if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
-        if (UserMaximumChargeCurrentMigrationFailed())
+        if (UserMaximumChargeCurrentMigrationPending())
         {
             ChipLogError(AppServer, "EVSE: deferring UserMaximumChargeCurrent default after migration failure");
         }

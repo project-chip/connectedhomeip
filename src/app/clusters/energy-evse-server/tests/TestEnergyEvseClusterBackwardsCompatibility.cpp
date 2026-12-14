@@ -50,6 +50,25 @@ public:
     CHIP_ERROR SafeDeleteValue(const ConcreteAttributePath &) override { return CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND; }
 };
 
+class ScopedSafeAttributePersistenceProvider
+{
+public:
+    explicit ScopedSafeAttributePersistenceProvider(SafeAttributePersistenceProvider & provider) :
+        mPreviousProvider(GetSafeAttributePersistenceProvider())
+    {
+        SetSafeAttributePersistenceProvider(&provider);
+    }
+
+    ~ScopedSafeAttributePersistenceProvider()
+    {
+        static EmptySafeProvider fallbackProvider;
+        SetSafeAttributePersistenceProvider(mPreviousProvider != nullptr ? mPreviousProvider : &fallbackProvider);
+    }
+
+private:
+    SafeAttributePersistenceProvider * mPreviousProvider;
+};
+
 struct TestEvseClusterBackwardsCompatibility : public ::testing::Test
 {
     static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
@@ -247,9 +266,6 @@ TEST_F(TestEvseClusterBackwardsCompatibility, TestMigrateEnergyEvseServerStorage
 
 TEST_F(TestEvseClusterBackwardsCompatibility, TestCodegenStartupContinuesWhenMigrationFails)
 {
-    static EmptySafeProvider sFallbackSafeProvider;
-    SafeAttributePersistenceProvider * previousProvider = GetSafeAttributePersistenceProvider();
-
     TestServerClusterContext context;
     DefaultSafeAttributePersistenceProvider safeProvider;
     ASSERT_EQ(safeProvider.Init(&context.StorageDelegate()), CHIP_NO_ERROR);
@@ -267,7 +283,7 @@ TEST_F(TestEvseClusterBackwardsCompatibility, TestCodegenStartupContinuesWhenMig
                   static_cast<uint32_t>(450u)),
               CHIP_NO_ERROR);
 
-    SetSafeAttributePersistenceProvider(&safeProvider);
+    ScopedSafeAttributePersistenceProvider safeProviderScope(safeProvider);
 
     MockEvseDelegate mockDelegate;
     BitMask<Feature> features(Feature::kChargingPreferences);
@@ -288,7 +304,6 @@ TEST_F(TestEvseClusterBackwardsCompatibility, TestCodegenStartupContinuesWhenMig
     EXPECT_EQ(storedWindow, 60u);
 
     instance.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
-    SetSafeAttributePersistenceProvider(previousProvider != nullptr ? previousProvider : &sFallbackSafeProvider);
 }
 
 } // namespace

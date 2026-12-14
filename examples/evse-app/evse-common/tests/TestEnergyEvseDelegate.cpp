@@ -45,7 +45,7 @@ constexpr int64_t kMinimumCurrent_mA          = 6000;
 constexpr int64_t kMaximumChargeCurrent_mA    = 20000;
 constexpr int64_t kMaximumDischargeCurrent_mA = 16000;
 
-class EmptySafeAttributePersistenceProvider : public DefaultSafeAttributePersistenceProvider
+class EmptySafeAttributePersistenceProvider : public SafeAttributePersistenceProvider
 {
 public:
     CHIP_ERROR SafeWriteValue(const ConcreteAttributePath &, const ByteSpan &) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
@@ -59,7 +59,7 @@ public:
 class ScopedSafeAttributePersistenceProvider
 {
 public:
-    explicit ScopedSafeAttributePersistenceProvider(DefaultSafeAttributePersistenceProvider & provider) :
+    explicit ScopedSafeAttributePersistenceProvider(SafeAttributePersistenceProvider & provider) :
         mPreviousProvider(GetSafeAttributePersistenceProvider())
     {
         SetSafeAttributePersistenceProvider(&provider);
@@ -72,8 +72,7 @@ public:
     }
 
 private:
-    using ProviderPointer = decltype(GetSafeAttributePersistenceProvider());
-    ProviderPointer mPreviousProvider;
+    SafeAttributePersistenceProvider * mPreviousProvider;
 };
 
 // Records every State reported to the application, to check for transient states
@@ -877,7 +876,6 @@ TEST_F(TestEnergyEvseManagerLoad, FailedDestinationWriteKeepsUserMaximumForMigra
 
     mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    ASSERT_TRUE(mManager.UserMaximumChargeCurrentMigrationFailed());
     ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
@@ -890,7 +888,6 @@ TEST_F(TestEnergyEvseManagerLoad, FailedDestinationWriteKeepsUserMaximumForMigra
     mStorage.ClearPoisonKeys();
     mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    EXPECT_FALSE(mManager.UserMaximumChargeCurrentMigrationFailed());
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
@@ -906,7 +903,6 @@ TEST_F(TestEnergyEvseManagerLoad, FailedDestinationReadKeepsUserMaximumForMigrat
 
     mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    ASSERT_TRUE(mManager.UserMaximumChargeCurrentMigrationFailed());
     ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
@@ -919,7 +915,6 @@ TEST_F(TestEnergyEvseManagerLoad, FailedDestinationReadKeepsUserMaximumForMigrat
     mStorage.ClearPoisonKeys();
     mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    EXPECT_FALSE(mManager.UserMaximumChargeCurrentMigrationFailed());
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
@@ -935,7 +930,6 @@ TEST_F(TestEnergyEvseManagerLoad, MigrationReadFailureDoesNotDefaultUserMaximumW
 
     mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    ASSERT_TRUE(mManager.UserMaximumChargeCurrentMigrationFailed());
     ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
 
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
@@ -959,7 +953,6 @@ TEST_F(TestEnergyEvseManagerLoad, MigrationReadFailureDoesNotDefaultUserMaximumW
 
     mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    ASSERT_TRUE(mManager.UserMaximumChargeCurrentMigrationFailed());
 
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
     ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
