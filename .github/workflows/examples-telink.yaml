@@ -133,14 +133,14 @@ jobs:
             - name: clean out build output (keep tools)
               run: rm -rf ./out/telink*
 
-            - name: Build example Telink (tl721x) All Devices App
+            - name: Build example Telink (tl721x) All Devices App with Extended Color Light
               # Run for all PRs and master/release/merge queue
               run: |
                   ./scripts/run_in_build_env.sh \
-                    "./scripts/build/build_examples.py --target 'telink-tl7218x-all-devices' build"
+                    "./scripts/build/build_examples.py --target 'telink-tl7218x-all-devices-extended-color-light' build"
                   .environment/pigweed-venv/bin/python3 scripts/tools/memory/gh_sizes.py \
-                    telink tl7218x all-devices-app \
-                    out/telink-tl7218x-all-devices/zephyr/zephyr.elf \
+                    telink tl7218x all-devices-app-extended-color-light \
+                    out/telink-tl7218x-all-devices-extended-color-light/zephyr/zephyr.elf \
                     /tmp/bloat_reports/
 
             - name: clean out build output (keep tools)
