@@ -893,7 +893,8 @@ CHIP_ERROR WriteHandler::WriteClusterData(const Access::SubjectDescriptor & aSub
 
         request.writeFlags.Set(DataModel::WriteFlags::kTimed, IsTimedWrite());
 
-        // Do not store a character string that this node could not encode in a later read.
+        // Reject character strings that are not valid UTF-8 or that end with '\0', as the spec requires;
+        // TLVWriter refuses to encode them, so a stored one would make every later read fail.
         aData.SetCharStringValidation(true);
         AttributeValueDecoder decoder(aData, aSubject);
         status = mDataModelProvider->WriteAttribute(request, decoder);
