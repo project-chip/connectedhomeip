@@ -17,10 +17,9 @@
 # Overlay for a Commissioning Proxy build. Layer it on a board's defaults file:
 #   idf.py -D SDKCONFIG_DEFAULTS="<board>.defaults;sdkconfig_commissioning_proxy.defaults" ...
 
-# The proxy opens BLE connections to commissionees, which needs the central role and
-# the proxy scan hooks in the ESP32 BLE layer.
+# The proxy scans for and opens BLE connections to commissionees, which needs the
+# central role in the ESP32 BLE layer.
 CONFIG_ENABLE_ESP32_BLE_CONTROLLER=y
-CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY=y
 CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
 
 # The proxy's BLE link to a commissionee is opened after the proxy itself is on a fabric,

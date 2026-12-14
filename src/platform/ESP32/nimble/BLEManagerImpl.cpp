@@ -129,7 +129,6 @@ uint8_t own_addr_type = BLE_OWN_ADDR_RANDOM;
 #ifdef CONFIG_ENABLE_ESP32_BLE_CONTROLLER
 ChipDeviceScanner & mDeviceScanner = Internal::ChipDeviceScanner::GetInstance();
 
-#if CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONING_PROXY
 namespace {
 
 // Upper bound of ChipDeviceScanner::StartScan(). NimBLE ends the scan itself after this,without notifying the delegate
@@ -215,7 +214,6 @@ void DispatchProxyScanResult(intptr_t arg)
 }
 
 } // namespace
-#endif // CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONING_PROXY
 #endif // CONFIG_ENABLE_ESP32_BLE_CONTROLLER
 BLEManagerImpl BLEManagerImpl::sInstance;
 const struct ble_gatt_svc_def BLEManagerImpl::CHIPoBLEGATTSvc = { .type            = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -330,7 +328,7 @@ void BLEManagerImpl::_Shutdown()
 
     CancelBleAdvTimeoutTimer();
 
-#if defined(CONFIG_ENABLE_ESP32_BLE_CONTROLLER) && CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONING_PROXY
+#ifdef CONFIG_ENABLE_ESP32_BLE_CONTROLLER
     LogErrorOnFailure(StopProxyScan());
 #endif
 
@@ -2258,7 +2256,6 @@ CHIP_ERROR BLEManagerImpl::CancelConnection()
     return CHIP_ERROR_NOT_IMPLEMENTED;
 }
 
-#if CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONING_PROXY
 CHIP_ERROR BLEManagerImpl::StartProxyScan(BleScanResultCallback cb, void * context)
 {
     VerifyOrReturnError(cb != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
@@ -2290,7 +2287,6 @@ CHIP_ERROR BLEManagerImpl::StopProxyScan()
     gProxyScanForwarder.Stop();
     return err;
 }
-#endif // CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONING_PROXY
 #endif
 
 } // namespace Internal

@@ -121,13 +121,9 @@ endif()
 
 # The commissioning-proxy device is not in ALL_DEVICES_DEVICE_SOURCES: it is registered
 # only by a platform that supplies a transport adapter, and the ESP32 adapter needs the
-# BLE hooks that CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY enables.
+# NimBLE central and scanner code that CONFIG_ENABLE_ESP32_BLE_CONTROLLER builds.
 set(COMMISSIONING_PROXY_SRCS)
-if (CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY)
-    if (NOT ALL_DEVICES_ENABLE_COMMISSIONING_PROXY)
-        message(FATAL_ERROR "CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY is set but commissioning-proxy is not in "
-                            "ALL_DEVICES_ENABLED_DEVICES")
-    endif()
+if (CONFIG_ENABLE_ESP32_BLE_CONTROLLER AND CONFIG_BT_NIMBLE_ENABLED AND ALL_DEVICES_ENABLE_COMMISSIONING_PROXY)
     set(COMMISSIONING_PROXY_SERVER_DIR "${CHIP_ROOT}/src/app/clusters/commissioning-proxy-server")
     list(APPEND COMMISSIONING_PROXY_SRCS
         "${ALL_DEVICES_COMMON_DIR}/device/types/commissioning-proxy/CommissioningProxy.cpp"

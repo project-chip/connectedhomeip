@@ -24,7 +24,6 @@
  */
 
 #pragma once
-#include <platform/CHIPDeviceConfig.h>
 #include <sdkconfig.h>
 #include <string>
 
@@ -140,7 +139,7 @@ public:
     static void gattc_profile_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t * param);
 #endif // CONFIG_BT_BLUEDROID_ENABLED
 
-#if CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONING_PROXY
+#ifdef CONFIG_BT_NIMBLE_ENABLED
     /**
      * Whether ConfigureBle() selected the central role. The role is fixed before the
      * BLE host starts, so a Commissioning Proxy that needs to connect to a commissionee
@@ -159,7 +158,7 @@ public:
                                            uint16_t productId);
     CHIP_ERROR StartProxyScan(BleScanResultCallback cb, void * context);
     CHIP_ERROR StopProxyScan();
-#endif // CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONING_PROXY
+#endif // CONFIG_BT_NIMBLE_ENABLED
 #endif // CONFIG_ENABLE_ESP32_BLE_CONTROLLER
 
     CHIP_ERROR ConfigureScanResponseData(ByteSpan data);

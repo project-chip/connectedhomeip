@@ -18,7 +18,7 @@
 
 #include "sdkconfig.h"
 
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED
 
 #include "CommissioningProxyBleAdapter.h"
 
@@ -80,4 +80,4 @@ void CommissioningProxyBleAdapter::OnPlatformScanResult(void * context, const ui
 } // namespace app
 } // namespace chip
 
-#endif // CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY
+#endif // CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED

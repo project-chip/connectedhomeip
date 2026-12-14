@@ -39,7 +39,7 @@
 #include <freertos/task.h>
 #include <nvs_flash.h>
 #include <platform/DiagnosticDataProvider.h>
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/internal/BLEManager.h>
 #endif
@@ -101,7 +101,7 @@ static const char TAG[] = "all-devices-app";
 // NVS key for storing the device type across reboots
 static const ESP32Config::Key kConfigKey_DeviceType{ ESP32Config::kConfigNamespace_ChipConfig, "dev-type" };
 
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
 // A commissioning proxy advertises as a BLE peripheral so it can be commissioned, then
 // needs the central role to reach the devices it proxies for. The ESP32 BLE role is
 // fixed when the host starts, so the switch is this stored flag plus a restart. A factory
@@ -173,7 +173,7 @@ std::unique_ptr<RootNode> gRootNode;
 std::vector<std::unique_ptr<DeviceInterface>> gConstructedDevices;
 DefaultTimerDelegate gTimerDelegate;
 
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
 bool StoredDeviceTypeIsCommissioningProxy()
 {
     char storedDeviceType[kMaxDeviceTypeLength] = { 0 };
@@ -211,7 +211,7 @@ void RestartProxyAsBleCentralIfNeeded()
     // its session before the proxy goes away.
     LogErrorOnFailure(DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds32(5), RestartProxyAsBleCentral, nullptr));
 }
-#endif // CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#endif // CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
 
 void DeInitBLEIfCommissioned()
 {
@@ -271,7 +271,7 @@ void DeviceEventHandler(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg
     case DeviceLayer::DeviceEventType::kCommissioningComplete:
         ESP_LOGI(TAG, "Commissioning complete");
         DeInitBLEIfCommissioned();
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
         RestartProxyAsBleCentralIfNeeded();
 #endif
         break;
@@ -714,7 +714,7 @@ extern "C" void app_main()
         return;
     }
 
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
     // Has to precede InitChipStack(), which starts the BLE host with the role fixed.
     if (ProxyBleCentralRequested())
     {

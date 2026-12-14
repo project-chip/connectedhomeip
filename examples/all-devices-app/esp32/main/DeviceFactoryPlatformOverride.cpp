@@ -31,7 +31,7 @@ using BoardChime = chip::app::MosaicoChime;
 #endif
 #endif
 
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
 #include "CommissioningProxyBleAdapter.h"
 #include <app/clusters/commissioning-proxy-server/CommissioningProxyBleTransport.h>
 #include <app/server/Server.h>
@@ -44,7 +44,7 @@ using BoardChime = chip::app::MosaicoChime;
 namespace chip {
 namespace app {
 
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
 namespace {
 
 // The adapter and transport outlive every device the factory creates, because a
@@ -84,7 +84,7 @@ void RegisterCommissioningProxyDevice(TimerDelegate & timerDelegate)
 }
 
 } // namespace
-#endif // CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#endif // CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
 
 void RegisterDeviceFactoryOverrides(TimerDelegate & timerDelegate, PersistentStorageDelegate * storageDelegate)
 {
@@ -93,7 +93,7 @@ void RegisterDeviceFactoryOverrides(TimerDelegate & timerDelegate, PersistentSto
         "chime", [&timerDelegate]() { return AppDeviceFactory::MakeDevice<BoardChime>(timerDelegate); });
 #endif
 
-#if CONFIG_ENABLE_ESP32_COMMISSIONING_PROXY && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
+#if CONFIG_ENABLE_ESP32_BLE_CONTROLLER && CONFIG_BT_NIMBLE_ENABLED && ALL_DEVICES_ENABLE_COMMISSIONING_PROXY
     RegisterCommissioningProxyDevice(timerDelegate);
 #endif
 }
