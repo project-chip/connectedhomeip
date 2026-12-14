@@ -51,6 +51,19 @@ using namespace chip::Tracing;
 
 namespace chip {
 
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+namespace {
+
+// On a platform with neither sockets nor LwIP the macro is a constant false; behind a call it does not make the
+// retry branch unreachable code.
+bool IsNonCriticalSendError([[maybe_unused]] CHIP_ERROR err)
+{
+    return CHIP_CONFIG_IsPlatformErrorNonCritical(err);
+}
+
+} // namespace
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+
 void OperationalSessionSetup::MoveToState(State aTargetState)
 {
     if (mState != aTargetState)
@@ -292,7 +305,7 @@ void OperationalSessionSetup::UpdateDeviceData(const ResolveResult & result)
 
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     // A route to the peer that is not up yet can come up before the next attempt.
-    if (CHIP_CONFIG_IsPlatformErrorNonCritical(err) && mRemainingAttempts > 0)
+    if (IsNonCriticalSendError(err) && mRemainingAttempts > 0)
     {
         mTryingNextResultDueToSessionEstablishmentError = false;
         MoveToState(State::NeedsAddress);
