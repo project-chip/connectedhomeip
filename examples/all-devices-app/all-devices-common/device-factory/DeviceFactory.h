@@ -30,6 +30,7 @@
 #include <device/types/air-quality-sensor/AirQualitySensor.h>
 #include <device/types/air-quality-sensor/impl/SimulatedAirQualitySensor.h>
 #include <device/types/ambient-context-sensor/impl/LoggingAmbientContextSensor.h>
+#include <device/types/basic-video-player/impl/SimulatedBasicVideoPlayer.h>
 #include <device/types/battery-storage/impl/SimulatedBatteryStorage.h>
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
 #include <device/types/bridged-node/BridgedNode.h>
@@ -361,14 +362,14 @@ public:
         return mRegistry.find(deviceTypeArg) != mRegistry.end() || mAliases.find(deviceTypeArg) != mAliases.end();
     }
 
-    DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel = "") const
+    DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel = "")
     {
         VerifyOrDie(mContext.has_value());
         static int sBridgedNodeCount = 0;
         sBridgedNodeCount++;
         std::string label = nodeLabel.empty() ? "Bridged Node " + std::to_string(sBridgedNodeCount) : nodeLabel;
         return MakeDevice<BridgedNode, chip::app::DeviceRegistrationEntryOfConcreteType<BridgedNode>>(
-            mContext->timerDelegate, "bridged-node-unique-id-" + std::to_string(sBridgedNodeCount), label);
+            mContext->timerDelegate, mBridgedNodeDelegate, "bridged-node-unique-id-" + std::to_string(sBridgedNodeCount), label);
     }
 
     DeviceRegistrationEntryOfConcreteType<Aggregator> CreateAggregator() const
@@ -410,6 +411,10 @@ private:
     std::map<std::string, std::string> mAliases;
     std::optional<Context> mContext;
     std::string mDefaultDevice;
+
+    // Bridged nodes are created on demand and nothing in the app reacts to their
+    // NodeLabel writes, so one default delegate serves all of them.
+    Clusters::BridgedDeviceBasicInformationDelegate mBridgedNodeDelegate;
 
     DeviceFactory()
     {
@@ -515,6 +520,13 @@ private:
             RegisterCreator("ambient-context-sensor", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<Clusters::AmbientContextSensing::LoggingAmbientContextSensor>(mContext->timerDelegate);
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_BASIC_VIDEO_PLAYER)
+        {
+            RegisterCreator("basic-video-player", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedBasicVideoPlayer>(BasicVideoPlayer::Context{ .timerDelegate = mContext->timerDelegate });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_BATTERY_STORAGE)
