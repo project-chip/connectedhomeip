@@ -15,7 +15,7 @@
  *    limitations under the License.
  */
 
-// For backwards compatibility 
+// For backwards compatibility
 #pragma once
 
 #include "CodegenIntegration.h"
