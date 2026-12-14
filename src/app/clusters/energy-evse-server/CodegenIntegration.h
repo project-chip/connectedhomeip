@@ -32,6 +32,10 @@ class CodegenEnergyEvseCluster : public EnergyEvseCluster
 public:
     using EnergyEvseCluster::EnergyEvseCluster;
     CHIP_ERROR Startup(ServerClusterContext & context) override;
+    bool UserMaximumChargeCurrentMigrationFailed() const { return mUserMaximumChargeCurrentMigrationFailed; }
+
+private:
+    bool mUserMaximumChargeCurrentMigrationFailed = false;
 };
 
 class Instance
@@ -46,6 +50,7 @@ public:
     bool HasFeature(Feature aFeature) const;
     bool SupportsOptAttr(OptionalAttributes aOptionalAttrs) const;
     bool SupportsStartDiagnostics() const;
+    bool UserMaximumChargeCurrentMigrationFailed() const;
 
     // Attribute accessors - pass through to cluster
     StateEnum GetState() const;

@@ -19,7 +19,6 @@
 #pragma once
 
 #include <app/SafeAttributePersistenceProvider.h>
-#include <app/persistence/AttributePersistenceMigration.h>
 #include <app/persistence/AttributePersistenceProvider.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
@@ -30,7 +29,8 @@ namespace Clusters {
 namespace EnergyEvse {
 
 CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & safeProvider,
-                                          AttributePersistenceProvider & dstProvider);
+                                          AttributePersistenceProvider & dstProvider,
+                                          bool * userMaximumChargeCurrentMigrationFailed = nullptr);
 
 } // namespace EnergyEvse
 } // namespace Clusters
