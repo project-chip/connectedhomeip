@@ -168,3 +168,59 @@ environment.
 
 Refer to `test-manual.py`, `ManualTest.sh`, and topologies file under
 `topologies` for detail.
+
+## Coverage
+
+Linux Cirque tests support opt-in `gcov`/`lcov` code coverage collection while
+preserving `gdb` crash stack traces (`gdb` passes `SIGTERM` through to the
+inferior so `.gcda` files flush cleanly on container teardown).
+
+1. Build the Linux Cirque binaries with coverage instrumentation:
+
+    ```bash
+    CIRQUE_COVERAGE=1 scripts/build/gn_gen_cirque.sh
+    ```
+
+2. Run a single test or the full suite with coverage enabled:
+
+    ```bash
+    CIRQUE_COVERAGE=1 scripts/tests/cirque_tests.sh run_test MobileDeviceTest
+    CIRQUE_COVERAGE=1 scripts/tests/cirque_tests.sh run_all_tests
+    ```
+
+    - Single-test reports are written to `$LOG_DIR/<TestName>/coverage/`.
+    - Suite-wide reports are written to `$LOG_DIR/aggregated_coverage/` (and
+      copied to `$LOG_DIR/coverage_report/`).
+    - Each report directory contains `lcov.info`, `coverage_summary.json`,
+      `coverage_summary.md`, and `html/index.html` (unless skipped).
+
+3. To regenerate a report from existing `.gcno`/`.gcda` files without re-running
+   tests:
+
+    ```bash
+    scripts/tests/cirque_tests.sh coverage_report [out_dir] [cov_dir]
+    ```
+
+    Defaults: `out_dir=out/debug`, `cov_dir=out/coverage`.
+
+### Coverage environment variables
+
+-   `CIRQUE_COVERAGE=1`: Enable `use_coverage=true` in `gn_gen_cirque.sh` and
+    automatic `lcov` capture after Cirque test runs.
+-   `CIRQUE_SKIP_GENHTML=1`: Skip `genhtml` HTML output and generate only
+    `lcov.info`, `coverage_summary.json`, and `coverage_summary.md`.
+-   `CIRQUE_COVERAGE_TIMEOUT`: Total wall-clock timeout in seconds for coverage
+    report generation (default `1800`). Individual `lcov`/`genhtml` commands use
+    a per-command budget 60 seconds below this value.
+-   `CIRQUE_COVERAGE_JOBS`: Parallel worker count passed to `lcov --parallel` on
+    `lcov` 2.x (`0` or `1` disables parallelism; defaults to CPU count).
+-   `CIRQUE_GCOV_TOOL`: Explicit `gcov` binary (for example `gcov-13`); by
+    default the matching `gcov` version is auto-detected from `.gcno` headers.
+-   `GCOV_PREFIX` / `GCOV_PREFIX_STRIP`: Optional explicit `libgcov` path remap
+    forwarded by `CHIPTestBase.execute_device_cmd` when binaries were built
+    under a different checkout prefix than the runtime container path (for
+    example CI container builds under `/__w/<repo>/<repo>`).
+
+> Note: Coverage capture does not run an `lcov --initial` zero-baseline pass, so
+> the denominator reflects translation units in binaries executed during the
+> test run.

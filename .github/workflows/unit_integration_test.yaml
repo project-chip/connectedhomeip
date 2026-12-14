@@ -101,6 +101,11 @@ jobs:
                       cirque_tests:
                         - 'src/test_driver/linux-cirque/**'
                         - '.github/workflows/unit_integration_test.yaml'
+            - name: Install lcov
+              if: steps.changed_paths.outputs.cirque_tests == 'true'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y lcov
             - name: Run Cirque Python unit tests
               if: steps.changed_paths.outputs.cirque_tests == 'true'
               run: |

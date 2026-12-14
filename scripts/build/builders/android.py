@@ -14,6 +14,7 @@
 
 import logging
 import os
+import re
 import shlex
 from enum import Enum, auto
 
@@ -22,6 +23,8 @@ from runner.runner import Runner
 from .builder import Builder, BuilderOutput, BuildProfile, OutDirLock, lock_output_dir
 
 log = logging.getLogger(__name__)
+
+_ARGS_GN_USE_COVERAGE_RE = re.compile(r"^\s*use_coverage\s*=\s*(true|false)\s*$")
 
 
 class AndroidBoard(Enum):
@@ -124,11 +127,35 @@ class AndroidBuilder(Builder):
                  root: str,
                  runner: Runner,
                  output_dir_lock: OutDirLock, board: AndroidBoard, app: AndroidApp,
-                 optimize_size: bool = False):
+                 optimize_size: bool = False,
+                 use_coverage: bool = False):
         super().__init__(root, runner, output_dir_lock)
         self.board = board
         self.app = app
         self.optimize_size = optimize_size
+        self.use_coverage = use_coverage
+
+    @staticmethod
+    def _parse_args_gn_use_coverage(args_content: str) -> bool:
+        has_coverage = False
+        for line in args_content.splitlines():
+            code = line.split("#", 1)[0]
+            match = _ARGS_GN_USE_COVERAGE_RE.match(code)
+            if match:
+                has_coverage = match.group(1) == "true"
+        return has_coverage
+
+    def _coverage_enabled(self) -> bool:
+        if not self.use_coverage:
+            return False
+        if self.optimize_size or self.options.build_profile in (
+            BuildProfile.RELEASE,
+            BuildProfile.RELEASE_SIZE,
+        ):
+            raise ValueError(
+                f"Coverage instrumentation is incompatible with release/size-optimized build {self.identifier}"
+            )
+        return True
 
     def _get_sdk_manager_paths(self):
         """Get list of possible SDK manager paths for Android SDK compatibility."""
@@ -452,6 +479,8 @@ class AndroidBuilder(Builder):
                     gn_args["chip_data_model_extra_logging"] = False
                     gn_args["enable_rtti"] = False
             gn_args.update(self.app.AppGnArgs())
+            if self._coverage_enabled():
+                gn_args["use_coverage"] = True
 
             args_str = ""
             for key, value in gn_args.items():
@@ -489,6 +518,27 @@ class AndroidBuilder(Builder):
 
             # Handle SDK manager license acceptance
             self._handle_sdk_license_acceptance()
+        else:
+            args_gn = os.path.join(self.output_dir, "args.gn")
+            if os.path.isfile(args_gn):
+                try:
+                    with open(args_gn, encoding="utf-8") as fh:
+                        args_content = fh.read()
+                except OSError as exc:
+                    log.warning(
+                        "Failed to read %s to verify use_coverage setting: %s",
+                        args_gn,
+                        exc,
+                    )
+                else:
+                    gn_has_coverage = self._parse_args_gn_use_coverage(args_content)
+                    want_coverage = self._coverage_enabled()
+                    if gn_has_coverage != want_coverage:
+                        raise RuntimeError(
+                            f"Cannot reuse {self.output_dir}: args.gn has use_coverage={gn_has_coverage}, "
+                            f"but requested coverage={want_coverage}. Clean the output directory or use a "
+                            f"separate output directory to switch coverage mode."
+                        )
 
     @lock_output_dir
     def stripSymbols(self):
