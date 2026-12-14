@@ -5176,13 +5176,11 @@ TEST_F(TestTLV, CheckValidateCharStringRejectsTrailingNul)
 
     // Interior NUL.
     const uint8_t interiorNul[] = { 'a', 0x00, 'b' };
-    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(interiorNul), sizeof(interiorNul))),
-              CHIP_NO_ERROR);
+    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(interiorNul), sizeof(interiorNul))), CHIP_NO_ERROR);
 
     // Leading NUL.
     const uint8_t leadingNul[] = { 0x00, 'a', 'b' };
-    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(leadingNul), sizeof(leadingNul))),
-              CHIP_NO_ERROR);
+    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(leadingNul), sizeof(leadingNul))), CHIP_NO_ERROR);
 
     // BOM (U+FEFF) is valid UTF-8 and U+0000 is valid UTF-8, so IsValid() accepts this;
     // the NUL check must still fire. Guards against tying the NUL check to UTF-8 invalidity.
