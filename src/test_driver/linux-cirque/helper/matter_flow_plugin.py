@@ -13,8 +13,10 @@
 # limitations under the License.
 """Matter flow plugin for the Cirque cross-layer flow visualizer.
 
-The Cirque core only dissects Bluetooth, Wi-Fi and Thread link/transport
-layers. This plugin classifies Matter traffic from the raw facts the core
+Cirque's `cirque.pcap.flow_visualizer` dissects Bluetooth, Wi-Fi and Thread
+PCAP captures, decrypts Matter messages when `matter_session_keys.txt` is
+present, and parses container `.log` files. This plugin classifies undecrypted
+Matter capture traffic and container log events from the raw facts the core
 keeps on each FlowEvent:
   - BTP handshake in ATT writes (`details['att_value_hex']` starting with
     65 6c) and BTP on ATT notifications/indications,
@@ -22,16 +24,15 @@ keeps on each FlowEvent:
     containing 0xFFF6),
   - operational messages on UDP port 5540 (`details['src_port']` /
     `details['dst_port']`),
-and maps recorded events onto the Matter commissioning stages:
-ADV_DISCOVERY, GATT_CONNECT, PASE_HANDSHAKE, FAILSAFE_ARMED, WIFI_PROVISIONED,
-THREAD_PROVISIONED, NETWORK_CONFIG, OPERATIONAL_CERT_ISSUED, CASE_CONNECT,
-CLUSTER_CONTROL.
+  - container `.log` Matter commands, exchanges, and commissioning stages
+    (FAILSAFE_ARMED, WIFI_PROVISIONED, THREAD_PROVISIONED,
+    OPERATIONAL_CERT_ISSUED, PASE_HANDSHAKE, CASE_CONNECT, CLUSTER_CONTROL).
 
 Two dissectors keep these concerns apart:
   - matter_packet_dissector only touches events dissected from a capture
     (`'pcap_file' in details`) and classifies them from the raw facts above;
-  - matter_stage_dissector only touches recorded (non-capture) events and
-    maps them onto stages from their titles.
+  - matter_log_dissector only touches container `.log` events
+    (`'log_file' in details`) and maps them onto Matter layers and stages.
 
 It follows the Cirque flow plugin contract (FLOW_DISSECTORS / FLOW_LAYERS), so
 it works from the Cirque CLI:
@@ -53,6 +54,7 @@ from cirque.pcap import flow_visualizer as _cirque_flow_visualizer
 from cirque.pcap.flow_visualizer import FlowEvent
 from cirque.pcap.flow_visualizer import dissect_log_file as _cirque_dissect_log_file
 from cirque.pcap.flow_visualizer import list_log_files, matter_message_key
+from cirque.protocols.matter.session import SECURE_CHANNEL_OPCODES, parse_message_header, parse_protocol_header
 
 MATTER_LAYER = 'MATTER'
 MATTER_BLE_SERVICE_UUID = '0xfff6'
@@ -63,23 +65,6 @@ BTP_HANDSHAKE_MAGIC = (b'\x65\x6c',)
 # ATT Handle Value Notification / Indication.
 ATT_VALUE_OPCODES = ('0x1b', '0x1d')
 
-# SecureChannel protocol opcodes (src/protocols/secure_channel/Constants.h).
-SECURE_CHANNEL_OPCODES = {
-    0x00: 'MsgCounterSyncReq',
-    0x01: 'MsgCounterSyncRsp',
-    0x10: 'StandaloneAck',
-    0x20: 'PBKDFParamRequest',
-    0x21: 'PBKDFParamResponse',
-    0x22: 'PASE_Pake1',
-    0x23: 'PASE_Pake2',
-    0x24: 'PASE_Pake3',
-    0x30: 'CASE_Sigma1',
-    0x31: 'CASE_Sigma2',
-    0x32: 'CASE_Sigma3',
-    0x33: 'CASE_Sigma2Resume',
-    0x40: 'StatusReport',
-    0x50: 'ICD_CheckIn',
-}
 # Commissioning stage of each commissioning-cluster command.
 COMMAND_STAGES = {
     'ArmFailSafe': 'FAILSAFE_ARMED',
@@ -126,30 +111,6 @@ def _format_btp_versions(versions: list[int]) -> str:
     if not versions:
         return 'v0'
     return '/'.join(f'v{v}' for v in versions)
-
-
-def _recorded_btp_version(event: FlowEvent) -> str | None:
-    """Returns the BTP version label a recorded event carries, or None if unknown.
-
-    Looks at `details['btp_version']` / `details['version']`, then a BTP
-    handshake in `details['att_value_hex']`, then a 'vN' token in the title.
-    """
-    details = event.details
-    for key in ('btp_version', 'version'):
-        try:
-            return f'v{int(details[key])}'
-        except (KeyError, TypeError, ValueError):
-            pass
-    att_value = _hex_to_bytes(details.get('att_value_hex'))
-    if len(att_value) >= 3 and att_value[:2] in BTP_HANDSHAKE_MAGIC:
-        is_response = str(details.get('att_opcode', '')).lower() in ATT_VALUE_OPCODES or (
-            len(att_value) == 6 and 'response' in (event.title or '').lower()
-        )
-        if is_response:
-            return f'v{att_value[2] & 0x0F}'
-        return _format_btp_versions(_btp_request_versions(att_value))
-    match = re.search(r'\b(v\d+(?:/v\d+)*)\b', event.title or '')
-    return match.group(1) if match else None
 
 
 def capture_evidence_tier(pcap_file: str) -> str:
@@ -262,52 +223,52 @@ class MatterMessageHeader(_MatterMessageHeaderBase, total=False):
 def decode_matter_message(payload: bytes) -> MatterMessageHeader | None:
     """Decodes a Matter message header (Matter Core spec 4.4).
 
+    Delegates header parsing to `cirque.protocols.matter.session` while
+    preserving hex node IDs and truncated-prefix reporting for capture frames.
     For the unsecured session (session ID 0, unicast) the exchange header is
     cleartext too, so the protocol, opcode and exchange ID are returned.
     Returns None if `payload` is not a version 0 Matter message.
     """
-    if len(payload) < 8:
-        return None
-    flags, session_id, sec_flags, counter = struct.unpack_from('<BHBI', payload)
-    if flags >> 4 or flags & 0x03 == 0x03 or sec_flags & 0x80:
-        return None  # unknown version, reserved DSIZ or privacy-obfuscated
-    session_type = sec_flags & 0x03
+    header = parse_message_header(payload)
+    if header is None:
+        if len(payload) < 8:
+            return None
+        flags, session_id, sec_flags, counter = struct.unpack_from('<BHBI', payload)
+        if flags >> 4 or flags & 0x03 == 0x03 or sec_flags & 0x80:
+            return None  # unknown version, reserved DSIZ or privacy-obfuscated
+        return {
+            'session_id': session_id,
+            'session_type': sec_flags & 0x03,
+            'message_counter': counter,
+            'truncated': True,
+        }
+
     info: MatterMessageHeader = {
-        'session_id': session_id,
-        'session_type': session_type,
-        'message_counter': counter,
+        'session_id': header['session_id'],
+        'session_type': header['session_type'],
+        'message_counter': header['message_counter'],
     }
-    pos = 8
-    try:
-        if flags & 0x04:
-            info['src_node_id'] = f'{struct.unpack_from("<Q", payload, pos)[0]:016X}'
-            pos += 8
-        if flags & 0x03 == 1:
-            info['dst_node_id'] = f'{struct.unpack_from("<Q", payload, pos)[0]:016X}'
-            pos += 8
-        elif flags & 0x03 == 2:
-            info['dst_group_id'] = struct.unpack_from('<H', payload, pos)[0]
-            pos += 2
-        if sec_flags & 0x20:  # Message extensions
-            ext_len = struct.unpack_from('<H', payload, pos)[0]
-            pos += 2 + ext_len
-            if pos > len(payload):
-                info['truncated'] = True
-                return info
-        if session_id != 0 or session_type != 0:
-            return info  # The exchange header is encrypted.
-        ex_flags, opcode, exchange_id = struct.unpack_from('<BBH', payload, pos)
-        pos += 4
-        if ex_flags & 0x10:  # Vendor ID present
-            info['vendor_id'] = struct.unpack_from('<H', payload, pos)[0]
-            pos += 2
-        info['protocol_id'] = struct.unpack_from('<H', payload, pos)[0]
-        info['opcode'] = opcode
-        info['exchange_id'] = exchange_id
-        if ex_flags & 0x02:
-            info['ack_counter'] = struct.unpack_from('<I', payload, pos + 2)[0]
-    except struct.error:  # Truncated capture: keep the fields decoded so far.
+    if 'src_node_id' in header:
+        info['src_node_id'] = f"{header['src_node_id']:016X}"
+    if 'dst_node_id' in header:
+        info['dst_node_id'] = f"{header['dst_node_id']:016X}"
+    if 'dst_group_id' in header:
+        info['dst_group_id'] = header['dst_group_id']
+
+    if info['session_id'] != 0 or info['session_type'] != 0:
+        return info  # The exchange header is encrypted.
+
+    proto = parse_protocol_header(payload[header['header_length']:])
+    if proto is None:
         info['truncated'] = True
+        return info
+    if proto['exchange_flags'] & 0x10:
+        info['vendor_id'] = proto['vendor_id']
+    info['protocol_id'] = proto['protocol_id']
+    info['opcode'] = proto['opcode']
+    info['exchange_id'] = proto['exchange_id']
+    if 'ack_counter' in proto:
+        info['ack_counter'] = proto['ack_counter']
     return info
 
 
@@ -510,106 +471,6 @@ def matter_log_dissector(event: FlowEvent) -> FlowEvent | None:
     return event
 
 
-def _append_encapsulation(event: FlowEvent, label: str) -> None:
-    """Appends `label` to `event.encapsulation` once, preserving order."""
-    if label not in event.encapsulation:
-        event.encapsulation.append(label)
-
-
-def matter_stage_dissector(event: FlowEvent) -> FlowEvent | None:
-    """Maps recorded (non-capture) events onto Matter commissioning stages."""
-    if 'pcap_file' in event.details or 'log_file' in event.details:
-        return None
-
-    # Enrich BLE Advertising with 0xFFF6
-    if event.layer == 'BT' and '0xFFF6' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'ADV_DISCOVERY'
-        _append_encapsulation(event, 'Matter Service 0xFFF6')
-        event.details['matter_service'] = '0xFFF6'
-    # Enrich PASE SPAKE2+
-    elif 'PBKDF' in event.title or 'Pake' in event.title or 'PASE' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'PASE_HANDSHAKE'
-        _append_encapsulation(event, 'PASE SPAKE2+')
-    # Enrich FailSafe
-    elif 'ArmFailSafe' in event.title or 'Failsafe' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'FAILSAFE_ARMED'
-        _append_encapsulation(event, 'GeneralCommissioning')
-    # Enrich Network Provisioning
-    elif 'ThreadNetwork' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'THREAD_PROVISIONED'
-        _append_encapsulation(event, 'ThreadNetworkSetup')
-    elif 'WiFiNetwork' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'WIFI_PROVISIONED'
-        _append_encapsulation(event, 'WiFiNetworkSetup')
-    # Enrich NOC
-    elif 'NOC' in event.title or 'CSR' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'OPERATIONAL_CERT_ISSUED'
-        _append_encapsulation(event, 'OperationalCredentials')
-    # Enrich CASE
-    elif 'CASE' in event.title or 'Sigma' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'CASE_CONNECT'
-        _append_encapsulation(event, 'CASE Sigma1-3')
-    # Enrich OnOff
-    elif 'OnOff' in event.title or '0x0000_0006' in event.title:
-        event.layer = 'MATTER'
-        event.stage = 'CLUSTER_CONTROL'
-        _append_encapsulation(event, 'Cluster 0x0006')
-    # Enrich BTP Handshake
-    elif event.sublayer == 'BTP':
-        event.layer = 'MATTER'
-        event.stage = 'GATT_CONNECT'
-        version = _recorded_btp_version(event)
-        att_value = _hex_to_bytes(event.details.get('att_value_hex'))
-        has_handshake_magic = len(att_value) >= 3 and att_value[:2] in BTP_HANDSHAKE_MAGIC
-        has_explicit_version = False
-        for key in ('btp_version', 'version'):
-            try:
-                int(event.details[key])
-            except (KeyError, TypeError, ValueError):
-                continue
-            has_explicit_version = True
-            break
-        is_handshake = (
-            has_handshake_magic
-            or has_explicit_version
-            or 'handshake' in (event.title or '').lower()
-        )
-        if version is not None and is_handshake:
-            is_response = (
-                str(event.details.get('att_opcode', '')).lower() in ATT_VALUE_OPCODES
-                or 'response' in (event.title or '').lower()
-            )
-            suffix = ' Response' if is_response else ''
-            event.title = f'Matter BTP {version} Handshake{suffix}'
-        if not any(e.startswith('Matter BTP') for e in event.encapsulation):
-            event.encapsulation.append(
-                'Matter BTP' if version is None else f'Matter BTP {version}'
-            )
-    # Enrich Thread MLE / 802.15.4
-    elif 'Thread' in event.title and event.layer != 'MATTER':
-        event.layer = 'THREAD'
-        event.sublayer = 'MLE'
-        event.stage = 'NETWORK_CONFIG'
-    # Enrich Wi-Fi EAPOL / mDNS
-    elif 'EAPOL' in event.title or 'WPA2' in event.title:
-        event.layer = 'WIFI'
-        event.sublayer = 'EAPOL'
-        event.stage = 'NETWORK_CONFIG'
-    elif 'mDNS' in event.title:
-        event.layer = 'WIFI'
-        event.sublayer = 'mDNS'
-        event.stage = 'CASE_CONNECT'
-
-    return event
-
-
 def parse_log_file(log_path: str) -> list[FlowEvent]:
     """Extracts and Matter-classifies FlowEvents from a Cirque container .log file.
 
@@ -660,7 +521,6 @@ def parse_log_directory(log_dir: str) -> list[FlowEvent]:
 FLOW_DISSECTORS = {
     'matter_packet': matter_packet_dissector,
     'matter_log': matter_log_dissector,
-    'matter_stage': matter_stage_dissector,
 }
 FLOW_LAYERS: dict[str, dict[str, Any]] = {
     MATTER_LAYER: {'label': 'Matter', 'color': 'amber', 'order': 10},
