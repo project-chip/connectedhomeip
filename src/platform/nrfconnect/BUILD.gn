@@ -141,6 +141,9 @@ static_library("nrfconnect") {
       "NFCCommissioningManagerImpl.cpp",
       "NFCCommissioningManagerImpl.h",
     ]
+  }
+
+  if (chip_enable_nfc_based_commissioning) {
     deps += [
       "${chip_root}/src/setup_payload",
       "${chip_root}/src/transport/raw:nfc-application-delegate",

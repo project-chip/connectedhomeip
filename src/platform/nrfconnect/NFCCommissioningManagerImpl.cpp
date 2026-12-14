@@ -24,15 +24,17 @@
 
 #include <platform/nrfconnect/NFCCommissioningManagerImpl.h>
 
+#include <lib/core/CHIPEncoding.h>
+#include <lib/support/BytesToHex.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/SafeInt.h>
-#include <lib/support/StringBuilder.h>
 #include <platform/CommissionableDataProvider.h>
 #include <platform/DeviceInstanceInfoProvider.h>
 #include <platform/PlatformManager.h>
 #include <setup_payload/QRCodeSetupPayloadGenerator.h>
 #include <setup_payload/SetupPayload.h>
+#include <system/SystemError.h>
 
 #include <nfc/ndef/uri_msg.h>
 #include <nfc/ndef/uri_rec.h>
@@ -107,34 +109,14 @@ constexpr uint8_t kInsTransport   = 0x20;
 constexpr uint8_t kInsGetResponse = 0xC0;
 
 // TRANSPORT command CLA byte: bit 0x10 is the ISO/IEC 7816-4 command-chaining bit.
-constexpr uint8_t kClaTransportUnchained = 0x80;
-constexpr uint8_t kClaTransportChained   = 0x90;
-constexpr uint8_t kClaChainingBit        = 0x10;
+constexpr uint8_t kClaTransport   = 0x80;
+constexpr uint8_t kClaChainingBit = 0x10;
 
 // ISO/IEC 7816-4 short-form Le coding: a value of 0 means "256 bytes expected".
 size_t DecodeShortLe(uint8_t leByte)
 {
     return (leByte == 0) ? 256 : leByte;
 }
-
-#ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
-void LogApduHex(const char * label, const uint8_t * data, size_t dataLength)
-{
-    constexpr size_t kMaxLoggedBytes = 32;
-    // Up to 3 chars per byte (" XX"), plus room for a truncation suffix and NUL.
-    StringBuilder<3 * kMaxLoggedBytes + 16> builder;
-    size_t loggedLength = std::min(dataLength, kMaxLoggedBytes);
-    for (size_t i = 0; i < loggedLength; ++i)
-    {
-        builder.Add(i == 0 ? "" : " ").AddFormat("%02X", data[i]);
-    }
-    if (dataLength > loggedLength)
-    {
-        builder.Add(" ...");
-    }
-    ChipLogProgress(DeviceLayer, "%s (%u bytes): %s", label, static_cast<unsigned int>(dataLength), builder.c_str());
-}
-#endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
 
 K_MUTEX_DEFINE(sSessionMutex);
 
@@ -182,27 +164,25 @@ void NFCCommissioningManagerImpl::OnPlatformEvent(const ChipDeviceEvent * event,
     }
 }
 
-void NFCCommissioningManagerImpl::ScheduleStartNfcCommissioning(intptr_t arg)
+CHIP_ERROR NFCCommissioningManagerImpl::ScheduleStartNfcCommissioning()
 {
-    auto * self = reinterpret_cast<NFCCommissioningManagerImpl *>(arg);
-    VerifyOrReturn(self != nullptr);
-    self->StartNfcCommissioning();
+    return PlatformMgr().ScheduleWork(
+        [](intptr_t arg) { reinterpret_cast<NFCCommissioningManagerImpl *>(arg)->StartNfcCommissioning(); },
+        reinterpret_cast<intptr_t>(this));
 }
 
 void NFCCommissioningManagerImpl::StartNfcCommissioning()
 {
-    VerifyOrReturn(!mRawIsoDepStarted);
-
     if (Server::GetInstance().GetFabricTable().FabricCount() != 0)
     {
         ChipLogProgress(DeviceLayer, "Device already commissioned: NFC commissioning will stay disabled");
         return;
     }
 
-    StartRawIsoDepTagEmulation();
-    if (!mRawIsoDepStarted)
+    CHIP_ERROR err = StartRawIsoDepTagEmulation();
+    if (err != CHIP_NO_ERROR)
     {
-        ChipLogError(DeviceLayer, "Failed to start NFC tag emulation for commissioning");
+        ChipLogError(DeviceLayer, "Failed to start NFC tag emulation for commissioning: %" CHIP_ERROR_FORMAT, err.Format());
     }
 }
 
@@ -284,18 +264,18 @@ CHIP_ERROR NFCCommissioningManagerImpl::ConfigureOnboardingPayload()
     // ConfigureOnboardingPayload() runs before Server::Init(): defer the NFC start to the Matter thread
     // event loop, which runs only after the fabric table is loaded. This does not depend on DNS-SD
     // readiness (kServerReady is not always posted, e.g. when IPv6 mDNS is not ready at boot).
-    return PlatformMgr().ScheduleWork(ScheduleStartNfcCommissioning, reinterpret_cast<intptr_t>(this));
+    return ScheduleStartNfcCommissioning();
 }
 
-void NFCCommissioningManagerImpl::StartRawIsoDepTagEmulation()
+CHIP_ERROR NFCCommissioningManagerImpl::StartRawIsoDepTagEmulation()
 {
-    VerifyOrReturn(!mRawIsoDepStarted);
+    VerifyOrReturnError(!mRawIsoDepStarted, CHIP_NO_ERROR);
 
     int err = nfc_t4t_setup(OnT4TEvent, this);
     if (err)
     {
         ChipLogError(DeviceLayer, "nfc_t4t_setup() failed: %d", err);
-        return;
+        return System::MapErrorZephyr(err);
     }
 
     err = nfc_t4t_emulation_start();
@@ -303,11 +283,12 @@ void NFCCommissioningManagerImpl::StartRawIsoDepTagEmulation()
     {
         ChipLogError(DeviceLayer, "nfc_t4t_emulation_start() failed: %d", err);
         nfc_t4t_done();
-        return;
+        return System::MapErrorZephyr(err);
     }
 
     mRawIsoDepStarted = true;
     ChipLogProgress(DeviceLayer, "NFC NDEF Tag emulation started");
+    return CHIP_NO_ERROR;
 }
 
 void NFCCommissioningManagerImpl::StopRawIsoDepTagEmulation()
@@ -330,8 +311,8 @@ void NFCCommissioningManagerImpl::PauseNfcTagEmulationForFailSafe()
 
 bool NFCCommissioningManagerImpl::IsSessionIdle() const
 {
-    return mSelectedApplication == SelectedApplication::kNone && !mOutgoingContinuationPending && mRxApduLength == 0 &&
-        mRxApduFragmentCount == 0 && !mAwaitingApplicationResponse && mOutgoingMessage.IsNull();
+    return mSelectedApplication == SelectedApplication::kNone && !mOutgoing.continuationPending && mRxApdu.length == 0 &&
+        mRxApdu.fragmentCount == 0 && !mAwaitingApplicationResponse && mOutgoing.message.IsNull();
 }
 
 void NFCCommissioningManagerImpl::_Shutdown()
@@ -388,23 +369,12 @@ void NFCCommissioningManagerImpl::ResetSessionState(bool notifyAborted)
     mSelectedApplication         = SelectedApplication::kNone;
     mSelectedFile                = SelectedFile::kNone;
     mPendingResponseLe           = 0;
-    mOutgoingContinuationPending = false;
-    mRxApduLength                = 0;
-    mRxApduFragmentCount         = 0;
-    mRxApduOverflow              = false;
     mApduResponsePending         = false;
-    ResetIncomingMessage();
-    mOutgoingMessage             = nullptr;
-    mOutgoingOffset              = 0;
+    mRxApdu                      = {};
+    mIncoming                    = {};
+    mOutgoing                    = {};
     mAwaitingApplicationResponse = false;
     mPeerAddress                 = Transport::PeerAddress::NFC();
-}
-
-void NFCCommissioningManagerImpl::ResetIncomingMessage()
-{
-    mIncomingMessage        = nullptr;
-    mIncomingExpectedLength = 0;
-    mIncomingReceivedLength = 0;
 }
 
 CHIP_ERROR NFCCommissioningManagerImpl::SetOnboardingPayload(const char * payload, size_t payloadLength)
@@ -423,8 +393,7 @@ CHIP_ERROR NFCCommissioningManagerImpl::SetOnboardingPayload(const char * payloa
         return CHIP_ERROR_BUFFER_TOO_SMALL;
     }
 
-    mNdefFileBuffer[0]    = static_cast<uint8_t>(ndefLength >> 8);
-    mNdefFileBuffer[1]    = static_cast<uint8_t>(ndefLength & 0xFF);
+    Encoding::BigEndian::Put16(mNdefFileBuffer, static_cast<uint16_t>(ndefLength));
     mNdefFileLength       = kNdefFileHeaderSize + ndefLength;
     mHasOnboardingPayload = true;
 
@@ -436,8 +405,7 @@ void NFCCommissioningManagerImpl::ClearOnboardingPayload()
 {
     SessionLock lock;
 
-    mNdefFileBuffer[0]    = 0;
-    mNdefFileBuffer[1]    = 0;
+    Encoding::BigEndian::Put16(mNdefFileBuffer, 0);
     mNdefFileLength       = kNdefFileHeaderSize;
     mHasOnboardingPayload = false;
     ChipLogDetail(DeviceLayer, "NFC onboarding payload cleared");
@@ -467,15 +435,14 @@ CHIP_ERROR NFCCommissioningManagerImpl::SendToNfcTag(const Transport::PeerAddres
 
     VerifyOrReturnError(address == mPeerAddress, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(mSelectedApplication == SelectedApplication::kMatter, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(!mOutgoingContinuationPending, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(mOutgoingMessage.IsNull(), CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!mOutgoing.continuationPending, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mOutgoing.message.IsNull(), CHIP_ERROR_INCORRECT_STATE);
 
     ChipLogDetail(DeviceLayer, "Sending message of length %lu bytes to NFC Reader/Writer",
                   static_cast<unsigned long>(msgBuf->DataLength()));
 
-    mOutgoingMessage             = std::move(msgBuf);
-    mOutgoingOffset              = 0;
-    mOutgoingContinuationPending = false;
+    mOutgoing         = {};
+    mOutgoing.message = std::move(msgBuf);
 
     // Send immediately only when a C-APDU is still waiting for its R-APDU; otherwise the reader must poll (lc == 0).
     if (mApduResponsePending)
@@ -576,43 +543,41 @@ void NFCCommissioningManagerImpl::HandleDataIndication(const uint8_t * data, siz
 {
     SessionLock lock;
 
-    if (!mRxApduOverflow && mRxApduLength + dataLength > sizeof(mRxApduBuffer))
+    if (!mRxApdu.overflow && mRxApdu.length + dataLength > sizeof(mRxApduBuffer))
     {
         ChipLogError(DeviceLayer, "Incoming APDU exceeds maximum size of %u bytes, dropping it",
                      static_cast<unsigned int>(sizeof(mRxApduBuffer)));
-        mRxApduLength        = 0;
-        mRxApduFragmentCount = 0;
-        mRxApduOverflow      = true;
+        mRxApdu.length        = 0;
+        mRxApdu.fragmentCount = 0;
+        mRxApdu.overflow      = true;
     }
 
-    if (mRxApduOverflow)
+    if (mRxApdu.overflow)
     {
         // The NFC stack expects a single response, after the last fragment of the command.
         if ((flags & NFC_T4T_DI_FLAG_MORE) == 0)
         {
-            mRxApduOverflow = false;
+            mRxApdu.overflow = false;
             SendStatusResponse(kSwWrongLength1, kSwWrongLength2);
         }
         return;
     }
 
-    memcpy(&mRxApduBuffer[mRxApduLength], data, dataLength);
-    mRxApduLength += dataLength;
-    ++mRxApduFragmentCount;
+    memcpy(&mRxApduBuffer[mRxApdu.length], data, dataLength);
+    mRxApdu.length += dataLength;
+    ++mRxApdu.fragmentCount;
 
     if (flags & NFC_T4T_DI_FLAG_MORE)
     {
         ChipLogDetail(DeviceLayer, "NFC DATA_IND fragment #%u: %u byte(s), MORE data expected, running total %u byte(s)",
-                      static_cast<unsigned int>(mRxApduFragmentCount), static_cast<unsigned int>(dataLength),
-                      static_cast<unsigned int>(mRxApduLength));
+                      static_cast<unsigned int>(mRxApdu.fragmentCount), static_cast<unsigned int>(dataLength),
+                      static_cast<unsigned int>(mRxApdu.length));
         return;
     }
 
-    size_t apduLength    = mRxApduLength;
-    size_t fragmentCount = mRxApduFragmentCount;
-    mRxApduLength        = 0;
-    mRxApduFragmentCount = 0;
-    ProcessCommandApdu(mRxApduBuffer, apduLength, fragmentCount);
+    const CommandApduReassembly reassembly = mRxApdu;
+    mRxApdu                                = {};
+    ProcessCommandApdu(mRxApduBuffer, reassembly.length, reassembly.fragmentCount);
 }
 
 // ===== APDU layer
@@ -623,11 +588,7 @@ void NFCCommissioningManagerImpl::ProcessCommandApdu(const uint8_t * apdu, size_
     {
         SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
 #ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
-        constexpr size_t kMaxSnapshotBytes = 32;
-        uint8_t snapshot[kMaxSnapshotBytes];
-        size_t snapshotLength = std::min(apduLength, kMaxSnapshotBytes);
-        memcpy(snapshot, apdu, snapshotLength);
-        LogApduHex("Received command APDU (too short)", snapshot, snapshotLength);
+        LogBufferAsHex("NFC C-APDU (too short)", ByteSpan(apdu, apduLength));
 #endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
         return;
     }
@@ -656,11 +617,7 @@ void NFCCommissioningManagerImpl::ProcessCommandApdu(const uint8_t * apdu, size_
     ChipLogDetail(DeviceLayer, "Reassembled from %u ISO-DEP fragment(s)", static_cast<unsigned int>(fragmentCount));
 
 #ifdef CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
-    constexpr size_t kMaxSnapshotBytes = 32;
-    uint8_t snapshot[kMaxSnapshotBytes];
-    size_t snapshotLength = std::min(apduLength, kMaxSnapshotBytes);
-    memcpy(snapshot, apdu, snapshotLength);
-    LogApduHex("Received command APDU", snapshot, snapshotLength);
+    LogBufferAsHex("NFC C-APDU", ByteSpan(apdu, apduLength));
 #endif // CONFIG_CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
 }
 
@@ -883,8 +840,9 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
         return;
     }
 
-    uint8_t cla = apdu[0];
-    if (cla != kClaTransportUnchained && cla != kClaTransportChained)
+    uint8_t cla  = apdu[0];
+    bool chained = (cla & kClaChainingBit) != 0;
+    if ((cla & ~kClaChainingBit) != kClaTransport)
     {
         SendStatusResponse(kSwClassNotSupported1, kSwClassNotSupported2);
         ChipLogError(DeviceLayer, "Rejecting TRANSPORT command: unsupported CLA byte 0x%02X", cla);
@@ -914,17 +872,16 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
 
     const uint8_t * fragment = &apdu[5];
     size_t le                = hasLe ? DecodeShortLe(apdu[5 + lc]) : 256;
-    bool chained             = (cla & kClaChainingBit) != 0;
 
     // A polling TRANSPORT command carries no data.
-    if (lc == 0 && (mAwaitingApplicationResponse || !mOutgoingMessage.IsNull()))
+    if (lc == 0 && (mAwaitingApplicationResponse || !mOutgoing.message.IsNull()))
     {
-        if (mOutgoingContinuationPending)
+        if (mOutgoing.continuationPending)
         {
             ChipLogDetail(DeviceLayer, "Rejecting polling TRANSPORT while a multi-chunk response awaits GET RESPONSE");
             SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
         }
-        else if (!mOutgoingMessage.IsNull())
+        else if (!mOutgoing.message.IsNull())
         {
             ChipLogDetail(DeviceLayer, "Serving pending outgoing message in response to a polling TRANSPORT command");
             SendOutgoingMessageChunk(le);
@@ -938,7 +895,7 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
     }
 
     // Validate the request before it replaces the previous exchange, so that an invalid request keeps a pending response.
-    if (mIncomingMessage.IsNull())
+    if (mIncoming.message.IsNull())
     {
         if (totalLength == 0 || totalLength < lc)
         {
@@ -946,15 +903,15 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
             return;
         }
     }
-    else if (totalLength != mIncomingExpectedLength)
+    else if (totalLength != mIncoming.expectedLength)
     {
-        ResetIncomingMessage();
+        mIncoming = {};
         SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
         return;
     }
-    else if (static_cast<uint32_t>(mIncomingReceivedLength) + lc > mIncomingExpectedLength)
+    else if (static_cast<uint32_t>(mIncoming.receivedLength) + lc > mIncoming.expectedLength)
     {
-        ResetIncomingMessage();
+        mIncoming = {};
         SendStatusResponse(kSwNotEnoughMemory1, kSwNotEnoughMemory2);
         return;
     }
@@ -963,35 +920,33 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
     // no response (e.g. a write with the response suppressed), or the reader does not poll for a response that was produced
     // after the R-APDU of its request had been sent. Readers that read each response in the same exchange as its request
     // (e.g. src/nfc/NFCTag.cpp) never read such a response.
-    if (!mOutgoingMessage.IsNull())
+    if (!mOutgoing.message.IsNull())
     {
         ChipLogError(DeviceLayer, "New TRANSPORT request received: discarding %u unread byte(s) of the previous response",
-                     static_cast<unsigned int>(mOutgoingMessage->DataLength() - mOutgoingOffset));
+                     static_cast<unsigned int>(mOutgoing.message->DataLength() - mOutgoing.offset));
     }
     else if (mAwaitingApplicationResponse)
     {
         ChipLogDetail(DeviceLayer, "New TRANSPORT request received: the previous request produced no response");
     }
     mAwaitingApplicationResponse = false;
-    mOutgoingMessage             = nullptr;
-    mOutgoingOffset              = 0;
-    mOutgoingContinuationPending = false;
+    mOutgoing                    = {};
 
-    if (mIncomingMessage.IsNull())
+    if (mIncoming.message.IsNull())
     {
-        mIncomingMessage = System::PacketBufferHandle::New(totalLength, /* aReservedSize = */ 0);
-        if (mIncomingMessage.IsNull())
+        mIncoming.message = System::PacketBufferHandle::New(totalLength, /* aReservedSize = */ 0);
+        if (mIncoming.message.IsNull())
         {
             SendStatusResponse(kSwNotEnoughMemory1, kSwNotEnoughMemory2);
             return;
         }
-        mIncomingMessage->SetDataLength(totalLength);
-        mIncomingExpectedLength = totalLength;
-        mIncomingReceivedLength = 0;
+        mIncoming.message->SetDataLength(totalLength);
+        mIncoming.expectedLength = totalLength;
+        mIncoming.receivedLength = 0;
     }
 
-    memcpy(mIncomingMessage->Start() + mIncomingReceivedLength, fragment, lc);
-    mIncomingReceivedLength = static_cast<uint16_t>(mIncomingReceivedLength + lc);
+    memcpy(mIncoming.message->Start() + mIncoming.receivedLength, fragment, lc);
+    mIncoming.receivedLength = static_cast<uint16_t>(mIncoming.receivedLength + lc);
 
     if (chained)
     {
@@ -999,9 +954,9 @@ void NFCCommissioningManagerImpl::HandleTransportCommand(const uint8_t * apdu, s
         return;
     }
 
-    if (mIncomingReceivedLength != mIncomingExpectedLength)
+    if (mIncoming.receivedLength != mIncoming.expectedLength)
     {
-        ResetIncomingMessage();
+        mIncoming = {};
         SendStatusResponse(kSwWrongParameters1, kSwWrongParameters2);
         return;
     }
@@ -1018,7 +973,7 @@ void NFCCommissioningManagerImpl::HandleGetResponseCommand(const uint8_t * apdu,
         return;
     }
 
-    if (!mOutgoingContinuationPending)
+    if (!mOutgoing.continuationPending)
     {
         SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
         return;
@@ -1066,16 +1021,16 @@ int NFCCommissioningManagerImpl::SendDataResponse(const uint8_t * data, size_t d
 
 int NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
 {
-    if (mOutgoingMessage.IsNull())
+    if (mOutgoing.message.IsNull())
     {
         return SendDataResponse(nullptr, 0, kSwSuccess1, kSwSuccess2);
     }
 
-    size_t totalLength = mOutgoingMessage->DataLength();
-    size_t remaining   = totalLength - mOutgoingOffset;
+    size_t totalLength = mOutgoing.message->DataLength();
+    size_t remaining   = totalLength - mOutgoing.offset;
     size_t chunkLength = std::min(remaining, le);
 
-    const uint8_t * chunk = mOutgoingMessage->Start() + mOutgoingOffset;
+    const uint8_t * chunk = mOutgoing.message->Start() + mOutgoing.offset;
 
     if (remaining - chunkLength == 0)
     {
@@ -1084,9 +1039,7 @@ int NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
         {
             return err;
         }
-        mOutgoingMessage             = nullptr;
-        mOutgoingOffset              = 0;
-        mOutgoingContinuationPending = false;
+        mOutgoing                    = {};
         mAwaitingApplicationResponse = false;
     }
     else
@@ -1097,8 +1050,8 @@ int NFCCommissioningManagerImpl::SendOutgoingMessageChunk(size_t le)
         {
             return err;
         }
-        mOutgoingOffset += chunkLength;
-        mOutgoingContinuationPending = true;
+        mOutgoing.offset += chunkLength;
+        mOutgoing.continuationPending = true;
     }
     return 0;
 }
@@ -1108,7 +1061,7 @@ void NFCCommissioningManagerImpl::DeliverIncomingMessage()
     if (mNFCBase == nullptr)
     {
         ChipLogError(DeviceLayer, "Cannot deliver incoming NFC message: NFCBase is not initialized");
-        ResetIncomingMessage();
+        mIncoming = {};
         SendStatusResponse(kSwConditionsNotSatisfied1, kSwConditionsNotSatisfied2);
         return;
     }
@@ -1123,8 +1076,8 @@ void NFCCommissioningManagerImpl::DeliverIncomingMessage()
     };
 
     auto * context =
-        Platform::New<Context>(Context{ this, mSessionGeneration, mNFCBase, mPeerAddress, std::move(mIncomingMessage) });
-    ResetIncomingMessage();
+        Platform::New<Context>(Context{ this, mSessionGeneration, mNFCBase, mPeerAddress, std::move(mIncoming.message) });
+    mIncoming = {};
 
     if (context == nullptr)
     {

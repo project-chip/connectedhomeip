@@ -108,7 +108,8 @@ private:
     /** Starts NFC tag emulation if the device has no fabrics yet. Must run after the fabric table is loaded. */
     void StartNfcCommissioning();
 
-    static void ScheduleStartNfcCommissioning(intptr_t arg);
+    /** Schedules StartNfcCommissioning() on the Matter thread. */
+    CHIP_ERROR ScheduleStartNfcCommissioning();
 
     /** Logs that NFC Matter transport can accept a new session after fail-safe expiry. */
     void HandleFailSafeTimerExpired();
@@ -147,8 +148,9 @@ private:
     /**
      * Starts the emulation of a raw ISO-DEP (Type 4 Tag) NFC tag,
      * enabling the device to receive APDU commands from an external NFC reader.
+     * Returns CHIP_NO_ERROR if the emulation is already started.
      */
-    void StartRawIsoDepTagEmulation();
+    CHIP_ERROR StartRawIsoDepTagEmulation();
 
     /** Stops raw ISO-DEP tag emulation without removing the platform event handler. */
     void StopRawIsoDepTagEmulation();
@@ -313,12 +315,6 @@ private:
     void DeliverIncomingMessage();
 
     /**
-     * Clears the in-progress incoming Matter message reassembly state.
-     * Caller must hold the session mutex.
-     */
-    void ResetIncomingMessage();
-
-    /**
      * Rejects an unsupported SELECT command and clears application/file selection.
      * Caller must hold the session mutex.
      */
@@ -331,22 +327,42 @@ private:
     SelectedApplication mSelectedApplication = SelectedApplication::kNone;
     SelectedFile mSelectedFile               = SelectedFile::kNone;
     size_t mPendingResponseLe                = 0;
-    bool mOutgoingContinuationPending        = false;
     Transport::PeerAddress mPeerAddress      = Transport::PeerAddress::NFC();
     // Separate RX and TX buffers so a Matter-thread response cannot overwrite a partially reassembled command APDU.
     uint8_t mRxApduBuffer[kMaxApduSize];
     uint8_t mTxApduBuffer[kMaxApduSize];
-    size_t mRxApduLength        = 0;
-    size_t mRxApduFragmentCount = 0;
-    // Set when the command APDU being received exceeds mRxApduBuffer: its remaining fragments are dropped.
-    bool mRxApduOverflow = false;
     // True while the reader's current C-APDU is waiting for an R-APDU (including deferred poll/GET RESPONSE).
     bool mApduResponsePending = false;
-    System::PacketBufferHandle mIncomingMessage;
-    uint16_t mIncomingExpectedLength = 0;
-    uint16_t mIncomingReceivedLength = 0;
-    System::PacketBufferHandle mOutgoingMessage;
-    size_t mOutgoingOffset = 0;
+
+    // Command APDU being reassembled in mRxApduBuffer from ISO-DEP fragments.
+    struct CommandApduReassembly
+    {
+        size_t length        = 0;
+        size_t fragmentCount = 0;
+        // Set when the command APDU exceeds mRxApduBuffer: its remaining fragments are dropped.
+        bool overflow = false;
+    };
+
+    // Matter message being received in TRANSPORT commands.
+    struct IncomingMessage
+    {
+        System::PacketBufferHandle message;
+        uint16_t expectedLength = 0;
+        uint16_t receivedLength = 0;
+    };
+
+    // Matter message being sent in TRANSPORT and GET RESPONSE responses.
+    struct OutgoingMessage
+    {
+        System::PacketBufferHandle message;
+        size_t offset = 0;
+        // Set while the rest of the message waits for GET RESPONSE.
+        bool continuationPending = false;
+    };
+
+    CommandApduReassembly mRxApdu;
+    IncomingMessage mIncoming;
+    OutgoingMessage mOutgoing;
 
     // NDEF Tag Application's NDEF file contents: a 2-byte big-endian NLEN header (mNdefFileBuffer[0..1])
     // followed by the NDEF message itself, kept contiguous to simplify offset-based READ BINARY
