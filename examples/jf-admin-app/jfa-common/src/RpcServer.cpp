@@ -260,22 +260,22 @@ void JointFabric::GetStream(const ::pw_protobuf_Empty & request, ServerWriter<::
         // JFC-B also returns the JF materials it holds (cross-signed ICAC, Fabric-A RCAC, IPK)
         // so JFA-B can populate the AddTrustedRootCertificate / AddNOC commands. A copy that
         // fails is reported to GetNOCForDevice so the migration stops before any device write.
-        deviceNOCStatus = CopySpanToMutableSpan(
-            ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), deviceNOCSpan);
+        deviceNOCStatus =
+            CopySpanToMutableSpan(ByteSpan(responseBytes.response_bytes.bytes, responseBytes.response_bytes.size), deviceNOCSpan);
         if (deviceNOCStatus == CHIP_NO_ERROR)
         {
-            deviceNOCStatus = CopySpanToMutableSpan(ByteSpan(responseBytes.icac_bytes.bytes, responseBytes.icac_bytes.size),
-                                                    deviceICACSpan);
+            deviceNOCStatus =
+                CopySpanToMutableSpan(ByteSpan(responseBytes.icac_bytes.bytes, responseBytes.icac_bytes.size), deviceICACSpan);
         }
         if (deviceNOCStatus == CHIP_NO_ERROR)
         {
-            deviceNOCStatus = CopySpanToMutableSpan(ByteSpan(responseBytes.rcac_bytes.bytes, responseBytes.rcac_bytes.size),
-                                                    deviceRCACSpan);
+            deviceNOCStatus =
+                CopySpanToMutableSpan(ByteSpan(responseBytes.rcac_bytes.bytes, responseBytes.rcac_bytes.size), deviceRCACSpan);
         }
         if (deviceNOCStatus == CHIP_NO_ERROR)
         {
-            deviceNOCStatus = CopySpanToMutableSpan(ByteSpan(responseBytes.ipk_bytes.bytes, responseBytes.ipk_bytes.size),
-                                                    deviceIPKSpan);
+            deviceNOCStatus =
+                CopySpanToMutableSpan(ByteSpan(responseBytes.ipk_bytes.bytes, responseBytes.ipk_bytes.size), deviceIPKSpan);
         }
         if (deviceNOCStatus != CHIP_NO_ERROR)
         {
