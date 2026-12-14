@@ -16,8 +16,8 @@ app_config_dependent_sources = [
   "../../app-platform/ContentApp.h",
   "../../app-platform/ContentAppPlatform.cpp",
   "../../app-platform/ContentAppPlatform.h",
-  "application-launcher-delegate.h",
-  "application-launcher-server.h",
   "CodegenIntegration.cpp",
   "CodegenIntegration.h",
+  "application-launcher-delegate.h",
+  "application-launcher-server.h",
 ]
