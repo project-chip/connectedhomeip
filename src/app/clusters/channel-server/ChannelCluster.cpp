@@ -1,6 +1,5 @@
-/**
- *
- *    Copyright (c) 2021 Project CHIP Authors
+/*
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -15,405 +14,184 @@
  *    limitations under the License.
  */
 
-#include <app-common/zap-generated/attributes/Accessors.h>
-#include <app/AttributeAccessInterface.h>
-#include <app/AttributeAccessInterfaceRegistry.h>
-#include <app/CommandHandler.h>
-#include <app/ConcreteCommandPath.h>
-#include <app/clusters/channel-server/CodegenIntegration.h>
-#include <app/clusters/channel-server/channel-delegate.h>
-#include <app/data-model/Encode.h>
-#include <app/util/attribute-storage.h>
-#include <app/util/config.h>
-#include <platform/CHIPDeviceConfig.h>
+#include <app/clusters/channel-server/ChannelCluster.h>
 
-#if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-#include <app/app-platform/ContentAppPlatform.h>
-#endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
+#include <app/CommandResponseHelper.h>
+#include <app/data-model/Decode.h>
+#include <app/server-cluster/AttributeListBuilder.h>
+#include <clusters/Channel/Attributes.h>
+#include <clusters/Channel/Commands.h>
+#include <clusters/Channel/Ids.h>
+#include <clusters/Channel/Metadata.h>
+#include <lib/support/logging/CHIPLogging.h>
 
-using namespace chip;
-using namespace chip::app::Clusters;
-using namespace chip::app::Clusters::Channel;
-#if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-using namespace chip::AppPlatform;
-#endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-using chip::Protocols::InteractionModel::Status;
+namespace chip::app::Clusters {
 
-static constexpr size_t kChannelDelegateTableSize =
-    MATTER_DM_CHANNEL_CLUSTER_SERVER_ENDPOINT_COUNT + CHIP_DEVICE_CONFIG_DYNAMIC_ENDPOINT_COUNT;
-static_assert(kChannelDelegateTableSize <= kEmberInvalidEndpointIndex, "Channel Delegate table size error");
-
-// -----------------------------------------------------------------------------
-// Delegate Implementation
-
-using chip::app::Clusters::Channel::Delegate;
+using Protocols::InteractionModel::Status;
 
 namespace {
 
-Delegate * gDelegateTable[kChannelDelegateTableSize] = { nullptr };
-
-Delegate * GetDelegate(EndpointId endpoint)
+std::optional<DataModel::ActionReturnStatus> ResponseCommandResult(bool responseSent, const ConcreteCommandPath & path)
 {
-#if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-    ContentApp * app = ContentAppPlatform::GetInstance().GetContentApp(endpoint);
-    if (app != nullptr)
+    if (responseSent)
     {
-        ChipLogProgress(Zcl, "Channel returning ContentApp delegate for endpoint:%u", endpoint);
-        return app->GetChannelDelegate();
+        return std::nullopt;
     }
-#endif // CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
-    ChipLogProgress(Zcl, "Channel NOT returning ContentApp delegate for endpoint:%u", endpoint);
-
-    uint16_t ep = emberAfGetClusterServerEndpointIndex(endpoint, Channel::Id, MATTER_DM_CHANNEL_CLUSTER_SERVER_ENDPOINT_COUNT);
-    return (ep >= kChannelDelegateTableSize ? nullptr : gDelegateTable[ep]);
+    ChipLogError(Zcl, "Channel: command " ChipLogFormatMEI " on endpoint %u was not answered by the delegate",
+                 ChipLogValueMEI(path.mCommandId), static_cast<unsigned>(path.mEndpointId));
+    return Status::Failure;
 }
 
-bool isDelegateNull(Delegate * delegate, EndpointId endpoint)
+DataModel::ActionReturnStatus StatusCommandResult(bool accepted)
 {
-    if (delegate == nullptr)
-    {
-        ChipLogProgress(Zcl, "Channel has no delegate set for endpoint:%u", endpoint);
-        return true;
-    }
-    return false;
+    return accepted ? Status::Success : Status::Failure;
 }
+
 } // namespace
 
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace Channel {
-
-void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate)
+bool Channel::Delegate::HasFeature(EndpointId endpoint, Feature feature)
 {
-    uint16_t ep = emberAfGetClusterServerEndpointIndex(endpoint, Channel::Id, MATTER_DM_CHANNEL_CLUSTER_SERVER_ENDPOINT_COUNT);
-    // if endpoint is found
-    if (ep < kChannelDelegateTableSize)
-    {
-        gDelegateTable[ep] = delegate;
-    }
-    else
-    {
-    }
+    return BitFlags<Feature>(GetFeatureMap(endpoint)).Has(feature);
 }
 
-bool Delegate::HasFeature(chip::EndpointId endpoint, Feature feature)
+ChannelCluster::ChannelCluster(EndpointId endpointId, Channel::Delegate & delegate, const Config & config) :
+    DefaultServerCluster({ endpointId, Channel::Id }), mDelegate(delegate), mOptionalAttributes(config.optionalAttributes)
+{}
+
+DataModel::ActionReturnStatus ChannelCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
+                                                            AttributeValueEncoder & encoder)
 {
-    uint32_t featureMap = GetFeatureMap(endpoint);
-    return (featureMap & chip::to_underlying(feature));
-}
+    using namespace Channel::Attributes;
 
-} // namespace Channel
-} // namespace Clusters
-} // namespace app
-} // namespace chip
-
-// -----------------------------------------------------------------------------
-// Attribute Accessor Implementation
-
-namespace {
-
-class ChannelAttrAccess : public app::AttributeAccessInterface
-{
-public:
-    ChannelAttrAccess() : app::AttributeAccessInterface(Optional<EndpointId>::Missing(), Channel::Id) {}
-
-    CHIP_ERROR Read(const app::ConcreteReadAttributePath & aPath, app::AttributeValueEncoder & aEncoder) override;
-
-private:
-    CHIP_ERROR ReadChannelListAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadLineupAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadCurrentChannelAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadFeatureFlagAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-    CHIP_ERROR ReadRevisionAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder, Delegate * delegate);
-};
-
-ChannelAttrAccess gChannelAttrAccess;
-
-CHIP_ERROR ChannelAttrAccess::Read(const app::ConcreteReadAttributePath & aPath, app::AttributeValueEncoder & aEncoder)
-{
-    EndpointId endpoint = aPath.mEndpointId;
-    Delegate * delegate = GetDelegate(endpoint);
-
-    switch (aPath.mAttributeId)
+    switch (request.path.mAttributeId)
     {
-    case app::Clusters::Channel::Attributes::ChannelList::Id: {
-        if (isDelegateNull(delegate, endpoint) || !delegate->HasFeature(endpoint, Feature::kChannelList))
-        {
-            return aEncoder.EncodeEmptyList();
-        }
-
-        return ReadChannelListAttribute(aEncoder, delegate);
-    }
-    case app::Clusters::Channel::Attributes::Lineup::Id: {
-        if (isDelegateNull(delegate, endpoint) || !delegate->HasFeature(endpoint, Feature::kLineupInfo))
-        {
-            return CHIP_NO_ERROR;
-        }
-
-        return ReadLineupAttribute(aEncoder, delegate);
-    }
-    case app::Clusters::Channel::Attributes::CurrentChannel::Id: {
-        if (isDelegateNull(delegate, endpoint))
-        {
-            return CHIP_NO_ERROR;
-        }
-
-        return ReadCurrentChannelAttribute(aEncoder, delegate);
-    }
-    case app::Clusters::Channel::Attributes::FeatureMap::Id: {
-        if (isDelegateNull(delegate, endpoint))
-        {
-            return CHIP_NO_ERROR;
-        }
-
-        return ReadFeatureFlagAttribute(endpoint, aEncoder, delegate);
-    }
-    case app::Clusters::Channel::Attributes::ClusterRevision::Id:
-        VerifyOrReturnError(!isDelegateNull(delegate, endpoint), CHIP_NO_ERROR);
-
-        return ReadRevisionAttribute(endpoint, aEncoder, delegate);
+    case ClusterRevision::Id:
+        return encoder.Encode(Channel::kRevision);
+    case FeatureMap::Id:
+        return encoder.Encode(mDelegate.GetFeatureMap(mPath.mEndpointId));
+    case ChannelList::Id:
+        return mDelegate.HandleGetChannelList(encoder);
+    case Lineup::Id:
+        return mDelegate.HandleGetLineup(encoder);
+    case CurrentChannel::Id:
+        return mDelegate.HandleGetCurrentChannel(encoder);
     default:
-        break;
+        return Status::UnsupportedAttribute;
     }
+}
 
+std::optional<DataModel::ActionReturnStatus>
+ChannelCluster::InvokeCommand(const DataModel::InvokeRequest & request, TLV::TLVReader & input_arguments, CommandHandler * handler)
+{
+    using namespace Channel::Commands;
+
+    switch (request.path.mCommandId)
+    {
+    case ChangeChannel::Id: {
+        ChangeChannel::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        CommandResponseHelper<ChangeChannelResponse::Type> responder(handler, request.path);
+        mDelegate.HandleChangeChannel(responder, data.match);
+        return ResponseCommandResult(responder.HasSentResponse(), request.path);
+    }
+    case ChangeChannelByNumber::Id: {
+        ChangeChannelByNumber::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        return StatusCommandResult(mDelegate.HandleChangeChannelByNumber(data.majorNumber, data.minorNumber));
+    }
+    case SkipChannel::Id: {
+        SkipChannel::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        return StatusCommandResult(mDelegate.HandleSkipChannel(data.count));
+    }
+    case GetProgramGuide::Id: {
+        GetProgramGuide::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        CommandResponseHelper<ProgramGuideResponse::Type> responder(handler, request.path);
+        mDelegate.HandleGetProgramGuide(responder, data.startTime, data.endTime, data.channelList, data.pageToken,
+                                        data.recordingFlag, data.externalIDList, data.data);
+        return ResponseCommandResult(responder.HasSentResponse(), request.path);
+    }
+    case RecordProgram::Id: {
+        RecordProgram::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        return StatusCommandResult(
+            mDelegate.HandleRecordProgram(data.programIdentifier, data.shouldRecordSeries, data.externalIDList, data.data));
+    }
+    case CancelRecordProgram::Id: {
+        CancelRecordProgram::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+        return StatusCommandResult(
+            mDelegate.HandleCancelRecordProgram(data.programIdentifier, data.shouldRecordSeries, data.externalIDList, data.data));
+    }
+    default:
+        return Status::UnsupportedCommand;
+    }
+}
+
+CHIP_ERROR ChannelCluster::Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder)
+{
+    using namespace Channel::Attributes;
+
+    const BitFlags<Channel::Feature> features(mDelegate.GetFeatureMap(path.mEndpointId));
+
+    const AttributeListBuilder::OptionalAttributeEntry optionalAttributes[] = {
+        { features.Has(Channel::Feature::kChannelList), ChannelList::kMetadataEntry },
+        { features.Has(Channel::Feature::kLineupInfo), Lineup::kMetadataEntry },
+        { mOptionalAttributes.IsSet(CurrentChannel::Id), CurrentChannel::kMetadataEntry },
+    };
+
+    AttributeListBuilder listBuilder(builder);
+    return listBuilder.Append(Span<const DataModel::AttributeEntry>(), Span(optionalAttributes));
+}
+
+CHIP_ERROR ChannelCluster::AcceptedCommands(const ConcreteClusterPath & path,
+                                            ReadOnlyBufferBuilder<DataModel::AcceptedCommandEntry> & builder)
+{
+    using namespace Channel::Commands;
+
+    static constexpr DataModel::AcceptedCommandEntry kMandatoryCommands[] = {
+        ChangeChannelByNumber::kMetadataEntry,
+        SkipChannel::kMetadataEntry,
+    };
+
+    const BitFlags<Channel::Feature> features(mDelegate.GetFeatureMap(path.mEndpointId));
+
+    ReturnErrorOnFailure(builder.EnsureAppendCapacity(6));
+    ReturnErrorOnFailure(builder.AppendElements(kMandatoryCommands));
+
+    if (features.Has(Channel::Feature::kChannelList) || features.Has(Channel::Feature::kLineupInfo))
+    {
+        ReturnErrorOnFailure(builder.Append(ChangeChannel::kMetadataEntry));
+    }
+    if (features.Has(Channel::Feature::kElectronicGuide))
+    {
+        ReturnErrorOnFailure(builder.Append(GetProgramGuide::kMetadataEntry));
+        if (features.Has(Channel::Feature::kRecordProgram))
+        {
+            ReturnErrorOnFailure(builder.Append(RecordProgram::kMetadataEntry));
+            ReturnErrorOnFailure(builder.Append(CancelRecordProgram::kMetadataEntry));
+        }
+    }
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR ChannelAttrAccess::ReadFeatureFlagAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder,
-                                                       Delegate * delegate)
+CHIP_ERROR ChannelCluster::GeneratedCommands(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<CommandId> & builder)
 {
-    uint32_t featureFlag = delegate->GetFeatureMap(endpoint);
-    return aEncoder.Encode(featureFlag);
+    using namespace Channel::Commands;
+
+    const BitFlags<Channel::Feature> features(mDelegate.GetFeatureMap(path.mEndpointId));
+
+    ReturnErrorOnFailure(builder.EnsureAppendCapacity(2));
+    if (features.Has(Channel::Feature::kChannelList) || features.Has(Channel::Feature::kLineupInfo))
+    {
+        ReturnErrorOnFailure(builder.Append(ChangeChannelResponse::Id));
+    }
+    if (features.Has(Channel::Feature::kElectronicGuide))
+    {
+        ReturnErrorOnFailure(builder.Append(ProgramGuideResponse::Id));
+    }
+    return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR ChannelAttrAccess::ReadChannelListAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetChannelList(aEncoder);
-}
-
-CHIP_ERROR ChannelAttrAccess::ReadLineupAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetLineup(aEncoder);
-}
-
-CHIP_ERROR ChannelAttrAccess::ReadCurrentChannelAttribute(app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    return delegate->HandleGetCurrentChannel(aEncoder);
-}
-
-CHIP_ERROR ChannelAttrAccess::ReadRevisionAttribute(EndpointId endpoint, app::AttributeValueEncoder & aEncoder, Delegate * delegate)
-{
-    uint16_t clusterRevision = delegate->GetClusterRevision(endpoint);
-    return aEncoder.Encode(clusterRevision);
-}
-
-} // anonymous namespace
-
-// -----------------------------------------------------------------------------
-// Matter Framework Callbacks Implementation
-
-bool emberAfChannelClusterChangeChannelCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                                const Commands::ChangeChannel::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-
-    auto & match = commandData.match;
-
-    app::CommandResponseHelper<Commands::ChangeChannelResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-    {
-        delegate->HandleChangeChannel(responder, match);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfChannelClusterChangeChannelCallback error: %s", err.AsString());
-    }
-
-    // If isDelegateNull, no one will call responder, so HasSentResponse will be false
-    if (!responder.HasSentResponse())
-    {
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-bool emberAfChannelClusterChangeChannelByNumberCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                                        const Commands::ChangeChannelByNumber::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    Status status       = Status::Success;
-    auto & majorNumber  = commandData.majorNumber;
-    auto & minorNumber  = commandData.minorNumber;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    if (!delegate->HandleChangeChannelByNumber(majorNumber, minorNumber))
-    {
-        status = Status::Failure;
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfChannelClusterChangeChannelByNumberCallback error: %s", err.AsString());
-        status = Status::Failure;
-    }
-
-    command->AddStatus(commandPath, status);
-    return true;
-}
-
-bool emberAfChannelClusterSkipChannelCallback(app::CommandHandler * command, const app::ConcreteCommandPath & commandPath,
-                                              const Commands::SkipChannel::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-    Status status       = Status::Success;
-    auto & count        = commandData.count;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    if (!delegate->HandleSkipChannel(count))
-    {
-        status = Status::Failure;
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfChannelClusterSkipChannelCallback error: %s", err.AsString());
-        status = Status::Failure;
-    }
-
-    command->AddStatus(commandPath, status);
-    return true;
-}
-
-/**
- * @brief Channel Cluster GetProgramGuide Command callback (from client)
- */
-bool emberAfChannelClusterGetProgramGuideCallback(
-    chip::app::CommandHandler * command, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::GetProgramGuide::DecodableType & commandData)
-{
-    CHIP_ERROR err      = CHIP_NO_ERROR;
-    EndpointId endpoint = commandPath.mEndpointId;
-
-    auto & startTime      = commandData.startTime;
-    auto & endTime        = commandData.endTime;
-    auto & channelList    = commandData.channelList;
-    auto & pageToken      = commandData.pageToken;
-    auto & recordingFlag  = commandData.recordingFlag;
-    auto & externalIDList = commandData.externalIDList;
-    auto & data           = commandData.data;
-
-    app::CommandResponseHelper<Commands::ProgramGuideResponse::Type> responder(command, commandPath);
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-    {
-        delegate->HandleGetProgramGuide(responder, startTime, endTime, channelList, pageToken, recordingFlag, externalIDList, data);
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfChannelClusterGetProgramGuideCallback error: %s", err.AsString());
-    }
-
-    // If isDelegateNull, no one will call responder, so HasSentResponse will be false
-    if (!responder.HasSentResponse())
-    {
-        command->AddStatus(commandPath, Status::Failure);
-    }
-
-    return true;
-}
-
-/**
- * @brief Channel Cluster RecordProgram Command callback (from client)
- */
-bool emberAfChannelClusterRecordProgramCallback(
-    chip::app::CommandHandler * command, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::RecordProgram::DecodableType & commandData)
-{
-    CHIP_ERROR err            = CHIP_NO_ERROR;
-    EndpointId endpoint       = commandPath.mEndpointId;
-    Status status             = Status::Success;
-    auto & programIdentifier  = commandData.programIdentifier;
-    auto & shouldRecordSeries = commandData.shouldRecordSeries;
-    auto & externalIDList     = commandData.externalIDList;
-    auto & data               = commandData.data;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    if (!delegate->HandleRecordProgram(programIdentifier, shouldRecordSeries, externalIDList, data))
-    {
-        status = Status::Failure;
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfChannelClusterRecordProgramCallback error: %s", err.AsString());
-        status = Status::Failure;
-    }
-
-    command->AddStatus(commandPath, status);
-    return true;
-}
-
-/**
- * @brief Channel Cluster CancelRecordProgram Command callback (from client)
- */
-bool emberAfChannelClusterCancelRecordProgramCallback(
-    chip::app::CommandHandler * command, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::CancelRecordProgram::DecodableType & commandData)
-{
-    CHIP_ERROR err            = CHIP_NO_ERROR;
-    EndpointId endpoint       = commandPath.mEndpointId;
-    Status status             = Status::Success;
-    auto & programIdentifier  = commandData.programIdentifier;
-    auto & shouldRecordSeries = commandData.shouldRecordSeries;
-    auto & externalIDList     = commandData.externalIDList;
-    auto & data               = commandData.data;
-
-    Delegate * delegate = GetDelegate(endpoint);
-    VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
-
-    if (!delegate->HandleCancelRecordProgram(programIdentifier, shouldRecordSeries, externalIDList, data))
-    {
-        status = Status::Failure;
-    }
-
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "emberAfChannelClusterCancelRecordProgramCallback error: %s", err.AsString());
-        status = Status::Failure;
-    }
-
-    command->AddStatus(commandPath, status);
-    return true;
-}
-
-void MatterChannelPluginServerInitCallback()
-{
-    app::AttributeAccessInterfaceRegistry::Instance().Register(&gChannelAttrAccess);
-}
-
-void MatterChannelPluginServerShutdownCallback()
-{
-    app::AttributeAccessInterfaceRegistry::Instance().Unregister(&gChannelAttrAccess);
-}
+} // namespace chip::app::Clusters

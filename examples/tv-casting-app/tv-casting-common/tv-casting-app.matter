@@ -1821,8 +1821,8 @@ cluster Messages = 151 {
     nullable int64u duration = 4;
     long_char_string<256> messageText = 5;
     optional MessageResponseOptionStruct responses[] = 6;
-    optional fabric_sensitive char_string<32> languageCode = 7;
-    optional fabric_sensitive long_char_string<256> messageURI = 8;
+    optional char_string<32> languageCode = 7;
+    optional long_char_string<256> messageURI = 8;
   }
 
   info event MessageQueued = 0 {
