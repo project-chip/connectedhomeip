@@ -15,6 +15,7 @@ import("//build_overrides/chip.gni")
 
 source_set("joint-fabric-administrator-server") {
   sources = [
+    "JCMAttemptOwner.h",
     "JCMCommissionee.cpp",
     "JCMCommissionee.h",
   ]
