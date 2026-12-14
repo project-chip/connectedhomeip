@@ -148,7 +148,7 @@ if not build_conf.getboolean('CONFIG_BOOTLOADER_MCUBOOT'):
         status = partition.props.get('status')
         if status is not None and status.to_string() != 'okay':
             continue
-        if set(partition.labels) & {'boot_partition', 'slot0_partition', 'slot1_partition'}:
+        if set(partition.labels) & {'boot_partition', 'slot0_partition', 'slot0_matter_partition', 'slot1_partition'}:
             continue
         limit = min(limit, partition.props['reg'].to_nums()[0])
 
