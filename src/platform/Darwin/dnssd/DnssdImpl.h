@@ -178,6 +178,10 @@ struct BrowseHandler : public GenericContext
                           uint32_t interfaceId)                                                                  = 0;
     virtual void OnBrowseAdd(const char * name, const char * type, const char * domain, uint32_t interfaceId)    = 0;
     virtual void OnBrowseRemove(const char * name, const char * type, const char * domain, uint32_t interfaceId) = 0;
+
+    // Called when a callback that carries no service (one domain's NoSuchName) ends a batch of callbacks, so a context
+    // that holds a batch's services until its last callback can deliver them.
+    virtual void OnBrowseBatchEnd() {}
 };
 
 struct BrowseContext : public BrowseHandler
@@ -197,6 +201,7 @@ struct BrowseContext : public BrowseHandler
     void OnBrowse(DNSServiceFlags flags, const char * name, const char * type, const char * domain, uint32_t interfaceId) override;
     void OnBrowseAdd(const char * name, const char * type, const char * domain, uint32_t interfaceId) override;
     void OnBrowseRemove(const char * name, const char * type, const char * domain, uint32_t interfaceId) override;
+    void OnBrowseBatchEnd() override;
 
     // While we are dispatching partial success, sContextDispatchingSuccess will
     // be set to the BrowseContext doing the dispatch.  This allows resolves

@@ -21,6 +21,8 @@
 
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CHIPMemString.h>
+#include <lib/support/CodeUtils.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/Darwin/dnssd/DnssdImpl.h>
 #include <pw_unit_test/framework.h>
@@ -64,8 +66,8 @@ class TestDarwinDnssdParallelDomains : public ::testing::Test
 public:
     static void SetUpTestSuite()
     {
-        ASSERT_EQ(Platform::MemoryInit(), CHIP_NO_ERROR);
-        ASSERT_EQ(DeviceLayer::PlatformMgr().InitChipStack(), CHIP_NO_ERROR);
+        ASSERT_SUCCESS(Platform::MemoryInit());
+        ASSERT_SUCCESS(DeviceLayer::PlatformMgr().InitChipStack());
     }
 
     static void TearDownTestSuite()
@@ -87,7 +89,14 @@ TEST_F(TestDarwinDnssdParallelDomains, ResolveKeepsWaitingForLocalAfterNoSuchNam
     Platform::CopyString(service.mType, "_matter");
     service.mProtocol    = DnssdServiceProtocol::kDnssdProtocolTcp;
     service.mAddressType = Inet::IPAddressType::kAny;
-    ASSERT_EQ(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &outcomes), CHIP_NO_ERROR);
+    ASSERT_SUCCESS(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &outcomes));
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopResolve = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()) != nullptr)
+        {
+            ChipDnssdResolveNoLongerNeeded(instanceName.c_str());
+        }
+    });
 
     auto * resolve = MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str());
     ASSERT_NE(resolve, nullptr);
@@ -104,10 +113,10 @@ TEST_F(TestDarwinDnssdParallelDomains, ResolveKeepsWaitingForLocalAfterNoSuchNam
     {
         OnResolve(nullptr, 0, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError, fullName.c_str(), kHostname, htons(kPort),
                   sizeof(kTxt), kTxt, &resolve->resolveContextWithNonSRPType);
+        // OnResolve can reach GetAddrInfo, which finalizes and deletes the context if it fails.
+        ASSERT_EQ(MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()), resolve);
         EXPECT_TRUE(resolve->HasInterface());
     }
-
-    ChipDnssdResolveNoLongerNeeded(instanceName.c_str());
 }
 
 TEST_F(TestDarwinDnssdParallelDomains, ResolveFailsWhenEveryDomainHasNoSuchName)
@@ -121,7 +130,14 @@ TEST_F(TestDarwinDnssdParallelDomains, ResolveFailsWhenEveryDomainHasNoSuchName)
     Platform::CopyString(service.mType, "_matter");
     service.mProtocol    = DnssdServiceProtocol::kDnssdProtocolTcp;
     service.mAddressType = Inet::IPAddressType::kAny;
-    ASSERT_EQ(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &outcomes), CHIP_NO_ERROR);
+    ASSERT_SUCCESS(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &outcomes));
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopResolve = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()) != nullptr)
+        {
+            ChipDnssdResolveNoLongerNeeded(instanceName.c_str());
+        }
+    });
 
     auto * resolve = MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str());
     ASSERT_NE(resolve, nullptr);
@@ -143,11 +159,17 @@ TEST_F(TestDarwinDnssdParallelDomains, BrowseKeepsBrowsingLocalAfterNoSuchNameFr
 {
     std::vector<BrowseOutcome> outcomes;
     intptr_t browseIdentifier = 0;
-    ASSERT_EQ(ChipDnssdBrowse("_matterc", DnssdServiceProtocol::kDnssdProtocolUdp, Inet::IPAddressType::kAny,
-                              Inet::InterfaceId::Null(), OnBrowsed, &outcomes, &browseIdentifier),
-              CHIP_NO_ERROR);
+    ASSERT_SUCCESS(ChipDnssdBrowse("_matterc", DnssdServiceProtocol::kDnssdProtocolUdp, Inet::IPAddressType::kAny,
+                                   Inet::InterfaceId::Null(), OnBrowsed, &outcomes, &browseIdentifier));
     auto * browse = reinterpret_cast<GenericContext *>(browseIdentifier);
-    ASSERT_EQ(MdnsContexts::GetInstance().Has(browse), CHIP_NO_ERROR);
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopBrowse = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().Has(browse) == CHIP_NO_ERROR)
+        {
+            EXPECT_SUCCESS(ChipDnssdStopBrowse(browseIdentifier));
+        }
+    });
+    ASSERT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
 
     // default.service.arpa. has no such service type.
     OnBrowse(nullptr, 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, nullptr, browse);
@@ -161,10 +183,39 @@ TEST_F(TestDarwinDnssdParallelDomains, BrowseKeepsBrowsingLocalAfterNoSuchNameFr
         OnBrowse(nullptr, kDNSServiceFlagsAdd, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError, "0123456789ABCDEF",
                  "_matterc._udp.", "local.", browse);
         ASSERT_EQ(outcomes.size(), 1u);
-        EXPECT_EQ(outcomes[0].error, CHIP_NO_ERROR);
+        EXPECT_SUCCESS(outcomes[0].error);
         EXPECT_EQ(outcomes[0].serviceCount, 1u);
-        EXPECT_EQ(ChipDnssdStopBrowse(browseIdentifier), CHIP_NO_ERROR);
     }
+}
+
+TEST_F(TestDarwinDnssdParallelDomains, BrowseDeliversLocalServicesWhenNoSuchNameFromTheOtherDomainEndsTheBatch)
+{
+    std::vector<BrowseOutcome> outcomes;
+    intptr_t browseIdentifier = 0;
+    ASSERT_SUCCESS(ChipDnssdBrowse("_matterc", DnssdServiceProtocol::kDnssdProtocolUdp, Inet::IPAddressType::kAny,
+                                   Inet::InterfaceId::Null(), OnBrowsed, &outcomes, &browseIdentifier));
+    auto * browse = reinterpret_cast<GenericContext *>(browseIdentifier);
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopBrowse = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().Has(browse) == CHIP_NO_ERROR)
+        {
+            EXPECT_SUCCESS(ChipDnssdStopBrowse(browseIdentifier));
+        }
+    });
+    ASSERT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
+
+    // The local. browse finds a service, with more answers still to come in this batch.
+    OnBrowse(nullptr, kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError,
+             "0123456789ABCDEF", "_matterc._udp.", "local.", browse);
+    EXPECT_TRUE(outcomes.empty());
+
+    // The batch ends with default.service.arpa.'s answer that it has no such service type.
+    OnBrowse(nullptr, 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, nullptr, browse);
+
+    ASSERT_EQ(outcomes.size(), 1u);
+    EXPECT_SUCCESS(outcomes[0].error);
+    EXPECT_EQ(outcomes[0].serviceCount, 1u);
+    EXPECT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
 }
 
 } // namespace

@@ -460,6 +460,14 @@ void BrowseContext::OnBrowse(DNSServiceFlags flags, const char * name, const cha
     }
 }
 
+void BrowseContext::OnBrowseBatchEnd()
+{
+    if (!services.empty())
+    {
+        DispatchPartialSuccess();
+    }
+}
+
 void BrowseContext::OnBrowseAdd(const char * name, const char * type, const char * domain, uint32_t interfaceId)
 {
     ChipLogProgress(Discovery, "Mdns: %s  name: %s, type: %s, domain: %s, interface: %" PRIu32, __func__, StringOrNullMarker(name),

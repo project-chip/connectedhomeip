@@ -197,6 +197,10 @@ void OnBrowse(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, 
     {
         // One domain (typically default.service.arpa.) has no such service; the browse on the other domain goes on.
         sdCtx->activeDomainBrowses--;
+        if (!(flags & kDNSServiceFlagsMoreComing))
+        {
+            sdCtx->OnBrowseBatchEnd();
+        }
         return;
     }
     VerifyOrReturn(kDNSServiceErr_NoError == err, TEMPORARY_RETURN_IGNORED sdCtx->Finalize(err));
