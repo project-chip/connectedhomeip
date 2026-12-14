@@ -361,8 +361,6 @@ public:
         return mRegistry.find(deviceTypeArg) != mRegistry.end() || mAliases.find(deviceTypeArg) != mAliases.end();
     }
 
-    // Not const: the method counts the bridged nodes it creates, so keeping the delegate that the
-    // nodes share as a plain member avoids the mutable/const teardown hazard flagged in review.
     DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel = "")
     {
         VerifyOrDie(mContext.has_value());
