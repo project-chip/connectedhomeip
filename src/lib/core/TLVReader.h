@@ -980,7 +980,8 @@ public:
      * Off by default, so that controllers keep accepting non-conformant strings from deployed devices;
      * always on when CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ is set.
      *
-     * Readers created from this one (copy, Init(const TLVReader &), OpenContainer()) inherit the setting.
+     * Copies of this reader (including Init(const TLVReader &)) and readers passed to OpenContainer()
+     * keep the setting.
      */
     void SetCharStringValidation(bool enabled) { mValidateCharStrings = enabled; }
 
