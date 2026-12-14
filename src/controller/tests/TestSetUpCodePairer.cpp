@@ -120,6 +120,7 @@ public:
 protected:
     PairerAccess & Access() { return *mAccess; }
     DeviceCommissioner & Commissioner() { return *mCommissioner; }
+    SetUpCodePairer & Pairer() { return *mPairer; }
 
 private:
     std::unique_ptr<System::LayerImpl> mSystemLayer;
@@ -418,6 +419,33 @@ TEST_F(TestSetUpCodePairer, TerminalPASEFailure_ForgetsFailedCandidates)
     Access().SetWaitingForPASE(true);
 
     Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(address, MakeInterfaceId(1)), kDiscriminatorA);
+    EXPECT_EQ(Access().GetDiscoveredParametersCount(), 1u);
+}
+
+// A candidate that fails once is not attempted again in the same pairing, even when it is the only
+// one and the failure was transient.  The caller's next PairDevice starts a new pairing, and that
+// pairing must be free to attempt the same candidate again.
+TEST_F(TestSetUpCodePairer, TransientPASEFailure_LoneCandidateIsRetriedOnlyByTheNextPairDevice)
+{
+    Access().SetRemoteId(1);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+    const Inet::IPAddress address = ParseIP("2001:db8::1");
+    StartPASEAttempt(Access(), SetUpCodePairerParameters(MakeResolutionData(address, MakeInterfaceId(1)), kDiscriminatorA, 0));
+
+    // DNS-SD is still looking, so this failure does not end the pairing.
+    Access().CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
+    EXPECT_NE(Access().GetRemoteId(), kUndefinedNodeId);
+
+    // Hold the queue so ConnectToDiscoveredDevice does not drain it before we inspect it.
+    Access().SetWaitingForPASE(true);
+
+    Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(address, MakeInterfaceId(1)), kDiscriminatorA);
+    EXPECT_EQ(Access().GetDiscoveredParametersCount(), 0u);
+
+    constexpr char kSetupCode[] = "34970112332";
+    EXPECT_EQ(Pairer().PairDevice(2, kSetupCode, SetupCodePairerBehaviour::kPaseOnly, DiscoveryType::kDiscoveryNetworkOnly,
+                                  MakeOptional(MakeResolutionData(address, MakeInterfaceId(1)))),
+              CHIP_NO_ERROR);
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 1u);
 }
 
