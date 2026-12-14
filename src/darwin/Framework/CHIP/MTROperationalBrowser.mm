@@ -154,6 +154,8 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
         [advertisedOn removeObject:advertisedWhere];
         [self->mInstancesRemovedSinceNotified addObject:instanceName];
         if (advertisedOn.count == 0) {
+            // A later Add finds no entry and is reported anyway, so the removal record is not needed.
+            [self->mInstancesRemovedSinceNotified removeObject:instanceName];
             [self->mAdvertisedInstances removeObjectForKey:instanceName];
             // Make sure that we don't notify about things that appear and then disappear.
             [self->mInstancesToNotify removeObject:instanceName];
@@ -166,6 +168,9 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
     }
 
     for (NSString * instanceToNotify in self->mInstancesToNotify) {
+        // This notification covers any removal earlier in the batch.
+        [self->mInstancesRemovedSinceNotified removeObject:instanceToNotify];
+
         chip::PeerId peerId;
         CHIP_ERROR err = chip::Dnssd::ExtractIdFromInstanceName(instanceToNotify.UTF8String, &peerId);
         if (err != CHIP_NO_ERROR) {

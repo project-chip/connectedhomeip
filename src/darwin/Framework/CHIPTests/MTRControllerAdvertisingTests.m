@@ -441,6 +441,24 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
 
     [controller shutdown];
 }
+
+- (void)test008_RemovalBeforeANotificationDoesNotCauseALaterOne
+{
+    // The batch reports the instance, so the removal inside it is already accounted for.
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectBatch:@[
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @1, kInjectedInstanceName, @"local." ],
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @2, kInjectedInstanceName, @"local." ],
+        @[ @0, @2, kInjectedInstanceName, @"local." ],
+    ]];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1, @"an Add with no removal since the last notification was reported");
+
+    [controller shutdown];
+}
 #endif
 
 @end
