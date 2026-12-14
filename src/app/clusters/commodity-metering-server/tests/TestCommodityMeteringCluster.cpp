@@ -172,8 +172,8 @@ TEST_F(TestCommodityMeteringCluster, MeteredQuantityTest)
     ClusterTester tester(cluster);
     ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
 
-    static constexpr uint32_t kIds1[] = { 1011, 1012 };
-    static constexpr uint32_t kIds2[] = { 1021, 1022, 1023 };
+    static constexpr uint32_t kIds1[]              = { 1011, 1012 };
+    static constexpr uint32_t kIds2[]              = { 1021, 1022, 1023 };
     Structs::MeteredQuantityStruct::Type entries[] = {
         { .tariffComponentIDs = DataModel::List<const uint32_t>(kIds1, MATTER_ARRAY_SIZE(kIds1)), .quantity = 42 },
         { .tariffComponentIDs = DataModel::List<const uint32_t>(kIds2, MATTER_ARRAY_SIZE(kIds2)), .quantity = -7 },
