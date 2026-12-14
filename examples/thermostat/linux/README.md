@@ -277,13 +277,12 @@ chip-tool-x86-64 thermostat read current-thermostat-suggestion <nodeID> 1 | grep
 
 ### Read ThermostatSuggestionNotFollowingReason
 
-`null` while the current suggestion's setpoints are being followed, otherwise a
-`ThermostatSuggestionNotFollowingReasonBitmap` value describing why it isn't
-(e.g. an active hold, schedule, or vacation mode overriding it). Note that this
-example app's delegate
-(`ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion()`) always clears
-this attribute to `null` when it applies a suggestion, so a non-null value isn't
-currently exercised by this app:
+`null` while the current suggestion is being followed, otherwise a
+`ThermostatSuggestionNotFollowingReasonBitmap` value describing why it isn't.
+The cluster reports `OngoingHold` while `TemperatureSetpointHold` is
+`SetpointHoldOn`, `ConflictingSuggestions` when the delegate cannot choose a
+current suggestion, and `0` after a `SetActivePresetRequest` or a setpoint
+write has overridden the suggestion:
 
 ```shell
 chip-tool-x86-64 thermostat read thermostat-suggestion-not-following-reason <nodeID> 1 | grep TOO

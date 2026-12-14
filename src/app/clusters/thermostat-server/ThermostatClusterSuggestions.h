@@ -28,13 +28,18 @@
 #include <app/data-model-provider/MetadataTypes.h>
 #include <app/data-model-provider/OperationTypes.h>
 #include <lib/support/ReadOnlyBuffer.h>
+#include <lib/support/Span.h>
+#include <lib/support/TimerDelegate.h>
+
+#include <optional>
 
 namespace chip {
 namespace app {
 namespace Clusters {
 namespace Thermostat {
 
-class ThermostatSuggestions
+/** Owns CurrentThermostatSuggestion and its not-following reason; the delegate only stores the ThermostatSuggestions list. */
+class ThermostatSuggestions : public TimerContext
 {
 public:
     class Delegate
@@ -66,19 +71,6 @@ public:
          */
         virtual CHIP_ERROR GetThermostatSuggestionAtIndex(size_t index,
                                                           ThermostatSuggestionStructWithOwnedMembers & thermostatSuggestion) = 0;
-        /**
-         * @brief Get the CurrentThermostatSuggestion attribute value.
-         *
-         * @return currentThermostatSuggestion The nullable ThermostatSuggestionStruct to copy the current thermostat suggestion
-         * into.
-         */
-        virtual void GetCurrentThermostatSuggestion(
-            DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> & currentThermostatSuggestion) = 0;
-
-        /**
-         * @brief Get the nullable ThermostatSuggestionNotFollowingReason attribute value.
-         */
-        virtual DataModel::Nullable<ThermostatSuggestionNotFollowingReasonBitmap> GetThermostatSuggestionNotFollowingReason() = 0;
 
         /**
          * @brief Returns an unused unique ID for a thermostat suggestion.
@@ -107,9 +99,8 @@ public:
 
         /**
          * @brief Removes a suggestion from the ThermostatSuggestions attribute list maintained by the delegate.
-         *        If the index being removed is the current thermostat suggestion, the server should set the
-         * CurrentThermostatSuggestion attribute to null. This API must preserve the order of the thermostat suggestion entries that
-         * are not removed. Note: The caller of this API has the responsibility to mark the relevant attributes dirty.
+         *        This API must preserve the order of the thermostat suggestion entries that are not removed.
+         *        Note: The caller of this API has the responsibility to mark the relevant attributes dirty.
          *
          * @param[in] index The index of the thermostat suggestion to remove from the list.
          *
@@ -118,24 +109,27 @@ public:
          */
         virtual CHIP_ERROR RemoveFromThermostatSuggestionsList(size_t index) = 0;
 
-        /**
-         * @brief Evaluates and sets the CurrentThermostatSuggestion attribute based on whether the thermostat has any state changes
-         * (like a reboot, etc) or a thermostat suggestion was added or removed. Sets the CurrentThermostatSuggestion attribute to
-         * null if the server wasn't able to determine a current suggestion, sets the ThermostatSuggestionNotFollowingReason
-         * accordingly. This API should be responsible for keeping track of ExpirationTime for the current thermostat suggestion and
-         * re-evaluating the next current suggestion when the current suggestion expires. The caller of this API must ensure that
-         * they remove all expired suggestions prior to calling this.
-         *
-         * @return CHIP_NO_ERROR if a current thermostat suggestion was evaluated successfully.
-         * @return CHIP_ERROR if there was an error evaluating the current thermostat suggestion.
-         */
-        virtual CHIP_ERROR ReEvaluateCurrentSuggestion() = 0;
+        /** Picks one of candidateIndexes (entries in effect, never empty), or std::nullopt for ConflictingSuggestions. */
+        virtual std::optional<size_t> ChooseCurrentThermostatSuggestion(Span<const size_t> candidateIndexes);
+
+        /** Not-following reasons the cluster cannot observe, e.g. demand response; the cluster adds OngoingHold itself. */
+        virtual BitMask<ThermostatSuggestionNotFollowingReasonBitmap>
+        GetNotFollowingReasons(const ThermostatSuggestionStructWithOwnedMembers & currentSuggestion)
+        {
+            return {};
+        }
     };
 
     ThermostatSuggestions() = delete;
-    ThermostatSuggestions(ThermostatClusterBase & cluster, ThermostatPresets & presets, Delegate & delegate) :
-        mCluster(cluster), mDelegate(delegate), mPresets(presets)
+    ThermostatSuggestions(ThermostatClusterBase & cluster, ThermostatPresets & presets, TimerDelegate & timerDelegate,
+                          Delegate & delegate) :
+        mCluster(cluster), mDelegate(delegate), mPresets(presets), mTimerDelegate(timerDelegate)
     {}
+
+    /** Call after the presets are available. */
+    void Startup();
+
+    void Shutdown();
 
     std::optional<DataModel::ActionReturnStatus> ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                AttributeValueEncoder & encoder);
@@ -152,12 +146,34 @@ public:
     RemoveThermostatSuggestion(CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
                                const Commands::RemoveThermostatSuggestion::DecodableType & commandData);
 
+    /** The spec's re-evaluation; call when state it depends on changes outside the cluster, e.g. time synchronization. */
     void ReEvaluateCurrentSuggestion();
 
+    /** Call after a successful Presets commit; drops entries whose preset was removed. */
+    void OnPresetsCommitted();
+
+    /** Call when anything else changes ActivePresetHandle; moving off the current entry's preset overrides it. */
+    void OnActivePresetChangedExternally();
+
+    bool IsFollowingSuggestion() const { return !mCurrentThermostatSuggestion.IsNull() && mNotFollowingReason.IsNull(); }
+
+    // TimerContext
+    void TimerFired() override;
+
 private:
+    void SetCurrentThermostatSuggestion(const DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> & suggestion);
+    void SetNotFollowingReason(const DataModel::Nullable<BitMask<ThermostatSuggestionNotFollowingReasonBitmap>> & reason);
+    CHIP_ERROR RemoveExpiredSuggestions(System::Clock::Seconds32 now);
+    CHIP_ERROR IsActivePreset(const ByteSpan & presetHandle, bool & isActive);
+
     ThermostatClusterBase & mCluster;
     Delegate & mDelegate;
     ThermostatPresets & mPresets;
+    TimerDelegate & mTimerDelegate;
+
+    DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> mCurrentThermostatSuggestion;
+    DataModel::Nullable<BitMask<ThermostatSuggestionNotFollowingReasonBitmap>> mNotFollowingReason;
+    std::optional<uint8_t> mOverriddenSuggestionUniqueID;
 };
 
 } // namespace Thermostat

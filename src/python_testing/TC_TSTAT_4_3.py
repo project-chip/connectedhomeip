@@ -91,6 +91,28 @@ class TC_TSTAT_4_3(MatterTestCommissionedDevice):
         except InteractionModelError as e:
             asserts.assert_equal(e.status, expected_status, "Unexpected error returned")
 
+    def verify_current_suggestion_is_one_of(self, currentThermostatSuggestion, thermostatSuggestions,
+                                            thermostatSuggestionNotFollowingReason, activePresetHandle):
+        try:
+            asserts.assert_equal(currentThermostatSuggestion.uniqueID,
+                                 thermostatSuggestions[0].uniqueID, "UniqueID in the entry for CurrentThermostatSuggestion does not match the UniqueID entry from First AddThermostatSuggestionResponse.")
+            thermSuggestionIndex = 0
+        except AssertionError:
+            asserts.assert_equal(currentThermostatSuggestion.uniqueID,
+                                 thermostatSuggestions[1].uniqueID, "UniqueID in the entry for CurrentThermostatSuggestion does not match the UniqueID entry from First or Second AddThermostatSuggestionResponse.")
+            thermSuggestionIndex = 1
+
+        asserts.assert_equal(currentThermostatSuggestion.presetHandle, thermostatSuggestions[thermSuggestionIndex].presetHandle,
+                             "PresetHandle in the entry for CurrentThermostatSuggestion does not match the PresetHandle entry from either AddThermostatSuggestionResponse.")
+        asserts.assert_equal(currentThermostatSuggestion.effectiveTime, thermostatSuggestions[thermSuggestionIndex].effectiveTime,
+                             "EffectiveTime in the entry for CurrentThermostatSuggestion does not match the EffectiveTime entry from either AddThermostatSuggestionResponse.")
+        asserts.assert_equal(currentThermostatSuggestion.expirationTime, thermostatSuggestions[thermSuggestionIndex].expirationTime,
+                             "ExpirationTime in the entry for CurrentThermostatSuggestion does not match the ExpirationTime entry from either AddThermostatSuggestionResponse.")
+
+        if thermostatSuggestionNotFollowingReason is NullValue:
+            asserts.assert_equal(activePresetHandle, currentThermostatSuggestion.presetHandle,
+                                 "ActivePresetHandle attribute should be equal to the PresetHandle in the CurrentThermostatSuggestion attribute")
+
     def desc_TC_TSTAT_4_3(self) -> str:
         """Returns a description of this test"""
         return "3.1.5 [TC-TSTAT-4-3] This test case verifies that the DUT can respond to Preset suggestion commands."
@@ -131,9 +153,13 @@ class TC_TSTAT_4_3(MatterTestCommissionedDevice):
             TestStep("8c", "TH calls the RemoveThermostatSuggestion command with the UniqueID field set to the UniqueID field of the CurrentThermostatSuggestion attribute.",
                      "Verify that that RemoveThermostatSuggestion command returns SUCCESS that the entry with the UniqueID matching the UniqueID field in the CurrentThermostatSuggestion attribute is removed from the ThermostatSuggestions attribute."),
             TestStep("9a", "TH reads the ActivePresetHandle attribute and saves it. TH picks a preset handle from an entry in the SupportedPresets that does not match the ActivePresetHandle and calls the AddThermostatSuggestion command with the preset handle, the EffectiveTime set to the current UTC timestamp and the ExpirationInMinutes is set to 35 minutes. TH calls the AddThermostatSuggestion command again with the saved ActivePresetHandle attribute value, the EffectiveTime set to the current UTC timestamp and ExpirationInMinutes is set to 30 minutes.",
-                     "Verify that both the AddThermostatSuggestion command return a AddThermostatSuggestionResponse with distinct values in the UniqueID field. TH saves both the UniqueID values. Verify that the ThermostatSuggestions has two entries with the UniqueID field matching one of the UniqueID fields sent in the two AddThermostatSuggestionResponse(s). Verify that the CurrentThermostatSuggestion attribute is set to the uniqueID, preset handle, the EffectiveTime, and the EffectiveTime plus ExpirationInMinutes (converted to seconds) of one of the entries in ThermostatSuggestions. If the ThermostatSuggestionNotFollowingReason is set to null, verify that the ActivePresetHandle attribute is set to the PresetHandle field of the CurrentThermostatSuggestion attribute."),
+                     "Verify that both the AddThermostatSuggestion command return a AddThermostatSuggestionResponse with distinct values in the UniqueID field. TH saves both the UniqueID values. Verify that the ThermostatSuggestions has two entries with the UniqueID field matching one of the UniqueID fields sent in the two AddThermostatSuggestionResponse(s). Verify that the CurrentThermostatSuggestion attribute is set to the uniqueID, preset handle, the EffectiveTime, and the EffectiveTime plus ExpirationInMinutes (converted to seconds) of one of the entries in ThermostatSuggestions. If the ThermostatSuggestionNotFollowingReason is set to null, verify that the ActivePresetHandle attribute is set to the PresetHandle field of the CurrentThermostatSuggestion attribute. If the CurrentThermostatSuggestion attribute is null, verify that the ThermostatSuggestionNotFollowingReason attribute is set to ConflictingSuggestions."),
             TestStep("9b", "TH calls the RemoveThermostatSuggestion command with the UniqueID field set to the UniqueID fields of the two entries in the ThermostatSuggestions attribute.",
                      "Verify that both entries are removed from the ThermostatSuggestions attribute."),
+            TestStep("9c", "TH reads the ActivePresetHandle attribute. TH picks a preset handle from an entry in the SupportedPresets that does not match the ActivePresetHandle and calls the AddThermostatSuggestion command with the preset handle, the EffectiveTime set to the current UTC timestamp plus 10 seconds and ExpirationInMinutes is set to 30 minutes. TH reads the CurrentThermostatSuggestion attribute. TH waits 15 seconds and reads the CurrentThermostatSuggestion, the ThermostatSuggestionNotFollowingReason and the ActivePresetHandle attributes. TH calls the RemoveThermostatSuggestion command with the UniqueID of the added entry.",
+                     "Verify that the CurrentThermostatSuggestion attribute is null before the EffectiveTime. Verify that after the EffectiveTime the CurrentThermostatSuggestion attribute is the added entry, the ThermostatSuggestionNotFollowingReason attribute is null and the ActivePresetHandle attribute is set to the PresetHandle of the added entry."),
+            TestStep("9d", "TH reads the ActivePresetHandle attribute. TH picks a preset handle from an entry in the SupportedPresets that does not match the ActivePresetHandle and calls the AddThermostatSuggestion command with the preset handle, the EffectiveTime set to the current UTC timestamp and ExpirationInMinutes is set to 30 minutes. TH sends the SetActivePresetRequest command with a different preset handle from the SupportedPresets and reads the CurrentThermostatSuggestion, the ThermostatSuggestionNotFollowingReason and the ActivePresetHandle attributes. TH sends the SetActivePresetRequest command with the PresetHandle of the added entry and reads the ThermostatSuggestionNotFollowingReason attribute. TH calls the RemoveThermostatSuggestion command with the UniqueID of the added entry.",
+                     "Verify that after the first SetActivePresetRequest the CurrentThermostatSuggestion attribute is still the added entry, the ThermostatSuggestionNotFollowingReason attribute is 0 and the ActivePresetHandle attribute is the preset handle sent in the command. Verify that after the second SetActivePresetRequest the ThermostatSuggestionNotFollowingReason attribute is null."),
             TestStep("10", "TH reads the ActivePresetHandle attribute. TH picks a preset handle from an entry in the SupportedPresets that does not match the ActivePresetHandle and calls the AddThermostatSuggestion command with the preset handle, the EffectiveTime set to the current UTC timestamp plus 25 hours and the ExpirationInMinutes is set to 30 minutes.",
                      "Verify that the AddThermostatSuggestion command returns INVALID_COMMAND."),
             TestStep("11", "TH reads the MaxThermostatSuggestions attribute. TH picks a preset handle from an entry in the SupportedPresets that does not match the ActivePresetHandle and calls the AddThermostatSuggestion command with the preset handle, the EffectiveTime set to the current UTC timestamp and ExpirationInMinutes is set to 30 minutes for the number of times specified in the value of MaxThermostatSuggestions + 1.",
@@ -364,14 +390,12 @@ class TC_TSTAT_4_3(MatterTestCommissionedDevice):
             asserts.assert_equal(currentThermostatSuggestion.expirationTime, expirationTime,
                                  "ExpirationTime in the CurrentThermostatSuggestion does not match the entry from AddThermostatSuggestion command.")
 
-            # The ThermostatSuggestionNotFollowingReason is set to OngoingHold and the ActivePresetHandle attribute is not updated to the PresetHandle field of the CurrentThermostatSuggestion attribute.
-            # TODO: For now the ReEvaluateCurrentSuggestion API is in the delegate and we can't check whether a hold is set on the Thermostat. However as part of #39949, this will be addressed and the test
-            # can be uncommented.
-            # asserts.assert_equal(thermostatSuggestionNotFollowingReason,
-            # cluster.Bitmaps.ThermostatSuggestionNotFollowingReasonBitmap.kOngoingHold,
-            # "ThermostatSuggestionNotFollowingReason attribute should be equal to OngoingHold.")
-            # asserts.assert_not_equal(activePresetHandle, presetHandle,
-            # "ActivePresetHandle attribute should not be equal to the PresetHandle in the CurrentThermostatSuggestion attribute.")
+            asserts.assert_is_not(thermostatSuggestionNotFollowingReason, NullValue,
+                                  "ThermostatSuggestionNotFollowingReason attribute should not be null during a hold.")
+            asserts.assert_true(thermostatSuggestionNotFollowingReason & cluster.Bitmaps.ThermostatSuggestionNotFollowingReasonBitmap.kOngoingHold,
+                                "ThermostatSuggestionNotFollowingReason attribute should have the OngoingHold bit set.")
+            asserts.assert_not_equal(activePresetHandle, presetHandle,
+                                     "ActivePresetHandle attribute should not be equal to the PresetHandle in the CurrentThermostatSuggestion attribute.")
 
         self.step("7b")
         if self.pics_guard(self.check_pics("TSTAT.S.A0023") and self.check_pics("TSTAT.S.A0024")):
@@ -539,27 +563,14 @@ class TC_TSTAT_4_3(MatterTestCommissionedDevice):
         thermostatSuggestionNotFollowingReason = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ThermostatSuggestionNotFollowingReason)
         activePresetHandle = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ActivePresetHandle)
 
-        try:
-            asserts.assert_equal(currentThermostatSuggestion.uniqueID,
-                                 thermostatSuggestions[0].uniqueID, "UniqueID in the entry for CurrentThermostatSuggestion does not match the UniqueID entry from First AddThermostatSuggestionResponse.")
-            thermSuggestionIndex = 0
-        except AssertionError:
-            asserts.assert_equal(currentThermostatSuggestion.uniqueID,
-                                 thermostatSuggestions[1].uniqueID, "UniqueID in the entry for CurrentThermostatSuggestion does not match the UniqueID entry from First or Second AddThermostatSuggestionResponse.")
-            thermSuggestionIndex = 1
-
-        asserts.assert_equal(currentThermostatSuggestion.presetHandle, thermostatSuggestions[thermSuggestionIndex].presetHandle,
-                             "PresetHandle in the entry for CurrentThermostatSuggestion does not match the PresetHandle entry from either AddThermostatSuggestionResponse.")
-        asserts.assert_equal(currentThermostatSuggestion.effectiveTime, thermostatSuggestions[thermSuggestionIndex].effectiveTime,
-                             "EffectiveTime in the entry for CurrentThermostatSuggestion does not match the EffectiveTime entry from either AddThermostatSuggestionResponse.")
-        asserts.assert_equal(currentThermostatSuggestion.expirationTime, thermostatSuggestions[thermSuggestionIndex].expirationTime,
-                             "ExpirationTime in the entry for CurrentThermostatSuggestion does not match the ExpirationTime entry from either AddThermostatSuggestionResponse.")
-
-        # Verify that the ThermostatSuggestionNotFollowingReason is set to null and the ActivePresetHandle attribute is set to the PresetHandle field of the CurrentThermostatSuggestion attribute.
-        asserts.assert_equal(thermostatSuggestionNotFollowingReason, NullValue,
-                             "ThermostatSuggestionNotFollowingReason should be set to null")
-        asserts.assert_equal(activePresetHandle, currentThermostatSuggestion.presetHandle,
-                             "ActivePresetHandle attribute should be equal to the PresetHandle in the CurrentThermostatSuggestion attribute")
+        if currentThermostatSuggestion is NullValue:
+            # A thermostat that cannot choose between the entries reports ConflictingSuggestions instead.
+            asserts.assert_equal(thermostatSuggestionNotFollowingReason,
+                                 cluster.Bitmaps.ThermostatSuggestionNotFollowingReasonBitmap.kConflictingSuggestions,
+                                 "ThermostatSuggestionNotFollowingReason should be ConflictingSuggestions when CurrentThermostatSuggestion is null")
+        else:
+            self.verify_current_suggestion_is_one_of(currentThermostatSuggestion, thermostatSuggestions,
+                                                     thermostatSuggestionNotFollowingReason, activePresetHandle)
 
         self.step("9b")
         # TH calls the RemoveThermostatSuggestion command with the UniqueID field set to the UniqueID fields of the added Thermostat Suggestions to clean up the test.
@@ -580,6 +591,88 @@ class TC_TSTAT_4_3(MatterTestCommissionedDevice):
         thermostatSuggestions = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ThermostatSuggestions)
         asserts.assert_equal(len(thermostatSuggestions), 0,
                              "ThermostatSuggestions should have 0 entries after the second suggestion has been removed.")
+
+        self.step("9c")
+        activePresetHandle = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ActivePresetHandle)
+        possiblePresetHandles = [
+            preset.presetHandle for preset in supported_presets if preset.presetHandle != activePresetHandle]
+        asserts.assert_greater_equal(
+            len(possiblePresetHandles), 1, "Couldn't run test step 9c since all preset handles are also the ActivePresetHandle on this Thermostat")
+        presetHandle = possiblePresetHandles[0]
+        effectiveTime = get_epoch_utc_time() + 10
+        addThermostatSuggestionResponse = await self.send_add_thermostat_suggestion_command(endpoint=endpoint,
+                                                                                            preset_handle=presetHandle,
+                                                                                            effective_time=effectiveTime,
+                                                                                            expiration_in_minutes=30,
+                                                                                            expected_status=Status.Success)
+        asserts.assert_is_not_none(addThermostatSuggestionResponse,
+                                   "AddThermostatSuggestion command returned None — expected an AddThermostatSuggestionResponse")
+
+        currentThermostatSuggestion = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.CurrentThermostatSuggestion)
+        asserts.assert_equal(currentThermostatSuggestion, NullValue,
+                             "CurrentThermostatSuggestion should be null before the EffectiveTime of the only entry")
+
+        await asyncio.sleep(15)
+
+        currentThermostatSuggestion = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.CurrentThermostatSuggestion)
+        thermostatSuggestionNotFollowingReason = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ThermostatSuggestionNotFollowingReason)
+        activePresetHandle = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ActivePresetHandle)
+        asserts.assert_is_not(currentThermostatSuggestion, NullValue,
+                              "CurrentThermostatSuggestion should not be null after the EffectiveTime of the entry")
+        asserts.assert_equal(currentThermostatSuggestion.uniqueID, addThermostatSuggestionResponse.uniqueID,
+                             "CurrentThermostatSuggestion should be the entry whose EffectiveTime has passed")
+        asserts.assert_equal(thermostatSuggestionNotFollowingReason, NullValue,
+                             "ThermostatSuggestionNotFollowingReason should be set to null")
+        asserts.assert_equal(activePresetHandle, presetHandle,
+                             "ActivePresetHandle attribute should be equal to the PresetHandle in the CurrentThermostatSuggestion attribute")
+
+        await self.send_remove_thermostat_suggestion_command(endpoint=endpoint,
+                                                             uniqueID=addThermostatSuggestionResponse.uniqueID,
+                                                             expected_status=Status.Success)
+
+        self.step("9d")
+        activePresetHandle = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ActivePresetHandle)
+        possiblePresetHandles = [
+            preset.presetHandle for preset in supported_presets if preset.presetHandle != activePresetHandle]
+        asserts.assert_greater_equal(
+            len(possiblePresetHandles), 1, "Couldn't run test step 9d since all preset handles are also the ActivePresetHandle on this Thermostat")
+        suggestedPresetHandle = possiblePresetHandles[0]
+        otherPresetHandles = [
+            preset.presetHandle for preset in supported_presets if preset.presetHandle != suggestedPresetHandle]
+        asserts.assert_greater_equal(
+            len(otherPresetHandles), 1, "Couldn't run test step 9d since the Thermostat has only one preset")
+        chosenPresetHandle = otherPresetHandles[0]
+
+        addThermostatSuggestionResponse = await self.send_add_thermostat_suggestion_command(endpoint=endpoint,
+                                                                                            preset_handle=suggestedPresetHandle,
+                                                                                            effective_time=get_epoch_utc_time(),
+                                                                                            expiration_in_minutes=30,
+                                                                                            expected_status=Status.Success)
+        asserts.assert_is_not_none(addThermostatSuggestionResponse,
+                                   "AddThermostatSuggestion command returned None — expected an AddThermostatSuggestionResponse")
+
+        await self.send_single_cmd(cmd=cluster.Commands.SetActivePresetRequest(presetHandle=chosenPresetHandle), endpoint=endpoint)
+
+        currentThermostatSuggestion = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.CurrentThermostatSuggestion)
+        thermostatSuggestionNotFollowingReason = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ThermostatSuggestionNotFollowingReason)
+        activePresetHandle = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ActivePresetHandle)
+        asserts.assert_is_not(currentThermostatSuggestion, NullValue, "CurrentThermostatSuggestion should not be null")
+        asserts.assert_equal(currentThermostatSuggestion.uniqueID, addThermostatSuggestionResponse.uniqueID,
+                             "CurrentThermostatSuggestion should still be the added entry")
+        asserts.assert_equal(thermostatSuggestionNotFollowingReason, 0,
+                             "ThermostatSuggestionNotFollowingReason should be 0 after the user chose another preset")
+        asserts.assert_equal(activePresetHandle, chosenPresetHandle,
+                             "ActivePresetHandle attribute should be the preset handle sent in the SetActivePresetRequest command")
+
+        await self.send_single_cmd(cmd=cluster.Commands.SetActivePresetRequest(presetHandle=suggestedPresetHandle), endpoint=endpoint)
+
+        thermostatSuggestionNotFollowingReason = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.ThermostatSuggestionNotFollowingReason)
+        asserts.assert_equal(thermostatSuggestionNotFollowingReason, NullValue,
+                             "ThermostatSuggestionNotFollowingReason should be null once the suggestion's preset is active again")
+
+        await self.send_remove_thermostat_suggestion_command(endpoint=endpoint,
+                                                             uniqueID=addThermostatSuggestionResponse.uniqueID,
+                                                             expected_status=Status.Success)
 
         self.step("10")
         # TH reads the ActivePresetHandle attribute.
