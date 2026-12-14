@@ -452,7 +452,6 @@ class HostBuilder(GnBuilder):
                  enable_dnssd_tests: bool | None = None,
                  chip_casting_simplified: bool | None = None,
                  disable_shell=False,
-                 debug_symbols=True,
                  use_googletest=False,
                  enable_webrtc=False,
                  terms_and_conditions_required: bool | None = None, chip_enable_nfc_based_commissioning=None,
@@ -471,8 +470,6 @@ class HostBuilder(GnBuilder):
 
            - unified: build will happen in a SINGLE output directory instead of separated out
                       into per-target directories. Directory name will be "unified"
-           - debug_symbols: when False, compile without debug info (symbol_level=0), for
-                            builds whose binaries are stripped afterwards
         """
 
         # Save before `root` is mutated below (used by MSAN validation later).
@@ -531,9 +528,6 @@ class HostBuilder(GnBuilder):
 
         if disable_shell:
             self.extra_gn_options.append('chip_build_libshell=false')
-
-        if not debug_symbols:
-            self.extra_gn_options.append('symbol_level=0')
 
         if use_tsan:
             self.extra_gn_options.append('is_tsan=true')
