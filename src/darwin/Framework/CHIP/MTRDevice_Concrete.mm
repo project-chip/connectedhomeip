@@ -1266,8 +1266,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         // in fact be reachable yet; we won't know until we have managed to
         // establish a CASE session.  And at that point, our subscription will
         // trigger the state change as needed.
-        BOOL resetRetryPending = _subscriptionWorkForResetRetry
-            && (_subscriptionWorkState == MTRSubscriptionWorkStateWaiting || _subscriptionWorkState == MTRSubscriptionWorkStateQueued);
+        BOOL resetRetryPending = [self _resetRetryPending];
         if (self.matterCPPObjectsHolder.readClient != nullptr) {
             if (nodeLikelyReachable) {
                 subscriptionCallbackToResetBackoff = self.matterCPPObjectsHolder.subscriptionCallback;
@@ -1281,8 +1280,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             shouldReleaseCASESession = YES;
         }
 
-        // Setup work keeps its place. Otherwise the advertisements seen at startup would pull every Thread
-        // device's setup out of the pool.
+        // Setup work is scheduled to run now; only a resubscribe or a reset retry has a later deadline to move up.
         BOOL workCanBeAccelerated = self.matterCPPObjectsHolder.readClient != nullptr || _subscriptionWorkForResetRetry;
 
         // Through the pool, so a burst of these triggers waits for slots. A device's "busy, retry later" delay
@@ -1660,6 +1658,14 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     // The slot was taken under the old ID, so nothing else can free it now.
     [self _clearSubscriptionPoolWork];
+}
+
+- (BOOL)_resetRetryPending
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    return _subscriptionWorkForResetRetry
+        && (_subscriptionWorkState == MTRSubscriptionWorkStateWaiting || _subscriptionWorkState == MTRSubscriptionWorkStateQueued);
 }
 
 - (void)_finishRunningSubscriptionWorkWithReason:(NSString *)reason
@@ -2063,35 +2069,30 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         return;
     }
 
-    // Don't advance the backoff for a retry that is already pending.
-    BOOL retryAlreadyPending = _subscriptionWorkForResetRetry
-        && (_subscriptionWorkState == MTRSubscriptionWorkStateWaiting || _subscriptionWorkState == MTRSubscriptionWorkStateQueued);
+    // A pending retry keeps its deadline and backoff, e.g. a device's "busy, retry later" delay.
+    if ([self _resetRetryPending]) {
+        MTR_LOG("%@ subscription retry %llu already pending", self, _subscriptionWorkID);
+        return;
+    }
 
     NSTimeInterval secondsToWait;
     if (_lastSubscriptionAttemptWait < MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS) {
-        if (!retryAlreadyPending) {
-            _lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
-        }
+        _lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
         secondsToWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
     } else if (retryDelay != nil) {
         // The device responded but is currently busy. Reset our backoff
         // counter, so that we don't end up waiting for a long time if the next
         // attempt fails for some reason, and retry after whatever time period
         // the device told us to use.
-        if (!retryAlreadyPending) {
-            [self _setLastSubscriptionAttemptWait:0];
-            MTR_LOG("%@ resetting resubscribe attempt counter", self);
-        }
+        [self _setLastSubscriptionAttemptWait:0];
         secondsToWait = retryDelay.doubleValue;
-        MTR_LOG("%@ delaying by the server-provided delay: %f", self, secondsToWait);
+        MTR_LOG("%@ resetting resubscribe attempt counter, and delaying by the server-provided delay: %f", self, secondsToWait);
     } else {
         auto lastSubscriptionAttemptWait = _lastSubscriptionAttemptWait * 2;
         if (lastSubscriptionAttemptWait > MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS) {
             lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS;
         }
-        if (!retryAlreadyPending) {
-            [self _setLastSubscriptionAttemptWait:lastSubscriptionAttemptWait];
-        }
+        [self _setLastSubscriptionAttemptWait:lastSubscriptionAttemptWait];
         secondsToWait = lastSubscriptionAttemptWait;
     }
 
@@ -3270,7 +3271,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
         std::lock_guard lock(self->_lock);
 
-        [self _resetSubscription];
+        // A pending retry keeps its deadline rather than being cancelled and rescheduled sooner.
+        [self _resetSubscriptionCancellingWork:![self _resetRetryPending]];
 
         // Use nil reset delay so that this keeps existing backoff timing
         [self _doHandleSubscriptionReset:nil];
@@ -3280,11 +3282,18 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
 - (void)_resetSubscription
 {
+    [self _resetSubscriptionCancellingWork:YES];
+}
+
+- (void)_resetSubscriptionCancellingWork:(BOOL)cancelWork
+{
     assertChipStackLockedByCurrentThread();
     os_unfair_lock_assert_owner(&_lock);
 
     [self.matterCPPObjectsHolder clearReadClientAndDeleteSubscriptionCallback];
-    [self _cancelSubscriptionWorkWithReason:@"subscription torn down"];
+    if (cancelWork) {
+        [self _cancelSubscriptionWorkWithReason:@"subscription torn down"];
+    }
 
     [self _doHandleSubscriptionError:nil];
 
@@ -5646,7 +5655,18 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
     std::lock_guard lock(self->_lock);
     self.suspended = YES;
-    [self _resetSubscriptionWithReasonString:@"Controller suspended"];
+    MTR_LOG("%@ controller suspended - tearing down subscription", self);
+
+    mtr_weakify(self);
+    [_deviceController asyncDispatchToMatterQueue:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("controllerSuspended asyncDispatchToMatterQueue called back with nil MTRDevice"));
+
+        // Only a teardown, not a failed subscription: a resume may already have cleared self.suspended.
+        std::lock_guard lock(self->_lock);
+        [self _resetSubscription];
+    }
+                                     errorHandler:nil];
 }
 
 - (void)controllerResumed
