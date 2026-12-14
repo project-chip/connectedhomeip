@@ -41,6 +41,11 @@ ClosureControlCluster::ClosureControlCluster(const Config & config) :
     mTimerDelegate(config.mTimerDelegate), mFeatureMap(config.mFeatureMap), mOptionalAttributes(config.mOptionalAttributes),
     mCountdownTime(config.mInitialCountdownTime), mLatchControlModes(config.mLatchControlModes)
 {
+    // CountdownTime quieter reporting: changes to/from zero and increments are reportable.
+    mCountdownTime.policy()
+        .Set(QuieterReportingPolicyEnum::kMarkDirtyOnChangeToFromZero)
+        .Set(QuieterReportingPolicyEnum::kMarkDirtyOnIncrement);
+
     // Positioning or MotionLatching must be enabled.
     VerifyOrDieWithMsg(mFeatureMap.Has(Feature::kPositioning) || mFeatureMap.Has(Feature::kMotionLatching), AppServer,
                        "Validation failed: Neither Positioning nor MotionLatching is enabled.");

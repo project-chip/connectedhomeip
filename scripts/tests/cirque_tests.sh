@@ -66,6 +66,19 @@ CIRQUE_TESTS=(
     "BleMobileDeviceTest:thread"
     "BleMobileDeviceTest:wifi"
     "TvCastingTest"
+    "WiFiSwitchNetworkTest"
+)
+
+# Android emulator tests, run by run_android_tests. They need /dev/kvm, the
+# cirque-android-runner image (third_party/cirque/repo/cirque/nodes/
+# Dockerfile.android_runner), an Android SDK with a Pixel_6_API_34 AVD
+# (ANDROID_HOME, ANDROID_AVD_HOME) and the APKs built by
+# scripts/build/build_examples.py (android-x64-chip-tool, android-x64-tv-server,
+# android-x64-tv-casting-app).
+CIRQUE_ANDROID_TESTS=(
+    "AndroidBleWiFiMobileDeviceTest"
+    "AndroidBleThreadMobileDeviceTest"
+    "AndroidTvCastingTest"
 )
 
 BOLD_GREEN_TEXT="\033[1;32m"
@@ -414,18 +427,25 @@ function cirquetest_run_test() {
     return "$exitcode"
 }
 
-function cirquetest_run_all_tests() {
+function __cirquetest_run_tests() {
     # shellharden requires quotes around variables, which will break for-each loops
     # This is the workaround
     echo "Logs will be stored at $LOG_DIR"
     test_pass=1
     mkdir -p "$LOG_DIR"
-    for test_name in "${CIRQUE_TESTS[@]}"; do
+    local test_log
+    for test_name in "$@"; do
         echo "[ RUN] $test_name"
-        if cirquetest_run_test "$test_name" >"$LOG_DIR/${test_name//:/_}.log" 2>&1; then
+        test_log="$LOG_DIR/${test_name//:/_}.log"
+        if cirquetest_run_test "$test_name" >"$test_log" 2>&1; then
             echo -e "[$BOLD_GREEN_TEXT""PASS""$RESET_COLOR] $test_name"
         else
             echo -e "[$BOLD_RED_TEXT""FAIL""$RESET_COLOR] $test_name (Exitcode: $exitcode)"
+            if [[ "$GITHUB_ACTION_RUN" = "1" && -f "$test_log" ]]; then
+                echo "##[group]Failure log tail: $test_name"
+                tail -n 120 "$test_log"
+                echo "##[endgroup]"
+            fi
             test_pass=0
         fi
     done
@@ -441,6 +461,75 @@ function cirquetest_run_all_tests() {
         echo -e "[$BOLD_RED_TEXT""FAIL""$RESET_COLOR] Test failed, test log can be found at $LOG_DIR"
         return 1
     fi
+}
+
+function cirquetest_run_all_tests() {
+    local shard_spec=""
+    local has_shard=false
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --shard)
+                if [[ $# -lt 2 || -z "$2" ]]; then
+                    echo "ERROR: --shard requires an INDEX/TOTAL argument (e.g. 1/3)" >&2
+                    return 2
+                fi
+                has_shard=true
+                shard_spec="$2"
+                shift 2
+                ;;
+            --shard=*)
+                shard_spec="${1#--shard=}"
+                if [[ -z "$shard_spec" ]]; then
+                    echo "ERROR: --shard requires a non-empty INDEX/TOTAL argument (e.g. 1/3)" >&2
+                    return 2
+                fi
+                has_shard=true
+                shift
+                ;;
+            *)
+                echo "Unknown argument for run_all_tests: $1" >&2
+                return 2
+                ;;
+        esac
+    done
+
+    if [[ "$has_shard" != true ]]; then
+        __cirquetest_run_tests "${CIRQUE_TESTS[@]}"
+        return $?
+    fi
+
+    if [[ ! "$shard_spec" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]]; then
+        echo "ERROR: invalid --shard '$shard_spec'; expected 1-based INDEX/TOTAL (e.g. 1/3)" >&2
+        return 2
+    fi
+
+    local shard_index="${BASH_REMATCH[1]}"
+    local shard_total="${BASH_REMATCH[2]}"
+    if ((shard_index > shard_total)); then
+        echo "ERROR: shard index $shard_index exceeds shard total $shard_total" >&2
+        return 2
+    fi
+
+    local -a shard_tests=()
+    local i
+    for ((i = 0; i < ${#CIRQUE_TESTS[@]}; i++)); do
+        if ((i % shard_total == shard_index - 1)); then
+            shard_tests+=("${CIRQUE_TESTS[$i]}")
+        fi
+    done
+
+    # A shard that selects nothing must not report PASS (e.g. TOTAL larger than the test list).
+    if ((${#shard_tests[@]} == 0)); then
+        echo "ERROR: shard $shard_index/$shard_total selects none of the ${#CIRQUE_TESTS[@]} Cirque tests" >&2
+        return 2
+    fi
+
+    echo "Running Cirque shard $shard_index/$shard_total (${#shard_tests[@]} of ${#CIRQUE_TESTS[@]} tests): ${shard_tests[*]}"
+    __cirquetest_run_tests "${shard_tests[@]}"
+}
+
+function cirquetest_run_android_tests() {
+    __cirquetest_run_tests "${CIRQUE_ANDROID_TESTS[@]}"
 }
 
 subcommand=$1

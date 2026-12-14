@@ -34,6 +34,12 @@ public:
 
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     bool IsWiFiPAF() const { return mManager->mIsWiFiPAF; }
+    uint32_t GetPublishId() const { return mManager->mPublishId; }
+    void SetPublishId(uint32_t publishId) { mManager->mPublishId = publishId; }
+    void OnWiFiPAFPublisherSessionClosed(uint32_t publishId)
+    {
+        CommissioningWindowManager::OnWiFiPAFPublisherSessionClosed(mManager, publishId);
+    }
 #endif
 
 private:

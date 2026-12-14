@@ -118,6 +118,10 @@ WebRTCManager::WebRTCManager() {}
 WebRTCManager::~WebRTCManager()
 {
     Disconnect();
+    if (mWebRTCRegisteredServerCluster.IsConstructed() && mWebRTCRegisteredServerCluster.Registration().IsRegistered())
+    {
+        LogErrorOnFailure(CodegenDataModelProvider::Instance().Registry().Unregister(&mWebRTCRegisteredServerCluster.Cluster()));
+    }
 }
 
 void WebRTCManager::Init(chip::FabricTable & fabricTable)
