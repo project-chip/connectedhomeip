@@ -114,6 +114,29 @@ Transport::PeerAddress GetAddressWithHighScore(uint16_t port = CHIP_PORT, Inet::
     return Transport::PeerAddress::UDP(ipAddress, port, interfaceId);
 }
 
+// Keeps the default scores but never reports an address as unroutable, so that scores don't depend on the routes of
+// the machine running the test.
+class IgnoreRoutesScorer : public Dnssd::IPAddressSorter::IPAddressScorer
+{
+public:
+    Inet::RouteLookupResult LookUpRouteTo(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
+    {
+        return Inet::UnknownRoute{};
+    }
+};
+
+class ScopedScorer
+{
+public:
+    explicit ScopedScorer(Dnssd::IPAddressSorter::IPAddressScorer & scorer) :
+        mPreviousScorer(Dnssd::IPAddressSorter::SetIPAddressScorer(&scorer))
+    {}
+    ~ScopedScorer() { Dnssd::IPAddressSorter::SetIPAddressScorer(mPreviousScorer); }
+
+private:
+    Dnssd::IPAddressSorter::IPAddressScorer * mPreviousScorer;
+};
+
 #if CHIP_CONFIG_MDNS_RESOLVE_LOOKUP_RESULTS >= 3
 
 // test requires at least 3 slots: for high, medium and low
@@ -305,7 +328,7 @@ TEST(TestAddressResolveDefaultImpl, LookupResultOrdersResultsByTheInstalledScore
     class UniqueLocalFirstScorer : public Dnssd::IPAddressSorter::IPAddressScorer
     {
     public:
-        uint8_t ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
+        Dnssd::IPAddressSorter::Score ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
         {
             return address.IsIPv6ULA() ? 2 : 1;
         }
@@ -333,6 +356,9 @@ TEST(TestAddressResolveDefaultImpl, LookupResultOrdersResultsByTheInstalledScore
 
 TEST(TestAddressResolveDefaultImpl, TestLookupResult)
 {
+    IgnoreRoutesScorer scorer;
+    ScopedScorer scopedScorer(scorer);
+
     ResolveResult lowResult;
     lowResult.address = GetAddressWithLowScore(static_cast<uint16_t>(1));
 
@@ -344,9 +370,9 @@ TEST(TestAddressResolveDefaultImpl, TestLookupResult)
 
     // Ensure test expectations regarding ordering is matched
 
-    uint8_t lowScore    = ScoreIPAddress(lowResult.address.GetIPAddress(), Inet::InterfaceId::Null());
-    uint8_t mediumScore = ScoreIPAddress(mediumResult.address.GetIPAddress(), Inet::InterfaceId::Null());
-    uint8_t highScore   = ScoreIPAddress(highResult.address.GetIPAddress(), Inet::InterfaceId::Null());
+    Dnssd::IPAddressSorter::Score lowScore    = ScoreIPAddress(lowResult.address.GetIPAddress(), Inet::InterfaceId::Null());
+    Dnssd::IPAddressSorter::Score mediumScore = ScoreIPAddress(mediumResult.address.GetIPAddress(), Inet::InterfaceId::Null());
+    Dnssd::IPAddressSorter::Score highScore   = ScoreIPAddress(highResult.address.GetIPAddress(), Inet::InterfaceId::Null());
 
     EXPECT_LT(lowScore, mediumScore);
     EXPECT_LT(mediumScore, highScore);

@@ -114,6 +114,8 @@ public:
 
     void SetCameraDeviceHAL(CameraDeviceInterface * aCameraDevice);
 
+    void SyncCurrentFrameRateFromHAL();
+
 private:
     void SyncAttributeToHAL(AttributeId attributeId);
 
