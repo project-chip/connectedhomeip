@@ -21,9 +21,7 @@ repo_dir = Path(__file__).resolve().parents[1] / "repo"
 @click.option("--target-cxx", default=None, help="C++ compiler for cross compilation (from args.gn)")
 def main(clang: bool, tsan: bool, build_dir: str, cross_compile_cpu_type: str | None,
          target_cc: str | None, target_cxx: str | None):
-    # libdatachannel's configuration.cpp uses std::transform without
-    # including <algorithm>, which fails with LLVM 24's libc++.
-    cxx_flags = ["-Wno-shadow", "-include", "algorithm"]
+    cxx_flags = ["-Wno-shadow"]
     c_flags = []
     if tsan:
         # -g1 gives TSAN reports file:line for frames in these libraries.
