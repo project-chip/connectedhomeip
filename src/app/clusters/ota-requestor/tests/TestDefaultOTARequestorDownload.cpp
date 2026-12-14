@@ -443,6 +443,26 @@ TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutCoversIdleRetransmissions
     session->SetRemoteSessionParameters(originalParams);
 }
 
+TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutCoversIdleRetransmissionsToARequestorThatBecomesIdle)
+{
+    // A sleepy requestor: the provider retransmits a lost block with the requestor's idle interval.
+    OverrideLocalMRPConfig(/* idleRetransTimeout = */ 2000_ms32, /* activeRetransTimeout = */ 100_ms32,
+                           /* activeThresholdTime = */ 500_ms32);
+    auto restoreLocalMRPConfig = MakeDefer([] { ClearLocalMRPConfigOverride(); });
+
+    const System::Clock::Timeout idleBudget =
+        GetRetransmissionTimeout(100_ms32, 2000_ms32, System::Clock::kZero, System::Clock::kZero,
+                                 /* isFirstMessageOnExchange = */ true);
+    const System::Clock::Timeout minimumTimeout = ComputeBdxDownloadTimeout(idleBudget + kBdxExpectedProviderProcessingTime);
+
+    // While the requestor is active, because it has just sent a message...
+    EXPECT_GE(DownloadTimeout(), minimumTimeout);
+
+    // ...and after it became idle during a long image preparation.
+    gMockClock.AdvanceMonotonic(30_s);
+    EXPECT_GE(DownloadTimeout(), minimumTimeout);
+}
+
 TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutIsNotShorterThanRetransmissionBudgetOfALongIdlePeer)
 {
     Transport::SecureSession * session = GetSessionAliceToBob()->AsSecureSession();

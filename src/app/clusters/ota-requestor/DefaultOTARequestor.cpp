@@ -843,15 +843,15 @@ System::Clock::Timeout DefaultOTARequestor::ComputeDownloadTimeout(const Session
         return ComputeBdxDownloadTimeout(roundTrip);
     }
 
-    // The peer can become idle before the transfer starts (e.g. while the image is being prepared), and then all
-    // retransmissions take the idle interval instead of the active one used above. A zero activity threshold makes
-    // GetRetransmissionTimeout() use the idle interval for the whole retransmission budget.
-    const ReliableMessageProtocolConfig & mrpConfig = session->GetRemoteMRPConfig();
-    const System::Clock::Timeout idleRoundTrip =
-        GetRetransmissionTimeout(mrpConfig.mActiveRetransTimeout, mrpConfig.mIdleRetransTimeout, System::Clock::kZero,
-                                 System::Clock::kZero, /* isFirstMessageOnExchange = */ true) +
-        kBdxExpectedProviderProcessingTime +
-        session->GetMessageReceiptTimeout(System::SystemClock().GetMonotonicTimestamp(), /* isFirstMessageOnExchange = */ false);
+    // The provider and the requestor can become idle before the transfer starts (e.g. while the image is being prepared), and
+    // then all retransmissions to that node take its idle interval instead of the active one used above. A zero activity
+    // threshold makes GetRetransmissionTimeout() use the idle interval for the whole retransmission budget.
+    auto idleRetransmissionBudget = [](const ReliableMessageProtocolConfig & config) {
+        return GetRetransmissionTimeout(config.mActiveRetransTimeout, config.mIdleRetransTimeout, System::Clock::kZero,
+                                        System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
+    };
+    const System::Clock::Timeout idleRoundTrip = idleRetransmissionBudget(session->GetRemoteMRPConfig()) +
+        kBdxExpectedProviderProcessingTime + idleRetransmissionBudget(GetLocalMRPConfig().ValueOr(GetDefaultMRPConfig()));
 
     return ComputeBdxDownloadTimeout(std::max(roundTrip, idleRoundTrip));
 }

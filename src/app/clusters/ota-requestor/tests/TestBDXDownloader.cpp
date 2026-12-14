@@ -520,8 +520,6 @@ TEST_F(TestBDXDownloader, AsyncFinalizeWithSyncOnFinalizedErrorSendsSingleStatus
     EXPECT_EQ(mDownloader.OnFinalized(CHIP_NO_ERROR), CHIP_ERROR_INCORRECT_STATE);
 }
 
-} // namespace
-
 TEST_F(TestBDXDownloader, StallWatchdogStartsOnlyWhenTransferBegins)
 {
     TransferSession::TransferInitData initData;
@@ -570,3 +568,5 @@ TEST_F(TestBDXDownloader, TransferDoesNotTimeOutWhileWaitingForAsyncFinalize)
     EXPECT_TRUE(mMsgDelegate.HasMessageType(kBdxProtocolId, kBlockAckEofMsgType));
     EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kComplete);
 }
+
+} // namespace

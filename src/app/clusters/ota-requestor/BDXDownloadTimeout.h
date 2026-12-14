@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <lib/core/CHIPConfig.h>
 #include <system/SystemClock.h>
 
 #include <algorithm>
@@ -25,7 +26,8 @@
 namespace chip {
 
 // Maximum expected time for the provider to produce a BDX block.
-inline constexpr System::Clock::Timeout kBdxExpectedProviderProcessingTime = System::Clock::Seconds16(2);
+inline constexpr System::Clock::Timeout kBdxExpectedProviderProcessingTime =
+    System::Clock::Milliseconds32(CHIP_CONFIG_OTA_REQUESTOR_BDX_PROVIDER_PROCESSING_TIME_MS);
 
 // Number of round trips without any BDX progress that is treated as a stalled download.
 inline constexpr uint32_t kBdxDownloadTimeoutRoundTrips = 2;
