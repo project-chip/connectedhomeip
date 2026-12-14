@@ -111,6 +111,7 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
         device_type = ""
         test_pass_fail = ""
         failures = []
+        assertion_failures: list[str] = []
         test_name_from_log = ""
         test_cmd = ""
 
@@ -153,14 +154,23 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
                     print("IndexError: End of file reached unexpectedly.")
                     break
 
+            if "mobly.signals.TestFailure:" in line:
+                failure_match = re.search(r"mobly\.signals\.TestFailure:\s*Details=(.*)", line.rstrip("\r\n"))
+                if failure_match:
+                    detail = re.sub(r",\s*Extras=None$", "", failure_match.group(1).strip())
+                    assertion_failures.append(detail or "TestFailure")
+
         if not all([device_type, test_pass_fail, test_name_from_log]):
             print("Invalid test output file, couldn't parse it. Skipping...")
             continue
 
         if test_pass_fail == "FAIL" and not failures:
-            last_log_lines = output_lines[-100:] if len(output_lines) > 100 else output_lines
-            failures.append("Test didn't complete. Possible timeout or crash. Last log lines:\n" + "\n".join(last_log_lines))
-            test_pass_fail = "INVALID"
+            if assertion_failures:
+                failures.extend(assertion_failures)
+            else:
+                last_log_lines = output_lines[-100:] if len(output_lines) > 100 else output_lines
+                failures.append("Test didn't complete. Possible timeout or crash. Last log lines:\n" + "\n".join(last_log_lines))
+                test_pass_fail = "INVALID"
 
         print(f"\t{device_type}\t{test_pass_fail}\t{len(failures)} errors.")
         all_tests_results[test_name_from_log].append(

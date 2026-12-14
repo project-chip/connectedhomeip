@@ -274,6 +274,39 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual(len(results["TC_B"]), 4)
         self.assertTrue(all(row[1] == "INVALID" for row in results["TC_B"]))
 
+    def test_parse_test_logs_keeps_assertion_failure_as_fail_without_double_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            assert_only = tmp_path / "TC_DeviceBasicComposition_bad-rev.txt"
+            assert_only.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceBasicComposition.test_all\n"
+                "run_python_test.py --app all-devices-app --device bad-rev\n"
+                "[2026-12-14][TEST][STDOUT]mobly.signals.TestFailure: Details=Revision is less than 1, Extras=None\n"
+                "Final result: FAIL !\n",
+                encoding="utf-8",
+            )
+            with_problem = tmp_path / "TC_DeviceConformance_fan.txt"
+            with_problem.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device fan\n"
+                "[2026-12-14][TEST][STDOUT]Problem: ProblemSeverity.ERROR\n"
+                "[2026-12-14][TEST][STDOUT]  problem: Extra cluster\n"
+                + "[2026-12-14][TEST][STDOUT]  context line\n" * 8
+                + "[2026-12-14][TEST][STDOUT]mobly.signals.TestFailure: Details=Problems with conformance, Extras=None\n"
+                "Final result: FAIL !\n",
+                encoding="utf-8",
+            )
+            results = parse_test_logs([str(assert_only), str(with_problem)])
+
+        device, status, error_count, _, summary = results["TC_DeviceBasicComposition"][0]
+        self.assertEqual((device, status, error_count), ("bad-rev", "FAIL", 1))
+        self.assertEqual(summary, "Revision is less than 1")
+
+        device, status, error_count, _, summary = results["TC_DeviceConformance"][0]
+        self.assertEqual((device, status, error_count), ("fan", "FAIL", 1))
+        self.assertIn("Extra cluster", str(summary))
+        self.assertNotIn("Problems with conformance", str(summary))
+
 
 if __name__ == "__main__":
     unittest.main()
