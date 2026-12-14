@@ -650,7 +650,7 @@ jobs:
                 key: cirque-android-api34-emulator-${{ runner.os }}-v2
             - name: Set up Android emulator
               run: |
-                  ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" \
+                  ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" \
                     third_party/cirque/repo/cirque/virtual_bt/android/build_pty_bridge.sh
                   docker build -t cirque-android-runner:latest \
                     -f third_party/cirque/repo/cirque/nodes/Dockerfile.android_runner \

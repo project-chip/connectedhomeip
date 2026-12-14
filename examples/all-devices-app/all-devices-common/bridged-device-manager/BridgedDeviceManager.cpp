@@ -59,11 +59,10 @@ CHIP_ERROR BridgedDeviceManager::InitializeDefaultAggregator()
     return CHIP_NO_ERROR;
 }
 
-std::optional<BridgedDeviceManager::DeviceInterfaceId> BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName,
-                                                                                              EndpointComposition composition,
-                                                                                              EndpointId aggregatorEndpointId,
-                                                                                              const std::string & nodeLabel,
-                                                                                              const std::string & bridgedNodeLabel)
+std::optional<BridgedDeviceManager::DeviceInterfaceId>
+BridgedDeviceManager::AddBridgedDevice(const std::string & deviceName, const DeviceInterfaceId & deviceInterfaceId,
+                                       EndpointComposition composition, EndpointId aggregatorEndpointId,
+                                       const std::string & nodeLabel, const std::string & bridgedNodeLabel)
 {
     if (deviceName == "bridged-node" || deviceName == "aggregator")
     {
@@ -72,6 +71,20 @@ std::optional<BridgedDeviceManager::DeviceInterfaceId> BridgedDeviceManager::Add
         // limit it so we do not have aggregator inside an aggregator. This makes reasoning about what
         // is supported easier.
         ChipLogError(AppServer, "Creation of a standalone `%s` bridged device is not allowed.", deviceName.c_str());
+        return std::nullopt;
+    }
+
+    DeviceInterfaceId deviceInterfaceIdCopy = deviceInterfaceId;
+    if (deviceInterfaceIdCopy.empty())
+    {
+        do
+        {
+            deviceInterfaceIdCopy = deviceName + "-" + std::to_string(++mGeneratedDeviceIdCounter);
+        } while (GetDeviceStorageIterator(deviceInterfaceIdCopy) != mDeviceEntries.end());
+    }
+    else if (GetDeviceStorageIterator(deviceInterfaceIdCopy) != mDeviceEntries.end())
+    {
+        ChipLogError(AppServer, "Cannot add bridged device with duplicate DeviceInterfaceId: %s", deviceInterfaceIdCopy.c_str());
         return std::nullopt;
     }
 
@@ -130,11 +143,11 @@ std::optional<BridgedDeviceManager::DeviceInterfaceId> BridgedDeviceManager::Add
         return std::nullopt;
     }
 
-    mDeviceEntries.push_back(DeviceStorage{ ++mNextDeviceId, std::move(deviceEntry), std::move(bridgedNodeEntry) });
-    return mDeviceEntries.back().id;
+    mDeviceEntries.push_back(DeviceStorage{ deviceInterfaceIdCopy, std::move(deviceEntry), std::move(bridgedNodeEntry) });
+    return deviceInterfaceIdCopy;
 }
 
-DeviceInterface * BridgedDeviceManager::GetDevice(DeviceInterfaceId deviceInterfaceId)
+DeviceInterface * BridgedDeviceManager::GetDevice(const DeviceInterfaceId & deviceInterfaceId)
 {
     auto it = GetDeviceStorageIterator(deviceInterfaceId);
     if (it != mDeviceEntries.end())
@@ -144,7 +157,7 @@ DeviceInterface * BridgedDeviceManager::GetDevice(DeviceInterfaceId deviceInterf
     return nullptr;
 }
 
-void BridgedDeviceManager::RemoveDevice(DeviceInterfaceId deviceInterfaceId)
+void BridgedDeviceManager::RemoveDevice(const DeviceInterfaceId & deviceInterfaceId)
 {
     auto it = GetDeviceStorageIterator(deviceInterfaceId);
     VerifyOrReturn(it != mDeviceEntries.end());
@@ -164,7 +177,7 @@ void BridgedDeviceManager::RemoveAllDevices()
 }
 
 std::vector<BridgedDeviceManager::DeviceStorage>::iterator
-BridgedDeviceManager::GetDeviceStorageIterator(DeviceInterfaceId deviceInterfaceId)
+BridgedDeviceManager::GetDeviceStorageIterator(const DeviceInterfaceId & deviceInterfaceId)
 {
     return std::find_if(mDeviceEntries.begin(), mDeviceEntries.end(),
                         [deviceInterfaceId](const auto & device) { return device.id == deviceInterfaceId; });

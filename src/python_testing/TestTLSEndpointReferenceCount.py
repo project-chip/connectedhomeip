@@ -44,9 +44,9 @@ and must keep its ReferenceCount when it is re-provisioned with the same Endpoin
 """
 
 from mobly import asserts
-from TC_PAVSTI_Utils import PAVSTIUtils, PushAvServerProcess, SupportedIngestInterface
-from TC_PAVSTTestBase import PAVSTTestBase
-from TC_TLS_Utils import TLSUtils
+from support_modules.pavst_testbase import PAVSTTestBase
+from support_modules.pavsti_utils import PAVSTIUtils, PushAvServerProcess, SupportedIngestInterface
+from support_modules.tls_utils import TLSUtils
 
 import matter.clusters as Clusters
 from matter.interaction_model import Status

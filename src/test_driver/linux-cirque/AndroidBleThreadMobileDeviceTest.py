@@ -412,6 +412,11 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             if deadline is not None and time.monotonic() >= deadline:
                 return
             dev_type = device.get('type', '')
+            if deadline is not None and dev_type == 'android_emulator':
+                # Bounded SIGTERM cleanup already collects emulator logs via
+                # _save_bounded_emulator_logs; skip the unbounded full logcat
+                # dump so ThreadBorderRouter and CHIPEndDevice logs are not starved.
+                continue
             spec = _diag_spec_for_device(dev_type)
             if spec is None:
                 continue
@@ -742,8 +747,8 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
                 comm_ok,
                 'CHIPTool Thread commissioning via REST API failed to complete within timeout',
             )
-        if not comm_ok and not rest_endpoint_available and trigger != 'intent':
-            self.logger.warning('REST commissioning endpoint unavailable; falling back to ADB / UI provisioning')
+        if not comm_ok and not rest_endpoint_available and trigger in ('auto', 'intent'):
+            self.logger.warning('REST commissioning endpoint unavailable; falling back to ADB intent provisioning')
             comm_ok = self._provision_thread_network_via_adb_and_otctl(req_device_id, tbr_dataset=tbr_dataset)
 
         self.assertTrue(comm_ok, 'CHIPTool Thread commissioning failed to complete within timeout')
@@ -752,6 +757,8 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             commissioned=comm_ok,
             toggled=toggle_read.toggle_ok,
             read_verified=toggle_read.read_ok,
+            commissioning_marker_observed=getattr(self, '_commissioning_marker_observed', False),
+            commissioning_error_observed=getattr(self, '_commissioning_error_observed', None),
         )
 
     @staticmethod

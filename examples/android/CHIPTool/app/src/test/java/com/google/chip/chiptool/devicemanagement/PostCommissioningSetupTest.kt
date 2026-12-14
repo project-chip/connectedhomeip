@@ -210,12 +210,12 @@ class PostCommissioningSetupTest {
       )
     )
 
-    // Explicit intent extra overrides the global setting in either direction.
+    // Explicit intent extra overrides the global setting in debuggable builds only.
     assertFalse(
       CHIPToolActivity.shouldShowPostCommissioningDialog(
         wasAutomatedIntent = false,
         intentShowDialogExtra = false,
-        isDebuggable = false,
+        isDebuggable = true,
         skipDialogSettingValue = 0,
       )
     )
@@ -228,7 +228,15 @@ class PostCommissioningSetupTest {
       )
     )
 
-    // Non-debuggable (release) builds always ignore the global opt-out setting.
+    // Non-debuggable (release) builds always ignore both the intent extra and global opt-out.
+    assertTrue(
+      CHIPToolActivity.shouldShowPostCommissioningDialog(
+        wasAutomatedIntent = false,
+        intentShowDialogExtra = false,
+        isDebuggable = false,
+        skipDialogSettingValue = 0,
+      )
+    )
     assertTrue(
       CHIPToolActivity.shouldShowPostCommissioningDialog(
         wasAutomatedIntent = false,
@@ -316,12 +324,30 @@ class PostCommissioningSetupTest {
         isDebuggable = false,
       ),
     )
+    // Automated commissioning intents are ignored on release builds so they cannot clobber
+    // queued pendingNewIntent state.
+    assertEquals(
+      CHIPToolActivity.NewIntentRoute.IGNORE,
+      CHIPToolActivity.classifyNewIntent(
+        action = CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI,
+        openScanExtra = false,
+        isDebuggable = false,
+      ),
+    )
+    assertEquals(
+      CHIPToolActivity.NewIntentRoute.IGNORE,
+      CHIPToolActivity.classifyNewIntent(
+        action = CHIPToolActivity.ACTION_COMMISSION_BLE_THREAD,
+        openScanExtra = false,
+        isDebuggable = false,
+      ),
+    )
     assertEquals(
       CHIPToolActivity.NewIntentRoute.AUTOMATED_COMMISSIONING,
       CHIPToolActivity.classifyNewIntent(
         action = CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI,
         openScanExtra = false,
-        isDebuggable = false,
+        isDebuggable = true,
       ),
     )
     assertEquals(
@@ -461,5 +487,53 @@ class PostCommissioningSetupTest {
     val resetIntent = Mockito.mock(Intent::class.java)
     Mockito.`when`(resetIntent.action).thenReturn(CHIPToolActivity.ACTION_RESET_TO_HOME)
     assertEquals(resetIntent, CHIPToolActivity.persistablePendingIntent(resetIntent))
+  }
+
+  @Test
+  fun testShouldCaptureInitialShowDialogExtraSkipsAutomatedAndExternalIntents() {
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_THREAD
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(NfcAdapter.ACTION_NDEF_DISCOVERED)
+    )
+    assertFalse(CHIPToolActivity.shouldCaptureInitialShowDialogExtra(Intent.ACTION_VIEW))
+    assertTrue(CHIPToolActivity.shouldCaptureInitialShowDialogExtra(null))
+    assertTrue(CHIPToolActivity.shouldCaptureInitialShowDialogExtra(Intent.ACTION_MAIN))
+    assertTrue(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(CHIPToolActivity.ACTION_RESET_TO_HOME)
+    )
+  }
+
+  @Test
+  fun testShouldCaptureInitialShowDialogExtraRespectsOpenScanExtra() {
+    assertTrue(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(Intent.ACTION_VIEW, openScanExtra = true)
+    )
+    assertTrue(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        NfcAdapter.ACTION_NDEF_DISCOVERED,
+        openScanExtra = true,
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_WIFI,
+        openScanExtra = true,
+      )
+    )
+    assertFalse(
+      CHIPToolActivity.shouldCaptureInitialShowDialogExtra(
+        CHIPToolActivity.ACTION_COMMISSION_BLE_THREAD,
+        openScanExtra = true,
+      )
+    )
   }
 }

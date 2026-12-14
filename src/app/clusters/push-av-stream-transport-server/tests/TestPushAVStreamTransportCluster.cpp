@@ -25,6 +25,8 @@
 #include <app/DefaultSafeAttributePersistenceProvider.h>
 #include <app/EventManagement.h>
 #include <app/InteractionModelEngine.h>
+#include <app/MessageDef/EventDataIB.h>
+#include <app/MessageDef/EventReportIB.h>
 #include <app/clusters/push-av-stream-transport-server/MigratePushAvStreamTransportServerStorage.h>
 #include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportCluster.h>
 #include <app/clusters/tls-client-management-server/TLSClientManagementCluster.h>
@@ -54,7 +56,7 @@ using namespace Clusters;
 using namespace Clusters::PushAvStreamTransport;
 
 static uint8_t gDebugEventBuffer[120];
-static uint8_t gInfoEventBuffer[120];
+static uint8_t gInfoEventBuffer[1024];
 static uint8_t gCritEventBuffer[120];
 static CircularEventBuffer gCircularEventBuffer[3];
 
@@ -2579,7 +2581,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(zonesList));
+        updateData.motionZones.SetNonNull(zonesList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2625,7 +2627,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(noSensDecodedList));
+        updateData.motionZones.SetNonNull(noSensDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2669,7 +2671,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(updateDecodedList));
+        updateData.motionZones.SetNonNull(updateDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2716,7 +2718,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::NullNullable);
+        updateData.motionZones.SetNull();
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2933,7 +2935,7 @@ TEST_F(MockEventLoggingNoPerZoneSensitivity, Test_AllocateTransport_UpdateMotion
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(sensDecodedList));
+        updateData.motionZones.SetNonNull(sensDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2969,7 +2971,7 @@ TEST_F(MockEventLoggingNoPerZoneSensitivity, Test_AllocateTransport_UpdateMotion
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(updateDecodedList));
+        updateData.motionZones.SetNonNull(updateDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -3124,22 +3126,234 @@ TEST_F(TestPushAVStreamTransportServerLogic, MigrationTest_LegacyCurrentConnecti
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
-TEST_F(TestPushAVStreamTransportServerLogic, ResolveCMAFSessionNumberPrefersSuppliedNumber)
+namespace {
+
+template <typename DecodableEventType>
+CHIP_ERROR ReadLatestLoggedInfoEvent(EventHeader & outHeader, DecodableEventType & outEvent)
 {
-    // Without a delegate, only a supplied session number can be reported.
-    EXPECT_FALSE(mServer.GetLogic().ResolveCMAFSessionNumber(1, NullOptional).HasValue());
+    TLV::TLVReader reader;
+    CircularEventBufferWrapper bufWrapper;
+    ReturnErrorOnFailure(EventManagement::GetInstance().GetEventReader(reader, PriorityLevel::Info, &bufWrapper));
+
+    bool found = false;
+    while (reader.Next() == CHIP_NO_ERROR)
+    {
+        TLV::TLVReader itemReader(reader);
+        EventReportIB::Parser reportParser;
+        ReturnErrorOnFailure(reportParser.Init(itemReader));
+
+        EventDataIB::Parser dataParser;
+        ReturnErrorOnFailure(reportParser.GetEventData(&dataParser));
+
+        EventHeader header;
+        ReturnErrorOnFailure(dataParser.DecodeEventHeader(header));
+        if (header.mPath.mClusterId == Clusters::PushAvStreamTransport::Id &&
+            header.mPath.mEventId == DecodableEventType::GetEventId())
+        {
+            TLV::TLVReader dataReader;
+            ReturnErrorOnFailure(dataParser.GetData(&dataReader));
+            DecodableEventType candidate;
+            ReturnErrorOnFailure(DataModel::Decode(dataReader, candidate));
+            outEvent  = candidate;
+            outHeader = header;
+            found     = true;
+        }
+    }
+
+    return found ? CHIP_NO_ERROR : CHIP_ERROR_NOT_FOUND;
+}
+
+} // namespace
+
+TEST_F(MockEventLogging, NotifyTransportEventsReportResolvedSessionAndActivationReasonConformance)
+{
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+
+    TransportOptionsDecodableStruct transportOptions;
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID                  = 1;
+    transportOptions.url                            = Span(url.data(), url.size());
+    transportOptions.triggerOptions.triggerType     = TransportTriggerTypeEnum::kContinuous;
+    transportOptions.containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    transportOptions.containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+    transportOptions.expiryTime.ClearValue();
 
     TestPushAVStreamTransportDelegateImpl mockDelegate;
-    mServer.GetLogic().SetDelegate(&mockDelegate);
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(1);
+    ConcreteCommandPath kCommandPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType commandData;
+    commandData.transportOptions = transportOptions;
 
-    // The mock delegate reports connectionID + 2000.
-    Optional<uint64_t> fromDelegate = mServer.GetLogic().ResolveCMAFSessionNumber(1, NullOptional);
-    ASSERT_TRUE(fromDelegate.HasValue());
-    EXPECT_EQ(fromDelegate.Value(), 2001u);
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.SetDelegate(&mockDelegate);
+    mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData), std::nullopt);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), static_cast<size_t>(1));
+    const uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
 
-    Optional<uint64_t> supplied = mServer.GetLogic().ResolveCMAFSessionNumber(1, MakeOptional(static_cast<uint64_t>(7)));
-    ASSERT_TRUE(supplied.HasValue());
-    EXPECT_EQ(supplied.Value(), 7u);
+    // 1. Without a supplied session number, NotifyTransportStarted uses delegate's GetCMAFSessionNumber() (connectionID + 2000)
+    //    and retains ActivationReason when TriggerType == kCommand (rejecting missing ActivationReason for kCommand).
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional),
+              Status::ConstraintError);
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand,
+                                             MakeOptional(TriggerActivationReasonEnum::kUserInitiated)),
+              Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportBegin::DecodableType beginEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, beginEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(beginEvent.connectionID, connectionID);
+        EXPECT_EQ(beginEvent.triggerType, TransportTriggerTypeEnum::kCommand);
+        ASSERT_TRUE(beginEvent.activationReason.HasValue());
+        EXPECT_EQ(beginEvent.activationReason.Value(), TriggerActivationReasonEnum::kUserInitiated);
+        ASSERT_TRUE(beginEvent.containerType.HasValue());
+        EXPECT_EQ(beginEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), static_cast<uint64_t>(connectionID) + 2000u);
+    }
+
+    // 2. With a supplied session number and TriggerType != kCommand, NotifyTransportStarted overrides the delegate's session
+    //    number and omits ActivationReason per Matter spec conformance (TriggerType == Command).
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kMotion,
+                                             MakeOptional(TriggerActivationReasonEnum::kAutomation),
+                                             MakeOptional(static_cast<uint64_t>(7))),
+              Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportBegin::DecodableType beginEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, beginEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(beginEvent.connectionID, connectionID);
+        EXPECT_EQ(beginEvent.triggerType, TransportTriggerTypeEnum::kMotion);
+        EXPECT_FALSE(beginEvent.activationReason.HasValue());
+        ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), 7u);
+    }
+
+    // 3. NotifyTransportStopped uses delegate's session number when omitted, and the supplied session number when provided.
+    EXPECT_EQ(mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kMotion), Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportEnd::DecodableType endEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, endEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(endEvent.connectionID, connectionID);
+        ASSERT_TRUE(endEvent.containerType.HasValue());
+        EXPECT_EQ(endEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), static_cast<uint64_t>(connectionID) + 2000u);
+    }
+
+    EXPECT_EQ(
+        mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kMotion, MakeOptional(static_cast<uint64_t>(7))),
+        Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportEnd::DecodableType endEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, endEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(endEvent.connectionID, connectionID);
+        ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), 7u);
+    }
+}
+
+TEST_F(MockEventLogging, NotifyTransportStoppedAfterDeallocationEmitsSuppliedCMAFSessionNumber)
+{
+    std::string url       = "https://192.168.1.100:554/stream/";
+    std::string trackName = "video";
+
+    CMAFContainerOptionsStruct cmafContainerOptions;
+    cmafContainerOptions.segmentDuration = 1000;
+    cmafContainerOptions.chunkDuration   = 500;
+    cmafContainerOptions.trackName.SetValue(Span(trackName.data(), trackName.size()));
+
+    TransportOptionsDecodableStruct transportOptions;
+    transportOptions.streamUsage = StreamUsageEnum::kAnalysis;
+    transportOptions.videoStreamID.SetValue(1);
+    transportOptions.audioStreamID.SetValue(2);
+    transportOptions.TLSEndpointID              = 1;
+    transportOptions.url                        = Span(url.data(), url.size());
+    transportOptions.triggerOptions.triggerType = TransportTriggerTypeEnum::kCommand;
+    transportOptions.triggerOptions.maxPreRollLen.SetValue(1000);
+    transportOptions.containerOptions.containerType = ContainerFormatEnum::kCmaf;
+    transportOptions.containerOptions.CMAFContainerOptions.SetValue(cmafContainerOptions);
+    transportOptions.expiryTime.ClearValue();
+
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegate tlsClientManagementDelegate;
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(1);
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.SetDelegate(&mockDelegate);
+    mServer.SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
+
+    ConcreteCommandPath allocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+    Commands::AllocatePushTransport::DecodableType allocateData;
+    allocateData.transportOptions = transportOptions;
+    EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(commandHandler, allocatePath, allocateData), std::nullopt);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), static_cast<size_t>(1));
+    const uint16_t connectionID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+
+    ConcreteCommandPath deallocatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::DeallocatePushTransport::Id };
+    Commands::DeallocatePushTransport::DecodableType deallocateData;
+    deallocateData.connectionID = connectionID;
+    EXPECT_EQ(mServer.GetLogic().HandleDeallocatePushTransport(commandHandler, deallocatePath, deallocateData), std::nullopt);
+    ASSERT_TRUE(mServer.GetLogic().mCurrentConnections.empty());
+
+    // Without a supplied CMAFSessionNumber, unknown/removed connections still return NotFound.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional), Status::NotFound);
+    EXPECT_EQ(mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kCommand), Status::NotFound);
+
+    // When a stop notification queued before synchronous deallocation runs afterward with its recorded CMAFSessionNumber,
+    // PushTransportEnd is still logged with that session number.
+    EXPECT_EQ(
+        mServer.NotifyTransportStopped(connectionID, TransportTriggerTypeEnum::kCommand, MakeOptional(static_cast<uint64_t>(3))),
+        Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportEnd::DecodableType endEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, endEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(endEvent.connectionID, connectionID);
+        ASSERT_TRUE(endEvent.containerType.HasValue());
+        EXPECT_EQ(endEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(endEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(endEvent.CMAFSessionNumber.Value(), 3u);
+    }
+
+    // A Command start notification queued before deallocation still requires ActivationReason.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand, NullOptional,
+                                             MakeOptional(static_cast<uint64_t>(3))),
+              Status::ConstraintError);
+
+    // A start notification queued before the deallocation also runs afterward with its recorded CMAFSessionNumber.
+    EXPECT_EQ(mServer.NotifyTransportStarted(connectionID, TransportTriggerTypeEnum::kCommand,
+                                             MakeOptional(TriggerActivationReasonEnum::kUserInitiated),
+                                             MakeOptional(static_cast<uint64_t>(3))),
+              Status::Success);
+    {
+        EventHeader header;
+        Events::PushTransportBegin::DecodableType beginEvent;
+        ASSERT_EQ(ReadLatestLoggedInfoEvent(header, beginEvent), CHIP_NO_ERROR);
+        EXPECT_EQ(beginEvent.connectionID, connectionID);
+        EXPECT_EQ(beginEvent.triggerType, TransportTriggerTypeEnum::kCommand);
+        ASSERT_TRUE(beginEvent.activationReason.HasValue());
+        EXPECT_EQ(beginEvent.activationReason.Value(), TriggerActivationReasonEnum::kUserInitiated);
+        ASSERT_TRUE(beginEvent.containerType.HasValue());
+        EXPECT_EQ(beginEvent.containerType.Value(), ContainerFormatEnum::kCmaf);
+        ASSERT_TRUE(beginEvent.CMAFSessionNumber.HasValue());
+        EXPECT_EQ(beginEvent.CMAFSessionNumber.Value(), 3u);
+    }
 }
 
 } // namespace PushAvStreamTransport

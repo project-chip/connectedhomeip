@@ -181,11 +181,13 @@ public:
         uint8_t mIndex;
     };
 
+    // Without configured storage, returns CHIP_ERROR_INCORRECT_STATE without changing the table.
     CHIP_ERROR Add(const TableEntry & entry);
 
     const TableEntry & GetAt(uint8_t index);
 
     // The iter will be moved to the next item in the table after calling RemoveAt.
+    // Without configured storage, returns CHIP_ERROR_INCORRECT_STATE without changing the table or iterator.
     CHIP_ERROR RemoveAt(Iterator & iter);
 
     // Returns the number of active entries in the binding table.
@@ -235,7 +237,7 @@ private:
     uint8_t mTail = kNextNullIndex;
     uint8_t mSize = 0;
 
-    PersistentStorageDelegate * mStorage;
+    PersistentStorageDelegate * mStorage = nullptr;
     IntrusiveList<Listener, IntrusiveMode::AutoUnlink> mListeners;
 };
 
