@@ -893,8 +893,16 @@ CHIP_ERROR WriteHandler::WriteClusterData(const Access::SubjectDescriptor & aSub
 
         request.writeFlags.Set(DataModel::WriteFlags::kTimed, IsTimedWrite());
 
+        // Do not store a character string that this node could not encode in a later read.
+        aData.SetCharStringValidation(true);
         AttributeValueDecoder decoder(aData, aSubject);
         status = mDataModelProvider->WriteAttribute(request, decoder);
+
+        CHIP_ERROR err = status.GetUnderlyingError();
+        if (err == CHIP_ERROR_INVALID_UTF8 || err == CHIP_ERROR_INVALID_TLV_CHAR_STRING)
+        {
+            status = Status::ConstraintError;
+        }
     }
 
     mLastSuccessfullyWrittenPath = status.IsSuccess() ? std::make_optional(aPath) : std::nullopt;

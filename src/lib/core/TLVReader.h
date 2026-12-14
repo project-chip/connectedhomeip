@@ -491,6 +491,10 @@ public:
      * @retval #CHIP_NO_ERROR              If the method succeeded.
      * @retval #CHIP_ERROR_WRONG_TLV_TYPE  If the current element is not a TLV character string, or
      *                                      the reader is not positioned on an element.
+     * @retval #CHIP_ERROR_INVALID_UTF8    If character string validation is enabled (see
+     *                                      SetCharStringValidation) and the value is not valid UTF-8.
+     * @retval #CHIP_ERROR_INVALID_TLV_CHAR_STRING If character string validation is enabled and the
+     *                                      value, or its textual component before the first IS1, ends with '\0'.
      *
      */
     CHIP_ERROR Get(CharSpan & v) const;
@@ -970,6 +974,16 @@ public:
      */
     void * AppData;
 
+    /**
+     * Enables or disables checking that character strings read through Get(CharSpan &) are valid UTF-8
+     * with no terminating '\0'.
+     * Off by default, so that controllers keep accepting non-conformant strings from deployed devices;
+     * always on when CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ is set.
+     *
+     * Readers created from this one (copy, Init(const TLVReader &), OpenContainer()) inherit the setting.
+     */
+    void SetCharStringValidation(bool enabled) { mValidateCharStrings = enabled; }
+
 protected:
     Tag mElemTag;
     uint64_t mElemLenOrVal;
@@ -983,6 +997,7 @@ protected:
 
 private:
     bool mContainerOpen;
+    bool mValidateCharStrings = false;
 
 protected:
     bool IsContainerOpen() const { return mContainerOpen; }
@@ -990,6 +1005,7 @@ protected:
 
     CHIP_ERROR ReadElement();
     void ClearElementState();
+    bool IsCharStringValidationRequired() const;
     CHIP_ERROR SkipData();
     CHIP_ERROR SkipToEndOfContainer();
     CHIP_ERROR VerifyElement();
