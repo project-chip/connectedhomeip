@@ -1,6 +1,5 @@
-/**
- *
- *    Copyright (c) 2021 Project CHIP Authors
+/*
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -14,24 +13,29 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-/****************************************************************************
- * @file
- * @brief Routines for the Channel plugin, the
- *server implementation of the Channel cluster.
- *******************************************************************************
- ******************************************************************************/
 
 #pragma once
 
-#include "channel-delegate.h"
-#include <app-common/zap-generated/cluster-objects.h>
+#include <app/clusters/channel-server/ChannelCluster.h>
+#include <app/clusters/channel-server/channel-delegate.h>
 
 namespace chip {
 namespace app {
 namespace Clusters {
 namespace Channel {
 
+/// Sets the delegate for the Channel cluster on `endpoint`.
+///
+/// The endpoint must be enabled, otherwise the call is ignored. Calling this from
+/// `emberAfChannelClusterInitCallback` works. The delegate is kept when the endpoint is disabled
+/// and enabled again, and must stay valid until it is replaced or the endpoint is removed.
+/// nullptr clears it.
+///
+/// On ContentApp endpoints, the ContentApp delegate is used instead.
 void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate);
+
+/// Returns the Channel cluster instance on `endpoint`, or nullptr if there is none.
+ChannelCluster * FindClusterOnEndpoint(EndpointId endpoint);
 
 } // namespace Channel
 } // namespace Clusters
