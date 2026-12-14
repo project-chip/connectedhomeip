@@ -275,21 +275,26 @@ protected:
         ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kQueryReceived);
     }
 
-    // Drives ReceiveInit -> ReceiveAccept -> BlockQuery -> BlockEOF.
-    void DriveTransferToBlockEof()
+    // Answers the last BlockQuery with a Block, or with a BlockEOF if isEof is true.
+    void DeliverBlockToDownloader(bool isEof)
     {
-        DriveTransferToFirstBlockQuery();
-
         TransferSession::BlockData blockData;
         blockData.Data   = kSampleBlockData;
         blockData.Length = sizeof(kSampleBlockData);
-        blockData.IsEof  = true;
+        blockData.IsEof  = isEof;
         ASSERT_SUCCESS(mSender.PrepareBlock(blockData));
 
         TransferSession::OutputEvent senderEvent;
         mSender.PollOutput(senderEvent, kNoAdvanceTime);
         ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kMsgToSend);
         DeliverToDownloader(senderEvent);
+    }
+
+    // Drives ReceiveInit -> ReceiveAccept -> BlockQuery -> BlockEOF.
+    void DriveTransferToBlockEof()
+    {
+        DriveTransferToFirstBlockQuery();
+        DeliverBlockToDownloader(/* isEof = */ true);
     }
 
     BDXDownloader mDownloader;
@@ -549,6 +554,21 @@ TEST_F(TestBDXDownloader, StalledTransferIsDetectedAsTimedOut)
 
     // The first check may account for the block query as progress, the next one has none.
     TEMPORARY_RETURN_IGNORED mDownloader.HasTransferTimedOut();
+    EXPECT_TRUE(mDownloader.HasTransferTimedOut());
+}
+
+TEST_F(TestBDXDownloader, BlockReceivedAfterProgressCheckCountsAsProgress)
+{
+    DriveTransferToFirstBlockQuery();
+    EXPECT_FALSE(mDownloader.HasTransferTimedOut());
+
+    // The block arrives after the check that accounted for its query, and the image processor has not requested the next block
+    // by the following check.
+    DeliverBlockToDownloader(/* isEof = */ false);
+    ASSERT_EQ(mImageProcessor.processBlockCount, 1);
+    EXPECT_FALSE(mDownloader.HasTransferTimedOut());
+
+    // No block query follows the block.
     EXPECT_TRUE(mDownloader.HasTransferTimedOut());
 }
 
