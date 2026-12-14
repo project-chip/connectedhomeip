@@ -2,6 +2,25 @@
 
 ## API changes and code migration
 
+### `PushAvStreamTransportServer`
+
+`PushAvStreamTransportServer::Init()` has been removed. Persisted
+`CurrentConnections` loading, removed-fabric pruning, and TLS endpoint reference
+count reconciliation now run inside `PushAvStreamTransportServer::Startup()`.
+
+To migrate existing callers:
+
+-   Remove calls to `PushAvStreamTransportServer::Init()`.
+-   Attach delegates either before `Startup()` (code-driven endpoints;
+    `Startup()` calls `PersistentAttributesLoadedCallback()` and reconciles TLS
+    reference counts) or after `Startup()` (codegen endpoints; `SetDelegate()`
+    calls `PersistentAttributesLoadedCallback()` immediately when already
+    started, and `SetTLSClientManagementDelegate()` reconciles TLS reference
+    counts).
+-   If delegates are attached before `Startup()`, ensure `TLSClientManagement`
+    (and any cluster queried by `PersistentAttributesLoadedCallback()`) starts
+    before `PushAvStreamTransportServer`.
+
 ### `AttributePersistenceProvider`
 
 `AttributePersistenceProvider` was moved to `src/app/persistence` and its
