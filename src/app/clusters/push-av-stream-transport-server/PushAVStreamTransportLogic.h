@@ -194,6 +194,7 @@ public:
     Protocols::InteractionModel::Status
     GeneratePushTransportEndEvent(const uint16_t connectionID, const Optional<uint64_t> cmafSessionNumber = Optional<uint64_t>());
 
+private:
     /**
      * @brief Returns the CMAFSessionNumber to report in a PushTransportBegin or PushTransportEnd event.
      *
@@ -202,8 +203,6 @@ public:
      *         Optional if the delegate cannot provide one.
      */
     Optional<uint64_t> ResolveCMAFSessionNumber(uint16_t connectionID, const Optional<uint64_t> & cmafSessionNumber);
-
-private:
     PushAvStreamTransportDelegate * mDelegate                            = nullptr;
     TLSClientManagementDelegate * mTLSClientManagementDelegate           = nullptr;
     TLSCertificateManagementDelegate * mTLSCertificateManagementDelegate = nullptr;

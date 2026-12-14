@@ -74,6 +74,7 @@ The application supports the following device types (specified via the
 -   `air-quality-sensor-full-simulated`
 -   `air-quality-sensor-simulated`
 -   `ambient-context-sensor`
+-   `basic-video-player`
 -   `battery-storage-simulated`
 -   `bridged-node`
 -   `chime`

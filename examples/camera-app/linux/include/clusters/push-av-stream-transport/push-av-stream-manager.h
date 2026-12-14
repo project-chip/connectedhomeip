@@ -53,6 +53,7 @@ public:
     ~PushAvStreamTransportManager();
 
     void Init();
+    void Shutdown();
     void SetMediaController(MediaController * mediaController);
     void SetCameraDevice(CameraDeviceInterface * cameraDevice);
     void SetPushAvStreamTransportServer(PushAvStreamTransportServer * server) override;
@@ -145,6 +146,12 @@ private:
     std::vector<std::vector<uint8_t>> mBufferIntermediateCerts;
 
     CHIP_ERROR IsAnyPrivacyModeActive(bool & isActive);
+
+    Protocols::InteractionModel::Status CreatePushTransport(const TransportOptionsStruct & transportOptions,
+                                                            const uint16_t connectionID, FabricIndex accessingFabricIndex,
+                                                            bool isRestored);
+
+    void ApplyMotionZoneOptions(PushAVTransport & transport, const TransportOptionsStruct & transportOptions);
 
     /// Applies new transport options to a runtime transport, without changing its certificates.
     Protocols::InteractionModel::Status ApplyTransportOptions(const uint16_t connectionID,
