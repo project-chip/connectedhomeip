@@ -1758,7 +1758,6 @@ TEST_F(MockEventLogging, Test_AllocateTransport_SetTransportStatus_ManuallyTrigg
     mServer.GetLogic().HandleManuallyTriggerTransport(triggerCommandHandler, kTriggerCommandPath, triggerCommandData);
 }
 
-
 } // namespace PushAvStreamTransport
 } // namespace Clusters
 } // namespace app

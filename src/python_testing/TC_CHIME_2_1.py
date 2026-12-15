@@ -20,7 +20,7 @@
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
 #   run1:
-##     app: ${ALL_DEVICES_APP}
+# app: ${ALL_DEVICES_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --device chime
 #     script-args: >
 #       --storage-path admin_storage.json

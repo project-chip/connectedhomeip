@@ -42,8 +42,8 @@ namespace {
 using namespace chip::app::Clusters::PushAvStreamTransport::Commands;
 
 constexpr DataModel::AcceptedCommandEntry kAcceptedCommands[] = {
-    AllocatePushTransport::kMetadataEntry,   DeallocatePushTransport::kMetadataEntry,  ModifyPushTransport::kMetadataEntry,
-    SetTransportStatus::kMetadataEntry,      ManuallyTriggerTransport::kMetadataEntry, FindTransport::kMetadataEntry,
+    AllocatePushTransport::kMetadataEntry, DeallocatePushTransport::kMetadataEntry,  ModifyPushTransport::kMetadataEntry,
+    SetTransportStatus::kMetadataEntry,    ManuallyTriggerTransport::kMetadataEntry, FindTransport::kMetadataEntry,
 };
 
 constexpr CommandId kGeneratedCommands[] = {
