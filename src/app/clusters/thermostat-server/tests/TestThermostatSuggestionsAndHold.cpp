@@ -324,7 +324,10 @@ TEST_F(ThermostatTestFixture, TestFollowingSuggestionActivatesPresetAndGenerates
 
     auto event = tester.GetNextGeneratedEvent();
     ASSERT_TRUE(event.has_value());
-    EXPECT_EQ(event.value().eventOptions.mPath.mEventId, Events::ActivePresetChange::Id);
+    if (event.has_value())
+    {
+        EXPECT_EQ(event.value().eventOptions.mPath.mEventId, Events::ActivePresetChange::Id);
+    }
 }
 
 TEST_F(ThermostatTestFixture, TestQueuedSuggestionBecomesCurrentAtItsEffectiveTime)
@@ -354,7 +357,7 @@ TEST_F(ThermostatTestFixture, TestQueuedSuggestionBecomesCurrentAtItsEffectiveTi
 
     EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
     ASSERT_FALSE(current.IsNull());
-    EXPECT_EQ(current.Value().uniqueID, *uniqueID);
+    EXPECT_EQ(std::make_optional(current.Value().uniqueID), uniqueID);
     EXPECT_TRUE(ActivePresetIs(mPresetsDelegate, ByteSpan(kHandleA)));
 }
 
@@ -525,7 +528,10 @@ TEST_F(ThermostatTestFixture, TestRemovingAPresetRemovesTheSuggestionsThatUseIt)
     auto result     = tester.Invoke(req);
     ASSERT_TRUE(result.IsSuccess());
     ASSERT_TRUE(result.response.has_value());
-    EXPECT_EQ(result.response.value().statusCode, to_underlying(Status::Success));
+    if (result.response.has_value())
+    {
+        EXPECT_EQ(result.response.value().statusCode, to_underlying(Status::Success));
+    }
     ASSERT_EQ(mPresetsDelegate.mPresets.size(), 1u);
 
     EXPECT_TRUE(mSuggestionsDelegate.mSuggestions.empty());
