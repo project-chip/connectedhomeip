@@ -152,4 +152,3 @@ void AppTask::DispatchEvent(AppEvent * aEvent)
         ESP_LOGI(TAG, "Event received with no handler. Dropping event.");
     }
 }
-
