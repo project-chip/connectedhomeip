@@ -640,17 +640,13 @@ MTR_DIRECT_MEMBERS
     _controllerBeingStarted = controller;
     os_unfair_lock_unlock(&_controllersLock);
 
-    BOOL ok = [controller startup:params];
+    BOOL ok = [controller startup:params error:error];
 
     os_unfair_lock_lock(&_controllersLock);
     _controllerBeingStarted = nil;
     os_unfair_lock_unlock(&_controllersLock);
 
     if (ok == NO) {
-        // TODO: get error from controller's startup.
-        if (error != nil) {
-            *error = [MTRError errorForCHIPErrorCode:CHIP_ERROR_INTERNAL];
-        }
         return nil;
     }
 
