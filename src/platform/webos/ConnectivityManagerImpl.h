@@ -237,6 +237,8 @@ private:
     uint16_t mApFreq;
     CHIP_ERROR _WiFiPAFPublish(WiFiPAFAdvertiseParam & args);
     CHIP_ERROR _WiFiPAFCancelPublish(uint32_t PublishId);
+    /** As _WiFiPAFCancelPublish(), for callers that already hold mWpaSupplicantMutex. */
+    CHIP_ERROR CancelPublishLocked(uint32_t PublishId) CHIP_REQUIRES(mWpaSupplicantMutex);
     bool _WiFiPAFResourceAvailable() { return mPafChannelAvailable; };
     // The resource checking is needed right before sending data packets that they are initialized and connected.
     bool mPafChannelAvailable = true;
