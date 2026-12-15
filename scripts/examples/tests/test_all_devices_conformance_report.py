@@ -174,8 +174,13 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual(device, "on-off-light")
         self.assertEqual(status, "INVALID")
         self.assertEqual(error_count, 1)
-        self.assertIn("Test didn't complete. Possible timeout or crash. Last log lines:\n", summary)
-        self.assertIn("Final result: FAIL", summary)
+        self.assertEqual(
+            summary,
+            "Test didn't complete. Possible timeout or crash. Last log lines:\n"
+            "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+            "run_python_test.py --app all-devices-app\n"
+            "Final result: FAIL",
+        )
 
     def test_renders_endpoint_id_feature_and_event_location_tags(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
