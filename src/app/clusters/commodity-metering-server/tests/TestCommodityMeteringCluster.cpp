@@ -226,3 +226,60 @@ TEST_F(TestCommodityMeteringCluster, MeteredQuantityTest)
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
+
+TEST_F(TestCommodityMeteringCluster, MeteredQuantityReplaceTest)
+{
+    CommodityMeteringCluster cluster(kRootEndpointId);
+    ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
+    ASSERT_SUCCESS(cluster.SetMaximumMeteredQuantities(DataModel::MakeNullable<uint16_t>(2)));
+
+    uint32_t ids[]                               = { 1011, 1012 };
+    Structs::MeteredQuantityStruct::Type first[] = {
+        { .tariffComponentIDs = DataModel::List<const uint32_t>(ids, MATTER_ARRAY_SIZE(ids)), .quantity = 42 },
+    };
+    ASSERT_SUCCESS(
+        cluster.SetMeteredQuantity(DataModel::MakeNullable(DataModel::List<Structs::MeteredQuantityStruct::Type>(first))));
+
+    // The cluster stores a copy, so changing the source array must not change the attribute.
+    ids[0] = 9999;
+
+    MeteredQuantity::TypeInfo::DecodableType readList;
+    ASSERT_SUCCESS(tester.ReadAttribute(MeteredQuantity::Id, readList));
+    ASSERT_FALSE(readList.IsNull());
+    {
+        auto it = readList.Value().begin();
+        ASSERT_TRUE(it.Next());
+        EXPECT_EQ(it.GetValue().quantity, 42);
+        auto idIt = it.GetValue().tariffComponentIDs.begin();
+        ASSERT_TRUE(idIt.Next());
+        EXPECT_EQ(idIt.GetValue(), 1011u);
+        ASSERT_TRUE(idIt.Next());
+        EXPECT_EQ(idIt.GetValue(), 1012u);
+        EXPECT_FALSE(idIt.Next());
+        EXPECT_FALSE(it.Next());
+    }
+
+    static constexpr uint32_t kOtherIds[]         = { 2021 };
+    Structs::MeteredQuantityStruct::Type second[] = {
+        { .tariffComponentIDs = DataModel::List<const uint32_t>(kOtherIds, MATTER_ARRAY_SIZE(kOtherIds)), .quantity = 1 },
+        { .tariffComponentIDs = DataModel::List<const uint32_t>(), .quantity = 2 },
+    };
+    tester.GetDirtyList().clear();
+    ASSERT_SUCCESS(
+        cluster.SetMeteredQuantity(DataModel::MakeNullable(DataModel::List<Structs::MeteredQuantityStruct::Type>(second))));
+    EXPECT_TRUE(tester.IsAttributeDirty(MeteredQuantity::Id));
+
+    ASSERT_SUCCESS(tester.ReadAttribute(MeteredQuantity::Id, readList));
+    ASSERT_FALSE(readList.IsNull());
+    {
+        auto it = readList.Value().begin();
+        ASSERT_TRUE(it.Next());
+        EXPECT_EQ(it.GetValue().quantity, 1);
+        ASSERT_TRUE(it.Next());
+        EXPECT_EQ(it.GetValue().quantity, 2);
+        EXPECT_FALSE(it.Next());
+    }
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}

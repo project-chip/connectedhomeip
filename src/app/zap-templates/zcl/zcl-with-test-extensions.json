@@ -410,7 +410,8 @@
             "MeteredQuantityTimestamp",
             "TariffUnit",
             "MaximumMeteredQuantities",
-            "ClusterRevision"
+            "ClusterRevision",
+            "FeatureMap"
         ],
         "Descriptor": [
             "ClusterRevision",

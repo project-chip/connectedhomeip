@@ -22,16 +22,12 @@
 #include <limits>
 
 #include <app/server-cluster/AttributeListBuilder.h>
-#include <clusters/CommodityMetering/Metadata.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
 
 using namespace chip;
 using namespace chip::app;
-using namespace chip::app::DataModel;
 using namespace chip::app::Clusters;
-using namespace chip::app::Clusters::Globals;
-using namespace chip::app::Clusters::CommodityMetering;
 using namespace chip::app::Clusters::CommodityMetering::Attributes;
 using chip::Protocols::InteractionModel::Status;
 
@@ -137,6 +133,32 @@ CHIP_ERROR CopyMeteredQuantityEntry(const CommodityMetering::Structs::MeteredQua
                                       kMaxTariffComponentIDsPerMeteredQuantityEntry);
 }
 
+CHIP_ERROR CopyMeteredQuantityList(const DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type> & src,
+                                   DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type> & dest)
+{
+    dest = DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>();
+    VerifyOrReturnError(!src.empty(), CHIP_NO_ERROR);
+
+    Platform::ScopedMemoryBuffer<CommodityMetering::Structs::MeteredQuantityStruct::Type> buffer;
+    VerifyOrReturnError(buffer.Calloc(src.size()).Get() != nullptr, CHIP_ERROR_NO_MEMORY);
+
+    for (size_t idx = 0; idx < src.size(); idx++)
+    {
+        CHIP_ERROR err = CopyMeteredQuantityEntry(src[idx], buffer[idx]);
+        if (err != CHIP_NO_ERROR)
+        {
+            for (size_t cleanupIdx = 0; cleanupIdx < idx; cleanupIdx++)
+            {
+                CleanUpIDs(buffer[cleanupIdx].tariffComponentIDs);
+            }
+            return err;
+        }
+    }
+
+    dest = DataModel::List(buffer.Release(), src.size());
+    return CHIP_NO_ERROR;
+}
+
 } // namespace
 
 namespace chip::app::Clusters {
@@ -161,55 +183,22 @@ CHIP_ERROR CommodityMeteringCluster::SetMeteredQuantity(
         return CHIP_NO_ERROR;
     }
 
-    if (newValue.IsNull())
-    {
-        if (!mMeteredQuantity.IsNull())
-        {
-            CleanupMeteredQuantityData(mMeteredQuantity.Value());
-        }
-        mMeteredQuantity.SetNull();
-    }
-    else
+    DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> copy;
+    if (!newValue.IsNull())
     {
         VerifyOrReturnError(!mMaximumMeteredQuantities.IsNull(), CHIP_ERROR_INCORRECT_STATE);
+        VerifyOrReturnError(newValue.Value().size() <= mMaximumMeteredQuantities.Value(), CHIP_ERROR_INVALID_LIST_LENGTH);
 
-        size_t len = newValue.Value().size();
-        VerifyOrReturnError(len <= mMaximumMeteredQuantities.Value(), CHIP_ERROR_INVALID_LIST_LENGTH);
-
-        if (len == 0)
-        {
-            if (!mMeteredQuantity.IsNull())
-            {
-                CleanupMeteredQuantityData(mMeteredQuantity.Value());
-            }
-            mMeteredQuantity = MakeNullable(DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>());
-        }
-        else
-        {
-            Platform::ScopedMemoryBuffer<CommodityMetering::Structs::MeteredQuantityStruct::Type> buffer;
-            VerifyOrReturnError(buffer.Calloc(len).Get() != nullptr, CHIP_ERROR_NO_MEMORY);
-
-            for (size_t idx = 0; idx < len; idx++)
-            {
-                CHIP_ERROR err = CopyMeteredQuantityEntry(newValue.Value()[idx], buffer[idx]);
-                if (err != CHIP_NO_ERROR)
-                {
-                    for (size_t cleanupIdx = 0; cleanupIdx < idx; cleanupIdx++)
-                    {
-                        CleanUpIDs(buffer[cleanupIdx].tariffComponentIDs);
-                    }
-                    buffer.Free();
-                    return err;
-                }
-            }
-
-            if (!mMeteredQuantity.IsNull())
-            {
-                CleanupMeteredQuantityData(mMeteredQuantity.Value());
-            }
-            mMeteredQuantity = MakeNullable(DataModel::List(buffer.Release(), len));
-        }
+        DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type> list;
+        ReturnErrorOnFailure(CopyMeteredQuantityList(newValue.Value(), list));
+        copy.SetNonNull(list);
     }
+
+    if (!mMeteredQuantity.IsNull())
+    {
+        CleanupMeteredQuantityData(mMeteredQuantity.Value());
+    }
+    mMeteredQuantity = copy;
 
     NotifyAttributeChanged(MeteredQuantity::Id);
     return CHIP_NO_ERROR;

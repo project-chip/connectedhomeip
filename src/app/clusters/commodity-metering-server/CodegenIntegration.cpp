@@ -103,6 +103,5 @@ CHIP_ERROR Instance::SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t> v
 void MatterCommodityMeteringClusterInitCallback(EndpointId) {}
 void MatterCommodityMeteringClusterShutdownCallback(EndpointId, MatterClusterShutdownType) {}
 
-// Legacy callback stubs
 void MatterCommodityMeteringPluginServerInitCallback() {}
 void MatterCommodityMeteringPluginServerShutdownCallback() {}
