@@ -111,16 +111,53 @@ int64_t CaptureSteadyTimeNs(GstElement * element, const GstSegment * segment, Gs
     return steadyNow - ((now > captured) ? static_cast<int64_t>(now - captured) : 0);
 }
 
+// Identifies the GstReferenceTimestampMeta that carries a video frame's capture time (CaptureSteadyTimeNs) past videorate.
+// videorate can send a frame it holds again with a later PTS, so after it the PTS no longer gives the capture time. The
+// meta is copied with the buffer, including onto those repeats and through the encoders.
+GstCaps * CaptureTimeMetaCaps()
+{
+    static GstCaps * const kCaps = [] {
+        GstCaps * caps = gst_caps_new_empty_simple("timestamp/x-chip-capture-steady-time");
+        GST_MINI_OBJECT_FLAG_SET(caps, GST_MINI_OBJECT_FLAG_MAY_BE_LEAKED);
+        return caps;
+    }();
+    return kCaps;
+}
+
+std::optional<int64_t> StampedCaptureSteadyTimeNs(GstBuffer * buffer)
+{
+    GstReferenceTimestampMeta * meta = gst_buffer_get_reference_timestamp_meta(buffer, CaptureTimeMetaCaps());
+    if (meta == nullptr)
+    {
+        return std::nullopt;
+    }
+    return static_cast<int64_t>(meta->timestamp);
+}
+
 int64_t SampleCaptureSteadyTimeNs(GstAppSink * appsink, GstSample * sample)
 {
     GstBuffer * buffer = gst_sample_get_buffer(sample);
+    if (buffer != nullptr)
+    {
+        std::optional<int64_t> stamped = StampedCaptureSteadyTimeNs(buffer);
+        if (stamped.has_value())
+        {
+            return *stamped;
+        }
+    }
     return CaptureSteadyTimeNs(GST_ELEMENT(appsink), gst_sample_get_segment(sample),
                                (buffer != nullptr) ? GST_BUFFER_PTS(buffer) : GST_CLOCK_TIME_NONE);
 }
 
-// The capture time of a raw buffer arriving on pad, from the pad's current segment.
+// The capture time of a raw buffer arriving on pad: the stamped capture time if it has one, otherwise from its PTS and the
+// pad's current segment.
 int64_t PadBufferCaptureSteadyTimeNs(GstPad * pad, GstBuffer * buffer)
 {
+    std::optional<int64_t> stamped = StampedCaptureSteadyTimeNs(buffer);
+    if (stamped.has_value())
+    {
+        return *stamped;
+    }
     GstEvent * segmentEvent    = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
     const GstSegment * segment = nullptr;
     if (segmentEvent != nullptr)
@@ -133,6 +170,32 @@ int64_t PadBufferCaptureSteadyTimeNs(GstPad * pad, GstBuffer * buffer)
         gst_event_unref(segmentEvent);
     }
     return captured;
+}
+
+GstPadProbeReturn OnStampCaptureTimeProbe(GstPad * pad, GstPadProbeInfo * info, gpointer)
+{
+    GstBuffer * buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (buffer == nullptr)
+    {
+        return GST_PAD_PROBE_OK;
+    }
+    const int64_t captured        = PadBufferCaptureSteadyTimeNs(pad, buffer);
+    buffer                        = gst_buffer_make_writable(buffer);
+    GST_PAD_PROBE_INFO_DATA(info) = buffer;
+    gst_buffer_add_reference_timestamp_meta(buffer, CaptureTimeMetaCaps(), static_cast<GstClockTime>(captured),
+                                            GST_CLOCK_TIME_NONE);
+    return GST_PAD_PROBE_OK;
+}
+
+// Stamps each frame entering videorate with its capture time, while its PTS still gives it.
+void AttachCaptureTimeStampProbe(GstElement * videorate)
+{
+    GstPad * sinkPad = gst_element_get_static_pad(videorate, "sink");
+    if (sinkPad != nullptr)
+    {
+        gst_pad_add_probe(sinkPad, GST_PAD_PROBE_TYPE_BUFFER, OnStampCaptureTimeProbe, nullptr, nullptr);
+        gst_object_unref(sinkPad);
+    }
 }
 
 GQuark GetPrivacyGenQuark()
@@ -1131,6 +1194,7 @@ GstElement * CameraDevice::CreateSnapshotBranchBin(uint16_t streamID, int width,
         return nullptr;
     }
 
+    AttachCaptureTimeStampProbe(videorate);
     AttachEncoderPrivacyMaskProbes(jpegenc, this, /* forceKeyframeOnChange = */ false);
 
     GstPad * queueSinkPad = gst_element_get_static_pad(queue, "sink");
@@ -1211,6 +1275,7 @@ GstElement * CameraDevice::CreateVideoBranchBin(uint16_t streamID, int width, in
         return nullptr;
     }
 
+    AttachCaptureTimeStampProbe(videorate);
     AttachEncoderPrivacyMaskProbes(x264enc, this, /* forceKeyframeOnChange = */ true);
 
     GstPad * queueSinkPad = gst_element_get_static_pad(queue, "sink");
