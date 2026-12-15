@@ -6032,7 +6032,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -6078,8 +6077,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -6108,23 +6106,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -6495,7 +6476,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -6541,8 +6521,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -6571,23 +6550,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -6633,7 +6595,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -6679,8 +6640,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -6709,23 +6669,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -6874,7 +6817,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -6920,8 +6862,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -6950,23 +6891,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -7012,7 +6936,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -7058,8 +6981,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -7088,23 +7010,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -7376,7 +7281,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -7422,8 +7326,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -7452,23 +7355,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -7879,7 +7765,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -10772,7 +10657,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -10818,8 +10702,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -10848,23 +10731,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -10910,7 +10776,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -10956,8 +10821,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -10986,23 +10850,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }
@@ -11048,7 +10895,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedModes(0L),
             CurrentMode(1L),
-            CoreModeTags(4L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -11094,8 +10940,7 @@ public class ClusterIDMapping {
         }
 
         public enum Command {
-            ChangeToMode(0L),
-            ChangeToModeByCoreTag(2L),;
+            ChangeToMode(0L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -11124,23 +10969,6 @@ public class ClusterIDMapping {
                     }
                     public static ChangeToModeCommandField value(int id) throws NoSuchFieldError {
                         for (ChangeToModeCommandField field : ChangeToModeCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum ChangeToModeByCoreTagCommandField {NewModeTag(0),;
-                    private final int id;
-                    ChangeToModeByCoreTagCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ChangeToModeByCoreTagCommandField value(int id) throws NoSuchFieldError {
-                        for (ChangeToModeByCoreTagCommandField field : ChangeToModeByCoreTagCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }

@@ -116,6 +116,7 @@ static auto __attribute__((unused)) EnsureKnownEnumValue(PushAvStreamTransport::
     case EnumType::kAutomation:
     case EnumType::kEmergency:
     case EnumType::kDoorbellPressed:
+    case EnumType::kAmbientContext:
         return val;
     default:
         return EnumType::kUnknownEnumValue;
