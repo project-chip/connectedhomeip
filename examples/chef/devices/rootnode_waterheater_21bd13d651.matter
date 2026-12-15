@@ -1579,10 +1579,6 @@ cluster WaterHeaterMode = 158 {
     kTimed = 16386;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -1596,7 +1592,6 @@ cluster WaterHeaterMode = 158 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1612,14 +1607,8 @@ cluster WaterHeaterMode = 158 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** An interface for configuring and controlling the functionality of a thermostat. */
