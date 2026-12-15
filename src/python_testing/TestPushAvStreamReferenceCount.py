@@ -47,6 +47,7 @@ VideoStreamDeallocate and AudioStreamDeallocate fail with INVALID_IN_STATE while
 so another fabric cannot remove a stream out from under a running upload.
 """
 
+import dataclasses
 import logging
 
 from mobly import asserts
@@ -121,28 +122,30 @@ class TestPushAvStreamReferenceCount(MatterTestCommissionedDevice, PAVSTTestBase
                 asserts.assert_equal(e.status, Status.InvalidInState,
                                      f"{type(cmd).__name__} on a stream in use should fail with INVALID_IN_STATE")
 
-    def transport_options(self, url: str, videoStreamID: int, audioStreamID: int, useStreamLists: bool) -> dict:
-        options = {
-            "streamUsage": Globals.Enums.StreamUsageEnum.kRecording,
-            "TLSEndpointID": self.tlsEndpointId,
-            "url": url,
-            "triggerOptions": {"triggerType": pavst.Enums.TransportTriggerTypeEnum.kContinuous},
-            "ingestMethod": pavst.Enums.IngestMethodsEnum.kCMAFIngest,
-            "containerOptions": {
-                "containerType": pavst.Enums.ContainerFormatEnum.kCmaf,
-                "CMAFContainerOptions": {"CMAFInterface": pavst.Enums.CMAFInterfaceEnum.kInterface1, "chunkDuration": 4,
-                                         "segmentDuration": 4000, "sessionGroup": 3, "trackName": "media"},
-            },
-        }
+    def transport_options(self, url: str, videoStreamID: int, audioStreamID: int,
+                          useStreamLists: bool) -> pavst.Structs.TransportOptionsStruct:
+        options = pavst.Structs.TransportOptionsStruct(
+            streamUsage=Globals.Enums.StreamUsageEnum.kRecording,
+            TLSEndpointID=self.tlsEndpointId,
+            url=url,
+            triggerOptions=pavst.Structs.TransportTriggerOptionsStruct(
+                triggerType=pavst.Enums.TransportTriggerTypeEnum.kContinuous),
+            ingestMethod=pavst.Enums.IngestMethodsEnum.kCMAFIngest,
+            containerOptions=pavst.Structs.ContainerOptionsStruct(
+                containerType=pavst.Enums.ContainerFormatEnum.kCmaf,
+                CMAFContainerOptions=pavst.Structs.CMAFContainerOptionsStruct(
+                    CMAFInterface=pavst.Enums.CMAFInterfaceEnum.kInterface1, chunkDuration=4, segmentDuration=4000,
+                    sessionGroup=3, trackName="media")),
+        )
         if useStreamLists:
-            options["videoStreams"] = [{"videoStreamID": videoStreamID, "videoStreamName": "video"}]
-            options["audioStreams"] = [{"audioStreamID": audioStreamID, "audioStreamName": "audio"}]
+            options.videoStreams = [pavst.Structs.VideoStreamStruct(videoStreamID=videoStreamID, videoStreamName="video")]
+            options.audioStreams = [pavst.Structs.AudioStreamStruct(audioStreamID=audioStreamID, audioStreamName="audio")]
         else:
-            options["videoStreamID"] = videoStreamID
-            options["audioStreamID"] = audioStreamID
+            options.videoStreamID = videoStreamID
+            options.audioStreamID = audioStreamID
         return options
 
-    async def allocate_transport(self, options: dict) -> int:
+    async def allocate_transport(self, options: pavst.Structs.TransportOptionsStruct) -> int:
         response = await self.send_single_cmd(endpoint=self.get_endpoint(),
                                               cmd=pavst.Commands.AllocatePushTransport(transportOptions=options))
         return response.transportConfiguration.connectionID
@@ -187,7 +190,7 @@ class TestPushAvStreamReferenceCount(MatterTestCommissionedDevice, PAVSTTestBase
         await self.assert_reference_counts(videoStreamID, audioStreamID, 2, "after modifying a transport")
 
         log.info("Modifying a transport to drop its audio stream releases only the audio stream's count")
-        videoOnlyOptions = {k: v for k, v in listOptions.items() if k != "audioStreams"}
+        videoOnlyOptions = dataclasses.replace(listOptions, audioStreams=None)
         await self.send_single_cmd(endpoint=endpoint,
                                    cmd=pavst.Commands.ModifyPushTransport(connectionID=secondID, transportOptions=videoOnlyOptions))
         video, audio = await self.read_reference_counts(videoStreamID, audioStreamID)
