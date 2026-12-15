@@ -199,7 +199,8 @@ camera-app.
         stream privacy covers LiveView. A paused transport ends its current
         clip, delivers nothing and keeps its TransportStatus. When it resumes,
         media buffered while it was paused is not delivered, including as
-        pre-roll.
+        pre-roll. A transport allocated after a privacy mode turns off does not
+        receive media buffered before then as pre-roll.
 
 -   **`ZoneManager`:**
 

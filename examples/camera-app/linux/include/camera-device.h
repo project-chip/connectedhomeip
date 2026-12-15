@@ -33,6 +33,7 @@
 #include <gst/gst.h>
 #include <map>
 #include <mutex>
+#include <optional>
 
 #define STREAM_GST_DEST_IP "127.0.0.1"
 #define VIDEO_STREAM_GST_DEST_PORT 5000
@@ -353,12 +354,11 @@ public:
 
     CameraError ClearPrivacyZones() override;
 
-    bool ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration = nullptr);
-
-    // True if media captured at captureSteadyTimeNs (steady clock, nanoseconds) was captured before the last privacy mode
-    // turned off. Once a privacy mode has turned off, media whose capture time is unknown (0) is treated as captured before
-    // then, since it cannot be shown to be from after.
-    bool CapturedBeforePrivacyEnded(int64_t captureSteadyTimeNs) const;
+    // Masks the privacy zones on a raw I420 frame captured at captureSteadyTimeNs and sets outGeneration to the privacy zone
+    // generation the frame was masked for. If the frame was captured before the last privacy mode turned off, leaves it
+    // unmasked and outGeneration empty; the frame must then be dropped. Returns false if the mask could not be applied.
+    bool ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, int64_t captureSteadyTimeNs,
+                                      std::optional<uint64_t> & outGeneration);
 
     uint64_t GetPrivacyZoneGeneration() const;
 
@@ -502,10 +502,13 @@ private:
 
     // Called when a privacy mode turns off, before any transport resumes. Media captured before then, including media still
     // in a queue or an encoder, is dropped before it reaches the media controller, so nothing captured during privacy is
-    // delivered after a transport resumes.
+    // delivered after a transport resumes. Media already buffered for pre-roll is not delivered to a transport registered
+    // after this call.
     void DropMediaCapturedDuringPrivacy();
 
-    // Caller holds mPrivacyZonesMutex.
+    // True if media captured at captureSteadyTimeNs (steady clock, nanoseconds) was captured before the last privacy mode
+    // turned off. Once a privacy mode has turned off, media whose capture time is unknown (0) is treated as captured before
+    // then, since it cannot be shown to be from after. Caller holds mPrivacyZonesMutex.
     bool CapturedBeforePrivacyEndedLocked(int64_t captureSteadyTimeNs) const;
 
     mutable std::mutex mPrivacyZonesMutex;

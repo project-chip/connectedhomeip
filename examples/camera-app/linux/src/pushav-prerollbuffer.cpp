@@ -136,7 +136,8 @@ void PreRollBuffer::RegisterTransportToBuffer(BufferSink * sink, const std::unor
 {
     std::lock_guard<std::mutex> lock(mBufferMutex);
     ChipLogProgress(Camera, "Registering transport to buffer %p", sink);
-    mSinkSubscriptions[sink] = streamKeys;
+    sink->firstDeliverableSequence = mFirstSequenceForNewSinks;
+    mSinkSubscriptions[sink]       = streamKeys;
 }
 
 void PreRollBuffer::DeregisterTransportFromBuffer(BufferSink * sink)
@@ -162,6 +163,12 @@ void PreRollBuffer::DropBufferedFrames(BufferSink * sink)
     {
         sink->firstDeliverableSequence = mNextFrameSequence;
     }
+}
+
+void PreRollBuffer::DropBufferedFramesForNewSinks()
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    mFirstSequenceForNewSinks = mNextFrameSequence;
 }
 
 int64_t PreRollBuffer::ResetSinkState(BufferSink * sink)

@@ -58,6 +58,8 @@ public:
     int64_t ResetSinkState(BufferSink * sink);
     // Frames buffered before this call are never delivered to the sink, including after ResetSinkState().
     void DropBufferedFrames(BufferSink * sink);
+    // Frames buffered before this call are never delivered to a sink registered after it.
+    void DropBufferedFramesForNewSinks();
     void ClearVideoBuffers()
     {
         std::lock_guard<std::mutex> lock(mBufferMutex);
@@ -91,7 +93,8 @@ private:
 
     size_t mMaxTotalBytes;
     size_t mContentBufferSize;
-    uint64_t mNextFrameSequence = 0;
+    uint64_t mNextFrameSequence        = 0;
+    uint64_t mFirstSequenceForNewSinks = 0;
 
     std::unordered_map<std::string, std::deque<std::shared_ptr<PreRollFrame>>> mBuffers;
     std::unordered_map<BufferSink *, std::unordered_set<std::string>> mSinkSubscriptions;

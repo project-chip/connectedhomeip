@@ -169,22 +169,23 @@ GstPadProbeReturn OnEncoderPrivacySinkProbe(GstPad * pad, GstPadProbeInfo * info
         return GST_PAD_PROBE_OK;
     }
 
-    // A frame captured during privacy is dropped before it is encoded, so the keyframe forced when privacy ends is encoded
-    // from a frame that is delivered.
-    if ((*holder)->device->CapturedBeforePrivacyEnded(PadBufferCaptureSteadyTimeNs(pad, buffer)))
-    {
-        return GST_PAD_PROBE_DROP;
-    }
+    const int64_t captureSteadyTimeNs = PadBufferCaptureSteadyTimeNs(pad, buffer);
+    buffer                            = gst_buffer_make_writable(buffer);
+    GST_PAD_PROBE_INFO_DATA(info)     = buffer;
 
-    buffer                        = gst_buffer_make_writable(buffer);
-    GST_PAD_PROBE_INFO_DATA(info) = buffer;
-
-    uint64_t appliedGen = 0;
-    if (!(*holder)->device->ApplyPrivacyMaskToI420Buffer(pad, buffer, &appliedGen))
+    std::optional<uint64_t> maskedGen;
+    if (!(*holder)->device->ApplyPrivacyMaskToI420Buffer(pad, buffer, captureSteadyTimeNs, maskedGen))
     {
         LogPrivacyMaskFailureOnce();
         return GST_PAD_PROBE_DROP;
     }
+    // A frame captured during privacy is dropped before it is encoded, so the keyframe forced when privacy ends is encoded
+    // from a frame that is delivered.
+    if (!maskedGen.has_value())
+    {
+        return GST_PAD_PROBE_DROP;
+    }
+    const uint64_t appliedGen = *maskedGen;
 
     const uint64_t prevGen = (*holder)->prevSeenGen.exchange(appliedGen, std::memory_order_acq_rel);
     (*holder)->lastAppliedGen.store(appliedGen, std::memory_order_release);
@@ -2503,7 +2504,7 @@ CameraError CameraDevice::SetHDRMode(bool hdrMode)
 CameraError CameraDevice::SetHardPrivacyMode(bool hardPrivacyMode)
 {
     ChipLogProgress(Camera, "SetHardPrivacyMode: Setting hard privacy mode to %s", hardPrivacyMode ? "true" : "false");
-    if (mHardPrivacyModeOn && !hardPrivacyMode)
+    if (!hardPrivacyMode)
     {
         DropMediaCapturedDuringPrivacy();
     }
@@ -2547,7 +2548,7 @@ CameraError CameraDevice::SetViewport(VideoStream & stream,
 
 CameraError CameraDevice::SetSoftRecordingPrivacyModeEnabled(bool softRecordingPrivacyMode)
 {
-    if (mSoftRecordingPrivacyModeEnabled && !softRecordingPrivacyMode)
+    if (!softRecordingPrivacyMode)
     {
         DropMediaCapturedDuringPrivacy();
     }
@@ -2560,7 +2561,7 @@ CameraError CameraDevice::SetSoftRecordingPrivacyModeEnabled(bool softRecordingP
 
 CameraError CameraDevice::SetSoftLivestreamPrivacyModeEnabled(bool softLivestreamPrivacyMode)
 {
-    if (mSoftLivestreamPrivacyModeEnabled && !softLivestreamPrivacyMode)
+    if (!softLivestreamPrivacyMode)
     {
         DropMediaCapturedDuringPrivacy();
     }
@@ -2798,12 +2799,6 @@ void CameraDevice::DistributeAudioIfCapturedAfterPrivacy(const uint8_t * data, s
     mMediaController.DistributeAudio(data, size, audioStreamID, timestamp);
 }
 
-bool CameraDevice::CapturedBeforePrivacyEnded(int64_t captureSteadyTimeNs) const
-{
-    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
-    return CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs);
-}
-
 bool CameraDevice::CapturedBeforePrivacyEndedLocked(int64_t captureSteadyTimeNs) const
 {
     if (mPrivacyEndedSteadyTimeNs == 0)
@@ -2830,17 +2825,23 @@ void CameraDevice::DropMediaCapturedDuringPrivacy()
     // A new generation makes the video encoders start with a keyframe, so a stream that was not paused recovers from the
     // frames dropped here.
     ++mPrivacyZoneGeneration;
+    // Media reaches the media controller only under mPrivacyZonesMutex, so a transport registered later receives only media
+    // captured after the cutoff.
+    mMediaController.DropBufferedFramesForNewTransports();
 }
 
-bool CameraDevice::ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration)
+bool CameraDevice::ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, int64_t captureSteadyTimeNs,
+                                                std::optional<uint64_t> & outGeneration)
 {
     std::vector<std::vector<TwoDCartesianVertexStruct>> activePolygons;
     {
         std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
-        if (outGeneration != nullptr)
+        if (CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs))
         {
-            *outGeneration = mPrivacyZoneGeneration;
+            outGeneration.reset();
+            return true;
         }
+        outGeneration = mPrivacyZoneGeneration;
         if (mPrivacyZones.empty())
         {
             return true;
