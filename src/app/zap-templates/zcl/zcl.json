@@ -286,7 +286,6 @@
             "ProductAppearance",
             "SpecificationVersion",
             "MaxPathsPerInvoke",
-            "DeviceLocation",
             "ConfigurationVersion"
         ],
         "Boolean State": [
@@ -2024,14 +2023,7 @@
             },
             "ClusterRevision"
         ],
-        "Push AV Stream Transport": [
-            "MaxZones",
-            {
-                "name": "FeatureMap",
-                "keepDefault": true
-            },
-            "ClusterRevision"
-        ],
+        "Push AV Stream Transport": ["ClusterRevision"],
         "Groups": [
             "ClusterRevision",
             {
