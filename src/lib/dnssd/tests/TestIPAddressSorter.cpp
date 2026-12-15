@@ -46,7 +46,7 @@ namespace {
 class UniqueLocalFirstScorer : public IPAddressScorer
 {
 public:
-    uint8_t ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
+    Score ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
     {
         if (address.IsIPv6ULA())
         {
@@ -64,7 +64,7 @@ public:
 class UniqueLocalBoostingScorer : public IPAddressScorer
 {
 public:
-    uint8_t ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
+    Score ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override
     {
         if (address.IsIPv6ULA())
         {
@@ -99,7 +99,7 @@ class FlatScorerWithAnUnroutableAddress : public KnownUnroutableScorer
 public:
     using KnownUnroutableScorer::KnownUnroutableScorer;
 
-    uint8_t ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override { return 5; }
+    Score ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId) override { return 5; }
 };
 
 class ScopedScorer

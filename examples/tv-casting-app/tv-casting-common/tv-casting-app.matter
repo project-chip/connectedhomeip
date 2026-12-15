@@ -239,7 +239,7 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
-enum SemanticTagNamespaceId : enum8 {
+enum SemanticTagNamespaceID : enum8 {
   kCompassDirection = 2;
   kCompassLocation = 3;
   kDirection = 4;
@@ -249,7 +249,7 @@ enum SemanticTagNamespaceId : enum8 {
   kPosition = 8;
   kElectricalMeasurement = 10;
   kCommodityTariffChronology = 11;
-  kCommodityTariffDirection = 13;
+  kCommodityTariffCommodity = 13;
   kLaundry = 14;
   kPowerSource = 15;
   kCommonArea = 16;
@@ -1821,8 +1821,8 @@ cluster Messages = 151 {
     nullable int64u duration = 4;
     long_char_string<256> messageText = 5;
     optional MessageResponseOptionStruct responses[] = 6;
-    optional fabric_sensitive char_string<32> languageCode = 7;
-    optional fabric_sensitive long_char_string<256> messageURI = 8;
+    optional char_string<32> languageCode = 7;
+    optional long_char_string<256> messageURI = 8;
   }
 
   info event MessageQueued = 0 {

@@ -46,21 +46,27 @@ _ALL_DEVICES_APP_DEVICES = [
     # keep-sorted: start
     'aggregator',
     'air-purifier',
+    'air-quality-sensor',
     'ambient-context-sensor',
+    'basic-video-player',
     'battery-storage',
     'bridged-node',
     'chime',
+    'closure',
     'closure-controller',
+    'color-dimmer-switch',
     'color-temperature-light',
     'contact-sensor',
     'cooktop',
     'device-energy-management',
     'dimmable-light',
     'dimmable-plug-in-unit',
+    'dimmer-switch',
     'dishwasher',
     'doorbell',
     'electrical-energy-tariff',
     'electrical-sensor',
+    'electrical-surge-protector',
     'extended-color-light',
     'extractor-hood',
     'fan',
@@ -90,6 +96,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'refrigerator',
     'robotic-vacuum-cleaner',
     'room-air-conditioner',
+    'smoke-co-alarm',
     'soil-sensor',
     'solar-power',
     'speaker',
@@ -208,14 +215,10 @@ def BuildHostTarget():
         TargetPart('chip-cert', app=HostApp.CERT_TOOL),
         TargetPart('address-resolve-tool', app=HostApp.ADDRESS_RESOLVE),
         TargetPart('contact-sensor', app=HostApp.CONTACT_SENSOR),
-        TargetPart('dishwasher', app=HostApp.DISHWASHER),
         TargetPart('electrical-protection', app=HostApp.ELECTRICAL_PROTECTION),
         TargetPart('microwave-oven', app=HostApp.MICROWAVE_OVEN),
         TargetPart('refrigerator', app=HostApp.REFRIGERATOR),
-        TargetPart('rvc', app=HostApp.RVC),
-        TargetPart('air-purifier', app=HostApp.AIR_PURIFIER),
         TargetPart('lit-icd', app=HostApp.LIT_ICD),
-        TargetPart('air-quality-sensor', app=HostApp.AIR_QUALITY_SENSOR),
         TargetPart('network-manager', app=HostApp.NETWORK_MANAGER),
         TargetPart('energy-gateway', app=HostApp.ENERGY_GATEWAY),
         TargetPart('water-heater', app=HostApp.WATER_HEATER),
@@ -298,14 +301,12 @@ def BuildHostTarget():
     target.AppendModifier('unified', unified=True).OnlyIfRe(
         "-(" + "|".join([
             # keep-sorted start
-            'air-purifier',
             'bridge',
             'closure',
             'light',
             'lock',
             'microwave-oven',
             'ota-provider',
-            'rvc',
             'thermostat',
             'tv-app',
             'water-leak-detector',
@@ -408,7 +409,6 @@ def BuildEfr32Target():
 
     # apps
     app_parts = [
-        TargetPart('air-quality-sensor-app', app=Efr32App.AIR_QUALITY_SENSOR),
         TargetPart('all-devices', app=Efr32App.ALL_DEVICES).ExceptIfRe('-(wifi|brd4338a|brd2605a|brd4343a|brd4343c|brd4342a|brd2708a|brd2911a)'),
         TargetPart('closure', app=Efr32App.CLOSURE),
         TargetPart('evse', app=Efr32App.EVSE),
@@ -610,7 +610,6 @@ def BuildASRTarget():
         TargetPart('temperature-measurement', app=ASRApp.TEMPERATURE_MEASUREMENT),
         TargetPart('thermostat', app=ASRApp.THERMOSTAT),
         TargetPart('ota-requestor', app=ASRApp.OTA_REQUESTOR),
-        TargetPart('dishwasher', app=ASRApp.DISHWASHER),
         TargetPart('refrigerator', app=ASRApp.REFRIGERATOR),
     ])
 
@@ -648,6 +647,7 @@ def BuildNxpTarget():
         TargetPart('contact-sensor', app=NxpApp.CONTACT).OnlyIfRe('mcxw72'),
         TargetPart('lock-app', app=NxpApp.LOCK_APP).OnlyIfRe('mcxw72'),
         TargetPart('all-clusters', app=NxpApp.ALLCLUSTERS).OnlyIfRe('rt1060|rt1170|rw61x'),
+        TargetPart('all-devices', app=NxpApp.ALLDEVICES).OnlyIfRe('rw61x').ExceptIfRe('zephyr'),
         TargetPart('laundry-washer', app=NxpApp.LAUNDRYWASHER).OnlyIfRe('rt1060|rt1170|rw61x'),
         TargetPart('thermostat', app=NxpApp.THERMOSTAT).OnlyIfRe('rt1060|rt1170|rw61x'),
         TargetPart('unit-test', app=NxpApp.UNIT_TEST)
@@ -713,8 +713,6 @@ def Buildcc32xxTarget():
     # apps
     target.AppendFixedTargets([
         TargetPart('lock', app=cc32xxApp.LOCK),
-        TargetPart('air-purifier', app=cc32xxApp.AIR_PURIFIER),
-
     ])
 
     return target
@@ -904,7 +902,6 @@ def BuildTelinkTarget():
     ])
 
     app_parts = [
-        TargetPart('air-quality-sensor', app=TelinkApp.AIR_QUALITY_SENSOR),
         TargetPart('all-clusters', app=TelinkApp.ALL_CLUSTERS),
         TargetPart('all-clusters-minimal', app=TelinkApp.ALL_CLUSTERS_MINIMAL),
         TargetPart('all-devices', app=TelinkApp.ALL_DEVICES),

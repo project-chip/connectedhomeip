@@ -94,7 +94,7 @@ object PostCommissioningDialogHelper {
     registry: CommissionedNodeRegistry,
     deviceInfo: CHIPDeviceInfo? = null,
     onComplete: ((CommissionedNode) -> Unit)? = null,
-  ) {
+  ): AlertDialog {
     // Callers usually auto-register first; re-registering would notify the manager again.
     val node = registry.getNode(nodeId) ?: autoRegisterNode(registry, nodeId, deviceInfo, activity)
     registry.saveFabricToPreferences(activity)
@@ -105,7 +105,7 @@ object PostCommissioningDialogHelper {
     binding.deviceNameEditText.setText(defaultName)
     bindRoomDropdown(activity, binding, registry, "Unassigned")
 
-    AlertDialog.Builder(activity)
+    return AlertDialog.Builder(activity)
       .setTitle("Device Commissioned Successfully")
       .setMessage("Node 0x${nodeId.toString(16)} ($nodeId) is now on your Matter fabric.")
       .setView(binding.root)

@@ -27,9 +27,7 @@ namespace chip {
 namespace Dnssd {
 namespace IPAddressSorter {
 
-namespace {
-
-IpScore DefaultScore(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
+IpScore GetIpScore(const Inet::IPAddress & ip)
 {
     if (ip.IsIPv6())
     {
@@ -38,7 +36,7 @@ IpScore DefaultScore(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
             return IpScore::kLinkLocal;
         }
 
-        if (interfaceId.MatchLocalIPv6Subnet(ip))
+        if (Inet::InterfaceId::MatchLocalIPv6Subnet(ip))
         {
             if (ip.IsIPv6GlobalUnicast())
             {
@@ -64,17 +62,19 @@ IpScore DefaultScore(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
     return IpScore::kIpv4;
 }
 
+namespace {
+
 IPAddressScorer * sScorer = nullptr;
 
 } // namespace
 
-uint8_t IPAddressScorer::ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId)
+Score IPAddressScorer::ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId)
 {
     if (std::holds_alternative<Inet::NoRoute>(LookUpRouteTo(address, interfaceId)))
     {
         return to_underlying(IpScore::kInvalid);
     }
-    return to_underlying(DefaultScore(address, interfaceId));
+    return to_underlying(GetIpScore(address));
 }
 
 Inet::RouteLookupResult IPAddressScorer::LookUpRouteTo(const Inet::IPAddress & address, Inet::InterfaceId interfaceId)
@@ -99,7 +99,7 @@ void Sort(const Span<Inet::IPAddress> & addresses, Inet::InterfaceId interfaceId
     Sort(addresses.data(), addresses.size(), interfaceId);
 }
 
-uint8_t ScoreIPAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
+Score ScoreIPAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId)
 {
     if (sScorer != nullptr)
     {
@@ -109,7 +109,7 @@ uint8_t ScoreIPAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId
     {
         return to_underlying(IpScore::kInvalid);
     }
-    return to_underlying(DefaultScore(ip, interfaceId));
+    return to_underlying(GetIpScore(ip));
 }
 
 } // namespace IPAddressSorter

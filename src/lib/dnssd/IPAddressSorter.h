@@ -27,10 +27,13 @@ namespace chip {
 namespace Dnssd {
 namespace IPAddressSorter {
 
+/// The score of an IP address; a higher score means a more suitable address.
+using Score = uint8_t;
+
 // IP address "suitability", as scored when no IPAddressScorer is installed
 //   - Larger value means "more suitable"
 //   - Enum ordered ascending for easier read. Note however that order of
-//     checks MUST match in DefaultScore in IPAddressSorter.cpp.
+//     checks MUST match in GetIpScore in IPAddressSorter.cpp.
 enum class IpScore : uint8_t
 {
     kInvalid = 0, // No address available, or the host knows it has no route to the address
@@ -46,6 +49,9 @@ enum class IpScore : uint8_t
     kGlobalUnicastWithSharedPrefix = 6, // Prefix seems to match a local interface
     kLinkLocal                     = 7, // Valid only on an interface
 };
+
+/// Returns the IpScore value of `address`.
+IpScore GetIpScore(const Inet::IPAddress & address);
 
 /**
  * Scores IP addresses in place of the IpScore values. IPAddressSorter::ScoreIPAddress and Sort use the installed
@@ -63,7 +69,7 @@ public:
      * This implementation returns IpScore::kInvalid if LookUpRouteTo(address, interfaceId) reports Inet::NoRoute, and
      * the IpScore value otherwise; an override can call it to use the default score for some addresses.
      */
-    virtual uint8_t ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId);
+    virtual Score ScoreIPAddress(const Inet::IPAddress & address, Inet::InterfaceId interfaceId);
 
     /**
      * Returns what the host knows about its route to `address`. `interfaceId` is the interface the address was
@@ -93,7 +99,7 @@ void Sort(const Span<Inet::IPAddress> & addresses, Inet::InterfaceId interfaceId
  * IpScore::kInvalid if Inet::LookUpRouteTo(ip, interfaceId) reports Inet::NoRoute,
  * and the IpScore value for the address if not.
  */
-uint8_t ScoreIPAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId);
+Score ScoreIPAddress(const Inet::IPAddress & ip, Inet::InterfaceId interfaceId);
 
 } // namespace IPAddressSorter
 } // namespace Dnssd

@@ -165,6 +165,8 @@ public:
     void OnEnterIdleMode() override{};
 
 private:
+    friend class DnssdServerTestAccess;
+
     /// Overloaded utility method for commissioner and commissionable advertisement
     /// This method is used for both commissioner discovery and commissionable node discovery since
     /// they share many fields.
@@ -193,13 +195,21 @@ private:
     //
     bool HaveOperationalCredentials();
 
-    // Check whether the secured IPv4 port matches the secured IPv6 port.  If it
-    // does not, we should not advertise our IPv4 bits, because we can only
-    // advertise one port number.
+    bool HasSecuredIPv4Port() const
+    {
+#if INET_CONFIG_ENABLE_IPV4
+        return mSecuredIPv4Port != 0;
+#else
+        return false;
+#endif // INET_CONFIG_ENABLE_IPV4
+    }
+
+    // Check whether IPv4 is bound and matches the secured IPv6 port. If not,
+    // do not advertise IPv4 because only one port number can be advertised.
     bool SecuredIPv4PortMatchesIPv6Port() const
     {
 #if INET_CONFIG_ENABLE_IPV4
-        return mSecuredIPv4Port == mSecuredIPv6Port;
+        return HasSecuredIPv4Port() && (mSecuredIPv4Port == mSecuredIPv6Port);
 #else
         return false;
 #endif // INET_CONFIG_ENABLE_IPV4

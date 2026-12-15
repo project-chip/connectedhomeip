@@ -353,6 +353,7 @@ void RunApplication(AppMainLoopImplementation * mainLoop = nullptr)
 
     LogErrorOnFailure(NamedPipe::Dispatcher::Instance().Stop());
     gBindingHandler.Shutdown();
+    Binding::Manager::GetInstance().Shutdown();
     devices.Shutdown();
 
     Server::GetInstance().Shutdown();

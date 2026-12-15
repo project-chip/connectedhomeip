@@ -694,69 +694,47 @@ CHIP_ERROR AndroidDeviceControllerWrapper::UpdateDeviceAttestationDelegateBridge
 CHIP_ERROR AndroidDeviceControllerWrapper::UpdateAttestationTrustStoreBridge(jobject attestationTrustStoreDelegate,
                                                                              jobject cdTrustKeys)
 {
-    CHIP_ERROR err = CHIP_NO_ERROR;
-
-    DeviceAttestationVerifier * deviceAttestationVerifier = nullptr;
     chip::JniGlobalReference attestationTrustStoreDelegateRef;
     ReturnErrorOnFailure(attestationTrustStoreDelegateRef.Init(attestationTrustStoreDelegate));
-    AttestationTrustStoreBridge * attestationTrustStoreBridge =
-        new AttestationTrustStoreBridge(std::move(attestationTrustStoreDelegateRef));
-    VerifyOrExit(attestationTrustStoreBridge != nullptr, err = CHIP_ERROR_NO_MEMORY);
+    std::unique_ptr<AttestationTrustStoreBridge> attestationTrustStoreBridge(
+        new AttestationTrustStoreBridge(std::move(attestationTrustStoreDelegateRef)));
+    VerifyOrReturnError(attestationTrustStoreBridge != nullptr, CHIP_ERROR_NO_MEMORY);
 
-    deviceAttestationVerifier = new Credentials::DefaultDACVerifier(attestationTrustStoreBridge);
-    VerifyOrExit(deviceAttestationVerifier != nullptr, err = CHIP_ERROR_NO_MEMORY);
+    std::unique_ptr<Credentials::DefaultDACVerifier> deviceAttestationVerifier(
+        new Credentials::DefaultDACVerifier(attestationTrustStoreBridge.get()));
+    VerifyOrReturnError(deviceAttestationVerifier != nullptr, CHIP_ERROR_NO_MEMORY);
     deviceAttestationVerifier->EnableVerboseLogs(true);
-
-    if (mAttestationTrustStoreBridge != nullptr)
-    {
-        delete mAttestationTrustStoreBridge;
-    }
-    mAttestationTrustStoreBridge = attestationTrustStoreBridge;
-    attestationTrustStoreBridge  = nullptr;
-
-    if (mDeviceAttestationVerifier != nullptr)
-    {
-        delete mDeviceAttestationVerifier;
-    }
-    mDeviceAttestationVerifier = deviceAttestationVerifier;
-    deviceAttestationVerifier  = nullptr;
 
     if (cdTrustKeys != nullptr)
     {
-        WellKnownKeysTrustStore * cdTrustStore = mDeviceAttestationVerifier->GetCertificationDeclarationTrustStore();
-        VerifyOrExit(cdTrustStore != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
+        WellKnownKeysTrustStore * cdTrustStore = deviceAttestationVerifier->GetCertificationDeclarationTrustStore();
+        VerifyOrReturnError(cdTrustStore != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
         jint size;
-        err = JniReferences::GetInstance().GetListSize(cdTrustKeys, size);
-        VerifyOrExit(err == CHIP_NO_ERROR, err = CHIP_ERROR_INVALID_ARGUMENT);
+        ReturnErrorOnFailure(JniReferences::GetInstance().GetListSize(cdTrustKeys, size));
 
+        JNIEnv * env = JniReferences::GetInstance().GetEnvForCurrentThread();
         for (jint i = 0; i < size; i++)
         {
+            JniLocalReferenceScope scope(env);
+            VerifyOrReturnError(!env->ExceptionCheck(), CHIP_ERROR_NO_MEMORY);
             jobject jTrustKey = nullptr;
-            err               = JniReferences::GetInstance().GetListItem(cdTrustKeys, i, jTrustKey);
-
-            VerifyOrExit(err == CHIP_NO_ERROR, err = CHIP_ERROR_INVALID_ARGUMENT);
-
-            JNIEnv * env = JniReferences::GetInstance().GetEnvForCurrentThread();
+            ReturnErrorOnFailure(JniReferences::GetInstance().GetListItem(cdTrustKeys, i, jTrustKey));
+            VerifyOrReturnError(jTrustKey != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
             JniByteArray jniTrustKey(env, static_cast<jbyteArray>(jTrustKey));
-            err = cdTrustStore->AddTrustedKey(jniTrustKey.byteSpan());
-            VerifyOrExit(err == CHIP_NO_ERROR, err = CHIP_ERROR_INVALID_ARGUMENT);
+            RETURN_SAFELY_IGNORED cdTrustStore->AddTrustedKey(jniTrustKey.byteSpan());
         }
     }
 
-    mController->SetDeviceAttestationVerifier(mDeviceAttestationVerifier);
+    // The controller still points at the current verifier, so it is replaced before the current one is freed.
+    mController->SetDeviceAttestationVerifier(deviceAttestationVerifier.get());
 
-exit:
-    if (err != CHIP_NO_ERROR)
-    {
-        if (attestationTrustStoreBridge != nullptr)
-        {
-            delete attestationTrustStoreBridge;
-            attestationTrustStoreBridge = nullptr;
-        }
-    }
+    delete mDeviceAttestationVerifier;
+    mDeviceAttestationVerifier = deviceAttestationVerifier.release();
+    delete mAttestationTrustStoreBridge;
+    mAttestationTrustStoreBridge = attestationTrustStoreBridge.release();
 
-    return err;
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR AndroidDeviceControllerWrapper::StartOTAProvider(jobject otaProviderDelegate)

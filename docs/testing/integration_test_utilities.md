@@ -57,11 +57,11 @@ To use NamedPipes
     pass in the NamedPipeCommandDelegate and a file path base name
 -   (while running) Write to the file (baseName_pid) to trigger the actions
 
-For a good example, see Air Quality:
+For a good example, see Water Leak Detector:
 
--   [Delegate](https://github.com/project-chip/connectedhomeip/blob/master/examples/air-quality-sensor-app/linux/AirQualitySensorAppAttrUpdateDelegate.cpp)
--   [main](https://github.com/project-chip/connectedhomeip/blob/master/examples/air-quality-sensor-app/linux/main.cpp)
--   [README](https://github.com/project-chip/connectedhomeip/blob/master/examples/air-quality-sensor-app/linux/README.md)
+-   [Delegate](https://github.com/project-chip/connectedhomeip/blob/master/examples/water-leak-detector-app/water-leak-detector-common/src/WaterLeakDetectorAppAttrUpdateDelegate.cpp)
+-   [main](https://github.com/project-chip/connectedhomeip/blob/master/examples/water-leak-detector-app/linux/main.cpp)
+-   [README](https://github.com/project-chip/connectedhomeip/blob/master/examples/water-leak-detector-app/linux/README.md)
 
 [RVC Clean Mode](https://github.com/project-chip/connectedhomeip/blob/master/src/python_testing/TC_RVCCLEANM_2_1.py)
 gives an example of how to use named pipes in testing.

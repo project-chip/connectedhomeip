@@ -30,8 +30,23 @@
 
 namespace chip {
 
-// A class that abstracts the image download functionality from the particular
-// protocol used for that (BDX or possibly HTTPS)
+// Abstracts image download from the underlying transport protocol (e.g. BDX or HTTPS).
+//
+// Single-transfer lifecycle between OTADownloader and OTAImageProcessorInterface
+// (all processor -> downloader callbacks must run on the Matter thread or with the stack lock held):
+//
+//   OTADownloader                          OTAImageProcessorInterface
+//     |-- PrepareDownload() ----------------->|
+//     |<-- OnPreparedForDownload(status) -----|
+//     |-- ProcessBlock(data) ---------------->|  (repeats until EOF)
+//     |<-- FetchNextData() / SkipData() ------|
+//     |-- Finalize() ------------------------>|  (on EOF)
+//     |<-- OnFinalized(status) ---------------|  (if IsFinalizeAsync() && Finalize() == CHIP_NO_ERROR)
+//
+//   On error, timeout, or EndDownload(): downloader calls Abort() and returns to kIdle.
+//
+// One transfer at a time: before calling OnPreparedForDownload(CHIP_NO_ERROR) for a new transfer,
+// any pending callbacks from a prior transfer must complete or be cancelled.
 class OTADownloader
 {
 public:
@@ -52,6 +67,12 @@ public:
     // Platform calls this method when it is ready to begin processing downloaded image data.
     // Upon this call, the OTADownloader may begin downloading data.
     CHIP_ERROR virtual OnPreparedForDownload(CHIP_ERROR status) = 0;
+
+    // Reports completion of Finalize() when IsFinalizeAsync() is true.
+    // Call once when Finalize() returns CHIP_NO_ERROR (inline before returning, or asynchronously
+    // later), unless cancelled by Abort(); do not call if Finalize() returns an error. Returns
+    // CHIP_ERROR_INCORRECT_STATE if the transfer already ended.
+    virtual CHIP_ERROR OnFinalized(CHIP_ERROR status) { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
     // Should be called when it has been determined that the download has timed out.
     void virtual OnDownloadTimeout() = 0;
