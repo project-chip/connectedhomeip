@@ -161,7 +161,6 @@ def DefaultsFileName(board: Esp32Board, app: Esp32App, enable_rpcs: bool):
         # a subset of apps have m5stack specific configurations. However others
         # just compile for the same devices as aDevKitC
         specific_apps = {
-            Esp32App.ALL_CLUSTERS,
             Esp32App.ALL_DEVICES,
             Esp32App.OTA_REQUESTOR,
         }
