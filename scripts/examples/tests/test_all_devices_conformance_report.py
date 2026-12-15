@@ -234,6 +234,11 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         ):
             build_target("linux-x64-all-devices", skip_building=False)
 
+    def test_build_target_skipped_when_app_path_given(self) -> None:
+        with mock.patch("all_devices_conformance_report.subprocess.run") as run_mock:
+            build_target("linux-x64-all-devices", skip_building=False, app_path="/path/to/all-devices-app")
+        run_mock.assert_not_called()
+
     def test_clear_stale_results_removes_only_top_level_logs_and_csvs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

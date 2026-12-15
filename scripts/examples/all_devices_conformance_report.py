@@ -280,16 +280,20 @@ def run_tests(
                 print(f"Error running test for {device_type}: {e}")
 
 
-def build_target(target: str, skip_building: bool) -> None:
+def build_target(target: str, skip_building: bool, app_path: str | None = None) -> None:
     """
     Builds the target using the specified build command.
 
     Args:
       target: Target name to build.
       skip_building: Flag to skip building.
+      app_path: Explicit executable to test. When set, the target is not built.
     """
     if skip_building:
         print(f"Building: {target} ...skipped")
+        return
+    if app_path:
+        print(f"Building: {target} ...skipped (using --app-path {app_path})")
         return
 
     command = BUILD_COMMAND.format(NINJA_JOBS, target)
@@ -595,7 +599,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--app-path",
-        help="Explicit path to the all-devices-app executable (overrides searching the target output directory)."
+        help="Explicit path to the all-devices-app executable. Implies --skip-building and overrides searching the target output directory."
     )
     parser.add_argument(
         "--python-env",
@@ -635,7 +639,7 @@ if __name__ == "__main__":
 
     os.makedirs(TMP_RESULTS_DIR, exist_ok=True)
 
-    build_target(target, args.skip_building)
+    build_target(target, args.skip_building, args.app_path)
     executable_path = args.app_path or find_executable(target_out_dir)
     if args.skip_testing:
         print("Testing ...skipped")
