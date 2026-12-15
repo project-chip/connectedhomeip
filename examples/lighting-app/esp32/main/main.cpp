@@ -49,7 +49,6 @@
 #include "Rpc.h"
 #endif
 
-
 #if CONFIG_ENABLE_ESP32_DEVICE_INFO_PROVIDER
 #include <platform/ESP32/ESP32DeviceInfoProvider.h>
 #else
