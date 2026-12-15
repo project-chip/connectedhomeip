@@ -61,7 +61,7 @@ public:
         outZoneID = mNextZoneId++;
 
         ZoneInformationStorage zoneInfo;
-        zoneInfo.Set(outZoneID, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(zone), nodeId, endpointId);
+        zoneInfo.Set(outZoneID, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(zone));
         mPersistedZones.push_back(zoneInfo);
         mCreateZoneCalls++;
         return Protocols::InteractionModel::Status::Success;
@@ -80,7 +80,7 @@ public:
         {
             if (existing.zoneID == zoneId)
             {
-                existing.Set(zoneId, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(zone), nodeId, endpointId);
+                existing.Set(zoneId, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(zone));
                 mUpdateZoneCalls++;
                 return Protocols::InteractionModel::Status::Success;
             }
