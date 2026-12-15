@@ -1218,32 +1218,27 @@ void WebRTCProviderManager::OnConnectionStateChanged(bool connected, const uint1
 {
     ChipLogProgress(Camera, "Connection state changed for session %u: %s", sessionId, connected ? "connected" : "disconnected");
 
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
+    // libdatachannel calls this on its own thread while holding its callback lock, so all work goes to the Matter thread.
+    // Safe to capture 'this': WebRTCProviderManager is a member of the global CameraDevice, which lives for the whole program.
+    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId, connected]() {
         // Cancel any pending connection timeout timer for this session
         CancelConnectionTimer(sessionId);
-    });
-
-    if (connected)
-    {
-        RegisterWebrtcTransport(sessionId);
-    }
-    else
-    {
-        // Schedule cleanup on Matter thread to ensure proper locking when calling RemoveSession.
-        // Safe to capture 'this' by value: WebRTCProviderManager is a member of the global CameraDevice
-        // object which has static storage duration and lives for the entire program lifetime.
-        TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
+        if (connected)
+        {
+            RegisterWebrtcTransport(sessionId);
+        }
+        else
+        {
             ChipLogProgress(Camera, "Peer connection closed for session %u, cleaning up resources", sessionId);
             CleanupSession(sessionId);
 
-            // Remove from current sessions list in the WebRTC Transport Provider
-            // This MUST be called on the Matter thread with the stack lock held
+            // RemoveSession must be called on the Matter thread with the stack lock held.
             if (mWebRTCTransportProvider != nullptr)
             {
                 mWebRTCTransportProvider->RemoveSession(sessionId);
             }
-        });
-    }
+        }
+    });
 }
 
 CHIP_ERROR WebRTCProviderManager::SendAnswerCommand(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle,
