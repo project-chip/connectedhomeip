@@ -178,6 +178,20 @@ TEST_F(TestKeypadInputCluster, SendKeyReturnsDelegateStatus)
     EXPECT_EQ(mClusterTester.GetCommandHandler().GetStatuses().size(), 1u);
 }
 
+TEST_F(TestKeypadInputCluster, SendKeyWithUndefinedKeyCodeReturnsConstraintError)
+{
+    // 0x2D and 0x58 are gaps in CECKeyCodeEnum and 0x77 is past its last value. KeyCode is
+    // constrained to the defined values, so the command is rejected before the delegate sees it.
+    // 0x0E, the first gap, is not sent: it is kUnknownEnumValue, which the request encoder refuses.
+    constexpr uint8_t kUndefinedKeyCodes[] = { 0x2D, 0x58, 0x77 };
+    for (uint8_t undefinedKeyCode : kUndefinedKeyCodes)
+    {
+        auto result = SendKey(static_cast<CECKeyCodeEnum>(undefinedKeyCode));
+        EXPECT_EQ(result.GetStatusCode(), Protocols::InteractionModel::ClusterStatusCode(Status::ConstraintError));
+    }
+    EXPECT_EQ(mDelegate.sendKeyCount, 0u);
+}
+
 // A delegate that returns without answering must still produce exactly one status for the command.
 TEST_F(TestKeypadInputCluster, SendKeyWithoutDelegateAnswerReturnsFailure)
 {

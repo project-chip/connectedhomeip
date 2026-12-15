@@ -9,7 +9,7 @@
 2. Launch the sample app
 
     ```bash
-    ./out/linux-arm64-water-leak-detector/water-leak-detector-app
+    ./out/linux-arm64-water-leak-detector/water-leak-detector-app --app-pipe /tmp/water_leak_detector_pipe
     ```
 
 3. Commission the sample with with the chip tool
@@ -57,7 +57,7 @@
 5. Update the LeakStatus to "true""
 
     ```bash
-    echo '{"Name":"LeakStatus","NewValue":1}' > /tmp/chip_water_leak_detector_fifo_*
+    echo '{"Name":"LeakStatus","NewValue":1}' > /tmp/water_leak_detector_pipe
     ```
 
 6. Read the state of the Boolean State Cluster's Value attribute. The expected
@@ -99,7 +99,7 @@
 7. Update the LeakStatus to "false"
 
     ```bash
-    echo '{"Name":"LeakStatus","NewValue":0}' > /tmp/chip_water_leak_detector_fifo*
+    echo '{"Name":"LeakStatus","NewValue":0}' > /tmp/water_leak_detector_pipe
     ```
 
 8. Read the state of the Boolean State Cluster's Value attribute. The expected

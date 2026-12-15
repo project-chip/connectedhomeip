@@ -61,6 +61,9 @@ public:
     /// The 0-based storage offset. Only defined when `IsValid()`.
     constexpr Storage ZeroBased() const { return static_cast<Storage>(mOneBased - 1); }
 
+    /// The 0-valued "none" / invalid index instance.
+    static constexpr OneBasedIndex kInvalid() { return OneBasedIndex(static_cast<Storage>(0)); }
+
     /// True for 1..max(Storage); false for the spec "invalid" index 0.
     constexpr bool IsValid() const { return mOneBased != 0; }
 

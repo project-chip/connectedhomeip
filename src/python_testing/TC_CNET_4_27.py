@@ -41,6 +41,13 @@ class TC_CNET_4_27(CNETPDCBaseTest):
     def desc_TC_CNET_4_27(self) -> str:
         return "[TC-CNET-4.27] [Wi-Fi] Verification for Network Client Identity selection and retention [DUT-Server]"
 
+    def pics_TC_CNET_4_27(self) -> list[str]:
+        return [
+            'CNET.S.F00',
+            'CNET.S.F03',
+            'CNET.S.C09.Rsp',
+        ]
+
     @run_if_endpoint_matches(has_feature(Clusters.NetworkCommissioning,
                                          Clusters.NetworkCommissioning.Bitmaps.Feature.kPerDeviceCredentials))
     async def test_TC_CNET_4_27(self):

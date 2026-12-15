@@ -43,6 +43,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <inet/InetConfig.h>
 #include <lib/core/CHIPEncoding.h>
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
@@ -57,6 +58,18 @@ namespace Internal {
 namespace ConnectivityUtils {
 
 namespace {
+
+int OpenIoctlSocket(int type)
+{
+    int sock = socket(AF_INET6, type | SOCK_CLOEXEC, 0);
+#if INET_CONFIG_ENABLE_IPV4
+    if (sock < 0 && (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT))
+    {
+        sock = socket(AF_INET, type | SOCK_CLOEXEC, 0);
+    }
+#endif
+    return sock;
+}
 
 constexpr uint16_t Map2400MHz(const uint8_t inChannel)
 {
@@ -292,7 +305,7 @@ InterfaceTypeEnum GetInterfaceConnectionType(const char * ifname)
     InterfaceTypeEnum ret = InterfaceTypeEnum::kUnspecified;
     int sock              = -1;
 
-    if ((sock = socket(AF_INET, SOCK_STREAM, 0)) == -1)
+    if ((sock = OpenIoctlSocket(SOCK_STREAM)) == -1)
     {
         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno));
         return InterfaceTypeEnum::kUnspecified;
@@ -336,7 +349,7 @@ CHIP_ERROR GetInterfaceHardwareAddrs(const char * ifname, uint8_t * buf, size_t 
     CHIP_ERROR err = CHIP_ERROR_READ_FAILED;
     int skfd;
 
-    if ((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
+    if ((skfd = OpenIoctlSocket(SOCK_DGRAM)) < 0)
     {
         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno));
         return CHIP_ERROR_OPEN_FAILED;
@@ -489,7 +502,7 @@ CHIP_ERROR GetWiFiChannelNumber(const char * ifname, uint16_t & channelNumber)
     struct iwreq wrq = {};
     int skfd;
 
-    if ((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
+    if ((skfd = OpenIoctlSocket(SOCK_DGRAM)) < 0)
     {
         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno));
         return CHIP_ERROR_OPEN_FAILED;
@@ -515,7 +528,7 @@ CHIP_ERROR GetWiFiRssi(const char * ifname, int8_t & rssi)
     struct iw_statistics stats = {};
     int skfd;
 
-    if ((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
+    if ((skfd = OpenIoctlSocket(SOCK_DGRAM)) < 0)
     {
         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno));
         return CHIP_ERROR_OPEN_FAILED;
@@ -576,7 +589,7 @@ CHIP_ERROR GetWiFiBeaconLostCount(const char * ifname, uint32_t & beaconLostCoun
     struct iw_statistics stats = {};
     int skfd;
 
-    if ((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
+    if ((skfd = OpenIoctlSocket(SOCK_DGRAM)) < 0)
     {
         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno));
         return CHIP_ERROR_OPEN_FAILED;
@@ -599,7 +612,7 @@ CHIP_ERROR GetWiFiCurrentMaxRate(const char * ifname, uint64_t & currentMaxRate)
     struct iwreq wrq = {};
     int skfd;
 
-    if ((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
+    if ((skfd = OpenIoctlSocket(SOCK_DGRAM)) < 0)
     {
         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno));
         return CHIP_ERROR_OPEN_FAILED;
@@ -660,7 +673,7 @@ CHIP_ERROR GetEthPHYRate(const char * ifname, app::Clusters::EthernetNetworkDiag
     ifr.ifr_data = reinterpret_cast<char *>(&ecmd);
     Platform::CopyString(ifr.ifr_name, ifname);
 
-    if ((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
+    if ((skfd = OpenIoctlSocket(SOCK_DGRAM)) < 0)
     {
         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno));
         return CHIP_ERROR_OPEN_FAILED;
@@ -727,7 +740,7 @@ CHIP_ERROR GetEthFullDuplex(const char * ifname, bool & fullDuplex)
     ifr.ifr_data = reinterpret_cast<char *>(&ecmd);
     Platform::CopyString(ifr.ifr_name, ifname);
 
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int fd = OpenIoctlSocket(SOCK_DGRAM);
     VerifyOrReturnError(fd != -1, CHIP_ERROR_OPEN_FAILED,
                         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno)));
     auto deferClose = MakeDefer([fd]() { close(fd); });
@@ -749,7 +762,7 @@ CHIP_ERROR GetEthCarrierDetect(const char * ifname, bool & carrierDetect)
     ifr.ifr_data = reinterpret_cast<char *>(&evalue);
     Platform::CopyString(ifr.ifr_name, ifname);
 
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int fd = OpenIoctlSocket(SOCK_DGRAM);
     VerifyOrReturnError(fd != -1, CHIP_ERROR_OPEN_FAILED,
                         ChipLogError(DeviceLayer, "Failed to create INET socket: %s", strerror(errno)));
     auto deferClose = MakeDefer([fd]() { close(fd); });
