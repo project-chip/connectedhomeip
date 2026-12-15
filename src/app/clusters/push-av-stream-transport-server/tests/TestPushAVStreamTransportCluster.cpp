@@ -1912,7 +1912,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(zonesList));
+        updateData.motionZones.SetNonNull(zonesList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -1958,7 +1958,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(noSensDecodedList));
+        updateData.motionZones.SetNonNull(noSensDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2002,7 +2002,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(updateDecodedList));
+        updateData.motionZones.SetNonNull(updateDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2049,7 +2049,7 @@ TEST_F(MockEventLogging, Test_AllocateTransport_UpdateMotionZoneOptions)
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::NullNullable);
+        updateData.motionZones.SetNull();
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2266,7 +2266,7 @@ TEST_F(MockEventLoggingNoPerZoneSensitivity, Test_AllocateTransport_UpdateMotion
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(sensDecodedList));
+        updateData.motionZones.SetNonNull(sensDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());
@@ -2302,7 +2302,7 @@ TEST_F(MockEventLoggingNoPerZoneSensitivity, Test_AllocateTransport_UpdateMotion
         ConcreteCommandPath kUpdatePath{ 1, Clusters::PushAvStreamTransport::Id, Commands::UpdateMotionZoneOptions::Id };
         Commands::UpdateMotionZoneOptions::DecodableType updateData;
         updateData.connectionID = allocatedConnectionID;
-        updateData.motionZones.SetValue(DataModel::MakeNullable(updateDecodedList));
+        updateData.motionZones.SetNonNull(updateDecodedList);
 
         mServer.GetLogic().HandleUpdateMotionZoneOptions(updateHandler, kUpdatePath, updateData);
         EXPECT_TRUE(updateHandler.HasStatus());

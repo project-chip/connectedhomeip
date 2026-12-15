@@ -1672,10 +1672,10 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
     }
 
     // Validate MotionZones
-    if (commandData.motionZones.HasValue() && !commandData.motionZones.Value().IsNull())
+    if (!commandData.motionZones.IsNull())
     {
         size_t zoneListSize = 0;
-        auto iterCount      = commandData.motionZones.Value().Value().begin();
+        auto iterCount      = commandData.motionZones.Value().begin();
         while (iterCount.Next())
         {
             zoneListSize++;
@@ -1699,7 +1699,7 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
         std::set<uint16_t> zoneIDsFound;
         bool nullFound = false;
 
-        auto iterDup = commandData.motionZones.Value().Value().begin();
+        auto iterDup = commandData.motionZones.Value().begin();
         while (iterDup.Next())
         {
             auto & zoneOpt = iterDup.GetValue();
@@ -1760,7 +1760,7 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
             return std::nullopt;
         }
 
-        auto iterZones = commandData.motionZones.Value().Value().begin();
+        auto iterZones = commandData.motionZones.Value().begin();
         while (iterZones.Next())
         {
             auto & zoneOpt = iterZones.GetValue();
@@ -1799,16 +1799,13 @@ std::optional<DataModel::ActionReturnStatus> PushAvStreamTransportServerLogic::H
         updatedTransportOptionsPtr->UpdateMotionSensitivity(commandData.motionSensitivity);
     }
 
-    if (commandData.motionZones.HasValue())
+    CHIP_ERROR updateErr = updatedTransportOptionsPtr->UpdateMotionZones(commandData.motionZones);
+    if (updateErr != CHIP_NO_ERROR)
     {
-        CHIP_ERROR updateErr = updatedTransportOptionsPtr->UpdateMotionZones(commandData.motionZones);
-        if (updateErr != CHIP_NO_ERROR)
-        {
-            ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Failed to update motion zones: %" CHIP_ERROR_FORMAT,
-                         mEndpointId, updateErr.Format());
-            handler.AddStatus(commandPath, Status::InvalidCommand);
-            return std::nullopt;
-        }
+        ChipLogError(Zcl, "HandleUpdateMotionZoneOptions[ep=%d]: Failed to update motion zones: %" CHIP_ERROR_FORMAT, mEndpointId,
+                     updateErr.Format());
+        handler.AddStatus(commandPath, Status::InvalidCommand);
+        return std::nullopt;
     }
 
     Status status = mDelegate->UpdateMotionZoneOptions(connectionID, *updatedTransportOptionsPtr);
