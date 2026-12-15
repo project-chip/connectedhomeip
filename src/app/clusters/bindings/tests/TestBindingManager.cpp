@@ -30,6 +30,8 @@
 #include <messaging/tests/MessagingContext.h>
 #include <pw_unit_test/framework.h>
 
+#include <optional>
+
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
@@ -155,12 +157,262 @@ struct ConnectionRecord
     }
 };
 
+class TestSessionRequestDelegate : public Binding::SessionRequest::Delegate
+{
+public:
+    using FailureHandler = void (*)(void *);
+
+    void OnSessionReady(const Binding::TableEntry & binding, OperationalDeviceProxy &) override
+    {
+        ++readyCount;
+        lastBinding     = binding;
+        peerWasProvided = true;
+    }
+
+    void OnSessionFailure(const Binding::TableEntry & binding, CHIP_ERROR error) override
+    {
+        ++failureCount;
+        lastBinding = binding;
+        lastError   = error;
+        if (failureHandler != nullptr)
+        {
+            failureHandler(failureContext);
+        }
+    }
+
+    int readyCount       = 0;
+    int failureCount     = 0;
+    bool peerWasProvided = false;
+    CHIP_ERROR lastError = CHIP_NO_ERROR;
+    Binding::TableEntry lastBinding;
+    FailureHandler failureHandler = nullptr;
+    void * failureContext         = nullptr;
+};
+
+void DestroySessionRequest(void * context)
+{
+    static_cast<std::optional<Binding::SessionRequest> *>(context)->reset();
+}
+
 TEST_F(TestBindingManager, ShutdownBeforeInitIsFinal)
 {
     Binding::Manager manager;
     manager.Shutdown();
     manager.Shutdown();
     EXPECT_EQ(manager.Init({ &GetFabricTable(), &mCASESessionManager, &mStorage, false }), CHIP_ERROR_INCORRECT_STATE);
+}
+
+TEST_F(TestBindingManager, ConnectBindingCoexistsWithStateNotification)
+{
+    ExpireSessionBobToAlice();
+    ExpireSessionAliceToBob();
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    const uint8_t bindingEntryId = mManager.GetBindingTable().begin().GetIndex();
+
+    ASSERT_SUCCESS(mManager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &mContext));
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+    ASSERT_SUCCESS(mManager.ConnectBinding(bindingEntryId, request));
+    ASSERT_TRUE(request.IsPending());
+
+    auto * setup = mSessionSetupPool.FindSessionSetup(peer, false);
+    ASSERT_NE(setup, nullptr);
+    ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+    ASSERT_SUCCESS(CreateCASESessionAliceToBob());
+    setup->Connect(nullptr, static_cast<Callback::Callback<OnDeviceConnectionFailure> *>(nullptr));
+
+    EXPECT_EQ(gRecord.changedCount, 1);
+    EXPECT_EQ(delegate.readyCount, 1);
+    EXPECT_EQ(delegate.failureCount, 0);
+    EXPECT_TRUE(delegate.peerWasProvided);
+    EXPECT_EQ(delegate.lastBinding.nodeId, peer.GetNodeId());
+    EXPECT_FALSE(request.IsPending());
+}
+
+TEST_F(TestBindingManager, ConnectBindingReportsSessionFailure)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+    auto cleanup = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(mManager.GetBindingTable().begin().GetIndex(), request));
+    ASSERT_TRUE(request.IsPending());
+    mSessionSetupPool.ReleaseAllSessionSetup();
+
+    EXPECT_EQ(delegate.readyCount, 0);
+    EXPECT_EQ(delegate.failureCount, 1);
+    EXPECT_EQ(delegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_FALSE(request.IsPending());
+    EXPECT_EQ(delegate.lastBinding.nodeId, peer.GetNodeId());
+}
+
+TEST_F(TestBindingManager, CancelOrDestroySessionRequestSuppressesCallbacks)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    const uint8_t bindingEntryId = mManager.GetBindingTable().begin().GetIndex();
+    TestSessionRequestDelegate cancelledDelegate;
+    TestSessionRequestDelegate destroyedDelegate;
+    auto cleanup = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    {
+        Binding::SessionRequest request(cancelledDelegate);
+        ASSERT_SUCCESS(mManager.ConnectBinding(bindingEntryId, request));
+        ASSERT_TRUE(request.IsPending());
+        request.Cancel();
+        EXPECT_FALSE(request.IsPending());
+    }
+    {
+        Binding::SessionRequest request(destroyedDelegate);
+        ASSERT_SUCCESS(mManager.ConnectBinding(bindingEntryId, request));
+        ASSERT_TRUE(request.IsPending());
+    }
+    mSessionSetupPool.ReleaseAllSessionSetup();
+
+    EXPECT_EQ(cancelledDelegate.readyCount, 0);
+    EXPECT_EQ(cancelledDelegate.failureCount, 0);
+    EXPECT_EQ(destroyedDelegate.readyCount, 0);
+    EXPECT_EQ(destroyedDelegate.failureCount, 0);
+}
+
+TEST_F(TestBindingManager, ConnectBindingRejectsInactiveAndGroupEntries)
+{
+    ASSERT_SUCCESS(
+        mManager.GetBindingTable().Add(Binding::TableEntry::ForGroup(GetBobFabricIndex(), 0x0102, kLocalEndpoint, kTestClusterId)));
+    const uint8_t groupBindingId = mManager.GetBindingTable().begin().GetIndex();
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+
+    EXPECT_EQ(mManager.ConnectBinding(groupBindingId, request), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(mManager.ConnectBinding(UINT8_MAX, request), CHIP_ERROR_NOT_FOUND);
+    EXPECT_FALSE(request.IsPending());
+    EXPECT_EQ(delegate.readyCount, 0);
+    EXPECT_EQ(delegate.failureCount, 0);
+}
+
+TEST_F(TestBindingManager, BindingRemovalCancelsSessionRequests)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    auto iter                    = mManager.GetBindingTable().begin();
+    const uint8_t bindingEntryId = iter.GetIndex();
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+    auto cleanup = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(bindingEntryId, request));
+    ASSERT_SUCCESS(mManager.UnicastBindingRemoved(bindingEntryId));
+    ASSERT_SUCCESS(mManager.GetBindingTable().RemoveAt(iter));
+    mSessionSetupPool.ReleaseAllSessionSetup();
+
+    EXPECT_EQ(delegate.failureCount, 1);
+    EXPECT_EQ(delegate.lastError, CHIP_ERROR_CANCELLED);
+}
+
+TEST_F(TestBindingManager, FabricRemovalCancelsSessionRequests)
+{
+    const FabricIndex fabricIndex = GetBobFabricIndex();
+    PendingResolver resolver;
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(fabricIndex, GetAliceFabric()->GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+    auto cleanup = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(mManager.GetBindingTable().begin().GetIndex(), request));
+    static_cast<FabricTable::Delegate &>(mManager).OnFabricRemoved(GetFabricTable(), fabricIndex);
+    mSessionSetupPool.ReleaseAllSessionSetup();
+
+    EXPECT_EQ(delegate.failureCount, 1);
+    EXPECT_EQ(delegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(delegate.lastBinding.nodeId, GetAliceFabric()->GetNodeId());
+    EXPECT_FALSE(request.IsPending());
+    EXPECT_EQ(mManager.GetBindingTable().Size(), 0u);
+}
+
+TEST_F(TestBindingManager, FabricRemovedCancelsSessionRequestsWithoutDeletingBindings)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+    auto cleanup = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(mManager.GetBindingTable().begin().GetIndex(), request));
+    mManager.FabricRemoved(peer.GetFabricIndex());
+
+    EXPECT_EQ(delegate.failureCount, 1);
+    EXPECT_EQ(delegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_FALSE(request.IsPending());
+    EXPECT_EQ(mManager.GetBindingTable().Size(), 1u);
+    mSessionSetupPool.ReleaseAllSessionSetup();
+    EXPECT_EQ(delegate.failureCount, 1);
+}
+
+TEST_F(TestBindingManager, ShutdownCancelsSessionRequests)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+    auto cleanup = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(mManager.GetBindingTable().begin().GetIndex(), request));
+    ASSERT_TRUE(request.IsPending());
+    mManager.Shutdown();
+
+    EXPECT_EQ(delegate.failureCount, 1);
+    EXPECT_EQ(delegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_FALSE(request.IsPending());
+    mSessionSetupPool.ReleaseAllSessionSetup();
+    EXPECT_EQ(delegate.failureCount, 1);
+}
+
+TEST_F(TestBindingManager, FailureCallbackCanDestroySiblingRequest)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    const uint8_t bindingEntryId = mManager.GetBindingTable().begin().GetIndex();
+    TestSessionRequestDelegate firstDelegate;
+    TestSessionRequestDelegate siblingDelegate;
+    std::optional<Binding::SessionRequest> siblingRequest;
+    siblingRequest.emplace(siblingDelegate);
+    firstDelegate.failureHandler = DestroySessionRequest;
+    firstDelegate.failureContext = &siblingRequest;
+    Binding::SessionRequest firstRequest(firstDelegate);
+    auto cleanup = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(bindingEntryId, firstRequest));
+    ASSERT_SUCCESS(mManager.ConnectBinding(bindingEntryId, *siblingRequest));
+    ASSERT_TRUE(firstRequest.IsPending());
+    ASSERT_TRUE(siblingRequest->IsPending());
+
+    ASSERT_SUCCESS(mManager.UnicastBindingRemoved(bindingEntryId));
+
+    EXPECT_EQ(firstDelegate.failureCount, 1);
+    EXPECT_EQ(firstDelegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_FALSE(siblingRequest.has_value());
+    EXPECT_EQ(siblingDelegate.failureCount, 0);
+    EXPECT_FALSE(firstRequest.IsPending());
+    mSessionSetupPool.ReleaseAllSessionSetup();
+    EXPECT_EQ(firstDelegate.failureCount, 1);
 }
 
 TEST_F(TestBindingManager, ShutdownUnregistersFabricDelegateAndAllowsDependenciesToBeDestroyed)
