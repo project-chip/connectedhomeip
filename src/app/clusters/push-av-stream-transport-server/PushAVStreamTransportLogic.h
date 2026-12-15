@@ -47,6 +47,8 @@ public:
         }
     }
 
+    PushAvStreamTransportDelegate * GetDelegate() const { return mDelegate; }
+
     void SetTLSClientManagementDelegate(TLSClientManagementDelegate * delegate)
     {
         mTLSClientManagementDelegate = delegate;
@@ -110,7 +112,8 @@ public:
     std::vector<PushAvStreamTransport::TransportConfigurationStorage> mCurrentConnections;
 
     /**
-     * Loads the persisted CurrentConnections from `attributeStorage` and notifies the delegate.
+     * Loads the persisted CurrentConnections from `attributeStorage` and notifies the delegate
+     * if one is set.
      *
      * Connections whose fabric no longer exists in `fabricTable` are dropped before the
      * delegate is notified, so the delegate does not re-allocate transports for removed
@@ -173,6 +176,7 @@ public:
     Protocols::InteractionModel::Status
     GeneratePushTransportEndEvent(const uint16_t connectionID, const Optional<uint64_t> cmafSessionNumber = Optional<uint64_t>());
 
+private:
     /**
      * @brief Returns the CMAFSessionNumber to report in a PushTransportBegin or PushTransportEnd event.
      *
@@ -181,8 +185,6 @@ public:
      *         Optional if the delegate cannot provide one.
      */
     Optional<uint64_t> ResolveCMAFSessionNumber(uint16_t connectionID, const Optional<uint64_t> & cmafSessionNumber);
-
-private:
     PushAvStreamTransportDelegate * mDelegate                            = nullptr;
     TLSClientManagementDelegate * mTLSClientManagementDelegate           = nullptr;
     TLSCertificateManagementDelegate * mTLSCertificateManagementDelegate = nullptr;

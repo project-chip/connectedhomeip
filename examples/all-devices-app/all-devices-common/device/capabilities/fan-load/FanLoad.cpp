@@ -68,11 +68,27 @@ CHIP_ERROR FanLoad::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvi
 
     // Fan
     FanControlCluster::Config fanConfig(endpoint, mFanDelegate);
-    fanConfig.WithSpeedMax(10)
-        .WithStep()
-        .WithWindSupport(BitMask<FanControl::WindBitmap>(FanControl::WindBitmap::kSleepWind, FanControl::WindBitmap::kNaturalWind))
-        .WithRockSupport(BitMask<FanControl::RockBitmap>(FanControl::RockBitmap::kRockLeftRight))
-        .WithAirflowDirection();
+    fanConfig.WithFanModeSequence(mContext.fanControl.fanModeSequence);
+    if (mContext.fanControl.speedMax.has_value())
+    {
+        fanConfig.WithSpeedMax(mContext.fanControl.speedMax.value());
+    }
+    if (mContext.fanControl.step)
+    {
+        fanConfig.WithStep();
+    }
+    if (mContext.fanControl.windSupport.HasAny())
+    {
+        fanConfig.WithWindSupport(mContext.fanControl.windSupport);
+    }
+    if (mContext.fanControl.rockSupport.HasAny())
+    {
+        fanConfig.WithRockSupport(mContext.fanControl.rockSupport);
+    }
+    if (mContext.fanControl.airflowDirection)
+    {
+        fanConfig.WithAirflowDirection();
+    }
     mFanControlCluster.Create(fanConfig);
     ReturnErrorOnFailure(provider.AddCluster(mFanControlCluster.Registration()));
 

@@ -94,8 +94,20 @@ Protocols::InteractionModel::Status LoggingFanDelegate::HandleStep(FanControl::S
 
     VerifyOrReturnError(mFanLoad != nullptr, Protocols::InteractionModel::Status::Failure);
     auto & cluster = mFanLoad->FanControlCluster();
-    VerifyOrReturnError(cluster.GetFeatureMap().Has(FanControl::Feature::kMultiSpeed),
-                        Protocols::InteractionModel::Status::Failure);
+
+    if (!cluster.GetFeatureMap().Has(FanControl::Feature::kMultiSpeed))
+    {
+        // Two-level fan: the only steps are 0 (Off, reachable when LowestOff is set) and 100.
+        // At a boundary, wrap moves to the opposite boundary and no-wrap is a no-op; steps in
+        // between land on the requested boundary. TC_FAN_3_5 (src/python_testing) steps through
+        // these boundaries without MultiSpeed.
+        const uint8_t percentSetting = cluster.GetPercentSetting().ValueOr(0);
+        const uint8_t minPercent     = aLowestOff ? 0 : 100;
+        const uint8_t stepBoundary   = aDirection == FanControl::StepDirectionEnum::kIncrease ? 100 : minPercent;
+        const uint8_t wrapTarget     = aDirection == FanControl::StepDirectionEnum::kIncrease ? minPercent : 100;
+        const uint8_t newPercent     = (percentSetting == stepBoundary && aWrap) ? wrapTarget : stepBoundary;
+        return cluster.SetPercentSetting(DataModel::MakeNullable<uint8_t>(newPercent));
+    }
 
     const uint8_t speedMax  = cluster.GetSpeedMax();
     const auto speedSetting = cluster.GetSpeedSetting();
