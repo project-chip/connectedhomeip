@@ -17,7 +17,7 @@ jobs:
       - uses: restyled-io/actions/setup@4f4c3dc169f17c48a68a9c7311c369fdef55e829 # v4
 
       - id: restyler
-        uses: restyled-io/actions/run@4f4c3dc169f17c48a68a9c7311c369fdef55e829 # v4
+        uses: restyled-io/actions/run@32e1fd2462bc7c4ff82f964a63fa75550d146ed7 # v4
 
       - name: Save restyle patch
         if: ${{ steps.restyler.outputs.git-patch }}
