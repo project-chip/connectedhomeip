@@ -44,13 +44,14 @@
 
 """Checks that privacy modes stop media that is already flowing, not only new transports and sessions.
 
-While a privacy mode is on, the camera skips delivering media to transports of the stream usages it covers:
-  * SoftRecordingPrivacyModeEnabled covers Recording and Analysis push transports.
-  * SoftLivestreamPrivacyModeEnabled covers LiveView push transports and WebRTC sessions.
-  * HardPrivacyModeOn pauses all streams.
+While a privacy mode is on, the camera stops media of the stream usages it covers, for push transports and WebRTC
+sessions alike:
+  * SoftRecordingPrivacyModeEnabled covers Recording and Analysis.
+  * SoftLivestreamPrivacyModeEnabled covers LiveView.
+  * HardPrivacyModeOn covers all stream usages.
 A paused push transport keeps its TransportStatus, ends the clip it was recording with PushTransportEnd, and uploads
-nothing until the privacy mode is turned off. It then starts a new session with PushTransportBegin. HardPrivacyModeOn
-ends a running WebRTC live view with reason PrivacyMode, as SoftLivestreamPrivacyModeEnabled does.
+nothing until the privacy mode is turned off. It then starts a new session with PushTransportBegin. A covered WebRTC
+session is ended by the camera with reason PrivacyMode; a session the mode does not cover keeps receiving media.
 """
 
 import asyncio
@@ -84,6 +85,8 @@ kWatchWithoutUploadsS = 3 * kSegmentDurationMs // 1000
 kWaitForUploadS = 30
 # Time allowed for each step of the WebRTC handshake with the camera.
 kWebRTCHandshakeStepS = 30
+# Time a WebRTC session not covered by a privacy mode is watched for an End after the mode turns on.
+kWatchForEndS = 5
 
 
 class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTestBase, PAVSTIUtils):
@@ -168,27 +171,28 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
 
         events = EventSubscriptionHandler(expected_cluster=pavst)
         await events.start(self.default_controller, self.dut_node_id, self.get_endpoint())
+        try:
+            log.info("%s on: the %s transports end their clip and stop uploading", name, ", ".join(paused.values()))
+            await turnOn()
+            self.wait_for_events(events, pavst.Events.PushTransportEnd, set(paused))
+            await asyncio.sleep(kSettleAfterPauseS)
+            countsWhilePaused = {cid: self.server.get_upload_count(uploadStreams[cid]) for cid in paused}
+            await asyncio.sleep(kWatchWithoutUploadsS)
+            for connectionID, label in paused.items():
+                asserts.assert_equal(self.server.get_upload_count(uploadStreams[connectionID]), countsWhilePaused[connectionID],
+                                     f"The {label} transport kept uploading with {name} on")
+            for connectionID, label in running.items():
+                await self.wait_for_new_upload(uploadStreams[connectionID], label)
+            await self.assert_all_transports_active()
 
-        log.info("%s on: the %s transports end their clip and stop uploading", name, ", ".join(paused.values()))
-        await turnOn()
-        self.wait_for_events(events, pavst.Events.PushTransportEnd, set(paused))
-        await asyncio.sleep(kSettleAfterPauseS)
-        countsWhilePaused = {cid: self.server.get_upload_count(uploadStreams[cid]) for cid in paused}
-        await asyncio.sleep(kWatchWithoutUploadsS)
-        for connectionID, label in paused.items():
-            asserts.assert_equal(self.server.get_upload_count(uploadStreams[connectionID]), countsWhilePaused[connectionID],
-                                 f"The {label} transport kept uploading with {name} on")
-        for connectionID, label in running.items():
-            await self.wait_for_new_upload(uploadStreams[connectionID], label)
-        await self.assert_all_transports_active()
-
-        log.info("%s off: the paused transports start a new session and upload again", name)
-        events.flush_events()
-        await turnOff()
-        self.wait_for_events(events, pavst.Events.PushTransportBegin, set(paused))
-        for connectionID, label in paused.items():
-            await self.wait_for_new_upload(uploadStreams[connectionID], label)
-        events.cancel()
+            log.info("%s off: the paused transports start a new session and upload again", name)
+            events.flush_events()
+            await turnOff()
+            self.wait_for_events(events, pavst.Events.PushTransportBegin, set(paused))
+            for connectionID, label in paused.items():
+                await self.wait_for_new_upload(uploadStreams[connectionID], label)
+        finally:
+            events.cancel()
 
     @async_test_body
     async def test_privacy_modes_pause_running_transports(self):
@@ -197,12 +201,7 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
         self.tlsEndpointId, host_ip = await self.precondition_provision_tls_endpoint(
             server=self.server, host_ip=self.user_params.get("host_ip", None))
         await self.check_and_delete_all_push_av_transports(endpoint, pavst.Attributes)
-        await self.allocate_one_video_stream()
-        await self.allocate_one_audio_stream()
-        videoStreamID = (await self.read_single_attribute_check_success(
-            endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedVideoStreams))[0].videoStreamID
-        audioStreamID = (await self.read_single_attribute_check_success(
-            endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedAudioStreams))[0].audioStreamID
+        videoStreamID, audioStreamID = await self.read_stream_ids()
 
         uploadStreams: dict[int, str] = {}
         transports: dict[str, int] = {}
@@ -245,9 +244,9 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
         except TimeoutError:
             asserts.fail(f"WebRTC handshake: no {step} within {kWebRTCHandshakeStepS} s")
 
-    async def start_live_view(self, webrtcManager: WebRTCManager, videoStreamID: int,
-                              audioStreamID: int) -> LibdatachannelPeerConnection:
-        """Starts a WebRTC live view with a native peer and waits until the session is connected."""
+    async def start_webrtc_session(self, webrtcManager: WebRTCManager, streamUsage: Globals.Enums.StreamUsageEnum,
+                                   videoStreamID: int, audioStreamID: int) -> LibdatachannelPeerConnection:
+        """Starts a WebRTC session with a native peer and waits until the session is connected."""
         endpoint = self.get_endpoint()
         webrtcp = Clusters.WebRTCTransportProvider
         peer: LibdatachannelPeerConnection = webrtcManager.create_peer(
@@ -256,7 +255,7 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
         offer = await self.handshake_step("local offer", peer.get_local_offer(timeout_sec=kWebRTCHandshakeStepS))
         response = await peer.send_command(
             cmd=webrtcp.Commands.ProvideOffer(
-                webRTCSessionID=NullValue, sdp=offer, streamUsage=Globals.Enums.StreamUsageEnum.kLiveView,
+                webRTCSessionID=NullValue, sdp=offer, streamUsage=streamUsage,
                 videoStreamID=videoStreamID, audioStreamID=audioStreamID,
                 # The TH hosts its WebRTCTransportRequestor server cluster on endpoint 1.
                 originatingEndpointID=1),
@@ -276,11 +275,20 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
         _, remoteCandidates = await self.handshake_step("ICE candidates from the camera",
                                                         peer.get_remote_ice_candidates(timeout_s=kWebRTCHandshakeStepS))
         peer.set_remote_ice_candidates(remoteCandidates)
-        asserts.assert_true(await peer.check_for_session_establishment(), "The WebRTC live view did not connect")
+        asserts.assert_true(await peer.check_for_session_establishment(), "The WebRTC session did not connect")
         return peer
 
-    @async_test_body
-    async def test_hard_privacy_ends_running_live_view(self):
+    @staticmethod
+    async def assert_ended_for_privacy(peer: LibdatachannelPeerConnection, name: str):
+        try:
+            _, reason = await peer.get_remote_end(timeout=kWaitForUploadS)
+        except TimeoutError:
+            asserts.fail(f"The camera did not end the WebRTC session within {kWaitForUploadS} s of {name}")
+        asserts.assert_equal(reason, Globals.Enums.WebRTCEndReasonEnum.kPrivacyMode,
+                             "The camera ended the WebRTC session with a reason other than PrivacyMode")
+
+    async def read_stream_ids(self) -> tuple[int, int]:
+        """Allocates a video and an audio stream if none are allocated, and returns the IDs of the first of each."""
         endpoint = self.get_endpoint()
         await self.allocate_one_video_stream()
         await self.allocate_one_audio_stream()
@@ -288,23 +296,57 @@ class TestCameraPrivacyStopsRunningMedia(MatterTestCommissionedDevice, PAVSTTest
             endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedVideoStreams))[0].videoStreamID
         audioStreamID = (await self.read_single_attribute_check_success(
             endpoint=endpoint, cluster=avsm, attribute=avsm.Attributes.AllocatedAudioStreams))[0].audioStreamID
+        return videoStreamID, audioStreamID
+
+    @async_test_body
+    async def test_soft_privacy_ends_webrtc_sessions_of_its_stream_usage(self):
+        endpoint = self.get_endpoint()
+        videoStreamID, audioStreamID = await self.read_stream_ids()
 
         webrtcManager = WebRTCManager(event_loop=self.event_loop)
         try:
-            peer = await self.start_live_view(webrtcManager, videoStreamID, audioStreamID)
+            peer = await self.start_webrtc_session(webrtcManager, Globals.Enums.StreamUsageEnum.kRecording,
+                                                   videoStreamID, audioStreamID)
+            stats = await peer.wait_for_media_delivery(expect_video=True, expect_audio=False, timeout_s=10)
+            asserts.assert_greater(stats.video_frames, 0, "The Recording session received no video before privacy")
+
+            log.info("SoftLivestreamPrivacyModeEnabled covers only LiveView, so the Recording session keeps running")
+            await self.write_single_attribute(avsm.Attributes.SoftLivestreamPrivacyModeEnabled(True), endpoint)
+            try:
+                await peer.get_remote_end(timeout=kWatchForEndS)
+                asserts.fail("The camera ended a Recording WebRTC session for SoftLivestreamPrivacyModeEnabled")
+            except TimeoutError:
+                pass
+            stats = await peer.wait_for_media_delivery(expect_video=True, expect_audio=False, timeout_s=10)
+            asserts.assert_greater(stats.video_frames, 0,
+                                   "The Recording session received no video with SoftLivestreamPrivacyModeEnabled on")
+            await self.write_single_attribute(avsm.Attributes.SoftLivestreamPrivacyModeEnabled(False), endpoint)
+
+            log.info("SoftRecordingPrivacyModeEnabled covers Recording, so the camera ends the session")
+            await self.write_single_attribute(avsm.Attributes.SoftRecordingPrivacyModeEnabled(True), endpoint)
+            await self.assert_ended_for_privacy(peer, "SoftRecordingPrivacyModeEnabled")
+        finally:
+            await webrtcManager.close_all()
+            await self.write_single_attribute(avsm.Attributes.SoftLivestreamPrivacyModeEnabled(False), endpoint)
+            await self.write_single_attribute(avsm.Attributes.SoftRecordingPrivacyModeEnabled(False), endpoint)
+
+    @async_test_body
+    async def test_hard_privacy_ends_running_live_view(self):
+        videoStreamID, audioStreamID = await self.read_stream_ids()
+
+        webrtcManager = WebRTCManager(event_loop=self.event_loop)
+        try:
+            peer = await self.start_webrtc_session(webrtcManager, Globals.Enums.StreamUsageEnum.kLiveView,
+                                                   videoStreamID, audioStreamID)
             stats = await peer.wait_for_media_delivery(expect_video=True, expect_audio=False, timeout_s=10)
             asserts.assert_greater(stats.video_frames, 0, "The live view received no video before privacy")
 
             log.info("HardPrivacyModeOn pauses all streams, so the camera ends the live view and stops its video")
             self.write_to_app_pipe({"Name": "SetHardPrivacyModeOn", "Value": True})
-            try:
-                _, reason = await peer.get_remote_end(timeout=kWaitForUploadS)
-            except TimeoutError:
-                asserts.fail(f"The camera did not end the live view within {kWaitForUploadS} s of HardPrivacyModeOn")
-            asserts.assert_equal(reason, Globals.Enums.WebRTCEndReasonEnum.kPrivacyMode,
-                                 "The camera ended the live view with a reason other than PrivacyMode")
+            await self.assert_ended_for_privacy(peer, "HardPrivacyModeOn")
         finally:
             await webrtcManager.close_all()
+            self.write_to_app_pipe({"Name": "SetHardPrivacyModeOn", "Value": False})
 
 
 if __name__ == "__main__":

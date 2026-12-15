@@ -169,7 +169,7 @@ void WebrtcTransport::StopMedia()
     mMediaStopped = true;
 }
 
-void WebrtcTransport::BeginEnd(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason)
+void WebrtcTransport::MarkEnding(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason)
 {
     mEndReason   = reason;
     mCommandType = CommandType::kEnd;

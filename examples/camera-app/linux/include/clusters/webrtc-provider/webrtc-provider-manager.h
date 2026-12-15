@@ -95,13 +95,11 @@ public:
 
     CHIP_ERROR IsUTCTimeNull(bool & isNull) override;
 
-    void LiveStreamPrivacyModeChanged(bool privacyModeEnabled);
-
-    // HardPrivacyModeOn pauses all streams, so turning it on ends every session with reason PrivacyMode.
-    void HardPrivacyModeChanged(bool hardPrivacyModeOn);
+    // Called after a privacy mode attribute changes. Ends, with reason PrivacyMode, every session whose StreamUsage the
+    // privacy modes now pause.
+    void PrivacyModesChanged();
 
 private:
-    void EndAllSessionsForPrivacy();
     std::string ExtractMidFromSdp(const std::string & sdp, const std::string & mediaType);
 
     void ScheduleOfferSend(uint16_t sessionId);
@@ -110,8 +108,7 @@ private:
 
     void ScheduleAnswerSend(uint16_t sessionId);
 
-    // Returns an error if the End cannot be queued. The session is then never ended or cleaned up by the End, so the caller
-    // must clean it up.
+    // On error the End is not queued and the caller must clean up the session.
     CHIP_ERROR ScheduleEndSend(uint16_t sessionId);
 
     void RegisterWebrtcTransport(uint16_t sessionId);
@@ -143,6 +140,8 @@ private:
     void OnLocalDescription(const std::string & sdp, SDPType type, const uint16_t sessionId);
     void OnConnectionStateChanged(bool connected, const uint16_t sessionId);
 
+    // Releases the session's streams, destroys its transport and removes it from CurrentSessions. Must be called on the Matter
+    // thread.
     void CleanupSession(uint16_t sessionId);
 
     void StartConnectionTimer(uint16_t sessionId);
@@ -155,19 +154,18 @@ private:
 
     WebrtcTransport * GetTransport(uint16_t sessionId);
 
-    // The CASE callbacks of one session, with the session as their context. A requestor can have several sessions, and CASE
-    // setups to different requestors can overlap, so each session needs its own: queuing a Callback cancels its earlier
-    // registration. A later command of the same session does replace an earlier one still waiting for CASE, which is
-    // correct because the transport's pending command type is what is sent.
+    // The CASE callbacks of one session, with the session as their context.
+    // - Each session needs its own: CASE setups can overlap, and queuing a Callback cancels its earlier registration.
+    // - A later command of the same session replaces one still waiting for CASE; the transport's pending command is sent.
     struct SessionCaseCallbacks
     {
-        SessionCaseCallbacks(WebRTCProviderManager * aManager, uint16_t aSessionId) :
+        SessionCaseCallbacks(WebRTCProviderManager & aManager, uint16_t aSessionId) :
             manager(aManager), sessionId(aSessionId), onConnected(OnDeviceConnected, this),
             onConnectionFailure(OnDeviceConnectionFailure, this)
         {}
 
-        WebRTCProviderManager * manager;
-        uint16_t sessionId;
+        WebRTCProviderManager & manager;
+        const uint16_t sessionId;
         chip::Callback::Callback<chip::OnDeviceConnected> onConnected;
         chip::Callback::Callback<chip::OnDeviceConnectionFailure> onConnectionFailure;
     };

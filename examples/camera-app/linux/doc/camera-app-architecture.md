@@ -164,9 +164,10 @@ camera-app.
     -   **Stream Management:** Acquires and releases audio/video stream
         resources from `CameraAVStreamManager` using `AcquireAudioVideoStreams`
         and `ReleaseAudioVideoStreams`.
-    -   **Privacy:** Ends every session when live stream privacy
-        (`LiveStreamPrivacyModeChanged`) or hard privacy
-        (`HardPrivacyModeChanged`) is turned on.
+    -   **Privacy:** `PrivacyModesChanged` ends each session whose
+        `StreamUsage` a privacy mode pauses: hard privacy ends all sessions,
+        soft recording privacy ends Recording and Analysis sessions, and soft
+        livestream privacy ends LiveView sessions.
 
 -   **`PushAvStreamTransportManager`:**
 

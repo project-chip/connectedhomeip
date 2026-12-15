@@ -228,6 +228,7 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
     requestArgs.videoStreams          = videoStreams;
     requestArgs.audioStreams          = audioStreams;
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
+    requestArgs.streamUsage           = args.streamUsage;
 
     if (transport == nullptr)
     {
@@ -283,7 +284,7 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
 
         // The resource exhaustion happens internally in the DUT, but it still creates a session
         // and then sends an End command with OutOfResources reason.
-        transport->BeginEnd(WebRTCEndReasonEnum::kOutOfResources);
+        transport->MarkEnding(WebRTCEndReasonEnum::kOutOfResources);
         ReturnErrorOnFailure(ScheduleEndSend(args.sessionId));
 
         return CHIP_NO_ERROR;
@@ -400,6 +401,14 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
 
+    // A session sending End is already ended on the camera, so a re-offer must not restart its media.
+    WebrtcTransport * transport = GetTransport(args.sessionId);
+    if (transport != nullptr && transport->IsEnding())
+    {
+        ChipLogError(Camera, "Session ID %u is ending; rejecting its re-offer", args.sessionId);
+        return CHIP_IM_GLOBAL_STATUS(InvalidInState);
+    }
+
     // Initialize a new WebRTC session from the ProvideOfferRequestArgs
     outSession.id             = args.sessionId;
     outSession.peerNodeID     = args.peerNodeId;
@@ -463,8 +472,8 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
     requestArgs.videoStreams          = videoStreams;
     requestArgs.audioStreams          = audioStreams;
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
+    requestArgs.streamUsage           = args.streamUsage;
 
-    WebrtcTransport * transport = GetTransport(args.sessionId);
     if (transport == nullptr)
     {
         mWebrtcTransportMap[args.sessionId] = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
@@ -986,7 +995,7 @@ void WebRTCProviderManager::EstablishCaseSession(uint16_t sessionId, const Scope
     auto & callbacks = mSessionCaseCallbacks[sessionId];
     if (!callbacks)
     {
-        callbacks = std::make_unique<SessionCaseCallbacks>(this, sessionId);
+        callbacks = std::make_unique<SessionCaseCallbacks>(*this, sessionId);
     }
 
     CASESessionManager * caseSessionMgr = Server::GetInstance().GetCASESessionManager();
@@ -1001,13 +1010,11 @@ void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::Exchang
                                               const SessionHandle & sessionHandle)
 {
     auto * callbacks = static_cast<SessionCaseCallbacks *>(context);
-    VerifyOrReturn(callbacks != nullptr && callbacks->manager != nullptr,
-                   ChipLogError(Camera, "OnDeviceConnected:: context is null"));
     // CleanupSession() below can destroy the callbacks, so their fields are copied first.
-    WebRTCProviderManager * self = callbacks->manager;
-    uint16_t sessionId           = callbacks->sessionId;
+    WebRTCProviderManager & self = callbacks->manager;
+    const uint16_t sessionId     = callbacks->sessionId;
 
-    WebrtcTransport * transport = self->GetTransport(sessionId);
+    WebrtcTransport * transport = self.GetTransport(sessionId);
     if (transport == nullptr)
     {
         ChipLogError(Camera, "OnDeviceConnected:: transport not found for sessionId: %u", sessionId);
@@ -1030,27 +1037,27 @@ void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::Exchang
     switch (transport->GetCommandType())
     {
     case WebrtcTransport::CommandType::kOffer:
-        err = self->SendOfferCommand(exchangeMgr, sessionHandle, sessionId);
+        err = self.SendOfferCommand(exchangeMgr, sessionHandle, sessionId);
         transport->MoveToState(WebrtcTransport::State::Idle);
         break;
 
     case WebrtcTransport::CommandType::kAnswer:
-        err = self->SendAnswerCommand(exchangeMgr, sessionHandle, sessionId);
+        err = self.SendAnswerCommand(exchangeMgr, sessionHandle, sessionId);
         transport->MoveToState(WebrtcTransport::State::Idle);
         if (err == CHIP_NO_ERROR && transport->GetSendICECandidatesAfterAnswer())
         {
             transport->SetSendICECandidatesAfterAnswer(false);
             transport->MoveToState(WebrtcTransport::State::SendingICECandidates);
-            self->ScheduleICECandidatesSend(sessionId);
+            self.ScheduleICECandidatesSend(sessionId);
         }
         break;
     case WebrtcTransport::CommandType::kICECandidates:
-        err = self->SendICECandidatesCommand(exchangeMgr, sessionHandle, sessionId);
+        err = self.SendICECandidatesCommand(exchangeMgr, sessionHandle, sessionId);
         transport->MoveToState(WebrtcTransport::State::Idle);
         break;
     case WebrtcTransport::CommandType::kEnd:
-        err = self->SendEndCommand(exchangeMgr, sessionHandle, sessionId, transport->GetEndReason());
-        self->CleanupSession(sessionId);
+        err = self.SendEndCommand(exchangeMgr, sessionHandle, sessionId, transport->GetEndReason());
+        self.CleanupSession(sessionId);
         break;
     default:
         err = CHIP_ERROR_INVALID_ARGUMENT;
@@ -1067,18 +1074,17 @@ void WebRTCProviderManager::OnDeviceConnectionFailure(void * context, const Scop
 {
     LogErrorOnFailure(err);
     auto * callbacks = static_cast<SessionCaseCallbacks *>(context);
-    VerifyOrReturn(callbacks != nullptr && callbacks->manager != nullptr,
-                   ChipLogError(Camera, "OnDeviceConnectionFailure: context is null"));
-    WebRTCProviderManager * self = callbacks->manager;
-    uint16_t sessionId           = callbacks->sessionId;
+    // CleanupSession() below destroys the callbacks, so their fields are copied first.
+    WebRTCProviderManager & self = callbacks->manager;
+    const uint16_t sessionId     = callbacks->sessionId;
 
     // A session sending End has already stopped its media and is ended on the camera, so it is cleaned up as after a
     // delivered End. Otherwise a requestor that cannot be reached would keep the session and its streams allocated.
-    WebrtcTransport * transport = self->GetTransport(sessionId);
+    WebrtcTransport * transport = self.GetTransport(sessionId);
     if (transport != nullptr && transport->IsEnding())
     {
         ChipLogError(Camera, "End for session %u could not be delivered; cleaning up the session", sessionId);
-        self->CleanupSession(sessionId);
+        self.CleanupSession(sessionId);
     }
 }
 
@@ -1107,6 +1113,12 @@ void WebRTCProviderManager::CleanupSession(uint16_t sessionId)
     // Finally, remove and destroy the transport
     mWebrtcTransportMap.erase(sessionId);
 
+    // Sessions the camera ends itself never get an EndSession from the requestor, so CurrentSessions is updated here.
+    if (mWebRTCTransportProvider != nullptr)
+    {
+        mWebRTCTransportProvider->RemoveSession(sessionId);
+    }
+
     ChipLogProgress(Camera, "Session %u cleanup completed", sessionId);
 }
 
@@ -1121,33 +1133,15 @@ WebrtcTransport * WebRTCProviderManager::GetTransport(uint16_t sessionId)
     return transport;
 }
 
-void WebRTCProviderManager::LiveStreamPrivacyModeChanged(bool privacyModeEnabled)
+void WebRTCProviderManager::PrivacyModesChanged()
 {
-    if (privacyModeEnabled)
-    {
-        EndAllSessionsForPrivacy();
-    }
-    else
-    {
-        ChipLogProgress(Camera, "Privacy mode is disabled");
-    }
-}
+    VerifyOrReturn(mCameraDevice != nullptr, ChipLogError(Camera, "CameraDeviceInterface not initialized"));
+    auto & avsmController = mCameraDevice->GetCameraAVStreamMgmtController();
 
-void WebRTCProviderManager::HardPrivacyModeChanged(bool hardPrivacyModeOn)
-{
-    if (hardPrivacyModeOn)
-    {
-        EndAllSessionsForPrivacy();
-    }
-}
-
-void WebRTCProviderManager::EndAllSessionsForPrivacy()
-{
     std::vector<uint16_t> unscheduledSessions;
-    for (auto & mapEntry : mWebrtcTransportMap)
+    for (auto & [sessionId, transport] : mWebrtcTransportMap)
     {
-        WebrtcTransport * transport = (WebrtcTransport *) mapEntry.second.get();
-        if (transport == nullptr)
+        if (transport == nullptr || !avsmController.IsStreamUsagePausedByPrivacy(transport->GetRequestArgs().streamUsage))
         {
             continue;
         }
@@ -1155,10 +1149,10 @@ void WebRTCProviderManager::EndAllSessionsForPrivacy()
         transport->StopMedia();
         if (!transport->IsEnding())
         {
-            transport->BeginEnd(WebRTCEndReasonEnum::kPrivacyMode);
-            if (ScheduleEndSend(mapEntry.first) != CHIP_NO_ERROR)
+            transport->MarkEnding(WebRTCEndReasonEnum::kPrivacyMode);
+            if (ScheduleEndSend(sessionId) != CHIP_NO_ERROR)
             {
-                unscheduledSessions.push_back(mapEntry.first);
+                unscheduledSessions.push_back(sessionId);
             }
         }
     }
@@ -1252,12 +1246,6 @@ void WebRTCProviderManager::OnConnectionStateChanged(bool connected, const uint1
         {
             ChipLogProgress(Camera, "Peer connection closed for session %u, cleaning up resources", sessionId);
             CleanupSession(sessionId);
-
-            // RemoveSession must be called on the Matter thread with the stack lock held.
-            if (mWebRTCTransportProvider != nullptr)
-            {
-                mWebRTCTransportProvider->RemoveSession(sessionId);
-            }
         }
     });
 }

@@ -861,27 +861,8 @@ void PushAvStreamTransportManager::PrivacyModesChanged()
 
 bool PushAvStreamTransportManager::IsStreamUsagePausedByPrivacy(StreamUsageEnum streamUsage)
 {
-    bool hardPrivacy       = false;
-    bool recordingPrivacy  = false;
-    bool livestreamPrivacy = false;
-    LogErrorOnFailure(IsHardPrivacyModeActive(hardPrivacy));
-    LogErrorOnFailure(IsSoftRecordingPrivacyModeActive(recordingPrivacy));
-    LogErrorOnFailure(IsSoftLivestreamPrivacyModeActive(livestreamPrivacy));
-
-    if (hardPrivacy)
-    {
-        return true;
-    }
-    switch (streamUsage)
-    {
-    case StreamUsageEnum::kRecording:
-    case StreamUsageEnum::kAnalysis:
-        return recordingPrivacy;
-    case StreamUsageEnum::kLiveView:
-        return livestreamPrivacy;
-    default:
-        return false;
-    }
+    VerifyOrReturnValue(mCameraDevice != nullptr, false, ChipLogError(Camera, "CameraDeviceInterface not initialized"));
+    return mCameraDevice->GetCameraAVStreamMgmtController().IsStreamUsagePausedByPrivacy(streamUsage);
 }
 
 CHIP_ERROR PushAvStreamTransportManager::IsHardPrivacyModeActive(bool & isActive)

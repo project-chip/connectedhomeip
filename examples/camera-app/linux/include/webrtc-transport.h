@@ -63,6 +63,7 @@ public:
         chip::FabricIndex fabricIndex;
         chip::EndpointId originatingEndpointId;
         chip::ScopedNodeId peerId;
+        chip::app::Clusters::Globals::StreamUsageEnum streamUsage;
     };
 
     WebrtcTransport();
@@ -76,13 +77,13 @@ public:
 
     State GetState() { return mState; }
 
-    // Stops delivering media at once, before the session is ended and torn down. The End command needs a CASE session to the
-    // requestor, which may never be established, so a privacy mode cannot wait for it. No frame is sent after this returns.
+    // Stops sending media. No frame is sent after this returns.
+    // Privacy calls this before the End is sent, because the End waits on a CASE session that may never be established.
     void StopMedia();
 
-    // Makes the End command, with the given reason, the last command of the session. Later state and command changes are
-    // ignored, so signaling that arrives or is queued while the End is pending cannot replace it.
-    void BeginEnd(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason);
+    // Makes End, with this reason, the last command of the session.
+    // Later state and command changes are ignored, so signaling cannot replace the pending End.
+    void MarkEnding(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason);
     bool IsEnding() const { return mState == State::SendingEnd; }
     chip::app::Clusters::Globals::WebRTCEndReasonEnum GetEndReason() const { return mEndReason; }
 

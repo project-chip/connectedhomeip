@@ -968,6 +968,8 @@ void PushAVTransport::SetPausedForPrivacy(bool paused)
         mPausedForPrivacy.store(true);
         mStreaming.store(false);
         UpdateSendFlags();
+        // A motion trigger from before privacy must not start a recording after it.
+        mClipInfo.mActivationTime = std::chrono::steady_clock::time_point();
         if (mRecorder != nullptr)
         {
             mRecorder.reset();
