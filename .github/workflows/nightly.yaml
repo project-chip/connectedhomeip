@@ -452,6 +452,7 @@ jobs:
         concurrency:
           group: gh-pages-deploy
           cancel-in-progress: false
+          queue: max
         permissions:
             contents: write
             checks: write
@@ -724,6 +725,7 @@ jobs:
         concurrency:
             group: ${{ github.ref != 'refs/heads/master' && format('gh-pages-report-{0}', github.run_id) || 'gh-pages-deploy' }}
             cancel-in-progress: false
+            queue: max
         permissions:
             contents: write
 
