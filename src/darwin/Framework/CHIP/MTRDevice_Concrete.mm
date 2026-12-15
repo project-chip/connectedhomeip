@@ -2304,6 +2304,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
+    // Without an established subscription there is nothing to resubscribe, so leave the floor unset.
+    if (!HaveSubscriptionEstablishedRightNow(_internalDeviceState)) {
+        return;
+    }
+
     if (_subscriptionMinIntervalFloorSeconds != 0) {
         return;
     }

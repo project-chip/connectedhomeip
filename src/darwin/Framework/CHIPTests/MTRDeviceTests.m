@@ -8846,6 +8846,67 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [sController removeDevice:device];
 }
 
+- (void)test052_ExcessiveReportsWithoutEstablishedSubscriptionDoNotRaiseFloor
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+
+    // Same thresholds as test051: reports every 0.2 s count as excessive within a few seconds.
+    NSTimeInterval baseTestDelayTime = 1;
+    MTRDeviceStorageBehaviorConfiguration * config = [MTRDeviceStorageBehaviorConfiguration
+        configurationWithReportToPersistenceDelayTime:baseTestDelayTime
+                      reportToPersistenceDelayTimeMax:baseTestDelayTime * 2
+                            recentReportTimesMaxCount:5
+                  timeBetweenReportsTooShortThreshold:baseTestDelayTime * 2
+               timeBetweenReportsTooShortMinThreshold:baseTestDelayTime
+                reportToPersistenceDelayMaxMultiplier:5
+          deviceReportingExcessivelyIntervalThreshold:baseTestDelayTime * 3];
+    [device setStorageBehaviorConfiguration:config];
+
+    // Never subscribe, so every report below arrives while no subscription is established.
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+
+    __block os_unfair_lock resetLock = OS_UNFAIR_LOCK_INIT;
+    __block NSUInteger resetCount = 0;
+    delegate.onSubscriptionReset = ^{
+        os_unfair_lock_lock(&resetLock);
+        resetCount++;
+        os_unfair_lock_unlock(&resetLock);
+    };
+
+    XCTestExpectation * primingReportPersisted = [self expectationWithDescription:@"Priming report persisted"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onClusterDataPersisted = ^{
+        [primingReportPersisted fulfill];
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onClusterDataPersisted = nil;
+    };
+    [device setDelegate:delegate queue:queue];
+
+    [device unitTestInjectAttributeReport:[self _testAttributeReportWithValue:1 dataVersion:200001] fromSubscription:YES];
+    [self waitForExpectations:@[ primingReportPersisted ] timeout:60];
+
+    unsigned int testValue = 2;
+    for (int i = 0; i < 40; i++) {
+        [device unitTestInjectAttributeReport:[self _testAttributeReportWithValue:testValue dataVersion:testValue + 200000] fromSubscription:YES];
+        testValue++;
+        usleep((useconds_t) (0.2 * USEC_PER_SEC));
+    }
+    usleep((useconds_t) (2 * USEC_PER_SEC));
+
+    // With no established subscription there is nothing to resubscribe: the floor stays unset and nothing is reset.
+    XCTAssertEqual([device unitTestSubscriptionMinIntervalFloorSeconds], 0);
+    os_unfair_lock_lock(&resetLock);
+    NSUInteger resetsDuringReports = resetCount;
+    os_unfair_lock_unlock(&resetLock);
+    XCTAssertEqual(resetsDuringReports, 0);
+
+    delegate.onSubscriptionReset = nil;
+    [sController removeDevice:device];
+}
+
 @end
 
 @interface MTRDeviceResubscriptionTimerTests : MTRTestCase
