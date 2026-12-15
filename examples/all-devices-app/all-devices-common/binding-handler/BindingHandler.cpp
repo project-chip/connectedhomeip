@@ -29,8 +29,8 @@ struct BindingHandler::BindingContext
 {
     BindingContext(Clusters::Binding::Manager & manager, Messaging::ExchangeManager & exchangeManager,
                    Platform::UniquePtr<BindingCommand> && bindingCommand, BindingCommandOptions commandOptions) :
-        bindingManager(manager), groupExchangeManager(exchangeManager), command(std::move(bindingCommand)),
-        options(std::move(commandOptions))
+        bindingManager(manager),
+        groupExchangeManager(exchangeManager), command(std::move(bindingCommand)), options(std::move(commandOptions))
     {}
 
     Clusters::Binding::Manager & bindingManager;

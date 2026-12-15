@@ -256,7 +256,7 @@ private:
     IntrusiveList<ConnectionCallback> mConnectionCallbacks;
     Table mBindingTable;
     PendingNotificationMap mPendingNotificationMap{ mBindingTable };
-    BoundDeviceChangedHandler mBoundDeviceChangedHandler = nullptr;
+    BoundDeviceChangedHandler mBoundDeviceChangedHandler                     = nullptr;
     BoundDeviceCommandChangedHandler mBoundDeviceCommandChangedHandler       = nullptr;
     BoundDeviceCommandCompletionHandler mBoundDeviceCommandCompletionHandler = nullptr;
     BoundDeviceContextReleaseHandler mBoundDeviceContextReleaseHandler       = nullptr;
