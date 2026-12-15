@@ -14,16 +14,15 @@
  *    limitations under the License.
  */
 
-#pragma once
+#include <device/types/robotic-vacuum-cleaner/impl/NamedPipeTranslators.h>
 
-#include <posix/named_pipe/Dispatcher.h>
+#include <posix/named_pipe/translators/RvcTranslator.h>
 
 namespace chip::app {
 
-class RoboticVacuumCleaner;
-class SimulatedRoboticVacuumCleaner;
-
-void RegisterNamedPipeTranslators(RoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
-void RegisterNamedPipeTranslators(SimulatedRoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
+void RegisterNamedPipeTranslators(SimulatedRoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher)
+{
+    LogErrorOnFailure(dispatcher.EnsureTranslatorRegistered<NamedPipe::RvcTranslator>());
+}
 
 } // namespace chip::app
