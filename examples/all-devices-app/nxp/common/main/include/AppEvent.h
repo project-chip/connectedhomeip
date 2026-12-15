@@ -1,6 +1,6 @@
 /*
- *
  *    Copyright (c) 2020 Project CHIP Authors
+ *    Copyright (c) 2021 Nest Labs, Inc.
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,35 +16,37 @@
  *    limitations under the License.
  */
 
-/**
- * @file QRCodeScreen.h
- *
- * Screen which displays a QR code.
- *
- */
-
 #pragma once
 
-#include "Screen.h"
-#include "ScreenManager.h"
-
-#if CONFIG_HAVE_DISPLAY
-
 #include <cstdint>
-#include <string>
-#include <vector>
 
-class QRCodeScreen : public Screen
+struct AppEvent;
+using EventHandler = void (*)(const AppEvent &);
+
+struct AppEvent
 {
-    std::vector<uint8_t> qrCode;
-    std::string title;
+    enum AppEventTypes
+    {
+        kEventType_Timer = 0,
+        kEventType_TurnOn,
+        kEventType_Install,
+    };
 
-public:
-    QRCodeScreen(std::string text, std::string title = "QR Code");
+    uint16_t Type;
 
-    virtual std::string GetTitle() { return title; }
+    union
+    {
+        struct
+        {
+            void * Context;
+        } TimerEvent;
+        struct
+        {
+            uint8_t Action;
+            int32_t Actor;
+        } ClusterEvent;
+    };
 
-    virtual void Display();
+    EventHandler Handler;
+    void * extra;
 };
-
-#endif // CONFIG_HAVE_DISPLAY
