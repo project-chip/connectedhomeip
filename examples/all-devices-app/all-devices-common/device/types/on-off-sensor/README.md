@@ -36,7 +36,7 @@ attributes.
 The C++ `Send*` methods accept optional `BindingCommandOptions`. Unicast
 completion callbacks run when each Invoke receives a response or error; group
 callbacks report the local send result because group messages have no receiver
-acknowledgement. The default unicast Invoke response timeout is 30 seconds.
+acknowledgment. The default unicast Invoke response timeout is 30 seconds.
 Overlapping commands on a unicast binding return `CHIP_ERROR_BUSY`. Call
 `Binding::Manager::Shutdown()` during application teardown to cancel pending
 commands and report `CHIP_ERROR_CANCELLED` before destroying their dependencies.
