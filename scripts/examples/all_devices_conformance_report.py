@@ -44,6 +44,7 @@ BUILD_COMMAND = "python3 scripts/build/build_examples.py --ninja-jobs {} --targe
 NINJA_JOBS = max((os.cpu_count() or 1) - 2, 1)  # Limit # of jobs to avoid using too much CPU and RAM
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 REPORT_TEMPLATE_NAME = "all_devices_conformance_report.html.jinja"
+RUNNER_EXIT_MARKER = "RUNNER_EXIT_CODE="
 
 
 def find_executable(directory: str) -> str | None:
@@ -112,6 +113,8 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
         test_pass_fail = ""
         failures = []
         assertion_failures: list[str] = []
+        subprocess_failed = False
+        runner_exit_code: int | None = None
         test_name_from_log = ""
         test_cmd = ""
 
@@ -160,6 +163,14 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
                     detail = re.sub(r",\s*Extras=None$", "", failure_match.group(1).strip())
                     assertion_failures.append(detail or "TestFailure")
 
+            if "SUBPROCESS failure:" in line:
+                subprocess_failed = True
+
+            if line.startswith(RUNNER_EXIT_MARKER):
+                exit_val = line[len(RUNNER_EXIT_MARKER):].strip()
+                if re.fullmatch(r"-?\d+", exit_val):
+                    runner_exit_code = int(exit_val)
+
         if not all([device_type, test_pass_fail, test_name_from_log]):
             print("Invalid test output file, couldn't parse it. Skipping...")
             continue
@@ -171,6 +182,11 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
                 last_log_lines = output_lines[-100:] if len(output_lines) > 100 else output_lines
                 failures.append("Test didn't complete. Possible timeout or crash. Last log lines:\n" + "\n".join(last_log_lines))
                 test_pass_fail = "INVALID"
+        elif test_pass_fail == "PASS" and (subprocess_failed or (runner_exit_code is not None and runner_exit_code != 0)):
+            last_log_lines = output_lines[-100:]
+            reason = f"runner exited with code {runner_exit_code}" if runner_exit_code else "runner reported SUBPROCESS failure"
+            failures.append(f"Test reported PASS, but {reason}. Last log lines:\n" + "".join(last_log_lines).rstrip())
+            test_pass_fail = "INVALID"
 
         print(f"\t{device_type}\t{test_pass_fail}\t{len(failures)} errors.")
         all_tests_results[test_name_from_log].append(
@@ -258,6 +274,8 @@ def run_tests(
                 with open(test_output_path, "wb") as f:
                     result = subprocess.run(command, shell=True, capture_output=False,
                                             text=False, stdout=f, stderr=subprocess.STDOUT)
+                    if result.returncode != 0:
+                        f.write(f"\n{RUNNER_EXIT_MARKER}{result.returncode}\n".encode("ascii"))
                     result.check_returncode()  # Raise an exception if the command returned a non-zero exit code
                     print(f"    - Test PASSED. Logs written to {test_output_path}")
             except subprocess.CalledProcessError as e:

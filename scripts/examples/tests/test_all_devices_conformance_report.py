@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 # pylint: disable=wrong-import-position
 from all_devices_conformance_report import (build_target, clear_stale_results, csv_to_html_report, discover_devices,  # noqa: E402
-                                            generate_csv_summaries, parse_test_logs, record_missing_results)
+                                            generate_csv_summaries, parse_test_logs, record_missing_results, run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -299,6 +299,56 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual((device, status, error_count), ("fan", "FAIL", 1))
         self.assertIn("Extra cluster", str(summary))
         self.assertNotIn("Problems with conformance", str(summary))
+
+    def test_runner_failure_after_pass_becomes_invalid_without_changing_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            def fake_run(cmd, **kwargs):
+                kwargs["stdout"].write(
+                    b"01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                    b"run_python_test.py --app all-devices-app --device light\n"
+                    b"Final result: PASS !\n"
+                    b"shutdown error"
+                )
+                return subprocess.CompletedProcess(cmd, 137)
+
+            with mock.patch("all_devices_conformance_report.subprocess.run", side_effect=fake_run):
+                run_tests(["TC_DeviceConformance"], "/app", ["light"], str(tmp_path), skip_testing=False)
+
+            subproc_only = tmp_path / "TC_DeviceConformance_switch.txt"
+            subproc_only.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device switch\n"
+                "Final result: PASS !\n"
+                "2026-12-14 __main__[1] ERROR SUBPROCESS failure:\n",
+                encoding="utf-8",
+            )
+            real_fail = tmp_path / "TC_DeviceConformance_fan.txt"
+            real_fail.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device fan\n"
+                "Problem: ProblemSeverity.ERROR\n"
+                "  problem: Extra cluster\n"
+                "Final result: FAIL !\n"
+                "2026-12-14 __main__[1] ERROR SUBPROCESS failure:\n"
+                "RUNNER_EXIT_CODE=1\n",
+                encoding="utf-8",
+            )
+
+            results = parse_test_logs([
+                str(tmp_path / "TC_DeviceConformance_light.txt"),
+                str(subproc_only),
+                str(real_fail),
+            ])
+
+        by_dev = {row[0]: row for row in results["TC_DeviceConformance"]}
+        self.assertEqual(by_dev["light"][1:3], ["INVALID", 1])
+        self.assertIn("runner exited with code 137", str(by_dev["light"][4]))
+        self.assertIn("shutdown error", str(by_dev["light"][4]))
+        self.assertEqual(by_dev["switch"][1:3], ["INVALID", 1])
+        self.assertIn("SUBPROCESS failure", str(by_dev["switch"][4]))
+        self.assertEqual(by_dev["fan"][1:3], ["FAIL", 1])
 
 
 if __name__ == "__main__":
