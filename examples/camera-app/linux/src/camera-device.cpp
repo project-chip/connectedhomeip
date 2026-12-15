@@ -584,6 +584,7 @@ static void DestroyAudioAppSinkContext(gpointer user_data)
 
 namespace GstreamerPipepline {
 
+#if !defined(__APPLE__)
 enum class CameraType
 {
     kCsi,
@@ -624,6 +625,7 @@ CameraType detectCameraType(const std::string & fullDevicePath)
 
     return CameraType::kFailure;
 }
+#endif // !defined(__APPLE__)
 
 // Function to unreference GStreamer elements and the pipeline
 template <typename... Args>
@@ -762,7 +764,29 @@ GstElement * CameraDevice::CreateCameraCapturePipeline(const std::string & devic
     }
     else
     {
-        decodebin             = gst_element_factory_make("decodebin", "decodebin");
+        decodebin = gst_element_factory_make("decodebin", "decodebin");
+#if defined(__APPLE__)
+        ChipLogProgress(Camera, "Camera capture pipeline: using avfvideosrc (device='%s')", device.c_str());
+        source = gst_element_factory_make("avfvideosrc", "source");
+        if (source != nullptr)
+        {
+            g_object_set(source, "do-timestamp", TRUE, nullptr);
+            if (!device.empty())
+            {
+                char * endPtr    = nullptr;
+                long deviceIndex = std::strtol(device.c_str(), &endPtr, 10);
+                if (endPtr != device.c_str() && *endPtr == '\0' && deviceIndex >= 0 && deviceIndex <= INT_MAX)
+                {
+                    g_object_set(source, "device-index", static_cast<gint>(deviceIndex), nullptr);
+                }
+                else
+                {
+                    ChipLogError(Camera, "Ignoring non-numeric Darwin camera device index '%s'; using default camera",
+                                 device.c_str());
+                }
+            }
+        }
+#else
         const auto cameraType = GstreamerPipepline::detectCameraType(device);
 
         switch (cameraType)
@@ -800,6 +824,7 @@ GstElement * CameraDevice::CreateCameraCapturePipeline(const std::string & devic
             break;
         }
         }
+#endif
     }
 
     std::vector<std::pair<GstElement *, const char *>> elements = {
@@ -1434,8 +1459,12 @@ GstElement * CameraDevice::CreateAudioPipeline(const std::string & device, int c
     }
     else
     {
+#if defined(__APPLE__)
+        source = gst_element_factory_make("osxaudiosrc", "source");
+#else
         source = gst_element_factory_make("pulsesrc", "source");
         // g_object_set(source, "device", device.c_str(), nullptr);
+#endif
     }
 
     GstElement * acaps   = gst_element_factory_make("capsfilter", "acaps");
