@@ -30,8 +30,8 @@
 namespace chip::app {
 
 // Generic RVC device: owns only the clusters the Robotic Vacuum Cleaner device type mandates
-// (RVC Operational State, RVC Run Mode) and wires them to whatever delegate implementation is
-// supplied. RVC Clean Mode and Service Area are optional per the device type definition, so this
+// (RVC Operational State, RVC Run Mode, Identify) and wires them to whatever delegate
+// implementation is supplied. RVC Clean Mode and Service Area are optional per the device type definition, so this
 // base class does not assume their presence or configuration; subclasses that want them override
 // RegisterOptionalClusters()/UnregisterOptionalClusters() to add and configure their own (see
 // impl/SimulatedRoboticVacuumCleaner.h for an example).
