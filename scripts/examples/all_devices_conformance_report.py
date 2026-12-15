@@ -21,6 +21,7 @@ import glob
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +46,7 @@ BUILD_COMMAND = "python3 scripts/build/build_examples.py --ninja-jobs {} --targe
 NINJA_JOBS = max((os.cpu_count() or 1) - 2, 1)  # Limit # of jobs to avoid using too much CPU and RAM
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 REPORT_TEMPLATE_NAME = "all_devices_conformance_report.html.jinja"
+REPORT_PAGE_TITLE = "Matter SDK All-Devices-App Conformance Report"
 RUNNER_EXIT_MARKER = "RUNNER_EXIT_CODE="
 
 
@@ -238,6 +240,7 @@ def run_tests(
     tmp_results_dir: str,
     skip_testing: bool,
     python_env: str = DEFAULT_PYTHON_ENV,
+    on_run_complete: Callable[[str, str], None] | None = None,
 ) -> None:
     """
     Runs tests against all-devices-app for each specified device type.
@@ -249,6 +252,7 @@ def run_tests(
       tmp_results_dir: Directory to store test output.
       skip_testing: Flag to skip test execution.
       python_env: Path to the Python virtual environment directory.
+      on_run_complete: Called with (test_name, device_type) after each executed run, whatever its outcome.
     """
     for test_name in tests:
         for device_type in devices:
@@ -276,6 +280,26 @@ def run_tests(
                 print(f"    - Test FAILED. Logs written to {test_output_path}: {e}")
             except Exception as e:
                 print(f"Error running test for {device_type}: {e}")
+            if on_run_complete:
+                on_run_complete(test_name, device_type)
+
+
+def add_run_result(
+    results: dict[str, list[list[str | int]]],
+    test_name: str,
+    device_type: str,
+    results_dir: str,
+) -> None:
+    """
+    Parse the log of one executed (test, device) run and add its row to results.
+
+    A run without a parseable result is added as INVALID. Only executed runs are added,
+    so a report written from results while tests are still running does not show
+    pending runs as INVALID.
+    """
+    for parsed_test_name, rows in parse_test_logs([os.path.join(results_dir, f"{test_name}_{device_type}.txt")]).items():
+        results.setdefault(parsed_test_name, []).extend(rows)
+    record_missing_results(results, [test_name], [device_type], results_dir)
 
 
 def build_target(target: str, skip_building: bool, app_path: str | None = None) -> None:
@@ -647,7 +671,20 @@ if __name__ == "__main__":
             raise SystemExit(f"Executable not found in {target_out_dir}; pass --app-path or remove --skip-building.")
         devices = [args.device_type] if args.device_type else discover_devices(executable_path)
         clear_stale_results(TMP_RESULTS_DIR)
-    run_tests(tests, executable_path, devices, TMP_RESULTS_DIR, args.skip_testing, args.python_env)
+
+    sha = get_git_revision_hash()
+    partial_results: dict[str, list[list[str | int]]] = {}
+
+    # Rewrite the report after every run so that a CI timeout still leaves a partial report.
+    def write_partial_report(test_name: str, device_type: str) -> None:
+        add_run_result(partial_results, test_name, device_type, TMP_RESULTS_DIR)
+        csv_paths = generate_csv_summaries(partial_results, TMP_RESULTS_DIR)
+        if not args.skip_html:
+            os.makedirs(args.html_out_dir, exist_ok=True)
+            csv_to_html_report(csv_paths, REPORT_PAGE_TITLE, args.html_out_dir, sha)
+
+    run_tests(tests, executable_path, devices, TMP_RESULTS_DIR, args.skip_testing, args.python_env,
+              on_run_complete=write_partial_report)
 
     print(f"Parsing all test output logs in {TMP_RESULTS_DIR}...")
     if args.skip_testing:
@@ -664,7 +701,7 @@ if __name__ == "__main__":
         os.makedirs(args.html_out_dir, exist_ok=True)
         csv_to_html_report(
             csv_summaries_paths,
-            "Matter SDK All-Devices-App Conformance Report",
+            REPORT_PAGE_TITLE,
             args.html_out_dir,
-            get_git_revision_hash()
+            sha
         )

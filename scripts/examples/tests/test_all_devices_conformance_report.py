@@ -30,9 +30,9 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # pylint: disable=wrong-import-position
-from all_devices_conformance_report import (TEST_COMMAND, build_target, clear_stale_results, csv_to_html_report,  # noqa: E402
-                                            discover_devices, find_executable, generate_csv_summaries, parse_test_logs,
-                                            record_missing_results, run_tests)
+from all_devices_conformance_report import (TEST_COMMAND, add_run_result, build_target, clear_stale_results,  # noqa: E402
+                                            csv_to_html_report, discover_devices, find_executable, generate_csv_summaries,
+                                            parse_test_logs, record_missing_results, run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -396,6 +396,42 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual(by_dev["switch"][1:3], ["INVALID", 1])
         self.assertIn("SUBPROCESS failure", str(by_dev["switch"][4]))
         self.assertEqual(by_dev["fan"][1:3], ["FAIL", 1])
+
+    def test_partial_results_after_each_run_omit_pending_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            def fake_run(cmd, **kwargs):
+                if "--device light" in cmd:
+                    kwargs["stdout"].write(
+                        b"01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                        b"run_python_test.py --app all-devices-app --device light\n"
+                        b"Final result: PASS !\n"
+                    )
+                    return subprocess.CompletedProcess(cmd, 0)
+                kwargs["stdout"].write(b"Segmentation fault\n")
+                return subprocess.CompletedProcess(cmd, 139)
+
+            results: dict[str, list[list[str | int]]] = {}
+            csv_snapshots: list[list[list[str]]] = []
+
+            def on_run_complete(test_name: str, device_type: str) -> None:
+                add_run_result(results, test_name, device_type, str(tmp_path))
+                (csv_path,) = generate_csv_summaries(results, str(tmp_path))
+                with open(csv_path, newline="") as f:
+                    csv_snapshots.append(list(csv.reader(f)))
+
+            with mock.patch("all_devices_conformance_report.subprocess.run", side_effect=fake_run):
+                run_tests(["TC_DeviceConformance"], "/app", ["light", "fan"], str(tmp_path),
+                          skip_testing=False, on_run_complete=on_run_complete)
+
+        self.assertEqual(len(csv_snapshots), 2)
+        after_light, after_fan = csv_snapshots
+        # "fan" has not run yet, so the partial summary must not list it as INVALID.
+        self.assertEqual(after_light[0], ["TC_DeviceConformance (1 / 1) devices passed"])
+        self.assertEqual([row[:2] for row in after_light[2:]], [["light", "PASS"]])
+        self.assertEqual(after_fan[0], ["TC_DeviceConformance (1 / 2) devices passed"])
+        self.assertEqual([row[:2] for row in after_fan[2:]], [["fan", "INVALID"], ["light", "PASS"]])
 
 
 if __name__ == "__main__":
