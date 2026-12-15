@@ -46,11 +46,13 @@ CHIPTOOL_LOGCAT_FILTER_CMD = (
     'Commissioning completed|Commissioning failed|Commissioning complete|Toggle|attribute|value\' || true"'
 )
 CHIPTOOL_FULL_LOGCAT_DUMP_CMD = 'adb shell "logcat -d"'
+BLE_SCANNER_UNAVAILABLE_MARKER = 'No bluetooth scanner found'
 COMMISSION_LOGCAT_POLL_CMD = (
     'timeout 15 adb shell "logcat -d | grep -E \'onCommissioningComplete|'
     'onCommissioningStatusUpdate|onPairingComplete|'
     'Device commissioning completed|Commissioning completed|'
-    'Commissioning failed|Commissioning complete\' || true"'
+    'Commissioning failed|Commissioning complete|'
+    f'{BLE_SCANNER_UNAVAILABLE_MARKER}\' || true"'
 )
 ON_OFF_VALUE_RE = re.compile(r'On/Off attribute value:\s*(true|1|false|0)\b', re.IGNORECASE)
 TOGGLE_SUCCESS_RE = re.compile(r'Toggle command success|command 2, Code : 0')
@@ -139,6 +141,7 @@ UI_DUMP_CMD = (
 BOUNDED_EMULATOR_DIAG_SPECS = (
     ('timeout 15 adb logcat -d -t 2000', 'logcat-tail.log'),
     ('sh -c "cat /tmp/emulator.log 2>/dev/null || true"', 'emulator.log'),
+    ('timeout 15 adb shell "cat /data/local/tmp/pty_bridge.log 2>/dev/null || true"', 'pty-bridge.log'),
 )
 
 
@@ -923,6 +926,15 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             err = find_nonzero_commissioning_error(out)
             if err is not None:
                 self._commissioning_error_observed = err
+                return False
+            if BLE_SCANNER_UNAVAILABLE_MARKER in out:
+                if getattr(self, 'logger', None) is not None:
+                    self.logger.error(
+                        'Fail-fast: CHIPTool logged %r on %s; Android BLE scanner is unavailable',
+                        BLE_SCANNER_UNAVAILABLE_MARKER,
+                        req_device_id,
+                    )
+                self._commissioning_error_observed = BLE_SCANNER_UNAVAILABLE_MARKER
                 return False
             if has_commissioning_complete_marker(out):
                 self._commissioning_marker_observed = True

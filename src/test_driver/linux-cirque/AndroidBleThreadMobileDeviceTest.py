@@ -73,6 +73,10 @@ TBR_DIAG_CMDS = (
     'ot-ctl srp server host',
     'ot-ctl srp server service',
 )
+ANDROID_BT_DIAG_CMDS = (
+    'timeout 15 adb shell "cat /data/local/tmp/pty_bridge.log 2>/dev/null || true"',
+    'timeout 15 adb shell "dumpsys bluetooth_manager | head -n 60 2>/dev/null || true"',
+)
 ANDROID_FULL_LOGCAT_CMD = 'adb logcat -d -v threadtime'
 DATASET_TLVS_HEX_RE = re.compile(r'^(?:[0-9a-fA-F]{2}){5,}$')
 
@@ -313,7 +317,7 @@ def _diag_spec_for_device(dev_type: str) -> tuple[tuple[str, ...], str] | None:
     if dev_type == 'ThreadBorderRouter':
         return TBR_DIAG_CMDS, 'thread-diag'
     if dev_type == 'android_emulator':
-        return (ANDROID_FULL_LOGCAT_CMD,), 'logcat-full'
+        return (*ANDROID_BT_DIAG_CMDS, ANDROID_FULL_LOGCAT_CMD), 'logcat-full'
     return None
 
 

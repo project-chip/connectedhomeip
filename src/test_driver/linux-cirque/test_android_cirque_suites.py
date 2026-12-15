@@ -2889,11 +2889,12 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
             harness.save_device_logs(timeout=600, deadline=active_deadline)
             saved = sorted(os.listdir(log_dir))
         self.assertEqual(diag_calls, [])
-        self.assertEqual(harness.query_api.call_count, 2)
+        self.assertEqual(harness.query_api.call_count, len(BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
         cmds = [call.args[1][2] for call in harness.query_api.call_args_list]
         self.assertIn('timeout 15 adb logcat -d -t 2000', cmds)
         self.assertTrue(any('logcat-tail.log' in name for name in saved))
         self.assertTrue(any('emulator.log' in name for name in saved))
+        self.assertTrue(any('pty-bridge.log' in name for name in saved))
 
     def test_thread_diagnostics_stops_mid_loop_when_deadline_expires(self):
         mod = self._load_suite_with_real_base('thread_mid', 'AndroidBleThreadMobileDeviceTest.py', [])
@@ -3643,6 +3644,32 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         harness5._init_single_casting_emulator = mock.MagicMock()
         harness5._init_and_connect_casting_emulators([])
         harness5._init_single_casting_emulator.assert_not_called()
+
+    def test_poll_commissioning_logcat_fails_fast_on_missing_ble_scanner(self):
+        suite = THREAD_MOD.TestAndroidBleThreadMobileDevice({})
+        suite.logger = logging.getLogger('test_ble_scanner_fail_fast')
+        calls = []
+
+        def fake_exec(_dev_id, cmd):
+            calls.append(cmd)
+            return {'return_code': '0', 'output': 'E BluetoothManager: No bluetooth scanner found\n'}
+
+        suite.execute_device_cmd = fake_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep') as sleep_mock:
+            ok = suite._poll_commissioning_logcat('emu-1', timeout_sec=30.0)
+        self.assertFalse(ok)
+        self.assertEqual(suite._commissioning_error_observed, BASE_MOD.BLE_SCANNER_UNAVAILABLE_MARKER)
+        self.assertEqual(len(calls), 1)
+        self.assertIn(BASE_MOD.BLE_SCANNER_UNAVAILABLE_MARKER, calls[0])
+        sleep_mock.assert_not_called()
+
+    def test_android_emulator_diag_spec_includes_bt_and_pty_bridge_diagnostics(self):
+        cmds, suffix = THREAD_MOD._diag_spec_for_device('android_emulator')
+        self.assertEqual(suffix, 'logcat-full')
+        self.assertTrue(any('pty_bridge.log' in c for c in cmds))
+        self.assertTrue(any('dumpsys bluetooth_manager' in c for c in cmds))
+        self.assertEqual(cmds[-1], THREAD_MOD.ANDROID_FULL_LOGCAT_CMD)
+        self.assertTrue(any(suffix == 'pty-bridge.log' for _cmd, suffix in BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
 
 
 if __name__ == '__main__':
