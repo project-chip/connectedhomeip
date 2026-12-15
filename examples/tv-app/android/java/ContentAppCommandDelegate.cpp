@@ -22,6 +22,7 @@
 
 #include "ContentAppCommandDelegate.h"
 
+#include <app-common/zap-generated/cluster-enums-check.h>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/CommandHandlerInterface.h>
 #include <app/util/config.h>
@@ -34,6 +35,8 @@
 #include <platform/PlatformManager.h>
 #include <zap-generated/endpoint_config.h>
 
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace chip {
@@ -43,8 +46,46 @@ const std::string FAILURE_KEY         = "PlatformError";
 const std::string FAILURE_STATUS_KEY  = "Status";
 const std::string RESPONSE_STATUS_KEY = "Status";
 
+namespace {
+
+bool ParsePlatformErrorStatus(const Json::Value & root, Protocols::InteractionModel::Status & outStatus)
+{
+    if (!root.isObject() || !root.isMember(FAILURE_KEY))
+    {
+        return false;
+    }
+
+    const Json::Value & error = root[FAILURE_KEY];
+    if (error.isNull())
+    {
+        return false;
+    }
+
+    outStatus = Protocols::InteractionModel::Status::Failure;
+    if (error.isObject() && error.isMember(FAILURE_STATUS_KEY))
+    {
+        const Json::Value & statusValue = error[FAILURE_STATUS_KEY];
+        if (statusValue.isUInt())
+        {
+            const unsigned int rawStatus = statusValue.asUInt();
+            if (rawStatus > 0 && rawStatus <= std::numeric_limits<uint8_t>::max())
+            {
+                outStatus = static_cast<Protocols::InteractionModel::Status>(rawStatus);
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 bool isValidJson(const char * response)
 {
+    if (response == nullptr)
+    {
+        return false;
+    }
+
     Json::Reader reader;
 
     Json::CharReaderBuilder readerBuilder;
@@ -115,19 +156,34 @@ void ContentAppCommandDelegate::InvokeCommand(CommandHandlerInterface::HandlerCo
             env->ExceptionClear();
             FormatResponseData(handlerContext, "{\"value\":{}}");
         }
-        else
+        else if (resp != nullptr)
         {
             JniUtfString respStr(env, resp);
-            ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
-            if (isValidJson(respStr.c_str()))
+            if (respStr.c_str() != nullptr)
             {
-                FormatResponseData(handlerContext, respStr.c_str());
+                ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
+                if (isValidJson(respStr.c_str()))
+                {
+                    FormatResponseData(handlerContext, respStr.c_str());
+                }
+                else
+                {
+                    // return dummy value in case JSON is invalid
+                    FormatResponseData(handlerContext, "{\"value\":{}}");
+                }
             }
             else
             {
-                // return dummy value in case JSON is invalid
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
                 FormatResponseData(handlerContext, "{\"value\":{}}");
             }
+        }
+        else
+        {
+            FormatResponseData(handlerContext, "{\"value\":{}}");
         }
         env->DeleteLocalRef(resp);
     }
@@ -160,49 +216,64 @@ Status ContentAppCommandDelegate::InvokeCommand(EndpointId epId, ClusterId clust
             ChipLogError(Zcl, "Java exception in ContentAppCommandDelegate::sendCommand");
             env->ExceptionDescribe();
             env->ExceptionClear();
+            env->DeleteLocalRef(resp);
             return chip::Protocols::InteractionModel::Status::Failure;
+        }
+
+        bool responseIsValidObject = false;
+        if (resp != nullptr)
+        {
+            // Scope respStr so its UTF chars are released before the local ref is deleted.
+            JniUtfString respStr(env, resp);
+            if (respStr.c_str() == nullptr)
+            {
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
+                ChipLogError(Zcl, "ContentAppCommandDelegate::InvokeCommand failed to read response UTF chars");
+            }
+            else
+            {
+                ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
+
+                Json::CharReaderBuilder readerBuilder;
+                std::string errors;
+
+                std::unique_ptr<Json::CharReader> testReader(readerBuilder.newCharReader());
+
+                if (!testReader->parse(respStr.c_str(), respStr.c_str() + static_cast<size_t>(respStr.size()), &value, &errors))
+                {
+                    ChipLogError(Zcl, "Failed to parse JSON: %s\n", errors.c_str());
+                }
+                else if (!value.isObject())
+                {
+                    ChipLogError(Zcl, "Invalid JSON structure: not an object");
+                }
+                else
+                {
+                    responseIsValidObject = true;
+                }
+            }
         }
         else
         {
-            JniUtfString respStr(env, resp);
-            ChipLogProgress(Zcl, "ContentAppCommandDelegate::InvokeCommand got response %s", respStr.c_str());
-
-            Json::CharReaderBuilder readerBuilder;
-            std::string errors;
-
-            std::unique_ptr<Json::CharReader> testReader(readerBuilder.newCharReader());
-
-            if (!testReader->parse(respStr.c_str(), respStr.c_str() + std::strlen(respStr.c_str()), &value, &errors))
-            {
-                ChipLogError(Zcl, "Failed to parse JSON: %s\n", errors.c_str());
-                return chip::Protocols::InteractionModel::Status::Failure;
-            }
-
-            // Validate and access JSON data safely
-            if (!value.isObject())
-            {
-                ChipLogError(Zcl, "Invalid JSON structure: not an object");
-                return chip::Protocols::InteractionModel::Status::Failure;
-            }
-
-            Json::Reader reader;
-            if (!reader.parse(respStr.c_str(), value))
-            {
-                return chip::Protocols::InteractionModel::Status::Failure;
-            }
+            ChipLogError(Zcl, "ContentAppCommandDelegate::InvokeCommand received null response");
         }
+        // Always release the response local ref: this runs on a long-lived attached thread, so
+        // early returns that skip it would slowly fill the JNI local reference table.
         env->DeleteLocalRef(resp);
+        if (!responseIsValidObject)
+        {
+            return chip::Protocols::InteractionModel::Status::Failure;
+        }
 
         // Parse response here in case there is failure response.
         // Return non-success error code to indicate to caller it should not parse response.
-        if (!value[FAILURE_KEY].empty())
+        Protocols::InteractionModel::Status errorStatus;
+        if (ParsePlatformErrorStatus(value, errorStatus))
         {
-            value = value[FAILURE_KEY];
-            if (!value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt())
-            {
-                return static_cast<Protocols::InteractionModel::Status>(value[FAILURE_STATUS_KEY].asUInt());
-            }
-            return chip::Protocols::InteractionModel::Status::Failure;
+            return errorStatus;
         }
 
         // Return success to indicate command has been sent, response returned and parsed successfully.
@@ -227,16 +298,10 @@ void ContentAppCommandDelegate::FormatResponseData(CommandHandlerInterface::Hand
     }
 
     // handle errors from platform-app
-    if (!value[FAILURE_KEY].empty())
+    Protocols::InteractionModel::Status errorStatus;
+    if (ParsePlatformErrorStatus(value, errorStatus))
     {
-        value = value[FAILURE_KEY];
-        if (!value[FAILURE_STATUS_KEY].empty() && value[FAILURE_STATUS_KEY].isUInt())
-        {
-            handlerContext.mCommandHandler.AddStatus(
-                handlerContext.mRequestPath, static_cast<Protocols::InteractionModel::Status>(value[FAILURE_STATUS_KEY].asUInt()));
-            return;
-        }
-        handlerContext.mCommandHandler.AddStatus(handlerContext.mRequestPath, chip::Protocols::InteractionModel::Status::Failure);
+        handlerContext.mCommandHandler.AddStatus(handlerContext.mRequestPath, errorStatus);
         return;
     }
 
@@ -318,85 +383,120 @@ void ContentAppCommandDelegate::FormatResponseData(CommandHandlerInterface::Hand
     }
 }
 
-LaunchResponseType ContentAppCommandDelegate::FormatContentLauncherResponse(Json::Value value, Status & status)
+namespace {
+
+// jsoncpp asserts when operator[] is applied to non-object values or asInt() to non-numeric values,
+// so validate the content app's JSON shape and uint8_t enum range before reading response fields.
+bool HasIntField(const Json::Value & value, const std::string & fieldId)
+{
+    return value.isObject() && value[fieldId].isInt() && value[fieldId].asInt() >= 0 &&
+        value[fieldId].asInt() <= std::numeric_limits<uint8_t>::max();
+}
+
+bool HasNonEmptyStringField(const Json::Value & value, const std::string & fieldId)
+{
+    return value.isObject() && value[fieldId].isString() && value[fieldId].asCString()[0] != '\0';
+}
+
+} // namespace
+
+LaunchResponseType ContentAppCommandDelegate::FormatContentLauncherResponse(const Json::Value & value, Status & status)
 {
     status = chip::Protocols::InteractionModel::Status::Success;
     LaunchResponseType launchResponse;
     std::string statusFieldId =
         std::to_string(to_underlying(app::Clusters::ContentLauncher::Commands::LauncherResponse::Fields::kStatus));
-    if (value[statusFieldId].empty())
+    if (!HasIntField(value, statusFieldId))
     {
         status = chip::Protocols::InteractionModel::Status::Failure;
         return launchResponse;
     }
-    else
+
+    auto enumStatus =
+        app::Clusters::EnsureKnownEnumValue(static_cast<app::Clusters::ContentLauncher::StatusEnum>(value[statusFieldId].asInt()));
+    if (enumStatus == app::Clusters::ContentLauncher::StatusEnum::kUnknownEnumValue)
     {
-        launchResponse.status = static_cast<app::Clusters::ContentLauncher::StatusEnum>(value[statusFieldId].asInt());
-        std::string dataFieldId =
-            std::to_string(to_underlying(app::Clusters::ContentLauncher::Commands::LauncherResponse::Fields::kData));
-        if (!value[dataFieldId].empty())
-        {
-            launchResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
-        }
+        status = chip::Protocols::InteractionModel::Status::Failure;
+        return launchResponse;
+    }
+
+    launchResponse.status = enumStatus;
+    std::string dataFieldId =
+        std::to_string(to_underlying(app::Clusters::ContentLauncher::Commands::LauncherResponse::Fields::kData));
+    if (value[dataFieldId].isString())
+    {
+        launchResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
     }
     return launchResponse;
 }
 
-NavigateTargetResponseType ContentAppCommandDelegate::FormatNavigateTargetResponse(Json::Value value, Status & status)
+NavigateTargetResponseType ContentAppCommandDelegate::FormatNavigateTargetResponse(const Json::Value & value, Status & status)
 {
     status = chip::Protocols::InteractionModel::Status::Success;
     NavigateTargetResponseType navigateTargetResponse;
     std::string statusFieldId =
         std::to_string(to_underlying(app::Clusters::TargetNavigator::Commands::NavigateTargetResponse::Fields::kStatus));
-    if (value[statusFieldId].empty())
+    if (!HasIntField(value, statusFieldId))
     {
         status = chip::Protocols::InteractionModel::Status::Failure;
         return navigateTargetResponse;
     }
-    else
+
+    auto enumStatus =
+        app::Clusters::EnsureKnownEnumValue(static_cast<app::Clusters::TargetNavigator::StatusEnum>(value[statusFieldId].asInt()));
+    if (enumStatus == app::Clusters::TargetNavigator::StatusEnum::kUnknownEnumValue)
     {
-        navigateTargetResponse.status = static_cast<app::Clusters::TargetNavigator::StatusEnum>(value[statusFieldId].asInt());
-        std::string dataFieldId =
-            std::to_string(to_underlying(app::Clusters::TargetNavigator::Commands::NavigateTargetResponse::Fields::kData));
-        if (!value[dataFieldId].empty())
-        {
-            navigateTargetResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
-        }
+        status = chip::Protocols::InteractionModel::Status::Failure;
+        return navigateTargetResponse;
+    }
+
+    navigateTargetResponse.status = enumStatus;
+    std::string dataFieldId =
+        std::to_string(to_underlying(app::Clusters::TargetNavigator::Commands::NavigateTargetResponse::Fields::kData));
+    if (value[dataFieldId].isString())
+    {
+        navigateTargetResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
     }
     return navigateTargetResponse;
 }
 
-PlaybackResponseType ContentAppCommandDelegate::FormatMediaPlaybackResponse(Json::Value value, Status & status)
+PlaybackResponseType ContentAppCommandDelegate::FormatMediaPlaybackResponse(const Json::Value & value, Status & status)
 {
     status = chip::Protocols::InteractionModel::Status::Success;
     PlaybackResponseType playbackResponse;
     std::string statusFieldId =
         std::to_string(to_underlying(app::Clusters::MediaPlayback::Commands::PlaybackResponse::Fields::kStatus));
-    if (value[statusFieldId].empty())
+    if (!HasIntField(value, statusFieldId))
     {
         status = chip::Protocols::InteractionModel::Status::Failure;
         return playbackResponse;
     }
-    else
+
+    auto enumStatus =
+        app::Clusters::EnsureKnownEnumValue(static_cast<app::Clusters::MediaPlayback::StatusEnum>(value[statusFieldId].asInt()));
+    if (enumStatus == app::Clusters::MediaPlayback::StatusEnum::kUnknownEnumValue)
     {
-        playbackResponse.status = static_cast<app::Clusters::MediaPlayback::StatusEnum>(value[statusFieldId].asInt());
-        std::string dataFieldId =
-            std::to_string(to_underlying(app::Clusters::MediaPlayback::Commands::PlaybackResponse::Fields::kData));
-        if (!value[dataFieldId].empty())
-        {
-            playbackResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
-        }
+        status = chip::Protocols::InteractionModel::Status::Failure;
+        return playbackResponse;
+    }
+
+    playbackResponse.status = enumStatus;
+    std::string dataFieldId =
+        std::to_string(to_underlying(app::Clusters::MediaPlayback::Commands::PlaybackResponse::Fields::kData));
+    if (value[dataFieldId].isString())
+    {
+        playbackResponse.data = chip::MakeOptional(CharSpan::fromCharString(value[dataFieldId].asCString()));
     }
     return playbackResponse;
 }
 
-GetSetupPINResponseType ContentAppCommandDelegate::FormatGetSetupPINResponse(Json::Value value, Status & status)
+GetSetupPINResponseType ContentAppCommandDelegate::FormatGetSetupPINResponse(const Json::Value & value, Status & status)
 {
     status = chip::Protocols::InteractionModel::Status::Success;
     GetSetupPINResponseType getSetupPINresponse;
     std::string setupPINFieldId =
         std::to_string(to_underlying(app::Clusters::AccountLogin::Commands::GetSetupPINResponse::Fields::kSetupPIN));
-    if (!value[setupPINFieldId].empty())
+    if (HasNonEmptyStringField(value, setupPINFieldId))
     {
         getSetupPINresponse.setupPIN = CharSpan::fromCharString(value[setupPINFieldId].asCString());
     }
@@ -407,12 +507,13 @@ GetSetupPINResponseType ContentAppCommandDelegate::FormatGetSetupPINResponse(Jso
     return getSetupPINresponse;
 }
 
-Status ContentAppCommandDelegate::FormatStatusResponse(Json::Value value)
+Status ContentAppCommandDelegate::FormatStatusResponse(const Json::Value & value)
 {
     // check if JSON has "Status" key
-    if (!value[RESPONSE_STATUS_KEY].empty() && !value[RESPONSE_STATUS_KEY].isUInt())
+    if (value.isObject() && value[RESPONSE_STATUS_KEY].isUInt() &&
+        value[RESPONSE_STATUS_KEY].asUInt() <= std::numeric_limits<uint8_t>::max())
     {
-        return static_cast<Protocols::InteractionModel::Status>(value.asUInt());
+        return static_cast<Protocols::InteractionModel::Status>(value[RESPONSE_STATUS_KEY].asUInt());
     }
     else
     {

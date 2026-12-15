@@ -186,6 +186,18 @@ public:
     void OnEndPointConnectComplete(WiFiPAFEndPoint * endPoint, CHIP_ERROR err);
 
     /**
+     * Called when a PAFTP session in which this device is the publisher closes and the platform reports no
+     * error cancelling its publish instance. A device that is still commissionable has to publish again.
+     * Not called when the cancel fails: the publish instance may still be active, and the owner keeps its
+     * publish id.
+     *
+     * @param[in] appState   The appState given to SetPublisherSessionClosedHandler().
+     * @param[in] publishId  The publish id of the closed session.
+     */
+    typedef void (*OnPublisherSessionClosedFunct)(void * appState, uint32_t publishId);
+    void SetPublisherSessionClosedHandler(OnPublisherSessionClosedFunct handler, void * appState);
+
+    /**
      *  Send any pending stand-alone PAFTP acknowledgement on every connected
      *  endpoint.
      */
@@ -212,8 +224,11 @@ public:
 private:
     void InitialPafInfo();
     void CleanPafInfo(WiFiPAFSession & SessionInfo);
+    void OnPublisherSessionClosed(uint32_t publishId);
     WiFiPAFSession mPafInfoVect[WIFIPAF_LAYER_NUM_PAF_ENDPOINTS];
     chip::System::Layer * mSystemLayer;
+    OnPublisherSessionClosedFunct mOnPublisherSessionClosed = nullptr;
+    void * mPublisherSessionClosedAppState                  = nullptr;
 };
 
 } /* namespace WiFiPAF */

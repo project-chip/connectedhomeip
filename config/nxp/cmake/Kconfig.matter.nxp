@@ -18,16 +18,17 @@ if CHIP
 
 config CHIP_FACTORY_DATA
 	bool "Factory data provider"
+	depends on !CHIP_FACTORY_DATA_CUSTOM_BACKEND
 	help
 	  Enables the default NXP factory data provider implementation that
 	  supports reading the factory data encoded in the KLV format from the
 	  flash memory partition. This option requires a fixed partition named
 	  "factory_partition" declared on the device tree. Factory data partition
 	  can be generated during build process, see CHIP_FACTORY_DATA_BUILD Kconfig.
+	  This option cannot be used with CHIP_FACTORY_DATA_CUSTOM_BACKEND.
 
 config CHIP_FACTORY_DATA_CUSTOM_BACKEND
 	bool "Custom factory data provider"
-	depends on !CHIP_FACTORY_DATA
 	help
 	  Enables user's custom factory data provider implementation. This option
 	  cannot be used with the CHIP_FACTORY_DATA, which enables the default NXP
@@ -35,11 +36,14 @@ config CHIP_FACTORY_DATA_CUSTOM_BACKEND
 
 config CHIP_FACTORY_DATA_BUILD
 	bool "Generate factory data contents"
+	depends on !CHIP_FACTORY_DATA_CUSTOM_BACKEND
 	imply CHIP_FACTORY_DATA
 	help
 	  Enables generation of the factory data contents during the building. This
 	  option requires a fixed partition named "factory_partition" declared on the
-	  device tree.
+	  device tree. It cannot be used with CHIP_FACTORY_DATA_CUSTOM_BACKEND,
+	  because the factory data parameters, including the encryption settings,
+	  are defined only for the default NXP factory data provider.
 
 config CHIP_FACTORY_DATA_VERSION
 	int
