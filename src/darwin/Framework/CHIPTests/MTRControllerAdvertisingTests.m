@@ -409,6 +409,8 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
     [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
     [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
     XCTAssertEqual([self _notificationCount], baseline + 2, @"an Add after a removal was not reported");
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 2);
 
     [controller shutdown];
 }
