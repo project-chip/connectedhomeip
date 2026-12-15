@@ -502,6 +502,9 @@ public:
     /**
      * Get the Localized String Identifier contained in the current element..
      *
+     * @note Localized String Identifiers were removed from the Matter specification; new code should not use
+     *       this method.
+     *
      * The method takes what's after the first Information Separator 1 <IS1>, and until end of string
      * or second <IS1>, and return the hex-decoded string identifier, if one was there.
      *
@@ -975,8 +978,8 @@ public:
     void * AppData;
 
     /**
-     * Enables or disables checking that character strings read through Get(CharSpan &) are valid UTF-8
-     * with no terminating '\0'.
+     * Enables or disables checking that character strings read through Get(CharSpan &) or
+     * Get(Optional<LocalizedStringIdentifier> &) are valid UTF-8 with no terminating '\0'.
      * Off by default, so that controllers keep accepting non-conformant strings from deployed devices;
      * always on when CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ is set.
      *

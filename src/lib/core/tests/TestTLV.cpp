@@ -5136,6 +5136,15 @@ TEST_F(TestTLV, CheckCharStringValidationIsPerReader)
     ASSERT_SUCCESS(reader.OpenContainer(containerReader));
     ASSERT_SUCCESS(containerReader.Next()); // field 1: "\xFFabc"
     EXPECT_EQ(containerReader.Get(value), EXPECTED_INVALID_UTF8_ON_READ);
+
+    // "\xFF" IS1 "7"
+    const uint8_t kEncodedWithLsid[] = { 0x0C, 0x03, 0xFF, 0x1F, '7' };
+    TLVReader lsidReader;
+    lsidReader.Init(kEncodedWithLsid, sizeof(kEncodedWithLsid));
+    ASSERT_SUCCESS(lsidReader.Next());
+    lsidReader.SetCharStringValidation(true);
+    Optional<LocalizedStringIdentifier> lsid;
+    EXPECT_EQ(lsidReader.Get(lsid), CHIP_ERROR_INVALID_UTF8);
 }
 
 // ---------------------------------------------------------------------------

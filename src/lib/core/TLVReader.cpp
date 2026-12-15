@@ -379,12 +379,7 @@ CHIP_ERROR TLVReader::Get(CharSpan & v) const
 
 CHIP_ERROR TLVReader::Get(Optional<LocalizedStringIdentifier> & lsid)
 {
-#if CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
-    constexpr bool validateCharString = true;
-#else
-    constexpr bool validateCharString = false;
-#endif // CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
-    return GetLocalizedStringIdentifierImpl(lsid, validateCharString);
+    return GetLocalizedStringIdentifierImpl(lsid, IsCharStringValidationRequired());
 }
 
 CHIP_ERROR TLVReader::GetLocalizedStringIdentifierImpl(Optional<LocalizedStringIdentifier> & lsid, bool validateCharString)
