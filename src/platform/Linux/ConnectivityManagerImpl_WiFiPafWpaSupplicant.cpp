@@ -46,6 +46,31 @@ namespace DeviceLayer {
 
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 static const char srv_name[] = "_matterc._udp";
+
+// Parses a MAC address in the "aa:bb:cc:dd:ee:ff" form used by wpa_supplicant.
+static bool ParseMacAddress(const char * str, uint8_t (&addr)[kMACAddressLength])
+{
+    VerifyOrReturnValue(strlen(str) == kMACAddressLength * 3 - 1, false);
+    for (size_t i = 0; i < kMACAddressLength; i++)
+    {
+        VerifyOrReturnValue(i == 0 || str[i * 3 - 1] == ':', false);
+        VerifyOrReturnValue(Encoding::HexToBytes(&str[i * 3], 2, &addr[i], 1) == 1, false);
+    }
+    return true;
+}
+
+// Removes the publisher slot if its id is publishId. A successful cancel removes the slot at once, so the
+// terminated signal that wpa_supplicant sends for that publish afterwards finds no slot. The caller holds
+// mWpaSupplicantMutex, which OnReplied and OnDiscoveryResult also hold while they use the slots.
+static void RmPublishSession(uint32_t publishId)
+{
+    WiFiPAFSession sessionInfo  = { .id = publishId };
+    WiFiPAFLayer & WiFiPafLayer = WiFiPAFLayer::GetWiFiPAFLayer();
+    auto pPafInfo               = WiFiPafLayer.GetPAFInfo(PafInfoAccess::kAccSessionId, sessionInfo);
+    VerifyOrReturn(pPafInfo != nullptr && pPafInfo->role == WiFiPafRole::kWiFiPafRole_Publisher && pPafInfo->id == publishId);
+    LogErrorOnFailure(WiFiPafLayer.RmPafSession(PafInfoAccess::kAccSessionId, sessionInfo));
+}
+
 /*
     NAN-USD Service Protocol Type: ref: Table 58 of Wi-Fi Aware Specificaiton
 */
@@ -148,6 +173,7 @@ CHIP_ERROR ConnectivityManagerImpl::_WiFiPAFCancelPublish(uint32_t PublishId)
         result, CHIP_ERROR_INTERNAL,
         ChipLogError(DeviceLayer, "WiFi-PAF: Failed to Cancel Publish with Error: %s", err ? err->message : "unknown error"));
 
+    RmPublishSession(PublishId);
     return CHIP_NO_ERROR;
 }
 
@@ -187,8 +213,7 @@ void ConnectivityManagerImpl::OnDiscoveryResult(GVariant * discov_info)
     dataValue.reset(value);
     g_variant_get(dataValue.get(), "&s", &paddr);
     chip::Platform::CopyString(addr_str, paddr);
-    VerifyOrReturn(sscanf(addr_str, "%02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx", &peer_addr[0], &peer_addr[1], &peer_addr[2],
-                          &peer_addr[3], &peer_addr[4], &peer_addr[5]) == 6,
+    VerifyOrReturn(ParseMacAddress(addr_str, peer_addr),
                    ChipLogError(DeviceLayer, "WiFi-PAF: OnDiscoveryResult: malformed peer_addr '%s'", addr_str));
 
     value = g_variant_lookup_value(discov_info, "srv_proto_type", G_VARIANT_TYPE_UINT32);
@@ -303,8 +328,7 @@ void ConnectivityManagerImpl::OnReplied(GVariant * reply_info)
     dataValue.reset(value);
     g_variant_get(dataValue.get(), "&s", &paddr);
     chip::Platform::CopyString(addr_str, paddr);
-    VerifyOrReturn(sscanf(addr_str, "%02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx", &peer_addr[0], &peer_addr[1], &peer_addr[2],
-                          &peer_addr[3], &peer_addr[4], &peer_addr[5]) == 6,
+    VerifyOrReturn(ParseMacAddress(addr_str, peer_addr),
                    ChipLogError(DeviceLayer, "WiFi-PAF: OnReplied: malformed peer_addr '%s'", addr_str));
 
     value = g_variant_lookup_value(reply_info, "srv_proto_type", G_VARIANT_TYPE_UINT32);
@@ -395,8 +419,7 @@ void ConnectivityManagerImpl::OnNanReceive(GVariant * obj)
     dataValue.reset(value);
     g_variant_get(dataValue.get(), "&s", &paddr);
     chip::Platform::CopyString(addr_str, paddr);
-    VerifyOrReturn(sscanf(addr_str, "%02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx", &RxInfo.peer_addr[0], &RxInfo.peer_addr[1],
-                          &RxInfo.peer_addr[2], &RxInfo.peer_addr[3], &RxInfo.peer_addr[4], &RxInfo.peer_addr[5]) == 6,
+    VerifyOrReturn(ParseMacAddress(addr_str, RxInfo.peer_addr),
                    ChipLogError(DeviceLayer, "WiFi-PAF: OnNanReceive: malformed peer_addr '%s'", addr_str));
 
     // Read the rx_data
@@ -420,20 +443,10 @@ void ConnectivityManagerImpl::OnNanReceive(GVariant * obj)
 void ConnectivityManagerImpl::OnNanPublishTerminated(guint public_id, gchar * reason)
 {
     ChipLogProgress(Controller, "WiFi-PAF: Publish terminated (%u, %s)", public_id, reason);
-    WiFiPAFSession sessionInfo  = { .id = public_id };
-    WiFiPAFLayer & WiFiPafLayer = WiFiPAFLayer::GetWiFiPAFLayer();
-    auto pPafInfo               = WiFiPafLayer.GetPAFInfo(PafInfoAccess::kAccSessionId, sessionInfo);
-    if (pPafInfo == nullptr)
-    {
-        ChipLogError(DeviceLayer, "WiFi-PAF: OnNanPublishTerminated, no valid session with publish_id: %u", public_id);
-        return;
-    }
-    if (pPafInfo->role != WiFiPAF::WiFiPafRole::kWiFiPafRole_Publisher)
-    {
-        ChipLogError(DeviceLayer, "WiFi-PAF: OnNanPublishTerminated received for non-publisher session");
-        return;
-    }
-    TEMPORARY_RETURN_IGNORED WiFiPafLayer.RmPafSession(PafInfoAccess::kAccSessionId, sessionInfo);
+    LogErrorOnFailure(DeviceLayer::SystemLayer().ScheduleLambda([this, public_id]() {
+        std::lock_guard<std::mutex> lock(mWpaSupplicantMutex);
+        RmPublishSession(public_id);
+    }));
 }
 
 void ConnectivityManagerImpl::OnNanSubscribeTerminated(guint subscribe_id, gchar * reason)
@@ -778,8 +791,7 @@ void ConnectivityManagerImpl::ScanDiscoveryResult(GVariant * discov_info)
     dataValue.reset(value);
     g_variant_get(dataValue.get(), "&s", &paddr);
     chip::Platform::CopyString(addr_str, paddr);
-    VerifyOrReturn(sscanf(addr_str, "%02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx", &peer_addr[0], &peer_addr[1], &peer_addr[2],
-                          &peer_addr[3], &peer_addr[4], &peer_addr[5]) == 6,
+    VerifyOrReturn(ParseMacAddress(addr_str, peer_addr),
                    ChipLogError(DeviceLayer, "WiFi-PAF: ScanDiscoveryResult: malformed peer_addr '%s'", addr_str));
     value = g_variant_lookup_value(discov_info, "srv_proto_type", G_VARIANT_TYPE_UINT32);
     dataValue.reset(value);
@@ -856,7 +868,7 @@ void ConnectivityManagerImpl::ScanDiscoveryResult(GVariant * discov_info)
                     pPublishSSI->ProductId, pPublishSSI->VendorId);
     ChipLogProgress(DeviceLayer, "\tpeer_addr: [%02x:%02x:%02x:%02x:%02x:%02x]", peer_addr[0], peer_addr[1], peer_addr[2],
                     peer_addr[3], peer_addr[4], peer_addr[5]);
-    ChipLogProgress(DeviceLayer, "\tSSI Buffer Len:%lu", bufferLen);
+    ChipLogProgress(DeviceLayer, "\tSSI Buffer Len:%zu", bufferLen);
 
     if (peer.hasExtendedData && !peer.storage.empty())
     {

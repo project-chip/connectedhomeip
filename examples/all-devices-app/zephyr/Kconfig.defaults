@@ -15,14 +15,7 @@
 #
 
 
-DT_CHOSEN_IEEE802154 := zephyr,ieee802154
-
 if CHIP
-
-# Only enable the OpenThread L2 on boards that expose a 802.15.4 radio.
-config NET_L2_OPENTHREAD
-	default y if $(dt_chosen_enabled,$(DT_CHOSEN_IEEE802154))
-	default n
 
 choice STD_CPP
 	default STD_CPP17
@@ -123,6 +116,10 @@ config MBEDTLS_PSA_KEY_SLOT_COUNT
 config CHIP_FACTORY_DATA
 	bool "Use provisioned factory data for credentials and commissionable data"
 	default n
+	depends on !CHIP_FACTORY_DATA_CUSTOM_BACKEND
+	help
+	  Enables the platform's default factory data provider. It cannot be used
+	  with CHIP_FACTORY_DATA_CUSTOM_BACKEND, which enables a custom provider.
 
 config CHIP_LIB_SHELL
 	default y

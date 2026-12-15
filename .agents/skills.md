@@ -59,6 +59,15 @@ etc.) to assist with development and code review in the Matter repository.
     Matter device or application, or generating `MatterTlvJson` device dumps for
     conformance testing.
 
+### Device Type Development
+
+-   **Location**: `.agents/skills/device-type-development/`
+-   **Purpose**: Step-by-step guide for adding a Matter device type to
+    `examples/all-devices-app`, including layout contracts, PR splitting, build
+    wiring, tests, and documentation tables.
+-   **Triggers**: Use when adding or updating a device type in
+    `examples/all-devices-app`.
+
 ### Documentation Discovery
 
 -   **Location**: `.agents/skills/documentation-discovery/`
@@ -80,9 +89,9 @@ etc.) to assist with development and code review in the Matter repository.
 ### GitHub PR Description Writer
 
 -   **Location**: `.agents/skills/github-pr-description-writer/`
--   **Purpose**: Guidelines for generating clear, concise, and objective GitHub
+-   **Purpose**: Guidelines for writing clear, concise, human-readable GitHub
     Pull Request descriptions.
--   **Triggers**: Use when preparing or writing descriptions for pull requests.
+-   **Triggers**: Use when preparing or updating descriptions for pull requests.
 
 ### Matter PR Triage
 
@@ -119,6 +128,14 @@ etc.) to assist with development and code review in the Matter repository.
     environment.
 -   **Triggers**: Use when running builds or tests inside a Podman container,
     especially when targeting embedded or cross-compiled platforms.
+
+### PR Self-Review
+
+-   **Location**: `.agents/skills/pr-self-review/`
+-   **Purpose**: Pre-PR self-review checklist covering diff scope and splitting,
+    minimalism, comment readability, test value, and cold PR description checks.
+-   **Triggers**: Use before opening a pull request or presenting completed work
+    for review.
 
 ### Python Test Reviewer
 
@@ -169,5 +186,4 @@ test code.
 
 ---
 
-_Note: This structure is designed to support both Gemini and Co-pilot agents.
-Core guidelines are being migrated here from `.gemini/styleguide.md`._
+_Note: Repository-wide agent guidelines live in `AGENTS.md`._
