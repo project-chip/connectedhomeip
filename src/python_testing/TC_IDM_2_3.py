@@ -57,7 +57,6 @@ MAX_NUM_PATHS_IN_MTU = 50
 class TC_IDM_2_3(BasicCompositionTests):
     disable_wildcard_subscription = True
 
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.endpoint = 0
