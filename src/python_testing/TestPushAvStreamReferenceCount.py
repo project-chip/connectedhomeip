@@ -42,6 +42,7 @@
 """Checks that a push transport holds a ReferenceCount on the audio and video streams it delivers.
 
 A transport uses its streams from AllocatePushTransport until DeallocatePushTransport, whatever its TransportStatus.
+ModifyPushTransport moves the transport's counts to the streams it names.
 VideoStreamDeallocate and AudioStreamDeallocate fail with INVALID_IN_STATE while a stream's ReferenceCount is above 0,
 so another fabric cannot remove a stream out from under a running upload.
 """
@@ -184,6 +185,19 @@ class TestPushAvStreamReferenceCount(MatterTestCommissionedDevice, PAVSTTestBase
         await self.send_single_cmd(endpoint=endpoint,
                                    cmd=pavst.Commands.ModifyPushTransport(connectionID=secondID, transportOptions=listOptions))
         await self.assert_reference_counts(videoStreamID, audioStreamID, 2, "after modifying a transport")
+
+        log.info("Modifying a transport to drop its audio stream releases only the audio stream's count")
+        videoOnlyOptions = {k: v for k, v in listOptions.items() if k != "audioStreams"}
+        await self.send_single_cmd(endpoint=endpoint,
+                                   cmd=pavst.Commands.ModifyPushTransport(connectionID=secondID, transportOptions=videoOnlyOptions))
+        video, audio = await self.read_reference_counts(videoStreamID, audioStreamID)
+        asserts.assert_equal(video, 2, "Video stream ReferenceCount after dropping the audio stream")
+        asserts.assert_equal(audio, 1, "Audio stream ReferenceCount after dropping the audio stream")
+
+        log.info("Modifying the transport to name its audio stream again acquires the audio stream's count")
+        await self.send_single_cmd(endpoint=endpoint,
+                                   cmd=pavst.Commands.ModifyPushTransport(connectionID=secondID, transportOptions=listOptions))
+        await self.assert_reference_counts(videoStreamID, audioStreamID, 2, "after restoring the audio stream")
 
         log.info("A transport restored after a reboot holds its count again")
         await self.request_device_reboot()

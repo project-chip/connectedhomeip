@@ -248,6 +248,8 @@ PushAvStreamTransportManager::GetReferencedStreams(const TransportOptionsStruct 
 {
     ReferencedStreams streams;
 
+    // Clients send either the VideoStreams/AudioStreams lists or the VideoStreamID/AudioStreamID fields. The server copies a
+    // single ID into its list, and on allocation the first list ID into the single-ID field, so reading both would double-count.
     if (transportOptions.videoStreams.HasValue())
     {
         for (const auto & videoStream : transportOptions.videoStreams.Value())
@@ -277,8 +279,10 @@ PushAvStreamTransportManager::GetReferencedStreams(const TransportOptionsStruct 
 
 void PushAvStreamTransportManager::AcquireStreams(uint16_t connectionID, ReferencedStreams streams)
 {
-    LogErrorOnFailure(
-        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(streams.audio, streams.video));
+    ReturnAndLogOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(streams.audio, streams.video), Camera,
+        "Failed to acquire the streams of Connection :[%u]", connectionID);
+    ReleaseStreams(connectionID);
     mReferencedStreams[connectionID] = std::move(streams);
 }
 
@@ -336,7 +340,6 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
     auto previous             = mReferencedStreams.find(connectionID);
     if (previous == mReferencedStreams.end() || !(previous->second == streams))
     {
-        ReleaseStreams(connectionID);
         AcquireStreams(connectionID, std::move(streams));
     }
 

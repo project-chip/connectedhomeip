@@ -141,6 +141,9 @@ private:
      * A push transport uses its streams for as long as it is allocated, so it holds a ReferenceCount on each of them from
      * allocation until deallocation, whatever its TransportStatus. VideoStreamDeallocate and AudioStreamDeallocate are then
      * refused while a transport delivers the stream.
+     *
+     * AcquireStreams acquires `streams` and then releases the streams the transport held before, so a stream in both sets
+     * keeps a ReferenceCount above 0. If acquiring fails, the transport keeps its previous streams.
      */
     void AcquireStreams(uint16_t connectionID, ReferencedStreams streams);
     void ReleaseStreams(uint16_t connectionID);
