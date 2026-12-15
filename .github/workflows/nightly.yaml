@@ -715,6 +715,11 @@ jobs:
             contents: write
 
         steps:
+            - name: Checkout
+              uses: actions/checkout@v7.0.1
+              with:
+                  sparse-checkout: .github/actions
+
             - name: Download Conformance Report Artifact
               uses: actions/download-artifact@v8
               with:
@@ -745,6 +750,6 @@ jobs:
 
             - name: Notify Slack on Failure
               if: failure()
-              uses: $/.github/actions/notify-slack-failure
+              uses: ./.github/actions/notify-slack-failure
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
