@@ -80,12 +80,13 @@ CHIP_ERROR FactoryDataDriverImpl::InitRamBackup(void)
 
 CHIP_ERROR FactoryDataDriverImpl::ClearRamBackup()
 {
-    VerifyOrReturnError(mFactoryDataRamBuff != nullptr, CHIP_ERROR_NO_MEMORY);
-    memset(mFactoryDataRamBuff, 0, mMaxSize);
-    chip::Platform::MemoryFree(mFactoryDataRamBuff);
+    if (mFactoryDataRamBuff != nullptr)
+    {
+        memset(mFactoryDataRamBuff, 0, mMaxSize);
+        chip::Platform::MemoryFree(mFactoryDataRamBuff);
 
-    mFactoryDataRamBuff = nullptr;
-
+        mFactoryDataRamBuff = nullptr;
+    }
     return CHIP_NO_ERROR;
 }
 

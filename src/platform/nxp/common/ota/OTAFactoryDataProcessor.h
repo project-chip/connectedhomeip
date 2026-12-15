@@ -71,6 +71,7 @@ private:
     OTAFactoryPayload mPayload;
     OTADataAccumulator mAccumulator;
     FactoryDataDriver * mFactoryDataDriver = nullptr;
+    bool mOwnsBackup                       = false;
 };
 
 } // namespace chip
