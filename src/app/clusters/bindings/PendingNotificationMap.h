@@ -49,8 +49,8 @@ class PendingNotificationContext
 public:
     PendingNotificationContext(void * context, PendingNotificationContextReleaseHandler contextReleaseHandler,
                                PendingCommandCompletionHandler commandCompletionHandler = nullptr) :
-        mContext(context), mPendingNotificationContextReleaseHandler(contextReleaseHandler),
-        mCommandCompletionHandler(commandCompletionHandler)
+        mContext(context),
+        mPendingNotificationContextReleaseHandler(contextReleaseHandler), mCommandCompletionHandler(commandCompletionHandler)
     {}
     void * GetContext() { return mContext; };
     uint32_t GetConsumersNumber() { return mConsumersNumber; }

@@ -43,14 +43,14 @@ constexpr FabricIndex kUnknownFabric = 200;
 // The handlers are plain function pointers, so the observations are kept in file-scope state.
 struct HandlerRecord
 {
-    int changedCount        = 0;
-    int releaseCount        = 0;
+    int changedCount                  = 0;
+    int releaseCount                  = 0;
     int commandDispatchCount          = 0;
     int commandCompletionCount        = 0;
     CHIP_ERROR commandCompletionError = CHIP_NO_ERROR;
-    void * lastContext      = nullptr;
-    void * lastReleased     = nullptr;
-    bool lastPeerWasNullptr = false;
+    void * lastContext                = nullptr;
+    void * lastReleased               = nullptr;
+    bool lastPeerWasNullptr           = false;
 };
 
 HandlerRecord gRecord;

@@ -175,7 +175,7 @@ public:
 
     void OnResponseTimeout(Messaging::ExchangeContext * exchange) override {}
 
-    size_t count = 0;
+    size_t count            = 0;
     bool respondWithFailure = true;
     std::optional<ConcreteCommandPath> lastPath;
     std::optional<uint16_t> identifyTime;

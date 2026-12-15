@@ -137,8 +137,8 @@ private:
         InvokeResponse(SimpleBindingCommand & owner, uint8_t bindingEntryId,
                        BindingCommandInvokeCompletionHandler completionHandler, void * completionContext,
                        Messaging::ExchangeManager & exchangeManager, const SessionHandle & session, bool timedInvoke) :
-            mOwner(&owner), mBindingEntryId(bindingEntryId), mCompletionHandler(completionHandler),
-            mCompletionContext(completionContext),
+            mOwner(&owner),
+            mBindingEntryId(bindingEntryId), mCompletionHandler(completionHandler), mCompletionContext(completionContext),
             mCommandSender(this, &exchangeManager, session, timedInvoke, false /* suppressResponse */)
         {}
 

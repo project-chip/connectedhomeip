@@ -59,7 +59,7 @@ void Manager::Shutdown()
     }
     mPendingNotificationMap.Shutdown();
     mPendingNotificationMap.RegisterPendingNotificationContextReleaseHandler(nullptr);
-    mBoundDeviceChangedHandler = nullptr;
+    mBoundDeviceChangedHandler           = nullptr;
     mBoundDeviceCommandChangedHandler    = nullptr;
     mBoundDeviceCommandCompletionHandler = nullptr;
     mBoundDeviceContextReleaseHandler    = nullptr;
