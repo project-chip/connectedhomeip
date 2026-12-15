@@ -330,6 +330,10 @@ private:
     // waiting to see whether that works.
     bool mWaitingForPASE = false;
 
+    // True when the discovery window ended while a PASE attempt was in progress, so DNS-SD is still
+    // running past its window until that attempt fails or succeeds.
+    bool mDiscoveryWindowEndedDuringPASE = false;
+
     // mLastPASEError is the error from the last OnPairingComplete call we got.
     CHIP_ERROR mLastPASEError = CHIP_NO_ERROR;
 

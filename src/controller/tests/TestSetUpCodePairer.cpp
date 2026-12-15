@@ -399,12 +399,12 @@ TEST_F(TestSetUpCodePairer, NotifyDiscovered_RequeuesAddressReadvertisedAfterFai
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 1u);
 }
 
-// The failure-timing cases below share one shape: a PASE attempt fails while DNS-SD is still looking
-// and nothing else is queued.  The pairer starts a new discovery window from the failure, and the
-// pairing ends, reporting failure, when that window ends with nothing found.
-void ExpectFailureEndsWhenRestartedWindowEnds(PairerAccess & access, CHIP_ERROR paseError)
+// The failure-timing cases below share one shape: a PASE attempt times out while DNS-SD is still
+// looking and nothing else is queued.  The pairer starts a new discovery window from the failure,
+// and the pairing ends, reporting failure, when that window ends with nothing found.
+void ExpectTimeoutEndsWhenRestartedWindowEnds(PairerAccess & access)
 {
-    access.CallOnPairingComplete(paseError);
+    access.CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
     EXPECT_NE(access.GetRemoteId(), kUndefinedNodeId);
     EXPECT_TRUE(access.GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_TRUE(access.IsDiscoveryTimerActive());
@@ -421,17 +421,26 @@ TEST_F(TestSetUpCodePairer, LoneDeadCandidate_FailsWhenRestartedWindowEnds)
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     StartPASEAttempt(Access(),
                      SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
-    ExpectFailureEndsWhenRestartedWindowEnds(Access(), CHIP_ERROR_TIMEOUT);
+    ExpectTimeoutEndsWhenRestartedWindowEnds(Access());
 }
 
-// A lone candidate that answers but rejects the setup passcode.
-TEST_F(TestSetUpCodePairer, WrongPasscode_FailsWhenRestartedWindowEnds)
+// A commissionee that answers and rejects the setup passcode after the discovery window has ended
+// during the attempt.  A new window cannot help, so the pairing fails right away, as it would have
+// if DNS-SD had been stopped when the window ended.
+TEST_F(TestSetUpCodePairer, PasscodeRejectedAfterDiscoveryTimeout_FailsWithoutNewWindow)
 {
     Access().SetRemoteId(1);
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     StartPASEAttempt(Access(),
                      SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
-    ExpectFailureEndsWhenRestartedWindowEnds(Access(), CHIP_ERROR_INVALID_PASE_PARAMETER);
+    Access().FireTimeoutCallback();
+
+    // With DNS-SD stopped and nothing queued, OnPairingComplete reports the failure itself instead of
+    // waiting for another discovery window.
+    Access().CallOnPairingComplete(CHIP_ERROR_INVALID_PASE_PARAMETER);
+    EXPECT_FALSE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    EXPECT_FALSE(Access().IsDiscoveryTimerActive());
+    EXPECT_EQ(Access().GetDiscoveredParametersCount(), 0u);
 }
 
 // A PASE attempt over BLE that fails after the first discovery window has ended: DNS-SD is still
@@ -443,7 +452,7 @@ TEST_F(TestSetUpCodePairer, BLEFailureAfterDiscoveryTimeout_FailsWhenRestartedWi
     Access().ExpectPASEEstablishment();
     Access().FireTimeoutCallback();
     EXPECT_TRUE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
-    ExpectFailureEndsWhenRestartedWindowEnds(Access(), CHIP_ERROR_TIMEOUT);
+    ExpectTimeoutEndsWhenRestartedWindowEnds(Access());
 }
 
 // The discovery window can end during a PASE attempt while another candidate waits in the queue.  If
