@@ -42,7 +42,10 @@ CHIP_ERROR Instance::Init()
 void Instance::Shutdown()
 {
     VerifyOrReturn(mCluster.IsConstructed());
-    LogErrorOnFailure(CodegenDataModelProvider::Instance().Registry().Unregister(&mCluster.Cluster()));
+    if (mCluster.Registration().IsRegistered())
+    {
+        LogErrorOnFailure(CodegenDataModelProvider::Instance().Registry().Unregister(&mCluster.Cluster()));
+    }
     mCluster.Destroy();
 }
 
