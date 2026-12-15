@@ -41,16 +41,18 @@ SessionRequest::~SessionRequest()
 
 void SessionRequest::Cancel()
 {
-    if (mManager != nullptr)
+    if (IsInList())
     {
-        mManager->mSessionRequests.Remove(this);
-        mManager = nullptr;
-    }
-    else
-    {
-        Unlink();
+        Remove();
     }
     CancelCallbacks();
+}
+
+void SessionRequest::Start(uint8_t bindingEntryId, const TableEntry & binding)
+{
+    VerifyOrDie(!IsInList());
+    mBindingEntryId = bindingEntryId;
+    mBinding        = binding;
 }
 
 void SessionRequest::CancelCallbacks()
@@ -59,29 +61,37 @@ void SessionRequest::CancelCallbacks()
     mOnFailure.Cancel();
 }
 
+void SessionRequest::NotifyReady(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle)
+{
+    VerifyOrReturn(IsInList());
+
+    const TableEntry binding = mBinding;
+    Delegate & delegate      = mDelegate;
+    Cancel();
+    delegate.OnSessionReady(binding, exchangeMgr, sessionHandle);
+}
+
+void SessionRequest::NotifyFailure(CHIP_ERROR error)
+{
+    VerifyOrReturn(IsInList());
+
+    const TableEntry binding = mBinding;
+    Delegate & delegate      = mDelegate;
+    Cancel();
+    delegate.OnSessionFailure(binding, error);
+}
+
 void SessionRequest::HandleDeviceConnected(void * context, Messaging::ExchangeManager & exchangeMgr,
                                            const SessionHandle & sessionHandle)
 {
     auto & request = *static_cast<SessionRequest *>(context);
-    VerifyOrReturn(request.mManager != nullptr);
-
-    const TableEntry binding = request.mBinding;
-    Delegate & delegate      = request.mDelegate;
-    request.Cancel();
-
-    OperationalDeviceProxy peer(&exchangeMgr, sessionHandle);
-    delegate.OnSessionReady(binding, peer);
+    request.NotifyReady(exchangeMgr, sessionHandle);
 }
 
 void SessionRequest::HandleDeviceConnectionFailure(void * context, const ScopedNodeId &, CHIP_ERROR error)
 {
     auto & request = *static_cast<SessionRequest *>(context);
-    VerifyOrReturn(request.mManager != nullptr);
-
-    const TableEntry binding = request.mBinding;
-    Delegate & delegate      = request.mDelegate;
-    request.Cancel();
-    delegate.OnSessionFailure(binding, error);
+    request.NotifyFailure(error);
 }
 
 Manager & Manager::GetInstance()
@@ -140,7 +150,7 @@ CHIP_ERROR Manager::ConnectBinding(uint8_t bindingEntryId, SessionRequest & requ
     VerifyOrReturnError(mInitParams.mFabricTable != nullptr && mInitParams.mCASESessionManager != nullptr && !mIsShuttingDown &&
                             !mRemovingBindings,
                         CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(!request.IsPending() && request.mManager == nullptr, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!request.IsPending(), CHIP_ERROR_INCORRECT_STATE);
 
     const TableEntry * binding = nullptr;
     for (auto iter = mBindingTable.begin(); iter != mBindingTable.end(); ++iter)
@@ -154,9 +164,7 @@ CHIP_ERROR Manager::ConnectBinding(uint8_t bindingEntryId, SessionRequest & requ
     VerifyOrReturnError(binding != nullptr, CHIP_ERROR_NOT_FOUND);
     VerifyOrReturnError(binding->type == MATTER_UNICAST_BINDING, CHIP_ERROR_INVALID_ARGUMENT);
 
-    request.mManager        = this;
-    request.mBindingEntryId = bindingEntryId;
-    request.mBinding        = *binding;
+    request.Start(bindingEntryId, *binding);
     mSessionRequests.PushBack(&request);
 
     mInitParams.mCASESessionManager->FindOrEstablishSession(ScopedNodeId(binding->nodeId, binding->fabricIndex),
@@ -171,14 +179,13 @@ void Manager::DetachSessionRequests(SessionRequestList & requests, std::optional
     for (auto iter = mSessionRequests.begin(); iter != mSessionRequests.end();)
     {
         SessionRequest & request = *iter++;
-        if ((bindingEntryId.has_value() && request.mBindingEntryId != bindingEntryId.value()) ||
-            (fabricIndex.has_value() && request.mBinding.fabricIndex != fabricIndex.value()))
+        if ((bindingEntryId.has_value() && request.GetBindingEntryId() != bindingEntryId.value()) ||
+            (fabricIndex.has_value() && request.GetBinding().fabricIndex != fabricIndex.value()))
         {
             continue;
         }
 
         mSessionRequests.Remove(&request);
-        request.mManager = nullptr;
         requests.PushBack(&request);
         request.CancelCallbacks();
     }
@@ -189,10 +196,7 @@ void Manager::FailSessionRequests(SessionRequestList & requests, CHIP_ERROR erro
     while (!requests.Empty())
     {
         SessionRequest * request = &*requests.begin();
-        requests.Remove(request);
-        const TableEntry binding            = request->mBinding;
-        SessionRequest::Delegate & delegate = request->mDelegate;
-        delegate.OnSessionFailure(binding, error);
+        request->NotifyFailure(error);
     }
 }
 

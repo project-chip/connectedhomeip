@@ -37,7 +37,7 @@ class Manager;
 /**
  * Caller-owned CASE request for one unicast binding. The delegate must outlive the request.
  */
-class SessionRequest : public IntrusiveListNodeBase<IntrusiveMode::AutoUnlink>
+class SessionRequest : public IntrusiveListNodeBase<>
 {
 public:
     class Delegate
@@ -46,10 +46,10 @@ public:
         virtual ~Delegate() = default;
 
         /**
-         * Called when the CASE session becomes available. The binding is a copy, and the peer reference
-         * is valid only for the duration of this callback.
+         * Called when the CASE session becomes available. The binding is a copy.
          */
-        virtual void OnSessionReady(const TableEntry & binding, OperationalDeviceProxy & peer) = 0;
+        virtual void OnSessionReady(const TableEntry & binding, Messaging::ExchangeManager & exchangeMgr,
+                                    const SessionHandle & sessionHandle) = 0;
 
         /**
          * Called when CASE setup fails or the manager cancels the request. The binding is a copy.
@@ -72,13 +72,18 @@ public:
 private:
     friend class Manager;
 
+    void Start(uint8_t bindingEntryId, const TableEntry & binding);
+    uint8_t GetBindingEntryId() const { return mBindingEntryId; }
+    const TableEntry & GetBinding() const { return mBinding; }
+    void NotifyReady(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle);
+    void NotifyFailure(CHIP_ERROR error);
+    void CancelCallbacks();
+
     static void HandleDeviceConnected(void * context, Messaging::ExchangeManager & exchangeMgr,
                                       const SessionHandle & sessionHandle);
     static void HandleDeviceConnectionFailure(void * context, const ScopedNodeId & peerId, CHIP_ERROR error);
-    void CancelCallbacks();
 
     Delegate & mDelegate;
-    Manager * mManager      = nullptr;
     uint8_t mBindingEntryId = 0;
     TableEntry mBinding;
     Callback::Callback<OnDeviceConnected> mOnConnected;
@@ -179,8 +184,9 @@ public:
      * Requests a CASE session for an active unicast binding.
      *
      * The request may complete synchronously. A successful return means the manager accepted the
-     * request; either delegate callback may have run before this method returns. On error, the
-     * request remains unlinked and neither delegate callback runs.
+     * request; either delegate callback may have run before this method returns. On error, a request
+     * that was not already linked remains unlinked, and this call invokes neither delegate callback.
+     * If the request is already linked, this call leaves the existing request unchanged.
      *
      * @retval CHIP_ERROR_INCORRECT_STATE if the manager is not accepting requests or the request is already linked.
      * @retval CHIP_ERROR_NOT_FOUND if bindingEntryId is not active.
@@ -238,8 +244,7 @@ public:
     static Manager & GetInstance();
 
 private:
-    friend class SessionRequest;
-    using SessionRequestList = IntrusiveList<SessionRequest, IntrusiveMode::AutoUnlink>;
+    using SessionRequestList = IntrusiveList<SessionRequest>;
 
     void DetachSessionRequests(SessionRequestList & requests, std::optional<uint8_t> bindingEntryId,
                                std::optional<FabricIndex> fabricIndex);
