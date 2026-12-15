@@ -33,6 +33,9 @@
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <protocols/interaction_model/StatusCode.h>
 
+#include <string>
+#include <vector>
+
 namespace {
 
 using namespace chip;
@@ -126,8 +129,17 @@ public:
 
     CHIP_ERROR HandleProvideAnswer(uint16_t sessionId, const std::string & sdpAnswer) override { return CHIP_NO_ERROR; }
 
+    uint16_t lastICECandidatesSessionId = 0;
+    std::vector<std::string> lastICECandidates;
+
     CHIP_ERROR HandleProvideICECandidates(uint16_t sessionId, const std::vector<ICECandidateStruct> & candidates) override
     {
+        lastICECandidatesSessionId = sessionId;
+        lastICECandidates.clear();
+        for (const auto & candidate : candidates)
+        {
+            lastICECandidates.emplace_back(candidate.candidate.data(), candidate.candidate.size());
+        }
         return CHIP_NO_ERROR;
     }
 
@@ -492,6 +504,63 @@ TEST_F(TestWebRTCTransportProviderCluster, TestReOfferPreservesAndUpdatesOwnedSt
     EXPECT_EQ(std::vector<uint16_t>(afterUpdate[0].videoStreams.Value().begin(), afterUpdate[0].videoStreams.Value().end()),
               (std::vector<uint16_t>{ 8, 9 }));
     EXPECT_FALSE(afterUpdate[0].audioStreams.HasValue());
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestWebRTCTransportProviderCluster, TestRejectsEmptyICECandidates)
+{
+    TestServerClusterContext context;
+    MockWebRTCTransportProviderDelegate mockDelegate;
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
+    ASSERT_EQ(server.Startup(context.Get()), CHIP_NO_ERROR);
+
+    ClusterTester tester(server);
+    Commands::ProvideICECandidates::Type request;
+    request.webRTCSessionID = 1;
+    request.ICECandidates   = DataModel::List<ICECandidateStruct>();
+
+    auto response =
+        tester.Invoke<Commands::ProvideICECandidates::Type, DataModel::NullObjectType>(Commands::ProvideICECandidates::Id, request);
+    EXPECT_EQ(response.GetStatusCode(),
+              Protocols::InteractionModel::ClusterStatusCode(Protocols::InteractionModel::Status::ConstraintError));
+
+    server.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestWebRTCTransportProviderCluster, TestAcceptsEndOfCandidatesICECandidate)
+{
+    TestServerClusterContext context;
+    MockWebRTCTransportProviderDelegate mockDelegate;
+    FabricTable fabricTable;
+    WebRTCTransportProviderCluster server(kTestEndpointId, mockDelegate, fabricTable);
+    ASSERT_SUCCESS(server.Startup(context.Get()));
+
+    ClusterTester tester(server);
+
+    Commands::SolicitOffer::Type solicitRequest;
+    solicitRequest.streamUsage   = StreamUsageEnum::kLiveView;
+    solicitRequest.videoStreamID = Optional<DataModel::Nullable<uint16_t>>(10);
+    ASSERT_TRUE(tester.Invoke(Commands::SolicitOffer::Id, solicitRequest).IsSuccess());
+    ASSERT_EQ(server.GetCurrentSessions().size(), 1u);
+    const uint16_t sessionId = server.GetCurrentSessions()[0].id;
+
+    // An empty candidate string signals end-of-candidates and is a valid single-entry list.
+    ICECandidateStruct endOfCandidates;
+    endOfCandidates.candidate = ""_span;
+    endOfCandidates.SDPMid.SetNull();
+    endOfCandidates.SDPMLineIndex.SetNull();
+
+    Commands::ProvideICECandidates::Type request;
+    request.webRTCSessionID = sessionId;
+    request.ICECandidates   = DataModel::List<ICECandidateStruct>(&endOfCandidates, 1);
+
+    auto response =
+        tester.Invoke<Commands::ProvideICECandidates::Type, DataModel::NullObjectType>(Commands::ProvideICECandidates::Id, request);
+    EXPECT_TRUE(response.IsSuccess());
+    EXPECT_EQ(mockDelegate.lastICECandidatesSessionId, sessionId);
+    EXPECT_EQ(mockDelegate.lastICECandidates, (std::vector<std::string>{ "" }));
 
     server.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
