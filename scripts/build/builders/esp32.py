@@ -164,7 +164,6 @@ def DefaultsFileName(board: Esp32Board, app: Esp32App, enable_rpcs: bool):
             Esp32App.ALL_CLUSTERS,
             Esp32App.ALL_CLUSTERS_MINIMAL,
             Esp32App.ALL_DEVICES,
-            Esp32App.LIGHT,
             Esp32App.OTA_REQUESTOR,
         }
         if app in specific_apps:
