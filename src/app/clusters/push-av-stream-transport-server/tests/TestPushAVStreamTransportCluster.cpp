@@ -1063,7 +1063,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfModifiedTransportResto
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -1099,7 +1098,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfModifiedTransportSkips
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 1);
@@ -1133,7 +1131,6 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfTransportStatusRestore
     EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     mServer.GetLogic().SetDelegate(&mockDelegate);
     mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-    EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
     AllocateTransportUsingTLSEndpoint(mServer, 1);
     AllocateTransportUsingTLSEndpoint(mServer, 1);
