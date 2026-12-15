@@ -37,8 +37,7 @@ public:
     /**
      * @brief Creates a Push AV Stream Transport server instance
      *
-     * After this instance is registered and started, Init() must be called
-     * to load the persisted state.
+     * Persisted CurrentConnections are loaded in Startup().
      *
      * @param aEndpointId The endpoint on which this cluster exists (must match zap configuration)
      * @param aFeatures   BitFlags indicating which features are supported by this instance
@@ -57,12 +56,23 @@ public:
 
     PushAvStreamTransportServerLogic & GetLogic() { return mLogic; }
 
+    /**
+     * Attaches the delegate to this cluster.
+     *
+     * If the cluster is already started and the delegate changed, PersistentAttributesLoadedCallback() runs
+     * immediately because Startup() already loaded persisted state; otherwise Startup() calls it after loading.
+     */
     void SetDelegate(PushAvStreamTransportDelegate * delegate)
     {
+        const bool delegateChanged = (delegate != mLogic.GetDelegate());
         mLogic.SetDelegate(delegate);
         if (delegate != nullptr)
         {
             delegate->SetPushAvStreamTransportServer(this);
+            if (IsStarted() && delegateChanged)
+            {
+                LogErrorOnFailure(delegate->PersistentAttributesLoadedCallback());
+            }
         }
     }
 
@@ -125,19 +135,31 @@ public:
     }
 
     /**
-     * Loads the persisted CurrentConnections and drops entries whose fabric no longer
-     * exists. Must be called after Startup().
+     * Loads persisted CurrentConnections, drops entries for removed fabrics, reconciles TLS endpoint
+     * reference counts (if the TLS client delegate is set), and notifies the delegate (if set).
+     *
+     * Callers attaching delegates before Startup() must start TLSClientManagement (and any cluster
+     * queried by PersistentAttributesLoadedCallback(), such as CameraAVStreamManagement) first.
      */
-    CHIP_ERROR Init()
-    {
-        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
-        return mLogic.Init(mContext->attributeStorage, mFabricTable);
-    }
-
     CHIP_ERROR Startup(ServerClusterContext & context) override
     {
         ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
-        return mFabricTable.AddFabricDelegate(this);
+        CHIP_ERROR err = mFabricTable.AddFabricDelegate(this);
+        if (err != CHIP_NO_ERROR)
+        {
+            DefaultServerCluster::Shutdown(ClusterShutdownType::kClusterShutdown);
+            return err;
+        }
+
+        err = mLogic.Init(context.attributeStorage, mFabricTable);
+        if (err != CHIP_NO_ERROR)
+        {
+            mLogic.Shutdown();
+            mFabricTable.RemoveFabricDelegate(this);
+            DefaultServerCluster::Shutdown(ClusterShutdownType::kClusterShutdown);
+            return err;
+        }
+        return CHIP_NO_ERROR;
     }
 
     void Shutdown(ClusterShutdownType shutdownType) override
