@@ -153,6 +153,9 @@ public:
     // Deletes the persisted SessionNumber and resets in-memory numbering.
     CHIP_ERROR ClearPersistedSessionNumber();
 
+    // Deletes the persisted SessionNumber of a connection that has no transport, such as one whose restore failed.
+    static CHIP_ERROR ClearPersistedSessionNumber(chip::EndpointId endpointId, uint16_t connectionID);
+
 private:
     void CheckAndUpdateSessionLocked();
     void PushPacketToRecorder(const chip::ByteSpan & data, int64_t timestampMs, bool isVideo);

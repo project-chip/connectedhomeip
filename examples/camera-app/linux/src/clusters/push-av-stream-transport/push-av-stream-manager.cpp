@@ -247,6 +247,11 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
         // cluster remove the persisted connection.
         ChipLogProgress(Camera, "PushAvStreamTransportManager, no runtime transport for Connection :[%u], nothing to deallocate",
                         connectionID);
+        if (mPushAvStreamTransportServer != nullptr)
+        {
+            TEMPORARY_RETURN_IGNORED PushAVTransport::ClearPersistedSessionNumber(
+                mPushAvStreamTransportServer->GetLogic().mEndpointId, connectionID);
+        }
         mTransportOptionsMap.erase(connectionID);
         return Status::Success;
     }
