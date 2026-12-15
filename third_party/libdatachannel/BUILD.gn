@@ -13,6 +13,7 @@
 # limitations under the License.
 import("//build_overrides/build.gni")
 import("${build_root}/config/compiler/compiler.gni")
+import("${build_root}/config/linux/pkg_config.gni")
 import("${build_root}/toolchain/custom/custom.gni")
 
 _compiler_subdir = "gcc"
@@ -52,6 +53,12 @@ action("build_libdatachannel") {
   }
 }
 
+if (current_os == "mac") {
+  pkg_config("openssl") {
+    packages = [ "openssl" ]
+  }
+}
+
 config("datachannel_config") {
   libs = [
     "datachannel-static",
@@ -66,8 +73,9 @@ config("datachannel_config") {
   ]
 
   cflags_cc = [ "-Wno-shadow" ]
-  if (is_clang) {
-    # suppress known `libdatachannel` int conversion issues
+  if (is_clang || current_os == "mac") {
+    # suppress known `libdatachannel` int conversion issues (Darwin's default
+    # gcc toolchain is Apple Clang)
     cflags = [ "-Wno-implicit-int-conversion" ]
   }
 
@@ -82,4 +90,7 @@ config("datachannel_config") {
 group("libdatachannel") {
   deps = [ ":build_libdatachannel" ]
   public_configs = [ ":datachannel_config" ]
+  if (current_os == "mac") {
+    public_configs += [ ":openssl" ]
+  }
 }
