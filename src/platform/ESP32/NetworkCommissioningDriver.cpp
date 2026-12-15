@@ -890,8 +890,7 @@ CHIP_ERROR ESPWiFiDriver::AddOrUpdateNetworkWithPDC(ByteSpan ssid, ByteSpan netw
                                                     MutableCharSpan & outDebugText, MutableByteSpan & outClientIdentity,
                                                     uint8_t & outNetworkIndex)
 {
-    CHIP_ERROR err = CHIP_NO_ERROR;
-    outStatus      = Status::kUnknownError;
+    outStatus = Status::kUnknownError;
     outDebugText.reduce_size(0);
 
     VerifyOrReturnError(mStagingNetwork.ssidLen == 0 || NetworkMatch(mStagingNetwork, ssid), CHIP_NO_ERROR,
@@ -915,15 +914,15 @@ CHIP_ERROR ESPWiFiDriver::AddOrUpdateNetworkWithPDC(ByteSpan ssid, ByteSpan netw
         // keypair without an intervening Clear() is undefined; the PSA backend rejects it outright.
         mStagingNetwork.clientIdentityLen = 0;
         mClientIdentityKeypair.Clear();
-        SuccessOrExit(err = mClientIdentityKeypair.Initialize(Crypto::ECPKeyTarget::ECDSA));
+        ReturnErrorOnFailure(mClientIdentityKeypair.Initialize(Crypto::ECPKeyTarget::ECDSA));
 
         MutableByteSpan clientIdentity(mStagingNetwork.clientIdentity);
-        SuccessOrExit(err = Credentials::NewChipNetworkIdentity(mClientIdentityKeypair, clientIdentity));
+        ReturnErrorOnFailure(Credentials::NewChipNetworkIdentity(mClientIdentityKeypair, clientIdentity));
         mStagingNetwork.clientIdentityLen = static_cast<uint8_t>(clientIdentity.size());
     }
 
-    SuccessOrExit(err = CopySpanToMutableSpan(ByteSpan(mStagingNetwork.clientIdentity, mStagingNetwork.clientIdentityLen),
-                                              outClientIdentity));
+    ReturnErrorOnFailure(
+        CopySpanToMutableSpan(ByteSpan(mStagingNetwork.clientIdentity, mStagingNetwork.clientIdentityLen), outClientIdentity));
 
     memcpy(mStagingNetwork.ssid, ssid.data(), ssid.size());
     mStagingNetwork.ssidLen = static_cast<uint8_t>(ssid.size());
@@ -933,9 +932,7 @@ CHIP_ERROR ESPWiFiDriver::AddOrUpdateNetworkWithPDC(ByteSpan ssid, ByteSpan netw
 
     outNetworkIndex = 0;
     outStatus       = Status::kSuccess;
-
-exit:
-    return err;
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR ESPWiFiDriver::GetNetworkIdentity(uint8_t networkIndex, MutableByteSpan & outNetworkIdentity)

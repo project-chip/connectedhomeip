@@ -40,6 +40,9 @@ public:
     /// The delegate is expected to answer through `helper` (either with a SendKeyResponse via
     /// `helper.Success(response)` or with a status via `helper.Failure(...)`) before returning.
     /// If no answer is sent, the cluster replies with a `Failure` status.
+    ///
+    /// `keyCode` is always a value defined by CECKeyCodeEnum: the cluster answers any other value
+    /// with a `ConstraintError` status without calling the delegate.
     virtual void HandleSendKey(CommandResponseHelper<Commands::SendKeyResponse::Type> & helper, const CECKeyCodeEnum & keyCode) = 0;
 
     bool HasFeature(chip::EndpointId endpoint, Feature feature)
