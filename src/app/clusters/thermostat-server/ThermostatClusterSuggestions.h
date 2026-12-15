@@ -123,7 +123,8 @@ public:
     ThermostatSuggestions() = delete;
     ThermostatSuggestions(ThermostatClusterBase & cluster, ThermostatPresets & presets, TimerDelegate & timerDelegate,
                           Delegate & delegate) :
-        mCluster(cluster), mDelegate(delegate), mPresets(presets), mTimerDelegate(timerDelegate)
+        mCluster(cluster),
+        mDelegate(delegate), mPresets(presets), mTimerDelegate(timerDelegate)
     {}
 
     /** Call after the presets are available. */

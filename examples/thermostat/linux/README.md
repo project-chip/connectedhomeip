@@ -281,8 +281,8 @@ chip-tool-x86-64 thermostat read current-thermostat-suggestion <nodeID> 1 | grep
 `ThermostatSuggestionNotFollowingReasonBitmap` value describing why it isn't.
 The cluster reports `OngoingHold` while `TemperatureSetpointHold` is
 `SetpointHoldOn`, `ConflictingSuggestions` when the delegate cannot choose a
-current suggestion, and `0` after a `SetActivePresetRequest` or a setpoint
-write has overridden the suggestion:
+current suggestion, and `0` after a `SetActivePresetRequest` or a setpoint write
+has overridden the suggestion:
 
 ```shell
 chip-tool-x86-64 thermostat read thermostat-suggestion-not-following-reason <nodeID> 1 | grep TOO
