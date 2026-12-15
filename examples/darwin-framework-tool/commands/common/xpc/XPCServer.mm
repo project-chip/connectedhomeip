@@ -76,11 +76,14 @@ static NSArray * _Nullable DecodeInterestedPaths(id encodedPaths, NSString * lea
         NSNumber * clusterID = encodedPath[MTRDeviceControllerRegistrationInterestedPathClusterIDKey];
         NSNumber * leafID = encodedPath[leafKey];
         if (![endpointID isKindOfClass:[NSNumber class]] || ![clusterID isKindOfClass:[NSNumber class]]) {
-            // A missing endpoint or cluster is a wildcard, for attribute paths only.
+            // A missing endpoint or cluster is a wildcard.
+            NSNumber * wildcardEndpointID = [endpointID isKindOfClass:[NSNumber class]] ? endpointID : nil;
+            NSNumber * wildcardClusterID = [clusterID isKindOfClass:[NSNumber class]] ? clusterID : nil;
+            NSNumber * wildcardLeafID = [leafID isKindOfClass:[NSNumber class]] ? leafID : nil;
             if ([leafKey isEqualToString:MTRDeviceControllerRegistrationInterestedPathAttributeIDKey]) {
-                [paths addObject:[MTRAttributeRequestPath requestPathWithEndpointID:([endpointID isKindOfClass:[NSNumber class]] ? endpointID : nil)
-                                                                          clusterID:([clusterID isKindOfClass:[NSNumber class]] ? clusterID : nil)
-                                                                          attributeID:([leafID isKindOfClass:[NSNumber class]] ? leafID : nil)]];
+                [paths addObject:[MTRAttributeRequestPath requestPathWithEndpointID:wildcardEndpointID clusterID:wildcardClusterID attributeID:wildcardLeafID]];
+            } else {
+                [paths addObject:[MTREventRequestPath requestPathWithEndpointID:wildcardEndpointID clusterID:wildcardClusterID eventID:wildcardLeafID]];
             }
             continue;
         }
