@@ -219,6 +219,24 @@ void ReuseSessionRequest(void * context)
     }
 }
 
+struct SessionRequestRetry
+{
+    Binding::Manager & manager;
+    Binding::SessionRequest & request;
+    uint8_t bindingEntryId;
+    int failures             = 0;
+    CHIP_ERROR connectResult = CHIP_NO_ERROR;
+};
+
+void RetrySessionRequest(void * context)
+{
+    auto & retry = *static_cast<SessionRequestRetry *>(context);
+    if (retry.failures++ == 0)
+    {
+        retry.connectResult = retry.manager.ConnectBinding(retry.bindingEntryId, retry.request);
+    }
+}
+
 struct FabricRemovalObservation
 {
     Binding::Manager & manager;
@@ -327,6 +345,41 @@ TEST_F(TestBindingManager, SynchronousSessionFailureCanDestroyRequestFromCallbac
     EXPECT_EQ(delegate.readyCount, 0);
     EXPECT_EQ(delegate.failureCount, 1);
     EXPECT_NE(delegate.lastError, CHIP_NO_ERROR);
+}
+
+TEST_F(TestBindingManager, SessionRequestRetryDuringSetupReleaseGetsNewSetup)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    const uint8_t bindingEntryId = mManager.GetBindingTable().begin().GetIndex();
+
+    TestSessionRequestDelegate delegate;
+    Binding::SessionRequest request(delegate);
+    SessionRequestRetry retry{ mManager, request, bindingEntryId };
+    delegate.failureHandler = RetrySessionRequest;
+    delegate.failureContext = &retry;
+    auto cleanup            = MakeDefer([&] { mSessionSetupPool.ReleaseAllSessionSetup(); });
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(bindingEntryId, request));
+    auto * releasingSetup = mSessionSetupPool.FindSessionSetup(peer, false);
+    ASSERT_NE(releasingSetup, nullptr);
+    ASSERT_EQ(resolver.lookups, 1);
+
+    mCASESessionManager.ReleaseSession(peer);
+
+    EXPECT_EQ(delegate.failureCount, 1);
+    EXPECT_EQ(retry.connectResult, CHIP_NO_ERROR);
+    ASSERT_TRUE(request.IsPending());
+    auto * retriedSetup = mSessionSetupPool.FindSessionSetup(peer, false);
+    ASSERT_NE(retriedSetup, nullptr);
+    EXPECT_NE(retriedSetup, releasingSetup);
+    EXPECT_EQ(resolver.lookups, 2);
+
+    mSessionSetupPool.ReleaseAllSessionSetup();
+    EXPECT_EQ(delegate.failureCount, 2);
+    EXPECT_FALSE(request.IsPending());
 }
 
 TEST_F(TestBindingManager, ConnectBindingReportsSessionFailure)
