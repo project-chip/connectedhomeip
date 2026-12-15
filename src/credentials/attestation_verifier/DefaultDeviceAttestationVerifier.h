@@ -34,11 +34,21 @@ public:
     virtual ~CsaCdKeysTrustStore() = default;
 
     CHIP_ERROR AddTrustedKey(const ByteSpan & kid, const Crypto::P256PublicKey & pubKey) override;
+    /**
+     * A certificate whose key is not already trusted must be issued by the CSA CD root; otherwise, and for the
+     * CSA CD root itself, this fails with CHIP_ERROR_INVALID_ARGUMENT.
+     */
     CHIP_ERROR AddTrustedKey(const ByteSpan & derCertBytes) override;
     CHIP_ERROR LookupVerifyingKey(const ByteSpan & kid, Crypto::P256PublicKey & outPubKey) const override;
     bool IsCdTestKey(const ByteSpan & kid) const override;
 
 protected:
+    /**
+     * Returns CHIP_NO_ERROR if `kid` is already trusted with `pubKey`, CHIP_ERROR_INVALID_ARGUMENT if it is trusted
+     * with a different key, and CHIP_ERROR_KEY_NOT_FOUND if it is not trusted.
+     */
+    CHIP_ERROR CheckExistingKey(const ByteSpan & kid, const Crypto::P256PublicKey & pubKey) const;
+
     struct SingleKeyEntry
     {
         static constexpr size_t kMaxKidSize = 32u;

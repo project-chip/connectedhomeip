@@ -18,25 +18,7 @@
 
 #include "webrtc-abstract.h"
 #include <lib/support/logging/CHIPLogging.h>
-#include <rtc/rtc.hpp>
 #include <webrtc-transport.h>
-
-SDPType RtcTypeToSDPType(rtc::Description::Type type)
-{
-    switch (type)
-    {
-    case rtc::Description::Type::Offer:
-        return SDPType::Offer;
-    case rtc::Description::Type::Answer:
-        return SDPType::Answer;
-    case rtc::Description::Type::Pranswer:
-        return SDPType::Pranswer;
-    case rtc::Description::Type::Rollback:
-        return SDPType::Rollback;
-    default:
-        return SDPType::Offer;
-    }
-}
 
 WebrtcTransport::WebrtcTransport()
 {
@@ -210,12 +192,16 @@ void WebrtcTransport::Start()
 
 void WebrtcTransport::Stop()
 {
-    std::lock_guard<std::mutex> lock(mTrackStatusLock);
+    ClearLocalTracks();
     if (mPeerConnection != nullptr)
     {
         mPeerConnection->Close();
     }
+}
 
+void WebrtcTransport::ClearLocalTracks()
+{
+    std::lock_guard<std::mutex> lock(mTrackStatusLock);
     mLocalVideoTrack = nullptr;
     mLocalAudioTrack = nullptr;
 }
@@ -264,13 +250,13 @@ void WebrtcTransport::OnLocalDescription(const std::string & sdp, SDPType type)
 
 bool WebrtcTransport::ClosePeerConnection()
 {
-    std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mPeerConnection == nullptr)
+    ClearLocalTracks();
+    std::shared_ptr<WebRTCPeerConnection> peerConnection = std::move(mPeerConnection);
+    if (peerConnection == nullptr)
     {
         return false;
     }
-    mPeerConnection->Close();
-    mPeerConnection.reset();
+    peerConnection->Close();
 
     return true;
 }

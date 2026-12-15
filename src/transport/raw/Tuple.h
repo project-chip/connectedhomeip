@@ -25,11 +25,40 @@
 
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
+#include <lib/support/CodeUtils.h>
+#include <lib/support/logging/CHIPLogging.h>
 #include <transport/raw/Base.h>
 
 namespace chip {
 namespace Transport {
+
+template <typename T>
+struct OptionalTransportInit
+{
+    T params;
+};
+
+template <typename T>
+struct IsOptionalTransportInit : std::false_type
+{
+};
+
+template <typename T>
+struct IsOptionalTransportInit<OptionalTransportInit<T>> : std::true_type
+{
+};
+
+/**
+ * Wraps a transport initialization argument so Tuple::Init logs and skips
+ * failures on that slot instead of aborting initialization of the tuple.
+ */
+template <typename T>
+OptionalTransportInit<std::decay_t<T>> OptionalTransport(T && params)
+{
+    return { std::forward<T>(params) };
+}
 
 /**
  * Groups together several transports of different types and presents them as a unified transport.
@@ -108,8 +137,8 @@ public:
      * Initialization method that forwards arguments for initialization to each of the underlying
      * transports.
      *
-     * Transports are assumed to have an Init call with EXACTLY one argument. This method MUST initialize
-     * all underlying transports.
+     * Transports are assumed to have an Init call with EXACTLY one argument. Arguments wrapped in
+     * OptionalTransport() are logged and skipped on failure; all other transports must succeed.
      *
      * @param delegate the delegate to handle messages.
      * @param args     initialization arguments, forwarded as-is to the underlying transports.
@@ -312,12 +341,22 @@ private:
     template <typename InitArg, typename... Rest>
     CHIP_ERROR InitImpl(RawTransportDelegate * delegate, InitArg && arg, Rest &&... rest)
     {
-        auto transport = &std::get<sizeof...(TransportTypes) - sizeof...(Rest) - 1>(mTransports);
+        constexpr size_t kIndex = sizeof...(TransportTypes) - sizeof...(Rest) - 1;
+        auto transport          = &std::get<kIndex>(mTransports);
 
-        CHIP_ERROR err = transport->Init(std::forward<InitArg>(arg));
-        if (err != CHIP_NO_ERROR)
+        if constexpr (IsOptionalTransportInit<std::decay_t<InitArg>>::value)
         {
-            return err;
+            CHIP_ERROR err = transport->Init(arg.params);
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(Inet, "Optional transport %u failed to initialize (continuing): %" CHIP_ERROR_FORMAT,
+                             static_cast<unsigned>(kIndex), err.Format());
+                return InitImpl(delegate, std::forward<Rest>(rest)...);
+            }
+        }
+        else
+        {
+            ReturnErrorOnFailure(transport->Init(std::forward<InitArg>(arg)));
         }
 
         transport->SetDelegate(delegate);

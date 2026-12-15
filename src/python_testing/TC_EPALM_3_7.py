@@ -42,7 +42,7 @@
 
 import logging
 
-from TC_EPALM_TestBase import ElectricalProtectionAlarmTestBaseHelper
+from support_modules.epalm_testbase import ElectricalProtectionAlarmTestBaseHelper
 
 import matter.clusters as Clusters
 from matter.testing.decorators import has_feature, run_if_endpoint_matches
@@ -59,7 +59,7 @@ ALARM_BIT = 6
 class TC_EPALM_3_7(ElectricalProtectionAlarmTestBaseHelper):
 
     def pics_TC_EPALM_3_7(self) -> list[str]:
-        return ["EPALM.S", "EPALM.S.F26", "EPALM.S.E00"]
+        return ["EPALM.S", "EPALM.S.F1a", "EPALM.S.E00"]
 
     def steps_TC_EPALM_3_7(self) -> list[TestStep]:
         return self.alarm_notify_steps(ALARM_BIT, ALARM_NAME)

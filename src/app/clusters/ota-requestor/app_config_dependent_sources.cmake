@@ -16,8 +16,6 @@
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
-    "${CLUSTER_DIR}/BDXDownloader.cpp"
-    "${CLUSTER_DIR}/BDXDownloader.h"
     "${CLUSTER_DIR}/CodegenIntegration.cpp"
     "${CLUSTER_DIR}/CodegenIntegration.h"
     "${CLUSTER_DIR}/CodegenIntegrationInternal.h"
@@ -34,10 +32,12 @@ TARGET_SOURCES(
     "${CLUSTER_DIR}/OTATestEventTriggerHandler.h"
 )
 
-# This is equivalent to BUILD.gn's ota-requestor source set.
+# This is equivalent to BUILD.gn's ota-requestor and bdx-downloader source sets.
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
+    "${CLUSTER_DIR}/BDXDownloader.cpp"
+    "${CLUSTER_DIR}/BDXDownloader.h"
     "${CLUSTER_DIR}/DefaultOTARequestorEventGenerator.h"
     "${CLUSTER_DIR}/OTARequestorAttributes.cpp"
     "${CLUSTER_DIR}/OTARequestorAttributes.h"

@@ -53,6 +53,7 @@ public:
     ~PushAvStreamTransportManager();
 
     void Init();
+    void Shutdown();
     void SetMediaController(MediaController * mediaController);
     void SetCameraDevice(CameraDeviceInterface * cameraDevice);
     void SetPushAvStreamTransportServer(PushAvStreamTransportServer * server) override;
@@ -140,9 +141,14 @@ private:
     std::vector<uint8_t> mBufferClientCert;
     std::vector<uint8_t> mBufferClientCertKey;
     std::vector<std::vector<uint8_t>> mBufferIntermediateCerts;
-    std::vector<PushAvStream> pushavStreams;
 
     CHIP_ERROR IsAnyPrivacyModeActive(bool & isActive);
+
+    Protocols::InteractionModel::Status CreatePushTransport(const TransportOptionsStruct & transportOptions,
+                                                            const uint16_t connectionID, FabricIndex accessingFabricIndex,
+                                                            bool isRestored);
+
+    void ApplyMotionZoneOptions(PushAVTransport & transport, const TransportOptionsStruct & transportOptions);
 
     /**
      * @brief Checks if the specified CMAF interface type is supported.

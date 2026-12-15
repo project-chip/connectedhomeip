@@ -198,15 +198,9 @@ struct TransportTriggerOptionsStorage : public TransportTriggerOptionsStruct
     }
 
     CHIP_ERROR UpdateMotionZones(
-        const Optional<DataModel::Nullable<DataModel::DecodableList<Structs::TransportZoneOptionsStruct::DecodableType>>> &
-            newMotionZones)
+        const DataModel::Nullable<DataModel::DecodableList<Structs::TransportZoneOptionsStruct::DecodableType>> & newMotionZones)
     {
-        if (!newMotionZones.HasValue())
-        {
-            return CHIP_NO_ERROR;
-        }
-
-        if (newMotionZones.Value().IsNull())
+        if (newMotionZones.IsNull())
         {
             mTransportZoneOptions.clear();
             motionZones.SetValue(DataModel::NullNullable);
@@ -214,7 +208,7 @@ struct TransportTriggerOptionsStorage : public TransportTriggerOptionsStruct
         }
 
         std::vector<TransportZoneOptionsStruct> tempZones;
-        auto iter = newMotionZones.Value().Value().begin();
+        auto iter = newMotionZones.Value().begin();
         while (iter.Next())
         {
             tempZones.push_back(iter.GetValue());
@@ -562,8 +556,7 @@ struct TransportOptionsStorage : public TransportOptionsStruct
     }
 
     CHIP_ERROR UpdateMotionZones(
-        const Optional<DataModel::Nullable<DataModel::DecodableList<Structs::TransportZoneOptionsStruct::DecodableType>>> &
-            newMotionZones)
+        const DataModel::Nullable<DataModel::DecodableList<Structs::TransportZoneOptionsStruct::DecodableType>> & newMotionZones)
     {
         ReturnErrorOnFailure(mTriggerOptionsStorage.UpdateMotionZones(newMotionZones));
         triggerOptions = mTriggerOptionsStorage;

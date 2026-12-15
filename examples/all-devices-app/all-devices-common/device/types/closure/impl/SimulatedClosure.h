@@ -16,6 +16,10 @@
 
 #pragma once
 
+#include <memory>
+#include <optional>
+#include <vector>
+
 #include <app/TestEventTriggerDelegate.h>
 #include <device/types/closure-panel/impl/SimulatedClosurePanel.h>
 #include <device/types/closure/Closure.h>
@@ -64,6 +68,8 @@ public:
                      Credentials::GroupDataProvider & groupDataProvider, FabricTable & fabricTable,
                      TestEventTriggerDelegate & testEventTriggerDelegate);
     ~SimulatedClosure() override;
+
+    void Unregister(CodeDrivenDataModelProvider & provider) override;
     Protocols::InteractionModel::Status HandleStopCommand() override;
 
     Protocols::InteractionModel::Status HandleMoveToCommand(const Optional<Clusters::ClosureControl::TargetPositionEnum> & position,

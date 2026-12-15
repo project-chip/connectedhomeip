@@ -19,8 +19,8 @@
 
 #include <app/clusters/service-area-server/ServiceAreaCluster.h>
 #include <clusters/RvcOperationalState/Enums.h>
+#include <device/capabilities/service-area/impl/LoggingServiceAreaStorageDelegate.h>
 #include <device/types/robotic-vacuum-cleaner/RoboticVacuumCleaner.h>
-#include <device/types/robotic-vacuum-cleaner/impl/LoggingServiceAreaStorageDelegate.h>
 #include <lib/support/TimerDelegate.h>
 #include <oob-accessors/clusters/RvcOOBAccessor.h>
 #include <platform/DiagnosticDataProvider.h>
@@ -118,8 +118,7 @@ public:
     bool IsSupportedAreasChangeAllowed() override;
     bool IsSupportedMapChangeAllowed() override;
 
-    // Named-pipe simulation entry points ported from examples/rvc-app/rvc-common/src/rvc-device.cpp.
-    // These remain available so tests can drive transitions manually; the timer above drives the
+    // Named-pipe simulation entry points. Tests use these to drive transitions manually; the timer above drives the
     // same transitions automatically after the simulated duration elapses.
     void HandleCharged() override;
     void HandleCharging() override;
