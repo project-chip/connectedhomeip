@@ -5129,6 +5129,13 @@ TEST_F(TestTLV, CheckCharStringValidationIsPerReader)
     containerReader.SetCharStringValidation(true);
     ASSERT_SUCCESS(containerReader.Next()); // field 2: "abc\0"
     EXPECT_EQ(containerReader.Get(value), CHIP_ERROR_INVALID_TLV_CHAR_STRING);
+
+    // Initializing on a new buffer turns validation off.
+    reader.Init(kEncoded, sizeof(kEncoded));
+    ASSERT_SUCCESS(reader.Next());
+    ASSERT_SUCCESS(reader.OpenContainer(containerReader));
+    ASSERT_SUCCESS(containerReader.Next()); // field 1: "\xFFabc"
+    EXPECT_EQ(containerReader.Get(value), EXPECTED_INVALID_UTF8_ON_READ);
 }
 
 // ---------------------------------------------------------------------------

@@ -64,6 +64,7 @@ void TLVReader::Init(const uint8_t * data, size_t dataLen)
     ClearElementState();
     mContainerType = kTLVType_NotSpecified;
     SetContainerOpen(false);
+    mValidateCharStrings = false;
 
     ImplicitProfileId = kProfileIdNotSpecified;
 }
@@ -83,6 +84,7 @@ CHIP_ERROR TLVReader::Init(TLVBackingStore & backingStore, uint32_t maxLen)
     ClearElementState();
     mContainerType = kTLVType_NotSpecified;
     SetContainerOpen(false);
+    mValidateCharStrings = false;
 
     ImplicitProfileId = kProfileIdNotSpecified;
     AppData           = nullptr;
