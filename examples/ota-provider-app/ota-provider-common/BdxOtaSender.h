@@ -81,7 +81,7 @@ private:
     chip::Optional<chip::NodeId> mNodeId;
 
     std::optional<uint16_t> mRequestedMaxBlockSize;
-    
+
     struct TransferParams
     {
         chip::System::Layer * layer  = nullptr;
