@@ -713,8 +713,10 @@ jobs:
         if: ${{ !cancelled() && github.actor != 'restyled-io[bot]' }}
 
         runs-on: ubuntu-latest
+        # Only master runs deploy. Other runs use their own group so they cannot
+        # make GitHub cancel a pending master deploy in the shared gh-pages-deploy group.
         concurrency:
-            group: gh-pages-deploy
+            group: ${{ github.ref != 'refs/heads/master' && format('gh-pages-report-{0}', github.run_id) || 'gh-pages-deploy' }}
             cancel-in-progress: false
         permissions:
             contents: write
