@@ -47,6 +47,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'aggregator',
     'air-purifier',
     'ambient-context-sensor',
+    'basic-video-player',
     'battery-storage',
     'bridged-node',
     'chime',

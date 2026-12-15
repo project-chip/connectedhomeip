@@ -831,6 +831,7 @@ public:
 
 #if CHIP_CONFIG_ENABLE_READ_CLIENT
     // ClusterStateCache::Callback impl
+    void OnError(CHIP_ERROR error) override;
     void OnDone(app::ReadClient *) override;
 #endif // CHIP_CONFIG_ENABLE_READ_CLIENT
 
@@ -905,6 +906,9 @@ private:
     Optional<System::Clock::Timeout> mCommissioningStepTimeout; // Note: For multi-interaction steps this is per interaction
     CommissioningStage mCommissioningStage = CommissioningStage::kSecurePairing;
     uint8_t mReadCommissioningInfoProgress = 0; // see ContinueReadingCommissioningInfo()
+
+    // The error OnError reported for the read in flight; OnDone consumes it.
+    CHIP_ERROR mReadError = CHIP_NO_ERROR;
 
     // Stores the PASE session address to use as fallback during operational discovery
     Optional<AddressResolve::ResolveResult> mFallbackOperationalResolveResult;

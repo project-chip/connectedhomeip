@@ -60,6 +60,8 @@
 @property (strong, atomic, readonly) dispatch_queue_t workQueue;
 
 @property (strong, nonatomic, readonly) NSMutableDictionary<id, NSMutableDictionary *> * reportRegistry;
+// Monotonic ID for the active NSXPCConnection, only accessed on workQueue.
+@property (nonatomic, assign) uint64_t connectionGeneration;
 
 @end
 
@@ -95,17 +97,20 @@
                 completion(self.workQueue, nil);
                 return;
             }
+            uint64_t generation = ++self.connectionGeneration;
             xpcConnection.remoteObjectInterface = self.remoteDeviceServerProtocol;
             xpcConnection.exportedInterface = self.remoteDeviceClientProtocol;
             xpcConnection.exportedObject = self;
-            [xpcConnection resume];
-            container = [[MTRDeviceControllerXPCProxyHandle alloc] initWithXPCConnection:xpcConnection];
-            self.proxyHandle = container;
             __weak typeof(self) weakSelf = self;
             xpcConnection.invalidationHandler = ^{
                 typeof(self) strongSelf = weakSelf;
                 if (strongSelf) {
                     dispatch_async(strongSelf.workQueue, ^{
+                        // Ignore a delayed invalidation from an older connection that has already been replaced.
+                        if (strongSelf.connectionGeneration != generation) {
+                            MTR_LOG_DEBUG("Ignoring invalidation of superseded CHIP XPC connection");
+                            return;
+                        }
                         strongSelf.proxyHandle = nil;
                         strongSelf.proxyRetainerForReports = nil;
                         [strongSelf.reportRegistry removeAllObjects];
@@ -113,6 +118,9 @@
                     });
                 }
             };
+            [xpcConnection resume];
+            container = [[MTRDeviceControllerXPCProxyHandle alloc] initWithXPCConnection:xpcConnection];
+            self.proxyHandle = container;
             MTR_LOG_DEBUG("CHIP XPC connection established");
         }
         completion(self.workQueue, container);
@@ -122,7 +130,6 @@
 - (void)registerReportHandlerWithController:(id<NSCopying>)controller nodeID:(NSNumber *)nodeID handler:(MTRXPCReportHandler)handler
 {
     dispatch_async(_workQueue, ^{
-        BOOL shouldRetainProxyForReport = ([self.reportRegistry count] == 0);
         NSMutableDictionary * controllerDictionary = self.reportRegistry[controller];
         if (!controllerDictionary) {
             controllerDictionary = [[NSMutableDictionary alloc] init];
@@ -134,7 +141,7 @@
             [controllerDictionary setObject:nodeArray forKey:nodeID];
         }
         [nodeArray addObject:handler];
-        if (shouldRetainProxyForReport) {
+        if (!self.proxyRetainerForReports) {
             self.proxyRetainerForReports = self.proxyHandle;
         }
     });
@@ -158,6 +165,9 @@
             }
             [controllerDictionary removeObjectForKey:nodeID];
             if ([controllerDictionary count] == 0) {
+                [self.reportRegistry removeObjectForKey:controller];
+            }
+            if ([self.reportRegistry count] == 0) {
                 // Dereference proxy retainer for reports so that XPC connection may be invalidated if no longer used.
                 self.proxyRetainerForReports = nil;
             }
