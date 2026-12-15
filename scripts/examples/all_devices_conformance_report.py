@@ -176,7 +176,8 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
                 failures.extend(assertion_failures)
             else:
                 last_log_lines = output_lines[-100:]
-                failures.append("Test didn't complete. Possible timeout or crash. Last log lines:\n" + "".join(last_log_lines).rstrip())
+                failures.append("Test didn't complete. Possible timeout or crash. Last log lines:\n" +
+                                "".join(last_log_lines).rstrip())
                 test_pass_fail = "INVALID"
         elif test_pass_fail == "PASS" and (subprocess_failed or (runner_exit_code is not None and runner_exit_code != 0)):
             last_log_lines = output_lines[-100:]
