@@ -68,10 +68,11 @@ __all__ = [
 #     VirtualWiFiServer AP authenticator, not the container's wlan0 (see
 #     cirque/virtual_wifi/docker_wifi_bridge.py SIMULATION-DISCLOSURE). The
 #     emulator's Wi-Fi is bridged onto cirque_tap0.
-#   - CHIPEndDevice addressing: eth0 is flushed and downed, IPv6 router
+#   - CHIPEndDevice addressing: eth0 is flushed and downed, Wi-Fi router
 #     advertisements and autoconf are disabled at container creation via
-#     wifi_accept_ra=False (with a fallback background guard loop), and
-#     avahi-daemon is restricted to wlan0 over IPv4.
+#     wifi_accept_ra=False and once during setup for privileged containers
+#     (flushing only dynamic SLAAC addresses so static nodad ULAs are
+#     preserved), and avahi-daemon is restricted to wlan0 over IPv4.
 
 DEVICE_CONFIG = {
     'device0': {
@@ -150,26 +151,15 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
         self.logger.info('Isolating eth0 on CHIPEndDevice and restricting avahi-daemon to wlan0')
         for server_id in server_ids:
             self._isolate_eth0(server_id)
-            ra_loop = (
-                'while sleep 2; do'
-                ' read -r ra < /proc/sys/net/ipv6/conf/wlan0/accept_ra 2>/dev/null || ra=;'
-                ' if [ "$ra" != "0" ]; then'
-                ' sysctl -w net.ipv6.conf.wlan0.accept_ra=0 net.ipv6.conf.wlan0.autoconf=0 >/dev/null 2>&1 || true;'
-                ' fi;'
-                ' if ip -6 addr show dev wlan0 scope global 2>/dev/null | grep -q inet6; then'
-                ' ip -6 addr flush dev wlan0 scope global 2>/dev/null || true;'
-                ' fi; done'
+            ra_setup = (
+                'sysctl -w net.ipv6.conf.vwifi_phy.disable_ipv6=1 >/dev/null 2>&1 || true;'
+                ' sysctl -w net.ipv6.conf.all.accept_ra=0 net.ipv6.conf.default.accept_ra=0'
+                ' net.ipv6.conf.default.autoconf=0 net.ipv6.conf.wlan0.accept_ra=0'
+                ' net.ipv6.conf.wlan0.autoconf=0 >/dev/null 2>&1 || true;'
+                ' ip -6 addr flush dev wlan0 scope global dynamic 2>/dev/null || true;'
+                ' ip addr flush dev vwifi_phy 2>/dev/null || true'
             )
-            ra_outer = (
-                'kill $(cat /tmp/wlan0_ra_guard.pid 2>/dev/null) 2>/dev/null || true;'
-                ' sysctl -w net.ipv6.conf.vwifi_phy.disable_ipv6=1 >/dev/null 2>&1 || true;'
-                ' sysctl -w net.ipv6.conf.default.accept_ra=0 net.ipv6.conf.default.autoconf=0'
-                ' net.ipv6.conf.wlan0.accept_ra=0 net.ipv6.conf.wlan0.autoconf=0 >/dev/null 2>&1 || true;'
-                ' ip -6 addr flush dev wlan0 scope global 2>/dev/null || true;'
-                ' ip addr flush dev vwifi_phy 2>/dev/null || true;'
-                f' nohup sh -c {shlex.quote(ra_loop)} >/dev/null 2>&1 & echo $! > /tmp/wlan0_ra_guard.pid'
-            )
-            self.execute_device_cmd(server_id, f'sh -c {shlex.quote(ra_outer)}')
+            self.execute_device_cmd(server_id, f'sh -c {shlex.quote(ra_setup)}')
             self.execute_device_cmd(
                 server_id,
                 'sh -c "sed -i \'s/.*allow-interfaces=.*/allow-interfaces=wlan0/;'
