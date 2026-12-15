@@ -27,15 +27,8 @@ from unittest import mock
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 # pylint: disable=wrong-import-position
-from all_devices_conformance_report import (  # noqa: E402
-    build_target,
-    clear_stale_results,
-    csv_to_html_report,
-    discover_devices,
-    generate_csv_summaries,
-    parse_test_logs,
-    record_missing_results,
-)
+from all_devices_conformance_report import (build_target, clear_stale_results, csv_to_html_report, discover_devices,  # noqa: E402
+                                            generate_csv_summaries, parse_test_logs, record_missing_results)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:

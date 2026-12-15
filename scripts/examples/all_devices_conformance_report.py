@@ -561,6 +561,7 @@ def csv_to_html_report(csv_file_paths: list[str], html_page_title: str, html_out
         with open(html_file, "w", encoding="utf-8") as f:
             f.write(html_report)
 
+
 def get_git_revision_hash() -> str:
     return subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode('ascii').strip()
 
