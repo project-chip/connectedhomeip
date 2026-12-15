@@ -50,6 +50,11 @@ declare_args() {
   # Flag that controls whether the camera server is enabled
   matter_enable_camera_server = false
 
+  # Flag that controls whether the camera app instantiates the AV Analysis
+  # and Ambient Context Sensing cluster servers. The clusters are absent from
+  # the data model unless enabled.
+  matter_enable_camera_av_analysis = false
+
   # Disable matter groupcast by default, this should be enabled on an
   # application/platform specific layer
   chip_config_enable_groupcast = false
