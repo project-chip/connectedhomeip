@@ -17,6 +17,7 @@
 
 import csv
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,9 +27,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 # pylint: disable=wrong-import-position
-from all_devices_conformance_report import (build_target, clear_stale_results, csv_to_html_report, discover_devices,  # noqa: E402
-                                            generate_csv_summaries, parse_test_logs, record_missing_results, run_tests)
+from all_devices_conformance_report import (TEST_COMMAND, build_target, clear_stale_results, csv_to_html_report,  # noqa: E402
+                                            discover_devices, generate_csv_summaries, parse_test_logs, record_missing_results,
+                                            run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -134,6 +138,20 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
             rendered = (out_dir / "index.html").read_text(encoding="utf-8")
             self.assertIn('let activeSuite = "ALL";', rendered)
             self.assertIn("0 passed of 0 runs", rendered)
+
+    def test_test_command_bool_args_are_read_by_device_conformance(self) -> None:
+        # TC_DeviceConformance ignores unknown --bool-arg keys, so a renamed flag would
+        # silently fall back to its default instead of failing the run.
+        match = re.search(r"--bool-arg ((?:\S+:\S+ ?)+)", TEST_COMMAND)
+        self.assertIsNotNone(match)
+        keys = [arg.split(":", 1)[0] for arg in match.group(1).split()]
+        self.assertTrue(keys)
+
+        test_source = (REPO_ROOT / "src" / "python_testing" / "TC_DeviceConformance.py").read_text(encoding="utf-8")
+        read_keys = set(re.findall(r'user_params\.get\(\s*"([^"]+)"', test_source))
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIn(key, read_keys)
 
     def test_discover_devices_parses_help_and_excludes_wildcard(self) -> None:
         help_output = (
