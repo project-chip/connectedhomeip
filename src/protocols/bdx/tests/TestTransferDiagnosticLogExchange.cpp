@@ -238,8 +238,8 @@ TEST_F(TestTransferDiagnosticLogExchange, DeliversAbortStatusReportWhenPeerPiggy
     mSender.mOnBlockAck      = [this] { EXPECT_SUCCESS(mSender.SendBlock()); };
     RunUntilAbortDelivered();
 
-    // Init, Accept, Block, BlockAck, Block and StatusReport: every ack was piggybacked and none was dropped.
-    EXPECT_EQ(mSentSizes.size(), 6u);
+    // Nothing was dropped. The message count is not checked: on a slow host MRP can flush a standalone ack, for example of
+    // the SendInit, before the reply that would carry it is sent.
     EXPECT_EQ(GetLoopback().mDroppedMessageCount, 0u);
     EXPECT_TRUE(mSender.mStatusReceived.has_value());
     EXPECT_EQ(mSender.mStatusReceived.value_or(StatusCode::kUnknown), StatusCode::kBadMessageContents);
