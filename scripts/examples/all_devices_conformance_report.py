@@ -233,6 +233,17 @@ def record_missing_results(
         rows.sort(key=lambda row: str(row[0]))
 
 
+def count_invalid_results(results: dict[str, list[list[str | int]]]) -> int:
+    """
+    Count INVALID rows across all tests.
+
+    INVALID means the run itself broke (crash, timeout, missing or unparseable log, runner
+    failure), so the script exits non-zero on any of them. FAIL rows are known conformance
+    problems that the report tracks and do not affect the exit code.
+    """
+    return sum(1 for rows in results.values() for row in rows if len(row) > 1 and row[1] == "INVALID")
+
+
 def run_tests(
     tests: list[str],
     executable_path: str | None,
@@ -705,3 +716,7 @@ if __name__ == "__main__":
             args.html_out_dir,
             sha
         )
+
+    invalid_count = count_invalid_results(aggregated_results_dict)
+    if invalid_count:
+        raise SystemExit(f"{invalid_count} test run(s) are INVALID (crash, timeout, missing log or runner failure).")

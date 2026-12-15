@@ -31,8 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # pylint: disable=wrong-import-position
 from all_devices_conformance_report import (TEST_COMMAND, add_run_result, build_target, clear_stale_results,  # noqa: E402
-                                            csv_to_html_report, discover_devices, find_executable, generate_csv_summaries,
-                                            parse_test_logs, record_missing_results, run_tests)
+                                            count_invalid_results, csv_to_html_report, discover_devices, find_executable,
+                                            generate_csv_summaries, parse_test_logs, record_missing_results, run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -432,6 +432,16 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual([row[:2] for row in after_light[2:]], [["light", "PASS"]])
         self.assertEqual(after_fan[0], ["TC_DeviceConformance (1 / 2) devices passed"])
         self.assertEqual([row[:2] for row in after_fan[2:]], [["fan", "INVALID"], ["light", "PASS"]])
+
+    def test_count_invalid_results_ignores_pass_and_fail(self) -> None:
+        self.assertEqual(count_invalid_results({}), 0)
+        self.assertEqual(count_invalid_results({
+            "TC_A": [["light", "PASS", 0, "cmd", ""], ["fan", "FAIL", 3, "cmd", "Extra cluster"]],
+        }), 0)
+        self.assertEqual(count_invalid_results({
+            "TC_A": [["light", "INVALID", 1, "cmd", "crash"], ["fan", "FAIL", 3, "cmd", ""]],
+            "TC_B": [["light", "INVALID", 1, "", "no log"], ["fan", "PASS", 0, "cmd", ""]],
+        }), 2)
 
 
 if __name__ == "__main__":
