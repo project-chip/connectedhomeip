@@ -49,6 +49,11 @@ bool IsFeatureConfigurationValid(BitFlags<Humidistat::Feature> features)
         return false;
     }
 
+    if (features.Has(Feature::kHumidifier) && !features.HasAny(Feature::kWarmMist, Feature::kColdMist))
+    {
+        return false;
+    }
+
     if (features.Has(Feature::kAuto) && !(features.Has(Feature::kHumidifier) && features.Has(Feature::kDehumidifier)))
     {
         return false;
@@ -60,6 +65,13 @@ bool IsFeatureConfigurationValid(BitFlags<Humidistat::Feature> features)
     }
 
     return true;
+}
+
+chip::BitMask<Humidistat::MistTypeBitmap> DefaultMistTypeForFeatures(BitFlags<Humidistat::Feature> features)
+{
+    VerifyOrDie(features.HasAny(Feature::kColdMist, Feature::kWarmMist));
+    return features.Has(Feature::kColdMist) ? chip::BitMask<Humidistat::MistTypeBitmap>(Humidistat::MistTypeBitmap::kMistCold)
+                                            : chip::BitMask<Humidistat::MistTypeBitmap>(Humidistat::MistTypeBitmap::kMistWarm);
 }
 
 Humidistat::HumidistatModeEnum DefaultModeForFeatures(BitFlags<Humidistat::Feature> features)
@@ -149,7 +161,14 @@ HumidistatCluster::HumidistatCluster(EndpointId endpointId, BitFlags<Humidistat:
     VerifyOrDie(config.maxSetpoint >= static_cast<chip::Percent>(config.minSetpoint + 1) && config.maxSetpoint <= 100);
     VerifyOrDie(config.step >= 1 && config.step <= static_cast<chip::Percent>(config.maxSetpoint - config.minSetpoint));
     VerifyOrDie((config.maxSetpoint - config.minSetpoint) % config.step == 0);
-    VerifyOrDie(IsMistTypeSupportable(mMistType));
+    if (mFeatures.Has(Feature::kHumidifier))
+    {
+        if (mMistType.Raw() == 0)
+        {
+            mMistType = DefaultMistTypeForFeatures(mFeatures);
+        }
+        VerifyOrDie(IsMistTypeSupportable(mMistType));
+    }
 
     // Snap initial setpoints to the valid step grid.
     mUserSetpoint   = SnapToNearestStep(mUserSetpoint);
@@ -230,6 +249,11 @@ void HumidistatCluster::LoadPersistentAttributes()
         if (!mFeatures.Has(Feature::kWarmMist))
         {
             loadedMistType.Clear(MistTypeBitmap::kMistWarm);
+        }
+        if (loadedMistType.Raw() == 0)
+        {
+            ChipLogDetail(Zcl, "Humidistat: Loaded MistType has no supported mist types, using feature default");
+            loadedMistType = DefaultMistTypeForFeatures(mFeatures);
         }
         mMistType = loadedMistType;
     }
@@ -340,6 +364,11 @@ void HumidistatCluster::SyncTargetSetpointToUserSetpoint()
 
 bool HumidistatCluster::IsMistTypeSupportable(chip::BitMask<Humidistat::MistTypeBitmap> mistType) const
 {
+    if (mistType.Raw() == 0)
+    {
+        return false;
+    }
+
     // Reject any bits that are not defined in the spec (MistCold=bit0, MistWarm=bit1).
     if (!mistType.HasOnly(MistTypeBitmap::kMistCold, MistTypeBitmap::kMistWarm))
     {
