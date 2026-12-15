@@ -792,20 +792,11 @@ void SetUpCodePairer::EnqueueDiscoveredParametersIfNotDuplicate(SetUpCodePairerP
         }
     }
 
-    // A copy of the candidate a PASE attempt is using right now, or of one whose attempt already
-    // failed, would only repeat that attempt.
+    // A copy of the candidate a PASE attempt is using right now would only repeat that attempt.
     if (mCurrentPASEParameters.HasValue() && params.RepeatsAttempt(mCurrentPASEParameters.Value()))
     {
         ChipLogDetail(Controller, "SetUpCodePairer: dropping discovered rendezvous parameters for the PASE attempt in progress");
         return;
-    }
-    for (const SetUpCodePairerParameters & failed : mFailedPASEParameters)
-    {
-        if (params.RepeatsAttempt(failed))
-        {
-            ChipLogDetail(Controller, "SetUpCodePairer: dropping discovered rendezvous parameters whose PASE attempt failed");
-            return;
-        }
     }
 
     mDiscoveredParameters.emplace_back(std::move(params));
@@ -891,7 +882,6 @@ void SetUpCodePairer::ResetDiscoveryState()
 
     mDiscoveredParameters.clear();
     mCurrentPASEParameters.ClearValue();
-    mFailedPASEParameters.clear();
     mLastPASEError = CHIP_NO_ERROR;
 
     mSetupPayloads.clear();
@@ -994,11 +984,7 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
             ChipLogError(Controller, "Error when verifying the validity of an address: %" CHIP_ERROR_FORMAT, err.Format());
         }
     }
-    if (mCurrentPASEParameters.HasValue())
-    {
-        mFailedPASEParameters.push_back(mCurrentPASEParameters.Value());
-        mCurrentPASEParameters.ClearValue();
-    }
+    mCurrentPASEParameters.ClearValue();
 
     // DNS-SD keeps running through a PASE attempt (see OnDeviceDiscoveredTimeoutCallback), so give it
     // a full discovery window from now: the commissionee may be advertising on another network that
@@ -1006,6 +992,7 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
     // window is what ends the pairing.
     if (mWaitingForDiscovery[kIPTransport])
     {
+        ChipLogProgress(Controller, "SetUpCodePairer: PASE attempt failed, restarting the DNS-SD discovery window");
         mSystemLayer->CancelTimer(OnDeviceDiscoveredTimeoutCallback, this);
         LogErrorOnFailure(mSystemLayer->StartTimer(System::Clock::Milliseconds32(kDeviceDiscoveredTimeout),
                                                    OnDeviceDiscoveredTimeoutCallback, this));
@@ -1019,10 +1006,6 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
         mLastPASEError = error;
         return;
     }
-
-    // This pairing has failed.  Its failed candidates must not block a retry that hands us the same
-    // commissionee again without a fresh PairDevice reset.
-    mFailedPASEParameters.clear();
 
     MATTER_LOG_METRIC_END(kMetricSetupCodePairerPairDevice, error);
     if (pairingDelegate != nullptr)

@@ -264,9 +264,8 @@ private:
                                               std::optional<uint16_t> matchedLongDiscriminator);
 
     // Append newly discovered parameters to mDiscoveredParameters, unless they would drive the same
-    // PASE attempt as something already queued, the attempt in progress, or an attempt that already
-    // failed (see SetUpCodePairerParameters::CanCoalesceWith and RepeatsAttempt), in which case they
-    // are dropped.
+    // PASE attempt as something already queued or the attempt in progress (see
+    // SetUpCodePairerParameters::CanCoalesceWith and RepeatsAttempt), in which case they are dropped.
     void EnqueueDiscoveredParametersIfNotDuplicate(SetUpCodePairerParameters && params);
 
     static void OnDeviceDiscoveredTimeoutCallback(System::Layer * layer, void * context);
@@ -325,11 +324,6 @@ private:
     // a CHIP_ERROR_TIMEOUT, the discovered parameters will be used to ask the
     // mdns daemon to invalidate its caches.
     Optional<SetUpCodePairerParameters> mCurrentPASEParameters;
-
-    // UDP candidates whose PASE attempt already failed in this pairing.  Rediscovering one of them
-    // (for example the same address on another interface, or a later re-resolve) does not queue it again.
-    // Cleared when the pairing ends, so a retry can attempt them again.
-    std::deque<SetUpCodePairerParameters> mFailedPASEParameters;
 
     // mWaitingForPASE is true if we have called either
     // EstablishPASEConnection or PairDevice on mCommissioner and are now just

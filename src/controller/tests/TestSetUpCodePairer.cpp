@@ -120,7 +120,6 @@ public:
 protected:
     PairerAccess & Access() { return *mAccess; }
     DeviceCommissioner & Commissioner() { return *mCommissioner; }
-    SetUpCodePairer & Pairer() { return *mPairer; }
 
 private:
     std::unique_ptr<System::LayerImpl> mSystemLayer;
@@ -382,57 +381,14 @@ TEST_F(TestSetUpCodePairer, NotifyDiscovered_DropsCandidateOfAttemptInProgress)
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 0u);
 }
 
-// A candidate whose PASE attempt already failed must not be queued again when it is rediscovered,
-// while a candidate at a different address must be.
-TEST_F(TestSetUpCodePairer, NotifyDiscovered_DropsCandidateThatAlreadyFailed)
-{
-    Access().SetRemoteId(1);
-    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
-    const Inet::IPAddress first = ParseIP("2001:db8::1");
-    StartPASEAttempt(Access(), SetUpCodePairerParameters(MakeResolutionData(first, MakeInterfaceId(1)), kDiscriminatorA, 0));
-    Access().CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
-
-    // Hold the queue so ConnectToDiscoveredDevice does not drain it before we inspect it.
-    Access().SetWaitingForPASE(true);
-
-    Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(first, MakeInterfaceId(2)), kDiscriminatorA);
-    EXPECT_EQ(Access().GetDiscoveredParametersCount(), 0u);
-
-    Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(ParseIP("2001:db8::2"), MakeInterfaceId(1)), kDiscriminatorA);
-    EXPECT_EQ(Access().GetDiscoveredParametersCount(), 1u);
-}
-
-// Once a pairing has reported its failure, a candidate that failed in it must be usable again: a
-// retry for the same node and passcode can hand the pairer the same discovered device without a
-// fresh PairDevice reset, and dropping it as already failed would leave that retry with nothing
-// to attempt and nothing to report.
-TEST_F(TestSetUpCodePairer, TerminalPASEFailure_ForgetsFailedCandidates)
-{
-    Access().SetRemoteId(1);
-    const Inet::IPAddress address = ParseIP("2001:db8::1");
-    StartPASEAttempt(Access(), SetUpCodePairerParameters(MakeResolutionData(address, MakeInterfaceId(1)), kDiscriminatorA, 0));
-
-    // No discovery in progress and nothing queued, so this failure ends the pairing.
-    Access().CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
-
-    // Hold the queue so ConnectToDiscoveredDevice does not drain it before we inspect it.
-    Access().SetWaitingForPASE(true);
-
-    Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(address, MakeInterfaceId(1)), kDiscriminatorA);
-    EXPECT_EQ(Access().GetDiscoveredParametersCount(), 1u);
-}
-
-// A candidate that fails once is not attempted again in the same pairing, even when it is the only
-// one and the failure was transient.  The caller's next PairDevice starts a new pairing, and that
-// pairing must be free to attempt the same candidate again.
-TEST_F(TestSetUpCodePairer, TransientPASEFailure_LoneCandidateIsRetriedOnlyByTheNextPairDevice)
+// A commissionee that drops off the network and advertises the same address again after its PASE
+// attempt failed (for example after a reboot) must be attempted again in the same pairing.
+TEST_F(TestSetUpCodePairer, NotifyDiscovered_RequeuesAddressReadvertisedAfterFailure)
 {
     Access().SetRemoteId(1);
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     const Inet::IPAddress address = ParseIP("2001:db8::1");
     StartPASEAttempt(Access(), SetUpCodePairerParameters(MakeResolutionData(address, MakeInterfaceId(1)), kDiscriminatorA, 0));
-
-    // DNS-SD is still looking, so this failure does not end the pairing.
     Access().CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
     EXPECT_NE(Access().GetRemoteId(), kUndefinedNodeId);
 
@@ -440,13 +396,54 @@ TEST_F(TestSetUpCodePairer, TransientPASEFailure_LoneCandidateIsRetriedOnlyByThe
     Access().SetWaitingForPASE(true);
 
     Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(address, MakeInterfaceId(1)), kDiscriminatorA);
-    EXPECT_EQ(Access().GetDiscoveredParametersCount(), 0u);
-
-    constexpr char kSetupCode[] = "34970112332";
-    EXPECT_EQ(Pairer().PairDevice(2, kSetupCode, SetupCodePairerBehaviour::kPaseOnly, DiscoveryType::kDiscoveryNetworkOnly,
-                                  MakeOptional(MakeResolutionData(address, MakeInterfaceId(1)))),
-              CHIP_NO_ERROR);
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 1u);
+}
+
+// The failure-timing cases below share one shape: a PASE attempt fails while DNS-SD is still looking
+// and nothing else is queued.  The pairer starts a new discovery window from the failure, and the
+// pairing ends, reporting failure, when that window ends with nothing found.
+void ExpectFailureEndsWhenRestartedWindowEnds(PairerAccess & access, CHIP_ERROR paseError)
+{
+    access.CallOnPairingComplete(paseError);
+    EXPECT_NE(access.GetRemoteId(), kUndefinedNodeId);
+    EXPECT_TRUE(access.GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    EXPECT_TRUE(access.IsDiscoveryTimerActive());
+
+    access.FireTimeoutCallback();
+    EXPECT_FALSE(access.GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    EXPECT_EQ(access.GetRemoteId(), kUndefinedNodeId);
+}
+
+// A lone candidate whose address never answers.
+TEST_F(TestSetUpCodePairer, LoneDeadCandidate_FailsWhenRestartedWindowEnds)
+{
+    Access().SetRemoteId(1);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+    StartPASEAttempt(Access(),
+                     SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
+    ExpectFailureEndsWhenRestartedWindowEnds(Access(), CHIP_ERROR_TIMEOUT);
+}
+
+// A lone candidate that answers but rejects the setup passcode.
+TEST_F(TestSetUpCodePairer, WrongPasscode_FailsWhenRestartedWindowEnds)
+{
+    Access().SetRemoteId(1);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+    StartPASEAttempt(Access(),
+                     SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
+    ExpectFailureEndsWhenRestartedWindowEnds(Access(), CHIP_ERROR_INVALID_PASE_PARAMETER);
+}
+
+// A PASE attempt over BLE that fails after the first discovery window has ended: DNS-SD is still
+// running, so the pairing gets a new window instead of failing at once.
+TEST_F(TestSetUpCodePairer, BLEFailureAfterDiscoveryTimeout_FailsWhenRestartedWindowEnds)
+{
+    Access().SetRemoteId(1);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+    Access().ExpectPASEEstablishment();
+    Access().FireTimeoutCallback();
+    EXPECT_TRUE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    ExpectFailureEndsWhenRestartedWindowEnds(Access(), CHIP_ERROR_TIMEOUT);
 }
 
 // The discovery window can end during a PASE attempt while another candidate waits in the queue.  If
