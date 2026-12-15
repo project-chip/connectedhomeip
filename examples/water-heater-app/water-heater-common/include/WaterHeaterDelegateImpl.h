@@ -37,6 +37,19 @@ enum HeatingOp
     LeaveHeatingUnchanged
 };
 
+/**
+ * @brief Notified when the tank water temperature or the target water temperature changes, so that the
+ *        clusters exposing them (e.g. Thermostat LocalTemperature and OccupiedHeatingSetpoint) can report it.
+ */
+class WaterTemperatureObserver
+{
+public:
+    virtual ~WaterTemperatureObserver() = default;
+
+    virtual void OnWaterTemperatureChanged(int16_t waterTemperature)             = 0;
+    virtual void OnTargetWaterTemperatureChanged(int16_t targetWaterTemperature) = 0;
+};
+
 // This is an application level delegate to handle operational state commands according to the specific business logic.
 class WaterHeaterManagementDelegate : public WaterHeaterManagement::Delegate
 {
@@ -48,6 +61,8 @@ public:
     void SetWaterHeaterManagementInstance(WaterHeaterManagement::Instance & instance);
 
     void SetWaterHeaterManufacturer(WaterHeaterManufacturer & WaterHeaterManufacturer);
+
+    void SetWaterTemperatureObserver(WaterTemperatureObserver * observer);
 
     /*********************************************************************************
      *
@@ -249,6 +264,9 @@ private:
 
     // Pointer to the manufacturer specific object which understand the hardware
     WaterHeaterManufacturer * mpWaterHeaterManufacturer;
+
+    // Notified when mWaterTemperature or mTargetWaterTemperature changes
+    WaterTemperatureObserver * mpWaterTemperatureObserver = nullptr;
 
     // Target water temperature in 100ths of a C
     int16_t mTargetWaterTemperature;
