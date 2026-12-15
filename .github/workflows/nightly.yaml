@@ -743,6 +743,8 @@ jobs:
                   keep_files: false
 
             - name: Write GitHub Step Summary
+              env:
+                  REPORT_PUBLISHED: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/master' }}
               run: |
                   {
                     echo "### All-Devices Conformance Report"
@@ -752,7 +754,11 @@ jobs:
                       fi
                     done
                     echo ""
-                    echo "Published URL (master): \`https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/conformance-report/all-devices/\`"
+                    if [ "$REPORT_PUBLISHED" = "true" ]; then
+                      echo "Published URL: \`https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/conformance-report/all-devices/\`"
+                    else
+                      echo "Report not published (only master runs deploy to GitHub Pages). Download the \`all-devices-conformance-report\` artifact from this run."
+                    fi
                   } >> "$GITHUB_STEP_SUMMARY"
 
             - name: Notify Slack on Failure
