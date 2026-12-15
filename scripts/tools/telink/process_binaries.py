@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 #
-# Copyright (c) 2024 Project CHIP Authors
+# Copyright (c) 2024-2026 Project CHIP Authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,10 +16,13 @@
 # limitations under the License.
 #
 
+import argparse
 import lzma
 import os
+import struct
 import subprocess
 import sys
+import zlib
 
 ZEPHYR_BASE = os.environ.get('ZEPHYR_BASE')
 if ZEPHYR_BASE is None:
@@ -30,6 +33,34 @@ try:
 except ImportError:
     sys.path.append(os.path.abspath(os.path.join(ZEPHYR_BASE, 'scripts/west_commands/runners')))
     from core import BuildConfiguration
+
+
+def create_multi_image_payload(host, external_images, output):
+    header = struct.Struct('<4sII')
+    entry = struct.Struct('<IIII')
+    images = [host, *external_images]
+    offset = header.size + entry.size * len(images)
+    metadata = bytearray()
+    payloads = []
+    for index, path in enumerate(images):
+        with open(path, 'rb') as image:
+            data = image.read()
+        if not data or offset + len(data) > 0xffffffff:
+            raise ValueError(f'Invalid OTA image size: {path}')
+        image_type = 0 if index == 0 else 1
+        metadata.extend(entry.pack(image_type, len(data), offset, zlib.crc32(data)))
+        payloads.append(data)
+        offset += len(data)
+    with open(output, 'wb') as image:
+        image.write(header.pack(b'TLMI', 1, len(images)))
+        image.write(metadata)
+        for data in payloads:
+            image.write(data)
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--external-images', nargs='+', default=[])
+args = parser.parse_args()
 
 
 def merge_binaries(input_file1, input_file2, output_file, offset):
@@ -58,6 +89,10 @@ def merge_binaries(input_file1, input_file2, output_file, offset):
 
 # Obtain build configuration
 build_conf = BuildConfiguration(os.path.join(os.getcwd(), os.pardir))
+
+if args.external_images and not (build_conf.getboolean('CONFIG_CHIP_OTA_MULTI_IMAGE') and
+                                 build_conf.getboolean('CONFIG_CHIP_OTA_IMAGE_BUILD')):
+    raise ValueError('External images require multi-image Matter OTA support')
 
 
 def compress_lzma_firmware(input_file, output_file):
@@ -99,8 +134,27 @@ def compress_lzma_firmware(input_file, output_file):
 
 
 # Clean up merged.bin from previous build
-if os.path.exists('merged.bin'):
+if os.path.lexists('merged.bin'):
     os.remove('merged.bin')
+
+# Without MCUboot, the firmware must end before the first reserved partition.
+if not build_conf.getboolean('CONFIG_BOOTLOADER_MCUBOOT'):
+    sys.path.append(os.path.join(ZEPHYR_BASE, 'scripts/dts/python-devicetree/src'))
+    from devicetree import dtlib
+
+    flash = dtlib.DT('zephyr.dts').label2node['flash']
+    limit = flash.props['reg'].to_nums()[1]
+    for partition in flash.nodes['partitions'].nodes.values():
+        status = partition.props.get('status')
+        if status is not None and status.to_string() != 'okay':
+            continue
+        if set(partition.labels) & {'boot_partition', 'slot0_partition', 'slot0_matter_partition', 'slot1_partition'}:
+            continue
+        limit = min(limit, partition.props['reg'].to_nums()[0])
+
+    size = os.path.getsize('zephyr.bin')
+    if size > limit:
+        raise ValueError(f'zephyr.bin ({size} bytes) exceeds available flash space ({limit} bytes). Check the flash layout.')
 
 # Telink W91 dual-core SoC binary operations
 if build_conf.getboolean('CONFIG_SOC_RISCV_TELINK_W91'):
@@ -158,6 +212,10 @@ if build_conf.getboolean('CONFIG_BOOTLOADER_MCUBOOT'):
             zephyr_image_name = build_conf['CONFIG_SIGNED_OTA_IMAGE_FILE_NAME']
         except subprocess.CalledProcessError as e:
             raise RuntimeError(f"Error signing the image: {e}")
+
+    if args.external_images:
+        create_multi_image_payload(build_conf['CONFIG_SIGNED_OTA_IMAGE_FILE_NAME'],
+                                   args.external_images, 'ota_multi_image.bin')
 
     if build_conf.getboolean('CONFIG_CHIP_DFU_OVER_BT_SMP_BUILD'):
         dfu_output_name = 'merged_dfu.bin'

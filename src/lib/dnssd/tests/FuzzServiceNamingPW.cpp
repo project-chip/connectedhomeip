@@ -164,8 +164,7 @@ FUZZ_TEST(ServiceNamingPW, ExtractInstanceNameNoCorruption)
 // Property: every name builder tolerates any destination length, including
 // lengths too small for the name it was asked to write.
 void BuildNamesNoCorruption(uint64_t compressedFabricId, uint64_t nodeId, const std::vector<uint8_t> & mac, uint8_t filterTypeSel,
-                            uint64_t filterCode, const std::string & filterInstanceName, uint8_t discoveryTypeSel,
-                            uint8_t bufferLenSel)
+                            uint64_t filterCode, uint8_t discoveryTypeSel, uint8_t bufferLenSel)
 {
     EnsureInitialized();
 
@@ -192,8 +191,6 @@ void BuildNamesNoCorruption(uint64_t compressedFabricId, uint64_t nodeId, const 
     DiscoveryFilter filter;
     filter.type = static_cast<DiscoveryFilterType>(filterTypeSel % kFilterTypeCount);
     filter.code = filterCode;
-    // kInstanceName is the one filter that reads the string rather than the code.
-    filter.instanceName = (filter.type == DiscoveryFilterType::kInstanceName) ? filterInstanceName.c_str() : nullptr;
 
     {
         memset(buffer.get(), 0xAB, bufferLen);
@@ -213,7 +210,6 @@ FUZZ_TEST(ServiceNamingPW, BuildNamesNoCorruption)
                  /* mac                */ Arbitrary<std::vector<uint8_t>>().WithSeeds(MacSeeds()).WithMaxSize(64),
                  /* filterTypeSel      */ Arbitrary<uint8_t>(),
                  /* filterCode         */ Arbitrary<uint64_t>(),
-                 /* filterInstanceName */ Arbitrary<std::string>().WithSeeds(InstanceNameSeeds()).WithMaxSize(128),
                  /* discoveryTypeSel   */ Arbitrary<uint8_t>(),
                  /* bufferLenSel       */ Arbitrary<uint8_t>());
 

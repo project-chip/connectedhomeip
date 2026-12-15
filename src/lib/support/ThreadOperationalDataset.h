@@ -228,6 +228,16 @@ public:
     bool IsCommissioned() const;
 
     /**
+     * Returns true if the dataset contains every parameter that Thread 1.4.1 section 8.4.2.2.2 says
+     * MUST be present in an Active Operational Dataset: Active Timestamp, Channel, Channel Mask,
+     * Extended PAN ID, Mesh-Local Prefix, Network Key, Network Name, PAN ID, PSKc and Security Policy.
+     * Only checks that the elements are present, not their values.
+     *
+     * IsCommissioned() checks a subset of these: the minimum needed to attach to an existing network.
+     */
+    bool IsComplete() const;
+
+    /**
      * This method checks if the dataset is empty.
      */
     bool IsEmpty() const { return mData.empty(); }
@@ -424,6 +434,8 @@ public:
     ByteSpan AsByteSpan() const { return this->OperationalDatasetView::AsByteSpan(); }
 
 private:
+    friend class OperationalDatasetTestAccess;
+
     uint8_t mBuffer[kSizeOperationalDataset];
 
     void CopyData();

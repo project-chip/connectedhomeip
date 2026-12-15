@@ -519,6 +519,10 @@ See
 
 ## Support functionality
 
+Shared helpers and test bases belong in src/python_testing/support_modules/ and
+are imported as from support_modules.x import Y, enforced currently by
+TestSupportModuleLocation.py
+
 To create a controller on a new fabric:
 
 ```python
@@ -1002,6 +1006,18 @@ for that run, e.g.:
     `dedicated_runner` in `src/python_testing/test_metadata.yaml`.
 
     -   Example: `scripts/tests/run_compro_test.py`
+
+-   `environment`: Names a context manager that the test runner enters before it
+    starts the app and exits after the run, as `<path>.py:<name>` or
+    `<module>:<name>`, followed by arguments. The runner calls `<name>` with the
+    arguments as strings. Entering the result yields a pair of command prefixes
+    (tuples of strings) for the app and the test script, usually `((), ())`. Use
+    it for services the app needs that must keep running when a test restarts
+    the app. A run that uses BLE-WiFi commissioning can't name an environment,
+    because the runner sets up its own.
+
+    -   Example:
+        `examples/network-manager-app/linux/tests/environment.py:UbusEnvironment ${OPENWRT_ROOTFS}`
 
 This structured format ensures that all necessary configurations are clearly
 defined and easily understood, allowing for consistent and reliable test

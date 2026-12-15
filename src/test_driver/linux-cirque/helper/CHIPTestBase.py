@@ -180,7 +180,41 @@ class CHIPVirtualHome:
                 return CHIPVirtualHome._read_response_chunk_fallback(raw)
         return CHIPVirtualHome._read_response_chunk_fallback(raw)
 
-    def query_api(self, end_point, args=[], binary=False, timeout=REQUEST_TIMEOUT_SEC, deadline=None):
+    def _read_stream_with_deadline(
+        self,
+        ret: requests.Response,
+        url: str,
+        effective_deadline: float,
+        max_bytes: int | None = None,
+    ) -> bytes:
+        chunks = []
+        total_bytes = 0
+        while max_bytes is None or total_bytes < max_bytes:
+            left = effective_deadline - time.monotonic()
+            if left <= 0:
+                raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
+            self._set_stream_socket_timeout(ret, max(0.001, left))
+            try:
+                chunk = self._read_response_chunk(ret.raw)
+            except (urllib3.exceptions.ReadTimeoutError, TimeoutError) as exc:
+                raise _RequestDeadlineExceeded(str(exc)) from exc
+            except urllib3.exceptions.ProtocolError as exc:
+                raise requests.exceptions.ChunkedEncodingError(exc) from exc
+            if not chunk:
+                break
+            if max_bytes is not None:
+                chunk = chunk[: max_bytes - total_bytes]
+            chunks.append(chunk)
+            total_bytes += len(chunk)
+            if getattr(ret.raw, "closed", False) or (
+                hasattr(ret.raw, "isclosed") and ret.raw.isclosed()
+            ):
+                break
+            if time.monotonic() >= effective_deadline:
+                raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
+        return b"".join(chunks)
+
+    def query_api(self, end_point, args=[], binary=False, timeout=REQUEST_TIMEOUT_SEC, deadline=None, params=None):
         url = self._build_request_url(end_point, args)
         now = time.monotonic()
         effective_deadline = now + timeout
@@ -190,35 +224,22 @@ class CHIPVirtualHome:
         if remaining <= 0:
             raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
 
-        chunks = []
         try:
-            with requests.get(url, timeout=remaining, stream=True) as ret:
-                while True:
-                    left = effective_deadline - time.monotonic()
-                    if left <= 0:
-                        raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
-                    self._set_stream_socket_timeout(ret, max(0.001, left))
-                    try:
-                        chunk = self._read_response_chunk(ret.raw)
-                    except (urllib3.exceptions.ReadTimeoutError, TimeoutError) as exc:
-                        raise _RequestDeadlineExceeded(str(exc)) from exc
-                    except urllib3.exceptions.ProtocolError as exc:
-                        raise requests.exceptions.ChunkedEncodingError(exc) from exc
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    if getattr(ret.raw, "closed", False) or (
-                        hasattr(ret.raw, "isclosed") and ret.raw.isclosed()
-                    ):
-                        break
-                    if time.monotonic() >= effective_deadline:
-                        raise _RequestDeadlineExceeded(f"Request to {url} exceeded deadline")
+            with requests.get(url, params=params, timeout=remaining, stream=True) as ret:
+                if getattr(ret, "status_code", None) == 404:
+                    # Read bounded error body before exiting `with` closes the stream so callers
+                    # can distinguish missing routes from JSON/domain 404s like "home not found".
+                    ret._content = self._read_stream_with_deadline(
+                        ret, url, effective_deadline, max_bytes=65536
+                    )
+                    ret._content_consumed = True
+                    ret.raise_for_status()
+                content = self._read_stream_with_deadline(ret, url, effective_deadline)
         except requests.exceptions.ConnectionError as exc:
             if self._is_read_timeout_connection_error(exc):
                 raise _RequestDeadlineExceeded(str(exc)) from exc
             raise
 
-        content = b"".join(chunks)
         if binary:
             return content
         try:
@@ -227,7 +248,8 @@ class CHIPVirtualHome:
             raise requests.exceptions.JSONDecodeError(exc.msg, exc.doc, exc.pos) from exc
 
     def execute_device_cmd(self, device_id: str, cmd: str, stream: bool = False, *, check: bool = False,
-                           check_description: str | None = None) -> dict | requests.Response:
+                           check_description: str | None = None,
+                           timeout: float = REQUEST_TIMEOUT_SEC) -> dict | requests.Response:
         """Execute a device command, optionally requiring a successful exit status."""
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
@@ -236,7 +258,7 @@ class CHIPVirtualHome:
                            params={'stream': stream},
                            stream=stream,
                            # A streamed response is read by the caller for as long as it needs.
-                           timeout=(REQUEST_TIMEOUT_SEC, None) if stream else REQUEST_TIMEOUT_SEC)
+                           timeout=(timeout, None) if stream else timeout)
         if stream:
             return ret
 
@@ -637,38 +659,6 @@ class CHIPVirtualHome:
         self.execute_device_cmd(
             device_id, "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True)
 
-    def configure_wifi_ap(self, ap_device_id: str, ssid: str, psk: str, subnet_prefix: str = "10.0.1") -> None:
-        """
-        Configure a wifi_ap container with the given SSID, WPA2 passphrase, and IPv4 subnet prefix.
-        By default Cirque starts every wifi_ap with a random SSID and hardcoded 10.0.1.x addresses.
-        """
-        ap_ip = str(ipaddress.IPv4Address(f"{subnet_prefix}.1"))
-        dhcp_range = f"{subnet_prefix}.50,{subnet_prefix}.200,255.255.255.0,12h"
-
-        self.logger.info(
-            "ap: %s: configuring ssid=%s ap_ip=%s",
-            self.get_device_pretty_id(ap_device_id), ssid, ap_ip)
-
-        self._stop_processes(ap_device_id, "hostapd", "dnsmasq")
-
-        commands = [
-            "ip addr flush dev wlan0",
-            f"ip addr add {ap_ip}/24 dev wlan0",
-            "ip link set dev wlan0 up",
-        ]
-        for key, value in (("ssid", ssid), ("wpa_passphrase", psk), ("rsn_pairwise", "CCMP TKIP")):
-            replacement = value.replace("\\", "\\\\").replace("&", r"\&").replace("|", r"\|")
-            expression = shlex.quote(f"s|^{key}=.*|{key}={replacement}|")
-            commands.append(f"sed -i {expression} /etc/hostapd/hostapd.conf")
-        commands.extend([
-            f"sed -i 's|^dhcp-option=3,.*|dhcp-option=3,{ap_ip}|' /etc/dnsmasq.conf",
-            f"sed -i 's|^dhcp-range=.*|dhcp-range={dhcp_range}|' /etc/dnsmasq.conf",
-            "/usr/sbin/hostapd -B /etc/hostapd/hostapd.conf",
-            "/usr/sbin/dnsmasq -C /etc/dnsmasq.conf",
-        ])
-        for cmd in commands:
-            self.execute_device_cmd(ap_device_id, cmd, check=True)
-
     def wait_for_wifi_network(self, device_id: str, ssid: str, timeout: float = 30) -> None:
         """Wait until the station is associated with the requested SSID."""
         self.logger.info(
@@ -683,23 +673,6 @@ class CHIPVirtualHome:
                     return
             time.sleep(1)
         self.assertTrue(False, f"Device {device_id} failed to connect to Wi-Fi SSID {ssid} within {timeout}s")
-
-    def connect_wifi_station(self, device_id: str, ssid: str, psk: str, timeout: float = 30) -> None:
-        """Configure a station's Wi-Fi association and start its DHCP client."""
-        self.logger.info(
-            "device: %s: associating station with ssid=%s",
-            self.get_device_pretty_id(device_id), ssid)
-        self.execute_device_cmd(device_id, "sysctl -w net.ipv6.conf.wlan0.disable_ipv6=0", check=True)
-        self.kill_existing_wpa_supplicant(device_id)
-        self.execute_device_cmd(
-            device_id,
-            "sh -c 'printf \"ctrl_interface=/run/wpa_supplicant\\nupdate_config=1\\n\" > /etc/wpa_supplicant/wpa_supplicant.conf'",
-            check=True)
-        self.write_psk_to_wpa_supplicant_config(device_id, ssid, psk)
-        self.execute_device_cmd(device_id, "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True)
-        self.start_wpa_supplicant(device_id)
-        self.wait_for_wifi_network(device_id, ssid, timeout=timeout)
-        self.execute_device_cmd(device_id, "dhcpcd -b -C wpa_supplicant wlan0", check=True)
 
     def isolate_wifi_network(self) -> None:
         """Disable every node's Docker Ethernet interface and verify it is down."""

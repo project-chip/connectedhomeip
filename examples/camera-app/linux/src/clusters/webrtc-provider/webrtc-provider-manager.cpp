@@ -424,6 +424,19 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
         audioStreams = args.audioStreams.Value();
     }
 
+    // For a stream type a re-offer does not name, the session keeps using its current streams.
+    if (WebrtcTransport * existing = GetTransport(args.sessionId); existing != nullptr)
+    {
+        if (!args.videoStreams.HasValue())
+        {
+            videoStreams = existing->GetRequestArgs().videoStreams;
+        }
+        if (!args.audioStreams.HasValue())
+        {
+            audioStreams = existing->GetRequestArgs().audioStreams;
+        }
+    }
+
     // Set deprecated single-stream fields for backward compatibility
     // Use the first stream from the arrays if available
     if (!videoStreams.empty())
@@ -477,6 +490,28 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
     }
 
     transport->SetRequestArgs(requestArgs);
+
+    // CurrentSessions records the streams the session now uses. A re-offer starts from the stored session, so a list that is
+    // now empty is cleared rather than left at its previous value. The cluster copies these lists.
+    const auto & storedArgs = transport->GetRequestArgs();
+    if (!storedArgs.videoStreams.empty())
+    {
+        outSession.videoStreams.SetValue(
+            DataModel::List<const uint16_t>(storedArgs.videoStreams.data(), storedArgs.videoStreams.size()));
+    }
+    else
+    {
+        outSession.videoStreams.ClearValue();
+    }
+    if (!storedArgs.audioStreams.empty())
+    {
+        outSession.audioStreams.SetValue(
+            DataModel::List<const uint16_t>(storedArgs.audioStreams.data(), storedArgs.audioStreams.size()));
+    }
+    else
+    {
+        outSession.audioStreams.ClearValue();
+    }
 
     // Store SFrameConfig in Transport base class if provided for later use in frame encryption
     if (args.sFrameConfig.HasValue())
@@ -1183,32 +1218,27 @@ void WebRTCProviderManager::OnConnectionStateChanged(bool connected, const uint1
 {
     ChipLogProgress(Camera, "Connection state changed for session %u: %s", sessionId, connected ? "connected" : "disconnected");
 
-    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
+    // libdatachannel calls this on its own thread while holding its callback lock, so all work goes to the Matter thread.
+    // Safe to capture 'this': WebRTCProviderManager is a member of the global CameraDevice, which lives for the whole program.
+    TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId, connected]() {
         // Cancel any pending connection timeout timer for this session
         CancelConnectionTimer(sessionId);
-    });
-
-    if (connected)
-    {
-        RegisterWebrtcTransport(sessionId);
-    }
-    else
-    {
-        // Schedule cleanup on Matter thread to ensure proper locking when calling RemoveSession.
-        // Safe to capture 'this' by value: WebRTCProviderManager is a member of the global CameraDevice
-        // object which has static storage duration and lives for the entire program lifetime.
-        TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().ScheduleLambda([this, sessionId]() {
+        if (connected)
+        {
+            RegisterWebrtcTransport(sessionId);
+        }
+        else
+        {
             ChipLogProgress(Camera, "Peer connection closed for session %u, cleaning up resources", sessionId);
             CleanupSession(sessionId);
 
-            // Remove from current sessions list in the WebRTC Transport Provider
-            // This MUST be called on the Matter thread with the stack lock held
+            // RemoveSession must be called on the Matter thread with the stack lock held.
             if (mWebRTCTransportProvider != nullptr)
             {
                 mWebRTCTransportProvider->RemoveSession(sessionId);
             }
-        });
-    }
+        }
+    });
 }
 
 CHIP_ERROR WebRTCProviderManager::SendAnswerCommand(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle,
@@ -1362,10 +1392,15 @@ CHIP_ERROR WebRTCProviderManager::AcquireAudioVideoStreams(uint16_t sessionId)
         return CHIP_ERROR_INTERNAL;
     }
 
-    WebrtcTransport::RequestArgs args = transport->GetRequestArgs();
+    // A re-offer acquires the streams of its new RequestArgs, then releases those the session held before. Acquiring first
+    // keeps a stream that both offers use above 0 throughout.
+    WebrtcTransport::HeldStreams previous = transport->GetHeldStreams();
+    WebrtcTransport::RequestArgs args     = transport->GetRequestArgs();
 
-    return mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(args.audioStreams,
-                                                                                                args.videoStreams);
+    auto & avsmController = mCameraDevice->GetCameraAVStreamMgmtController();
+    ReturnErrorOnFailure(avsmController.OnTransportAcquireAudioVideoStreams(args.audioStreams, args.videoStreams));
+    transport->SetHeldStreams({ args.audioStreams, args.videoStreams });
+    return avsmController.OnTransportReleaseAudioVideoStreams(previous.audioStreams, previous.videoStreams);
 }
 
 CHIP_ERROR WebRTCProviderManager::ReleaseAudioVideoStreams(uint16_t sessionId)
@@ -1377,10 +1412,13 @@ CHIP_ERROR WebRTCProviderManager::ReleaseAudioVideoStreams(uint16_t sessionId)
         return CHIP_ERROR_INTERNAL;
     }
 
-    WebrtcTransport::RequestArgs args = transport->GetRequestArgs();
+    // Only the streams the session acquired are released. Releasing others would remove references that other sessions and
+    // transports hold.
+    WebrtcTransport::HeldStreams held = transport->GetHeldStreams();
+    transport->SetHeldStreams({});
 
-    return mCameraDevice->GetCameraAVStreamMgmtController().OnTransportReleaseAudioVideoStreams(args.audioStreams,
-                                                                                                args.videoStreams);
+    return mCameraDevice->GetCameraAVStreamMgmtController().OnTransportReleaseAudioVideoStreams(held.audioStreams,
+                                                                                                held.videoStreams);
 }
 
 void WebRTCProviderManager::StartConnectionTimer(uint16_t sessionId)

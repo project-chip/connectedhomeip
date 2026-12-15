@@ -98,6 +98,10 @@ for arch in "${archs[@]}"; do
     [[ -n "$deployment_variant" ]] && target_cflags+=(-target-variant "$arch-apple-$deployment_variant")
 done
 
+# target_cflags reaches every compile GN runs, including plain macOS objects that build no zippered variant. Clang
+# reports -target-variant as unused on those, and -Werror turns that into a build failure.
+[[ -n "$deployment_variant" ]] && target_cflags+=(-Wno-unused-command-line-argument)
+
 # Translate other options
 [[ $CHIP_ENABLE_ENCODING_SENTINEL_ENUM_VALUES == YES ]] && target_defines+=("CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES=1")
 [[ $ENABLE_BITCODE == YES ]] && target_cflags+=("-flto")
