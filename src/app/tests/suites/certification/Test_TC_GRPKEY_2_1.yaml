@@ -179,8 +179,7 @@ tests:
               maxValue: 65535
 
     - label:
-          "Step 5: If Groupcast is adopted, verify that MaxGroupsPerFabric is
-          0."
+          "Step 5: If Groupcast is adopted, verify that MaxGroupsPerFabric is 0."
       PICS: GRPKEY.S.A0002
       runIf: IsGroupcastAdopted
       command: "readAttribute"
