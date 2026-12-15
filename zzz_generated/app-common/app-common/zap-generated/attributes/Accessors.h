@@ -16476,18 +16476,6 @@ Protocols::InteractionModel::Status Set(EndpointId endpoint, uint16_t value, Mar
 namespace PushAvStreamTransport {
 namespace Attributes {
 
-namespace MaxZones {
-Protocols::InteractionModel::Status GetDefault(EndpointId endpoint, DataModel::Nullable<uint8_t> & value);
-inline void GetDefaultOr(EndpointId endpoint, DataModel::Nullable<uint8_t> & value,
-                         const chip::app::DataModel::Nullable<uint8_t> & fallback)
-{
-    if (GetDefault(endpoint, value) != Protocols::InteractionModel::Status::Success)
-    {
-        value = fallback;
-    }
-}
-} // namespace MaxZones
-
 namespace FeatureMap {
 Protocols::InteractionModel::Status GetDefault(EndpointId endpoint, uint32_t & value);
 inline void GetDefaultOr(EndpointId endpoint, uint32_t & value, uint32_t fallback)

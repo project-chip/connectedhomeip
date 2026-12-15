@@ -3247,79 +3247,6 @@ jobject DecodeAttributeValue(const app::ConcreteAttributePath & aPath, TLV::TLVR
                 valueClassName.c_str(), valueCtorSignature.c_str(), jnivalue, value);
             return value;
         }
-        case Attributes::DeviceLocation::Id: {
-            using TypeInfo = Attributes::DeviceLocation::TypeInfo;
-            TypeInfo::DecodableType cppValue;
-            *aError = app::DataModel::Decode(aReader, cppValue);
-            if (*aError != CHIP_NO_ERROR)
-            {
-                return nullptr;
-            }
-            jobject value;
-            if (cppValue.IsNull())
-            {
-                value = nullptr;
-            }
-            else
-            {
-                jobject value_locationName;
-                LogErrorOnFailure(
-                    chip::JniReferences::GetInstance().CharToStringUTF(cppValue.Value().locationName, value_locationName));
-                jobject value_floorNumber;
-                if (cppValue.Value().floorNumber.IsNull())
-                {
-                    value_floorNumber = nullptr;
-                }
-                else
-                {
-                    std::string value_floorNumberClassName     = "java/lang/Integer";
-                    std::string value_floorNumberCtorSignature = "(I)V";
-                    jint jnivalue_floorNumber                  = static_cast<jint>(cppValue.Value().floorNumber.Value());
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
-                        value_floorNumberClassName.c_str(), value_floorNumberCtorSignature.c_str(), jnivalue_floorNumber,
-                        value_floorNumber);
-                }
-                jobject value_areaType;
-                if (cppValue.Value().areaType.IsNull())
-                {
-                    value_areaType = nullptr;
-                }
-                else
-                {
-                    std::string value_areaTypeClassName     = "java/lang/Integer";
-                    std::string value_areaTypeCtorSignature = "(I)V";
-                    jint jnivalue_areaType                  = static_cast<jint>(cppValue.Value().areaType.Value());
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
-                        value_areaTypeClassName.c_str(), value_areaTypeCtorSignature.c_str(), jnivalue_areaType, value_areaType);
-                }
-
-                {
-                    jclass locationDescriptorStructStructClass_1;
-                    err = chip::JniReferences::GetInstance().GetLocalClassRef(
-                        env, "chip/devicecontroller/ChipStructs$BasicInformationClusterLocationDescriptorStruct",
-                        locationDescriptorStructStructClass_1);
-                    if (err != CHIP_NO_ERROR)
-                    {
-                        ChipLogError(Zcl, "Could not find class ChipStructs$BasicInformationClusterLocationDescriptorStruct");
-                        return nullptr;
-                    }
-
-                    jmethodID locationDescriptorStructStructCtor_1;
-                    err = chip::JniReferences::GetInstance().FindMethod(
-                        env, locationDescriptorStructStructClass_1, "<init>",
-                        "(Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;)V", &locationDescriptorStructStructCtor_1);
-                    if (err != CHIP_NO_ERROR || locationDescriptorStructStructCtor_1 == nullptr)
-                    {
-                        ChipLogError(Zcl, "Could not find ChipStructs$BasicInformationClusterLocationDescriptorStruct constructor");
-                        return nullptr;
-                    }
-
-                    value = env->NewObject(locationDescriptorStructStructClass_1, locationDescriptorStructStructCtor_1,
-                                           value_locationName, value_floorNumber, value_areaType);
-                }
-            }
-            return value;
-        }
         case Attributes::ConfigurationVersion::Id: {
             using TypeInfo = Attributes::ConfigurationVersion::TypeInfo;
             TypeInfo::DecodableType cppValue;
@@ -49815,41 +49742,6 @@ jobject DecodeAttributeValue(const app::ConcreteAttributePath & aPath, TLV::TLVR
                     TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(
                         newElement_0_twoDCartesianZoneInsideOptional, newElement_0_twoDCartesianZone);
                 }
-                jobject newElement_0_nodeID;
-                if (!entry_0.nodeID.HasValue())
-                {
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, newElement_0_nodeID);
-                }
-                else
-                {
-                    jobject newElement_0_nodeIDInsideOptional;
-                    std::string newElement_0_nodeIDInsideOptionalClassName     = "java/lang/Long";
-                    std::string newElement_0_nodeIDInsideOptionalCtorSignature = "(J)V";
-                    jlong jninewElement_0_nodeIDInsideOptional                 = static_cast<jlong>(entry_0.nodeID.Value());
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jlong>(
-                        newElement_0_nodeIDInsideOptionalClassName.c_str(), newElement_0_nodeIDInsideOptionalCtorSignature.c_str(),
-                        jninewElement_0_nodeIDInsideOptional, newElement_0_nodeIDInsideOptional);
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(newElement_0_nodeIDInsideOptional,
-                                                                                               newElement_0_nodeID);
-                }
-                jobject newElement_0_endpointID;
-                if (!entry_0.endpointID.HasValue())
-                {
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, newElement_0_endpointID);
-                }
-                else
-                {
-                    jobject newElement_0_endpointIDInsideOptional;
-                    std::string newElement_0_endpointIDInsideOptionalClassName     = "java/lang/Integer";
-                    std::string newElement_0_endpointIDInsideOptionalCtorSignature = "(I)V";
-                    jint jninewElement_0_endpointIDInsideOptional                  = static_cast<jint>(entry_0.endpointID.Value());
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
-                        newElement_0_endpointIDInsideOptionalClassName.c_str(),
-                        newElement_0_endpointIDInsideOptionalCtorSignature.c_str(), jninewElement_0_endpointIDInsideOptional,
-                        newElement_0_endpointIDInsideOptional);
-                    TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(
-                        newElement_0_endpointIDInsideOptional, newElement_0_endpointID);
-                }
 
                 {
                     jclass zoneInformationStructStructClass_1;
@@ -49865,8 +49757,7 @@ jobject DecodeAttributeValue(const app::ConcreteAttributePath & aPath, TLV::TLVR
                     jmethodID zoneInformationStructStructCtor_1;
                     err = chip::JniReferences::GetInstance().FindMethod(
                         env, zoneInformationStructStructClass_1, "<init>",
-                        "(Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/Optional;Ljava/util/Optional;Ljava/"
-                        "util/Optional;)V",
+                        "(Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/Optional;)V",
                         &zoneInformationStructStructCtor_1);
                     if (err != CHIP_NO_ERROR || zoneInformationStructStructCtor_1 == nullptr)
                     {
@@ -49874,9 +49765,9 @@ jobject DecodeAttributeValue(const app::ConcreteAttributePath & aPath, TLV::TLVR
                         return nullptr;
                     }
 
-                    newElement_0 = env->NewObject(zoneInformationStructStructClass_1, zoneInformationStructStructCtor_1,
-                                                  newElement_0_zoneID, newElement_0_zoneType, newElement_0_zoneSource,
-                                                  newElement_0_twoDCartesianZone, newElement_0_nodeID, newElement_0_endpointID);
+                    newElement_0 =
+                        env->NewObject(zoneInformationStructStructClass_1, zoneInformationStructStructCtor_1, newElement_0_zoneID,
+                                       newElement_0_zoneType, newElement_0_zoneSource, newElement_0_twoDCartesianZone);
                 }
                 TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().AddToList(value, newElement_0);
             }
@@ -54154,29 +54045,6 @@ jobject DecodeAttributeValue(const app::ConcreteAttributePath & aPath, TLV::TLVR
                                        newElement_0_fabricIndex);
                 }
                 TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().AddToList(value, newElement_0);
-            }
-            return value;
-        }
-        case Attributes::MaxZones::Id: {
-            using TypeInfo = Attributes::MaxZones::TypeInfo;
-            TypeInfo::DecodableType cppValue;
-            *aError = app::DataModel::Decode(aReader, cppValue);
-            if (*aError != CHIP_NO_ERROR)
-            {
-                return nullptr;
-            }
-            jobject value;
-            if (cppValue.IsNull())
-            {
-                value = nullptr;
-            }
-            else
-            {
-                std::string valueClassName     = "java/lang/Integer";
-                std::string valueCtorSignature = "(I)V";
-                jint jnivalue                  = static_cast<jint>(cppValue.Value());
-                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
-                    valueClassName.c_str(), valueCtorSignature.c_str(), jnivalue, value);
             }
             return value;
         }

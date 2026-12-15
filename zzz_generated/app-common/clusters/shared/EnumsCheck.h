@@ -403,18 +403,6 @@ static auto __attribute__((unused)) EnsureKnownEnumValue(Globals::MeasurementTyp
         return EnumType::kUnknownEnumValue;
     }
 }
-static auto __attribute__((unused)) EnsureKnownEnumValue(Globals::MediumType val)
-{
-    using EnumType = Globals::MediumType;
-    switch (val)
-    {
-    case EnumType::kAir:
-    case EnumType::kWater:
-        return val;
-    default:
-        return EnumType::kUnknownEnumValue;
-    }
-}
 static auto __attribute__((unused)) EnsureKnownEnumValue(Globals::PositionTag val)
 {
     using EnumType = Globals::PositionTag;

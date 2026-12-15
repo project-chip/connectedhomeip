@@ -208,11 +208,6 @@ enum MeasurementTypeEnum : enum16 {
   kSoilMoisture = 17;
 }
 
-enum MediumType : enum8 {
-  kAir = 0;
-  kWater = 1;
-}
-
 enum PositionTag : enum8 {
   kLeft = 0;
   kRight = 1;
@@ -1082,7 +1077,7 @@ cluster Actions = 37 {
       Commissioning and operational determination of Node characteristics, such as Vendor ID, Product ID and serial number,
       which apply to the whole Node. Also allows setting user device information such as location. */
 cluster BasicInformation = 40 {
-  revision 7;
+  revision 6;
 
   enum ColorEnum : enum8 {
     kBlack = 0;
@@ -1169,7 +1164,6 @@ cluster BasicInformation = 40 {
   readonly attribute optional ProductAppearanceStruct productAppearance = 20;
   readonly attribute optional int32u specificationVersion = 21;
   readonly attribute optional int16u maxPathsPerInvoke = 22;
-  provisional attribute access(write: administer) optional nullable LocationDescriptorStruct deviceLocation = 23;
   readonly attribute optional int32u configurationVersion = 24;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -1790,7 +1784,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1838,7 +1832,7 @@ cluster NetworkCommissioning = 49 {
     kWPAPersonal = 0x4 [spec_name = "WPA-PERSONAL"];
     kWPA2Personal = 0x8 [spec_name = "WPA2-PERSONAL"];
     kWPA3Personal = 0x10 [spec_name = "WPA3-PERSONAL"];
-    kWPA3MatterPDC = 0x20 [spec_name = "WPA3-Matter-PDC"];
+    kIEEE8021X = 0x20 [spec_name = "IEEE8021X"];
   }
 
   struct NetworkInfoStruct {
@@ -11584,7 +11578,7 @@ provisional cluster AudioControl = 1298 {
 
 /** This cluster provides an interface to manage regions of interest, or Zones, which can be either manufacturer or user defined. */
 cluster ZoneManagement = 1360 {
-  revision 2;
+  revision 1;
 
   enum StatusCodeEnum : enum8 {
     kZoneNotFound = 2;
@@ -11620,7 +11614,6 @@ cluster ZoneManagement = 1360 {
     kPerZoneSensitivity = 0x2;
     kUserDefined = 0x4;
     kFocusZones = 0x8;
-    kRemoteZones = 0x10;
   }
 
   struct TwoDCartesianVertexStruct {
@@ -11640,8 +11633,6 @@ cluster ZoneManagement = 1360 {
     ZoneTypeEnum zoneType = 1;
     ZoneSourceEnum zoneSource = 2;
     optional TwoDCartesianZoneStruct twoDCartesianZone = 3;
-    optional node_id nodeID = 4;
-    optional endpoint_no endpointID = 5;
   }
 
   struct ZoneTriggerControlStruct {
@@ -11656,15 +11647,11 @@ cluster ZoneManagement = 1360 {
   info event ZoneTriggered = 0 {
     int16u zone = 0;
     ZoneEventTriggeredReasonEnum reason = 1;
-    optional node_id nodeID = 2;
-    optional endpoint_no endpointID = 3;
   }
 
   info event ZoneStopped = 1 {
     int16u zone = 0;
     ZoneEventStoppedReasonEnum reason = 1;
-    optional node_id nodeID = 2;
-    optional endpoint_no endpointID = 3;
   }
 
   readonly attribute optional int8u maxUserDefinedZones = 0;
@@ -11682,8 +11669,6 @@ cluster ZoneManagement = 1360 {
 
   request struct CreateTwoDCartesianZoneRequest {
     TwoDCartesianZoneStruct zone = 0;
-    optional nullable node_id nodeID = 1;
-    optional nullable endpoint_no endpointID = 2;
   }
 
   response struct CreateTwoDCartesianZoneResponse = 1 {
@@ -11693,8 +11678,6 @@ cluster ZoneManagement = 1360 {
   request struct UpdateTwoDCartesianZoneRequest {
     int16u zoneID = 0;
     TwoDCartesianZoneStruct zone = 1;
-    optional nullable node_id nodeID = 2;
-    optional nullable endpoint_no endpointID = 3;
   }
 
   request struct RemoveZoneRequest {
@@ -12233,7 +12216,7 @@ cluster WebRTCTransportRequestor = 1364 {
 
 /** This cluster implements the upload of Audio and Video streams from the Push AV Stream Transport Cluster using suitable push-based transports. */
 cluster PushAvStreamTransport = 1365 {
-  revision 3;
+  revision 2;
 
   enum CMAFInterfaceEnum : enum8 {
     kInterface1 = 0;
@@ -12273,7 +12256,6 @@ cluster PushAvStreamTransport = 1365 {
     kCommand = 0;
     kMotion = 1;
     kContinuous = 2;
-    kAmbientContext = 3;
   }
 
   enum TriggerActivationReasonEnum : enum8 {
@@ -12373,8 +12355,7 @@ cluster PushAvStreamTransport = 1365 {
   }
 
   readonly attribute SupportedFormatStruct supportedFormats[] = 0;
-  readonly attribute TransportConfigurationStruct currentConnections[] = 1;
-  provisional readonly attribute optional nullable int8u maxZones = 2;
+  readonly attribute fabric_sensitive TransportConfigurationStruct currentConnections[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -12418,12 +12399,6 @@ cluster PushAvStreamTransport = 1365 {
     TransportConfigurationStruct transportConfigurations[] = 0;
   }
 
-  request struct UpdateMotionZoneOptionsRequest {
-    int16u connectionID = 0;
-    optional nullable TransportZoneOptionsStruct motionZones[] = 1;
-    optional nullable int8u motionSensitivity = 2;
-  }
-
   /** This command SHALL allocate a transport and return a PushTransportConnectionID. */
   fabric command access(invoke: manage) AllocatePushTransport(AllocatePushTransportRequest): AllocatePushTransportResponse = 0;
   /** This command SHALL be generated to request the Node deallocates the specified transport. */
@@ -12436,8 +12411,6 @@ cluster PushAvStreamTransport = 1365 {
   fabric command ManuallyTriggerTransport(ManuallyTriggerTransportRequest): DefaultSuccess = 5;
   /** This command SHALL return the Transport Configuration for the specified push transport or all allocated transports for the fabric if null. */
   fabric command FindTransport(FindTransportRequest): FindTransportResponse = 6;
-  /** This command is used to selectively modify the motion zones and sensitivity values of the trigger options for a specified push transport. */
-  fabric command UpdateMotionZoneOptions(UpdateMotionZoneOptionsRequest): DefaultSuccess = 8;
 }
 
 /** This cluster provides facilities to configure and play Chime sounds, such as those used in a doorbell. */

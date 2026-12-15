@@ -632,8 +632,6 @@ char const * AttributeIdToText(chip::ClusterId cluster, chip::AttributeId id)
             return "SpecificationVersion";
         case chip::app::Clusters::BasicInformation::Attributes::MaxPathsPerInvoke::Id:
             return "MaxPathsPerInvoke";
-        case chip::app::Clusters::BasicInformation::Attributes::DeviceLocation::Id:
-            return "DeviceLocation";
         case chip::app::Clusters::BasicInformation::Attributes::ConfigurationVersion::Id:
             return "ConfigurationVersion";
         case chip::app::Clusters::BasicInformation::Attributes::GeneratedCommandList::Id:
@@ -5133,8 +5131,6 @@ char const * AttributeIdToText(chip::ClusterId cluster, chip::AttributeId id)
             return "SupportedFormats";
         case chip::app::Clusters::PushAvStreamTransport::Attributes::CurrentConnections::Id:
             return "CurrentConnections";
-        case chip::app::Clusters::PushAvStreamTransport::Attributes::MaxZones::Id:
-            return "MaxZones";
         case chip::app::Clusters::PushAvStreamTransport::Attributes::GeneratedCommandList::Id:
             return "GeneratedCommandList";
         case chip::app::Clusters::PushAvStreamTransport::Attributes::AcceptedCommandList::Id:
@@ -7082,8 +7078,6 @@ char const * AcceptedCommandIdToText(chip::ClusterId cluster, chip::CommandId id
             return "ManuallyTriggerTransport";
         case chip::app::Clusters::PushAvStreamTransport::Commands::FindTransport::Id:
             return "FindTransport";
-        case chip::app::Clusters::PushAvStreamTransport::Commands::UpdateMotionZoneOptions::Id:
-            return "UpdateMotionZoneOptions";
         default:
             return "Unknown";
         }

@@ -8988,20 +8988,6 @@ CHIP_ERROR ComplexArgumentParser::Setup(const char * label,
     }
     valueCopy.removeMember("twoDCartesianZone");
 
-    if (value.isMember("nodeID"))
-    {
-        snprintf(labelWithMember, sizeof(labelWithMember), "%s.%s", label, "nodeID");
-        ReturnErrorOnFailure(ComplexArgumentParser::Setup(labelWithMember, request.nodeID, value["nodeID"]));
-    }
-    valueCopy.removeMember("nodeID");
-
-    if (value.isMember("endpointID"))
-    {
-        snprintf(labelWithMember, sizeof(labelWithMember), "%s.%s", label, "endpointID");
-        ReturnErrorOnFailure(ComplexArgumentParser::Setup(labelWithMember, request.endpointID, value["endpointID"]));
-    }
-    valueCopy.removeMember("endpointID");
-
     return ComplexArgumentParser::EnsureNoMembersRemaining(label, valueCopy);
 }
 
@@ -9011,8 +8997,6 @@ void ComplexArgumentParser::Finalize(chip::app::Clusters::ZoneManagement::Struct
     ComplexArgumentParser::Finalize(request.zoneType);
     ComplexArgumentParser::Finalize(request.zoneSource);
     ComplexArgumentParser::Finalize(request.twoDCartesianZone);
-    ComplexArgumentParser::Finalize(request.nodeID);
-    ComplexArgumentParser::Finalize(request.endpointID);
 }
 
 CHIP_ERROR ComplexArgumentParser::Setup(const char * label,

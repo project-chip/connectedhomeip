@@ -1536,37 +1536,6 @@ static id _Nullable DecodeAttributeValueForBasicInformationCluster(AttributeId a
         value = [NSNumber numberWithUnsignedShort:cppValue];
         return value;
     }
-    case Attributes::DeviceLocation::Id: {
-        using TypeInfo = Attributes::DeviceLocation::TypeInfo;
-        TypeInfo::DecodableType cppValue;
-        *aError = DataModel::Decode(aReader, cppValue);
-        if (*aError != CHIP_NO_ERROR) {
-            return nil;
-        }
-        MTRDataTypeLocationDescriptorStruct * _Nullable value;
-        if (cppValue.IsNull()) {
-            value = nil;
-        } else {
-            value = [MTRDataTypeLocationDescriptorStruct new];
-            value.locationName = AsString(cppValue.Value().locationName);
-            if (value.locationName == nil) {
-                CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
-                *aError = err;
-                return nil;
-            }
-            if (cppValue.Value().floorNumber.IsNull()) {
-                value.floorNumber = nil;
-            } else {
-                value.floorNumber = [NSNumber numberWithShort:cppValue.Value().floorNumber.Value()];
-            }
-            if (cppValue.Value().areaType.IsNull()) {
-                value.areaType = nil;
-            } else {
-                value.areaType = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppValue.Value().areaType.Value())];
-            }
-        }
-        return value;
-    }
     case Attributes::ConfigurationVersion::Id: {
         using TypeInfo = Attributes::ConfigurationVersion::TypeInfo;
         TypeInfo::DecodableType cppValue;
@@ -21350,16 +21319,6 @@ static id _Nullable DecodeAttributeValueForZoneManagementCluster(AttributeId aAt
                 } else {
                     newElement_0.twoDCartesianZone = nil;
                 }
-                if (entry_0.nodeID.HasValue()) {
-                    newElement_0.nodeID = [NSNumber numberWithUnsignedLongLong:entry_0.nodeID.Value()];
-                } else {
-                    newElement_0.nodeID = nil;
-                }
-                if (entry_0.endpointID.HasValue()) {
-                    newElement_0.endpointID = [NSNumber numberWithUnsignedShort:entry_0.endpointID.Value()];
-                } else {
-                    newElement_0.endpointID = nil;
-                }
                 [array_0 addObject:newElement_0];
             }
             CHIP_ERROR err = iter_0.GetStatus();
@@ -22840,21 +22799,6 @@ static id _Nullable DecodeAttributeValueForPushAVStreamTransportCluster(Attribut
                 return nil;
             }
             value = array_0;
-        }
-        return value;
-    }
-    case Attributes::MaxZones::Id: {
-        using TypeInfo = Attributes::MaxZones::TypeInfo;
-        TypeInfo::DecodableType cppValue;
-        *aError = DataModel::Decode(aReader, cppValue);
-        if (*aError != CHIP_NO_ERROR) {
-            return nil;
-        }
-        NSNumber * _Nullable value;
-        if (cppValue.IsNull()) {
-            value = nil;
-        } else {
-            value = [NSNumber numberWithUnsignedChar:cppValue.Value()];
         }
         return value;
     }

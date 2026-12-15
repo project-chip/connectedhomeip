@@ -68,4 +68,6 @@ source_set("camera-lib") {
 
   public_deps =
       [ "${chip_root}/src/app/clusters/camera-av-stream-management-server" ]
+
+  defines = [ "ENABLE_CAMERA_AV_ANALYSIS=${matter_enable_camera_av_analysis}" ]
 }

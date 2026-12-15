@@ -10065,7 +10065,6 @@ public:
 | * ProductAppearance                                                 | 0x0014 |
 | * SpecificationVersion                                              | 0x0015 |
 | * MaxPathsPerInvoke                                                 | 0x0016 |
-| * DeviceLocation                                                    | 0x0017 |
 | * ConfigurationVersion                                              | 0x0018 |
 | * GeneratedCommandList                                              | 0xFFF8 |
 | * AcceptedCommandList                                               | 0xFFF9 |
@@ -12089,150 +12088,6 @@ public:
     }
 };
 
-#if MTR_ENABLE_PROVISIONAL
-
-/*
- * Attribute DeviceLocation
- */
-class ReadBasicInformationDeviceLocation : public ReadAttribute {
-public:
-    ReadBasicInformationDeviceLocation()
-        : ReadAttribute("device-location")
-    {
-    }
-
-    ~ReadBasicInformationDeviceLocation()
-    {
-    }
-
-    CHIP_ERROR SendCommand(MTRBaseDevice * device, chip::EndpointId endpointId) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::BasicInformation::Id;
-        constexpr chip::AttributeId attributeId = chip::app::Clusters::BasicInformation::Attributes::DeviceLocation::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") ReadAttribute (0x%08" PRIX32 ") on endpoint %u", endpointId, clusterId, attributeId);
-
-        dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.command", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
-        __auto_type * cluster = [[MTRBaseClusterBasicInformation alloc] initWithDevice:device endpointID:@(endpointId) queue:callbackQueue];
-        [cluster readAttributeDeviceLocationWithCompletion:^(MTRDataTypeLocationDescriptorStruct * _Nullable value, NSError * _Nullable error) {
-            NSLog(@"BasicInformation.DeviceLocation response %@", [value description]);
-            if (error == nil) {
-                TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeAsJSON(@(endpointId), @(clusterId), @(attributeId), value);
-            } else {
-                LogNSError("BasicInformation DeviceLocation read Error", error);
-                TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeErrorAsJSON(@(endpointId), @(clusterId), @(attributeId), error);
-            }
-            SetCommandExitStatus(error);
-        }];
-        return CHIP_NO_ERROR;
-    }
-};
-
-class WriteBasicInformationDeviceLocation : public WriteAttribute {
-public:
-    WriteBasicInformationDeviceLocation()
-        : WriteAttribute("device-location")
-        , mComplex(&mValue)
-    {
-        AddArgument("attr-name", "device-location");
-        AddArgument("attr-value", &mComplex);
-        WriteAttribute::AddArguments();
-    }
-
-    ~WriteBasicInformationDeviceLocation()
-    {
-    }
-
-    CHIP_ERROR SendCommand(MTRBaseDevice * device, chip::EndpointId endpointId) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::BasicInformation::Id;
-        constexpr chip::AttributeId attributeId = chip::app::Clusters::BasicInformation::Attributes::DeviceLocation::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") WriteAttribute (0x%08" PRIX32 ") on endpoint %u", clusterId, attributeId, endpointId);
-        dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.command", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
-        __auto_type * cluster = [[MTRBaseClusterBasicInformation alloc] initWithDevice:device endpointID:@(endpointId) queue:callbackQueue];
-        __auto_type * params = [[MTRWriteParams alloc] init];
-        params.timedWriteTimeout = mTimedInteractionTimeoutMs.HasValue() ? [NSNumber numberWithUnsignedShort:mTimedInteractionTimeoutMs.Value()] : nil;
-        params.dataVersion = mDataVersion.HasValue() ? [NSNumber numberWithUnsignedInt:mDataVersion.Value()] : nil;
-        MTRDataTypeLocationDescriptorStruct * _Nullable value;
-        if (mValue.IsNull()) {
-            value = nil;
-        } else {
-            value = [MTRDataTypeLocationDescriptorStruct new];
-            value.locationName = [[NSString alloc] initWithBytes:mValue.Value().locationName.data() length:mValue.Value().locationName.size() encoding:NSUTF8StringEncoding];
-            if (mValue.Value().floorNumber.IsNull()) {
-                value.floorNumber = nil;
-            } else {
-                value.floorNumber = [NSNumber numberWithShort:mValue.Value().floorNumber.Value()];
-            }
-            if (mValue.Value().areaType.IsNull()) {
-                value.areaType = nil;
-            } else {
-                value.areaType = [NSNumber numberWithUnsignedChar:chip::to_underlying(mValue.Value().areaType.Value())];
-            }
-        }
-
-        [cluster writeAttributeDeviceLocationWithValue:value params:params completion:^(NSError * _Nullable error) {
-            if (error != nil) {
-                LogNSError("BasicInformation DeviceLocation write Error", error);
-                TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeErrorAsJSON(@(endpointId), @(clusterId), @(attributeId), error);
-            }
-            SetCommandExitStatus(error);
-        }];
-        return CHIP_NO_ERROR;
-    }
-
-private:
-    chip::app::DataModel::Nullable<chip::app::Clusters::Globals::Structs::LocationDescriptorStruct::Type> mValue;
-    TypedComplexArgument<chip::app::DataModel::Nullable<chip::app::Clusters::Globals::Structs::LocationDescriptorStruct::Type>> mComplex;
-};
-
-class SubscribeAttributeBasicInformationDeviceLocation : public SubscribeAttribute {
-public:
-    SubscribeAttributeBasicInformationDeviceLocation()
-        : SubscribeAttribute("device-location")
-    {
-    }
-
-    ~SubscribeAttributeBasicInformationDeviceLocation()
-    {
-    }
-
-    CHIP_ERROR SendCommand(MTRBaseDevice * device, chip::EndpointId endpointId) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::BasicInformation::Id;
-        constexpr chip::CommandId attributeId = chip::app::Clusters::BasicInformation::Attributes::DeviceLocation::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") ReportAttribute (0x%08" PRIX32 ") on endpoint %u", clusterId, attributeId, endpointId);
-        dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.command", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
-        __auto_type * cluster = [[MTRBaseClusterBasicInformation alloc] initWithDevice:device endpointID:@(endpointId) queue:callbackQueue];
-        __auto_type * params = [[MTRSubscribeParams alloc] initWithMinInterval:@(mMinInterval) maxInterval:@(mMaxInterval)];
-        if (mKeepSubscriptions.HasValue()) {
-            params.replaceExistingSubscriptions = !mKeepSubscriptions.Value();
-        }
-        if (mFabricFiltered.HasValue()) {
-            params.filterByFabric = mFabricFiltered.Value();
-        }
-        if (mAutoResubscribe.HasValue()) {
-            params.resubscribeAutomatically = mAutoResubscribe.Value();
-        }
-        [cluster subscribeAttributeDeviceLocationWithParams:params
-            subscriptionEstablished:^() { mSubscriptionEstablished = YES; }
-            reportHandler:^(MTRDataTypeLocationDescriptorStruct * _Nullable value, NSError * _Nullable error) {
-                NSLog(@"BasicInformation.DeviceLocation response %@", [value description]);
-                if (error == nil) {
-                    TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeAsJSON(@(endpointId), @(clusterId), @(attributeId), value);
-                } else {
-                    TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeErrorAsJSON(@(endpointId), @(clusterId), @(attributeId), error);
-                }
-                SetCommandExitStatus(error);
-            }];
-
-        return CHIP_NO_ERROR;
-    }
-};
-
-#endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
 
 /*
@@ -178291,12 +178146,6 @@ public:
 #if MTR_ENABLE_PROVISIONAL
         AddArgument("Zone", &mComplex_Zone);
 #endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("NodeID", 0, UINT64_MAX, &mRequest.nodeID);
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("EndpointID", 0, UINT16_MAX, &mRequest.endpointID);
-#endif // MTR_ENABLE_PROVISIONAL
         ClusterCommand::AddArguments();
     }
 
@@ -178330,28 +178179,6 @@ public:
             params.zone.color = [[NSString alloc] initWithBytes:mRequest.zone.color.Value().data() length:mRequest.zone.color.Value().size() encoding:NSUTF8StringEncoding];
         } else {
             params.zone.color = nil;
-        }
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        if (mRequest.nodeID.HasValue()) {
-            if (mRequest.nodeID.Value().IsNull()) {
-                params.nodeID = nil;
-            } else {
-                params.nodeID = [NSNumber numberWithUnsignedLongLong:mRequest.nodeID.Value().Value()];
-            }
-        } else {
-            params.nodeID = nil;
-        }
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        if (mRequest.endpointID.HasValue()) {
-            if (mRequest.endpointID.Value().IsNull()) {
-                params.endpointID = nil;
-            } else {
-                params.endpointID = [NSNumber numberWithUnsignedShort:mRequest.endpointID.Value().Value()];
-            }
-        } else {
-            params.endpointID = nil;
         }
 #endif // MTR_ENABLE_PROVISIONAL
         uint16_t repeatCount = mRepeatCount.ValueOr(1);
@@ -178401,12 +178228,6 @@ public:
 #if MTR_ENABLE_PROVISIONAL
         AddArgument("Zone", &mComplex_Zone);
 #endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("NodeID", 0, UINT64_MAX, &mRequest.nodeID);
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("EndpointID", 0, UINT16_MAX, &mRequest.endpointID);
-#endif // MTR_ENABLE_PROVISIONAL
         ClusterCommand::AddArguments();
     }
 
@@ -178443,28 +178264,6 @@ public:
             params.zone.color = [[NSString alloc] initWithBytes:mRequest.zone.color.Value().data() length:mRequest.zone.color.Value().size() encoding:NSUTF8StringEncoding];
         } else {
             params.zone.color = nil;
-        }
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        if (mRequest.nodeID.HasValue()) {
-            if (mRequest.nodeID.Value().IsNull()) {
-                params.nodeID = nil;
-            } else {
-                params.nodeID = [NSNumber numberWithUnsignedLongLong:mRequest.nodeID.Value().Value()];
-            }
-        } else {
-            params.nodeID = nil;
-        }
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        if (mRequest.endpointID.HasValue()) {
-            if (mRequest.endpointID.Value().IsNull()) {
-                params.endpointID = nil;
-            } else {
-                params.endpointID = [NSNumber numberWithUnsignedShort:mRequest.endpointID.Value().Value()];
-            }
-        } else {
-            params.endpointID = nil;
         }
 #endif // MTR_ENABLE_PROVISIONAL
         uint16_t repeatCount = mRepeatCount.ValueOr(1);
@@ -189169,12 +188968,10 @@ public:
 | * SetTransportStatus                                                |   0x04 |
 | * ManuallyTriggerTransport                                          |   0x05 |
 | * FindTransport                                                     |   0x06 |
-| * UpdateMotionZoneOptions                                           |   0x08 |
 |------------------------------------------------------------------------------|
 | Attributes:                                                         |        |
 | * SupportedFormats                                                  | 0x0000 |
 | * CurrentConnections                                                | 0x0001 |
-| * MaxZones                                                          | 0x0002 |
 | * GeneratedCommandList                                              | 0xFFF8 |
 | * AcceptedCommandList                                               | 0xFFF9 |
 | * AttributeList                                                     | 0xFFFB |
@@ -189840,107 +189637,6 @@ private:
 };
 
 #endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-/*
- * Command UpdateMotionZoneOptions
- */
-class PushAvStreamTransportUpdateMotionZoneOptions : public ClusterCommand {
-public:
-    PushAvStreamTransportUpdateMotionZoneOptions()
-        : ClusterCommand("update-motion-zone-options")
-        , mComplex_MotionZones(&mRequest.motionZones)
-    {
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("ConnectionID", 0, UINT16_MAX, &mRequest.connectionID);
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("MotionZones", &mComplex_MotionZones, "", Argument::kOptional);
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("MotionSensitivity", 0, UINT8_MAX, &mRequest.motionSensitivity);
-#endif // MTR_ENABLE_PROVISIONAL
-        ClusterCommand::AddArguments();
-    }
-
-    CHIP_ERROR SendCommand(MTRBaseDevice * device, chip::EndpointId endpointId) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::PushAvStreamTransport::Id;
-        constexpr chip::CommandId commandId = chip::app::Clusters::PushAvStreamTransport::Commands::UpdateMotionZoneOptions::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") command (0x%08" PRIX32 ") on endpoint %u", clusterId, commandId, endpointId);
-
-        dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.command", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
-        __auto_type * cluster = [[MTRBaseClusterPushAVStreamTransport alloc] initWithDevice:device endpointID:@(endpointId) queue:callbackQueue];
-        __auto_type * params = [[MTRPushAVStreamTransportClusterUpdateMotionZoneOptionsParams alloc] init];
-        params.timedInvokeTimeoutMs = mTimedInteractionTimeoutMs.HasValue() ? [NSNumber numberWithUnsignedShort:mTimedInteractionTimeoutMs.Value()] : nil;
-#if MTR_ENABLE_PROVISIONAL
-        params.connectionID = [NSNumber numberWithUnsignedShort:mRequest.connectionID];
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        if (mRequest.motionZones.HasValue()) {
-            if (mRequest.motionZones.Value().IsNull()) {
-                params.motionZones = nil;
-            } else {
-                { // Scope for our temporary variables
-                    auto * array_2 = [NSMutableArray new];
-                    for (auto & entry_2 : mRequest.motionZones.Value().Value()) {
-                        MTRPushAVStreamTransportClusterTransportZoneOptionsStruct * newElement_2;
-                        newElement_2 = [MTRPushAVStreamTransportClusterTransportZoneOptionsStruct new];
-                        if (entry_2.zone.IsNull()) {
-                            newElement_2.zone = nil;
-                        } else {
-                            newElement_2.zone = [NSNumber numberWithUnsignedShort:entry_2.zone.Value()];
-                        }
-                        if (entry_2.sensitivity.HasValue()) {
-                            newElement_2.sensitivity = [NSNumber numberWithUnsignedChar:entry_2.sensitivity.Value()];
-                        } else {
-                            newElement_2.sensitivity = nil;
-                        }
-                        [array_2 addObject:newElement_2];
-                    }
-                    params.motionZones = array_2;
-                }
-            }
-        } else {
-            params.motionZones = nil;
-        }
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        if (mRequest.motionSensitivity.HasValue()) {
-            if (mRequest.motionSensitivity.Value().IsNull()) {
-                params.motionSensitivity = nil;
-            } else {
-                params.motionSensitivity = [NSNumber numberWithUnsignedChar:mRequest.motionSensitivity.Value().Value()];
-            }
-        } else {
-            params.motionSensitivity = nil;
-        }
-#endif // MTR_ENABLE_PROVISIONAL
-        uint16_t repeatCount = mRepeatCount.ValueOr(1);
-        uint16_t __block responsesNeeded = repeatCount;
-        while (repeatCount--) {
-            [cluster updateMotionZoneOptionsWithParams:params completion:
-                    ^(NSError * _Nullable error) {
-                        responsesNeeded--;
-                        if (error != nil) {
-                            mError = error;
-                            LogNSError("Error", error);
-                            TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogCommandErrorAsJSON(@(endpointId), @(clusterId), @(commandId), error);
-                        }
-                        if (responsesNeeded == 0) {
-                            SetCommandExitStatus(mError);
-                        }
-                    }];
-        }
-        return CHIP_NO_ERROR;
-    }
-
-private:
-    chip::app::Clusters::PushAvStreamTransport::Commands::UpdateMotionZoneOptions::Type mRequest;
-    TypedComplexArgument<chip::Optional<chip::app::DataModel::Nullable<chip::app::DataModel::List<const chip::app::Clusters::PushAvStreamTransport::Structs::TransportZoneOptionsStruct::Type>>>> mComplex_MotionZones;
-};
-
-#endif // MTR_ENABLE_PROVISIONAL
 
 #if MTR_ENABLE_PROVISIONAL
 
@@ -190103,91 +189799,6 @@ public:
             subscriptionEstablished:^() { mSubscriptionEstablished = YES; }
             reportHandler:^(NSArray * _Nullable value, NSError * _Nullable error) {
                 NSLog(@"PushAVStreamTransport.CurrentConnections response %@", [value description]);
-                if (error == nil) {
-                    TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeAsJSON(@(endpointId), @(clusterId), @(attributeId), value);
-                } else {
-                    TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeErrorAsJSON(@(endpointId), @(clusterId), @(attributeId), error);
-                }
-                SetCommandExitStatus(error);
-            }];
-
-        return CHIP_NO_ERROR;
-    }
-};
-
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-
-/*
- * Attribute MaxZones
- */
-class ReadPushAvStreamTransportMaxZones : public ReadAttribute {
-public:
-    ReadPushAvStreamTransportMaxZones()
-        : ReadAttribute("max-zones")
-    {
-    }
-
-    ~ReadPushAvStreamTransportMaxZones()
-    {
-    }
-
-    CHIP_ERROR SendCommand(MTRBaseDevice * device, chip::EndpointId endpointId) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::PushAvStreamTransport::Id;
-        constexpr chip::AttributeId attributeId = chip::app::Clusters::PushAvStreamTransport::Attributes::MaxZones::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") ReadAttribute (0x%08" PRIX32 ") on endpoint %u", endpointId, clusterId, attributeId);
-
-        dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.command", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
-        __auto_type * cluster = [[MTRBaseClusterPushAVStreamTransport alloc] initWithDevice:device endpointID:@(endpointId) queue:callbackQueue];
-        [cluster readAttributeMaxZonesWithCompletion:^(NSNumber * _Nullable value, NSError * _Nullable error) {
-            NSLog(@"PushAVStreamTransport.MaxZones response %@", [value description]);
-            if (error == nil) {
-                TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeAsJSON(@(endpointId), @(clusterId), @(attributeId), value);
-            } else {
-                LogNSError("PushAVStreamTransport MaxZones read Error", error);
-                TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeErrorAsJSON(@(endpointId), @(clusterId), @(attributeId), error);
-            }
-            SetCommandExitStatus(error);
-        }];
-        return CHIP_NO_ERROR;
-    }
-};
-
-class SubscribeAttributePushAvStreamTransportMaxZones : public SubscribeAttribute {
-public:
-    SubscribeAttributePushAvStreamTransportMaxZones()
-        : SubscribeAttribute("max-zones")
-    {
-    }
-
-    ~SubscribeAttributePushAvStreamTransportMaxZones()
-    {
-    }
-
-    CHIP_ERROR SendCommand(MTRBaseDevice * device, chip::EndpointId endpointId) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::PushAvStreamTransport::Id;
-        constexpr chip::CommandId attributeId = chip::app::Clusters::PushAvStreamTransport::Attributes::MaxZones::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") ReportAttribute (0x%08" PRIX32 ") on endpoint %u", clusterId, attributeId, endpointId);
-        dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.command", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
-        __auto_type * cluster = [[MTRBaseClusterPushAVStreamTransport alloc] initWithDevice:device endpointID:@(endpointId) queue:callbackQueue];
-        __auto_type * params = [[MTRSubscribeParams alloc] initWithMinInterval:@(mMinInterval) maxInterval:@(mMaxInterval)];
-        if (mKeepSubscriptions.HasValue()) {
-            params.replaceExistingSubscriptions = !mKeepSubscriptions.Value();
-        }
-        if (mFabricFiltered.HasValue()) {
-            params.filterByFabric = mFabricFiltered.Value();
-        }
-        if (mAutoResubscribe.HasValue()) {
-            params.resubscribeAutomatically = mAutoResubscribe.Value();
-        }
-        [cluster subscribeAttributeMaxZonesWithParams:params
-            subscriptionEstablished:^() { mSubscriptionEstablished = YES; }
-            reportHandler:^(NSNumber * _Nullable value, NSError * _Nullable error) {
-                NSLog(@"PushAVStreamTransport.MaxZones response %@", [value description]);
                 if (error == nil) {
                     TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogAttributeAsJSON(@(endpointId), @(clusterId), @(attributeId), value);
                 } else {
@@ -219944,11 +219555,6 @@ void registerClusterBasicInformation(Commands & commands)
         make_unique<ReadBasicInformationMaxPathsPerInvoke>(), //
         make_unique<SubscribeAttributeBasicInformationMaxPathsPerInvoke>(), //
 #if MTR_ENABLE_PROVISIONAL
-        make_unique<ReadBasicInformationDeviceLocation>(), //
-        make_unique<WriteBasicInformationDeviceLocation>(), //
-        make_unique<SubscribeAttributeBasicInformationDeviceLocation>(), //
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
         make_unique<ReadBasicInformationConfigurationVersion>(), //
         make_unique<SubscribeAttributeBasicInformationConfigurationVersion>(), //
 #endif // MTR_ENABLE_PROVISIONAL
@@ -227228,9 +226834,6 @@ void registerClusterPushAvStreamTransport(Commands & commands)
 #if MTR_ENABLE_PROVISIONAL
         make_unique<PushAvStreamTransportFindTransport>(), //
 #endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        make_unique<PushAvStreamTransportUpdateMotionZoneOptions>(), //
-#endif // MTR_ENABLE_PROVISIONAL
         make_unique<ReadAttribute>(Id), //
         make_unique<WriteAttribute>(Id), //
         make_unique<SubscribeAttribute>(Id), //
@@ -227241,10 +226844,6 @@ void registerClusterPushAvStreamTransport(Commands & commands)
 #if MTR_ENABLE_PROVISIONAL
         make_unique<ReadPushAvStreamTransportCurrentConnections>(), //
         make_unique<SubscribeAttributePushAvStreamTransportCurrentConnections>(), //
-#endif // MTR_ENABLE_PROVISIONAL
-#if MTR_ENABLE_PROVISIONAL
-        make_unique<ReadPushAvStreamTransportMaxZones>(), //
-        make_unique<SubscribeAttributePushAvStreamTransportMaxZones>(), //
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
         make_unique<ReadPushAvStreamTransportGeneratedCommandList>(), //
