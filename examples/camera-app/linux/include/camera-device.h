@@ -81,7 +81,11 @@ static constexpr uint16_t kInvalidStreamID = 65500;
 
 namespace Camera {
 
+#if defined(__APPLE__)
+constexpr const char * kDefaultVideoDevicePath = "";
+#else
 constexpr const char * kDefaultVideoDevicePath = "/dev/video0";
+#endif
 
 // Camera defined constants for Pan, Tilt, Zoom bounding values
 constexpr int16_t kMinPanValue  = -90;

@@ -23,6 +23,11 @@ assert(chip_build_tools)
 
 config("config") {
   cflags = [ "-Wno-shadow" ]
+  if (current_os == "mac") {
+    # Darwin enables -Werror -Wconversion globally, and pkg_config adds
+    # Homebrew FFmpeg/GStreamer headers via -I (not -isystem).
+    cflags_cc = [ "-Wno-conversion" ]
+  }
 
   include_dirs = [
     "include",

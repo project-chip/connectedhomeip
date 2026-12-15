@@ -27,6 +27,7 @@
 #include <webrtc-transport.h>
 
 #include <iostream>
+#include <sstream>
 
 using namespace chip;
 using namespace chip::app;
