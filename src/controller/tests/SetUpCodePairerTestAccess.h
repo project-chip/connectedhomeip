@@ -93,10 +93,10 @@ public:
 
     void FireTimeoutCallback() { Controller::SetUpCodePairer::OnDeviceDiscoveredTimeoutCallback(nullptr, mPairer); }
 
-    void ArmDiscoveryTimer()
+    CHIP_ERROR ArmDiscoveryTimer()
     {
-        TEMPORARY_RETURN_IGNORED mPairer->mSystemLayer->StartTimer(
-            System::Clock::Milliseconds32(60000), Controller::SetUpCodePairer::OnDeviceDiscoveredTimeoutCallback, mPairer);
+        return mPairer->mSystemLayer->StartTimer(System::Clock::Milliseconds32(60000),
+                                                 Controller::SetUpCodePairer::OnDeviceDiscoveredTimeoutCallback, mPairer);
     }
     bool IsDiscoveryTimerActive()
     {

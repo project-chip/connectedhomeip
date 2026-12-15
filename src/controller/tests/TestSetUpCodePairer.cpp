@@ -443,7 +443,7 @@ TEST_F(TestSetUpCodePairer, NFCPASEFailure_EndsPairingAttempt)
 {
     StartPASEAttempt(Transport::PeerAddress::NFC(0x1234));
     // StartPASEAttempt never arms the discovery timer, so arm it to prove the failure cancels it.
-    Access().ArmDiscoveryTimer();
+    ASSERT_EQ(Access().ArmDiscoveryTimer(), CHIP_NO_ERROR);
     ASSERT_TRUE(Access().IsDiscoveryTimerActive());
     FailPASE(CHIP_ERROR_INTEGRITY_CHECK_FAILED);
 
