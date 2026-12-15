@@ -148,14 +148,10 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
                 test_cmd = "run_python_test.py " + line.split("run_python_test.py")[1].strip()
 
             if "Problem: ProblemSeverity.ERROR" in line or "Problem: ERROR" in line:
-                try:
-                    error_details = "\n".join(
-                        ["  " + re.sub(r"^\[.*?\]\[.*?\]\[.*?\]", "", error_line).strip() for error_line in output_lines[i:i+8]]
-                    )
-                    failures.append(error_details + "\n")
-                except IndexError:
-                    print("IndexError: End of file reached unexpectedly.")
-                    break
+                error_details = "\n".join(
+                    ["  " + re.sub(r"^\[.*?\]\[.*?\]\[.*?\]", "", error_line).strip() for error_line in output_lines[i:i+8]]
+                )
+                failures.append(error_details + "\n")
 
             if "mobly.signals.TestFailure:" in line:
                 failure_match = re.search(r"mobly\.signals\.TestFailure:\s*Details=(.*)", line.rstrip("\r\n"))
