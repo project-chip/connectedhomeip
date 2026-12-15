@@ -70,11 +70,29 @@ Davis, CA 95616, USA
     <command id="0x00" name="Pause">
       <disallowConform/>
     </command>
-    <command id="0x01" name="Stop"/>
-    <command id="0x02" name="Start"/>
+    <command id="0x01" name="Stop">
+      <otherwiseConform>
+        <mandatoryConform>
+          <command name="Start"/>
+        </mandatoryConform>
+        <optionalConform/>
+      </otherwiseConform>
+    </command>
+    <command id="0x02" name="Start">
+      <optionalConform/>
+    </command>
     <command id="0x03" name="Resume">
       <disallowConform/>
     </command>
-    <command id="0x04" name="OperationalCommandResponse"/>
+    <command id="0x04" name="OperationalCommandResponse">
+      <mandatoryConform>
+        <orTerm>
+          <command name="Pause"/>
+          <command name="Stop"/>
+          <command name="Start"/>
+          <command name="Resume"/>
+        </orTerm>
+      </mandatoryConform>
+    </command>
   </commands>
 </cluster>

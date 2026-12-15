@@ -49,6 +49,7 @@ class CodegenTarget:
         cmd = [
             CODEGEN_PY_PATH,
             '--log-level', 'fatal',
+            '--no-format',
             '--generator', self.generator,
             '--output-dir', output_dir,
         ]
