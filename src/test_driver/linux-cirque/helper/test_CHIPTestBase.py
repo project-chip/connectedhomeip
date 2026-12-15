@@ -171,6 +171,23 @@ def _make_handler(stop_event: threading.Event, state: dict):
                 self.wfile.write(body)
                 return
 
+            if self.path.startswith("/404_home_not_found_no_ct"):
+                body = b'{"status": "failed", "error": "home not found"}'
+                self.send_response(404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.startswith("/404_html_route"):
+                body = b"<!doctype html><title>404 Not Found</title>"
+                self.send_response(404)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -245,6 +262,29 @@ class TestCHIPTestBase(unittest.TestCase):
         with self.assertRaises(requests.exceptions.JSONDecodeError) as ctx:
             home.query_api("non_json")
         self.assertIsInstance(ctx.exception, requests.exceptions.RequestException)
+
+    def test_query_api_404_raises_http_error_with_404_status(self):
+        home = self._make_home()
+        with self.assertRaises(requests.exceptions.HTTPError) as ctx:
+            home.query_api("missing_endpoint")
+        self.assertIsNotNone(ctx.exception.response)
+        self.assertEqual(ctx.exception.response.status_code, 404)
+
+    def test_query_api_404_preserves_streamed_error_body(self):
+        home = self._make_home()
+        with self.assertRaises(requests.exceptions.HTTPError) as ctx_json:
+            home.query_api("404_home_not_found_no_ct")
+        self.assertEqual(ctx_json.exception.response.status_code, 404)
+        self.assertEqual(
+            ctx_json.exception.response.json(),
+            {"status": "failed", "error": "home not found"},
+        )
+        self.assertIn("home not found", ctx_json.exception.response.text)
+
+        with self.assertRaises(requests.exceptions.HTTPError) as ctx_html:
+            home.query_api("404_html_route")
+        self.assertEqual(ctx_html.exception.response.status_code, 404)
+        self.assertIn("404 Not Found", ctx_html.exception.response.text)
 
     def test_wait_for_device_output_stalled_headers(self):
         self.state["log_mode"] = "stalled_headers"
@@ -436,6 +476,20 @@ class TestCHIPTestBase(unittest.TestCase):
             home.execute_device_cmd("dev-00000000-xxxx", "echo ok", stream=True, check=True)
         self.assertEqual(self.state["requests"], [])
 
+    def test_execute_device_cmd_forwards_custom_timeout(self):
+        home = self._make_home()
+        self.state["device_cmd_response"] = {"return_code": 0, "output": "ok\n"}
+        with mock.patch.object(self.mod.requests, "get", wraps=self.mod.requests.get) as get_mock:
+            ret = home.execute_device_cmd("dev-00000000-xxxx", "echo ok", timeout=20.0)
+            self.assertEqual(ret, {"return_code": 0, "output": "ok\n"})
+            self.assertEqual(get_mock.call_args.kwargs["timeout"], 20.0)
+            self.assertFalse(get_mock.call_args.kwargs["stream"])
+
+            with home.execute_device_cmd("dev-00000000-xxxx", "echo ok", stream=True, timeout=20.0) as stream_ret:
+                self.assertEqual(stream_ret.json(), {"return_code": 0, "output": "ok\n"})
+            self.assertEqual(get_mock.call_args.kwargs["timeout"], (20.0, None))
+            self.assertTrue(get_mock.call_args.kwargs["stream"])
+
     def test_run_checked_device_cmd_delegates_and_formats_description(self):
         home = self._make_home()
         self.state["device_cmd_response"] = {"return_code": 0, "output": "ok"}
@@ -449,6 +503,81 @@ class TestCHIPTestBase(unittest.TestCase):
         self.assertIn("App launch failed on CHIPEndDevice(dev-0000...)", msg)
         self.assertIn("return_code=1", msg)
         self.assertIn("bad", msg)
+
+    def test_live_pids_filters_zombies_dead_and_missing_proc_entries(self):
+        home = self._make_home()
+        grep_out = (
+            "grep: /proc/22/status: No such file or directory\n"
+            "/proc/12/status:State:\tS (sleeping)\n"
+            "/proc/15/status:State:\tZ (zombie)\n"
+            "/proc/18/status:State:\tR (running)\n"
+            "/proc/19/status:State:\tX (dead)\n"
+        )
+        responses = [{"return_code": "0", "output": "12 15 18 22\n"}, {"return_code": "2", "output": grep_out}]
+        with mock.patch.object(home, "execute_device_cmd", side_effect=responses) as m:
+            self.assertEqual(home._live_pids("dev-00000000-xxxx", "hostapd", "dnsmasq"), ["12", "18"])
+            self.assertEqual([c.args[1] for c in m.call_args_list], [
+                "pidof hostapd dnsmasq",
+                "grep '^State:' /dev/null /proc/12/status /proc/15/status /proc/18/status /proc/22/status",
+            ])
+
+        with mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "1", "output": ""}) as m:
+            self.assertEqual(home._live_pids("dev-00000000-xxxx", "hostapd"), [])
+            m.assert_called_once_with("dev-00000000-xxxx", "pidof hostapd")
+
+    def test_stop_processes_ignores_zombies_and_waits_for_live_exit(self):
+        home = self._make_home()
+        zombie_only = [
+            {"return_code": "0", "output": "15\n"},
+            {"return_code": "0", "output": "/proc/15/status:State:\tZ (zombie)\n"},
+        ]
+        with mock.patch.object(home, "execute_device_cmd", side_effect=zombie_only) as m:
+            home._stop_processes("dev-00000000-xxxx", "hostapd", "dnsmasq")
+            self.assertEqual(m.call_count, 2)
+
+        live_then_zombie = [
+            {"return_code": "0", "output": "12 15\n"},
+            {"return_code": "0", "output": "/proc/12/status:State:\tS (sleeping)\n/proc/15/status:State:\tS (sleeping)\n"},
+            {"return_code": "0", "output": ""},
+            {"return_code": "0", "output": "12 15\n"},
+            {"return_code": "0", "output": "/proc/12/status:State:\tZ (zombie)\n/proc/15/status:State:\tZ (zombie)\n"},
+        ]
+        with mock.patch.object(home, "execute_device_cmd", side_effect=live_then_zombie) as m:
+            home._stop_processes("dev-00000000-xxxx", "hostapd", "dnsmasq")
+            self.assertIn("kill 12 15", [c.args[1] for c in m.call_args_list])
+
+    def test_stop_processes_fails_on_timeout_when_process_stays_live(self):
+        home = self._make_home()
+        with (
+            mock.patch.object(home, "_live_pids", return_value=["42"]),
+            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "0", "output": ""}),
+            mock.patch.object(self.mod.time, "sleep"),
+            self.assertLogs(home.logger, level="ERROR") as logs,
+            self.assertRaises(AssertionError),
+        ):
+            home._stop_processes("dev-00000000-xxxx", "hostapd", timeout_s=0.01)
+        self.assertIn("CHIPEndDevice(dev-0000...)", "\n".join(logs.output))
+
+    def test_kill_existing_wpa_supplicant_falls_back_on_stale_socket(self):
+        home = self._make_home()
+        with (
+            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "0", "output": ""}) as exec_mock,
+            mock.patch.object(home, "_stop_processes") as stop_mock,
+        ):
+            home.kill_existing_wpa_supplicant("dev-00000000-xxxx")
+            exec_mock.assert_called_once()
+            stop_mock.assert_not_called()
+
+        with (
+            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "1", "output": ""}) as exec_mock,
+            mock.patch.object(home, "_stop_processes") as stop_mock,
+        ):
+            home.kill_existing_wpa_supplicant("dev-00000000-xxxx")
+            stop_mock.assert_called_once_with("dev-00000000-xxxx", "wpa_supplicant")
+            self.assertEqual(
+                exec_mock.call_args_list[1],
+                mock.call("dev-00000000-xxxx", "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True),
+            )
 
 
 if __name__ == "__main__":

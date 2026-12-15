@@ -39,6 +39,8 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 41 seconds.
+#     tags: [slow]
 #   run2:
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
@@ -67,7 +69,7 @@ import logging
 import sys
 
 from mobly import asserts
-from TC_DEMTestBase import DEMTestBase
+from support_modules.dem_testbase import DEMTestBase
 
 import matter.clusters as Clusters
 from matter.interaction_model import Status

@@ -25,7 +25,7 @@ namespace chip::app {
 
 /**
  * Usage:
- *    Tag(1): BridgedDeviceManager::DeviceInterfaceId deviceInterfaceId (uint16_t)
+ *    Tag(1): String deviceInterfaceId
  *       The deviceInterfaceId of the bridged device to be removed.
  */
 

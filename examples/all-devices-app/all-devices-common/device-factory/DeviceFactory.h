@@ -30,6 +30,7 @@
 #include <device/types/air-quality-sensor/AirQualitySensor.h>
 #include <device/types/air-quality-sensor/impl/SimulatedAirQualitySensor.h>
 #include <device/types/ambient-context-sensor/impl/LoggingAmbientContextSensor.h>
+#include <device/types/basic-video-player/impl/SimulatedBasicVideoPlayer.h>
 #include <device/types/battery-storage/impl/SimulatedBatteryStorage.h>
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
 #include <device/types/bridged-node/BridgedNode.h>
@@ -37,15 +38,18 @@
 #include <device/types/closure-controller/ClosureController.h>
 #include <device/types/closure/impl/ClosureVariants.h>
 #include <device/types/closure/impl/SimulatedClosure.h>
+#include <device/types/color-dimmer-switch/ColorDimmerSwitch.h>
 #include <device/types/color-temperature-light/impl/LoggingColorTemperatureLight.h>
 #include <device/types/cooktop/impl/LoggingCooktop.h>
 #include <device/types/device-energy-management/EnergyManagement.h>
 #include <device/types/dimmable-light/impl/LoggingDimmableLight.h>
 #include <device/types/dimmable-plug-in-unit/impl/LoggingDimmablePlugInUnit.h>
+#include <device/types/dimmer-switch/DimmerSwitch.h>
 #include <device/types/dishwasher/impl/EmulatedDishwasher.h>
 #include <device/types/doorbell/Doorbell.h>
 #include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
 #include <device/types/electrical-sensor/impl/SimulatedElectricalSensor.h>
+#include <device/types/electrical-surge-protector/impl/SimulatedElectricalSurgeProtector.h>
 #include <device/types/extended-color-light/impl/LoggingExtendedColorLight.h>
 #include <device/types/extractor-hood/impl/LoggingExtractorHood.h>
 #include <device/types/fan/impl/LoggingFan.h>
@@ -94,6 +98,7 @@
 #include <device/types/thread-border-router/impl/SimulatedThreadBorderRouter.h>
 #include <device/types/water-heater/impl/SimulatedWaterHeater.h>
 #include <device/types/water-valve/impl/LoggingWaterValve.h>
+#include <device/types/window-covering-controller/WindowCoveringController.h>
 #include <device/types/window-covering/WindowCoveringVariants.h>
 #include <device/types/window-covering/impl/SimulatedWindowCovering.h>
 #include <devices/Types.h>
@@ -357,20 +362,21 @@ public:
         return mRegistry.find(deviceTypeArg) != mRegistry.end() || mAliases.find(deviceTypeArg) != mAliases.end();
     }
 
-    DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel = "") const
+    DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel = "")
     {
         VerifyOrDie(mContext.has_value());
         static int sBridgedNodeCount = 0;
         sBridgedNodeCount++;
         std::string label = nodeLabel.empty() ? "Bridged Node " + std::to_string(sBridgedNodeCount) : nodeLabel;
         return MakeDevice<BridgedNode, chip::app::DeviceRegistrationEntryOfConcreteType<BridgedNode>>(
-            mContext->timerDelegate, "bridged-node-unique-id-" + std::to_string(sBridgedNodeCount), label);
+            mContext->timerDelegate, mBridgedNodeDelegate, "bridged-node-unique-id-" + std::to_string(sBridgedNodeCount), label);
     }
 
     DeviceRegistrationEntryOfConcreteType<Aggregator> CreateAggregator() const
     {
         VerifyOrDie(mContext.has_value());
-        return MakeDevice<Aggregator, chip::app::DeviceRegistrationEntryOfConcreteType<Aggregator>>(mContext->timerDelegate);
+        return MakeDevice<Aggregator, chip::app::DeviceRegistrationEntryOfConcreteType<Aggregator>>(
+            Aggregator::Config{ .timerDelegate = mContext->timerDelegate, .identifyDelegate = mContext->identifyDelegate });
     }
 
     DeviceRegistrationEntry Create(const std::string & deviceTypeArg, const std::string & nodeLabel = "") const
@@ -406,6 +412,10 @@ private:
     std::optional<Context> mContext;
     std::string mDefaultDevice;
 
+    // Bridged nodes are created on demand and nothing in the app reacts to their
+    // NodeLabel writes, so one default delegate serves all of them.
+    Clusters::BridgedDeviceBasicInformationDelegate mBridgedNodeDelegate;
+
     DeviceFactory()
     {
         // NOTE: context is set in `::Init`, so each lambda checks its
@@ -423,6 +433,7 @@ private:
                     .groupDataProvider = mContext->groupDataProvider,
                     .fabricTable       = mContext->fabricTable,
                     .timerDelegate     = mContext->timerDelegate,
+                    .fanControl        = FanLoad::FanControlConfig::Defaults(),
                 });
             });
         }
@@ -511,6 +522,13 @@ private:
                 return MakeDevice<Clusters::AmbientContextSensing::LoggingAmbientContextSensor>(mContext->timerDelegate);
             });
         }
+        if constexpr (ALL_DEVICES_ENABLE_BASIC_VIDEO_PLAYER)
+        {
+            RegisterCreator("basic-video-player", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedBasicVideoPlayer>(BasicVideoPlayer::Context{ .timerDelegate = mContext->timerDelegate });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_BATTERY_STORAGE)
         {
             RegisterCreator("battery-storage-simulated", [this]() {
@@ -582,6 +600,19 @@ private:
                 return MakeDevice<LoggingOccupancySensor>(mContext->timerDelegate);
             });
         }
+        if constexpr (ALL_DEVICES_ENABLE_COLOR_DIMMER_SWITCH)
+        {
+            RegisterCreator("color-dimmer-switch", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<ColorDimmerSwitch>(ColorDimmerSwitch::Config{
+                    .timerDelegate   = mContext->timerDelegate,
+                    .platformManager = mContext->platformManager,
+                    .bindingTable    = mContext->bindingTable,
+                    .bindingManager  = mContext->bindingManager,
+                    .bindingHandler  = mContext->bindingHandler,
+                });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT)
         {
             RegisterCreator("color-temperature-light", [this]() {
@@ -645,6 +676,19 @@ private:
                         .identifyDelegate  = mContext->identifyDelegate,
                     },
                     LoggingDimmablePlugInUnit::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_DIMMER_SWITCH)
+        {
+            RegisterCreator("dimmer-switch", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<DimmerSwitch>(DimmerSwitch::Config{
+                    .timerDelegate   = mContext->timerDelegate,
+                    .platformManager = mContext->platformManager,
+                    .bindingTable    = mContext->bindingTable,
+                    .bindingManager  = mContext->bindingManager,
+                    .bindingHandler  = mContext->bindingHandler,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DISHWASHER)
@@ -1044,6 +1088,19 @@ private:
             });
             RegisterAlias("electrical-sensor", "electrical-sensor-simulated");
         }
+        if constexpr (ALL_DEVICES_ENABLE_ELECTRICAL_SURGE_PROTECTOR)
+        {
+            RegisterCreator("electrical-surge-protector", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedElectricalSurgeProtector>(SimulatedElectricalSurgeProtector::Context{
+                    .timerDelegate            = mContext->timerDelegate,
+                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    .identifyDelegate         = mContext->identifyDelegate,
+                    .fabricTable              = mContext->fabricTable,
+                    .deviceInfoProvider       = mContext->deviceInfoProvider,
+                });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_EXTRACTOR_HOOD)
         {
             RegisterCreator("extractor-hood", [this]() {
@@ -1053,6 +1110,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                 });
             });
         }
@@ -1078,6 +1136,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanTag, 1),
                 });
             });
@@ -1094,6 +1153,7 @@ private:
                     .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = false,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanNoOnOffTag, 1),
                 });
             });
@@ -1455,6 +1515,22 @@ private:
                 });
             }
             RegisterAlias("window-covering-simulated", "window-covering");
+        }
+
+        if constexpr (ALL_DEVICES_ENABLE_WINDOW_COVERING_CONTROLLER)
+        {
+            RegisterCreator("window-covering-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<WindowCoveringController>(WindowCoveringController::Config{
+                    .bindingTable       = mContext->bindingTable,
+                    .bindingManager     = mContext->bindingManager,
+                    .platformManager    = mContext->platformManager,
+                    .bindingHandler     = mContext->bindingHandler,
+                    .timerDelegate      = mContext->timerDelegate,
+                    .withIdentifyServer = true,
+                    .withIdentifyClient = true,
+                });
+            });
         }
 
         // at least one device type MUST be enabled

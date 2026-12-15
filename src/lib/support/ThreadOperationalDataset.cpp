@@ -191,6 +191,21 @@ bool OperationalDatasetView::IsCommissioned() const
     return Has(ThreadTLV::kPanId) && Has(ThreadTLV::kMasterKey) && Has(ThreadTLV::kExtendedPanId) && Has(ThreadTLV::kChannel);
 }
 
+bool OperationalDatasetView::IsComplete() const
+{
+    static constexpr uint8_t kRequiredTypes[] = {
+        ThreadTLV::kActiveTimestamp, ThreadTLV::kChannel,         ThreadTLV::kChannelMask,
+        ThreadTLV::kExtendedPanId,   ThreadTLV::kMeshLocalPrefix, ThreadTLV::kMasterKey,
+        ThreadTLV::kNetworkName,     ThreadTLV::kPanId,           ThreadTLV::kPSKc,
+        ThreadTLV::kSecurityPolicy,
+    };
+    for (uint8_t type : kRequiredTypes)
+    {
+        VerifyOrReturnValue(Has(type), false);
+    }
+    return true;
+}
+
 CHIP_ERROR OperationalDatasetView::GetActiveTimestamp(uint64_t & aActiveTimestamp) const
 {
     const ThreadTLV * tlv = Locate(ThreadTLV::kActiveTimestamp);

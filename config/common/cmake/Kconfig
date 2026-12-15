@@ -463,6 +463,16 @@ config CHIP_NFC_ONBOARDING_PAYLOAD
 	help
 		Enables sharing onboarding payload in the NFC tag.
 
+config CHIP_NFC_BASED_COMMISSIONING
+	bool "Enable NFC-based commissioning (chip-over-NFC)"
+	depends on !CHIP_NFC_ONBOARDING_PAYLOAD
+	help
+		Enables the NFC Transport Layer (NTL) allowing the device to be commissioned
+		over NFC. Depending on the platform, this may implement the Commissionee
+		(NFC Tag) role, the Commissioner (NFC Reader) role,
+		or both. It replaces sharing the onboarding payload in the NFC tag, so the two
+		options are mutually exclusive.
+
 # Thread network features
 
 if OPENTHREAD
@@ -754,6 +764,15 @@ config CHIP_ENABLE_READ_CLIENT
 	  Enable support for Read Client in the Interaction Model.
 	  This config can be disabled for device types that do not require Read Client functionality.
 	  Disabling this config can save flash and RAM space.
+
+config CHIP_BUILD_CONTROLLER
+	bool "Build the controller (commissioner) part of the SDK"
+	select CHIP_ENABLE_READ_CLIENT
+	help
+	  Builds the controller library (GN argument chip_build_controller) for
+	  applications that commission other Matter nodes and control them.
+	  Requires the Interaction Model read client. Embedded builds leave it
+	  out by default.
 
 # Build system options
 
