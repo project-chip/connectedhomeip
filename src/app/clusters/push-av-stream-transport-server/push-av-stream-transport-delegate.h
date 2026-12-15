@@ -53,6 +53,9 @@ class PushAvStreamTransportServer;
  *
  * The server logs an undo call that does not return Success and makes no further attempt, so the delegate's transport
  * can then differ from CurrentConnections until the next command or reboot for that connection.
+ *
+ * DeallocatePushTransport() is not undone. If storing fails after it succeeds, CurrentConnections keeps the connection
+ * although the delegate no longer has its transport.
  */
 class PushAvStreamTransportDelegate
 {

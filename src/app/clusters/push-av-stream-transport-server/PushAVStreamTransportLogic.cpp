@@ -1630,18 +1630,17 @@ PushAvStreamTransportServerLogic::HandleSetTransportStatus(CommandHandler & hand
             mCurrentConnections = originalConnections; // Revert
             status              = Status::Failure;     // Reflect storage failure
 
-            // Only the transports whose status changed are set back, and TransportStatus has two values, so they all
-            // return to the other one.
-            TransportStatusEnum previousStatus =
+            // Roll back only connections whose status changed. TransportStatusEnum has two values, so every changed
+            // connection returns to previousStatus.
+            const TransportStatusEnum previousStatus =
                 (transportStatus == TransportStatusEnum::kActive) ? TransportStatusEnum::kInactive : TransportStatusEnum::kActive;
             std::vector<uint16_t> changedConnectionIDs;
-            for (auto & transportConnection : mCurrentConnections)
+            for (uint16_t connID : connectionIDList)
             {
-                if (transportConnection.transportStatus == previousStatus &&
-                    std::find(connectionIDList.begin(), connectionIDList.end(), transportConnection.connectionID) !=
-                        connectionIDList.end())
+                const TransportConfigurationStorage * connection = FindStreamTransportConnection(connID);
+                if (connection != nullptr && connection->transportStatus == previousStatus)
                 {
-                    changedConnectionIDs.push_back(transportConnection.connectionID);
+                    changedConnectionIDs.push_back(connID);
                 }
             }
             if (!changedConnectionIDs.empty())

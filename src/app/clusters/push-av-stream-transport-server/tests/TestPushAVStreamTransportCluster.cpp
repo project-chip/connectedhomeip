@@ -397,8 +397,7 @@ public:
     std::vector<std::pair<std::vector<uint16_t>, TransportStatusEnum>> mSetStatusCalls;
 };
 
-// Records the TLS endpoint each modification names and the status each transport was last set to, as a delegate that
-// applies them to running transports holds them.
+// Records ModifyPushTransport TLS endpoints, SetTransportStatus calls, and each connection's latest status.
 class RecordingDelegate : public TestPushAVStreamTransportDelegateImpl
 {
 public:
@@ -416,13 +415,19 @@ public:
         {
             statusByConnection[connectionID] = transportStatus;
         }
-        setStatusCalls.emplace_back(connectionIDList, transportStatus);
+        setStatusCalls.push_back({ connectionIDList, transportStatus });
         return TestPushAVStreamTransportDelegateImpl::SetTransportStatus(connectionIDList, transportStatus);
     }
 
+    struct SetStatusCall
+    {
+        std::vector<uint16_t> connectionIDs;
+        TransportStatusEnum status;
+    };
+
     std::vector<uint16_t> modifiedTLSEndpointIDs;
     std::map<uint16_t, TransportStatusEnum> statusByConnection;
-    std::vector<std::pair<std::vector<uint16_t>, TransportStatusEnum>> setStatusCalls;
+    std::vector<SetStatusCall> setStatusCalls;
 };
 
 class TestTLSClientManagementDelegate : public TLSClientManagementDelegate
@@ -1163,7 +1168,8 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfTransportStatusRestore
     EXPECT_EQ(mockDelegate.statusByConnection[activeID], TransportStatusEnum::kActive);
     EXPECT_EQ(mockDelegate.statusByConnection[inactiveID], TransportStatusEnum::kInactive);
     ASSERT_EQ(mockDelegate.setStatusCalls.size(), (size_t) 2);
-    EXPECT_EQ(mockDelegate.setStatusCalls[1].first, (std::vector<uint16_t>{ inactiveID }));
+    EXPECT_EQ(mockDelegate.setStatusCalls[1].connectionIDs, (std::vector<uint16_t>{ inactiveID }));
+    EXPECT_EQ(mockDelegate.setStatusCalls[1].status, TransportStatusEnum::kInactive);
 }
 
 // The two tests below cover upgrading from firmware that did not count push transports in the ReferenceCount of their
