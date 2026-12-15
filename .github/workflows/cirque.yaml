@@ -662,6 +662,7 @@ jobs:
                         break
                       fi
                       if [[ $attempt -eq 3 ]]; then
+                        echo "Failed to install Android SDK packages after 3 attempts" >&2
                         exit 1
                       fi
                       sleep $((attempt * 30))
