@@ -29,6 +29,7 @@ import jinja2
 
 # Constants for default values
 DEFAULT_TARGET = "linux-x64-all-devices-no-ble-clang-boringssl"
+APP_BINARY_NAME = "all-devices-app"
 
 # Custom --device CLI arguments for device types that require parent/composite topology.
 DEVICE_APP_ARGS: dict[str, str] = {
@@ -49,20 +50,17 @@ RUNNER_EXIT_MARKER = "RUNNER_EXIT_CODE="
 
 def find_executable(directory: str) -> str | None:
     """
-    Look for the first executable file in the target output directory.
+    Look for the all-devices-app binary in the target output directory.
 
     Args:
       directory: The target output directory to search.
 
     Returns:
-      Path to the first executable found in the directory, or None if not found.
+      Path to the APP_BINARY_NAME executable in the directory, or None if it is missing or not executable.
     """
-    if not os.path.isdir(directory):
-        return None
-    for filename in os.listdir(directory):
-        filepath = os.path.join(directory, filename)
-        if os.path.isfile(filepath) and os.access(filepath, os.X_OK):
-            return filepath
+    filepath = os.path.join(directory, APP_BINARY_NAME)
+    if os.path.isfile(filepath) and os.access(filepath, os.X_OK):
+        return filepath
     return None
 
 

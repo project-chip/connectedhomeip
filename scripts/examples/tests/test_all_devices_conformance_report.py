@@ -31,8 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # pylint: disable=wrong-import-position
 from all_devices_conformance_report import (TEST_COMMAND, build_target, clear_stale_results, csv_to_html_report,  # noqa: E402
-                                            discover_devices, generate_csv_summaries, parse_test_logs, record_missing_results,
-                                            run_tests)
+                                            discover_devices, find_executable, generate_csv_summaries, parse_test_logs,
+                                            record_missing_results, run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -238,6 +238,25 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         with mock.patch("all_devices_conformance_report.subprocess.run") as run_mock:
             build_target("linux-x64-all-devices", skip_building=False, app_path="/path/to/all-devices-app")
         run_mock.assert_not_called()
+
+    def test_find_executable_returns_app_binary_by_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            self.assertIsNone(find_executable(str(tmp_path / "missing")))
+
+            # Other executables in the build output directory must not be picked up.
+            for name in ("a-helper", "chip-tool", "zz-other"):
+                (tmp_path / name).write_text("", encoding="utf-8")
+                (tmp_path / name).chmod(0o755)
+            self.assertIsNone(find_executable(str(tmp_path)))
+
+            app = tmp_path / "all-devices-app"
+            app.write_text("", encoding="utf-8")
+            app.chmod(0o644)
+            self.assertIsNone(find_executable(str(tmp_path)))
+
+            app.chmod(0o755)
+            self.assertEqual(find_executable(str(tmp_path)), str(app))
 
     def test_clear_stale_results_removes_only_top_level_logs_and_csvs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
