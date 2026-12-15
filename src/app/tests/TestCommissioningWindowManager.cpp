@@ -709,6 +709,33 @@ TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnl
 
     ResetDirtyFlags();
 }
+
+// A window keeps no publish id after cancelling that publish: opening a window cancels a publish
+// still running from before, also when the new window does not publish (DNS-SD only), and closing a
+// window clears the id of the publish it cancels.
+TEST_F(TestCommissioningWindowManager, CancelledWiFiPAFPublishLeavesNoPublishId)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    chip::Testing::CommissioningWindowManagerTestAccess access(&commissionMgr);
+    constexpr uint32_t kOldPublishId = 5;
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_TRUE(access.IsWiFiPAF());
+    access.SetPublishId(kOldPublishId);
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow(commissionMgr.MaxCommissioningTimeout(),
+                                                              CommissioningWindowAdvertisement::kDnssdOnly));
+    ASSERT_FALSE(access.IsWiFiPAF());
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+    commissionMgr.CloseCommissioningWindow();
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_TRUE(access.IsWiFiPAF());
+    access.SetPublishId(kOldPublishId);
+    commissionMgr.CloseCommissioningWindow();
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+
+    ResetDirtyFlags();
+}
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 
 TEST_F(TestCommissioningWindowManager, RevokeCommissioningClearsPASESession)
