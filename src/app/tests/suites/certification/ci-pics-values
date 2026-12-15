@@ -3214,6 +3214,31 @@ MTRID.S.A0002=1
 MTRID.S.A0003=1
 MTRID.S.A0004=1
 
+# Commodity Price
+#Server
+SEPR.S=1
+
+#Features
+SEPR.S.F00=1
+
+#Attributes
+SEPR.S.A0000=1
+SEPR.S.A0001=1
+SEPR.S.A0002=1
+SEPR.S.A0003=1
+
+#Commands
+#Received
+SEPR.S.C00.Rsp=1
+SEPR.S.C02.Rsp=1
+
+#Generated
+SEPR.S.C01.Tx=1
+SEPR.S.C03.Tx=1
+
+#Events
+SEPR.S.E00=1
+
 # WebRTC Transport Provider Cluster
 # Server
 WEBRTCP.S=1
