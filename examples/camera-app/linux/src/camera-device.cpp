@@ -24,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <gst/app/gstappsink.h>
@@ -578,6 +579,117 @@ static GstFlowReturn OnNewAudioSampleFromAppSink(GstAppSink * appsink, gpointer 
 static void DestroyAudioAppSinkContext(gpointer user_data)
 {
     delete static_cast<AudioAppSinkContext *>(user_data);
+}
+
+void LogAudioPipelineBusMessages(GstElement * pipeline)
+{
+    GstBus * bus = gst_element_get_bus(pipeline);
+    VerifyOrReturn(bus != nullptr);
+    auto unrefBus = ScopeExit([bus]() { gst_object_unref(bus); });
+
+    const auto filter = static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING);
+    while (GstMessage * msg = gst_bus_pop_filtered(bus, filter))
+    {
+        GError * err      = nullptr;
+        gchar * debugInfo = nullptr;
+        const char * kind = "warning";
+
+        if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR)
+        {
+            kind = "error";
+            gst_message_parse_error(msg, &err, &debugInfo);
+        }
+        else
+        {
+            gst_message_parse_warning(msg, &err, &debugInfo);
+        }
+
+        const gchar * srcName = (GST_MESSAGE_SRC(msg) != nullptr) ? GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)) : nullptr;
+        const gchar * message = (err != nullptr) ? err->message : nullptr;
+        ChipLogError(Camera, "Audio pipeline %s (%s): %s", kind, StringOrNullMarker(srcName), StringOrNullMarker(message));
+
+        if (debugInfo != nullptr)
+        {
+            ChipLogDetail(Camera, "Audio pipeline debug: %s", debugInfo);
+        }
+
+        g_clear_error(&err);
+        g_free(debugInfo);
+        gst_message_unref(msg);
+    }
+}
+
+// autoaudiosrc installs a fake placeholder child ("fake-auto-audio-src", backed by audiotestsrc
+// or fakesrc) when no real audio capture backend opens during NULL -> READY.
+bool HasFakeAudioSourceFallback(GstElement * pipeline)
+{
+    GstElement * source = gst_bin_get_by_name(GST_BIN(pipeline), "source");
+    VerifyOrReturnValue(source != nullptr, false);
+    auto unrefSource = ScopeExit([source]() { gst_object_unref(source); });
+
+    VerifyOrReturnValue(GST_IS_BIN(source), false);
+
+    GstIterator * iter = gst_bin_iterate_elements(GST_BIN(source));
+    VerifyOrReturnValue(iter != nullptr, true);
+    auto freeIter = ScopeExit([iter]() { gst_iterator_free(iter); });
+
+    GValue item         = G_VALUE_INIT;
+    auto unsetItem      = ScopeExit([&item]() {
+        if (G_IS_VALUE(&item))
+        {
+            g_value_unset(&item);
+        }
+    });
+    bool hasRealCapture = false;
+    bool done           = false;
+
+    while (!done)
+    {
+        switch (gst_iterator_next(iter, &item))
+        {
+        case GST_ITERATOR_OK: {
+            gpointer obj = g_value_get_object(&item);
+            if (obj == nullptr || !GST_IS_ELEMENT(obj))
+            {
+                g_value_reset(&item);
+                continue;
+            }
+
+            GstElement * child          = GST_ELEMENT_CAST(obj);
+            const gchar * childName     = GST_OBJECT_NAME(child);
+            GstElementFactory * factory = gst_element_get_factory(child);
+            const gchar * factoryName   = (factory != nullptr) ? gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)) : nullptr;
+
+            const bool isFakeName = (childName != nullptr && strcmp(childName, "fake-auto-audio-src") == 0);
+            const bool isFakeFactory =
+                (factoryName != nullptr && (strcmp(factoryName, "audiotestsrc") == 0 || strcmp(factoryName, "fakesrc") == 0));
+
+            if (isFakeName || isFakeFactory)
+            {
+                ChipLogError(Camera, "Audio source auto-detection fell back to fake element '%s' (%s)",
+                             StringOrNullMarker(childName), StringOrNullMarker(factoryName));
+                return true;
+            }
+
+            ChipLogProgress(Camera, "Audio pipeline selected source '%s' (%s)", StringOrNullMarker(childName),
+                            StringOrNullMarker(factoryName));
+            hasRealCapture = true;
+            g_value_reset(&item);
+            break;
+        }
+        case GST_ITERATOR_RESYNC:
+            gst_iterator_resync(iter);
+            hasRealCapture = false;
+            break;
+        case GST_ITERATOR_ERROR:
+            return true;
+        case GST_ITERATOR_DONE:
+            done = true;
+            break;
+        }
+    }
+
+    return !hasRealCapture;
 }
 
 } // namespace
@@ -1422,20 +1534,29 @@ CameraError CameraDevice::DetachStreamBranch(GstElement * branchBin, CameraError
 GstElement * CameraDevice::CreateAudioPipeline(const std::string & device, int channels, int sampleRate, int bitRate,
                                                CameraError & error)
 {
-    // Pipeline: source → capsfilter → audioconvert → audioresample → opusenc → appsink
+    // Pipeline: source -> audioconvert -> audioresample -> capsfilter -> opusenc -> appsink
     GstElement * pipeline = gst_pipeline_new("audio-pipeline");
     GstElement * source   = nullptr;
 
     if (LinuxDeviceOptions::GetInstance().cameraTestAudiosrc)
     {
         source = gst_element_factory_make("audiotestsrc", "source");
-        g_object_set(source, "wave", 0, "is-live", TRUE, nullptr); // beep 0
-        ChipLogProgress(Camera, "Audio piepline: using test audio source");
+        if (source != nullptr)
+        {
+            g_object_set(source, "wave", 0, "is-live", TRUE, nullptr); // beep 0
+        }
+        ChipLogProgress(Camera, "Audio pipeline: using test audio source");
     }
     else
     {
-        source = gst_element_factory_make("pulsesrc", "source");
-        // g_object_set(source, "device", device.c_str(), nullptr);
+        for (const char * factoryName : { "autoaudiosrc", "pulsesrc", "alsasrc" })
+        {
+            source = gst_element_factory_make(factoryName, "source");
+            if (source != nullptr)
+            {
+                break;
+            }
+        }
     }
 
     GstElement * acaps   = gst_element_factory_make("capsfilter", "acaps");
@@ -1464,7 +1585,7 @@ GstElement * CameraDevice::CreateAudioPipeline(const std::string & device, int c
         return nullptr;
     }
 
-    // Create GstCaps for the audio source
+    // Create GstCaps for the audio format expected by opusenc (placed after audioconvert/audioresample)
     GstCaps * caps = gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "S16LE", "rate", G_TYPE_INT, sampleRate,
                                          "channels", G_TYPE_INT, channels, nullptr);
     g_object_set(acaps, "caps", caps, nullptr);
@@ -1475,13 +1596,13 @@ GstElement * CameraDevice::CreateAudioPipeline(const std::string & device, int c
 
     // Emit samples to your appsink callback (DistributeAudio → packetizer)
     g_object_set(appsink, "emit-signals", TRUE, nullptr);
-    g_object_set(source, "do-timestamp", TRUE, nullptr);
 
     // Build and link
-    gst_bin_add_many(GST_BIN(pipeline), source, acaps, aconv, ares, opusenc, appsink, nullptr);
-    if (!gst_element_link_many(source, acaps, aconv, ares, opusenc, appsink, nullptr))
+    gst_bin_add_many(GST_BIN(pipeline), source, aconv, ares, acaps, opusenc, appsink, nullptr);
+    if (!gst_element_link_many(source, aconv, ares, acaps, opusenc, appsink, nullptr))
     {
         ChipLogError(Camera, "CreateAudioPipeline: link failed");
+        gst_object_unref(pipeline);
         error = CameraError::ERROR_INIT_FAILED;
         return nullptr;
     }
@@ -1926,9 +2047,39 @@ CameraError CameraDevice::StartAudioStream(uint16_t streamID)
         return CameraError::ERROR_AUDIO_STREAM_START_FAILED;
     }
 
+    auto cleanupPipeline = ScopeExit([audioPipeline, it]() {
+        LogAudioPipelineBusMessages(audioPipeline);
+        gst_element_set_state(audioPipeline, GST_STATE_NULL);
+        gst_object_unref(audioPipeline);
+        it->audioContext = nullptr;
+    });
+
+    // Move to READY first so autoaudiosrc probes audio backends before PLAYING can emit frames.
+    GstStateChangeReturn readyResult = gst_element_set_state(audioPipeline, GST_STATE_READY);
+    if (readyResult == GST_STATE_CHANGE_ASYNC)
+    {
+        GstState readyState = GST_STATE_NULL;
+        readyResult         = gst_element_get_state(audioPipeline, &readyState, nullptr, 5 * GST_SECOND);
+        if (readyState < GST_STATE_READY)
+        {
+            readyResult = GST_STATE_CHANGE_FAILURE;
+        }
+    }
+    if (readyResult == GST_STATE_CHANGE_FAILURE)
+    {
+        ChipLogError(Camera, "Failed to ready audio pipeline.");
+        return CameraError::ERROR_AUDIO_STREAM_START_FAILED;
+    }
+
+    if (!LinuxDeviceOptions::GetInstance().cameraTestAudiosrc && HasFakeAudioSourceFallback(audioPipeline))
+    {
+        ChipLogError(Camera, "Audio pipeline failed to open a real audio capture device.");
+        return CameraError::ERROR_AUDIO_STREAM_START_FAILED;
+    }
+
     // Get the appsink and set up callback
     GstElement * appsink = gst_bin_get_by_name(GST_BIN(audioPipeline), "appsink");
-    if (appsink)
+    if (appsink != nullptr)
     {
         AudioAppSinkContext * context = new AudioAppSinkContext{ this, streamID };
         GstAppSinkCallbacks callbacks = { nullptr, nullptr, OnNewAudioSampleFromAppSink };
@@ -1941,27 +2092,23 @@ CameraError CameraDevice::StartAudioStream(uint16_t streamID)
     if (result == GST_STATE_CHANGE_FAILURE)
     {
         ChipLogError(Camera, "Failed to start audio pipeline.");
-        gst_object_unref(audioPipeline);
-        it->audioContext = nullptr;
         return CameraError::ERROR_AUDIO_STREAM_START_FAILED;
     }
-
-    ChipLogProgress(Camera, "Audio Pipeline reached playing state");
 
     // Wait for the pipeline to reach the PLAYING state
-    GstState state;
-    gst_element_get_state(audioPipeline, &state, nullptr, 5 * GST_SECOND);
-    if (state != GST_STATE_PLAYING)
+    GstState state                   = GST_STATE_NULL;
+    GstStateChangeReturn stateResult = gst_element_get_state(audioPipeline, &state, nullptr, 5 * GST_SECOND);
+    if (stateResult == GST_STATE_CHANGE_FAILURE || state != GST_STATE_PLAYING)
     {
-        ChipLogError(Camera, "Audio pipeline did not reach PLAYING state.");
-        gst_element_set_state(audioPipeline, GST_STATE_NULL);
-        gst_object_unref(audioPipeline);
-        it->audioContext = nullptr;
+        ChipLogError(Camera, "Audio pipeline did not reach PLAYING state (result=%d, state=%d).", stateResult, state);
         return CameraError::ERROR_AUDIO_STREAM_START_FAILED;
     }
+
+    ChipLogProgress(Camera, "Audio pipeline reached PLAYING state");
 
     // Store in stream context
     it->audioContext = audioPipeline;
+    cleanupPipeline.release();
 
     // Start the audio playback pipeline
     if (LinuxDeviceOptions::GetInstance().cameraAudioPlayback)

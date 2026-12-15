@@ -326,6 +326,10 @@ public:
     /**
      *  @brief Callback into the delegate once persistent attributes managed by
      *  the Cluster have been loaded from Storage.
+     *
+     *  Startup() does not invoke OnAttributeChanged() for loaded values;
+     *  delegates should push restored attribute values to hardware in this
+     *  callback.
      */
     virtual CHIP_ERROR PersistentAttributesLoadedCallback() = 0;
 
@@ -386,6 +390,42 @@ enum class OptionalAttribute : uint32_t
 class CameraAVStreamManagementCluster : public DefaultServerCluster
 {
 public:
+    /**
+     * Initial attribute values (used as defaults when no persisted value exists in storage).
+     *
+     * Startup() validates defaults for enabled features (`viewport` under Feature::kVideo,
+     * `imageRotation` under OptionalAttribute::kImageRotation, and speaker/microphone
+     * min/max/volume levels under Feature::kSpeaker and Feature::kAudio). Callers with
+     * Feature::kVideo enabled must populate a valid `viewport`.
+     */
+    struct DefaultAttributeValues
+    {
+        uint16_t currentFrameRate                         = 0;
+        bool hdrModeEnabled                               = false;
+        bool softRecordingPrivacyModeEnabled              = false;
+        bool softLivestreamPrivacyModeEnabled             = false;
+        bool hardPrivacyModeOn                            = false;
+        TriStateAutoEnum nightVision                      = TriStateAutoEnum::kOn;
+        TriStateAutoEnum nightVisionIllum                 = TriStateAutoEnum::kOn;
+        Globals::Structs::ViewportStruct::Type viewport   = { 0, 0, 0, 0 };
+        bool speakerMuted                                 = false;
+        uint8_t speakerVolumeLevel                        = 0;
+        uint8_t speakerMaxLevel                           = kMaxSpeakerLevel;
+        uint8_t speakerMinLevel                           = 0;
+        bool microphoneMuted                              = false;
+        uint8_t microphoneVolumeLevel                     = 0;
+        uint8_t microphoneMaxLevel                        = kMaxMicrophoneLevel;
+        uint8_t microphoneMinLevel                        = 0;
+        bool microphoneAGCEnabled                         = false;
+        uint16_t imageRotation                            = 0;
+        bool imageFlipHorizontal                          = false;
+        bool imageFlipVertical                            = false;
+        bool localVideoRecordingEnabled                   = false;
+        bool localSnapshotRecordingEnabled                = false;
+        bool statusLightEnabled                           = false;
+        Globals::ThreeLevelAutoEnum statusLightBrightness = Globals::ThreeLevelAutoEnum::kMedium;
+    };
+
     struct InitArguments
     {
         /**
@@ -448,11 +488,16 @@ public:
 
         /** Indicates the priority ranking of the available streams. */
         std::vector<Globals::StreamUsageEnum> streamUsagePriorities;
+
+        /** Initial attribute values (used as defaults when no persisted value exists in storage). */
+        DefaultAttributeValues defaultAttributeValues = {};
     };
 
     /**
-     * @brief Creates a Camera AV Stream Management cluster instance. The Init() function needs to be called for this instance
-     * to be registered and called by the interaction model at the appropriate times.
+     * @brief Creates a Camera AV Stream Management cluster instance.
+     *
+     * Configuration validation and loading of persisted attributes happen in Startup() when the
+     * cluster is registered with the data model provider.
      *
      * @param aArgs                             Initialization arguments.
      *                                          Note: The caller must ensure that resources referenced in aArgs (like the delegate)
@@ -463,16 +508,9 @@ public:
 
     ~CameraAVStreamManagementCluster() override;
 
-    /**
-     * @brief Initialise the Camera AV Stream Management server instance.
-     * This function must be called after defining an CameraAVStreamManagementCluster class object.
-     * @return Returns an error if the given endpoint and cluster ID have not been enabled in zap or if the
-     * CommandHandler or AttributeHandler registration fails, else returns CHIP_NO_ERROR.
-     * This method also checks if the feature setting is valid, if invalid it will return CHIP_ERROR_INVALID_ARGUMENT.
-     */
-    CHIP_ERROR Init();
-
     // Server cluster implementation
+    CHIP_ERROR Startup(ServerClusterContext & context) override;
+
     DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                 AttributeValueEncoder & encoder) override;
 
@@ -777,13 +815,14 @@ private:
     {
         if (currentValue != newValue)
         {
-            currentValue = newValue;
-            auto path    = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, attributeId);
             if (shouldPersist)
             {
+                VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
+                auto path = ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, attributeId);
                 ReturnErrorOnFailure(mContext->attributeStorage.WriteValue(
-                    path, ByteSpan(reinterpret_cast<const uint8_t *>(&currentValue), sizeof(currentValue))));
+                    path, ByteSpan(reinterpret_cast<const uint8_t *>(&newValue), sizeof(newValue))));
             }
+            currentValue = newValue;
             mDelegate.OnAttributeChanged(attributeId);
             NotifyAttributeChanged(attributeId);
         }
@@ -859,6 +898,10 @@ private:
     }
 
     bool IsBitDepthValid(uint8_t bitDepth) { return (bitDepth == 8 || bitDepth == 16 || bitDepth == 24 || bitDepth == 32); }
+
+    bool IsValidViewport(const Globals::Structs::ViewportStruct::Type & aViewport) const;
+
+    CHIP_ERROR ValidateConfiguration() const;
 
     /**
      * Helper function that loads all the persistent attributes from the KVS.
