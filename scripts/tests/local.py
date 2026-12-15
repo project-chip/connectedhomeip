@@ -96,11 +96,13 @@ def get_coverage_default(coverage: bool | None) -> bool:
         return False
 
 
-def _get_variants(coverage: bool | None):
+def _get_variants(coverage: bool | None, ble: bool = False):
     """
     compute the build variant suffixes for the given options
     """
-    variants = ["no-ble", "clang", "boringssl"]
+    variants = ["clang", "boringssl"]
+    if not ble:
+        variants.insert(0, "no-ble")
 
     config = configparser.ConfigParser()
     config["OPTIONS"] = {}
@@ -238,28 +240,10 @@ def _get_targets(coverage: bool | None) -> list[ApplicationTarget]:
     targets.append(
         ApplicationTarget(
             kind=SubprocessKind.APP,
-            env_key="AIR_PURIFIER_APP",
-            cli_key="air-purifier",
-            target=f"{target_prefix}-air-purifier-{suffix}",
-            binary="chip-air-purifier-app",
-        )
-    )
-    targets.append(
-        ApplicationTarget(
-            kind=SubprocessKind.APP,
             env_key="CHIP_MICROWAVE_OVEN_APP",
             cli_key="microwave-oven",
             target=f"{target_prefix}-microwave-oven-{suffix}",
             binary="chip-microwave-oven-app",
-        )
-    )
-    targets.append(
-        ApplicationTarget(
-            kind=SubprocessKind.APP,
-            env_key="CHIP_RVC_APP",
-            cli_key="rvc",
-            target=f"{target_prefix}-rvc-{suffix}",
-            binary="chip-rvc-app",
         )
     )
     targets.append(
@@ -388,6 +372,16 @@ def _get_targets(coverage: bool | None) -> list[ApplicationTarget]:
             env_key="ALL_DEVICES_APP",
             cli_key="all-devices",
             target=f"{target_prefix}-all-devices-{suffix}",
+            binary="all-devices-app"
+        )
+    )
+
+    targets.append(
+        ApplicationTarget(
+            kind=SubprocessKind.APP,
+            env_key="ALL_DEVICES_BLE_WIFI_APP",
+            cli_key="all-devices-ble-wifi",
+            target=f"{target_prefix}-all-devices-{_get_variants(coverage, ble=True)}",
             binary="all-devices-app"
         )
     )
@@ -975,18 +969,13 @@ def python_tests(
         # wrap around so we get a good LLVM_PROFILE_FILE
         runner = BinaryRunner.COVERAGE
 
-    def as_runner(path):
-        return _maybe_with_runner(os.path.basename(path), path, runner)
-
     # create an env file
     override_binaries = dict(override_binary_path or [])
 
     with open("./out/test_env.yaml", "w") as f:
         for target in _get_targets(coverage):
-            if target.env_key in override_binaries:
-                run_path = as_runner(override_binaries[target.env_key])
-            else:
-                run_path = as_runner(f"out/{target.target}/{target.binary}")
+            path = override_binaries.get(target.env_key, f"out/{target.target}/{target.binary}")
+            run_path = _maybe_with_runner(target.env_key, path, runner)
             f.write(f"{target.env_key}: {run_path}\n")
 
         # PushAV is special

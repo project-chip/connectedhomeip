@@ -192,12 +192,16 @@ void WebrtcTransport::Start()
 
 void WebrtcTransport::Stop()
 {
-    std::lock_guard<std::mutex> lock(mTrackStatusLock);
+    ClearLocalTracks();
     if (mPeerConnection != nullptr)
     {
         mPeerConnection->Close();
     }
+}
 
+void WebrtcTransport::ClearLocalTracks()
+{
+    std::lock_guard<std::mutex> lock(mTrackStatusLock);
     mLocalVideoTrack = nullptr;
     mLocalAudioTrack = nullptr;
 }
@@ -246,13 +250,13 @@ void WebrtcTransport::OnLocalDescription(const std::string & sdp, SDPType type)
 
 bool WebrtcTransport::ClosePeerConnection()
 {
-    std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mPeerConnection == nullptr)
+    ClearLocalTracks();
+    std::shared_ptr<WebRTCPeerConnection> peerConnection = std::move(mPeerConnection);
+    if (peerConnection == nullptr)
     {
         return false;
     }
-    mPeerConnection->Close();
-    mPeerConnection.reset();
+    peerConnection->Close();
 
     return true;
 }

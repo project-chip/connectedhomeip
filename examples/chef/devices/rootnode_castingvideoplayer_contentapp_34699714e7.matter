@@ -239,7 +239,7 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
-enum SemanticTagNamespaceId : enum8 {
+enum SemanticTagNamespaceID : enum8 {
   kCompassDirection = 2;
   kCompassLocation = 3;
   kDirection = 4;
@@ -249,7 +249,7 @@ enum SemanticTagNamespaceId : enum8 {
   kPosition = 8;
   kElectricalMeasurement = 10;
   kCommodityTariffChronology = 11;
-  kCommodityTariffDirection = 13;
+  kCommodityTariffCommodity = 13;
   kLaundry = 14;
   kPowerSource = 15;
   kCommonArea = 16;
@@ -2960,8 +2960,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 3;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap default = 3;
+    callback attribute clusterRevision;
 
     handle command ChangeChannel;
     handle command ChangeChannelByNumber;
@@ -2983,18 +2983,18 @@ endpoint 1 {
 
   server cluster MediaPlayback {
     emits event StateChanged;
-    persist  attribute currentState default = 0x00;
-    ram      attribute startTime default = 0x00;
-    ram      attribute duration default = 0;
+    callback attribute currentState default = 0x00;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed default = 1;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart;
+    callback attribute playbackSpeed default = 1;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 3;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 3;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;
@@ -3120,8 +3120,8 @@ endpoint 2 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 3;
-    ram      attribute clusterRevision default = 2;
+    callback attribute featureMap default = 3;
+    callback attribute clusterRevision;
 
     handle command ChangeChannel;
     handle command ChangeChannelByNumber;
@@ -3143,18 +3143,18 @@ endpoint 2 {
 
   server cluster MediaPlayback {
     emits event StateChanged;
-    ram      attribute currentState;
-    ram      attribute startTime;
-    ram      attribute duration;
+    callback attribute currentState;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed default = 0;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart;
+    callback attribute playbackSpeed default = 0;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 3;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 3;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;

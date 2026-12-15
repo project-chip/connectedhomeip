@@ -32,16 +32,16 @@ std::optional<CHIP_ERROR> RemoveBridgedDeviceOOBAccessor::HandleAction(CharSpan 
         return std::nullopt;
     }
 
-    TLV::TLVReader reader;
+    TLV::ContiguousBufferTLVReader reader;
     reader.Init(tlvData);
     ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
 
     TLV::TLVType outerType;
     ReturnErrorOnFailure(reader.EnterContainer(outerType));
 
-    BridgedDeviceManager::DeviceInterfaceId deviceInterfaceId = 0;
-    bool hasDeviceInterfaceId                                 = false;
-    CHIP_ERROR err                                            = CHIP_NO_ERROR;
+    CharSpan deviceInterfaceIdView;
+    bool hasDeviceInterfaceId = false;
+    CHIP_ERROR err            = CHIP_NO_ERROR;
     while ((err = reader.Next()) == CHIP_NO_ERROR)
     {
         TLV::Tag tag = reader.GetTag();
@@ -52,7 +52,7 @@ std::optional<CHIP_ERROR> RemoveBridgedDeviceOOBAccessor::HandleAction(CharSpan 
         switch (TLV::TagNumFromTag(tag))
         {
         case 1:
-            ReturnErrorOnFailure(reader.Get(deviceInterfaceId));
+            ReturnErrorOnFailure(reader.GetStringView(deviceInterfaceIdView));
             hasDeviceInterfaceId = true;
             break;
         default:
@@ -61,11 +61,12 @@ std::optional<CHIP_ERROR> RemoveBridgedDeviceOOBAccessor::HandleAction(CharSpan 
     }
     VerifyOrReturnError(err == CHIP_END_OF_TLV, err);
     ReturnErrorOnFailure(reader.ExitContainer(outerType));
-    VerifyOrReturnError(hasDeviceInterfaceId, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(hasDeviceInterfaceId && !deviceInterfaceIdView.empty(), CHIP_ERROR_INVALID_ARGUMENT);
 
+    BridgedDeviceManager::DeviceInterfaceId deviceInterfaceId(deviceInterfaceIdView.data(), deviceInterfaceIdView.size());
     VerifyOrReturnError(mBridgedDeviceManager.GetDevice(deviceInterfaceId) != nullptr, CHIP_ERROR_NOT_FOUND);
     mBridgedDeviceManager.RemoveDevice(deviceInterfaceId);
-    ChipLogProgress(AppServer, "Removed bridged device with id: %u", deviceInterfaceId);
+    ChipLogProgress(AppServer, "Removed bridged device with id: %s", deviceInterfaceId.c_str());
     return CHIP_NO_ERROR;
 }
 

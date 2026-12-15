@@ -35,7 +35,8 @@ def XmlToIdl(what: str | list[str]) -> Idl:
 
     sources = []
     for idx, txt in enumerate(what):
-        sources.append(ParseSource(source=io.StringIO(txt), name=(f"Input {idx + 1}")))
+        sources.append(ParseSource(
+            source=io.StringIO(txt), name=(f"Input {idx + 1}")))
 
     return ParseXmls(sources, include_meta_data=False)
 
@@ -512,6 +513,46 @@ class TestXmlParser(unittest.TestCase):
                                              qualities=AttributeQuality.READABLE,
                                              readacl=AccessPrivilege.VIEW,
                                              writeacl=AccessPrivilege.OPERATE)])]))
+
+    def testQualitiesWithoutIdlRepresentation(self):
+        # Struct field and command qualities that the IDL cannot express are
+        # accepted without an unhandled-tag warning.
+        with self.assertNoLogs(level='WARNING'):
+            idl = XmlToIdl('''<?xml version="1.0"?>
+                <configurator>
+                  <struct name="SomeStruct">
+                    <cluster code="10" />
+                    <item fieldId="0" name="Label" type="char_string" length="64">
+                      <quality persistence="fixed"/>
+                    </item>
+                  </struct>
+                  <cluster>
+                    <name>Test</name>
+                    <code>10</code>
+                    <command source="client" code="1" name="SendLargeData" response="DefaultSuccess">
+                      <quality largeMessage="true"/>
+                      <arg name="data" type="long_octet_string" />
+                    </command>
+                  </cluster>
+                </configurator>
+            ''')
+        self.assertEqual(idl,
+                         Idl(clusters=[
+                             Cluster(name='Test', code=10,
+                                     structs=[
+                                         Struct(name='SendLargeDataRequest',
+                                                fields=[Field(data_type=DataType(name='long_octet_string'),
+                                                              code=0, name='data')],
+                                                tag=StructTag.REQUEST),
+                                         Struct(name='SomeStruct',
+                                                fields=[Field(data_type=DataType(name='char_string', max_length=64),
+                                                              code=0, name='Label')]),
+                                     ],
+                                     commands=[
+                                         Command(name='SendLargeData', code=1,
+                                                 input_param='SendLargeDataRequest', output_param='DefaultSuccess')
+                                     ])
+                         ]))
 
     def testSkipsNotProcessedFields(self):
         # Zap has extra fields that are generally not processed
