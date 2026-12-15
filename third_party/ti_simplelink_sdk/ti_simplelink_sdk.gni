@@ -28,8 +28,7 @@ import("${dir_pw_build}/python.gni")
 
 import("ti_simplelink_board.gni")
 
-if(ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc32xx" ||
-   ti_simplelink_device_family == "cc27xx") {
+if(ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc32xx") {
   import("${mbedtls_root}/mbedtls.gni")
 }
 
@@ -48,9 +47,6 @@ declare_args() {
     ti_simplelink_sdk_root =
         "${chip_root}/third_party/ti_simplelink_sdk/repo_cc35xx"
     ti_simplelink_wifi_toolbox_root = ""
-  } else if (ti_simplelink_device_family == "cc27xx") {
-    ti_simplelink_sdk_root =
-        "${chip_root}/third_party/ti_simplelink_sdk/repo_cc23xx_cc27xx"
   }
 
   ti_sysconfig_root = ""
@@ -211,33 +207,8 @@ template("ti_sysconfig") {
     ]
   }
 
-  config("cc27xx_${target_name}_config") {
-    ldflags = [
-      "-nostartfiles",
-      "-fno-exceptions",
-      "-fno-unwind-tables",
-      "-znoexecstack",
-    ]
-    cflags = [ "-Wno-sign-compare" ]
-    defines = [
-      "CC23X0",
-    ]
-    if(ti_simplelink_board == "LP_EM_CC2745R10_Q1"){
-      defines += ["DeviceFamily_CC27XXX10"]
-    } else if (ti_simplelink_board == "LP_EM_CC2755P20"){
-      defines += ["DeviceFamily_CC27XXX20"]
-    }
-  }
-
   config("${target_name}_config") {
     include_dirs = []
-
-    # temporary workaround to find ble_cs.h in the Matter repo
-    if(ti_simplelink_device_family == "cc27xx") {
-      include_dirs += [
-        "${chip_root}/src/platform/ti/cc27xx",
-      ]
-    }
 
     include_dirs += [
       output_dir,
@@ -356,15 +327,9 @@ template("ti_simplelink_sdk") {
   assert(ti_simplelink_sdk_root != "",
          "ti_simplelink_sdk_root must be specified")
 
-  if (ti_simplelink_device_family == "cc13x4_26x4" ||
-      ti_simplelink_device_family == "cc27xx") {
-    if (ti_simplelink_device_family == "cc13x4_26x4") {
-      driverlibDir = "bin"
-      driverlibExt = "lib"
-    } else if (ti_simplelink_device_family == "cc27xx") {
-      driverlibDir = "lib"
-      driverlibExt = "a"
-    }
+  if (ti_simplelink_device_family == "cc13x4_26x4") {
+    driverlibDir = "bin"
+    driverlibExt = "lib"
 
     action("build_external_library") {
       script = "${ti_simplelink_sdk_build_root}/run_sdk_drivers_gen.py"
@@ -385,30 +350,6 @@ template("ti_simplelink_sdk") {
         "--dest-path",
         rebase_path(target_gen_dir),
       ]
-
-      if (ti_simplelink_device_family == "cc27xx" && ti_simplelink_board == "LP_EM_CC2745R10_Q1") {
-
-        outputs += [ "${target_gen_dir}/secure_drivers_cc27xxx10.a" , "${target_gen_dir}/hsmddk_cc27xxx10_its.a" ]
-
-        args += [
-            "--src-path-hsm",
-         "/source/third_party/hsmddk/lib/gcc/m33f/hsmddk_cc27xxx10_its.a",
-          "--secure-src-file",
-          "/source/ti/drivers/secure/lib/gcc/${ti_simplelink_isa}/secure_drivers_cc27xxx10.a",
-          "--secure-dest-path",
-          rebase_path(target_gen_dir),
-        ]
-      } else if (ti_simplelink_device_family == "cc27xx" && ti_simplelink_board == "LP_EM_CC2755P20") {
-        outputs += [ "${target_gen_dir}/secure_drivers_cc27xxx20.a" , "${target_gen_dir}/hsmddk_cc27xxx20_its.a" ]
-         args += [
-            "--src-path-hsm",
-         "/source/third_party/hsmddk/lib/gcc/m33f/hsmddk_cc27xxx20_its.a",
-          "--secure-src-file",
-          "/source/ti/drivers/secure/lib/gcc/${ti_simplelink_isa}/secure_drivers_cc27xxx20.a",
-          "--secure-dest-path",
-          rebase_path(target_gen_dir),
-        ]
-      }
     }
   }
   if (defined(invoker.ti_simplelink_sdk_root)) {
@@ -439,23 +380,6 @@ template("ti_simplelink_sdk") {
     }
   }
 
-  config("cc27xx_sdk_config") {
-    defines = [ "FLASH_ONLY_BUILD" ]
-    if (ti_simplelink_device == "") {
-      defines += [
-        "CC23X0",
-      ]
-
-      if(ti_simplelink_board == "LP_EM_CC2745R10_Q1"){
-      defines += ["DeviceFamily_CC27XXX10"]
-      } else if (ti_simplelink_board == "LP_EM_CC2755P20"){
-      defines += ["DeviceFamily_CC27XXX20"]
-      }
-    }
-
-    ldflags = ["-fno-lto"]
-  }
-
   config("cc32xx_sdk_config") {
     defines = [ "DeviceFamily_CC3220" ]
 
@@ -483,7 +407,7 @@ template("ti_simplelink_sdk") {
     # which is passed to the linker in ti_simplelink_executable.gni.
     # Only WiFi/BLE related libs that aren't in genlibs are listed here.
     libs = [
-      # WiFi stack libraries 
+      # WiFi stack libraries
       "${ti_simplelink_sdk_root}/source/ti/drivers/net/wifi/wifi_platform/cc35xx/lib/gcc/wifi_platform_cc35xx.a",
       "${ti_simplelink_sdk_root}/source/ti/net/wifi_stack/lib/gcc/wifi_stack.a",
       "${ti_simplelink_sdk_root}/source/ti/drivers/net/wifi/wifi_host_driver/lib/gcc/wifi_host_driver.a",
@@ -541,43 +465,15 @@ template("ti_simplelink_sdk") {
     }
   }
 
-  if (ti_simplelink_device_family == "cc27xx") {
-    config("external_library_config") {
-      libs = [
-        "${target_gen_dir}/drivers_${ti_simplelink_soc_family}.a",
-        "${target_gen_dir}/driverlib." + driverlibExt,
-      ]
-
-      if(ti_simplelink_board == "LP_EM_CC2745R10_Q1"){
-        libs += [ "${target_gen_dir}/secure_drivers_cc27xxx10.a" ,"${target_gen_dir}/hsmddk_cc27xxx10_its.a" ]
-      } else if (ti_simplelink_board == "LP_EM_CC2755P20"){
-        libs += [ "${target_gen_dir}/secure_drivers_cc27xxx20.a" ,"${target_gen_dir}/hsmddk_cc27xxx20_its.a" ]
-      }
-    }
-
-    group("external_library") {
-      public_configs = [ ":external_library_config" ]
-      deps = [ ":build_external_library" ]
-    }
-  }
-
   config("${sdk_target_name}_config") {
     include_dirs = []
-
-    # temporary workaround to find ble_cs.h in the Matter repo
-    if (ti_simplelink_device_family == "cc27xx") {
-      include_dirs += [
-        "${chip_root}/src/platform/ti/cc27xx",
-      ]
-    }
 
     include_dirs += [
       "${ti_simplelink_sdk_root}/source",
       "${ti_simplelink_sdk_root}/source/third_party/CMSIS/Include",
     ]
 
-    if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc32xx" ||
-        ti_simplelink_device_family == "cc27xx") {
+    if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc32xx") {
       include_dirs += [
        "${chip_root}/third_party/mbedtls/repo/include",
       ]
@@ -628,23 +524,6 @@ template("ti_simplelink_sdk") {
         "${ti_simplelink_sdk_root}/kernel/freertos/dpl/HwiPCC32XX_freertos.c",
         "${ti_simplelink_sdk_root}/kernel/freertos/dpl/PowerCC32XX_freertos.c",
         "${ti_simplelink_sdk_root}/kernel/freertos/startup/startup_cc32xx_gcc.c",
-      ]
-    } else if (ti_simplelink_device_family == "cc27xx") {
-      include_dirs += [
-        "${ti_simplelink_sdk_root}/kernel/freertos/",
-        "${ti_simplelink_sdk_root}/kernel/freertos/exception",
-      ]
-
-      sources += [
-        "${chip_root}/src/platform/ti/startup.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/dpl/ClockPLPF3_freertos.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/dpl/EventP_freertos.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/dpl/HwiPCC27XX_freertos.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/dpl/PowerCC27XX_freertos.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/dpl/TimestampPLPF3_freertos.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/exception/ExceptionArmV8M.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/startup/startup_cc27xx_gcc.c",
-        "${ti_simplelink_sdk_root}/source/ti/drivers/sha2/SHA2LPF3SW.c",
       ]
     }
     else if (ti_simplelink_device_family == "cc35xx") {
@@ -699,7 +578,7 @@ template("ti_simplelink_sdk") {
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/sched.c",
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/semaphore.c",
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/sleep.c",
-      "${ti_simplelink_sdk_root}/source/ti/posix/freertos/timer.c",  
+      "${ti_simplelink_sdk_root}/source/ti/posix/freertos/timer.c",
     ]
     } else {
       sources = []
@@ -707,10 +586,6 @@ template("ti_simplelink_sdk") {
 
     if(ti_simplelink_device_family == "cc13x4_26x4"){
       sources += ["${chip_root}/src/platform/ti/cc13x4_26x4/memory.c",]
-    }
-
-    if (ti_simplelink_device_family == "cc27xx") {
-      sources += [ "${chip_root}/src/platform/ti/memory.c" ]
     }
 
     public_deps = [
@@ -721,8 +596,7 @@ template("ti_simplelink_sdk") {
     public_configs = [ ":${sdk_target_name}_config" ]
   }
 
-  if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc35xx" ||
-      ti_simplelink_device_family == "cc27xx") {
+  if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc35xx") {
     source_set("${sdk_target_name}_nvocmp") {
       defines = [ "NVOCMP_POSIX_MUTEX" ]
       cflags = [
@@ -744,8 +618,6 @@ template("ti_simplelink_sdk") {
       configs += [ ":${sdk_target_name}_posix_config" ]
       if(ti_simplelink_device_family == "cc13x4_26x4"){
         sources = [ "${chip_root}/src/platform/ti/cc13x4_26x4/nvocmp.c", ]
-      } else if(ti_simplelink_device_family == "cc27xx") {
-        sources = [ "${chip_root}/src/platform/ti/nvocmp.c",]
       } else if (ti_simplelink_device_family == "cc35xx") {
         sources = [ "${ti_simplelink_sdk_root}/source/ti/common/nv/nvocmp_cc35xx.c",]
         defines += [
@@ -901,117 +773,6 @@ template("ti_simplelink_sdk") {
     ]
   }
 
-  config("${sdk_target_name}_cc27xx_dmm_config") {
-    include_dirs = []
-    libs = []
-
-    defines = [
-      "BLE_MANAGER_TASK_PRIORITY=5",
-      "BLE_STACK_TASK_PRIORITY=6",
-      "NVOCMP_FREERTOS_MUTEX=1",
-      "USEOT",
-      "ICALL_EVENTS",
-      "ICALL_JT",
-      "ICALL_LITE",
-      "ICALL_MAX_NUM_ENTITIES=6",
-      "ICALL_MAX_NUM_TASKS=3",
-      "ICALL_STACK0_ADDR",
-      "POWER_SAVING",
-      "TBM_ACTIVE_ITEMS_ONLY",
-      "NPI_USE_UART",
-      "NPI_FLOW_CTRL=0",
-      "OSAL_CBTIMER_NUM_TASKS=1",
-      "USE_ICALL",
-      "BLE_START",
-      "FREERTOS",
-    ]
-
-    if(ti_simplelink_board == "LP_EM_CC2745R10_Q1"){
-      libs += [
-        "${ti_simplelink_sdk_root}/source/ti/drivers/rcl/lib/gcc/m33f/rcl_cc27xxx10.a",
-        "${ti_simplelink_sdk_root}/source/ti/devices/cc27xxx10/rf_patches/lib/gcc/m33f/lrf_cc27xxx10.a",
-        ]
-    } else if (ti_simplelink_board == "LP_EM_CC2755P20"){
-      libs += [
-        "${ti_simplelink_sdk_root}/source/ti/drivers/rcl/lib/gcc/m33f/rcl_cc27xxx20.a",
-        "${ti_simplelink_sdk_root}/source/ti/devices/cc27xxx20/rf_patches/lib/gcc/m33f/lrf_cc27xxx20.a",
-      ]
-    }
-    libs += [
-      "${ti_simplelink_sdk_root}/source/third_party/psa_crypto/lib/gcc/m33f/psa_crypto_cc27xx.a",
-      "${ti_simplelink_sdk_root}/source/ti/ble/lib/CC27XXX10/OneLib/lib/ticlang/m33f/OneLib.a",
-      "${ti_simplelink_sdk_root}/source/ti/ble/lib/CC27XXX10/StackWrapper/lib/ticlang/m33f/StackWrapper.a",
-    ]
-
-    defines += [
-      "CC23X0",
-      "NVOCMP_NWSAMEITEM=1",
-      "FLASH_ONLY_BUILD",
-      "NVOCMP_NVPAGES=6",
-      "FREERTOS",
-      "NVOCMP_POSIX_MUTEX",
-      "USE_HSM",
-    ]
-
-    if(ti_simplelink_board == "LP_EM_CC2745R10_Q1"){
-      defines += ["DeviceFamily_CC27XXX10"]
-    } else if (ti_simplelink_board == "LP_EM_CC2755P20"){
-      defines += ["DeviceFamily_CC27XXX20"]
-    }
-
-    include_dirs += [
-       "${chip_root}/src/platform/ti",
-      # DMM/BLE:
-
-      "${chip_root}/src/platform/ti/cc27xx",
-
-      #"${ti_simplelink_sdk_root}/source/",
-      "${ti_simplelink_sdk_root}/source/ti/",
-      "${ti_simplelink_sdk_root}/source/ti/bleapp/services/dev_info/",
-      "${ti_simplelink_sdk_root}/source/ti/ble",
-      "${ti_simplelink_sdk_root}/source/ti/ble/common/cc26xx",
-      "${ti_simplelink_sdk_root}/source/ti/ble/common/cc26xx/npi/stack/",
-      "${ti_simplelink_sdk_root}/source/ti/ble/controller/cc26xx/inc/",
-      "${ti_simplelink_sdk_root}/source/ti/ble/hal/src/inc",
-      "${ti_simplelink_sdk_root}/source/ti/ble/hal/src/target/_common",
-      "${ti_simplelink_sdk_root}/source/ti/ble/heapmgr",
-      "${ti_simplelink_sdk_root}/source/ti/ble/icall/inc",
-      "${ti_simplelink_sdk_root}/source/ti/ble/icall/src",
-      "${ti_simplelink_sdk_root}/source/ti/ble/icall/src/inc",
-      "${ti_simplelink_sdk_root}/source/ti/ble/inc",
-      "${ti_simplelink_sdk_root}/source/ti/ble/npi/src",
-      "${ti_simplelink_sdk_root}/source/ti/ble/osal/src/inc",
-      "${ti_simplelink_sdk_root}/source/ti/ble/profiles/dev_info",
-      "${ti_simplelink_sdk_root}/source/ti/ble/rom",
-      "${ti_simplelink_sdk_root}/source/ti/ble/common/cc26xx/rcosc",
-      "${ti_simplelink_sdk_root}/source/ti/ble/common/cc26xx/freertos",
-      "${ti_simplelink_sdk_root}/source/ti/ble/hal/src/target/_common/cc26xx",
-      "${ti_simplelink_sdk_root}/source/ti/ble/profiles/simple_profile",
-      "${ti_simplelink_sdk_root}/source/ti/ble/osal/src/inc",
-      "${ti_simplelink_sdk_root}/source/ti/boards/cc27xx",
-      "${ti_simplelink_sdk_root}/source/ti/common/cc26xx",
-      "${ti_simplelink_sdk_root}/source/ti/common/nv",
-      "${ti_simplelink_sdk_root}/source/ti/devices/cc27xx",
-      "${ti_simplelink_sdk_root}/source/ti/devices/cc27xx/inc",
-      "${ti_simplelink_sdk_root}/source/ti/devices/cc27xx/rf_patches",
-      "${ti_simplelink_sdk_root}/source/ti/devices/cc27xx/driverlib",
-    ]
-
-    cflags = [
-      "-Wno-conversion",
-      "-Wno-comment",
-      "-Wno-shadow",
-      "@" + rebase_path(
-              ti_simplelink_sdk_root +
-                  "/source/ti/ble/stack_util/config/build_components.opt",
-              root_build_dir),
-      "@" + rebase_path(
-              ti_simplelink_sdk_root +
-                  "/source/ti/ble/stack_util/config/factory_config.opt",
-              root_build_dir),
-    ]
-  }
-
   config("${sdk_target_name}_cc32xx_dmm_config") {
     include_dirs = []
     libs = []
@@ -1107,88 +868,6 @@ template("ti_simplelink_sdk") {
         "${chip_root}/third_party/openthread/platforms/ti:openthread_ti_config",
       ]
     }
-
-    if (ti_simplelink_device_family == "cc27xx") {
-      defines = []
-      include_dirs = [
-        "${chip_root}/src/",
-        "${chip_root}/third_party/openthread/repo/include",
-        "${chip_root}/src/platform/ti/cc27xx/",
-      ]
-      configs -=
-          [ "${build_root}/config/compiler:warnings_default" ]  # removed for
-                                                                # -Wshadow
-      cflags = [
-        "-Wno-sign-compare",
-        "-Wno-unused-variable",
-        "-Wno-implicit-function-declaration",  # asm not defined
-      ]
-      sources = [
-        "${chip_root}/src/platform/ti/cc13x4_26x4/chipOBleProfile.c",
-        "${chip_root}/src/platform/ti/cc27xx/osal_icall_ble.c",
-        "${chip_root}/src/platform/ti/cc27xx/util.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/dpl/MessageQueueP_freertos.c",
-        "${ti_simplelink_sdk_root}/kernel/freertos/dpl/TaskP_freertos.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/host/gatt/src/gatt_uuid.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/host/gatt/src/gattservapp_util.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/icall/app/src/icall_POSIX.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/icall/app/src/icall_cc23x0.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/icall/app/src/icall_user_config.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/app_util/config/src/ble_user_config.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/rom_init.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/services/dev_info/src/dev_info_service.c",
-        # BLE Lib Opt implementations
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_padv.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_pscan.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_pawr_scan.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_cs.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_cs_test.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_initiator.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_connectable.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_scanner.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_cm.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_power_control.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_rssi_monitor.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_connection_handover.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_legacy_cmd.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_health_check.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_adv_conn.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_adv_nconn.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_ae.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_adaptivity.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_past_sender.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_past_receiver.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_ble_health.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_dmm.c",
-        "${ti_simplelink_sdk_root}/source/ti/ble/stack_util/lib_opt/src/ctrl_opt_dmm_dynamic_priority.c",
-      ]
-
-
-      if (silk_logging_UART_enabled) {
-        sources += [ "${ti_simplelink_sdk_root}/source/ti/log/LogSinkUART.c" ]
-      }
-      if (silk_logging_ITM_enabled) {
-        sources += [ "${ti_simplelink_sdk_root}/source/ti/log/LogSinkITM.c" ]
-      }
-      if (silk_logging_TRACE_enabled) {
-        sources +=
-            [ "${ti_simplelink_sdk_root}/source/ti/log/LogSinkTraceLPF3.c" ]
-      }
-
-      configs -= [ "${build_root}/config/compiler:std_default" ]
-      configs += [ ":${sdk_target_name}_posix_config" ]
-
-      public_deps = [
-        "${chip_root}/third_party/ti_simplelink_sdk:freertos",
-        "${chip_root}/third_party/ti_simplelink_sdk:ti_simplelink_sysconfig",
-      ]
-
-      public_configs = [
-        ":${sdk_target_name}_config",
-        ":${sdk_target_name}_${ti_simplelink_device_family}_dmm_config",
-        "${chip_root}/third_party/openthread/platforms/ti:openthread_ti_config",
-      ]
-    }
   }
 
   group(sdk_target_name) {
@@ -1203,12 +882,6 @@ template("ti_simplelink_sdk") {
         ":${sdk_target_name}_nvocmp",
         ":build_external_library",
       ]
-    } else if (ti_simplelink_device_family == "cc27xx") {
-      public_deps += [
-        ":${sdk_target_name}_dmm",
-        ":${sdk_target_name}_nvocmp",
-        ":build_external_library",
-      ]
     }
     if(ti_simplelink_device_family == "cc35xx"){
       public_deps += [
@@ -1218,8 +891,7 @@ template("ti_simplelink_sdk") {
     }
     if (defined(invoker.public_configs)) {
       public_configs = invoker.public_configs
-      if (ti_simplelink_device_family == "cc13x4_26x4" ||
-          ti_simplelink_device_family == "cc27xx") {
+      if (ti_simplelink_device_family == "cc13x4_26x4") {
         public_configs += [ ":external_library_config" ]
       }
     }
@@ -1229,8 +901,7 @@ template("ti_simplelink_sdk") {
 template("freertos_target") {
   freertos_target_name = target_name
 
-  if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc35xx" ||
-      ti_simplelink_device_family == "cc27xx") {
+  if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc35xx") {
     _freertos_root = "${freertos_root}"
   } else {
     _freertos_root = "${freertos_root}/repo"

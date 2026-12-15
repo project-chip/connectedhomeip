@@ -62,15 +62,6 @@ config("ti_simplelink_mbedtls_config") {
     "${chip_root}/src/platform/ti/cc35xx",
     "${ti_simplelink_sdk_root}/source/third_party/mbedtls/ti/configs",
     ]
-  } else if (ti_simplelink_device_family == "cc27xx") {
-    defines = [ "MBEDTLS_CONFIG_FILE=\"cc27xx-mbedtls-config.h\"" ]
-
-    include_dirs = [
-      "${chip_root}/src/platform/ti/",
-      "${chip_root}/src/platform/ti/cc27xx",
-      "${chip_root}/src/platform/ti/cc27xx/crypto",
-      "${ti_simplelink_sdk_root}/source",
-    ]
   }
 }
 
@@ -121,14 +112,6 @@ mbedtls_target("mbedtls") {
       "${chip_root}/src/platform/ti/cc13xx_26xx/cc13x4_26x4/crypto/sha256_alt.c",
     ]
   }
-  if (ti_simplelink_device_family == "cc27xx") {
-    sources = [
-      "${chip_root}/src/platform/ti/cc27xx/crypto/aes_alt.c",
-      "${chip_root}/src/platform/ti/cc27xx/crypto/ecdsa_alt.c",
-
-      #"${chip_root}/src/platform/ti/cc27xx/crypto/sha256_alt.c", # Currently Unsupported
-    ]
-  }
   public_configs = [ ":ti_simplelink_mbedtls_config" ]
 
   public_deps = [ ti_simplelink_sysconfig_target ]
@@ -153,12 +136,6 @@ config("ti_simplelink_freertos_config") {
   } else if (ti_simplelink_device_family == "cc35xx"){
     include_dirs = [
       "${chip_root}/src/platform/ti/cc35xx",
-      "${freertos_root}/portable/GCC/ARM_CM33_NTZ",
-      "${freertos_root}/portable/GCC/ARM_CM33_NTZ/non_secure",
-    ]
-  } else if (ti_simplelink_device_family == "cc27xx") {
-    include_dirs = [
-      "${chip_root}/src/platform/ti/cc27xx",
       "${freertos_root}/portable/GCC/ARM_CM33_NTZ",
       "${freertos_root}/portable/GCC/ARM_CM33_NTZ/non_secure",
     ]
