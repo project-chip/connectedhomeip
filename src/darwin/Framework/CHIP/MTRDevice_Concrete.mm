@@ -517,6 +517,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // meant for an older ReadClient does nothing and releases its slot.
     uint64_t _readClientGeneration;
 
+    // Set by -invalidate. Subscription pool work that was queued before the
+    // invalidate but gets its slot after it must not set up a subscription.
+    BOOL _invalidated;
+
     // Tracking of initial subscribe latency.  When _initialSubscribeStart is
     // nil, we are not tracking the latency.
     NSDate * _Nullable _initialSubscribeStart;
@@ -1210,6 +1214,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     _state = MTRDeviceStateUnknown;
 
+    _invalidated = YES;
+
     // Make sure we don't try to resubscribe if we have a pending resubscribe
     // attempt, since we now have no delegate.
     _reattemptingSubscription = NO;
@@ -1696,6 +1702,14 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                 os_unfair_lock_unlock(&self->_lock);
 
                 // call completion as complete to remove from queue
+                completion(MTRAsyncWorkComplete);
+                return;
+            }
+
+            if (self->_invalidated) {
+                MTR_LOG("%@ was invalidated before this work got its pool slot - skipping: %@", self, description);
+                os_unfair_lock_unlock(&self->_lock);
+
                 completion(MTRAsyncWorkComplete);
                 return;
             }
@@ -3261,6 +3275,12 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         maxIntervalOverride.Emplace(delegateMin.unsignedIntValue);
     }
 #endif
+
+    if (_invalidated) {
+        MTR_LOG("%@ setupSubscription: device was invalidated, not subscribing (reason: %@)", self, reason);
+        [self _clearSubscriptionPoolWork];
+        return;
+    }
 
     // for now just subscribe once
     if (!NeedToStartSubscriptionSetup(_internalDeviceState)) {
