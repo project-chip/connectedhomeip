@@ -18,13 +18,19 @@
 
 #pragma once
 
+#include <app/CommandPathParams.h>
+#include <app/CommandSender.h>
+#include <app/data-model/Decode.h>
+#include <app/data-model/NullObject.h>
 #include <binding-handler/BindingCommand.h>
 #include <controller/InvokeInteraction.h>
 #include <lib/core/CHIPError.h>
+#include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -54,40 +60,39 @@ public:
 
     explicit SimpleBindingCommand(const CommandType & command) : mCommand(command) {}
     explicit SimpleBindingCommand(CommandType && command) : mCommand(std::move(command)) {}
+    ~SimpleBindingCommand() override
+    {
+        for (uint8_t i = 0; i < Clusters::Binding::Table::kMaxBindingEntries; ++i)
+        {
+            Cancel(i);
+        }
+    }
 
     ClusterId GetClusterId() const override { return CommandType::GetClusterId(); }
 
-    void Dispatch(const BindingTarget & target) override
+    CHIP_ERROR Dispatch(const BindingTarget & target, const BindingCommandOptions & options, uint8_t bindingEntryId,
+                        BindingCommandInvokeCompletionHandler completionHandler, void * completionContext) override
     {
         if (const auto * unicast = std::get_if<UnicastBindingTarget>(&target))
         {
-            auto onSuccess = [](const ConcreteCommandPath & commandPath, const StatusIB & status, const auto & dataResponse) {
-                (void) status;
-                (void) dataResponse;
-                ChipLogProgress(AppServer, "Binding command (0x%" PRIx32 ", 0x%" PRIx32 ") succeeded on endpoint %u",
-                                CommandType::GetClusterId(), CommandType::GetCommandId(), commandPath.mEndpointId);
-            };
-
-            auto onFailure = [](CHIP_ERROR error) {
-                ChipLogError(AppServer, "Binding command (0x%" PRIx32 ", 0x%" PRIx32 ") failed: %" CHIP_ERROR_FORMAT,
-                             CommandType::GetClusterId(), CommandType::GetCommandId(), error.Format());
-            };
-
-            CHIP_ERROR err;
-            if constexpr (CommandType::MustUseTimedInvoke())
-            {
-                err = Controller::InvokeCommandRequest(&unicast->exchangeManager, unicast->session, unicast->endpoint, mCommand,
-                                                       onSuccess, onFailure, kTimedInvokeTimeoutMs);
-            }
-            else
-            {
-                err = Controller::InvokeCommandRequest(&unicast->exchangeManager, unicast->session, unicast->endpoint, mCommand,
-                                                       onSuccess, onFailure);
-            }
+            auto * response =
+                Platform::New<InvokeResponse>(*this, bindingEntryId, completionHandler, completionContext, unicast->exchangeManager,
+                                              unicast->session, CommandType::MustUseTimedInvoke());
+            VerifyOrReturnError(response != nullptr, CHIP_ERROR_NO_MEMORY);
+            CHIP_ERROR err = RegisterResponse(bindingEntryId, response);
             if (err != CHIP_NO_ERROR)
             {
-                ChipLogError(AppServer, "Failed to invoke binding command: %" CHIP_ERROR_FORMAT, err.Format());
+                Platform::Delete(response);
+                return err;
             }
+
+            err = response->Start(unicast->session, unicast->endpoint, mCommand, options.invokeResponseTimeout);
+            if (err != CHIP_NO_ERROR)
+            {
+                response->Cancel();
+                return err;
+            }
+            return CHIP_NO_ERROR;
         }
         else if (const auto * group = std::get_if<GroupBindingTarget>(&target))
         {
@@ -95,6 +100,7 @@ public:
             {
                 ChipLogError(AppServer, "Timed binding command (0x%" PRIx32 ", 0x%" PRIx32 ") cannot be sent to group %u; skipped",
                              CommandType::GetClusterId(), CommandType::GetCommandId(), group->groupId);
+                return CHIP_ERROR_INVALID_ARGUMENT;
             }
             else
             {
@@ -108,12 +114,162 @@ public:
                 {
                     ChipLogProgress(AppServer, "Binding group command sent to group %u", group->groupId);
                 }
+                return err;
             }
+        }
+        return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+
+    CHIP_ERROR Dispatch(const BindingTarget & target) { return Dispatch(target, BindingCommandOptions{}, 0, nullptr, nullptr); }
+
+    void Cancel(uint8_t bindingEntryId) override
+    {
+        if (bindingEntryId < Clusters::Binding::Table::kMaxBindingEntries && mResponses[bindingEntryId] != nullptr)
+        {
+            mResponses[bindingEntryId]->Cancel();
         }
     }
 
 private:
+    class InvokeResponse final : public app::CommandSender::ExtendableCallback
+    {
+    public:
+        InvokeResponse(SimpleBindingCommand & owner, uint8_t bindingEntryId,
+                       BindingCommandInvokeCompletionHandler completionHandler, void * completionContext,
+                       Messaging::ExchangeManager & exchangeManager, const SessionHandle & session, bool timedInvoke) :
+            mOwner(&owner), mBindingEntryId(bindingEntryId), mCompletionHandler(completionHandler),
+            mCompletionContext(completionContext),
+            mCommandSender(this, &exchangeManager, session, timedInvoke, false /* suppressResponse */)
+        {}
+
+        CHIP_ERROR Start(const SessionHandle & session, EndpointId endpoint, const CommandType & command,
+                         System::Clock::Timeout responseTimeout)
+        {
+            const CommandPathParams commandPath = { endpoint, 0, CommandType::GetClusterId(), CommandType::GetCommandId(),
+                                                    CommandPathFlags::kEndpointIdValid };
+            if constexpr (CommandType::MustUseTimedInvoke())
+            {
+                ReturnErrorOnFailure(mCommandSender.AddRequestData(commandPath, command, MakeOptional(kTimedInvokeTimeoutMs)));
+            }
+            else
+            {
+                ReturnErrorOnFailure(mCommandSender.AddRequestData(commandPath, command));
+            }
+            return mCommandSender.SendCommandRequest(session, MakeOptional(responseTimeout));
+        }
+
+        void Cancel()
+        {
+            DetachFromOwner();
+            mCompletionHandler = nullptr;
+            mCompletionContext = nullptr;
+            Platform::Delete(this);
+        }
+
+        void OnResponse(app::CommandSender *, const app::CommandSender::ResponseData & response) override
+        {
+            Clusters::Binding::CommandResult result;
+            result.status = response.statusIB;
+            if (!response.statusIB.IsSuccess())
+            {
+                result.error = response.statusIB.ToChipError();
+                Complete(result);
+                return;
+            }
+
+            using ResponseType = typename CommandType::ResponseType;
+            if constexpr (std::is_same_v<ResponseType, DataModel::NullObjectType>)
+            {
+                if (response.data != nullptr)
+                {
+                    result.error = CHIP_ERROR_SCHEMA_MISMATCH;
+                }
+            }
+            else if (response.data == nullptr)
+            {
+                result.error = CHIP_ERROR_SCHEMA_MISMATCH;
+            }
+            else
+            {
+                ResponseType decodedResponse{};
+                result.error = DataModel::Decode(*response.data, decodedResponse);
+            }
+            Complete(result);
+        }
+
+        void OnNoResponse(app::CommandSender *, const app::CommandSender::NoResponseData &) override
+        {
+            Complete(Clusters::Binding::CommandResult{ CHIP_END_OF_TLV });
+        }
+
+        void OnError(const app::CommandSender *, const app::CommandSender::ErrorData & error) override
+        {
+            Complete(Clusters::Binding::CommandResult{ error.error });
+        }
+
+        void OnDone(app::CommandSender *) override
+        {
+            if (!mCompleted)
+            {
+                Complete(Clusters::Binding::CommandResult{ CHIP_END_OF_TLV });
+            }
+            Platform::Delete(this);
+        }
+
+    private:
+        void DetachFromOwner()
+        {
+            if (mOwner != nullptr)
+            {
+                mOwner->ForgetResponse(mBindingEntryId, this);
+                mOwner = nullptr;
+            }
+        }
+
+        void Complete(const Clusters::Binding::CommandResult & result)
+        {
+            if (mCompleted)
+            {
+                return;
+            }
+            mCompleted = true;
+            DetachFromOwner();
+            auto completionHandler   = mCompletionHandler;
+            void * completionContext = mCompletionContext;
+            mCompletionHandler       = nullptr;
+            mCompletionContext       = nullptr;
+            if (completionHandler != nullptr)
+            {
+                completionHandler(mBindingEntryId, result, completionContext);
+            }
+        }
+
+        SimpleBindingCommand * mOwner;
+        uint8_t mBindingEntryId;
+        BindingCommandInvokeCompletionHandler mCompletionHandler;
+        void * mCompletionContext;
+        app::CommandSender mCommandSender;
+        bool mCompleted = false;
+    };
+
+    CHIP_ERROR RegisterResponse(uint8_t bindingEntryId, InvokeResponse * response)
+    {
+        VerifyOrReturnError(bindingEntryId < Clusters::Binding::Table::kMaxBindingEntries, CHIP_ERROR_INVALID_ARGUMENT);
+        VerifyOrReturnError(mResponses[bindingEntryId] == nullptr, CHIP_ERROR_BUSY);
+        mResponses[bindingEntryId] = response;
+        return CHIP_NO_ERROR;
+    }
+
+    void ForgetResponse(uint8_t bindingEntryId, InvokeResponse * response)
+    {
+        if (bindingEntryId < Clusters::Binding::Table::kMaxBindingEntries && mResponses[bindingEntryId] == response)
+        {
+            mResponses[bindingEntryId] = nullptr;
+        }
+    }
+
     CommandType mCommand;
+    InvokeResponse * mResponses[Clusters::Binding::Table::kMaxBindingEntries]{};
 };
 
 } // namespace app

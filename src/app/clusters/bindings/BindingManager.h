@@ -51,6 +51,10 @@ using BoundDeviceChangedHandler = void (*)(const TableEntry & binding, Operation
  */
 using BoundDeviceContextReleaseHandler = PendingNotificationContextReleaseHandler;
 
+using BoundDeviceCommandChangedHandler    = CHIP_ERROR (*)(uint8_t bindingEntryId, const TableEntry & binding,
+                                                        OperationalDeviceProxy * peer_device, void * context);
+using BoundDeviceCommandCompletionHandler = PendingCommandCompletionHandler;
+
 struct ManagerInitParams
 {
     FabricTable * mFabricTable               = nullptr;
@@ -95,6 +99,17 @@ public:
     void RegisterBoundDeviceContextReleaseHandler(BoundDeviceContextReleaseHandler handler)
     {
         mPendingNotificationMap.RegisterPendingNotificationContextReleaseHandler(handler);
+        mBoundDeviceContextReleaseHandler = handler;
+    }
+
+    void RegisterBoundDeviceCommandChangedHandler(BoundDeviceCommandChangedHandler handler)
+    {
+        mBoundDeviceCommandChangedHandler = handler;
+    }
+
+    void RegisterBoundDeviceCommandCompletionHandler(BoundDeviceCommandCompletionHandler handler)
+    {
+        mBoundDeviceCommandCompletionHandler = handler;
     }
 
     CHIP_ERROR Init(const ManagerInitParams & params);
@@ -152,6 +167,19 @@ public:
      * @retval CHIP_ERROR_NO_MEMORY if the internal notification context cannot be allocated.
      */
     CHIP_ERROR NotifyBoundClusterChanged(EndpointId endpoint, ClusterId cluster, void * context);
+
+    /**
+     * Dispatches a command to every matching binding without replacing an accepted command.
+     * The context is not taken when an error is returned. Accepted unicast targets remain busy
+     * until their Invoke completes or the target is cancelled.
+     */
+    CHIP_ERROR DispatchBoundClusterCommand(EndpointId endpoint, ClusterId cluster, void * context);
+
+    /**
+     * Completes one accepted unicast command. The context pointer prevents a late response from
+     * completing a newer command submitted for the same binding entry.
+     */
+    CHIP_ERROR CompleteBoundClusterCommand(uint8_t bindingEntryId, void * context, const CommandResult & result);
 
     /**
      * @brief appends a binding to the list of bindings
@@ -229,6 +257,9 @@ private:
     Table mBindingTable;
     PendingNotificationMap mPendingNotificationMap{ mBindingTable };
     BoundDeviceChangedHandler mBoundDeviceChangedHandler = nullptr;
+    BoundDeviceCommandChangedHandler mBoundDeviceCommandChangedHandler       = nullptr;
+    BoundDeviceCommandCompletionHandler mBoundDeviceCommandCompletionHandler = nullptr;
+    BoundDeviceContextReleaseHandler mBoundDeviceContextReleaseHandler       = nullptr;
     ManagerInitParams mInitParams;
     bool mIsShuttingDown   = false;
     bool mRemovingBindings = false;

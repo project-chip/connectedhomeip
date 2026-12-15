@@ -27,11 +27,12 @@ namespace Binding {
 
 void PendingNotificationMap::Shutdown()
 {
-    mIsShuttingDown = true;
-    while (mNumEntries != 0)
+    if (mIsShuttingDown)
     {
-        RemoveEntry(mPendingBindingEntries[0]);
+        return;
     }
+    mIsShuttingDown = true;
+    RemoveMatchingEntries([](uint8_t, PendingBindingOperation, PendingCommandState) { return true; }, CHIP_ERROR_CANCELLED, true);
 }
 
 CHIP_ERROR PendingNotificationMap::FindLRUConnectPeer(ScopedNodeId & nodeId)
@@ -61,6 +62,7 @@ CHIP_ERROR PendingNotificationMap::FindLRUConnectPeer(ScopedNodeId & nodeId)
     }
 
     uint16_t lastAppear[Table::kMaxBindingEntries];
+    bool peerHasInvoke[Table::kMaxBindingEntries] = {};
     for (uint16_t & value : lastAppear)
     {
         value = UINT16_MAX;
@@ -68,14 +70,22 @@ CHIP_ERROR PendingNotificationMap::FindLRUConnectPeer(ScopedNodeId & nodeId)
     uint16_t appearIndex = 0;
     for (PendingNotificationEntry pendingNotification : *this)
     {
-        lastAppear[bindingWithSamePeer[pendingNotification.mBindingEntryId]] = appearIndex;
-        appearIndex++;
+        const uint8_t peerIndex = bindingWithSamePeer[pendingNotification.mBindingEntryId];
+        if (pendingNotification.mOperation == PendingBindingOperation::Command &&
+            pendingNotification.mCommandState == PendingCommandState::Invoking)
+        {
+            peerHasInvoke[peerIndex] = true;
+        }
+        else
+        {
+            lastAppear[peerIndex] = appearIndex++;
+        }
     }
     uint8_t lruBindingEntryIndex;
     uint16_t minLastAppearValue = UINT16_MAX;
     for (uint8_t i = 0; i < Table::kMaxBindingEntries; i++)
     {
-        if (lastAppear[i] < minLastAppearValue)
+        if (!peerHasInvoke[i] && lastAppear[i] < minLastAppearValue)
         {
             lruBindingEntryIndex = i;
             minLastAppearValue   = lastAppear[i];
@@ -93,15 +103,51 @@ CHIP_ERROR PendingNotificationMap::FindLRUConnectPeer(ScopedNodeId & nodeId)
 CHIP_ERROR PendingNotificationMap::AddPendingNotification(uint8_t bindingEntryId, PendingNotificationContext * context)
 {
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
-    RemoveEntry(bindingEntryId);
+    RemovePendingNotification(bindingEntryId);
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     for (uint8_t i = 0; i < mNumEntries; ++i)
     {
-        VerifyOrReturnError(mPendingBindingEntries[i] != bindingEntryId, CHIP_ERROR_INCORRECT_STATE);
+        VerifyOrReturnError(mPendingBindingEntries[i] != bindingEntryId ||
+                                mPendingOperations[i] != PendingBindingOperation::Notification,
+                            CHIP_ERROR_INCORRECT_STATE);
     }
-    VerifyOrReturnError(mNumEntries < Table::kMaxBindingEntries, CHIP_ERROR_NO_MEMORY);
+    uint8_t notificationCount = 0;
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingOperations[i] == PendingBindingOperation::Notification)
+        {
+            ++notificationCount;
+        }
+    }
+    VerifyOrReturnError(notificationCount < kMaxPendingNotifications, CHIP_ERROR_NO_MEMORY);
+    return AddEntry(bindingEntryId, context, PendingBindingOperation::Notification);
+}
+
+CHIP_ERROR PendingNotificationMap::AddPendingCommand(uint8_t bindingEntryId, PendingNotificationContext * context)
+{
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(context != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(!HasPendingCommand(bindingEntryId), CHIP_ERROR_BUSY);
+    uint8_t commandCount = 0;
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingOperations[i] == PendingBindingOperation::Command)
+        {
+            ++commandCount;
+        }
+    }
+    VerifyOrReturnError(commandCount < kMaxPendingNotifications, CHIP_ERROR_NO_MEMORY);
+    return AddEntry(bindingEntryId, context, PendingBindingOperation::Command);
+}
+
+CHIP_ERROR PendingNotificationMap::AddEntry(uint8_t bindingEntryId, PendingNotificationContext * context,
+                                            PendingBindingOperation operation)
+{
+    VerifyOrReturnError(mNumEntries < kMaxPendingEntries, CHIP_ERROR_NO_MEMORY);
     mPendingBindingEntries[mNumEntries] = bindingEntryId;
     mPendingContexts[mNumEntries]       = context;
+    mPendingOperations[mNumEntries]     = operation;
+    mCommandStates[mNumEntries]         = PendingCommandState::Connecting;
     if (context)
     {
         context->IncrementConsumersNumber();
@@ -110,40 +156,204 @@ CHIP_ERROR PendingNotificationMap::AddPendingNotification(uint8_t bindingEntryId
     return CHIP_NO_ERROR;
 }
 
-void PendingNotificationMap::RemoveEntry(uint8_t bindingEntryId)
+bool PendingNotificationMap::HasPendingCommand(uint8_t bindingEntryId) const
 {
     for (uint8_t i = 0; i < mNumEntries; ++i)
     {
-        if (mPendingBindingEntries[i] != bindingEntryId)
+        if (mPendingBindingEntries[i] == bindingEntryId && mPendingOperations[i] == PendingBindingOperation::Command)
         {
-            continue;
+            return true;
         }
-        auto * context = mPendingContexts[i];
-        --mNumEntries;
-        for (uint8_t j = i; j < mNumEntries; ++j)
+    }
+    return false;
+}
+
+bool PendingNotificationMap::IsCommandInFlight(uint8_t bindingEntryId) const
+{
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingBindingEntries[i] == bindingEntryId && mPendingOperations[i] == PendingBindingOperation::Command)
         {
-            mPendingBindingEntries[j] = mPendingBindingEntries[j + 1];
-            mPendingContexts[j]       = mPendingContexts[j + 1];
+            return mCommandStates[i] == PendingCommandState::Invoking;
         }
-        if (context != nullptr)
+    }
+    return false;
+}
+
+CHIP_ERROR PendingNotificationMap::MarkCommandInFlight(uint8_t bindingEntryId, PendingNotificationContext * context)
+{
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingBindingEntries[i] == bindingEntryId && mPendingOperations[i] == PendingBindingOperation::Command &&
+            mPendingContexts[i] == context)
         {
-            context->DecrementConsumersNumber();
+            VerifyOrReturnError(mCommandStates[i] == PendingCommandState::Connecting, CHIP_ERROR_INCORRECT_STATE);
+            mCommandStates[i] = PendingCommandState::Invoking;
+            return CHIP_NO_ERROR;
         }
-        return;
+    }
+    return CHIP_ERROR_NOT_FOUND;
+}
+
+CHIP_ERROR PendingNotificationMap::CompleteCommand(uint8_t bindingEntryId, void * context, const CommandResult & result)
+{
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingBindingEntries[i] == bindingEntryId && mPendingOperations[i] == PendingBindingOperation::Command &&
+            mPendingContexts[i] != nullptr && mPendingContexts[i]->GetContext() == context)
+        {
+            RemoveEntryAt(i, result.error, false, true);
+            return CHIP_NO_ERROR;
+        }
+    }
+    return CHIP_ERROR_NOT_FOUND;
+}
+
+void PendingNotificationMap::CompleteConnectingCommandsForNode(const ScopedNodeId & nodeId, const CommandResult & result)
+{
+    RemoveMatchingEntries(
+        [this, &nodeId](uint8_t bindingEntryId, PendingBindingOperation operation, PendingCommandState state) {
+            if (operation != PendingBindingOperation::Command || state != PendingCommandState::Connecting)
+            {
+                return false;
+            }
+            const auto binding = mBindingTable.GetAt(bindingEntryId);
+            return ScopedNodeId(binding.nodeId, binding.fabricIndex) == nodeId;
+        },
+        result.error, false);
+}
+
+void PendingNotificationMap::DiscardCommand(uint8_t bindingEntryId, PendingNotificationContext * context)
+{
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingBindingEntries[i] == bindingEntryId && mPendingOperations[i] == PendingBindingOperation::Command &&
+            mPendingContexts[i] == context)
+        {
+            RemoveEntryAt(i, CHIP_NO_ERROR, false, false);
+            return;
+        }
     }
 }
 
-void PendingNotificationMap::RemoveAllEntriesForNode(const ScopedNodeId & nodeId)
+void PendingNotificationMap::RemoveEntry(uint8_t bindingEntryId, CHIP_ERROR error, bool cancelSender)
 {
-    RemoveMatchingEntries([this, &nodeId](uint8_t binding) {
-        const auto entry = mBindingTable.GetAt(binding);
-        return ScopedNodeId(entry.nodeId, entry.fabricIndex) == nodeId;
-    });
+    RemoveMatchingEntries(
+        [bindingEntryId](uint8_t entry, PendingBindingOperation, PendingCommandState) { return entry == bindingEntryId; }, error,
+        cancelSender);
 }
 
-void PendingNotificationMap::RemoveAllEntriesForFabric(FabricIndex fabric)
+void PendingNotificationMap::RemovePendingNotification(uint8_t bindingEntryId)
 {
-    RemoveMatchingEntries([this, fabric](uint8_t binding) { return mBindingTable.GetAt(binding).fabricIndex == fabric; });
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        if (mPendingBindingEntries[i] == bindingEntryId && mPendingOperations[i] == PendingBindingOperation::Notification)
+        {
+            RemoveEntryAt(i, CHIP_NO_ERROR, false, false);
+            return;
+        }
+    }
+}
+
+void PendingNotificationMap::RemoveEntryAt(uint8_t index, CHIP_ERROR error, bool cancelSender, bool notifyCommand)
+{
+    const uint8_t bindingEntryId = mPendingBindingEntries[index];
+    auto * context               = mPendingContexts[index];
+    const auto operation         = mPendingOperations[index];
+    std::optional<TableEntry> binding;
+    if (operation == PendingBindingOperation::Command && notifyCommand)
+    {
+        binding = mBindingTable.GetAt(bindingEntryId);
+    }
+
+    --mNumEntries;
+    for (uint8_t j = index; j < mNumEntries; ++j)
+    {
+        mPendingBindingEntries[j] = mPendingBindingEntries[j + 1];
+        mPendingContexts[j]       = mPendingContexts[j + 1];
+        mPendingOperations[j]     = mPendingOperations[j + 1];
+        mCommandStates[j]         = mCommandStates[j + 1];
+    }
+
+    if (context != nullptr)
+    {
+        if (binding.has_value())
+        {
+            context->CompleteCommand(bindingEntryId, *binding, CommandResult{ error }, cancelSender);
+        }
+        context->DecrementConsumersNumber();
+    }
+}
+
+template <typename Predicate>
+void PendingNotificationMap::RemoveMatchingEntries(Predicate matches, CHIP_ERROR error, bool cancelSender)
+{
+    struct RemovedEntry
+    {
+        uint8_t bindingEntryId;
+        PendingNotificationContext * context;
+        PendingBindingOperation operation;
+        std::optional<TableEntry> binding;
+    };
+
+    RemovedEntry removed[kMaxPendingEntries];
+    uint8_t removedCount  = 0;
+    uint8_t retainedCount = 0;
+    for (uint8_t i = 0; i < mNumEntries; ++i)
+    {
+        const uint8_t bindingEntryId = mPendingBindingEntries[i];
+        if (matches(bindingEntryId, mPendingOperations[i], mCommandStates[i]))
+        {
+            removed[removedCount++] = {
+                bindingEntryId,
+                mPendingContexts[i],
+                mPendingOperations[i],
+                mPendingOperations[i] == PendingBindingOperation::Command
+                    ? std::optional<TableEntry>(mBindingTable.GetAt(bindingEntryId))
+                    : std::nullopt,
+            };
+        }
+        else
+        {
+            mPendingBindingEntries[retainedCount] = mPendingBindingEntries[i];
+            mPendingContexts[retainedCount]       = mPendingContexts[i];
+            mPendingOperations[retainedCount]     = mPendingOperations[i];
+            mCommandStates[retainedCount]         = mCommandStates[i];
+            ++retainedCount;
+        }
+    }
+    // Release callbacks may mutate the map, so detach all matching entries before invoking them.
+    mNumEntries = retainedCount;
+    for (uint8_t i = 0; i < removedCount; ++i)
+    {
+        if (removed[i].context == nullptr)
+        {
+            continue;
+        }
+        if (removed[i].operation == PendingBindingOperation::Command && removed[i].binding.has_value())
+        {
+            removed[i].context->CompleteCommand(removed[i].bindingEntryId, *removed[i].binding, CommandResult{ error },
+                                                cancelSender);
+        }
+        removed[i].context->DecrementConsumersNumber();
+    }
+}
+
+void PendingNotificationMap::RemoveAllEntriesForNode(const ScopedNodeId & nodeId, CHIP_ERROR error, bool cancelSender)
+{
+    RemoveMatchingEntries(
+        [this, &nodeId](uint8_t binding, PendingBindingOperation, PendingCommandState) {
+            const auto entry = mBindingTable.GetAt(binding);
+            return ScopedNodeId(entry.nodeId, entry.fabricIndex) == nodeId;
+        },
+        error, cancelSender);
+}
+
+void PendingNotificationMap::RemoveAllEntriesForFabric(FabricIndex fabric, CHIP_ERROR error, bool cancelSender)
+{
+    RemoveMatchingEntries([this, fabric](uint8_t binding, PendingBindingOperation,
+                                         PendingCommandState) { return mBindingTable.GetAt(binding).fabricIndex == fabric; },
+                          error, cancelSender);
 }
 
 } // namespace Binding

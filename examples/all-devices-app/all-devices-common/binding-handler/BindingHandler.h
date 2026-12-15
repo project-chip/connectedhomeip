@@ -69,9 +69,10 @@ public:
                     Messaging::ExchangeManager & exchangeManager);
 
     /**
-     * Shutdown is final: subsequent Dispatch and Init calls fail with CHIP_ERROR_INCORRECT_STATE. Unicast
-     * commands already queued in the manager are still sent if the session to the peer is established
-     * later, and are released as usual. Safe to call when not initialized.
+     * Shutdown is final: subsequent Dispatch and Init calls fail with CHIP_ERROR_INCORRECT_STATE. Commands
+     * already accepted by the manager remain active; call Clusters::Binding::Manager::Shutdown to cancel
+     * queued commands and release their contexts before shutting down application dependencies.
+     * Safe to call when not initialized.
      */
     void Shutdown();
 
@@ -85,8 +86,9 @@ public:
      * @p localEndpointId and its cluster is either unset or equal to command->GetClusterId().
      *
      * If no binding matches, CHIP_NO_ERROR is returned and @p command is released without being sent.
-     * Group commands are sent synchronously. Unicast commands are sent when the CASE session to the peer
-     * is established; delivery failures are only logged.
+     * A command that overlaps pending unicast work is rejected with CHIP_ERROR_BUSY before any target
+     * receives it. Group commands complete from the local send result. Unicast commands complete from
+     * the Invoke response or error, and remain busy until that result arrives.
      *
      * Custom commands are passed as a base pointer, e.g.
      * `Platform::UniquePtr<BindingCommand>(Platform::New<MyCommand>(...))`.
@@ -95,21 +97,23 @@ public:
      *  - If an error is returned, @p command was neither sent nor queued, and it is destroyed before
      *    returning.
      *  - If CHIP_NO_ERROR is returned, @p command is destroyed once the Binding::Manager no longer
-     *    needs it (possibly before returning). A unicast command whose CASE session could not be
-     *    started stays queued and is sent if a session to the peer is established later.
+     *    needs it (possibly before returning). The optional completion callback runs once per matching
+     *    target; callbacks for unicast targets are asynchronous and group callbacks may run inline.
      */
-    CHIP_ERROR Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command);
+    CHIP_ERROR Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command,
+                        BindingCommandOptions options = {});
 
     /**
      * Wraps a standard cluster command struct in a SimpleBindingCommand and calls Dispatch.
      * Same contract as Dispatch.
      */
     template <typename CommandType>
-    CHIP_ERROR DispatchSimple(EndpointId localEndpointId, const CommandType & commandPayload)
+    CHIP_ERROR DispatchSimple(EndpointId localEndpointId, const CommandType & commandPayload,
+                              const BindingCommandOptions & options = {})
     {
         Platform::UniquePtr<BindingCommand> command(Platform::New<SimpleBindingCommand<CommandType>>(commandPayload));
         VerifyOrReturnError(command != nullptr, CHIP_ERROR_NO_MEMORY);
-        return Dispatch(localEndpointId, std::move(command));
+        return Dispatch(localEndpointId, std::move(command), options);
     }
 
 private:
@@ -118,6 +122,12 @@ private:
 
     static void HandleBoundDeviceChanged(const Clusters::Binding::TableEntry & binding, OperationalDeviceProxy * peer_device,
                                          void * context);
+    static CHIP_ERROR HandleBoundDeviceCommand(uint8_t bindingEntryId, const Clusters::Binding::TableEntry & binding,
+                                               OperationalDeviceProxy * peer_device, void * context);
+    static void HandleBoundDeviceCommandCompleted(uint8_t bindingEntryId, const Clusters::Binding::TableEntry & binding,
+                                                  const Clusters::Binding::CommandResult & result, bool cancelSender,
+                                                  void * context);
+    static void HandleInvokeCompleted(uint8_t bindingEntryId, const Clusters::Binding::CommandResult & result, void * context);
     static void ReleaseContext(void * context);
 
     Clusters::Binding::Manager * mBindingManager  = nullptr;

@@ -166,14 +166,32 @@ public:
         }
         ++count;
         // A failure response completes the exchange without requiring a peer cluster implementation.
-        return StatusResponse::Send(Protocols::InteractionModel::Status::Failure, exchange, false);
+        if (respondWithFailure)
+        {
+            return StatusResponse::Send(Protocols::InteractionModel::Status::Failure, exchange, false);
+        }
+        return CHIP_NO_ERROR;
     }
 
     void OnResponseTimeout(Messaging::ExchangeContext * exchange) override {}
 
     size_t count = 0;
+    bool respondWithFailure = true;
     std::optional<ConcreteCommandPath> lastPath;
     std::optional<uint16_t> identifyTime;
+};
+
+struct CompletionRecord
+{
+    size_t count     = 0;
+    CHIP_ERROR error = CHIP_NO_ERROR;
+
+    static void Completed(const Binding::TableEntry &, const Binding::CommandResult & result, void * context)
+    {
+        auto & record = *static_cast<CompletionRecord *>(context);
+        ++record.count;
+        record.error = result.error;
+    }
 };
 
 class TestOnOffSensor : public chip::Testing::LoopbackMessagingContext
@@ -367,6 +385,50 @@ TEST_F(TestOnOffSensor, SendsCommandsToBoundPeer)
     ASSERT_SUCCESS(mSensor.SendIdentify(123));
     ExpectCommand(Identify::Id, Identify::Commands::Identify::Id, 4);
     EXPECT_EQ(mRecorder.identifyTime, std::optional<uint16_t>(123));
+}
+
+TEST_F(TestOnOffSensor, ForwardsPerTargetCompletionOptions)
+{
+    ASSERT_SUCCESS(mSensor.Register(kSensorEndpoint, mProvider));
+    AddBinding(kSensorEndpoint, OnOff::Id);
+    VerifyOrReturn(!HasFailure());
+
+    CompletionRecord completion;
+    BindingCommandOptions options{ .completionHandler = CompletionRecord::Completed, .context = &completion };
+    ASSERT_SUCCESS(mSensor.SendOn(options));
+    DrainAndServiceIO();
+
+    EXPECT_EQ(completion.count, 1u);
+    EXPECT_NE(completion.error, CHIP_NO_ERROR);
+}
+
+TEST_F(TestOnOffSensor, ReportsGroupCompletionFromLocalSendResult)
+{
+    ASSERT_SUCCESS(mSensor.Register(kSensorEndpoint, mProvider));
+    ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(
+        Binding::TableEntry::ForGroup(GetBobFabricIndex(), 0x0102, kSensorEndpoint, OnOff::Id)));
+
+    CompletionRecord completion;
+    BindingCommandOptions options{ .completionHandler = CompletionRecord::Completed, .context = &completion };
+    ASSERT_SUCCESS(mSensor.SendOn(options));
+
+    EXPECT_EQ(completion.count, 1u);
+    EXPECT_NE(completion.error, CHIP_NO_ERROR);
+}
+
+TEST_F(TestOnOffSensor, RejectsOverlappingCommandWhileInvokeIsPending)
+{
+    ASSERT_SUCCESS(mSensor.Register(kSensorEndpoint, mProvider));
+    AddBinding(kSensorEndpoint, OnOff::Id);
+    VerifyOrReturn(!HasFailure());
+    mRecorder.respondWithFailure = false;
+
+    ASSERT_SUCCESS(mSensor.SendOn());
+    DrainAndServiceIO();
+    ASSERT_EQ(mRecorder.count, 1u);
+    EXPECT_EQ(mSensor.SendOff(), CHIP_ERROR_BUSY);
+    DrainAndServiceIO();
+    EXPECT_EQ(mRecorder.count, 1u);
 }
 
 TEST_F(TestOnOffSensor, PropagatesBindingErrors)

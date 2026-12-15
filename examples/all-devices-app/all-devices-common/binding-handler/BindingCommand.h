@@ -18,9 +18,12 @@
 
 #pragma once
 
+#include <app/clusters/bindings/PendingNotificationMap.h>
+#include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/GroupId.h>
 #include <messaging/ExchangeMgr.h>
+#include <system/SystemClock.h>
 #include <transport/Session.h>
 
 #include <variant>
@@ -60,6 +63,21 @@ struct GroupBindingTarget
  */
 using BindingTarget = std::variant<UnicastBindingTarget, GroupBindingTarget>;
 
+using BindingCommandCompletionHandler       = void (*)(const Clusters::Binding::TableEntry & binding,
+                                                 const Clusters::Binding::CommandResult & result, void * context);
+using BindingCommandInvokeCompletionHandler = void (*)(uint8_t bindingEntryId, const Clusters::Binding::CommandResult & result,
+                                                       void * context);
+
+struct BindingCommandOptions
+{
+    /** Called once per matching binding. Group callbacks may run inline; unicast callbacks run on Invoke completion. */
+    BindingCommandCompletionHandler completionHandler = nullptr;
+    /** Opaque caller state, which must remain valid until all completion callbacks finish. */
+    void * context = nullptr;
+    /** Maximum time to wait for each unicast Invoke response. */
+    System::Clock::Timeout invokeResponseTimeout = System::Clock::Seconds32(30);
+};
+
 /**
  * A command that a device sends to the peers bound to one of its endpoints.
  *
@@ -79,9 +97,19 @@ public:
     virtual ClusterId GetClusterId() const = 0;
 
     /**
-     * Sends the command to @p target. Called once per matching binding, on the Matter event loop.
+     * Sends the command to @p target. Unicast implementations call @p completionHandler once when the
+     * Invoke completes. Group implementations return the local send result synchronously.
      */
-    virtual void Dispatch(const BindingTarget & target) = 0;
+    virtual CHIP_ERROR Dispatch(const BindingTarget & target, const BindingCommandOptions & options, uint8_t bindingEntryId,
+                                BindingCommandInvokeCompletionHandler completionHandler, void * completionContext) = 0;
+
+    CHIP_ERROR Dispatch(const BindingTarget & target) { return Dispatch(target, BindingCommandOptions{}, 0, nullptr, nullptr); }
+
+    /**
+     * Cancels an outstanding unicast Invoke for @p bindingEntryId without invoking its completion handler.
+     * BindingHandler reports the cancellation after this call returns.
+     */
+    virtual void Cancel(uint8_t bindingEntryId) {}
 };
 
 } // namespace app

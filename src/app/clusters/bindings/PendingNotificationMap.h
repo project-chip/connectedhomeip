@@ -15,9 +15,14 @@
  *    limitations under the License.
  */
 
+#pragma once
+
+#include <app/MessageDef/StatusIB.h>
 #include <app/clusters/bindings/binding-table.h>
 #include <credentials/FabricTable.h>
 #include <lib/core/DataModelTypes.h>
+
+#include <optional>
 
 namespace chip {
 namespace app {
@@ -30,14 +35,36 @@ namespace Binding {
  */
 using PendingNotificationContextReleaseHandler = void (*)(void * context);
 
+struct CommandResult
+{
+    CHIP_ERROR error = CHIP_NO_ERROR;
+    std::optional<StatusIB> status;
+};
+
+using PendingCommandCompletionHandler = void (*)(uint8_t bindingEntryId, const TableEntry & binding, const CommandResult & result,
+                                                 bool cancelSender, void * context);
+
 class PendingNotificationContext
 {
 public:
-    PendingNotificationContext(void * context, PendingNotificationContextReleaseHandler contextReleaseHandler) :
-        mContext(context), mPendingNotificationContextReleaseHandler(contextReleaseHandler)
+    PendingNotificationContext(void * context, PendingNotificationContextReleaseHandler contextReleaseHandler,
+                               PendingCommandCompletionHandler commandCompletionHandler = nullptr) :
+        mContext(context), mPendingNotificationContextReleaseHandler(contextReleaseHandler),
+        mCommandCompletionHandler(commandCompletionHandler)
     {}
     void * GetContext() { return mContext; };
     uint32_t GetConsumersNumber() { return mConsumersNumber; }
+    void SetContextReleaseHandler(PendingNotificationContextReleaseHandler handler)
+    {
+        mPendingNotificationContextReleaseHandler = handler;
+    }
+    void CompleteCommand(uint8_t bindingEntryId, const TableEntry & binding, const CommandResult & result, bool cancelSender)
+    {
+        if (mCommandCompletionHandler != nullptr)
+        {
+            mCommandCompletionHandler(bindingEntryId, binding, result, cancelSender, mContext);
+        }
+    }
     void IncrementConsumersNumber() { mConsumersNumber++; }
     void DecrementConsumersNumber()
     {
@@ -57,6 +84,19 @@ private:
     void * mContext;
     uint32_t mConsumersNumber                                                          = 0;
     PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler = nullptr;
+    PendingCommandCompletionHandler mCommandCompletionHandler                          = nullptr;
+};
+
+enum class PendingBindingOperation : uint8_t
+{
+    Notification,
+    Command,
+};
+
+enum class PendingCommandState : uint8_t
+{
+    Connecting,
+    Invoking,
 };
 
 struct PendingNotificationEntry
@@ -64,13 +104,16 @@ struct PendingNotificationEntry
 public:
     uint8_t mBindingEntryId;
     PendingNotificationContext * mContext;
+    PendingBindingOperation mOperation;
+    PendingCommandState mCommandState;
 };
 
-// The pool for all the pending commands.
+// Each binding can have one coalesced notification and one in-flight command.
 class PendingNotificationMap
 {
 public:
     static constexpr uint8_t kMaxPendingNotifications = Table::kMaxBindingEntries;
+    static constexpr uint8_t kMaxPendingEntries       = 2 * Table::kMaxBindingEntries;
 
     PendingNotificationMap(Table & bindingTable) : mBindingTable(bindingTable) {}
     ~PendingNotificationMap() { Shutdown(); }
@@ -88,7 +131,8 @@ public:
 
         PendingNotificationEntry operator*()
         {
-            return PendingNotificationEntry{ mMap->mPendingBindingEntries[mIndex], mMap->mPendingContexts[mIndex] };
+            return PendingNotificationEntry{ mMap->mPendingBindingEntries[mIndex], mMap->mPendingContexts[mIndex],
+                                             mMap->mPendingOperations[mIndex], mMap->mCommandStates[mIndex] };
         }
 
         Iterator operator++()
@@ -119,54 +163,44 @@ public:
      */
     CHIP_ERROR AddPendingNotification(uint8_t bindingEntryId, PendingNotificationContext * context);
 
-    void RemoveEntry(uint8_t bindingEntryId);
+    CHIP_ERROR AddPendingCommand(uint8_t bindingEntryId, PendingNotificationContext * context);
+    CHIP_ERROR MarkCommandInFlight(uint8_t bindingEntryId, PendingNotificationContext * context);
+    bool HasPendingCommand(uint8_t bindingEntryId) const;
+    bool IsCommandInFlight(uint8_t bindingEntryId) const;
+    CHIP_ERROR CompleteCommand(uint8_t bindingEntryId, void * context, const CommandResult & result);
+    void CompleteConnectingCommandsForNode(const ScopedNodeId & nodeId, const CommandResult & result);
+    void DiscardCommand(uint8_t bindingEntryId, PendingNotificationContext * context);
 
-    void RemoveAllEntriesForNode(const ScopedNodeId & nodeId);
+    void RemoveEntry(uint8_t bindingEntryId, CHIP_ERROR error = CHIP_ERROR_CANCELLED, bool cancelSender = true);
+    void RemovePendingNotification(uint8_t bindingEntryId);
 
-    void RemoveAllEntriesForFabric(FabricIndex fabric);
+    void RemoveAllEntriesForNode(const ScopedNodeId & nodeId, CHIP_ERROR error = CHIP_ERROR_CANCELLED, bool cancelSender = true);
+
+    void RemoveAllEntriesForFabric(FabricIndex fabric, CHIP_ERROR error = CHIP_ERROR_CANCELLED, bool cancelSender = true);
 
     void RegisterPendingNotificationContextReleaseHandler(PendingNotificationContextReleaseHandler handler)
     {
         mPendingNotificationContextReleaseHandler = handler;
     }
 
-    PendingNotificationContext * NewPendingNotificationContext(void * context)
+    PendingNotificationContext * NewPendingNotificationContext(void * context,
+                                                               PendingCommandCompletionHandler commandCompletionHandler = nullptr,
+                                                               bool deferContextReleaseHandler                          = false)
     {
-        return Platform::New<PendingNotificationContext>(context, mPendingNotificationContextReleaseHandler);
+        return Platform::New<PendingNotificationContext>(
+            context, deferContextReleaseHandler ? nullptr : mPendingNotificationContextReleaseHandler, commandCompletionHandler);
     };
 
 private:
     template <typename Predicate>
-    void RemoveMatchingEntries(Predicate matches)
-    {
-        PendingNotificationContext * contexts[kMaxPendingNotifications];
-        uint8_t removed  = 0;
-        uint8_t retained = 0;
-        for (uint8_t i = 0; i < mNumEntries; ++i)
-        {
-            if (matches(mPendingBindingEntries[i]))
-            {
-                contexts[removed++] = mPendingContexts[i];
-            }
-            else
-            {
-                mPendingBindingEntries[retained] = mPendingBindingEntries[i];
-                mPendingContexts[retained++]     = mPendingContexts[i];
-            }
-        }
-        // Release callbacks may mutate the map, so detach all matching entries before invoking them.
-        mNumEntries = retained;
-        for (uint8_t i = 0; i < removed; ++i)
-        {
-            if (contexts[i] != nullptr)
-            {
-                contexts[i]->DecrementConsumersNumber();
-            }
-        }
-    }
+    void RemoveMatchingEntries(Predicate matches, CHIP_ERROR error, bool cancelSender);
+    void RemoveEntryAt(uint8_t index, CHIP_ERROR error, bool cancelSender, bool notifyCommand);
+    CHIP_ERROR AddEntry(uint8_t bindingEntryId, PendingNotificationContext * context, PendingBindingOperation operation);
 
-    uint8_t mPendingBindingEntries[kMaxPendingNotifications];
-    PendingNotificationContext * mPendingContexts[kMaxPendingNotifications];
+    uint8_t mPendingBindingEntries[kMaxPendingEntries];
+    PendingNotificationContext * mPendingContexts[kMaxPendingEntries];
+    PendingBindingOperation mPendingOperations[kMaxPendingEntries];
+    PendingCommandState mCommandStates[kMaxPendingEntries];
     PendingNotificationContextReleaseHandler mPendingNotificationContextReleaseHandler = nullptr;
 
     Table & mBindingTable;

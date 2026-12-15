@@ -60,6 +60,9 @@ void Manager::Shutdown()
     mPendingNotificationMap.Shutdown();
     mPendingNotificationMap.RegisterPendingNotificationContextReleaseHandler(nullptr);
     mBoundDeviceChangedHandler = nullptr;
+    mBoundDeviceCommandChangedHandler    = nullptr;
+    mBoundDeviceCommandCompletionHandler = nullptr;
+    mBoundDeviceContextReleaseHandler    = nullptr;
     mBindingTable.SetPersistentStorage(nullptr);
     mInitParams = {};
 }
@@ -156,19 +159,58 @@ void Manager::HandleDeviceConnected(Messaging::ExchangeManager & exchangeMgr, co
         {
             continue;
         }
+        const uint8_t bindingEntryId = it.GetIndex();
+        const TableEntry entry       = *it;
+        OperationalDeviceProxy device(&exchangeMgr, sessionHandle);
+
+        PendingNotificationContext * notificationContext = nullptr;
         for (PendingNotificationEntry pending : mPendingNotificationMap)
         {
-            if (pending.mBindingEntryId == it.GetIndex())
+            if (pending.mBindingEntryId == bindingEntryId && pending.mOperation == PendingBindingOperation::Notification)
             {
-                const TableEntry entry = *it;
-                auto * context         = pending.mContext;
-                context->IncrementConsumersNumber();
-                mPendingNotificationMap.RemoveEntry(pending.mBindingEntryId);
-                OperationalDeviceProxy device(&exchangeMgr, sessionHandle);
-                mBoundDeviceChangedHandler(entry, &device, context->GetContext());
-                context->DecrementConsumersNumber();
+                notificationContext = pending.mContext;
                 break;
             }
+        }
+        if (notificationContext != nullptr)
+        {
+            notificationContext->IncrementConsumersNumber();
+            mPendingNotificationMap.RemovePendingNotification(bindingEntryId);
+            if (mBoundDeviceChangedHandler != nullptr)
+            {
+                mBoundDeviceChangedHandler(entry, &device, notificationContext->GetContext());
+            }
+            notificationContext->DecrementConsumersNumber();
+        }
+        VerifyOrReturn(!mIsShuttingDown);
+
+        PendingNotificationEntry pendingCommand{};
+        bool hasPendingCommand = false;
+        for (PendingNotificationEntry pending : mPendingNotificationMap)
+        {
+            if (pending.mBindingEntryId == bindingEntryId && pending.mOperation == PendingBindingOperation::Command)
+            {
+                pendingCommand    = pending;
+                hasPendingCommand = true;
+                break;
+            }
+        }
+        if (hasPendingCommand &&
+            mPendingNotificationMap.MarkCommandInFlight(bindingEntryId, pendingCommand.mContext) == CHIP_NO_ERROR)
+        {
+            PendingNotificationContext * context = pendingCommand.mContext;
+            context->IncrementConsumersNumber();
+            CHIP_ERROR err = mBoundDeviceCommandChangedHandler(bindingEntryId, entry, &device, context->GetContext());
+            if (err != CHIP_NO_ERROR)
+            {
+                CHIP_ERROR completionError =
+                    mPendingNotificationMap.CompleteCommand(bindingEntryId, context->GetContext(), CommandResult{ err });
+                if (completionError != CHIP_NO_ERROR && completionError != CHIP_ERROR_NOT_FOUND)
+                {
+                    ChipLogError(AppServer, "Failed to complete binding command: %" CHIP_ERROR_FORMAT, completionError.Format());
+                }
+            }
+            context->DecrementConsumersNumber();
         }
     }
 }
@@ -182,6 +224,7 @@ void Manager::HandleDeviceConnectionFailure(const ScopedNodeId & peerId, CHIP_ER
     // BindingManager::EstablishConnection we may try again the connection.
     // TODO(#22173): The logic in there doesn't actually make any sense with how
     // mPendingNotificationMap and CASESessionManager are implemented today.
+    mPendingNotificationMap.CompleteConnectingCommandsForNode(peerId, CommandResult{ error });
 }
 
 void Manager::OnFabricRemoved(const chip::FabricTable &, chip::FabricIndex fabricIndex)
@@ -191,7 +234,7 @@ void Manager::OnFabricRemoved(const chip::FabricTable &, chip::FabricIndex fabri
     ScopedChange removing(mRemovingBindings, true);
 
     // Release callbacks must not interrupt persistent binding deletion.
-    PendingNotificationContext * contexts[PendingNotificationMap::kMaxPendingNotifications];
+    PendingNotificationContext * contexts[PendingNotificationMap::kMaxPendingEntries];
     uint8_t count = 0;
     for (PendingNotificationEntry pending : mPendingNotificationMap)
     {
@@ -282,6 +325,93 @@ CHIP_ERROR Manager::NotifyBoundClusterChanged(EndpointId endpoint, ClusterId clu
     bindingContext->DecrementConsumersNumber();
 
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR Manager::DispatchBoundClusterCommand(EndpointId endpoint, ClusterId cluster, void * context)
+{
+    VerifyOrReturnError(mInitParams.mFabricTable != nullptr && !mIsShuttingDown && !mRemovingBindings, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mBoundDeviceCommandChangedHandler != nullptr && mBoundDeviceCommandCompletionHandler != nullptr &&
+                            mBoundDeviceContextReleaseHandler != nullptr,
+                        CHIP_ERROR_HANDLER_NOT_SET);
+
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end(); ++it)
+    {
+        if (it->local != endpoint || (it->clusterId.has_value() && it->clusterId.value() != cluster))
+        {
+            continue;
+        }
+        if (it->type == MATTER_UNICAST_BINDING)
+        {
+            VerifyOrReturnError(!mPendingNotificationMap.HasPendingCommand(it.GetIndex()), CHIP_ERROR_BUSY);
+        }
+    }
+
+    auto * contextHolder = mPendingNotificationMap.NewPendingNotificationContext(context, mBoundDeviceCommandCompletionHandler,
+                                                                                 true /* deferContextReleaseHandler */);
+    VerifyOrReturnError(contextHolder != nullptr, CHIP_ERROR_NO_MEMORY);
+    contextHolder->IncrementConsumersNumber();
+
+    uint8_t queuedBindingIds[Table::kMaxBindingEntries];
+    uint8_t queuedCount = 0;
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end(); ++it)
+    {
+        if (it->local != endpoint || (it->clusterId.has_value() && it->clusterId.value() != cluster) ||
+            it->type != MATTER_UNICAST_BINDING)
+        {
+            continue;
+        }
+        const uint8_t bindingEntryId = it.GetIndex();
+        CHIP_ERROR err               = mPendingNotificationMap.AddPendingCommand(bindingEntryId, contextHolder);
+        if (err != CHIP_NO_ERROR)
+        {
+            for (uint8_t i = 0; i < queuedCount; ++i)
+            {
+                mPendingNotificationMap.DiscardCommand(queuedBindingIds[i], contextHolder);
+            }
+            contextHolder->DecrementConsumersNumber();
+            return err;
+        }
+        queuedBindingIds[queuedCount++] = bindingEntryId;
+    }
+
+    contextHolder->SetContextReleaseHandler(mBoundDeviceContextReleaseHandler);
+
+    for (auto it = mBindingTable.begin(); it != mBindingTable.end() && !mIsShuttingDown; ++it)
+    {
+        if (it->local != endpoint || (it->clusterId.has_value() && it->clusterId.value() != cluster) ||
+            it->type != MATTER_MULTICAST_BINDING)
+        {
+            continue;
+        }
+        const uint8_t bindingEntryId = it.GetIndex();
+        const TableEntry binding     = *it;
+        CHIP_ERROR err               = mBoundDeviceCommandChangedHandler(bindingEntryId, binding, nullptr, context);
+        contextHolder->CompleteCommand(bindingEntryId, binding, CommandResult{ err }, false);
+    }
+
+    for (uint8_t i = 0; i < queuedCount && !mIsShuttingDown; ++i)
+    {
+        const uint8_t bindingEntryId = queuedBindingIds[i];
+        const TableEntry binding     = mBindingTable.GetAt(bindingEntryId);
+        CHIP_ERROR err               = EstablishConnection(ScopedNodeId(binding.nodeId, binding.fabricIndex));
+        if (err != CHIP_NO_ERROR)
+        {
+            CHIP_ERROR completionError = mPendingNotificationMap.CompleteCommand(bindingEntryId, context, CommandResult{ err });
+            if (completionError != CHIP_NO_ERROR && completionError != CHIP_ERROR_NOT_FOUND)
+            {
+                ChipLogError(AppServer, "Failed to complete binding command: %" CHIP_ERROR_FORMAT, completionError.Format());
+            }
+        }
+    }
+
+    contextHolder->DecrementConsumersNumber();
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR Manager::CompleteBoundClusterCommand(uint8_t bindingEntryId, void * context, const CommandResult & result)
+{
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
+    return mPendingNotificationMap.CompleteCommand(bindingEntryId, context, result);
 }
 
 CHIP_ERROR Manager::AddBindingEntry(const Binding::TableEntry & entry)

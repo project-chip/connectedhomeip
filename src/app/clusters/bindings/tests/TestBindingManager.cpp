@@ -45,6 +45,9 @@ struct HandlerRecord
 {
     int changedCount        = 0;
     int releaseCount        = 0;
+    int commandDispatchCount          = 0;
+    int commandCompletionCount        = 0;
+    CHIP_ERROR commandCompletionError = CHIP_NO_ERROR;
     void * lastContext      = nullptr;
     void * lastReleased     = nullptr;
     bool lastPeerWasNullptr = false;
@@ -63,6 +66,19 @@ void TestContextReleaseHandler(void * context)
 {
     gRecord.releaseCount++;
     gRecord.lastReleased = context;
+}
+
+CHIP_ERROR TestBoundDeviceCommandChangedHandler(uint8_t, const Binding::TableEntry &, OperationalDeviceProxy *, void *)
+{
+    ++gRecord.commandDispatchCount;
+    return CHIP_NO_ERROR;
+}
+
+void TestBoundDeviceCommandCompletionHandler(uint8_t, const Binding::TableEntry &, const Binding::CommandResult & result, bool,
+                                             void *)
+{
+    ++gRecord.commandCompletionCount;
+    gRecord.commandCompletionError = result.error;
 }
 
 /**
@@ -90,6 +106,8 @@ public:
 
         mManager.RegisterBoundDeviceChangedHandler(TestBoundDeviceChangedHandler);
         mManager.RegisterBoundDeviceContextReleaseHandler(TestContextReleaseHandler);
+        mManager.RegisterBoundDeviceCommandChangedHandler(TestBoundDeviceCommandChangedHandler);
+        mManager.RegisterBoundDeviceCommandCompletionHandler(TestBoundDeviceCommandCompletionHandler);
         ASSERT_EQ(mManager.Init({ &GetFabricTable(), &mCASESessionManager, &mStorage, false /* establishConnectionOnInit */ }),
                   CHIP_NO_ERROR);
     }
@@ -161,6 +179,104 @@ TEST_F(TestBindingManager, ShutdownBeforeInitIsFinal)
     manager.Shutdown();
     manager.Shutdown();
     EXPECT_EQ(manager.Init({ &GetFabricTable(), &mCASESessionManager, &mStorage, false }), CHIP_ERROR_INCORRECT_STATE);
+}
+
+TEST_F(TestBindingManager, CommandCanCoexistWithCoalescedNotification)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mManager.GetBindingTable().Add(
+                  Binding::TableEntry::ForNode(GetAliceFabricIndex(), 0x1234, kLocalEndpoint, 2, kTestClusterId)),
+              CHIP_NO_ERROR);
+
+    int notificationContext = 1;
+    int commandContext      = 2;
+    ASSERT_EQ(mManager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &notificationContext), CHIP_NO_ERROR);
+    ASSERT_EQ(mManager.DispatchBoundClusterCommand(kLocalEndpoint, kTestClusterId, &commandContext), CHIP_NO_ERROR);
+
+    EXPECT_EQ(gRecord.changedCount, 0);
+    EXPECT_EQ(gRecord.commandDispatchCount, 0);
+    EXPECT_EQ(gRecord.commandCompletionCount, 0);
+
+    mManager.Shutdown();
+    EXPECT_EQ(gRecord.commandCompletionCount, 1);
+    EXPECT_EQ(gRecord.commandCompletionError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(gRecord.releaseCount, 2);
+}
+
+TEST_F(TestBindingManager, CoexistingNotificationAndCommandBothRunOnConnection)
+{
+    ExpireSessionBobToAlice();
+    ExpireSessionAliceToBob();
+    PendingResolver resolver;
+    const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
+    ASSERT_EQ(mManager.GetBindingTable().Add(
+                  Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)),
+              CHIP_NO_ERROR);
+
+    int notificationContext = 1;
+    int commandContext      = 2;
+    ASSERT_EQ(mManager.NotifyBoundClusterChanged(kLocalEndpoint, kTestClusterId, &notificationContext), CHIP_NO_ERROR);
+    ASSERT_EQ(mManager.DispatchBoundClusterCommand(kLocalEndpoint, kTestClusterId, &commandContext), CHIP_NO_ERROR);
+
+    auto * setup = mSessionSetupPool.FindSessionSetup(peer, false);
+    ASSERT_NE(setup, nullptr);
+    ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+    ASSERT_SUCCESS(CreateCASESessionAliceToBob());
+    setup->Connect(nullptr, static_cast<Callback::Callback<OnDeviceConnectionFailure> *>(nullptr));
+
+    EXPECT_EQ(gRecord.changedCount, 1);
+    EXPECT_EQ(gRecord.commandDispatchCount, 1);
+    EXPECT_EQ(gRecord.commandCompletionCount, 0);
+
+    mManager.Shutdown();
+    EXPECT_EQ(gRecord.commandCompletionCount, 1);
+    EXPECT_EQ(gRecord.commandCompletionError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(gRecord.releaseCount, 2);
+}
+
+TEST_F(TestBindingManager, CaseFailureCompletesConnectingCommand)
+{
+    PendingResolver resolver;
+    const ScopedNodeId peer(0x1234, GetAliceFabricIndex());
+    ASSERT_EQ(mManager.GetBindingTable().Add(
+                  Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)),
+              CHIP_NO_ERROR);
+
+    int commandContext = 1;
+    ASSERT_EQ(mManager.DispatchBoundClusterCommand(kLocalEndpoint, kTestClusterId, &commandContext), CHIP_NO_ERROR);
+    EXPECT_EQ(gRecord.commandCompletionCount, 0);
+    ASSERT_NE(mSessionSetupPool.FindSessionSetup(peer, false), nullptr);
+
+    mSessionSetupPool.ReleaseAllSessionSetup();
+
+    EXPECT_EQ(gRecord.commandCompletionCount, 1);
+    EXPECT_EQ(gRecord.commandCompletionError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(gRecord.releaseCount, 1);
+}
+
+TEST_F(TestBindingManager, BindingAndFabricRemovalCancelPendingCommands)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mManager.GetBindingTable().Add(
+                  Binding::TableEntry::ForNode(GetAliceFabricIndex(), 0x1234, kLocalEndpoint, 2, kTestClusterId)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mManager.GetBindingTable().Add(
+                  Binding::TableEntry::ForNode(GetAliceFabricIndex(), 0x1235, kLocalEndpoint, 2, kTestClusterId)),
+              CHIP_NO_ERROR);
+    const uint8_t firstBinding = mManager.GetBindingTable().begin().GetIndex();
+
+    int commandContext = 1;
+    ASSERT_EQ(mManager.DispatchBoundClusterCommand(kLocalEndpoint, kTestClusterId, &commandContext), CHIP_NO_ERROR);
+    EXPECT_EQ(gRecord.commandCompletionCount, 0);
+
+    ASSERT_SUCCESS(mManager.UnicastBindingRemoved(firstBinding));
+    EXPECT_EQ(gRecord.commandCompletionCount, 1);
+    EXPECT_EQ(gRecord.commandCompletionError, CHIP_ERROR_CANCELLED);
+
+    mManager.FabricRemoved(GetAliceFabricIndex());
+    EXPECT_EQ(gRecord.commandCompletionCount, 2);
+    EXPECT_EQ(gRecord.commandCompletionError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(gRecord.releaseCount, 1);
 }
 
 TEST_F(TestBindingManager, ShutdownUnregistersFabricDelegateAndAllowsDependenciesToBeDestroyed)

@@ -29,8 +29,8 @@ namespace chip::app {
  * Sends On/Off and Identify commands to the peers bound to this sensor's endpoint.
  *
  * Dependencies must outlive the device. Call Send* from the Matter event loop or with the stack lock held.
- * Send* returns CHIP_ERROR_INCORRECT_STATE while unregistered. Otherwise BindingHandler::Dispatch applies:
- * success means the command was dispatched or queued; no matching binding is a successful no-op.
+ * Send* returns CHIP_ERROR_INCORRECT_STATE while unregistered. Otherwise BindingHandler applies its command
+ * admission contract; completion callbacks run once per matching binding.
  */
 class OnOffSensor : public SingleEndpoint
 {
@@ -51,10 +51,10 @@ public:
     void Unregister(CodeDrivenDataModelProvider & provider) override;
     CHIP_ERROR ClientClusters(ReadOnlyBufferBuilder<ClusterId> & out) const override;
 
-    CHIP_ERROR SendOn();
-    CHIP_ERROR SendOff();
-    CHIP_ERROR SendToggle();
-    CHIP_ERROR SendIdentify(uint16_t identifyTimeSeconds);
+    CHIP_ERROR SendOn(const BindingCommandOptions & options = {});
+    CHIP_ERROR SendOff(const BindingCommandOptions & options = {});
+    CHIP_ERROR SendToggle(const BindingCommandOptions & options = {});
+    CHIP_ERROR SendIdentify(uint16_t identifyTimeSeconds, const BindingCommandOptions & options = {});
 
     /// Cluster accessors require successful registration.
     Clusters::IdentifyCluster & IdentifyCluster()
@@ -77,7 +77,7 @@ protected:
 
 private:
     template <typename CommandType>
-    CHIP_ERROR SendCommand(const CommandType & command);
+    CHIP_ERROR SendCommand(const CommandType & command, const BindingCommandOptions & options);
 
     const Context mContext;
     Clusters::IdentifyDelegate & mIdentifyDelegate;

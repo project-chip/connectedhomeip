@@ -32,6 +32,7 @@
 #include <clusters/OnOff/Ids.h>
 #include <credentials/GroupDataProviderImpl.h>
 #include <crypto/DefaultSessionKeystore.h>
+#include <lib/dnssd/Resolver.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/Defer.h>
 #include <lib/support/TestGroupData.h>
@@ -64,6 +65,41 @@ struct DispatchRecord
     Messaging::ExchangeManager * exchangeManager = nullptr;
 };
 
+struct CompletionRecord
+{
+    int count        = 0;
+    CHIP_ERROR error = CHIP_NO_ERROR;
+
+    static void Completed(const Clusters::Binding::TableEntry &, const Clusters::Binding::CommandResult & result, void * context)
+    {
+        auto & record = *static_cast<CompletionRecord *>(context);
+        ++record.count;
+        record.error = result.error;
+    }
+};
+
+class PendingResolver : public Dnssd::Resolver
+{
+public:
+    PendingResolver() : mPrevious(Dnssd::Resolver::Instance()) { Dnssd::Resolver::SetInstance(*this); }
+    ~PendingResolver() override { Dnssd::Resolver::SetInstance(mPrevious); }
+    CHIP_ERROR Init(Inet::EndPointManager<Inet::UDPEndPoint> *) override { return CHIP_NO_ERROR; }
+    bool IsInitialized() override { return true; }
+    void Shutdown() override {}
+    void SetOperationalDelegate(Dnssd::OperationalResolveDelegate *) override {}
+    CHIP_ERROR ResolveNodeId(const PeerId &) override { return CHIP_NO_ERROR; }
+    void NodeIdResolutionNoLongerNeeded(const PeerId &) override {}
+    CHIP_ERROR StartDiscovery(Dnssd::DiscoveryType, Dnssd::DiscoveryFilter, Dnssd::DiscoveryContext &) override
+    {
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
+    CHIP_ERROR StopDiscovery(Dnssd::DiscoveryContext &) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+    CHIP_ERROR ReconfirmRecord(const char *, Inet::IPAddress, Inet::InterfaceId) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+
+private:
+    Dnssd::Resolver & mPrevious;
+};
+
 class TestCustomCommand : public BindingCommand
 {
 public:
@@ -75,9 +111,10 @@ public:
 
     ClusterId GetClusterId() const override { return 0xFFFF; }
 
-    void Dispatch(const BindingTarget & target) override
+    CHIP_ERROR Dispatch(const BindingTarget & target, const BindingCommandOptions &, uint8_t, BindingCommandInvokeCompletionHandler,
+                        void *) override
     {
-        VerifyOrReturn(mRecord != nullptr);
+        VerifyOrReturnError(mRecord != nullptr, CHIP_NO_ERROR);
         mRecord->count++;
         if (const auto * group = std::get_if<GroupBindingTarget>(&target))
         {
@@ -91,6 +128,7 @@ public:
             mRecord->lastWasGroup    = false;
             mRecord->exchangeManager = &unicast->exchangeManager;
         }
+        return CHIP_NO_ERROR;
     }
 
 private:
@@ -313,11 +351,9 @@ TEST_F(TestBindingHandlerWithManager, DispatchSimpleCommandToGroupBinding)
     EXPECT_EQ(mHandler.DispatchSimple(kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}), CHIP_NO_ERROR);
 }
 
-// NotifyBoundClusterChanged queues the context for the unicast binding *before* establishing the
-// session. When session establishment then fails synchronously (here: the binding refers to a fabric
-// the device does not know, so the address lookup cannot start), the manager keeps the queued command
-// and reports success, so Dispatch must not destroy the command.
-TEST_F(TestBindingHandlerWithManager, CommandStaysQueuedWhenSessionSetupFails)
+// A command cannot be retried after CASE setup fails, so the manager reports the terminal error and
+// releases its context instead of leaving the endpoint busy indefinitely.
+TEST_F(TestBindingHandlerWithManager, CommandCompletesWhenSessionSetupFails)
 {
     constexpr FabricIndex kUnknownFabricIndex = 200;
     constexpr NodeId kPeerNodeId              = 0x1234;
@@ -334,11 +370,8 @@ TEST_F(TestBindingHandlerWithManager, CommandStaysQueuedWhenSessionSetupFails)
 
     EXPECT_EQ(mHandler.Dispatch(kLocalEndpoint, std::move(command)), CHIP_NO_ERROR);
 
-    // The pending notification still owns the command: it must not have been destroyed.
     EXPECT_EQ(record.count, 0);
-    EXPECT_EQ(destructorCount, 0);
-
-    // Removing the binding drops the last reference; the release handler destroys the command exactly once.
+    EXPECT_EQ(destructorCount, 1);
     EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
     EXPECT_EQ(record.count, 0);
     EXPECT_EQ(destructorCount, 1);
@@ -351,7 +384,7 @@ TEST_F(TestBindingHandlerWithManager, CommandIsDestroyedOnceWhenManagerRejectsIt
               CHIP_NO_ERROR);
 
     // Without a BoundDeviceChangedHandler the manager rejects the notification and does not take the context.
-    mBindingManager.RegisterBoundDeviceChangedHandler(nullptr);
+    mBindingManager.RegisterBoundDeviceCommandChangedHandler(nullptr);
 
     int destructorCount = 0;
     DispatchRecord record;
@@ -360,26 +393,55 @@ TEST_F(TestBindingHandlerWithManager, CommandIsDestroyedOnceWhenManagerRejectsIt
     EXPECT_EQ(destructorCount, 1);
 }
 
-TEST_F(TestBindingHandlerWithManager, PendingCommandIsReleasedAfterShutdown)
+TEST_F(TestBindingHandlerWithManager, PendingCommandIsCancelledOnManagerShutdown)
 {
-    constexpr FabricIndex kUnknownFabricIndex = 200;
+    PendingResolver resolver;
     ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
-                  kUnknownFabricIndex, 0x1234 /* node */, kLocalEndpoint, 2 /* remote */, kTestClusterId)),
+                  GetAliceFabricIndex(), 0x1234 /* node */, kLocalEndpoint, 2 /* remote */, kTestClusterId)),
               CHIP_NO_ERROR);
-    const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
 
     int destructorCount = 0;
     DispatchRecord record;
+    CompletionRecord completion;
     auto command = MakeTestCommand(destructorCount, &record);
     ASSERT_NE(command, nullptr);
-    EXPECT_EQ(mHandler.Dispatch(kLocalEndpoint, std::move(command)), CHIP_NO_ERROR);
+    BindingCommandOptions options{ .completionHandler = CompletionRecord::Completed, .context = &completion };
+    EXPECT_EQ(mHandler.Dispatch(kLocalEndpoint, std::move(command), options), CHIP_NO_ERROR);
+    EXPECT_EQ(completion.count, 0);
     EXPECT_EQ(destructorCount, 0);
 
-    mHandler.Shutdown();
+    mBindingManager.Shutdown();
 
-    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
     EXPECT_EQ(record.count, 0);
     EXPECT_EQ(destructorCount, 1);
+    EXPECT_EQ(completion.count, 1);
+    EXPECT_EQ(completion.error, CHIP_ERROR_CANCELLED);
+}
+
+TEST_F(TestBindingHandlerWithManager, BusyCommandDoesNotDispatchAnyMatchingTarget)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0107, kLocalEndpoint, kTestClusterId)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetAliceFabricIndex(), 0x1234 /* node */, kLocalEndpoint, 2 /* remote */, kTestClusterId)),
+              CHIP_NO_ERROR);
+
+    int firstDestructorCount = 0;
+    DispatchRecord firstRecord;
+    EXPECT_EQ(mHandler.Dispatch(kLocalEndpoint, MakeTestCommand(firstDestructorCount, &firstRecord)), CHIP_NO_ERROR);
+    EXPECT_EQ(firstRecord.count, 1);
+    EXPECT_EQ(firstDestructorCount, 0);
+
+    int secondDestructorCount = 0;
+    DispatchRecord secondRecord;
+    EXPECT_EQ(mHandler.Dispatch(kLocalEndpoint, MakeTestCommand(secondDestructorCount, &secondRecord)), CHIP_ERROR_BUSY);
+    EXPECT_EQ(secondRecord.count, 0);
+    EXPECT_EQ(secondDestructorCount, 1);
+
+    mBindingManager.Shutdown();
+    EXPECT_EQ(firstDestructorCount, 1);
 }
 
 TEST_F(TestBindingHandlerWithManager, SimpleCommandSendsToGroupTarget)
@@ -393,19 +455,19 @@ TEST_F(TestBindingHandlerWithManager, SimpleCommandSendsToGroupTarget)
 
     SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> onOffCmd(Clusters::OnOff::Commands::Toggle::Type{});
     EXPECT_EQ(onOffCmd.GetClusterId(), Clusters::OnOff::Id);
-    onOffCmd.Dispatch(target);
+    EXPECT_NE(onOffCmd.Dispatch(target), CHIP_NO_ERROR);
 
     Clusters::Identify::Commands::Identify::Type identifyCmd;
     identifyCmd.identifyTime = 5;
     SimpleBindingCommand<Clusters::Identify::Commands::Identify::Type> identifyBindingCmd(std::move(identifyCmd));
     EXPECT_EQ(identifyBindingCmd.GetClusterId(), Clusters::Identify::Id);
-    identifyBindingCmd.Dispatch(target);
+    EXPECT_NE(identifyBindingCmd.Dispatch(target), CHIP_NO_ERROR);
 
     Clusters::Chime::Commands::PlayChimeSound::Type chimeCmd;
     chimeCmd.chimeID.SetValue(1);
     SimpleBindingCommand<Clusters::Chime::Commands::PlayChimeSound::Type> chimeBindingCmd(chimeCmd);
     EXPECT_EQ(chimeBindingCmd.GetClusterId(), Clusters::Chime::Id);
-    chimeBindingCmd.Dispatch(target);
+    EXPECT_NE(chimeBindingCmd.Dispatch(target), CHIP_NO_ERROR);
 }
 
 /** Records the first Interaction Model message type the peer receives and rejects it with a failure status. */
@@ -452,7 +514,7 @@ TEST_F(TestBindingHandlerWithManager, TimedSimpleCommandSendsTimedRequestToUnica
 
     SimpleBindingCommand<Clusters::ClosureControl::Commands::Calibrate::Type> command(
         Clusters::ClosureControl::Commands::Calibrate::Type{});
-    command.Dispatch(target);
+    EXPECT_EQ(command.Dispatch(target), CHIP_NO_ERROR);
     DrainAndServiceIO();
 
     EXPECT_EQ(recorder.firstMessageType, to_underlying(Protocols::InteractionModel::MsgType::TimedRequest));
@@ -488,13 +550,13 @@ TEST_F(TestBindingHandlerWithManager, TimedSimpleCommandSkipsGroupTarget)
 
     SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> untimedCommand(Clusters::OnOff::Commands::Toggle::Type{});
     const uint32_t sentBeforeUntimed = loopback.mSentMessageCount;
-    untimedCommand.Dispatch(target);
+    EXPECT_EQ(untimedCommand.Dispatch(target), CHIP_NO_ERROR);
     ASSERT_GT(loopback.mSentMessageCount, sentBeforeUntimed);
 
     SimpleBindingCommand<Clusters::ClosureControl::Commands::Calibrate::Type> timedCommand(
         Clusters::ClosureControl::Commands::Calibrate::Type{});
     const uint32_t sentBeforeTimed = loopback.mSentMessageCount;
-    timedCommand.Dispatch(target);
+    EXPECT_EQ(timedCommand.Dispatch(target), CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(loopback.mSentMessageCount, sentBeforeTimed);
 
     DrainAndServiceIO();
