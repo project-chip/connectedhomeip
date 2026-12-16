@@ -384,6 +384,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
 #define MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS (1)
 #define MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS (3600)
+// A device that is not on Thread is on Wi-Fi or Ethernet, where a retry costs only a unicast resolve
+// and does not load a shared Thread network. Its retries are capped lower, so a node that comes back
+// without us seeing its operational advertisement is found within minutes instead of up to an hour.
+#define MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS_NON_THREAD (300)
 @property (nonatomic) uint32_t lastSubscriptionAttemptWait;
 
 /**
@@ -1911,8 +1915,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             self, secondsToWait);
     } else {
         auto lastSubscriptionAttemptWait = _lastSubscriptionAttemptWait * 2;
-        if (lastSubscriptionAttemptWait > MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS) {
-            lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS;
+        uint32_t maxWait = [self _deviceUsesThread] ? MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS
+                                                    : MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS_NON_THREAD;
+        if (lastSubscriptionAttemptWait > maxWait) {
+            lastSubscriptionAttemptWait = maxWait;
         }
         [self _setLastSubscriptionAttemptWait:lastSubscriptionAttemptWait];
         secondsToWait = lastSubscriptionAttemptWait;
