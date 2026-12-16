@@ -3671,6 +3671,48 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         self.assertEqual(cmds[-1], THREAD_MOD.ANDROID_FULL_LOGCAT_CMD)
         self.assertTrue(any(suffix == 'pty-bridge.log' for _cmd, suffix in BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
 
+    def test_collect_node_diag_chunks_preserves_quoted_android_guest_cmds(self):
+        suite = THREAD_MOD.TestAndroidBleThreadMobileDevice({})
+        suite.home_id = 'home-1'
+        parsed_scripts = []
+
+        def fake_query_api(endpoint, args, **_kwargs):
+            self.assertEqual(endpoint, 'device_cmd')
+            self.assertEqual(args[:2], ['home-1', 'emu-1'])
+            argv = shlex.split(args[2])
+            self.assertEqual(argv[:2], ['sh', '-c'])
+            self.assertEqual(len(argv), 3)
+            subprocess.run(['sh', '-n', '-c', argv[2]], check=True)
+            inner_tokens = shlex.split(argv[2])
+            self.assertGreater(len(inner_tokens), 0)
+            parsed_scripts.append((argv[2], inner_tokens))
+            return b'ok'
+
+        suite.query_api = fake_query_api
+        cmds, _suffix = THREAD_MOD._diag_spec_for_device('android_emulator')
+        chunks = suite._collect_node_diag_chunks('emu-1', cmds)
+        self.assertEqual(len(chunks), 3)
+        self.assertEqual(len(parsed_scripts), 3)
+        self.assertIn('cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', parsed_scripts[0][0])
+        self.assertEqual(
+            parsed_scripts[0][1],
+            ['timeout', '15', 'adb', 'shell', 'cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', '2>&1'],
+        )
+        self.assertIn('dumpsys bluetooth_manager | head -n 60 2>/dev/null || true', parsed_scripts[1][0])
+        self.assertEqual(
+            parsed_scripts[1][1],
+            [
+                'timeout',
+                '15',
+                'adb',
+                'shell',
+                'dumpsys bluetooth_manager | head -n 60 2>/dev/null || true',
+                '2>&1',
+            ],
+        )
+        self.assertIn('adb logcat -d -v threadtime', parsed_scripts[2][0])
+        self.assertEqual(parsed_scripts[2][1], ['adb', 'logcat', '-d', '-v', 'threadtime', '2>&1'])
+
 
 if __name__ == '__main__':
     unittest.main()
