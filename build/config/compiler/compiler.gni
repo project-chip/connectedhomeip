@@ -61,6 +61,9 @@ declare_args() {
   # Enable address sanitizer
   is_asan = false
 
+  # Enable Thread sanitizer
+  is_tsan = false
+
   # Enable memory sanitizer
   is_msan = false
 

@@ -8,3 +8,10 @@
 # See https://github.com/project-chip/connectedhomeip/issues/14710 for
 # addressing this.
 called_from_lib:libglib
+
+# Pigweed's prebuilt libc++ is not built with TSan, so TSan cannot see the
+# atomic weak-count decrement in __shared_weak_count::__release_weak(). When
+# the last weak_ptr to a make_shared object is released on another thread after
+# the object was destroyed, the free of its block is reported as racing with
+# the destructor. libdatachannel does this when a PeerConnection closes.
+race:__on_zero_shared_weak

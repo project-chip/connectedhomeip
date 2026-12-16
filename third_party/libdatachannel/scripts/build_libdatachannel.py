@@ -13,13 +13,21 @@ repo_dir = Path(__file__).resolve().parents[1] / "repo"
 
 @click.command()
 @click.option("--clang", is_flag=True, default=False, help="If specified, use clang instead of gcc")
+@click.option("--tsan", is_flag=True, default=False, help="If specified, build with ThreadSanitizer")
 @click.option("--build-dir", default=repo_dir / "build", show_default=True,
               help="Build directory for libdatachannel build")
 @click.option("--cross-compile-cpu-type", default=None, help="CPU type for cross compilation if needed")
 @click.option("--target-cc", default=None, help="C compiler for cross compilation (from args.gn)")
 @click.option("--target-cxx", default=None, help="C++ compiler for cross compilation (from args.gn)")
-def main(clang: bool, build_dir: str, cross_compile_cpu_type: str | None,
+def main(clang: bool, tsan: bool, build_dir: str, cross_compile_cpu_type: str | None,
          target_cc: str | None, target_cxx: str | None):
+    cxx_flags = ["-Wno-shadow"]
+    c_flags = []
+    if tsan:
+        # -g1 gives TSAN reports file:line for frames in these libraries.
+        sanitizer_flags = ["-fsanitize=thread", "-g1"]
+        cxx_flags += sanitizer_flags
+        c_flags += sanitizer_flags
 
     # Generate build files in build_dir
     cmake_cmd = [
@@ -33,9 +41,10 @@ def main(clang: bool, build_dir: str, cross_compile_cpu_type: str | None,
         "-DUSE_GNUTLS=0",
         "-DUSE_NICE=0",
         "-DCMAKE_BUILD_TYPE=Release",
-        # libdatachannel's configuration.cpp uses std::transform without
-        # including <algorithm>, which fails with LLVM 24's libc++.
-        "-DCMAKE_CXX_FLAGS=-Wno-shadow -include algorithm",
+        # Always set both so a reconfigure does not keep flags cached by a
+        # previous configuration of the same build dir.
+        f"-DCMAKE_C_FLAGS={' '.join(c_flags)}",
+        f"-DCMAKE_CXX_FLAGS={' '.join(cxx_flags)}",
     ]
 
     # Default compilers
