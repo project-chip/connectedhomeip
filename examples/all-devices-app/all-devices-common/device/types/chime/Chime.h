@@ -38,6 +38,10 @@ public:
 
     Clusters::ChimeCluster & ChimeCluster();
 
+    /// The delegate owns the sound table and playback; the ESP32 device screen widget drives it
+    /// directly, generic over this base.
+    Clusters::ChimeDelegate & ChimeDelegate() { return mDelegate; }
+
 protected:
     TimerDelegate & mTimerDelegate;
     Clusters::ChimeDelegate & mDelegate;
