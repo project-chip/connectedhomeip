@@ -193,10 +193,9 @@ void OnBrowse(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId, 
               const char * type, const char * domain, void * context)
 {
     auto sdCtx = reinterpret_cast<BrowseHandler *>(context);
-    if (kDNSServiceErr_NoSuchName == err && sdCtx->activeDomainBrowses > 1)
+    if (kDNSServiceErr_NoSuchName == err && sdCtx->domainBrowses.MarkNoSuchNameAndCheckOthersRunning(sdRef))
     {
         // One domain (typically default.service.arpa.) has no such service; the browse on the other domain goes on.
-        sdCtx->activeDomainBrowses--;
         if (!(flags & kDNSServiceFlagsMoreComing))
         {
             sdCtx->OnBrowseBatchEnd();
@@ -215,7 +214,7 @@ CHIP_ERROR BrowseOnDomain(BrowseHandler * sdCtx, uint32_t interfaceId, const cha
 
     auto err = DNSServiceBrowse(&sdRef, kDNSServiceFlagsShareConnection, interfaceId, type, domain, OnBrowse, sdCtx);
     VerifyOrReturnError(kDNSServiceErr_NoError == err, sdCtx->Finalize(err));
-    sdCtx->activeDomainBrowses++;
+    VerifyOrReturnError(sdCtx->domainBrowses.Add(sdRef), sdCtx->Finalize(CHIP_ERROR_NO_MEMORY));
     return CHIP_NO_ERROR;
 }
 
@@ -330,10 +329,9 @@ void OnResolve(DNSServiceRef sdRef, DNSServiceFlags flags, uint32_t interfaceId,
     {
         sdCtx->OnNewInterface(interfaceId, fullname, hostname, port, txtLen, txtRecord, contextWithType->isSRPResolve);
     }
-    else if (kDNSServiceErr_NoSuchName == err && sdCtx->activeDomainResolves > 1)
+    else if (kDNSServiceErr_NoSuchName == err && sdCtx->domainResolves.MarkNoSuchNameAndCheckOthersRunning(sdRef))
     {
         // One domain (typically default.service.arpa.) has no such instance; the resolve on the other domain goes on.
-        sdCtx->activeDomainResolves--;
         VerifyOrReturn(sdCtx->HasInterface());
     }
 
@@ -354,7 +352,7 @@ static CHIP_ERROR ResolveWithContext(ResolveContext * sdCtx, uint32_t interfaceI
     auto err =
         DNSServiceResolve(&sdRef, kDNSServiceFlagsShareConnection, interfaceId, name, type, domain, OnResolve, contextWithType);
     VerifyOrReturnError(kDNSServiceErr_NoError == err, sdCtx->Finalize(err));
-    sdCtx->activeDomainResolves++;
+    VerifyOrReturnError(sdCtx->domainResolves.Add(sdRef), sdCtx->Finalize(CHIP_ERROR_NO_MEMORY));
     return CHIP_NO_ERROR;
 }
 

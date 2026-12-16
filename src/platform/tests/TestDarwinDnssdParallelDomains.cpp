@@ -61,6 +61,20 @@ void OnBrowsed(void * context, DnssdService * services, size_t servicesSize, boo
     static_cast<std::vector<BrowseOutcome> *>(context)->push_back({ error, servicesSize });
 }
 
+// Browse and Resolve start their local. query first and their default.service.arpa. query second.
+constexpr size_t kLocalQuery = 0;
+constexpr size_t kSRPQuery   = 1;
+
+DNSServiceRef BrowseRef(GenericContext * browse, size_t query)
+{
+    return static_cast<BrowseHandler *>(browse)->domainBrowses.RefAt(query);
+}
+
+DNSServiceRef ResolveRef(ResolveContext * resolve, size_t query)
+{
+    return resolve->domainResolves.RefAt(query);
+}
+
 class TestDarwinDnssdParallelDomains : public ::testing::Test
 {
 public:
@@ -102,8 +116,8 @@ TEST_F(TestDarwinDnssdParallelDomains, ResolveKeepsWaitingForLocalAfterNoSuchNam
     ASSERT_NE(resolve, nullptr);
 
     // default.service.arpa. has no such instance, and that answer ends its batch.
-    OnResolve(nullptr, 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0, 0, nullptr,
-              &resolve->resolveContextWithNonSRPType);
+    OnResolve(ResolveRef(resolve, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0, 0,
+              nullptr, &resolve->resolveContextWithNonSRPType);
 
     EXPECT_TRUE(outcomes.empty());
     EXPECT_EQ(MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()), resolve);
@@ -111,8 +125,8 @@ TEST_F(TestDarwinDnssdParallelDomains, ResolveKeepsWaitingForLocalAfterNoSuchNam
     // The local. resolve then finds the instance.
     if (MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()) == resolve)
     {
-        OnResolve(nullptr, 0, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError, fullName.c_str(), kHostname, htons(kPort),
-                  sizeof(kTxt), kTxt, &resolve->resolveContextWithNonSRPType);
+        OnResolve(ResolveRef(resolve, kLocalQuery), 0, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError, fullName.c_str(),
+                  kHostname, htons(kPort), sizeof(kTxt), kTxt, &resolve->resolveContextWithNonSRPType);
         // OnResolve can reach GetAddrInfo, which finalizes and deletes the context if it fails.
         ASSERT_EQ(MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()), resolve);
         EXPECT_TRUE(resolve->HasInterface());
@@ -142,12 +156,12 @@ TEST_F(TestDarwinDnssdParallelDomains, ResolveFailsWhenEveryDomainHasNoSuchName)
     auto * resolve = MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str());
     ASSERT_NE(resolve, nullptr);
 
-    OnResolve(nullptr, 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0, 0, nullptr,
-              &resolve->resolveContextWithNonSRPType);
+    OnResolve(ResolveRef(resolve, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0, 0,
+              nullptr, &resolve->resolveContextWithNonSRPType);
     if (MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()) == resolve)
     {
-        OnResolve(nullptr, 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0, 0, nullptr,
-                  &resolve->resolveContextWithNonSRPType);
+        OnResolve(ResolveRef(resolve, kLocalQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0,
+                  0, nullptr, &resolve->resolveContextWithNonSRPType);
     }
 
     ASSERT_EQ(outcomes.size(), 1u);
@@ -172,16 +186,17 @@ TEST_F(TestDarwinDnssdParallelDomains, BrowseKeepsBrowsingLocalAfterNoSuchNameFr
     ASSERT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
 
     // default.service.arpa. has no such service type.
-    OnBrowse(nullptr, 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, nullptr, browse);
+    OnBrowse(BrowseRef(browse, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, nullptr,
+             browse);
 
     EXPECT_TRUE(outcomes.empty());
-    EXPECT_EQ(MdnsContexts::GetInstance().Has(browse), CHIP_NO_ERROR);
+    EXPECT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
 
     // The local. browse then finds a service.
     if (MdnsContexts::GetInstance().Has(browse) == CHIP_NO_ERROR)
     {
-        OnBrowse(nullptr, kDNSServiceFlagsAdd, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError, "0123456789ABCDEF",
-                 "_matterc._udp.", "local.", browse);
+        OnBrowse(BrowseRef(browse, kLocalQuery), kDNSServiceFlagsAdd, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError,
+                 "0123456789ABCDEF", "_matterc._udp.", "local.", browse);
         ASSERT_EQ(outcomes.size(), 1u);
         EXPECT_SUCCESS(outcomes[0].error);
         EXPECT_EQ(outcomes[0].serviceCount, 1u);
@@ -205,17 +220,161 @@ TEST_F(TestDarwinDnssdParallelDomains, BrowseDeliversLocalServicesWhenNoSuchName
     ASSERT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
 
     // The local. browse finds a service, with more answers still to come in this batch.
-    OnBrowse(nullptr, kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError,
-             "0123456789ABCDEF", "_matterc._udp.", "local.", browse);
+    OnBrowse(BrowseRef(browse, kLocalQuery), kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing, kDNSServiceInterfaceIndexLocalOnly,
+             kDNSServiceErr_NoError, "0123456789ABCDEF", "_matterc._udp.", "local.", browse);
     EXPECT_TRUE(outcomes.empty());
 
     // The batch ends with default.service.arpa.'s answer that it has no such service type.
-    OnBrowse(nullptr, 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, nullptr, browse);
+    OnBrowse(BrowseRef(browse, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, nullptr,
+             browse);
 
     ASSERT_EQ(outcomes.size(), 1u);
     EXPECT_SUCCESS(outcomes[0].error);
     EXPECT_EQ(outcomes[0].serviceCount, 1u);
     EXPECT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
+}
+
+TEST_F(TestDarwinDnssdParallelDomains, BrowseFailsWhenEveryDomainHasNoSuchName)
+{
+    std::vector<BrowseOutcome> outcomes;
+    intptr_t browseIdentifier = 0;
+    ASSERT_SUCCESS(ChipDnssdBrowse("_matterc", DnssdServiceProtocol::kDnssdProtocolUdp, Inet::IPAddressType::kAny,
+                                   Inet::InterfaceId::Null(), OnBrowsed, &outcomes, &browseIdentifier));
+    auto * browse = reinterpret_cast<GenericContext *>(browseIdentifier);
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopBrowse = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().Has(browse) == CHIP_NO_ERROR)
+        {
+            EXPECT_SUCCESS(ChipDnssdStopBrowse(browseIdentifier));
+        }
+    });
+    ASSERT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
+
+    OnBrowse(BrowseRef(browse, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, nullptr,
+             browse);
+    if (MdnsContexts::GetInstance().Has(browse) == CHIP_NO_ERROR)
+    {
+        OnBrowse(BrowseRef(browse, kLocalQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr,
+                 nullptr, browse);
+    }
+
+    ASSERT_EQ(outcomes.size(), 1u);
+    EXPECT_NE(outcomes[0].error, CHIP_NO_ERROR);
+    EXPECT_EQ(MdnsContexts::GetInstance().Has(browse), CHIP_ERROR_KEY_NOT_FOUND);
+}
+
+TEST_F(TestDarwinDnssdParallelDomains, BrowseKeepsBrowsingLocalAfterRepeatedNoSuchNameFromTheOtherDomain)
+{
+    std::vector<BrowseOutcome> outcomes;
+    intptr_t browseIdentifier = 0;
+    ASSERT_SUCCESS(ChipDnssdBrowse("_matterc", DnssdServiceProtocol::kDnssdProtocolUdp, Inet::IPAddressType::kAny,
+                                   Inet::InterfaceId::Null(), OnBrowsed, &outcomes, &browseIdentifier));
+    auto * browse = reinterpret_cast<GenericContext *>(browseIdentifier);
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopBrowse = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().Has(browse) == CHIP_NO_ERROR)
+        {
+            EXPECT_SUCCESS(ChipDnssdStopBrowse(browseIdentifier));
+        }
+    });
+    ASSERT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
+
+    // default.service.arpa. answers NoSuchName again, for example on another interface.
+    for (int i = 0; i < 3 && MdnsContexts::GetInstance().Has(browse) == CHIP_NO_ERROR; i++)
+    {
+        OnBrowse(BrowseRef(browse, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr,
+                 nullptr, browse);
+    }
+
+    EXPECT_TRUE(outcomes.empty());
+    ASSERT_SUCCESS(MdnsContexts::GetInstance().Has(browse));
+
+    OnBrowse(BrowseRef(browse, kLocalQuery), kDNSServiceFlagsAdd, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError,
+             "0123456789ABCDEF", "_matterc._udp.", "local.", browse);
+    ASSERT_EQ(outcomes.size(), 1u);
+    EXPECT_SUCCESS(outcomes[0].error);
+    EXPECT_EQ(outcomes[0].serviceCount, 1u);
+}
+
+TEST_F(TestDarwinDnssdParallelDomains, ResolveKeepsWaitingForLocalAfterRepeatedNoSuchNameFromTheOtherDomain)
+{
+    static unsigned sResolveCount = 0;
+    std::string instanceName      = "repeated-no-such-name-" + std::to_string(++sResolveCount);
+    std::string fullName          = instanceName + "._matter._tcp.local.";
+    std::vector<ResolveOutcome> outcomes;
+
+    DnssdService service = {};
+    Platform::CopyString(service.mName, instanceName.c_str());
+    Platform::CopyString(service.mType, "_matter");
+    service.mProtocol    = DnssdServiceProtocol::kDnssdProtocolTcp;
+    service.mAddressType = Inet::IPAddressType::kAny;
+    ASSERT_SUCCESS(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &outcomes));
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopResolve = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()) != nullptr)
+        {
+            ChipDnssdResolveNoLongerNeeded(instanceName.c_str());
+        }
+    });
+
+    auto * resolve = MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str());
+    ASSERT_NE(resolve, nullptr);
+
+    for (int i = 0; i < 3 && MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()) == resolve; i++)
+    {
+        OnResolve(ResolveRef(resolve, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0,
+                  0, nullptr, &resolve->resolveContextWithNonSRPType);
+    }
+
+    EXPECT_TRUE(outcomes.empty());
+    ASSERT_EQ(MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()), resolve);
+
+    OnResolve(ResolveRef(resolve, kLocalQuery), 0, kDNSServiceInterfaceIndexLocalOnly, kDNSServiceErr_NoError, fullName.c_str(),
+              kHostname, htons(kPort), sizeof(kTxt), kTxt, &resolve->resolveContextWithNonSRPType);
+    // OnResolve can reach GetAddrInfo, which finalizes and deletes the context if it fails.
+    ASSERT_EQ(MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()), resolve);
+    EXPECT_TRUE(resolve->HasInterface());
+}
+
+TEST_F(TestDarwinDnssdParallelDomains, ResolveLooksUpAddressesWhenNoSuchNameFromTheOtherDomainEndsTheBatch)
+{
+    static unsigned sResolveCount = 0;
+    std::string instanceName      = "batch-end-" + std::to_string(++sResolveCount);
+    std::string fullName          = instanceName + "._matter._tcp.local.";
+    std::vector<ResolveOutcome> outcomes;
+
+    DnssdService service = {};
+    Platform::CopyString(service.mName, instanceName.c_str());
+    Platform::CopyString(service.mType, "_matter");
+    service.mProtocol    = DnssdServiceProtocol::kDnssdProtocolTcp;
+    service.mAddressType = Inet::IPAddressType::kAny;
+    ASSERT_SUCCESS(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &outcomes));
+    // Runs before outcomes goes away, whichever assertion returns first, and allows for a context already finalized.
+    auto stopResolve = ScopeExit([&] {
+        if (MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()) != nullptr)
+        {
+            ChipDnssdResolveNoLongerNeeded(instanceName.c_str());
+        }
+    });
+
+    auto * resolve = MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str());
+    ASSERT_NE(resolve, nullptr);
+
+    // The local. resolve finds the instance, with more answers still to come in this batch.
+    OnResolve(ResolveRef(resolve, kLocalQuery), kDNSServiceFlagsMoreComing, kDNSServiceInterfaceIndexLocalOnly,
+              kDNSServiceErr_NoError, fullName.c_str(), kHostname, htons(kPort), sizeof(kTxt), kTxt,
+              &resolve->resolveContextWithNonSRPType);
+    ASSERT_EQ(resolve->interfaces.size(), 1u);
+    EXPECT_FALSE(resolve->interfaces.begin()->second.isDNSLookUpRequested);
+
+    // The batch ends with default.service.arpa.'s answer that it has no such instance.
+    OnResolve(ResolveRef(resolve, kSRPQuery), 0, kDNSServiceInterfaceIndexAny, kDNSServiceErr_NoSuchName, nullptr, nullptr, 0, 0,
+              nullptr, &resolve->resolveContextWithNonSRPType);
+
+    // GetAddrInfo finalizes and deletes the context if it fails.
+    ASSERT_EQ(MdnsContexts::GetInstance().GetExistingResolveForInstanceName(instanceName.c_str()), resolve);
+    EXPECT_TRUE(outcomes.empty());
+    EXPECT_TRUE(resolve->interfaces.begin()->second.isDNSLookUpRequested);
 }
 
 } // namespace

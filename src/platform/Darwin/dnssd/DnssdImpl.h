@@ -164,15 +164,57 @@ struct RegisterContext : public GenericContext
     bool matches(const char * type, const char * name) { return mType == type && mInstanceName == name; }
 };
 
+// The queries a context starts on its shared connection, one per domain, each keyed by the subordinate DNSServiceRef the
+// query was started with. A domain's NoSuchName answer marks that query once, so repeated NoSuchName answers from the
+// same query (on another interface, or after a network change) do not count as other domains answering.
+class DomainQueries
+{
+public:
+    static constexpr size_t kMaxDomains = 2;
+
+    // Records a query started on one domain. Returns false when kMaxDomains queries are already recorded.
+    bool Add(DNSServiceRef ref)
+    {
+        VerifyOrReturnValue(mCount < kMaxDomains, false);
+        mRefs[mCount++] = ref;
+        return true;
+    }
+
+    // Marks the query started with ref as answered NoSuchName. Returns whether a query on another domain has not.
+    bool MarkNoSuchNameAndCheckOthersRunning(DNSServiceRef ref)
+    {
+        bool othersRunning = false;
+        for (size_t i = 0; i < mCount; i++)
+        {
+            if (mRefs[i] == ref)
+            {
+                mAnsweredNoSuchName[i] = true;
+            }
+            else if (!mAnsweredNoSuchName[i])
+            {
+                othersRunning = true;
+            }
+        }
+        return othersRunning;
+    }
+
+    // The subordinate ref of the index-th query started, or nullptr.
+    DNSServiceRef RefAt(size_t index) const { return index < mCount ? mRefs[index] : nullptr; }
+
+private:
+    DNSServiceRef mRefs[kMaxDomains]      = {};
+    bool mAnsweredNoSuchName[kMaxDomains] = {};
+    size_t mCount                         = 0;
+};
+
 struct BrowseHandler : public GenericContext
 {
     virtual ~BrowseHandler() {}
 
     DnssdServiceProtocol protocol;
 
-    // Browses started on this context's connection, one per domain, that have not answered that the domain has no such
-    // service.
-    uint8_t activeDomainBrowses = 0;
+    // The browses started on this context's connection, one per domain.
+    DomainQueries domainBrowses;
 
     virtual void OnBrowse(DNSServiceFlags flags, const char * name, const char * type, const char * domain,
                           uint32_t interfaceId)                                                                  = 0;
@@ -292,9 +334,8 @@ struct ResolveContext : public GenericContext
     ResolveContextWithType resolveContextWithSRPType    = { this, true };
     ResolveContextWithType resolveContextWithNonSRPType = { this, false };
 
-    // Resolves started on this context's connection, one per domain, that have not answered that the domain has no such
-    // instance.
-    uint8_t activeDomainResolves = 0;
+    // The resolves started on this context's connection, one per domain.
+    DomainQueries domainResolves;
 
     // browseCausingResolve can be null.
     ResolveContext(void * cbContext, DnssdResolveCallback cb, chip::Inet::IPAddressType cbAddressType,
