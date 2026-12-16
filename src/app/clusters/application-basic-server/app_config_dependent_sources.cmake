@@ -17,6 +17,6 @@ TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
     "${CLUSTER_DIR}/application-basic-delegate.h"
-    "${CLUSTER_DIR}/application-basic-server.cpp"
+    "${CLUSTER_DIR}/ApplicationBasicCluster.cpp"
     "${CLUSTER_DIR}/application-basic-server.h"
 )

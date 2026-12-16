@@ -189,7 +189,7 @@ public:
      * @param[in] targetProductId Product ID for the target device.
      * @param[in] localNodeId     The NodeId for the local device.
      * @param[in] rotatingId      The rotating account ID to handle account login.
-     * @param[in] passcode        The passcode to handle account login.
+     * @param[in] passcode        The passcode to handle account login, or 0 to skip account login.
      * @param[in] bindings        Any additional bindings to include. This may include current bindings.
      * @param[in] successCb       The function to be called on success of adding the binding.
      * @param[in] failureCb       The function to be called on failure of adding the binding.

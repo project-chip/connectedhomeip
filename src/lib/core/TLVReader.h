@@ -491,12 +491,19 @@ public:
      * @retval #CHIP_NO_ERROR              If the method succeeded.
      * @retval #CHIP_ERROR_WRONG_TLV_TYPE  If the current element is not a TLV character string, or
      *                                      the reader is not positioned on an element.
+     * @retval #CHIP_ERROR_INVALID_UTF8    If character string validation is enabled (see
+     *                                      SetCharStringValidation) and the value is not valid UTF-8.
+     * @retval #CHIP_ERROR_INVALID_TLV_CHAR_STRING If character string validation is enabled and the
+     *                                      value, or the part of it before the first IS1 (0x1F), ends with '\0'.
      *
      */
     CHIP_ERROR Get(CharSpan & v) const;
 
     /**
      * Get the Localized String Identifier contained in the current element..
+     *
+     * @note Localized String Identifiers were removed from the Matter specification; new code should not use
+     *       this method.
      *
      * The method takes what's after the first Information Separator 1 <IS1>, and until end of string
      * or second <IS1>, and return the hex-decoded string identifier, if one was there.
@@ -970,6 +977,17 @@ public:
      */
     void * AppData;
 
+    /**
+     * Enables or disables checking that character strings read through Get(CharSpan &) are valid UTF-8
+     * with no terminating '\0'.
+     * Off by default, so that controllers keep accepting non-conformant strings from deployed devices;
+     * always on when CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ is set.
+     *
+     * Copies of this reader (including Init(const TLVReader &)) and readers passed to OpenContainer()
+     * keep the setting.
+     */
+    void SetCharStringValidation(bool enabled) { mValidateCharStrings = enabled; }
+
 protected:
     Tag mElemTag;
     uint64_t mElemLenOrVal;
@@ -983,6 +1001,7 @@ protected:
 
 private:
     bool mContainerOpen;
+    bool mValidateCharStrings = false;
 
 protected:
     bool IsContainerOpen() const { return mContainerOpen; }
@@ -990,6 +1009,7 @@ protected:
 
     CHIP_ERROR ReadElement();
     void ClearElementState();
+    bool IsCharStringValidationRequired() const;
     CHIP_ERROR SkipData();
     CHIP_ERROR SkipToEndOfContainer();
     CHIP_ERROR VerifyElement();
