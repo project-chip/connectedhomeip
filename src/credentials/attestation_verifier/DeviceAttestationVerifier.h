@@ -191,7 +191,9 @@ public:
      * The subject public key of the certificate will be used.
      * The subject key ID extensions of the certificate will be the `kid`.
      *
-     * Verification of trust chaining is at the discretion of the implementation.
+     * Verification of trust chaining is at the discretion of the implementation. Implementations
+     * should log why a certificate is refused, so that callers loading a list of certificates can
+     * skip refused ones without logging them again.
      *
      * @param[in] derCertBytes - Certificate containing the X.509 DER certificate with the key.
      *

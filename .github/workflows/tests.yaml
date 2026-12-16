@@ -332,7 +332,7 @@ jobs:
                   ./scripts/run_in_build_env.sh \
                   "cd third_party/ot-br-posix/repo && \
                    git submodule update --init --recursive --depth 1 && \
-                   PLATFORM=Linux ./script/cmake-build \
+                   PLATFORM=Linux OTBR_TARGET=otbr-agent ./script/cmake-build \
                    -DBUILD_TESTING=OFF \
                    -DCMAKE_BUILD_TYPE=Debug \
                    -DOTBR_BORDER_ROUTING=ON \
@@ -344,8 +344,7 @@ jobs:
                    -DOT_LOG_LEVEL=INFO \
                    -DOT_TREL=OFF \
                    "
-                   cp third_party/ot-br-posix/repo/build/otbr/src/agent/otbr-agent objdir-clone
-                   cp third_party/ot-br-posix/repo/build/otbr/third_party/openthread/repo/src/posix/ot-ctl objdir-clone
+                  cp third_party/ot-br-posix/repo/build/otbr/src/agent/otbr-agent objdir-clone
 
                   ./scripts/run_in_build_env.sh \
                   "cd third_party/openthread/repo && \
@@ -907,14 +906,22 @@ jobs:
 
         # Run on namespace.so instead of `ubuntu-latest`: since compilations are generally CPU
         # bound, we run these on larger/faster machines.
-        runs-on: namespace-profile-16x32
+        # A dedicated cache tag, so the ccache is not on the profile's default
+        # volume where other workflows' instances drop it. The suffix must match
+        # env.BUILD_VARIANT above, spelled out because runs-on cannot read env
+        # and a matrix declared to carry it would rename the job's check.
+        runs-on: namespace-profile-16x32;overrides.cache-tag=chip-ccache-linux-ipv6only-no-ble-no-wifi-asan
 
         container:
             image: ghcr.io/project-chip/chip-build:211
             volumes:
                 - /var/run/nsc/:/var/run/nsc/
+                # The runner's cache volume is not visible inside a container job
+                # unless it is mounted and NSC_CACHE_PATH is forwarded.
+                - /cache:/cache
             env:
                 NSC_TOKEN_FILE: ${{ env.NSC_TOKEN_FILE }}
+                NSC_CACHE_PATH: ${{ env.NSC_CACHE_PATH }}
                 NAMESPACE_ACTIONS_RESULTS_URL: ${{ env.NAMESPACE_ACTIONS_RESULTS_URL }}
                 NAMESPACE_ACTIONS_RESULTS_SERVICE: ${{ env.NAMESPACE_ACTIONS_RESULTS_SERVICE }}
                 NAMESPACE_ACTIONS_DIRECT_ZIP_UPLOAD: ${{ env.NAMESPACE_ACTIONS_DIRECT_ZIP_UPLOAD }}
@@ -944,6 +951,7 @@ jobs:
                 build-variant: ${{ env.BUILD_VARIANT }}
                 disable: ${{ env.DISABLE_CCACHE }}
                 cache-suffix: ${{ env.CCACHE_KEY_SUFFIX }}
+                use-cache-volume: 'true'
 
             - name: Build python env
               run: scripts/run_in_build_env.sh './scripts/build_python.sh --jupyter-lab --install_virtual_env out/venv $([ "${DISABLE_CCACHE}" != "true" ] && echo --enable-ccache)'
@@ -1158,17 +1166,19 @@ jobs:
                 retention-days: 2
                 if-no-files-found: error
                 overwrite: true
+            # Belongs with the save steps: it trims for the size-limited tarball.
+            # A volume has no tarball, and CCACHE_MAXSIZE already bounds it.
             - name: Ensure only useful ccache is kept
-              if: github.ref == 'refs/heads/master' && env.DISABLE_CCACHE != 'true'
+              if: github.ref == 'refs/heads/master' && env.DISABLE_CCACHE != 'true' && steps.ccache.outputs.using-volume != 'true'
               run: ccache --evict-older-than 1d || true
             - name: Delete existing ccache before save
-              if: github.ref == 'refs/heads/master' && env.DISABLE_CCACHE != 'true'
+              if: github.ref == 'refs/heads/master' && env.DISABLE_CCACHE != 'true' && steps.ccache.outputs.using-volume != 'true'
               uses: ./.github/actions/delete-cache
               with:
                   cache-key: ${{ env.CCACHE_KEY }}
                   github-token: ${{ secrets.GITHUB_TOKEN }}
             - name: Save ccache
-              if: github.ref == 'refs/heads/master' && env.DISABLE_CCACHE != 'true'
+              if: github.ref == 'refs/heads/master' && env.DISABLE_CCACHE != 'true' && steps.ccache.outputs.using-volume != 'true'
               uses: actions/cache/save@v6
               with:
                   path: .ccache
@@ -1263,8 +1273,13 @@ jobs:
             - name: Set up a IPV6 known environment
               uses: ./.github/actions/add-ipv6
 
+            - name: Set up Namespace CLI
+              uses: namespacelabs/nscloud-setup@v0
+              env:
+                NSC_DOCKER_LOGIN: "1"
+
             - name: Download artifacts for running
-              uses: namespace-actions/download-artifact@v2
+              uses: namespace-actions/download-artifact@v3
               with:
                 name: repl-build-data
 

@@ -54,6 +54,12 @@
     NSError * error;
     XCTAssertNil([factory createControllerOnNewFabric:params error:&error]);
     XCTAssertNotNil(error);
+
+    // Provoke an error in the framework layer: startup on a new fabric needs a vendor ID.
+    __auto_type * noVendorParams = [[MTRDeviceControllerStartupParams alloc] initWithIPK:testKeys.ipk fabricID:@2 nocSigner:testKeys];
+    error = nil;
+    XCTAssertNil([factory createControllerOnNewFabric:noVendorParams error:&error]);
+    XCTAssertNotNil(error);
     [factory stopControllerFactory];
     MTRSetLogCallback(MTRLogTypeError, nil);
 
@@ -62,19 +68,25 @@
         return [error containsString:@".cpp:"];
     }] anyObject];
 
+    XCTAssertNotNil(sdkError);
     NSString * sdkSource = [self sourceFileFromErrorString:sdkError];
     XCTAssertTrue([sdkSource hasPrefix:@"src/"], @"sdkSource: %@", sdkSource);
 
     NSString * frameworkError = [[errors objectsPassingTest:^BOOL(NSString * error, BOOL * stop) {
         return [error containsString:@".mm:"];
     }] anyObject];
+    XCTAssertNotNil(frameworkError);
     NSString * frameworkSource = [self sourceFileFromErrorString:frameworkError];
     XCTAssertTrue([frameworkSource hasSuffix:@".mm"]);
     XCTAssertFalse([frameworkSource containsString:@"/"], @"frameworkSource: %@", frameworkSource);
 }
 
-- (NSString *)sourceFileFromErrorString:(NSString *)error
+- (nullable NSString *)sourceFileFromErrorString:(nullable NSString *)error
 {
+    if (error == nil) {
+        return nil;
+    }
+
     // "... Error(path/to/source.cpp:123: CHIP Error ...)..."
     // "Creating NSError from path/to/source.cpp:456 CHIP Error ..."
     NSRegularExpression * regex = [NSRegularExpression regularExpressionWithPattern:@"[ (]([^ :]+):[0-9]+: CHIP Error"

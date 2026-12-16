@@ -102,6 +102,10 @@ static_library("Darwin") {
     sources += [ "system/SystemLayerImplDispatchSockets.mm" ]
   }
 
+  if (chip_system_config_use_dispatch) {
+    sources += [ "ScopedSignalHandler.mm" ]
+  }
+
   if (chip_enable_wifi) {
     sources += [
       "WiFi/ConfigurationManagerImplWiFi.cpp",
