@@ -16,11 +16,14 @@
 #
 
 import argparse
+import contextlib
 import csv
 import glob
+import io
 import os
 import re
 import subprocess
+import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -48,6 +51,7 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 REPORT_TEMPLATE_NAME = "all_devices_conformance_report.html.jinja"
 REPORT_PAGE_TITLE = "Matter SDK All-Devices-App Conformance Report"
 RUNNER_EXIT_MARKER = "RUNNER_EXIT_CODE="
+NOT_RUN_MESSAGE = "Not run: the report was written before the run reached this test."
 SPEC_VERSION_PATTERN = re.compile(r"-- Running tests against Specification version (\S+)")
 MOBLY_RESULTS_PATTERN = re.compile(r"Test results:\s*Error\s+(\d+),")
 # run_python_test.py prints these exit codes after its "SUBPROCESS failure:" line.
@@ -385,13 +389,56 @@ def add_run_result(
     """
     Parse the log of one executed (test, device) run and add its row to results.
 
-    A run without a parseable result is added as INVALID. Only executed runs are added,
-    so a report written from results while tests are still running does not show
-    pending runs as INVALID.
+    A run without a parseable result is added as INVALID. Only executed runs are added;
+    add_not_run_results() adds the runs that have not executed yet.
     """
     for parsed_test_name, rows in parse_test_logs([os.path.join(results_dir, f"{test_name}_{device_type}.txt")]).items():
         results.setdefault(parsed_test_name, []).extend(rows)
     record_missing_results(results, [test_name], [device_type], results_dir)
+
+
+def add_not_run_results(results: dict[str, list[list[str | int]]], tests: list[str], devices: list[str]) -> int:
+    """
+    Add an INVALID row with NOT_RUN_MESSAGE for each requested (test, device) pair missing from results.
+
+    A report written while tests are running then covers the whole requested matrix, so a report
+    left behind by an interrupted run does not look complete. Returns the number of rows added.
+    """
+    added = 0
+    for test_name in tests:
+        rows = results.setdefault(test_name, [])
+        seen_devices = {str(row[0]) for row in rows if row}
+        for device_type in devices:
+            if device_type not in seen_devices:
+                rows.append([device_type, "INVALID", 1, "", NOT_RUN_MESSAGE])
+                added += 1
+        rows.sort(key=lambda row: str(row[0]))
+    return added
+
+
+def _write_files_atomically(contents: dict[str, str]) -> None:
+    """
+    Write each path's content to a temporary file first, then move all of them into place.
+
+    A reader of any path sees either its previous content or the new one, never a partial file.
+    All content is written before the first move, so a run stopped while writing leaves the
+    previous report; the moves themselves run back to back.
+    """
+    temp_paths: dict[str, str] = {}
+    try:
+        for path, content in contents.items():
+            fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=f".{os.path.basename(path)}.",
+                                             suffix=".tmp")
+            temp_paths[path] = temp_path
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                f.write(content)
+            os.chmod(temp_path, 0o644)
+        for path, temp_path in temp_paths.items():
+            os.replace(temp_path, path)
+    finally:
+        for temp_path in temp_paths.values():
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(temp_path)
 
 
 def build_target(target: str, skip_building: bool, app_path: str | None = None) -> None:
@@ -439,20 +486,24 @@ def generate_csv_summaries(
     Returns:
       Paths to the generated CSV summary files.
     """
-    csv_paths: list[str] = []
+    contents: dict[str, str] = {}
     version_suffix = f" (data model {', '.join(data_model_versions)})" if data_model_versions else ""
     for test_name, test_results in all_tests_results_dict.items():
         csv_filename = os.path.join(out_dir, f"{test_name}_summary.csv")
-        with open(csv_filename, 'w', newline='') as f:
-            writer = csv.writer(f)
-            test_passed_count = sum(1 for result in test_results if result[1] == "PASS")
-            writer.writerow([f"{test_name} ({test_passed_count} / {len(test_results)}) devices passed{version_suffix}"])
-            writer.writerow(["Device Type", "Result", "Errors", "Test Command", "Error Summary"])
-            writer.writerows(test_results)
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        test_passed_count = sum(1 for result in test_results if result[1] == "PASS")
+        not_run_count = sum(1 for result in test_results if len(result) > 4 and result[4] == NOT_RUN_MESSAGE)
+        partial_suffix = f"; {not_run_count} not run (partial report)" if not_run_count else ""
+        writer.writerow([f"{test_name} ({test_passed_count} / {len(test_results)}) devices passed{partial_suffix}{version_suffix}"])
+        writer.writerow(["Device Type", "Result", "Errors", "Test Command", "Error Summary"])
+        writer.writerows(test_results)
+        contents[csv_filename] = buffer.getvalue()
 
+    _write_files_atomically(contents)
+    for csv_filename in contents:
         print("CSV test summary saved to " + csv_filename)
-        csv_paths.append(csv_filename)
-    return csv_paths
+    return list(contents)
 
 
 def _parse_error_blocks(raw_error: str) -> list[dict[str, object]]:
@@ -607,26 +658,34 @@ def csv_to_html_report(
     html_out_dir: str,
     sha: str,
     data_model_versions: Sequence[str] = (),
+    status_note: str = "",
 ) -> None:
     """
     Generates a modern, interactive HTML report from CSV files.
 
+    The HTML pages and copies of the CSV files are written to html_out_dir together, so the
+    directory always holds one consistent report that can be published as is.
+
     Args:
       csv_file_paths: List of paths to CSV files.
       html_page_title: Title of the HTML report.
-      html_out_dir: Directory to save the HTML report.
+      html_out_dir: Directory to save the HTML report and the CSV copies.
       sha: SHA commit hash for the report.
       data_model_versions: Data model versions used during the test run, if detected.
+      status_note: Shown in the report header when set, e.g. to mark a partial report.
     """
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     suite_entries: list[tuple[_SuiteSummary, list[list[str]]]] = []
+    csv_copies: dict[str, str] = {}
     for csv_file_path in sorted(csv_file_paths):
-        with open(csv_file_path) as csv_file:
-            reader = csv.reader(csv_file)
-            title_row = next(reader, [""])
-            next(reader, [])
-            data = list(reader)
+        with open(csv_file_path, encoding="utf-8", newline="") as csv_file:
+            csv_text = csv_file.read()
+        csv_copies[os.path.join(html_out_dir, os.path.basename(csv_file_path))] = csv_text
+        reader = csv.reader(io.StringIO(csv_text, newline=""))
+        title_row = next(reader, [""])
+        next(reader, [])
+        data = list(reader)
 
         table_title = title_row[0] if title_row else os.path.basename(csv_file_path)
         suite_name = table_title.split(" (")[0].strip() or os.path.splitext(os.path.basename(csv_file_path))[0]
@@ -695,17 +754,17 @@ def csv_to_html_report(
         short_sha=sha[:12],
         unique_device_count=len(unique_devices),
         data_model_versions=list(data_model_versions),
+        status_note=status_note,
         suites=suites,
         overall=overall,
         rows=report_rows,
         default_suite=suites[0].name if suites else "ALL",
     )
 
-    for filename in ("conformance_report.html", "index.html"):
-        html_file = os.path.join(html_out_dir, filename)
-        print("Saving HTML report to " + html_file)
-        with open(html_file, "w", encoding="utf-8") as f:
-            f.write(html_report)
+    html_files = {os.path.join(html_out_dir, filename): html_report for filename in ("conformance_report.html", "index.html")}
+    _write_files_atomically({**html_files, **csv_copies})
+    for html_file in html_files:
+        print("Saved HTML report to " + html_file)
 
 
 def get_git_revision_hash() -> str:
@@ -788,10 +847,14 @@ if __name__ == "__main__":
         log_path = os.path.join(TMP_RESULTS_DIR, f"{test_name}_{device_type}.txt")
         partial_data_model_versions.update(extract_data_model_versions([log_path]))
         versions = sorted(partial_data_model_versions)
-        csv_paths = generate_csv_summaries(partial_results, TMP_RESULTS_DIR, data_model_versions=versions)
+        snapshot = {name: list(rows) for name, rows in partial_results.items()}
+        not_run = add_not_run_results(snapshot, tests, devices)
+        status_note = f"Partial report: {not_run} of {len(tests) * len(devices)} runs not run" if not_run else ""
+        csv_paths = generate_csv_summaries(snapshot, TMP_RESULTS_DIR, data_model_versions=versions)
         if not args.skip_html:
             os.makedirs(args.html_out_dir, exist_ok=True)
-            csv_to_html_report(csv_paths, REPORT_PAGE_TITLE, args.html_out_dir, sha, data_model_versions=versions)
+            csv_to_html_report(csv_paths, REPORT_PAGE_TITLE, args.html_out_dir, sha, data_model_versions=versions,
+                               status_note=status_note)
 
     run_tests(tests, executable_path, devices, TMP_RESULTS_DIR, args.skip_testing, args.python_env,
               on_run_complete=write_partial_report)

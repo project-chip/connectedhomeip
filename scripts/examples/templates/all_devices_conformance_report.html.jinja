@@ -220,6 +220,12 @@
       box-shadow: var(--shadow-sm);
     }
 
+    .meta-chip--partial {
+      color: var(--invalid-text);
+      background: var(--invalid-bg);
+      border-color: var(--invalid-text);
+    }
+
     .meta-chip code {
       font-family: var(--font-mono);
       font-size: 12px;
@@ -922,6 +928,9 @@
           <span class="meta-chip">Device types: <strong>{{ unique_device_count }}</strong></span>
           {% if data_model_versions %}
           <span class="meta-chip">Data model: <strong>{{ data_model_versions | join(", ") }}</strong></span>
+          {% endif %}
+          {% if status_note %}
+          <span class="meta-chip meta-chip--partial"><strong>{{ status_note }}</strong></span>
           {% endif %}
         </div>
       </div>

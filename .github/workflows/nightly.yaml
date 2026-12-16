@@ -686,10 +686,6 @@ jobs:
                       --app-path objdir-clone/linux-x64-all-devices-${BUILD_VARIANT}-clang-test/all-devices-app \
                       --html-out-dir /tmp/all_devices_conformance_report/publish"
 
-            - name: Copy CSV summaries to report
-              if: always()
-              run: cp /tmp/all_devices_conformance_report/*.csv /tmp/all_devices_conformance_report/publish/
-
             - name: Upload Conformance HTML & CSV Report
               if: always()
               uses: actions/upload-artifact@v7

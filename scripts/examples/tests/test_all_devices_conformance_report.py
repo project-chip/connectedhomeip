@@ -30,7 +30,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # pylint: disable=wrong-import-position
-from all_devices_conformance_report import (SPEC_VERSION_PATTERN, TEST_COMMAND, add_run_result, build_target,  # noqa: E402
+from all_devices_conformance_report import (NOT_RUN_MESSAGE, SPEC_VERSION_PATTERN, TEST_COMMAND,  # noqa: E402
+                                            add_not_run_results, add_run_result, build_target,
                                             clear_stale_results, count_invalid_results, csv_to_html_report,
                                             devices_by_test_from_logs, discover_devices, extract_data_model_versions,
                                             find_executable, generate_csv_summaries, parse_test_logs, record_missing_results,
@@ -523,6 +524,89 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual((device, status, error_count), ("light", "INVALID", 1))
         self.assertIn("no final result", str(summary))
         self.assertIn("Shutting down the stack", str(summary))
+
+    def test_partial_report_covers_requested_matrix_and_says_it_is_partial(self) -> None:
+        results: dict[str, list[list[str | int]]] = {"TC_A": [["light", "PASS", 0, "cmd", ""]]}
+        snapshot = {name: list(rows) for name, rows in results.items()}
+        added = add_not_run_results(snapshot, ["TC_A", "TC_B"], ["fan", "light"])
+
+        self.assertEqual(added, 3)
+        self.assertEqual(results, {"TC_A": [["light", "PASS", 0, "cmd", ""]]})
+        self.assertEqual([row[:2] for row in snapshot["TC_A"]], [["fan", "INVALID"], ["light", "PASS"]])
+        self.assertEqual(snapshot["TC_A"][0][4], NOT_RUN_MESSAGE)
+        self.assertEqual(len(snapshot["TC_B"]), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_paths = generate_csv_summaries(snapshot, str(tmp_path))
+            titles = {Path(p).name: Path(p).read_text(encoding="utf-8").splitlines()[0] for p in csv_paths}
+            out_dir = tmp_path / "publish"
+            out_dir.mkdir()
+            csv_to_html_report(csv_paths, "Report", str(out_dir), "sha", status_note="Partial report: 3 of 4 runs not run")
+            html = (out_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertEqual(titles["TC_A_summary.csv"], "TC_A (1 / 2) devices passed; 1 not run (partial report)")
+        self.assertEqual(titles["TC_B_summary.csv"], "TC_B (0 / 2) devices passed; 2 not run (partial report)")
+        self.assertIn("Partial report: 3 of 4 runs not run", html)
+
+    def test_complete_report_has_no_partial_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_paths = generate_csv_summaries({"TC_A": [["light", "PASS", 0, "cmd", ""]]}, str(tmp_path))
+            csv_to_html_report(csv_paths, "Report", str(tmp_path), "sha")
+            title = Path(csv_paths[0]).read_text(encoding="utf-8").splitlines()[0]
+            html = (tmp_path / "index.html").read_text(encoding="utf-8")
+
+        self.assertEqual(title, "TC_A (1 / 1) devices passed")
+        self.assertNotIn("Partial report", html)
+        self.assertNotIn("meta-chip--partial\"", html)
+
+    def test_report_dir_holds_html_and_csv_copies_without_temp_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_paths = generate_csv_summaries({"TC_A": [["light", "PASS", 0, "cmd", ""]]}, str(tmp_path))
+            out_dir = tmp_path / "publish"
+            out_dir.mkdir()
+            (out_dir / "index.html").write_text("old report", encoding="utf-8")
+            csv_to_html_report(csv_paths, "Report", str(out_dir), "sha")
+
+            names = sorted(p.name for p in out_dir.iterdir())
+            csv_copy = (out_dir / "TC_A_summary.csv").read_text(encoding="utf-8")
+            original_csv = Path(csv_paths[0]).read_text(encoding="utf-8")
+            index_html = (out_dir / "index.html").read_text(encoding="utf-8")
+            report_html = (out_dir / "conformance_report.html").read_text(encoding="utf-8")
+
+        self.assertEqual(names, ["TC_A_summary.csv", "conformance_report.html", "index.html"])
+        self.assertEqual(csv_copy, original_csv)
+        self.assertEqual(index_html, report_html)
+        self.assertNotEqual(index_html, "old report")
+
+    def test_failed_report_write_keeps_previous_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_paths = generate_csv_summaries({"TC_A": [["light", "PASS", 0, "cmd", ""]]}, str(tmp_path))
+            out_dir = tmp_path / "publish"
+            out_dir.mkdir()
+            (out_dir / "index.html").write_text("old report", encoding="utf-8")
+
+            real_replace = os.replace
+            calls = []
+
+            def replace_then_fail(src, dst):
+                calls.append(dst)
+                if len(calls) == 2:
+                    raise OSError("disk full")
+                real_replace(src, dst)
+
+            with (mock.patch("all_devices_conformance_report.os.replace", side_effect=replace_then_fail),
+                  self.assertRaises(OSError)):
+                csv_to_html_report(csv_paths, "Report", str(out_dir), "sha")
+
+            leftovers = [p.name for p in out_dir.iterdir() if p.name.endswith(".tmp")]
+            index_html = (out_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertEqual(leftovers, [])
+        self.assertEqual(index_html, "old report")
 
     def test_skip_testing_reuse_restores_invalid_rows_for_saved_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
