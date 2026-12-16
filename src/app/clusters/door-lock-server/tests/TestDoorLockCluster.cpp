@@ -30,7 +30,9 @@
 
 #include <lib/support/CHIPMem.h>
 
+#include <array>
 #include <cstring>
+#include <iterator>
 #include <optional>
 
 using namespace chip;
@@ -120,6 +122,47 @@ public:
         return CHIP_NO_ERROR;
     }
     CHIP_ERROR ClearAliroReaderConfig() override { return CHIP_NO_ERROR; }
+};
+
+/// A stored Aliro reader configuration: Set records it (a non-empty,
+/// readable verification key), Clear removes it.
+class StoredAliroReaderDelegate : public UnconfiguredAliroDelegate
+{
+public:
+    CHIP_ERROR GetAliroReaderVerificationKey(MutableByteSpan & verificationKey) override
+    {
+        if (!mConfigured)
+        {
+            if (mGetFails)
+            {
+                return CHIP_ERROR_INCORRECT_STATE;
+            }
+            verificationKey.reduce_size(0);
+            return CHIP_NO_ERROR;
+        }
+        VerifyOrReturnError(verificationKey.size() >= mStoredVerificationKey.size(), CHIP_ERROR_BUFFER_TOO_SMALL);
+        std::memcpy(verificationKey.data(), mStoredVerificationKey.data(), mStoredVerificationKey.size());
+        verificationKey.reduce_size(mStoredVerificationKey.size());
+        return CHIP_NO_ERROR;
+    }
+
+    CHIP_ERROR SetAliroReaderConfig(const ByteSpan & signingKey, const ByteSpan & verificationKey, const ByteSpan & groupIdentifier,
+                                    const Optional<ByteSpan> & groupResolvingKey) override
+    {
+        mConfigured = true;
+        mGetFails   = false;
+        return CHIP_NO_ERROR;
+    }
+
+    CHIP_ERROR ClearAliroReaderConfig() override
+    {
+        mConfigured = false;
+        return CHIP_NO_ERROR;
+    }
+
+    bool mConfigured                                                            = false;
+    bool mGetFails                                                              = false;
+    std::array<uint8_t, kAliroReaderVerificationKeySize> mStoredVerificationKey = { 0 };
 };
 
 /// Delegate that rejects every hardware actuation request (default behavior of
@@ -604,7 +647,7 @@ public:
 
     void SetUp() override { ASSERT_EQ(mCluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR); }
 
-    UnconfiguredAliroDelegate mDelegate;
+    StoredAliroReaderDelegate mDelegate;
     TimerDelegateMock mTimerDelegate;
     chip::TestPersistentStorageDelegate fabricStorage;
     chip::Testing::FabricTestFixture fabricFixture{ &fabricStorage };
@@ -1208,10 +1251,13 @@ TEST_F(TestDoorLockClusterBasic, UserManagementUnsupportedWithoutFeature)
 
 TEST_F(TestDoorLockClusterStorage, GeneratedCommandListContainsGetUserResponse)
 {
-    // The commands accepted by this stage that have a response, all USR-gated.
+    // The schedule-feature responses come first (feature-gated), then the
+    // USR-gated responses of the earlier stages.
     EXPECT_TRUE(Testing::IsGeneratedCommandsListEqualTo(
         mCluster,
-        { Commands::GetUserResponse::Id, Commands::SetCredentialResponse::Id, Commands::GetCredentialStatusResponse::Id }));
+        { Commands::GetWeekDayScheduleResponse::Id, Commands::GetYearDayScheduleResponse::Id,
+          Commands::GetHolidayScheduleResponse::Id, Commands::GetUserResponse::Id, Commands::SetCredentialResponse::Id,
+          Commands::GetCredentialStatusResponse::Id }));
 }
 
 TEST_F(TestDoorLockClusterFeatured, GeneratedCommandListEmptyWithoutTheUserFeature)
@@ -2504,3 +2550,412 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialValidatesAliroKeysAndSharesEndpo
         EXPECT_TRUE(statusResult.response->credentialData.Value().Value().data_equal(ByteSpan(validKey)));
     }
 }
+
+// =============================================================================
+// Schedule + Aliro command tests
+// =============================================================================
+
+TEST_F(TestDoorLockClusterStorage, SetWeekDayScheduleFlow)
+{
+    // Create a user first (schedule commands require an existing user).
+    Commands::SetUser::Type setUserRequest;
+    setUserRequest.userIndex      = 1;
+    setUserRequest.operationType  = DataOperationTypeEnum::kAdd;
+    setUserRequest.userName       = DataModel::Nullable<CharSpan>(CharSpan::fromCharString(""));
+    setUserRequest.userUniqueID   = DataModel::Nullable<uint32_t>(0);
+    setUserRequest.userStatus     = DataModel::Nullable<UserStatusEnum>(UserStatusEnum::kOccupiedEnabled);
+    setUserRequest.userType       = DataModel::Nullable<UserTypeEnum>(UserTypeEnum::kUnrestrictedUser);
+    setUserRequest.credentialRule = DataModel::Nullable<CredentialRuleEnum>(CredentialRuleEnum::kSingle);
+    {
+        auto setStatus = tester.Invoke(Commands::SetUser::Id, setUserRequest);
+        ASSERT_TRUE(setStatus.status.has_value());
+        if (setStatus.status.has_value())
+        {
+            ASSERT_TRUE(setStatus.status->IsSuccess());
+        }
+    }
+    tester.GetNextGeneratedEvent();
+
+    // Set a weekday schedule.
+    Commands::SetWeekDaySchedule::Type scheduleRequest;
+    scheduleRequest.weekDayIndex = 1;
+    scheduleRequest.userIndex    = 1;
+    scheduleRequest.daysMask     = DaysMaskMap(1 << 1);
+    scheduleRequest.startHour    = 12;
+    scheduleRequest.startMinute  = 0;
+    scheduleRequest.endHour      = 13;
+    scheduleRequest.endMinute    = 30;
+
+    auto setStatus = tester.Invoke(Commands::SetWeekDaySchedule::Id, scheduleRequest);
+    ASSERT_TRUE(setStatus.status.has_value());
+    if (setStatus.status.has_value())
+    {
+        EXPECT_EQ(setStatus.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+    }
+    ASSERT_TRUE(tester.GetNextGeneratedEvent().has_value()); // LockUserChange (weekday add)
+
+    // Read it back.
+    Commands::GetWeekDaySchedule::Type getRequest;
+    getRequest.weekDayIndex = 1;
+    getRequest.userIndex    = 1;
+    auto getResult          = tester.Invoke(Commands::GetWeekDaySchedule::Id, getRequest);
+    ASSERT_TRUE(getResult.IsSuccess());
+    ASSERT_TRUE(getResult.response.has_value());
+    if (getResult.response.has_value())
+    {
+        EXPECT_EQ(getResult.response->weekDayIndex, 1u);
+        EXPECT_EQ(getResult.response->userIndex, 1u);
+        EXPECT_EQ(getResult.response->status, DlStatus::kSuccess);
+        ASSERT_TRUE(getResult.response->daysMask.HasValue());
+        EXPECT_EQ(getResult.response->daysMask.Value().Raw(), (1 << 1));
+    }
+
+    // Out-of-range daysMask bit 0x80 -> InvalidCommand.
+    scheduleRequest.daysMask = DaysMaskMap(0x80);
+    auto invalidDaysMask     = tester.Invoke(Commands::SetWeekDaySchedule::Id, scheduleRequest);
+    ASSERT_TRUE(invalidDaysMask.status.has_value());
+    if (invalidDaysMask.status.has_value())
+    {
+        EXPECT_EQ(invalidDaysMask.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
+    }
+
+    // End time not after start time -> InvalidCommand.
+    scheduleRequest.daysMask  = DaysMaskMap(1 << 1);
+    scheduleRequest.startHour = 15;
+    scheduleRequest.endHour   = 14;
+    auto invalidTimes         = tester.Invoke(Commands::SetWeekDaySchedule::Id, scheduleRequest);
+    ASSERT_TRUE(invalidTimes.status.has_value());
+    if (invalidTimes.status.has_value())
+    {
+        EXPECT_EQ(invalidTimes.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
+    }
+
+    // Clear a single schedule, then read back NOT_FOUND.
+    Commands::ClearWeekDaySchedule::Type clearRequest;
+    clearRequest.weekDayIndex = 1;
+    clearRequest.userIndex    = 1;
+    {
+        auto clearResult = tester.Invoke(Commands::ClearWeekDaySchedule::Id, clearRequest);
+        ASSERT_TRUE(clearResult.status.has_value());
+        if (clearResult.status.has_value())
+        {
+            EXPECT_EQ(clearResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+    ASSERT_TRUE(tester.GetNextGeneratedEvent().has_value()); // LockUserChange (weekday clear)
+    auto notFound = tester.Invoke(Commands::GetWeekDaySchedule::Id, getRequest);
+    ASSERT_TRUE(notFound.IsSuccess());
+    ASSERT_TRUE(notFound.response.has_value());
+    if (notFound.response.has_value())
+    {
+        EXPECT_EQ(notFound.response->status, DlStatus::kNotFound);
+    }
+}
+
+TEST_F(TestDoorLockClusterStorage, SetYearDayScheduleValidation)
+{
+    Commands::SetUser::Type setUserRequest;
+    setUserRequest.userIndex      = 1;
+    setUserRequest.operationType  = DataOperationTypeEnum::kAdd;
+    setUserRequest.userName       = DataModel::Nullable<CharSpan>(CharSpan::fromCharString(""));
+    setUserRequest.userUniqueID   = DataModel::Nullable<uint32_t>(0);
+    setUserRequest.userStatus     = DataModel::Nullable<UserStatusEnum>(UserStatusEnum::kOccupiedEnabled);
+    setUserRequest.userType       = DataModel::Nullable<UserTypeEnum>(UserTypeEnum::kUnrestrictedUser);
+    setUserRequest.credentialRule = DataModel::Nullable<CredentialRuleEnum>(CredentialRuleEnum::kSingle);
+    {
+        auto setStatus = tester.Invoke(Commands::SetUser::Id, setUserRequest);
+        ASSERT_TRUE(setStatus.status.has_value());
+        if (setStatus.status.has_value())
+        {
+            ASSERT_TRUE(setStatus.status->IsSuccess());
+        }
+    }
+    tester.GetNextGeneratedEvent();
+
+    Commands::SetYearDaySchedule::Type scheduleRequest;
+    scheduleRequest.yearDayIndex   = 1;
+    scheduleRequest.userIndex      = 1;
+    scheduleRequest.localStartTime = 0;
+    scheduleRequest.localEndTime   = 100;
+
+    {
+        auto result = tester.Invoke(Commands::SetYearDaySchedule::Id, scheduleRequest);
+        ASSERT_TRUE(result.status.has_value());
+        if (result.status.has_value())
+        {
+            EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+    ASSERT_TRUE(tester.GetNextGeneratedEvent().has_value());
+
+    // localEndTime equal to localStartTime -> InvalidCommand.
+    scheduleRequest.localStartTime = 100;
+    scheduleRequest.localEndTime   = 100;
+    {
+        auto result = tester.Invoke(Commands::SetYearDaySchedule::Id, scheduleRequest);
+        ASSERT_TRUE(result.status.has_value());
+        if (result.status.has_value())
+        {
+            EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
+        }
+    }
+
+    // Clear the user: the schedule clear-all variant (0xFE) answers Success.
+    Commands::ClearYearDaySchedule::Type clearRequest;
+    clearRequest.yearDayIndex = 0xFE;
+    clearRequest.userIndex    = 1;
+    {
+        auto clearResult = tester.Invoke(Commands::ClearYearDaySchedule::Id, clearRequest);
+        ASSERT_TRUE(clearResult.status.has_value());
+        if (clearResult.status.has_value())
+        {
+            EXPECT_EQ(clearResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+}
+
+TEST_F(TestDoorLockClusterStorage, SetHolidayScheduleFlow)
+{
+    Commands::SetHolidaySchedule::Type request;
+    request.holidayIndex   = 1;
+    request.localStartTime = 0;
+    request.localEndTime   = 1000;
+    request.operatingMode  = OperatingModeEnum::kNormal;
+
+    {
+        auto result = tester.Invoke(Commands::SetHolidaySchedule::Id, request);
+        ASSERT_TRUE(result.status.has_value());
+        if (result.status.has_value())
+        {
+            EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+    // Holiday schedules are not user data: no LockUserChange event.
+    EXPECT_FALSE(tester.GetNextGeneratedEvent().has_value());
+
+    // Read it back.
+    Commands::GetHolidaySchedule::Type getRequest;
+    getRequest.holidayIndex = 1;
+    auto result             = tester.Invoke(Commands::GetHolidaySchedule::Id, getRequest);
+    ASSERT_TRUE(result.IsSuccess());
+    ASSERT_TRUE(result.response.has_value());
+    if (result.response.has_value())
+    {
+        EXPECT_EQ(result.response->holidayIndex, 1u);
+        EXPECT_EQ(result.response->status, DlStatus::kSuccess);
+        ASSERT_TRUE(result.response->localStartTime.HasValue());
+        EXPECT_EQ(result.response->localStartTime.Value(), 0u);
+    }
+
+    // Clear it.
+    Commands::ClearHolidaySchedule::Type clearRequest;
+    clearRequest.holidayIndex = 1;
+    {
+        auto clearResult = tester.Invoke(Commands::ClearHolidaySchedule::Id, clearRequest);
+        ASSERT_TRUE(clearResult.status.has_value());
+        if (clearResult.status.has_value())
+        {
+            EXPECT_EQ(clearResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+
+    // The clear answered NOT_FOUND only in the response of a re-read.
+    auto emptyRead = tester.Invoke(Commands::GetHolidaySchedule::Id, getRequest);
+    ASSERT_TRUE(emptyRead.IsSuccess());
+    ASSERT_TRUE(emptyRead.response.has_value());
+    if (emptyRead.response.has_value())
+    {
+        EXPECT_EQ(emptyRead.response->status, DlStatus::kNotFound);
+    }
+}
+
+// =============================================================================
+// Aliro reader provisioning tests
+// =============================================================================
+
+namespace {
+
+constexpr size_t kAliroSigningKeySize            = 32;
+constexpr size_t kAliroReaderVerificationKeySize = 65;
+constexpr size_t kAliroReaderGroupIdentifierSize = 16;
+constexpr size_t kAliroGroupResolvingKeySize     = 16;
+
+
+    TEST_F(TestDoorLockClusterAliro, SetAliroReaderConfigStoresConfigAndMarksAttributesDirty)
+{
+    static uint8_t signingKeyData[kAliroSigningKeySize]               = { 0 };
+    static uint8_t groupResolvingKeyData[kAliroGroupResolvingKeySize] = { 0 };
+    const Commands::SetAliroReaderConfig::Type request{
+        ByteSpan(signingKeyData),
+        ByteSpan(mDelegate.mStoredVerificationKey.data(), mDelegate.mStoredVerificationKey.size()),
+        ByteSpan(mDelegate.mStoredVerificationKey.data(), kAliroReaderGroupIdentifierSize),
+        MakeOptional(ByteSpan(groupResolvingKeyData)),
+    };
+
+    auto result = tester.Invoke(Commands::SetAliroReaderConfig::Id, request);
+    ASSERT_TRUE(result.IsSuccess());
+
+    const auto & dirty = tester.GetDirtyList();
+    EXPECT_TRUE(std::any_of(dirty.begin(), dirty.end(), [](const ConcreteAttributePath & p) {
+        return p.mAttributeId == Attributes::AliroReaderVerificationKey::Id;
+    }));
+    EXPECT_TRUE(std::any_of(dirty.begin(), dirty.end(), [](const ConcreteAttributePath & p) {
+        return p.mAttributeId == Attributes::AliroReaderGroupIdentifier::Id;
+    }));
+    EXPECT_TRUE(std::any_of(dirty.begin(), dirty.end(), [](const ConcreteAttributePath & p) {
+        return p.mAttributeId == Attributes::AliroGroupResolvingKey::Id;
+    }));
+
+    // A second set on a configured reader is an INVALID_IN_STATE rejection.
+    auto again = tester.Invoke(Commands::SetAliroReaderConfig::Id, request);
+    ASSERT_TRUE(again.status.has_value());
+    if (again.status.has_value())
+    {
+        EXPECT_EQ(again.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidInState);
+    }
+    EXPECT_EQ(tester.GetDirtyList().size(), 3u);
+}
+
+TEST_F(TestDoorLockClusterAliro, SetAliroReaderConfigRejectsGroupResolvingKeyMismatch)
+{
+    static uint8_t signingKeyData[kAliroSigningKeySize]                 = { 0 };
+    static uint8_t verificationKeyData[kAliroReaderVerificationKeySize] = { 0 };
+    static uint8_t groupIdentifierData[kAliroReaderGroupIdentifierSize] = { 0 };
+
+    // BLE UWB is enabled but no group resolving key is sent: INVALID_COMMAND.
+    const Commands::SetAliroReaderConfig::Type withoutKey{ ByteSpan(signingKeyData), ByteSpan(verificationKeyData),
+                                                           ByteSpan(groupIdentifierData), Optional<ByteSpan>() };
+    auto result = tester.Invoke(Commands::SetAliroReaderConfig::Id, withoutKey);
+    ASSERT_TRUE(result.status.has_value());
+    if (result.status.has_value())
+    {
+        EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
+    }
+    EXPECT_TRUE(tester.GetDirtyList().empty());
+}
+
+TEST_F(TestDoorLockClusterAliro, SetAliroReaderConfigRejectsInvalidKeySizes)
+{
+    static uint8_t signingKeyData[kAliroSigningKeySize - 1]             = { 0 };
+    static uint8_t verificationKeyData[kAliroReaderVerificationKeySize] = { 0 };
+    static uint8_t groupIdentifierData[kAliroReaderGroupIdentifierSize] = { 0 };
+    static uint8_t groupResolvingKeyData[kAliroGroupResolvingKeySize]   = { 0 };
+
+    const Commands::SetAliroReaderConfig::Type request{ ByteSpan(signingKeyData), ByteSpan(verificationKeyData),
+                                                        ByteSpan(groupIdentifierData),
+                                                        MakeOptional(ByteSpan(groupResolvingKeyData)) };
+    auto result = tester.Invoke(Commands::SetAliroReaderConfig::Id, request);
+    ASSERT_TRUE(result.status.has_value());
+    if (result.status.has_value())
+    {
+        EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::ConstraintError);
+    }
+    EXPECT_TRUE(tester.GetDirtyList().empty());
+}
+
+TEST_F(TestDoorLockClusterAliro, ClearAliroReaderConfigSkipsAnUnconfiguredReader)
+{
+    // Unconfigured reader: Clear succeeds and marks no attributes dirty.
+    auto result = tester.Invoke(Commands::ClearAliroReaderConfig::Id, Commands::ClearAliroReaderConfig::Type());
+    ASSERT_TRUE(result.IsSuccess());
+    EXPECT_TRUE(tester.GetDirtyList().empty());
+}
+
+TEST_F(TestDoorLockClusterAliro, ClearAliroReaderConfigRemovesAStoredConfig)
+{
+    // Configure the reader (through the command), then clear it: the clear
+    // marks the attributes dirty and the reader reads as null afterwards.
+    static uint8_t signingKeyData[kAliroSigningKeySize]          = { 0 };
+    static uint8_t groupIdentifierData[kAliroReaderGroupIdentifierSize] = { 0 };
+    static uint8_t groupResolvingKeyData[kAliroGroupResolvingKeySize]   = { 0 };
+    const Commands::SetAliroReaderConfig::Type request{
+        ByteSpan(signingKeyData), ByteSpan(mDelegate.mStoredVerificationKey.data(), mDelegate.mStoredVerificationKey.size()),
+        ByteSpan(groupIdentifierData), MakeOptional(ByteSpan(groupResolvingKeyData))
+    };
+
+    ASSERT_TRUE(tester.Invoke(Commands::SetAliroReaderConfig::Id, request).IsSuccess());
+    tester.GetDirtyList().clear();
+
+    auto clear = tester.Invoke(Commands::ClearAliroReaderConfig::Id, Commands::ClearAliroReaderConfig::Type());
+    ASSERT_TRUE(clear.IsSuccess());
+
+    const auto & dirty = tester.GetDirtyList();
+    EXPECT_TRUE(std::any_of(dirty.begin(), dirty.end(), [](const ConcreteAttributePath & p) {
+        return p.mAttributeId == Attributes::AliroReaderVerificationKey::Id;
+    }));
+    EXPECT_TRUE(std::any_of(dirty.begin(), dirty.end(), [](const ConcreteAttributePath & p) {
+        return p.mAttributeId == Attributes::AliroReaderGroupIdentifier::Id;
+    }));
+
+    DataModel::Nullable<ByteSpan> verificationKey;
+    ASSERT_EQ(tester.ReadAttribute(Attributes::AliroReaderVerificationKey::Id, verificationKey), CHIP_NO_ERROR);
+    EXPECT_TRUE(verificationKey.IsNull());
+}
+
+TEST_F(TestDoorLockClusterAliro, ClearAliroReaderConfigReportsUnreadableVerificationKey)
+{
+    // A failing verification-key read leaves the stored state unknown: the
+    // clear must report failure instead of assuming the reader is empty.
+    mDelegate.mGetFails = true;
+    auto result         = tester.Invoke(Commands::ClearAliroReaderConfig::Id, Commands::ClearAliroReaderConfig::Type());
+    ASSERT_TRUE(result.status.has_value());
+    if (result.status.has_value())
+    {
+        EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Failure);
+    }
+}
+
+TEST_F(TestDoorLockClusterStorage, ClearWeekDayScheduleTwiceReturnsSuccess)
+{
+    // Clearing an already-clear schedule is a successful no-op (second call).
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
+
+    Commands::ClearWeekDaySchedule::Type clearRequest;
+    clearRequest.weekDayIndex = 1;
+    clearRequest.userIndex    = 1;
+    {
+        auto clearResult = tester.Invoke(Commands::ClearWeekDaySchedule::Id, clearRequest);
+        ASSERT_TRUE(clearResult.status.has_value());
+        if (clearResult.status.has_value())
+        {
+            EXPECT_EQ(clearResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+    {
+        auto repeatResult = tester.Invoke(Commands::ClearWeekDaySchedule::Id, clearRequest);
+        ASSERT_TRUE(repeatResult.status.has_value());
+        if (repeatResult.status.has_value())
+        {
+            EXPECT_EQ(repeatResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+}
+
+TEST_F(TestDoorLockClusterStorage, ClearYearDayScheduleTwiceReturnsSuccess)
+{
+    // Year-day duplicate clears behave the same: the second clear is a
+    // successful no-op.
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
+
+    Commands::ClearYearDaySchedule::Type clearRequest;
+    clearRequest.yearDayIndex = 1;
+    clearRequest.userIndex    = 1;
+    {
+        auto clearResult = tester.Invoke(Commands::ClearYearDaySchedule::Id, clearRequest);
+        ASSERT_TRUE(clearResult.status.has_value());
+        if (clearResult.status.has_value())
+        {
+            EXPECT_EQ(clearResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+    {
+        auto repeatResult = tester.Invoke(Commands::ClearYearDaySchedule::Id, clearRequest);
+        ASSERT_TRUE(repeatResult.status.has_value());
+        if (repeatResult.status.has_value())
+        {
+            EXPECT_EQ(repeatResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
+        }
+    }
+}
+
+} // namespace
