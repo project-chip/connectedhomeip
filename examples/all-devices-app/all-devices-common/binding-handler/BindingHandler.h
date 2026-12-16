@@ -89,8 +89,16 @@ private:
     class GroupOp;
     class CallbackScope;
 
+    struct TargetCompletion
+    {
+        BindingDispatchDelegate * delegate;
+        bool allComplete;
+    };
+
     void Begin(BindingDispatchDelegate & delegate, size_t pendingCount);
-    void CompleteTarget(TargetOp & operation, const Clusters::Binding::TableEntry & binding, const BindingTargetResult & result);
+    TargetCompletion DetachTarget(TargetOp * operation);
+    void NotifyTargetCompletion(const TargetCompletion & completion, const Clusters::Binding::TableEntry & binding,
+                                const BindingTargetResult & result);
     void CompleteSynchronousTarget(const Clusters::Binding::TableEntry & binding, const BindingTargetResult & result);
     void CompleteEmptyDispatch();
     void MoveFrom(BindingDispatchHandle & other);

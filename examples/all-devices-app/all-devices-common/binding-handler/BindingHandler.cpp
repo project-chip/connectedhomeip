@@ -22,6 +22,8 @@
 #include <lib/support/IntrusiveList.h>
 #include <lib/support/logging/CHIPLogging.h>
 
+#include <optional>
+
 namespace chip {
 namespace app {
 
@@ -87,8 +89,8 @@ public:
 
     void Fail(CHIP_ERROR error)
     {
-        Complete(BindingTargetResult(error));
-        Platform::Delete(this);
+        mResult = BindingTargetResult(error);
+        Finish();
     }
 
     void OnSessionReady(const Clusters::Binding::TableEntry & binding, Messaging::ExchangeManager &,
@@ -98,16 +100,16 @@ public:
         CHIP_ERROR error = mCommandSender.SendCommandRequest(sessionHandle, MakeOptional(mResponseTimeout));
         if (error != CHIP_NO_ERROR)
         {
-            Complete(BindingTargetResult(error));
-            Platform::Delete(this);
+            mResult = BindingTargetResult(error);
+            Finish();
         }
     }
 
     void OnSessionFailure(const Clusters::Binding::TableEntry & binding, CHIP_ERROR error) override
     {
         mBinding = binding;
-        Complete(BindingTargetResult(error));
-        Platform::Delete(this);
+        mResult  = BindingTargetResult(error);
+        Finish();
     }
 
     void OnResponse(CommandSender *, const CommandSender::ResponseData & response) override
@@ -115,55 +117,59 @@ public:
         CHIP_ERROR error = mResponseDecoder(response.path, response.statusIB, response.data);
         if (error != CHIP_NO_ERROR)
         {
-            Complete(BindingTargetResult(error));
+            mResult = BindingTargetResult(error);
         }
         else
         {
-            Complete(BindingTargetResult(response.statusIB));
+            mResult = BindingTargetResult(response.statusIB);
         }
     }
 
     void OnNoResponse(CommandSender *, const CommandSender::NoResponseData &) override
     {
-        Complete(BindingTargetResult(CHIP_ERROR_TIMEOUT));
+        mResult = BindingTargetResult(CHIP_ERROR_TIMEOUT);
     }
 
     void OnError(const CommandSender *, const CommandSender::ErrorData & error) override
     {
         if (error.error.IsIMStatus())
         {
-            Complete(BindingTargetResult(StatusIB(error.error)));
+            mResult = BindingTargetResult(StatusIB(error.error));
         }
         else
         {
-            Complete(BindingTargetResult(error.error));
+            mResult = BindingTargetResult(error.error);
         }
     }
 
     void OnDone(CommandSender *) override
     {
-        if (!mResultReported)
+        if (!mResult.has_value())
         {
-            Complete(BindingTargetResult(CHIP_ERROR_TIMEOUT));
+            mResult = BindingTargetResult(CHIP_ERROR_TIMEOUT);
         }
-        Platform::Delete(this);
+        Finish();
     }
 
 private:
     friend class BindingDispatchHandle;
     friend class BindingHandler;
 
-    void Complete(const BindingTargetResult & result)
+    void Finish()
     {
-        if (mResultReported)
+        BindingDispatchHandle * owner               = mOwner;
+        const Clusters::Binding::TableEntry binding = mBinding;
+        const BindingTargetResult result            = mResult.value_or(BindingTargetResult(CHIP_ERROR_TIMEOUT));
+        if (owner == nullptr)
         {
+            Platform::Delete(this);
             return;
         }
-        mResultReported = true;
-        if (mOwner != nullptr)
-        {
-            mOwner->CompleteTarget(*this, mBinding, result);
-        }
+
+        const BindingDispatchHandle::TargetCompletion completion = owner->DetachTarget(this);
+        mOwner                                                   = nullptr;
+        Platform::Delete(this);
+        owner->NotifyTargetCompletion(completion, binding, result);
     }
 
     BindingDispatchHandle * mOwner;
@@ -174,7 +180,7 @@ private:
     BindingResponseDecoder mResponseDecoder;
     System::Clock::Timeout mResponseTimeout;
     bool mConnectionStarted = false;
-    bool mResultReported    = false;
+    std::optional<BindingTargetResult> mResult;
 };
 
 class BindingDispatchHandle::GroupOp : public IntrusiveListNodeBase<>
@@ -266,48 +272,41 @@ void BindingDispatchHandle::MoveFrom(BindingDispatchHandle & other)
     }
 }
 
-void BindingDispatchHandle::CompleteTarget(TargetOp & operation, const Clusters::Binding::TableEntry & binding,
-                                           const BindingTargetResult & result)
+BindingDispatchHandle::TargetCompletion BindingDispatchHandle::DetachTarget(TargetOp * operation)
 {
-    VerifyOrDie(mDelegate != nullptr && mPendingCount > 0 && mActiveOps.Contains(&operation));
-    mActiveOps.Remove(&operation);
-    operation.mOwner = nullptr;
+    VerifyOrDie(mDelegate != nullptr && mPendingCount > 0);
+    if (operation != nullptr)
+    {
+        VerifyOrDie(mActiveOps.Contains(operation));
+        mActiveOps.Remove(operation);
+        operation->mOwner = nullptr;
+    }
     --mPendingCount;
 
-    BindingDispatchDelegate * delegate = mDelegate;
-    const bool allComplete             = mPendingCount == 0;
-    if (allComplete)
+    TargetCompletion completion{ mDelegate, mPendingCount == 0 };
+    if (completion.allComplete)
     {
         mDelegate = nullptr;
     }
+    return completion;
+}
 
+void BindingDispatchHandle::NotifyTargetCompletion(const TargetCompletion & completion,
+                                                   const Clusters::Binding::TableEntry & binding,
+                                                   const BindingTargetResult & result)
+{
     CallbackScope callbackScope(*this);
-    delegate->OnTargetResult(binding, result);
-    if (allComplete && !callbackScope.WasCancelled())
+    completion.delegate->OnTargetResult(binding, result);
+    if (completion.allComplete && !callbackScope.WasCancelled())
     {
-        delegate->OnAllComplete();
+        completion.delegate->OnAllComplete();
     }
 }
 
 void BindingDispatchHandle::CompleteSynchronousTarget(const Clusters::Binding::TableEntry & binding,
                                                       const BindingTargetResult & result)
 {
-    VerifyOrDie(mDelegate != nullptr && mPendingCount > 0);
-    --mPendingCount;
-
-    BindingDispatchDelegate * delegate = mDelegate;
-    const bool allComplete             = mPendingCount == 0;
-    if (allComplete)
-    {
-        mDelegate = nullptr;
-    }
-
-    CallbackScope callbackScope(*this);
-    delegate->OnTargetResult(binding, result);
-    if (allComplete && !callbackScope.WasCancelled())
-    {
-        delegate->OnAllComplete();
-    }
+    NotifyTargetCompletion(DetachTarget(nullptr), binding, result);
 }
 
 void BindingDispatchHandle::CompleteEmptyDispatch()
