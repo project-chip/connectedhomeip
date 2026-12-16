@@ -21,9 +21,7 @@
 
 namespace chip::app {
 
-BatteryStorage::BatteryStorage() :
-    DeviceInterface(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kBatteryStorage, 1))
-{}
+BatteryStorage::BatteryStorage() : DeviceInterface(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kBatteryStorage, 1)) {}
 
 CHIP_ERROR BatteryStorage::Register(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider,
                                     EndpointComposition composition)

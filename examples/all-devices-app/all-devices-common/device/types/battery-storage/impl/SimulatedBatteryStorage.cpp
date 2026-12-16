@@ -58,8 +58,7 @@ EnergyManagement::Config BatteryStorageEnergyManagementConfig()
 } // namespace
 
 SimulatedBatteryStorage::SimulatedBatteryStorage(const Context & context) :
-    SimulatedBatteryStorageDelegates(context.timerDelegate, context.testEventTriggerDelegate),
-    BatteryStorage(),
+    SimulatedBatteryStorageDelegates(context.timerDelegate, context.testEventTriggerDelegate), BatteryStorage(),
     mTimerDelegate(context.timerDelegate),
     mEnergyManagement({ .timerDelegate = context.timerDelegate, .testEventTriggerDelegate = context.testEventTriggerDelegate },
                       BatteryStorageEnergyManagementConfig()),
