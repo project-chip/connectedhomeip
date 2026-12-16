@@ -8060,42 +8060,6 @@ bool emberAfColorControlClusterStepColorTemperatureCallback(
     chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
     const chip::app::Clusters::ColorControl::Commands::StepColorTemperature::DecodableType & commandData);
 /**
- * @brief Channel Cluster ChangeChannel Command callback (from client)
- */
-bool emberAfChannelClusterChangeChannelCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::ChangeChannel::DecodableType & commandData);
-/**
- * @brief Channel Cluster ChangeChannelByNumber Command callback (from client)
- */
-bool emberAfChannelClusterChangeChannelByNumberCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::ChangeChannelByNumber::DecodableType & commandData);
-/**
- * @brief Channel Cluster SkipChannel Command callback (from client)
- */
-bool emberAfChannelClusterSkipChannelCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::SkipChannel::DecodableType & commandData);
-/**
- * @brief Channel Cluster GetProgramGuide Command callback (from client)
- */
-bool emberAfChannelClusterGetProgramGuideCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::GetProgramGuide::DecodableType & commandData);
-/**
- * @brief Channel Cluster RecordProgram Command callback (from client)
- */
-bool emberAfChannelClusterRecordProgramCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::RecordProgram::DecodableType & commandData);
-/**
- * @brief Channel Cluster CancelRecordProgram Command callback (from client)
- */
-bool emberAfChannelClusterCancelRecordProgramCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::CancelRecordProgram::DecodableType & commandData);
-/**
  * @brief Target Navigator Cluster NavigateTarget Command callback (from client)
  */
 bool emberAfTargetNavigatorClusterNavigateTargetCallback(

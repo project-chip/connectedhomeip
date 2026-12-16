@@ -16,12 +16,16 @@
 
 rsource "../Kconfig"
 
-if CHIP
+# The nRF Connect platform does not use the generic Bluetooth LE defaults.
+# nRF Connect applications get them from
+# config/nrfconnect/chip-module/Kconfig.defaults, which they source.
+if CHIP && !CHIP_NRF_PLATFORM
 rsource "Kconfig.bt"
-endif # CHIP
+endif # CHIP && !CHIP_NRF_PLATFORM
 
 rsource "../../nxp/chip-module/Kconfig"
 rsource "../../silabs/chip-module/Kconfig"
+rsource "../../nrfconnect/chip-module/Kconfig"
 
 config CHIP_ZEPHYR_USE_POSIX_DEFAULT_SOURCE
     bool "Use _DEFAULT_SOURCE macro for POSIX API"

@@ -331,6 +331,17 @@ public:
     FabricIndex mLastFabric                      = kUndefinedFabricIndex;
 };
 
+// Decodes the written value as a character string, as a cluster would.
+class CharStringWriteProvider : public TestImCustomDataModel
+{
+public:
+    DataModel::ActionReturnStatus WriteAttribute(const DataModel::WriteAttributeRequest &, AttributeValueDecoder & decoder) override
+    {
+        CharSpan value;
+        return decoder.Decode(value);
+    }
+};
+
 } // namespace
 
 void TestWriteInteraction::AddAttributeDataIB(WriteClient & aWriteClient, EncodingMethod encoding = EncodingMethod::Standard)
@@ -1770,6 +1781,40 @@ TEST_F(TestWriteInteraction, TestWriteRoundtrip)
         EXPECT_EQ(rm->TestGetCountRetransTable(), 0);
 
         engine->Shutdown();
+    }
+}
+
+TEST_F(TestWriteInteraction, TestWriteRejectsInvalidCharString)
+{
+    // Anonymous TLV UTF-8 strings of length 1: control byte 0x0C, length, value.
+    const uint8_t kInvalidUtf8[] = { 0x0C, 0x01, 0xFF };
+    const uint8_t kNul[]         = { 0x0C, 0x01, 0x00 };
+
+    for (ByteSpan encoded : { ByteSpan(kInvalidUtf8), ByteSpan(kNul) })
+    {
+        TLV::TLVReader value;
+        value.Init(encoded);
+        ASSERT_SUCCESS(value.Next());
+
+        TestWriteClientCallback callback;
+        CharStringWriteProvider provider;
+        auto * engine = InteractionModelEngine::GetInstance();
+        ASSERT_SUCCESS(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()));
+        engine->SetDataModelProvider(&provider);
+        auto cleanup = MakeDefer([&] {
+            engine->SetDataModelProvider(&TestImCustomDataModel::Instance());
+            engine->Shutdown();
+        });
+
+        WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
+        ASSERT_SUCCESS(writeClient.PutPreencodedAttribute(
+            ConcreteDataAttributePath(kTestEndpointId, Clusters::UnitTesting::Id, Clusters::UnitTesting::Attributes::Boolean::Id),
+            value));
+        ASSERT_SUCCESS(writeClient.SendWriteRequest(GetSessionBobToAlice()));
+        DrainAndServiceIO();
+
+        EXPECT_EQ(callback.mStatus.mStatus, Protocols::InteractionModel::Status::ConstraintError);
+        EXPECT_EQ(callback.mOnDoneCalled, 1);
     }
 }
 
