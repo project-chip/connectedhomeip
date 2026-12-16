@@ -10519,9 +10519,11 @@ static NSDictionary<NSString *, id> * NetworksValue(NSData * networkID, BOOL con
         MTRValueKey : networks};
 }
 
-// A device with a Thread interface on the root endpoint and a Wi-Fi interface on a
-// Secondary Network Interface endpoint, as examples/platform/linux/AppMain.cpp sets one up.
-- (MTRDevice *)dualInterfaceDeviceWithThreadConnected:(BOOL)threadConnected wifiConnected:(BOOL)wifiConnected
+// A device with one network interface on the root endpoint and the other kind on a Secondary
+// Network Interface endpoint, as examples/platform/linux/AppMain.cpp sets one up. With
+// networksCached NO, the Networks attributes are left out, as for a controller without the
+// administer privilege they need.
+- (MTRDevice *)dualInterfaceDeviceWithThreadOnRoot:(BOOL)threadOnRoot rootConnected:(BOOL)rootConnected secondaryConnected:(BOOL)secondaryConnected networksCached:(BOOL)networksCached
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
     __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
@@ -10531,8 +10533,12 @@ static NSDictionary<NSString *, id> * NetworksValue(NSData * networkID, BOOL con
     NSData * wifiNetworkID = [@"TestSSID" dataUsingEncoding:NSUTF8StringEncoding];
     NSNumber * featureMapID = @(MTRAttributeIDTypeGlobalAttributeFeatureMapID);
     NSNumber * networksID = @(MTRAttributeIDTypeClusterNetworkCommissioningAttributeNetworksID);
+    NSNumber * rootFeature = threadOnRoot ? @(MTRNetworkCommissioningFeatureThreadNetworkInterface) : @(MTRNetworkCommissioningFeatureWiFiNetworkInterface);
+    NSNumber * secondaryFeature = threadOnRoot ? @(MTRNetworkCommissioningFeatureWiFiNetworkInterface) : @(MTRNetworkCommissioningFeatureThreadNetworkInterface);
+    NSData * rootNetworkID = threadOnRoot ? threadNetworkID : wifiNetworkID;
+    NSData * secondaryNetworkID = threadOnRoot ? wifiNetworkID : threadNetworkID;
 
-    [device unitTestInjectAttributeReport:@[
+    NSMutableArray * report = [NSMutableArray arrayWithArray:@[
         @{
             MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(0) clusterID:@(MTRClusterIDTypeDescriptorID) attributeID:@(MTRAttributeIDTypeClusterDescriptorAttributePartsListID)],
             MTRDataKey : @ {
@@ -10541,16 +10547,23 @@ static NSDictionary<NSString *, id> * NetworksValue(NSData * networkID, BOOL con
                 MTRValueKey : @[ @{ MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(2) } } ],
             },
         },
-        NetworkCommissioningAttributeValue(@(0), featureMapID, @{ MTRDataVersionKey : @(2), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRNetworkCommissioningFeatureThreadNetworkInterface) }),
-        NetworkCommissioningAttributeValue(@(0), networksID, NetworksValue(threadNetworkID, threadConnected)),
-        NetworkCommissioningAttributeValue(@(2), featureMapID, @{ MTRDataVersionKey : @(3), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRNetworkCommissioningFeatureWiFiNetworkInterface) }),
-        NetworkCommissioningAttributeValue(@(2), networksID, NetworksValue(wifiNetworkID, wifiConnected)),
-    ]
-                         fromSubscription:YES];
+        NetworkCommissioningAttributeValue(@(0), featureMapID, @{ MTRDataVersionKey : @(2), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : rootFeature }),
+        NetworkCommissioningAttributeValue(@(2), featureMapID, @{ MTRDataVersionKey : @(3), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : secondaryFeature }),
+    ]];
+    if (networksCached) {
+        [report addObject:NetworkCommissioningAttributeValue(@(0), networksID, NetworksValue(rootNetworkID, rootConnected))];
+        [report addObject:NetworkCommissioningAttributeValue(@(2), networksID, NetworksValue(secondaryNetworkID, secondaryConnected))];
+    }
+    [device unitTestInjectAttributeReport:report fromSubscription:YES];
     [controller syncRunOnWorkQueue:^{
     } error:nil];
     [device unitTestSyncRunOnDeviceQueue:^ {}];
     return device;
+}
+
+- (MTRDevice *)dualInterfaceDeviceWithThreadConnected:(BOOL)threadConnected wifiConnected:(BOOL)wifiConnected
+{
+    return [self dualInterfaceDeviceWithThreadOnRoot:YES rootConnected:threadConnected secondaryConnected:wifiConnected networksCached:YES];
 }
 
 - (void)test001_DualInterfaceDeviceConnectedOverWiFiDoesNotUseThread
@@ -10563,6 +10576,48 @@ static NSDictionary<NSString *, id> * NetworksValue(NSData * networkID, BOOL con
 {
     MTRDevice * device = [self dualInterfaceDeviceWithThreadConnected:YES wifiConnected:NO];
     XCTAssertTrue([device deviceUsesThread], @"Device is connected over its Thread interface");
+}
+
+- (void)test003_DualInterfaceDeviceConnectedOverSecondaryThreadUsesThread
+{
+    MTRDevice * device = [self dualInterfaceDeviceWithThreadOnRoot:NO rootConnected:NO secondaryConnected:YES networksCached:YES];
+    XCTAssertTrue([device deviceUsesThread], @"Device is connected over the Thread interface on its secondary endpoint, though its root endpoint is Wi-Fi");
+}
+
+- (void)test004_DualInterfaceDeviceConnectedOverBothUsesThreadRootInterface
+{
+    MTRDevice * device = [self dualInterfaceDeviceWithThreadOnRoot:YES rootConnected:YES secondaryConnected:YES networksCached:YES];
+    XCTAssertTrue([device deviceUsesThread], @"Both interfaces are connected, so the root endpoint's Thread interface decides");
+}
+
+- (void)test005_DualInterfaceDeviceConnectedOverBothUsesWiFiRootInterface
+{
+    MTRDevice * device = [self dualInterfaceDeviceWithThreadOnRoot:NO rootConnected:YES secondaryConnected:YES networksCached:YES];
+    XCTAssertFalse([device deviceUsesThread], @"Both interfaces are connected, so the root endpoint's Wi-Fi interface decides");
+}
+
+- (void)test006_DualInterfaceDeviceConnectedOverNeitherUsesThreadRootInterface
+{
+    MTRDevice * device = [self dualInterfaceDeviceWithThreadOnRoot:YES rootConnected:NO secondaryConnected:NO networksCached:YES];
+    XCTAssertTrue([device deviceUsesThread], @"No interface is connected, so the root endpoint's Thread interface decides");
+}
+
+- (void)test007_DualInterfaceDeviceConnectedOverNeitherUsesWiFiRootInterface
+{
+    MTRDevice * device = [self dualInterfaceDeviceWithThreadOnRoot:NO rootConnected:NO secondaryConnected:NO networksCached:YES];
+    XCTAssertFalse([device deviceUsesThread], @"No interface is connected, so the root endpoint's Wi-Fi interface decides");
+}
+
+- (void)test008_DualInterfaceDeviceWithoutCachedNetworksUsesThreadRootInterface
+{
+    MTRDevice * device = [self dualInterfaceDeviceWithThreadOnRoot:YES rootConnected:NO secondaryConnected:NO networksCached:NO];
+    XCTAssertTrue([device deviceUsesThread], @"Networks is not cached, so the root endpoint's Thread interface decides");
+}
+
+- (void)test009_DualInterfaceDeviceWithoutCachedNetworksUsesWiFiRootInterface
+{
+    MTRDevice * device = [self dualInterfaceDeviceWithThreadOnRoot:NO rootConnected:NO secondaryConnected:NO networksCached:NO];
+    XCTAssertFalse([device deviceUsesThread], @"Networks is not cached, so the root endpoint's Wi-Fi interface decides");
 }
 
 @end

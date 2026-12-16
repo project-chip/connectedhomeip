@@ -1572,22 +1572,47 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
 // Returns @YES if the cached Networks attributes of this device's NetworkCommissioning clusters
 // show a connected network only on Thread interfaces, @NO if only on other interfaces, and nil if
-// they show neither or both.
+// they show neither or both, or if the device does not have both a Thread and a non-Thread
+// NetworkCommissioning cluster.
 - (nullable NSNumber *)_connectedNetworkInterfaceUsesThread
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
-    BOOL threadConnected = NO;
-    BOOL otherConnected = NO;
+    NSMutableArray<NSNumber *> * threadEndpoints = [NSMutableArray array];
+    NSMutableArray<NSNumber *> * otherEndpoints = [NSMutableArray array];
     for (NSNumber * endpoint in [self _endpointList]) {
-        auto * featureMapPath = [MTRAttributePath attributePathWithEndpointID:endpoint
-                                                                    clusterID:@(MTRClusterIDTypeNetworkCommissioningID)
-                                                                  attributeID:@(MTRAttributeIDTypeGlobalAttributeFeatureMapID)];
-        NSNumber * featureMap = [self _informationalNumberAtAttributePath:featureMapPath];
-        if (featureMap == nil) {
+        MTRClusterPath * clusterPath = [MTRClusterPath clusterPathWithEndpointID:endpoint clusterID:@(MTRClusterIDTypeNetworkCommissioningID)];
+        NSNumber * featureMap = [self _clusterDataForPath:clusterPath].attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey];
+        if (![featureMap isKindOfClass:NSNumber.class]) {
             continue;
         }
+        if ((featureMap.unsignedLongLongValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0) {
+            [threadEndpoints addObject:endpoint];
+        } else {
+            [otherEndpoints addObject:endpoint];
+        }
+    }
 
+    // A device with only one kind of interface: the root endpoint's FeatureMap already decides.
+    if (threadEndpoints.count == 0 || otherEndpoints.count == 0) {
+        return nil;
+    }
+
+    BOOL threadConnected = [self _hasConnectedNetworkOnNetworkCommissioningEndpoints:threadEndpoints];
+    BOOL otherConnected = [self _hasConnectedNetworkOnNetworkCommissioningEndpoints:otherEndpoints];
+    if (threadConnected == otherConnected) {
+        return nil;
+    }
+    return @(threadConnected);
+}
+
+// Whether the cached Networks attribute of the NetworkCommissioning cluster on any of these
+// endpoints lists a connected network.
+- (BOOL)_hasConnectedNetworkOnNetworkCommissioningEndpoints:(NSArray<NSNumber *> *)endpoints
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    for (NSNumber * endpoint in endpoints) {
         auto * networksPath = [MTRAttributePath attributePathWithEndpointID:endpoint
                                                                   clusterID:@(MTRClusterIDTypeNetworkCommissioningID)
                                                                 attributeID:@(MTRAttributeIDTypeClusterNetworkCommissioningAttributeNetworksID)];
@@ -1605,26 +1630,14 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             continue;
         }
 
-        BOOL isThreadInterface = (featureMap.unsignedLongLongValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0;
         for (id network in networksReport.value) {
-            if (![network isKindOfClass:MTRNetworkCommissioningClusterNetworkInfoStruct.class]) {
-                continue;
-            }
-            if (![static_cast<MTRNetworkCommissioningClusterNetworkInfoStruct *>(network).connected boolValue]) {
-                continue;
-            }
-            if (isThreadInterface) {
-                threadConnected = YES;
-            } else {
-                otherConnected = YES;
+            if ([network isKindOfClass:MTRNetworkCommissioningClusterNetworkInfoStruct.class]
+                && [static_cast<MTRNetworkCommissioningClusterNetworkInfoStruct *>(network).connected boolValue]) {
+                return YES;
             }
         }
     }
-
-    if (threadConnected == otherConnected) {
-        return nil;
-    }
-    return @(threadConnected);
+    return NO;
 }
 
 - (BOOL)deviceUsesThread
