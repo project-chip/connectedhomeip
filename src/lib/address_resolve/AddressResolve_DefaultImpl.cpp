@@ -35,6 +35,19 @@ void NodeLookupHandle::ResetForLookup(System::Clock::Timestamp now, const NodeLo
     mRequestStartTime = now;
     mRequest          = request;
     mResults          = NodeLookupResults();
+    mResolveRestarted = false;
+}
+
+bool NodeLookupHandle::HasPendingResolveRestart() const
+{
+    const auto restartTime = mRequest.GetRestartLookupTime();
+    return !mResolveRestarted && restartTime > System::Clock::Milliseconds32::zero() && restartTime < mRequest.GetMaxLookupTime() &&
+        !HasLookupResult();
+}
+
+bool NodeLookupHandle::ShouldRestartResolve(System::Clock::Timestamp now) const
+{
+    return HasPendingResolveRestart() && (now - mRequestStartTime) >= mRequest.GetRestartLookupTime();
 }
 
 void NodeLookupHandle::LookupResult(const ResolveResult & result)
@@ -85,6 +98,15 @@ System::Clock::Timeout NodeLookupHandle::NextEventTimeout(System::Clock::Timesta
         //
         // In this case, we should just fire the timer ASAP, since our min
         // lookup time has elapsed and we have results.
+        return System::Clock::Timeout::zero();
+    }
+
+    if (HasPendingResolveRestart())
+    {
+        if (elapsed < mRequest.GetRestartLookupTime())
+        {
+            return mRequest.GetRestartLookupTime() - elapsed;
+        }
         return System::Clock::Timeout::zero();
     }
 
@@ -346,6 +368,7 @@ void Resolver::HandleAction(IntrusiveList<NodeLookupHandle>::Iterator & current)
     if (action.Type() == NodeLookupResult::kKeepSearching)
     {
         // No change in iterator
+        RestartResolveIfDue(*current);
         return;
     }
 
@@ -372,6 +395,25 @@ void Resolver::HandleAction(IntrusiveList<NodeLookupHandle>::Iterator & current)
     default:
         ChipLogError(Discovery, "Unexpected lookup state (not success or fail).");
         break;
+    }
+}
+
+void Resolver::RestartResolveIfDue(NodeLookupHandle & handle)
+{
+    VerifyOrReturn(handle.ShouldRestartResolve(mTimeSource.GetMonotonicTimestamp()));
+    handle.MarkResolveRestarted();
+
+    const PeerId & peerId = handle.GetRequest().GetPeerId();
+    ChipLogProgress(Discovery, "No address yet for " ChipLogFormatPeerId "; restarting its DNSSD resolve",
+                    ChipLogValuePeerId(peerId));
+
+    // Release this lookup's hold on the current resolve, so a resolve that has stalled is dropped, then start a new one.
+    Dnssd::Resolver::Instance().NodeIdResolutionNoLongerNeeded(peerId);
+    CHIP_ERROR err = Dnssd::Resolver::Instance().ResolveNodeId(peerId);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Discovery, "Failed to restart the DNSSD resolve for " ChipLogFormatPeerId ": %" CHIP_ERROR_FORMAT,
+                     ChipLogValuePeerId(peerId), err.Format());
     }
 }
 
