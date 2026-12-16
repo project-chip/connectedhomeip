@@ -10507,12 +10507,16 @@ static NSDictionary<NSString *, id> * NetworksValue(NSData * networkID, BOOL con
         MTRDataKey : @ {
             MTRTypeKey : MTRStructureValueType,
             MTRValueKey : @[
-                @{ MTRContextTagKey : @(0), MTRDataKey : @ { MTRTypeKey : MTROctetStringValueType, MTRValueKey : networkID } },
-                @{ MTRContextTagKey : @(1), MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(connected) } },
+                @{MTRContextTagKey : @(0),
+                    MTRDataKey : @ { MTRTypeKey : MTROctetStringValueType, MTRValueKey : networkID }},
+                @{MTRContextTagKey : @(1),
+                    MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(connected) }},
             ],
         },
     } ];
-    return @{ MTRDataVersionKey : @(2), MTRTypeKey : MTRArrayValueType, MTRValueKey : networks };
+    return @{MTRDataVersionKey : @(2),
+        MTRTypeKey : MTRArrayValueType,
+        MTRValueKey : networks};
 }
 
 // A device with a Thread interface on the root endpoint and a Wi-Fi interface on a
@@ -10537,16 +10541,15 @@ static NSDictionary<NSString *, id> * NetworksValue(NSData * networkID, BOOL con
                 MTRValueKey : @[ @{ MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(2) } } ],
             },
         },
-        NetworkCommissioningAttributeValue(@(0), featureMapID, @ { MTRDataVersionKey : @(2), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRNetworkCommissioningFeatureThreadNetworkInterface) }),
+        NetworkCommissioningAttributeValue(@(0), featureMapID, @{ MTRDataVersionKey : @(2), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRNetworkCommissioningFeatureThreadNetworkInterface) }),
         NetworkCommissioningAttributeValue(@(0), networksID, NetworksValue(threadNetworkID, threadConnected)),
-        NetworkCommissioningAttributeValue(@(2), featureMapID, @ { MTRDataVersionKey : @(3), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRNetworkCommissioningFeatureWiFiNetworkInterface) }),
+        NetworkCommissioningAttributeValue(@(2), featureMapID, @{ MTRDataVersionKey : @(3), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRNetworkCommissioningFeatureWiFiNetworkInterface) }),
         NetworkCommissioningAttributeValue(@(2), networksID, NetworksValue(wifiNetworkID, wifiConnected)),
     ]
                          fromSubscription:YES];
     [controller syncRunOnWorkQueue:^{
     } error:nil];
-    [device unitTestSyncRunOnDeviceQueue:^{
-    }];
+    [device unitTestSyncRunOnDeviceQueue:^ {}];
     return device;
 }
 
