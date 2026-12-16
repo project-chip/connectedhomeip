@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <lib/support/logging/CHIPLogging.h>
+#include <platform/CHIPDeviceLayer.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -158,6 +159,7 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
     mTransportMap[connectionID]->SetTransportManager(this);
     mTransportMap[connectionID]->SetPushAvStreamTransportServer(mPushAvStreamTransportServer);
     mTransportMap[connectionID]->SetFabricIndex(accessingFabricIndex);
+    mTransportMap[connectionID]->SetPausedForPrivacy(IsStreamUsagePausedByPrivacy(transportOptions.streamUsage));
 
     std::vector<uint16_t> videoStreams;
     std::vector<uint16_t> audioStreams;
@@ -280,6 +282,17 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                   connectionID, newTransportBandwidthbps, mTotalUsedBandwidthbps);
 
     mTransportOptionsMap[connectionID] = transportOptions;
+    // The modification can change the transport's StreamUsage, and with it whether a privacy mode applies. A transport is
+    // paused at once but resumed only after the command completes, because the server calls ModifyPushTransport() again with
+    // the previous options when it cannot store the modification.
+    if (IsStreamUsagePausedByPrivacy(transportOptions.streamUsage))
+    {
+        mTransportMap[connectionID]->SetPausedForPrivacy(true);
+    }
+    else if (DeviceLayer::SystemLayer().ScheduleLambda([this]() { PrivacyModesChanged(); }) != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "PushAvStreamTransportManager, failed to schedule resuming Connection :[%u]", connectionID);
+    }
 
     ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
 
@@ -832,11 +845,24 @@ void PushAvStreamTransportManager::SetTLSCerts(Tls::CertificateTable::BufferedCl
     mBufferClientCertKey.assign(keypairDer.data(), keypairDer.data() + keypairDer.size());
 }
 
-void PushAvStreamTransportManager::RecordingStreamPrivacyModeChanged(bool privacyModeEnabled)
+void PushAvStreamTransportManager::PrivacyModesChanged()
 {
-    // To Do:
-    // Depending on the change delegate should set transport status for each known connection to either active or inactive, plus
-    // any other needed work.
+    for (auto & [connectionID, transport] : mTransportMap)
+    {
+        bool paused = IsStreamUsagePausedByPrivacy(mTransportOptionsMap[connectionID].streamUsage);
+        if (!paused && transport->IsPausedForPrivacy() && mMediaController != nullptr)
+        {
+            // Frames captured while the transport was paused must not reach it as pre-roll.
+            mMediaController->DropBufferedFrames(transport.get());
+        }
+        transport->SetPausedForPrivacy(paused);
+    }
+}
+
+bool PushAvStreamTransportManager::IsStreamUsagePausedByPrivacy(StreamUsageEnum streamUsage)
+{
+    VerifyOrReturnValue(mCameraDevice != nullptr, false, ChipLogError(Camera, "CameraDeviceInterface not initialized"));
+    return mCameraDevice->GetCameraAVStreamMgmtController().IsStreamUsagePausedByPrivacy(streamUsage);
 }
 
 CHIP_ERROR PushAvStreamTransportManager::IsHardPrivacyModeActive(bool & isActive)
