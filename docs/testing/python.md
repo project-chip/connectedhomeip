@@ -850,6 +850,55 @@ For example, to run TC-ACE-1.2 tests against the linux `chip-lighting-app`:
 ./scripts/tests/run_python_test.py --factory-reset --app ./out/linux-x64-light-no-ble/chip-lighting-app --app-args "--trace-to json:log" --script src/python_testing/TC_ACE_1_2.py --script-args "--commissioning-method on-network --qr-code MT:-24J0AFN00KA0648G00"
 ```
 
+## Runner Global Wildcard Pre-Population
+
+By default, `run_tests_no_exit` performs a **global wildcard read** against the
+DUT before any test class runs, and stores the result in global storage so
+downstream guards (`attribute_guard`, `command_guard`, `feature_guard`) can
+consult it without issuing their own reads. The read covers the `Descriptor`
+cluster plus the `AttributeList`, `FeatureMap`, and `AcceptedCommandList` global
+attributes on every endpoint, and is dispatched over CASE if the device is
+already commissioned or over PASE otherwise.
+
+### The `--skip-global-wildcard-population` flag
+
+There are cases where the runner **cannot** or **should not** perform the
+pre-populate:
+
+-   **Discovery tests (`TC_DD_*`).** These verify the device's advertising state
+    directly. Opening a PASE session from the runner would suppress
+    commissionable advertisement and cause the tests to fail.
+-   **NFC in-test commissioning.** The onboarding data is read from the NFC tag
+    from within the test body, so at runner time there is no reachable DUT to
+    read from.
+-   **File-based `BasicComposition` runs.** The wildcard comes from a
+    pre-recorded file rather than a live device.
+-   **Ad-hoc runs** where the extra read at startup is unwanted (for example,
+    quick local iterations against a device whose state you do not want the
+    runner to disturb).
+
+For these cases, pass `--skip-global-wildcard-population` on the CLI:
+
+    python3 src/python_testing/TC_ACL_2_9.py \
+        --commissioning-method on-network \
+        --discriminator 1234 \
+        --passcode 20202021 \
+        --skip-global-wildcard-population
+
+With the flag set, the runner logs a message and leaves the stash empty for
+`stored_global_wildcard`. The first guard call inside a test triggers
+`MatterBaseTest._populate_wildcard`, which performs the read on-demand — at
+which point the DUT is guaranteed to be reachable — and writes the result to the
+stash so subsequent guard calls reuse it.
+
+Functionally the two paths produce the same behaviour: guards see a populated
+wildcard when they need one. The only difference is **when** the read happens.
+
+Tests that always need the flag (discovery, NFC, file-based `BasicComposition`)
+have it wired into their CI invocation. When adding a new test that falls into
+one of those categories, update the CI configuration to pass
+`--skip-global-wildcard-population` for that test.
+
 # Running tests in CI
 
 -   Add test to the `repl_tests_linux` section of `.github/workflows/tests.yaml`
@@ -970,6 +1019,31 @@ since those DUTs would be left on a fabric that no longer exists.
     -   Example:
         `--storage-path admin_storage.json --commissioning-method on-network --discriminator 1234 --passcode 20202021 --trace-to json:${TRACE_TEST_JSON}.json --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto`
 
+-   `tags`: Moves the run to the nightly job, or records known problems. See
+    [Running a run only in the nightly job](#running-a-run-only-in-the-nightly-job).
+
+    -   `nightly`: moves the run out of PR CI and into the nightly job, for runs
+        that are too slow for PR CI, or that use an app PR CI doesn't run the
+        test against.
+    -   `needs-followup-fixes`: the run has problems tracked in `issues`, for
+        example a failure, or probes that a deny list skips. The tag doesn't
+        move the run, and alone it doesn't change what a failure does. With
+        `nightly`, the nightly job reports the result with its issues, and a
+        failure doesn't fail the job. Remove the tag once every issue is fixed.
+    -   Example: `[nightly]`
+
+-   `issues`: The GitHub issues that track the problems of a
+    `needs-followup-fixes` run, as full issue URLs, one per line. Required with
+    `needs-followup-fixes`, and not allowed without it.
+
+    -   Example:
+
+        ```python
+        #     tags: [nightly, needs-followup-fixes]
+        #     issues:
+        #       - https://github.com/project-chip/connectedhomeip/issues/12345
+        ```
+
 -   `app` may also be a script that starts several applications, for example
     around a mocked network, and logs the `app-ready-pattern` once they are up.
     Such tests need root, so `local.py python-tests` skips them. List them under
@@ -980,6 +1054,29 @@ since those DUTs would be left on a fabric that no longer exists.
 This structured format ensures that all necessary configurations are clearly
 defined and easily understood, allowing for consistent and reliable test
 execution.
+
+### Running a run only in the nightly job
+
+The `nightly` tag moves one run of a test to the nightly job, while the test's
+other runs stay in PR CI. To move a whole test, tag each of its runs.
+
+| Run                               | Pull requests                 | Nightly                                                        |
+| --------------------------------- | ----------------------------- | -------------------------------------------------------------- |
+| No tags                           | Runs                          | Skipped                                                        |
+| `nightly`                         | Skipped                       | Runs. A failure fails the job                                  |
+| `needs-followup-fixes`            | Runs. A failure fails the job | Skipped                                                        |
+| `nightly`, `needs-followup-fixes` | Skipped                       | Runs. Reported with its issues; a failure doesn't fail the job |
+
+-   The nightly job runs each `nightly` run on its own and reports it as
+    `<script>::<run>`, for example `TC_ACE_1_2.py::run2`.
+-   An unknown tag is an error, so a misspelled tag fails the PR's own CI run.
+-   A file on the `not_automated` list runs nowhere, tagged runs included.
+-   To run a `nightly` run locally, name it:
+    `./scripts/tests/run_python_test.py --load-from-env /tmp/test_env.yaml --script src/python_testing/TC_ACE_1_2.py --run run2`.
+    Without `--run`, `run_python_test.py --load-from-env` runs only the runs
+    without the `nightly` tag.
+    `./scripts/tests/local.py python-tests --include-nightly` runs the `nightly`
+    runs too.
 
 # Test Module Guards
 
@@ -1145,8 +1242,8 @@ administer privilege, which can otherwise add noise and unnecessary DUT load.
 Before the subscription starts, the framework snapshots the DUT ACL and appends
 an administer entry for the subscription controller.
 
-`teardown_test` restores the original ACL snapshot so each test starts from a
-known ACL state.
+The framework restores the original ACL snapshot after each test, so each test
+starts from a known ACL state.
 
 Tests that replace the entire ACL during a step should include the subscription
 controller entry (see `get_subscription_acl_entry()` on `MatterBaseTest`) if

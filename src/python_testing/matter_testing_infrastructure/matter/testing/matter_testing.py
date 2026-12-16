@@ -24,6 +24,7 @@ import logging
 import os
 import queue
 import random
+import re
 import select
 import shlex
 import socket
@@ -70,8 +71,8 @@ from matter.testing.matter_stack_state import MatterStackState
 from matter.testing.matter_test_config import MatterTestConfig
 from matter.testing.pixit import _PIXIT_NO_DEFAULT, get_pixit_definitions
 from matter.testing.problem_notices import AttributePathLocation, ClusterMapper, ProblemLocation, ProblemNotice, ProblemSeverity
-from matter.testing.runner import TestRunnerHooks, TestStep
-from matter.testing.spec_parsing import PrebuiltDataModelDirectory, SpecParsingException, build_xml_clusters
+from matter.testing.runner import TestRunnerHooks, TestStep, read_global_wildcard_async
+from matter.testing.spec_parsing import PrebuiltDataModelDirectory, SpecParsingException, XmlDataModel, build_xml_clusters
 from matter.tlv import uint
 
 # TODO: Add utility to commission a device if needed
@@ -127,12 +128,23 @@ def compute_mrp_retransmission_timeout_sec(dev_ctrl: ChipDeviceCtrl.ChipDeviceCo
     return base_interval_ms * backoff_sum * 1.375 / 1000.0
 
 
-def get_first_setup_code(dev_ctrl: ChipDeviceCtrl.ChipDeviceControllerBase, matter_test_config: MatterTestConfig) -> str | None:
+def get_setup_codes(dev_ctrl: ChipDeviceCtrl.ChipDeviceControllerBase, matter_test_config: MatterTestConfig) -> list[str]:
+    """Return the setup code of every configured DUT, in dut_node_ids order.
+
+    QR codes come first, then manual codes, then codes built from the discriminator and
+    passcode pairs. populate_commissioning_args assigns dut_node_ids in this same order,
+    so setup_codes[i] belongs to dut_node_ids[i]. The list is shorter than dut_node_ids,
+    or empty, when no codes were given (for example NFC in-test commissioning).
+    """
     created_codes = []
     for idx, discriminator in enumerate(matter_test_config.discriminators):
         created_codes.append(dev_ctrl.CreateManualCode(discriminator, matter_test_config.setup_passcodes[idx]))
 
-    setup_codes = matter_test_config.qr_code_content + matter_test_config.manual_code + created_codes
+    return matter_test_config.qr_code_content + matter_test_config.manual_code + created_codes
+
+
+def get_first_setup_code(dev_ctrl: ChipDeviceCtrl.ChipDeviceControllerBase, matter_test_config: MatterTestConfig) -> str | None:
+    setup_codes = get_setup_codes(dev_ctrl, matter_test_config)
     if not setup_codes:
         return None
     return setup_codes[0]
@@ -556,20 +568,15 @@ class MatterBaseTest(base_test.BaseTestClass):
       advertises and whose records carry nothing to tell the TH's apart from the DUT's
       (e.g. TC-SC-4.6: both advertise '_matterd._udp', and commissioner records have no
       mandatory DUT-identifying key to filter on). Default is True.
+
+    * Set class attribute use_device_pics = False for tests that validate the PICS file
+      against the device (TC-IDM-10.4). check_pics then answers every code from the PICS
+      file; otherwise device-element codes come from the device itself, and such a test
+      would compare the device with itself. Default is True.
     """
     requires_dut: bool = True
     enable_server_interactions: bool = True
-
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        if 'teardown_test' in cls.__dict__:
-            original = cls.__dict__['teardown_test']
-
-            def _wrapped_teardown(self, _original=original):
-                _original(self)
-                MatterBaseTest.teardown_test(self)
-
-            cls.teardown_test = _wrapped_teardown
+    use_device_pics: bool = True
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -589,9 +596,6 @@ class MatterBaseTest(base_test.BaseTestClass):
         # check that gates the ACL baseline capture.
         self._dut_confirmed_available = False
         self._framework_cleanup_done = False
-        # Prevents double-execution when the override calls super().teardown_test()
-        # and __init_subclass__ also calls it afterward.
-        self._teardown_ran = False
 
     #
     # Mobly Test Controller Methods (Framework Interface)
@@ -634,14 +638,10 @@ class MatterBaseTest(base_test.BaseTestClass):
         self.current_step_index = 0
         self.step_start_time = datetime.now(UTC)
         self.step_skipped = False
-        # self.stored_global_wildcard stores value of self.global_wildcard after first async call.
-        # Because setup_class can be called before commissioning, this variable is lazy-initialized
-        # where the read is deferred until the first guard function call that requires global attributes.
-        self.stored_global_wildcard = None
 
         # Populated by _start_wildcard_subscription (called from setup_test) with the
         # BackgroundWildcardSubscriptionCache that drives subscription-cache verification.
-        # Shut down in teardown_test.
+        # Shut down in _framework_teardown_test.
         self.wildcard_subscription_handler = None
 
         # Secondary controller for the background wildcard subscription.  A separate node_id
@@ -651,7 +651,7 @@ class MatterBaseTest(base_test.BaseTestClass):
         self.subscription_controller = None
 
         # ACL snapshot taken immediately before the subscription controller's Administer
-        # entry is appended.  Restored in teardown_test so every test sees a clean,
+        # entry is appended.  Restored in _framework_teardown_test so every test sees a clean,
         # unmodified ACL regardless of what the test did to it.
         self._pre_subscription_acl = None
 
@@ -772,15 +772,15 @@ class MatterBaseTest(base_test.BaseTestClass):
 
         Before the subscription starts the current ACL is snapshotted into
         _pre_subscription_acl and a single Administer entry for the secondary controller is
-        appended.  teardown_test restores the ACL from the snapshot so every test sees an
-        unmodified ACL regardless of what the test did to it.
+        appended.  _framework_teardown_test restores the ACL from the snapshot so every test
+        sees an unmodified ACL regardless of what the test did to it.
 
         autoResubscribe=False is intentional: if a test removes the subscription
         controller's ACL entry (e.g. via a full ACL overwrite), the subscription stops
         receiving reports rather than repeatedly retrying with failing re-subscriptions.
 
         The subscription handler is stored as self.wildcard_subscription_handler and is
-        shut down automatically in teardown_test.
+        shut down automatically in _framework_teardown_test.
 
         This is a synchronous wrapper around an async operation; it uses self.event_loop
         (set by the test runner before setup_class is called).
@@ -821,7 +821,8 @@ class MatterBaseTest(base_test.BaseTestClass):
                     self._extra_cas.remove(sub_ca)
 
             # Snapshot the current ACL, then append an Administer entry for the subscription
-            # controller.  teardown_test will restore from this snapshot after every test.
+            # controller.  _framework_teardown_test will restore from this snapshot after
+            # every test.
             acl_result = await self.default_controller.ReadAttribute(
                 nodeId=self.dut_node_id,
                 attributes=[(0, Clusters.AccessControl.Attributes.Acl)],
@@ -921,8 +922,11 @@ class MatterBaseTest(base_test.BaseTestClass):
         controller-side cleanup. Each step is gated by TestCleanupConfig so individual
         steps can be disabled by test authors when needed.
 
-        Wildcard attributes are pre-fetched once so all cluster-presence checks within
-        a single cleanup pass share the same read.
+        Cluster-presence checks use ``stored_global_wildcard``. The test runner normally
+        populates it in ``user_params`` at session start (see ``_prepopulate_global_wildcard``
+        in ``runner.run_tests_no_exit``). When ``--skip-global-wildcard-population`` is used
+        and no guard populated it during the class, it is read on demand here before DUT
+        cleanup. If that read fails, cleanup steps that need it log and skip.
         """
 
         # If a teardown_test override already called this (per-test cleanup
@@ -965,7 +969,15 @@ class MatterBaseTest(base_test.BaseTestClass):
                 dut_reachable = False
 
         if dut_reachable:
-            await self._populate_wildcard()
+            # No-op when the runner pre-populated the wildcard; needed when
+            # --skip-global-wildcard-population was used and no guard ran in this class,
+            # otherwise the cluster-dependent cleanup steps below would silently skip.
+            try:
+                await self._populate_wildcard()
+            except Exception as e:  # Keep going: steps that need the wildcard log and skip on None
+                LOGGER.warning("[CLN] Could not read global wildcard; cluster-dependent cleanup "
+                               "steps will be skipped: %s", e)
+
             # DUT cleanup (run first as controller must still be alive to send commands)
             # - Scenes must be removed before group memberships: RemoveAllScenes requires the target
             #   group to still exist on the DUT, so group memberships cannot be cleared first.
@@ -1205,17 +1217,18 @@ class MatterBaseTest(base_test.BaseTestClass):
         Must run before _purge_group_memberships since RemoveAllScenes needs the group to
         still exist on the DUT.
         """
-        if self.stored_global_wildcard is None:
+        wildcard = self.stored_global_wildcard
+        if wildcard is None:
             LOGGER.info("[CLN] wildcard not available, skipping scene cleanup")
             return
 
         found_any = False
-        for endpoint_id in self.stored_global_wildcard.attributes:
-            if not _has_cluster(wildcard=self.stored_global_wildcard, endpoint=endpoint_id,
+        for endpoint_id in wildcard.attributes:
+            if not _has_cluster(wildcard=wildcard, endpoint=endpoint_id,
                                 cluster=Clusters.ScenesManagement):  # type: ignore[arg-type]
                 continue
             found_any = True
-            if not _has_cluster(wildcard=self.stored_global_wildcard, endpoint=endpoint_id,
+            if not _has_cluster(wildcard=wildcard, endpoint=endpoint_id,
                                 cluster=Clusters.Groups):  # type: ignore[arg-type]
                 continue
             try:
@@ -1246,13 +1259,14 @@ class MatterBaseTest(base_test.BaseTestClass):
 
         Must run after _purge_scenes since scenes need their groups to still exist for RemoveAllScenes.
         """
-        if self.stored_global_wildcard is None:
+        wildcard = self.stored_global_wildcard
+        if wildcard is None:
             LOGGER.info("[CLN] wildcard not available, skipping group membership cleanup")
             return
 
         found_any = False
-        for endpoint_id in self.stored_global_wildcard.attributes:
-            if not _has_cluster(wildcard=self.stored_global_wildcard, endpoint=endpoint_id,
+        for endpoint_id in wildcard.attributes:
+            if not _has_cluster(wildcard=wildcard, endpoint=endpoint_id,
                                 cluster=Clusters.Groups):  # type: ignore[arg-type]
                 continue
             found_any = True
@@ -1270,13 +1284,14 @@ class MatterBaseTest(base_test.BaseTestClass):
 
     async def _purge_doorlock(self) -> None:
         """Clears all DoorLock users and credentials on every endpoint with the DoorLock cluster."""
-        if self.stored_global_wildcard is None:
+        wildcard = self.stored_global_wildcard
+        if wildcard is None:
             LOGGER.info("[CLN] wildcard not available, skipping DoorLock cleanup")
             return
 
         found_any = False
-        for endpoint_id in self.stored_global_wildcard.attributes:
-            if not _has_cluster(wildcard=self.stored_global_wildcard, endpoint=endpoint_id,
+        for endpoint_id in wildcard.attributes:
+            if not _has_cluster(wildcard=wildcard, endpoint=endpoint_id,
                                 cluster=Clusters.DoorLock):  # type: ignore[arg-type]
                 continue
             found_any = True
@@ -1301,12 +1316,17 @@ class MatterBaseTest(base_test.BaseTestClass):
     async def _purge_tls_endpoints(self) -> None:
         """Removes all provisioned TLS endpoints on every endpoint with TlsClientManagement.
 
-        Uses stored_global_wildcard (pre-populated by _run_framework_cleanup) to locate
+        Uses stored_global_wildcard (pre-populated by the test runner) to locate
         TlsClientManagement via ServerList, no extra network read needed.
         """
         tls_cluster_id = Clusters.TlsClientManagement.id
         found_any = False
-        for endpoint_id, clusters in self.stored_global_wildcard.attributes.items():
+        wildcard = self.stored_global_wildcard
+        if wildcard is None:
+            LOGGER.info("[CLN] wildcard not available, skipping TLS endpoint cleanup")
+            return
+
+        for endpoint_id, clusters in wildcard.attributes.items():
             server_list = clusters.get(Clusters.Descriptor, {}).get(Clusters.Descriptor.Attributes.ServerList)
             if server_list is None or tls_cluster_id not in server_list:
                 continue
@@ -1355,16 +1375,17 @@ class MatterBaseTest(base_test.BaseTestClass):
     async def _unregister_icd_clients(self) -> None:
         """Unregisters all ICD clients registered on the DUT via the default controller"""
         # Check if the ICD Management cluster is present on the DUT.
-        # Wildcard is pre-populated by _run_framework_cleanup; guard for standalone calls.
-        if self.stored_global_wildcard is None:
+        # Wildcard is pre-populated by the test runner; guard when unavailable.
+        wildcard = self.stored_global_wildcard
+        if wildcard is None:
             LOGGER.info("[CLN] wildcard not available, skipping ICD client cleanup")
             return
-        if not _has_attribute(wildcard=self.stored_global_wildcard, endpoint=0,
+        if not _has_attribute(wildcard=wildcard, endpoint=0,
                               attribute=Clusters.IcdManagement.Attributes.RegisteredClients):  # type: ignore[arg-type]
             LOGGER.info("[CLN] ICD Management cluster not present, skipping ICD client cleanup")
             return
 
-        registered_clients = self.stored_global_wildcard.attributes.get(0, {}).get(
+        registered_clients = wildcard.attributes.get(0, {}).get(
             Clusters.IcdManagement, {}).get(Clusters.IcdManagement.Attributes.RegisteredClients)
 
         if not registered_clients:
@@ -1581,7 +1602,6 @@ class MatterBaseTest(base_test.BaseTestClass):
         self.step_start_time = datetime.now(UTC)
         self.step_skipped = False
         self.failed = False
-        self._teardown_ran = False
         self._framework_cleanup_done = False
         self.cleanup_config = TestCleanupConfig()
         self._validate_test_parameters()
@@ -1614,23 +1634,39 @@ class MatterBaseTest(base_test.BaseTestClass):
             if steps is None:
                 self.step(1)
 
+    def _teardown_test(self, test_name):
+        """Mobly's proxy around teardown_test, where a base class guarantees its own teardown.
+
+        The framework teardown runs from here rather than from teardown_test so that it runs
+        after every override in the class hierarchy, and runs even when one of them raises.
+        Note that an override that does not call super() still skips the teardown of any
+        other class in the hierarchy; only the framework's own is guaranteed.
+
+        Mobly documents _teardown_test as the proxy that guarantees the base implementation
+        of teardown_test is called, so this is the intended hook; mobly still records an
+        error raised by an override against the test. Note that the underscore makes it a
+        private API, so check the pairing whenever the mobly pin moves.
+        """
+        try:
+            super()._teardown_test(test_name)
+        finally:
+            self._framework_teardown_test()
+
     def teardown_test(self):
         """Per-test teardown called by the Mobly framework after every test_ method.
 
+        Does nothing of its own, and is here to be overridden: this is where a test class does
+        its own per-test cleanup. An override should call super().teardown_test(), so that the teardown of
+        every other class in the hierarchy runs as well.
 
-        Shuts down the background wildcard subscription.
-
-        Framework cleanup (DUT state restoration, extra controller shutdown) runs
-        once at class end in teardown_class, not here. Override this method to add
-        custom per-test teardown.
-
-        Subclasses do not need to call super().teardown_test() — __init_subclass__
-        wraps every override so this base method always runs after the override
-        completes, regardless of whether super() was called.
-
-        Idempotency: _teardown_ran prevents double-execution if super() was called
-        explicitly from the override.
+        The framework's own per-test teardown is not here but in _teardown_test, so that an
+        override cannot leave it out. Framework cleanup (DUT state restoration, extra
+        controller shutdown) runs once at class end in teardown_class.
         """
+        super().teardown_test()
+
+    def _framework_teardown_test(self):
+        """Shuts the background wildcard subscription down, and restores the ACL it changed."""
         _config = getattr(self, 'matter_test_config', None)
         if _config is None or not self._wildcard_subscription_disabled():
             # Restore the ACL snapshot taken when starting the subscription controller so each test
@@ -1653,10 +1689,6 @@ class MatterBaseTest(base_test.BaseTestClass):
                     LOGGER.warning("[MatterBaseTest] Error shutting down wildcard subscription: %s", e)
                 self.wildcard_subscription_handler = None
             LOGGER.info("Wildcard subscription shut down")
-
-        if not self._teardown_ran:
-            self._teardown_ran = True
-            super().teardown_test()
 
     def on_fail(self, record):
         """Handle test failure callback from Mobly framework.
@@ -1826,9 +1858,33 @@ class MatterBaseTest(base_test.BaseTestClass):
         return global_stash.unstash_globally(self.user_params.get("hooks"))
 
     @property
+    def stored_global_wildcard(self) -> Attribute.AsyncReadTransaction.ReadResponse | None:
+        """Returns the runner's cached global wildcard read, or None if it was never stashed.
+
+        Guards call _populate_wildcard() first so they always see a populated value; framework
+        cleanup checks for None and skips the steps that need the wildcard.
+        """
+        wildcard = global_stash.unstash_globally(self.user_params.get("stored_global_wildcard"))
+        if wildcard is None:
+            LOGGER.warning(
+                "[MatterBaseTest] stored_global_wildcard was not populated by the runner"
+            )
+        return wildcard
+
+    @property
     def matter_test_config(self) -> MatterTestConfig:
         """Accesses the global Matter test configuration object."""
         return global_stash.unstash_globally(self.user_params.get("matter_test_config"))
+
+    async def cluster_present(self, endpoint: int, cluster: ClusterObjects.ClusterObjectDescriptor) -> bool:
+        """Returns whether the given cluster is present on the given endpoint.
+
+              endpoint = self.get_endpoint()
+              if await self.cluster_present(endpoint, Clusters.OnOff):
+                  # handle logic when the OnOff cluster is present
+           """
+        await self._populate_wildcard()
+        return _has_cluster(wildcard=self.stored_global_wildcard, endpoint=endpoint, cluster=cluster)
 
     @property
     def default_controller(self) -> ChipDeviceCtrl.ChipDeviceController:
@@ -1847,7 +1903,7 @@ class MatterBaseTest(base_test.BaseTestClass):
 
     @property
     def dut_node_id(self) -> int:
-        """Returns the primary DUT (Device Under Test) node ID."""
+        """Returns the primary DUT(Device Under Test) node ID."""
         return self.matter_test_config.dut_node_ids[0]
 
     @property
@@ -1858,6 +1914,32 @@ class MatterBaseTest(base_test.BaseTestClass):
     def is_pics_sdk_ci_only(self) -> bool:
         """Checks if the 'PICS_SDK_CI_ONLY' PICS flag is enabled."""
         return self.check_pics('PICS_SDK_CI_ONLY')
+
+    @property
+    def data_model(self) -> XmlDataModel | None:
+        """Access the XML data model built from the latest prebuilt SDK spec.
+
+        This is the newest data model bundled with the SDK (see
+        latest_prebuilt_directory), NOT the DUT's SpecificationVersion. Tests
+        that need the model corresponding to a specific device revision must
+        use dm_from_spec_version(), BasicCompositionTests._get_dm(), or
+        build_spec_xmls() directly — otherwise a 1.4 DUT will be validated
+        against 1.6.1 XML.
+
+        Populated unconditionally in runner.run_tests_no_exit; may be None if
+        that population raised a SpecParsingException or ConformanceException.
+        """
+        return global_stash.unstash_globally(self.user_params.get("data_model"))
+
+    @property
+    def pseudo_pics(self) -> dict[int, dict[int, list[str]]]:
+        """Device-element PICS the runner generated from each DUT's global wildcard read.
+
+        Keyed {node_id: {endpoint_id: [pics_code, ...]}}. A DUT the runner did not read
+        (for example with --skip-global-wildcard-population) has no entry.
+        """
+        pseudo_pics = global_stash.unstash_globally(self.user_params.get("pseudo_pics"))
+        return pseudo_pics if pseudo_pics is not None else {}
 
     @property
     def default_endpoint(self) -> int:
@@ -1871,12 +1953,12 @@ class MatterBaseTest(base_test.BaseTestClass):
         """Get a declared PIXIT value by name.
 
         Retrieves the value from user_params. If not found, optional PIXITs may
-        fall back to the default specified in the @pixit decorator; required
-        PIXITs do not use decorator defaults (setup validation must supply them).
+        fall back to the default specified in the @ pixit decorator; required
+        PIXITs do not use decorator defaults(setup validation must supply them).
         Otherwise falls back to the ``default`` argument of this method.
 
         Args:
-            name: The PIXIT parameter name (as declared in @pixit).
+            name: The PIXIT parameter name(as declared in @pixit).
             default: Fallback default if no value is found and no decorator default exists.
 
         Returns:
@@ -2026,7 +2108,7 @@ class MatterBaseTest(base_test.BaseTestClass):
     def get_defined_test_steps(self, test: str) -> list[TestStep] | None:
         """Retrieves test steps from a 'steps_*' function or AST extraction, using a cache.
 
-        Checks for an explicit steps_* method first. If none exists, falls back to
+        Checks for an explicit steps_ * method first. If none exists, falls back to
         extracting steps from self.step() calls in the test method's source code.
 
         Returns None if no steps are defined by either mechanism.
@@ -2251,16 +2333,104 @@ class MatterBaseTest(base_test.BaseTestClass):
     # Matter Test API - Guard/Condition Helpers (PICS, Attribute, etc.)
     #
 
-    def check_pics(self, pics_key: str) -> bool:
+    def check_pics(self, pics_key: str, endpoint: int | None = None) -> bool:
         """Check if a PICS (Protocol Implementation Conformance Statement) key is enabled.
+
+        Device-element codes are answered from the PICS generated from the DUT
+        (see pseudo_pics) and override the PICS file: cluster server (<cluster>.S),
+        attribute (.S.Axxxx), feature (.S.Fxx), accepted/generated command
+        (.S.Cxx.Rsp/.Tx), IDM.S and MCORE.ROLE.COMMISSIONEE. The PICS file is used
+        for every other code, and for every code when the DUT has no generated PICS, or when
+        MatterTestConfig.use_device_pics or the test class's use_device_pics is False.
+
+        PICS-file codes are stored as an endpoint-keyed tree {endpoint: {code: bool}}.
+        The key is looked up in the endpoint's slice, falling back to endpoint 0
+        for codes that slice does not define: device-wide codes such as MCORE.*
+        live on endpoint 0, and a PICS input with no endpoint structure is
+        placed there when no --endpoint is given. Other endpoints are never
+        consulted.
 
         Args:
             pics_key: The PICS key to check.
+            endpoint: The endpoint whose PICS to consult. Defaults to the
+                endpoint under test (get_endpoint()), matching the flat lookup
+                from before the tree, where the PICS supplied were those of the
+                endpoint being tested.
 
         Returns:
             True if the PICS key is enabled, False otherwise.
         """
-        return self.matter_test_config.pics.get(pics_key.strip(), False)
+        key = pics_key.strip()
+        if endpoint is None:
+            endpoint = self.get_endpoint()
+        codes = self.matter_test_config.pics.get(endpoint, {})
+        if key in codes:
+            file_value = codes[key]
+        else:
+            file_value = self.matter_test_config.pics.get(0, {}).get(key, False)
+
+        device_value = self._device_pics_value(key, endpoint)
+        if device_value is None:
+            return file_value
+        if device_value != file_value:
+            self._log_pics_override(key, endpoint, file_value, device_value)
+        return device_value
+
+    # Device-element codes as generate_device_element_pics_from_device_wildcard
+    # writes them, matched in upper case:
+    #   <cluster>.S  <cluster>.S.A<attr:4>  <cluster>.S.F<bit:2>  <cluster>.S.C<cmd:2>.Rsp|.Tx
+    # Event codes (.S.Exx) are not generated, so they are not matched.
+    _DEVICE_ELEMENT_PICS_PATTERN = re.compile(
+        r'^(?P<cluster>[^.]+)\.S(?:\.(?:A[0-9A-F]{4}|F[0-9A-F]{2}|C[0-9A-F]{2}\.(?:RSP|TX)))?$')
+    # Generated codes that are not tied to a cluster. MCORE.ROLE.COMMISSIONEE describes
+    # the node and is only generated on endpoint 0.
+    _DEVICE_ELEMENT_PICS_PER_ENDPOINT = frozenset({'IDM.S'})
+    _DEVICE_ELEMENT_PICS_ENDPOINT_0 = frozenset({'MCORE.ROLE.COMMISSIONEE'})
+
+    def _device_pics_value(self, key: str, endpoint: int) -> bool | None:
+        """Return the DUT's value for a device-element PICS code, or None to use the PICS file.
+
+        None is returned when the override is disabled, when the DUT has no generated
+        PICS, and for codes the generator does not produce: non device-element codes,
+        event codes, and codes for clusters missing from the data model.
+        """
+        if not (self.use_device_pics and self.matter_test_config.use_device_pics):
+            return None
+        device_pics = self.pseudo_pics.get(self.dut_node_id)
+        if device_pics is None:
+            return None
+
+        upper_key = key.upper()
+        if upper_key in self._DEVICE_ELEMENT_PICS_ENDPOINT_0:
+            endpoint = 0
+        elif upper_key not in self._DEVICE_ELEMENT_PICS_PER_ENDPOINT:
+            match = self._DEVICE_ELEMENT_PICS_PATTERN.match(upper_key)
+            if match is None or match.group('cluster') not in self._data_model_cluster_pics_prefixes():
+                return None
+
+        return upper_key in {code.upper() for code in device_pics.get(endpoint, [])}
+
+    def _data_model_cluster_pics_prefixes(self) -> frozenset[str]:
+        """Upper-case PICS prefixes of the data model's clusters; empty without a data model."""
+        prefixes = getattr(self, '_cluster_pics_prefixes', None)
+        if prefixes is None:
+            data_model = self.data_model
+            clusters = data_model.clusters.values() if data_model is not None else []
+            prefixes = frozenset(cluster.pics.upper() for cluster in clusters if cluster.pics)
+            self._cluster_pics_prefixes = prefixes
+        return prefixes
+
+    def _log_pics_override(self, key: str, endpoint: int, file_value: bool, device_value: bool) -> None:
+        """Log, once per code and endpoint, that the DUT's value replaced a different PICS-file value."""
+        logged: set[tuple[str, int]] | None = getattr(self, '_logged_pics_overrides', None)
+        if logged is None:
+            logged = set()
+            self._logged_pics_overrides = logged
+        if (key, endpoint) in logged:
+            return
+        logged.add((key, endpoint))
+        LOGGER.info("[PSEUDO-PICS] %s on endpoint %d: PICS file says %s, DUT says %s; using the DUT value",
+                    key, endpoint, file_value, device_value)
 
     def pics_guard(self, pics_condition: bool):
         """Checks a condition and if False marks the test step as skipped and
@@ -2280,11 +2450,32 @@ class MatterBaseTest(base_test.BaseTestClass):
         return pics_condition
 
     async def _populate_wildcard(self):
-        """ Populates self.stored_global_wildcard if not already filled. """
-        if not hasattr(self, 'stored_global_wildcard') or self.stored_global_wildcard is None:
-            global_wildcard = asyncio.wait_for(self.default_controller.Read(self.dut_node_id, [(Clusters.Descriptor), Attribute.AttributePath(None, None, GlobalAttributeIds.ATTRIBUTE_LIST_ID), Attribute.AttributePath(
-                None, None, GlobalAttributeIds.FEATURE_MAP_ID), Attribute.AttributePath(None, None, GlobalAttributeIds.ACCEPTED_COMMAND_LIST_ID)]), timeout=60)
-            self.stored_global_wildcard = await global_wildcard
+        """Populates the stored global wildcard through the stash if not already filled.
+
+        Called by attribute_guard / command_guard / feature_guard before consulting
+        the wildcard, and by framework cleanup before the cluster-dependent steps.
+        Cheap when the value is already present, so calling it from every entry point
+        is fine.
+
+        Value resolution, in order:
+          1. Stash already populated (either by the runner's _prepopulate_global_wildcard
+             on the default path, or by a prior on-demand read in this same run).
+          2. On-demand read from the DUT. Reached when the runner deliberately
+             skipped pre-populate: the CLI passed --skip-global-wildcard-population,
+             or the runner's attempt failed (e.g. NFC in-test commissioning,
+             file-based BasicComposition).
+             The result is written back to the stash so subsequent guard calls
+             (and the stored_global_wildcard property) see it without re-reading.
+        """
+        if self.stored_global_wildcard is not None:
+            return
+
+        wildcard = await read_global_wildcard_async(
+            self.default_controller, self.dut_node_id)
+        # Write through the stash where stored_global_wildcard reads from — the
+        # property has no setter, so assigning to self.stored_global_wildcard
+        # would raise AttributeError.
+        self.user_params["stored_global_wildcard"] = global_stash.stash_globally(wildcard)
 
     async def attribute_guard(self, endpoint: int, attribute: ClusterObjects.ClusterAttributeDescriptor):
         """Similar to pics_guard above, except checks a condition and if False marks the test step as skipped and
@@ -2292,11 +2483,11 @@ class MatterBaseTest(base_test.BaseTestClass):
            For example can be used to check if a test step should be run:
 
               self.step("1")
-              if self.attribute_guard(condition1_needs_to_be_true_to_execute):
+              if await self.attribute_guard(condition1_needs_to_be_true_to_execute):
                   # do the test for step 1
 
               self.step("2")
-              if self.attribute_guard(condition2_needs_to_be_false_to_skip_step):
+              if await self.attribute_guard(condition2_needs_to_be_false_to_skip_step):
                   # skip step 2 if condition not met
            """
         await self._populate_wildcard()
@@ -2311,11 +2502,11 @@ class MatterBaseTest(base_test.BaseTestClass):
            For example can be used to check if a test step should be run:
 
               self.step("1")
-              if self.command_guard(condition1_needs_to_be_true_to_execute):
+              if await self.command_guard(condition1_needs_to_be_true_to_execute):
                   # do the test for step 1
 
               self.step("2")
-              if self.command_guard(condition2_needs_to_be_false_to_skip_step):
+              if await self.command_guard(condition2_needs_to_be_false_to_skip_step):
                   # skip step 2 if condition not met
            """
         await self._populate_wildcard()
@@ -2330,11 +2521,11 @@ class MatterBaseTest(base_test.BaseTestClass):
            For example can be used to check if a test step should be run:
 
               self.step("1")
-              if self.feature_guard(condition1_needs_to_be_true_to_execute):
+              if await self.feature_guard(condition1_needs_to_be_true_to_execute):
                   # do the test for step 1
 
               self.step("2")
-              if self.feature_guard(condition2_needs_to_be_false_to_skip_step):
+              if await self.feature_guard(condition2_needs_to_be_false_to_skip_step):
                   # skip step 2 if condition not met
            """
         await self._populate_wildcard()
@@ -3568,10 +3759,16 @@ class MatterTestUncommissionedDevice(MatterBaseTest):
 
 
 class MatterTestCommissioner(MatterBaseTest):
-    """Marker: the DUT is NOT already commissioned when the test starts, and the
-    test drives commissioning of it itself -- e.g. it calls commission_devices() /
-    CommissionOnNetwork / CommissionWithCode against the primary DUT, or establishes a PASE
-    session to it.
+    """Marker: the DUT is NOT already commissioned on the TH fabric when the test starts, and
+    commissioning is part of what the test exercises. Two shapes qualify:
+
+    * The test drives commissioning OF the DUT itself -- e.g. it calls commission_devices() /
+      CommissionOnNetwork / CommissionWithCode against the primary DUT, or establishes a PASE
+      session to it.
+    * The DUT is itself the commissioner and never joins the TH fabric at all: the test drives
+      it over a non-Matter channel (an interactive CLI, a WebSocket) and has it commission a
+      TH-side device. The TH's own Matter traffic targets that helper device, not dut_node_id.
+      The TC_WEBRTCR_2_* tests are this shape.
 
     This is keyed on the primary DUT's starting state, NOT on whether the test happens to
     exercise commissioner APIs: a test that merely commissions a second fabric or a helper

@@ -19,8 +19,11 @@ import json
 import logging
 import os
 import re
+import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import matter.clusters as Clusters
 from matter.clusters.Attribute import AsyncReadTransaction
@@ -44,20 +47,87 @@ _ROOT_NODE_DEVICE_TYPE_ID = 0x0016
 _ENDPOINT_DIR_PATTERN = re.compile(r'^(?:endpoint|ep)?[\s_-]*(\d+)$', re.IGNORECASE)
 
 
-def _find_endpoint_subdir(root_dir: str, endpoint: int) -> str | None:
+# Sanity limits for zip extraction. PICS bundles in the wild are on the
+# order of hundreds of KiB across ~100 XML files, so these bounds are
+# very generous while still capping runaway or malformed archives (one
+# with millions of members, or one whose metadata claims tens of GiB).
+# These check *reported* uncompressed sizes; a maliciously crafted zip
+# whose metadata lies about entry size can still exceed the limit at
+# extract time. That's out of scope for a test-harness input reader:
+# the caller controls the file and we're guarding against accidents,
+# not adversarial input.
+_MAX_ZIP_MEMBERS = 1000
+_MAX_ZIP_TOTAL_BYTES = 50 * 1024 * 1024  # 50 MiB
+
+# Archive-metadata names that OS "compress folder" utilities scatter
+# alongside the real payload. Filtered out when detecting a wrapping
+# directory so a macOS-Finder zip (which adds __MACOSX/ next to the
+# compressed folder) is still recognised as single-wrapper.
+_ARCHIVE_METADATA_ENTRIES = frozenset({
+    '__MACOSX', '.DS_Store', 'Thumbs.db', 'desktop.ini',
+})
+
+
+def _safe_extract_zip(zip_path: str, dest: str) -> None:
     """
-    Find the subdirectory under root_dir whose name resolves to `endpoint`.
-    Tolerates common conventions: endpoint0, Endpoint_0, EP0, ep 0, 0, etc.
-    Case-insensitive. Returns None if no match.
+    Extract `zip_path` into `dest`, refusing:
+      * entries whose resolved path escapes `dest` (absolute paths or `..`
+        traversal — the "zip slip" pattern),
+      * archives with more than `_MAX_ZIP_MEMBERS` entries, and
+      * archives whose total reported uncompressed size exceeds
+        `_MAX_ZIP_TOTAL_BYTES` (guards against zip-bomb-style disk use).
+
+    Portable pre-check rather than relying on the version-dependent
+    `extractall(filter=...)` behavior added in 3.12.
     """
-    for name in os.listdir(root_dir):
-        full = os.path.join(root_dir, name)
-        if not os.path.isdir(full):
-            continue
-        match = _ENDPOINT_DIR_PATTERN.match(name)
-        if match and int(match.group(1)) == endpoint:
-            return full
-    return None
+    dest_abs = os.path.abspath(dest)
+    with zipfile.ZipFile(zip_path) as zf:
+        infos = zf.infolist()
+        if len(infos) > _MAX_ZIP_MEMBERS:
+            raise ValueError(
+                f"Zip has {len(infos)} entries; exceeds limit of {_MAX_ZIP_MEMBERS}")
+        total_bytes = 0
+        for info in infos:
+            total_bytes += info.file_size
+            if total_bytes > _MAX_ZIP_TOTAL_BYTES:
+                raise ValueError(
+                    f"Zip total uncompressed size exceeds limit of "
+                    f"{_MAX_ZIP_TOTAL_BYTES} bytes")
+            target = os.path.abspath(os.path.join(dest_abs, info.filename))
+            # dest_abs itself is fine (empty member); everything else must
+            # sit strictly under it.
+            if target != dest_abs and not target.startswith(dest_abs + os.sep):
+                raise ValueError(
+                    f"Refusing to extract zip entry outside destination: "
+                    f"{info.filename!r}")
+        zf.extractall(dest_abs)
+
+
+def _pics_root_within(extract_dir: str) -> str:
+    """
+    Locate the effective PICS root inside an extracted archive.
+
+    OS "compress folder" utilities (macOS Finder, Windows Explorer, `zip -r`
+    when called on a directory) produce archives with everything nested
+    under a single top-level directory. Detect that case and descend one
+    level so users don't have to re-zip. Otherwise use `extract_dir` as-is.
+
+    Known archive-metadata entries (`__MACOSX/`, `.DS_Store`, ...) are
+    ignored when counting; without this a macOS-Finder zip would look like
+    a multi-entry archive (payload + `__MACOSX/`) and never unwrap. A lone
+    directory whose name matches the endpoint pattern is left alone: it IS
+    the per-endpoint subdir the reader is looking for, not a wrapper, and
+    drilling in would demote its per-endpoint PICS to device-wide PICS.
+    """
+    if glob.glob(os.path.join(extract_dir, '*.xml')):
+        return extract_dir
+    entries = [e for e in os.listdir(extract_dir)
+               if e not in _ARCHIVE_METADATA_ENTRIES]
+    if len(entries) == 1:
+        only = os.path.join(extract_dir, entries[0])
+        if os.path.isdir(only) and not _ENDPOINT_DIR_PATTERN.match(entries[0]):
+            return only
+    return extract_dir
 
 
 def event_pics_str(pics_base: str, eid: int) -> str:
@@ -106,7 +176,15 @@ def parse_pics(lines: list[str]) -> dict[str, bool]:
     return pics
 
 
-def parse_pics_xml(contents: str) -> dict[str, bool]:
+def parse_pics_xml(contents: str, endpoint: int = 0) -> dict[int, dict[str, bool]]:
+    """
+    Parse a single PICSGenerator XML file into an endpoint-keyed PICS tree of
+    the form {endpoint: {pics_code: supported}}.
+
+    The endpoint is not encoded in the XML itself - in a PICSGenerator tree it
+    comes from the directory layout - so it is supplied by the caller. Device-
+    wide files such as Base.xml use endpoint 0 (the default).
+    """
     pics: dict[str, bool] = {}
     mytree = ET.fromstring(contents)
     for pi in mytree.iter('picsItem'):
@@ -128,34 +206,81 @@ def parse_pics_xml(contents: str) -> dict[str, bool]:
             raise ValueError(f"PICS XML item 'support' element missing text: {ET.tostring(pi, encoding='unicode')}")
 
         pics[name] = int(json.loads(support.lower())) == 1
-    return pics
+    return {endpoint: pics}
 
 
-def read_pics_from_file(path: str, endpoint: int | None = None) -> dict[str, bool]:
+def read_pics_from_file(path: str, default_endpoint: int = 0) -> dict[int, dict[str, bool]]:
     """
-    Reads PICS from a CI-format text file or a directory of PICS XML files.
-    For directory inputs, top-level *.xml files are always loaded (device-wide
-    codes like MCORE.*). If `endpoint` is supplied, the matching per-endpoint
-    subdirectory's *.xml files are loaded too. Common naming conventions are
-    accepted: `endpoint0`, `Endpoint_0`, `EP0`, `ep 0`, `0`, etc. (case-
-    insensitive). Other endpoint subdirs are skipped so per-endpoint test
-    checks don't see foreign clusters.
-    """
-    if os.path.isdir(os.path.abspath(path)):
-        pics_dict: dict[str, bool] = {}
-        for filename in glob.glob(f'{path}/*.xml'):
-            with open(filename) as f:
-                pics_dict.update(parse_pics_xml(f.read()))
-        if endpoint is not None:
-            ep_dir = _find_endpoint_subdir(path, endpoint)
-            if ep_dir is not None:
-                for filename in glob.glob(f'{ep_dir}/*.xml'):
-                    with open(filename) as f:
-                        pics_dict.update(parse_pics_xml(f.read()))
-        return pics_dict
+    Reads PICS into an endpoint-keyed tree of the form
+    {endpoint: {pics_code: supported}}, preserving the PICSGenerator
+    endpoint layout.
 
-    with open(path) as f:
-        return parse_pics(f.readlines())
+    `path` is a CI-format text file, a directory of PICS XML files, or a zip
+    archive of such a directory. A zip archive is read as the directory it
+    contains. The XML files may sit at the archive root or inside a single
+    enclosing directory (as OS "compress folder" tools produce). Archive
+    entries whose paths would resolve outside the extraction directory are
+    refused.
+
+    Inputs come in two shapes:
+
+    * Endpoint-structured: a PICSGenerator directory tree with per-endpoint
+      subdirectories. Top-level *.xml files hold device-wide codes (e.g.
+      Base.xml with the MCORE.* codes) and are placed under endpoint 0. Each
+      subdirectory's *.xml files are placed under that endpoint. Common subdir
+      naming conventions are accepted: endpoint0, Endpoint_0, EP0, ep 0, 0,
+      etc. (case-insensitive). default_endpoint is not used for these.
+    * A single unlabelled slice: a CI-format text file (key=0/1 lines), or a
+      directory of *.xml files with no endpoint subdirectories. Nothing in the
+      input says which endpoint the codes describe, so they are all placed
+      under default_endpoint - the endpoint under test, supplied by the caller.
+      There is only one slice, so attributing it to the endpoint being checked
+      cannot pull in codes belonging to some other endpoint.
+
+    Args:
+        path: A PICS file, a PICSGenerator directory, or a zip archive of one.
+        default_endpoint: Endpoint to attribute an unlabelled slice to.
+    """
+    root = Path(path)
+
+    if root.is_file() and zipfile.is_zipfile(root):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            _safe_extract_zip(path, tmp_dir)
+            return read_pics_from_file(_pics_root_within(tmp_dir), default_endpoint)
+
+    pics_tree: dict[int, dict[str, bool]] = {}
+
+    def _merge(file_tree: dict[int, dict[str, bool]]) -> None:
+        for endpoint, codes in file_tree.items():
+            pics_tree.setdefault(endpoint, {}).update(codes)
+
+    if root.is_dir():
+        endpoint_dirs = {child: int(match.group(1))
+                         for child in sorted(root.iterdir())
+                         if child.is_dir() and (match := _ENDPOINT_DIR_PATTERN.match(child.name))}
+
+        # With endpoint subdirs present the tree is labelled, so top-level files
+        # are the device-wide slice -> endpoint 0. Without them the whole
+        # directory is one unlabelled slice for the endpoint under test.
+        top_level_endpoint = 0 if endpoint_dirs else default_endpoint
+        for xml_file in root.glob('*.xml'):
+            _merge(parse_pics_xml(xml_file.read_text(encoding='utf-8'), endpoint=top_level_endpoint))
+
+        for endpoint_dir, endpoint in endpoint_dirs.items():
+            for xml_file in endpoint_dir.glob('*.xml'):
+                _merge(parse_pics_xml(xml_file.read_text(encoding='utf-8'), endpoint=endpoint))
+
+        unlabelled = not endpoint_dirs
+    else:
+        _merge({default_endpoint: parse_pics(root.read_text(encoding='utf-8').splitlines())})
+        unlabelled = True
+
+    if unlabelled:
+        # Nothing in the input says which endpoint these codes describe, so the
+        # association comes purely from the caller and is worth stating.
+        LOGGER.info("PICS input %s has no endpoint structure: attributing its %d codes to endpoint %d",
+                    root, len(pics_tree.get(default_endpoint, {})), default_endpoint)
+    return pics_tree
 
 
 @dataclass
@@ -168,11 +293,11 @@ class BasePicsFacts:
     them against the supplied PICS file.
 
     The MCORE.COM.* transport-related PICS (WIFI / THR / ETH / WIRELESS and
-    the WIFI_2P4GHZ / WIFI_5GHZ band marks) are intentionally not derived
-    here: the band PICS indicate Public Action Frame support on the
-    corresponding band, which is not protocol-observable from a wildcard
-    read. PICSGenerator continues to derive transport bits locally until
-    the test-plans cleanup PRs land.
+    the WIFI_2P4GHZ / WIFI_5GHZ band marks) are intentionally not derived here,
+    the band PICS are about Public Action
+    Frame support on the corresponding band, which is not protocol-
+    observable from a wildcard read. PICSGenerator continues to derive
+    transport bits locally until the test-plans cleanup PRs land.
     """
     is_commissionee: bool = False
     is_server: bool = False

@@ -73,7 +73,12 @@ class MatterTestConfig:
     wifi_passphrase: str | None = None
     thread_operational_dataset: bytes | None = None
 
-    pics: dict[str, bool] = field(default_factory=dict)
+    # Endpoint-keyed PICS tree: {endpoint: {pics_code: supported}}. Device-wide
+    # codes (e.g. MCORE.*) live under endpoint 0.
+    pics: dict[int, dict[str, bool]] = field(default_factory=dict)
+    # When True, check_pics answers device-element PICS codes from the PICS generated
+    # from the DUT instead of the PICS file. MockTestRunner turns it off by default.
+    use_device_pics: bool = True
 
     # Node ID for basic DUT
     dut_node_ids: list[int] = field(default_factory=list)
@@ -121,3 +126,6 @@ class MatterTestConfig:
 
     # Debug mode to capture attribute dump at end of test modules
     debug: bool = False
+
+    # Skip the global wildcard population step in runner file. If you skip this step you can populate the global wildcard on-demand
+    skip_global_wildcard_population: bool = False

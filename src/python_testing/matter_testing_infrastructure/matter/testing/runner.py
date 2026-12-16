@@ -25,6 +25,7 @@ import os
 import pathlib
 import re
 import sys
+import time
 from binascii import unhexlify
 from dataclasses import asdict as dataclass_asdict
 from dataclasses import dataclass
@@ -38,13 +39,19 @@ from mobly import signals, utils
 from mobly.config_parser import ENV_MOBLY_LOGPATH, TestRunConfig
 from mobly.test_runner import TestRunner
 
+import matter.clusters as Clusters
 import matter.testing.global_stash as global_stash
+from matter import ChipDeviceCtrl
 from matter.clusters import Attribute
 from matter.testing.commissioning import is_commissioned
+from matter.testing.conformance import ConformanceException
 # Add imports for argument parsing dependencies
 from matter.testing.defaults import TestingDefaults
+from matter.testing.global_attribute_ids import GlobalAttributeIds
 # Add imports for argument parsing dependencies
-from matter.testing.pics import read_pics_from_file
+from matter.testing.pics import generate_device_element_pics_from_device_wildcard, read_pics_from_file
+from matter.testing.spec_parsing import SpecParsingException, XmlCluster, build_xml_data_model, latest_prebuilt_directory
+from matter.tlv import uint
 
 try:
     from matter_yamltests.hooks import TestRunnerHooks
@@ -412,6 +419,223 @@ def commissioning_needed(matter_test_config, test_class, default_controller, eve
     return False, "DUT already commissioned on this fabric"
 
 
+async def read_global_wildcard_async(default_controller: ChipDeviceCtrl.ChipDeviceController, node_id: int) -> Attribute.AsyncReadTransaction.ReadResponse:
+    """Perform the global wildcard read (Descriptor cluster + AttributeList / FeatureMap /
+    AcceptedCommandList / GeneratedCommandList on every endpoint) with a 60-second timeout.
+
+    GeneratedCommandList is needed by the pseudo-PICS generator for the <cluster>.S.Cxx.Tx codes.
+
+    Reusable by both the runner (pre-populate path) and MatterBaseTest guards
+    (on-demand fallback when --skip-global-wildcard-population is set, or when the
+    DUT was not reachable at runner time, e.g. NFC in-test commissioning or
+    file-based BasicComposition).
+    Keeping the Read in a single function means the attribute set and timeout stay
+    in lockstep between the two entry points.
+    """
+    return await asyncio.wait_for(
+        default_controller.Read(
+            node_id,
+            [
+                Clusters.Descriptor,  # type: ignore[list-item]
+                Attribute.AttributePath(None, None, GlobalAttributeIds.ATTRIBUTE_LIST_ID),
+                Attribute.AttributePath(None, None, GlobalAttributeIds.FEATURE_MAP_ID),
+                Attribute.AttributePath(None, None, GlobalAttributeIds.ACCEPTED_COMMAND_LIST_ID),
+                Attribute.AttributePath(None, None, GlobalAttributeIds.GENERATED_COMMAND_LIST_ID),
+            ],
+        ),
+        timeout=60,
+    )
+
+
+def read_global_wildcard(event_loop: asyncio.AbstractEventLoop, default_controller: ChipDeviceCtrl.ChipDeviceController, node_id: int) -> Attribute.AsyncReadTransaction.ReadResponse:
+    """Sync wrapper around :func:`read_global_wildcard_async` for callers outside an event loop."""
+    return event_loop.run_until_complete(
+        read_global_wildcard_async(default_controller, node_id)
+    )
+
+
+# Upper bound for the CASE probe used when no commissioning method is configured.
+# A fresh process has no cached CASE session, so a commissioned DUT still needs an
+# operational DNS-SD resolve plus a CASE handshake; 5 s leaves room for slower
+# transports (e.g. Thread) and matches the "DUT evidence" timeout used by
+# MatterBaseTest._capture_dut_baseline. A false negative is harmless: the wildcard
+# is then read on demand by guards / framework cleanup.
+_CASE_PROBE_TIMEOUT_MS = 5000
+
+
+async def _prepopulate_wildcard_via_case(
+        default_controller, node_id, test_config, stash: bool) -> Attribute.AsyncReadTransaction.ReadResponse | None:
+    """Device is already on this fabric — read via CASE, no side effects.
+
+    Any downstream setup_class_helper will also reach the device via CASE.
+
+    Returns:
+        The wildcard that was read (and stashed when stash is True), or None if the read failed.
+    """
+    try:
+        stored_global_wildcard = await read_global_wildcard_async(default_controller, node_id)
+        if stash:
+            test_config.user_params["stored_global_wildcard"] = global_stash.stash_globally(
+                stored_global_wildcard)
+        return stored_global_wildcard
+    except Exception:
+        LOGGER.warning("Could not pre-populate global wildcard via CASE for node %s", node_id, exc_info=True)
+        return None
+
+
+async def _prepopulate_wildcard_via_pase(
+        default_controller, node_id, setup_code: str | None, test_config,
+        stash: bool) -> Attribute.AsyncReadTransaction.ReadResponse | None:
+    """Device is not commissioned — attempt PASE if credentials are available.
+
+    The session is kept alive afterwards so that downstream consumers
+    (CommissionDeviceTest or BasicCompositionTests.setup_class_helper)
+    reuse it via FindOrEstablishPASESession instead of forcing the device
+    to reopen its commissioning window. FindOrEstablishPASESession keys
+    sessions by node ID, so each DUT keeps its own session.
+
+    Args:
+        setup_code: The setup code of this DUT, or None when none was given.
+
+    Returns:
+        The wildcard that was read (and stashed when stash is True), or None if it was not possible.
+    """
+    if setup_code is None:
+        LOGGER.info(
+            "No setup code available for PASE — skipping global wildcard pre-population; "
+            "it will be read on demand once the DUT is reachable"
+        )
+        return None
+
+    try:
+        commissionee = await default_controller.FindOrEstablishPASESession(
+            setupCode=setup_code, nodeId=node_id
+        )
+        if commissionee is None:
+            LOGGER.error("FindOrEstablishPASESession returned None")
+            return None
+
+        stored_global_wildcard = await read_global_wildcard_async(default_controller, node_id)
+        if stash:
+            test_config.user_params["stored_global_wildcard"] = global_stash.stash_globally(
+                stored_global_wildcard)
+        LOGGER.info(
+            "Keeping PASE session to node %s alive for downstream reuse "
+            "(CommissionDeviceTest or setup_class_helper)", node_id
+        )
+        return stored_global_wildcard
+    except Exception:
+        LOGGER.warning(
+            "Could not pre-populate global wildcard for node %s before commissioning", node_id,
+            exc_info=True
+        )
+        return None
+
+
+async def _prepopulate_global_wildcard(
+        test_class, default_controller, node_id, setup_code: str | None, matter_test_config,
+        test_config, stash: bool = True) -> Attribute.AsyncReadTransaction.ReadResponse | None:
+    """Pre-populate the global wildcard over CASE or PASE without DNS-SD browsing.
+
+    The previous implementation called is_commissioned(), whose operational and
+    commissionable DNS-SD browses wait their full windows (~5 s) whenever the DUT is
+    not on the fabric yet — the common case in CI — and browse an empty network in
+    mocked / no-DUT runs. The route is now chosen as follows:
+
+      1. requires_dut = False (e.g. CertificationUnitTestNoDevice): there is no DUT,
+         so nothing is read and no network I/O happens.
+      2. --commissioning-method or --in-test-commissioning-method is set: the run is
+         about to commission the DUT, so its starting state is known. Go straight to
+         PASE; the session is kept alive and reused by commissioning, so the only
+         added cost is the wildcard read itself.
+      3. No commissioning method: the DUT is expected on the fabric already. Probe
+         with GetConnectedDevice(allowPASE=False) bounded by _CASE_PROBE_TIMEOUT_MS
+         (returns immediately when a CASE session is cached). On success read over
+         CASE; on failure fall back to PASE, which is a no-op without a setup code.
+
+    Every failure path is non-fatal: if nothing is stashed here, guards and framework
+    cleanup read the wildcard on demand via MatterBaseTest._populate_wildcard().
+
+    Args:
+        setup_code: The setup code of this DUT, used for the PASE route; None skips PASE.
+        stash: Store the read as stored_global_wildcard. Only the first DUT's read is
+            stored there, because guards and framework cleanup read it as the DUT under test.
+
+    Returns:
+        The wildcard that was read, or None.
+    """
+    if not getattr(test_class, "requires_dut", True):
+        LOGGER.info(
+            "[WILDCARD] %s sets requires_dut=False; skipping global wildcard pre-population",
+            test_class.__name__,
+        )
+        return None
+
+    start = time.monotonic()
+
+    expects_uncommissioned = (
+        matter_test_config.commissioning_method is not None
+        or matter_test_config.in_test_commissioning_method is not None
+    )
+
+    if expects_uncommissioned:
+        path = "pase"
+        wildcard = await _prepopulate_wildcard_via_pase(
+            default_controller, node_id, setup_code, test_config, stash)
+    else:
+        try:
+            await default_controller.GetConnectedDevice(
+                nodeId=node_id, allowPASE=False, timeoutMs=_CASE_PROBE_TIMEOUT_MS)
+        except Exception as e:
+            LOGGER.info(
+                "[WILDCARD] No CASE session to node %s within %dms, trying PASE: %s",
+                node_id, _CASE_PROBE_TIMEOUT_MS, e,
+            )
+            path = "pase-fallback"
+            wildcard = await _prepopulate_wildcard_via_pase(
+                default_controller, node_id, setup_code, test_config, stash)
+        else:
+            path = "case"
+            wildcard = await _prepopulate_wildcard_via_case(
+                default_controller, node_id, test_config, stash)
+
+    elapsed_ms = int((time.monotonic() - start) * 1000)
+    LOGGER.info(
+        "[WILDCARD] Pre-population for node %s %s in %dms (path=%s)",
+        node_id, "done" if wildcard is not None else "skipped (will populate on demand)",
+        elapsed_ms, path,
+    )
+    return wildcard
+
+
+def generate_pseudo_pics(
+        wildcards: dict[int, Attribute.AsyncReadTransaction.ReadResponse],
+        xml_clusters: dict[uint, XmlCluster]) -> dict[int, dict[int, list[str]]]:
+    """Generate device-element pseudo-PICS for each DUT from its global wildcard read.
+
+    Args:
+        wildcards: Global wildcard read per DUT node ID (see read_global_wildcard_async).
+        xml_clusters: Spec cluster definitions, used for the cluster PICS prefixes.
+
+    Returns:
+        {node_id: {endpoint_id: [pics_code, ...]}}. A DUT whose generation fails is left
+        out; failures are logged and never raised, so pseudo-PICS can not block a run.
+    """
+    pseudo_pics: dict[int, dict[int, list[str]]] = {}
+    for node_id, wildcard in wildcards.items():
+        try:
+            device_pics, problems = generate_device_element_pics_from_device_wildcard(wildcard, xml_clusters)
+        except Exception:
+            LOGGER.exception("[PSEUDO-PICS] Could not generate pseudo-PICS for node %s", node_id)
+            continue
+        for problem in problems:
+            LOGGER.warning("[PSEUDO-PICS] Node %s: %s", node_id, problem)
+        pseudo_pics[node_id] = device_pics
+        LOGGER.info("[PSEUDO-PICS] Generated for node %s: %d codes on %d endpoint(s)",
+                    node_id, sum(len(codes) for codes in device_pics.values()), len(device_pics))
+    return pseudo_pics
+
+
 def run_tests_no_exit(
         test_class,
         matter_test_config,
@@ -439,6 +663,7 @@ def run_tests_no_exit(
 
     from matter.testing.CommissioningPreTest import CommissionDeviceTest
     from matter.testing.matter_stack_state import MatterStackState
+    from matter.testing.matter_testing import get_setup_codes
 
     # Mobly deep-copies user_params, so the asyncio event loop cannot be passed
     # through TestRunConfig. Attach it directly to the test classes instead.
@@ -491,14 +716,23 @@ def run_tests_no_exit(
             matter_test_config)
         test_config.user_params["hooks"] = global_stash.stash_globally(hooks)
 
+        data_model = None
+        try:
+            dm_directory = latest_prebuilt_directory()
+            LOGGER.info("Data model directory: %s", dm_directory)
+            data_model = build_xml_data_model(
+                dm_directory,
+                errata_path=matter_test_config.spec_errata_path,
+            )
+            test_config.user_params["data_model"] = global_stash.stash_globally(data_model)
+        except (SpecParsingException, ConformanceException):
+            LOGGER.exception("Could not populate data model from latest prebuilt SDK spec")
+
         # Execute the test class with the config
         ok = True
 
         test_config.user_params["certificate_authority_manager"] = global_stash.stash_globally(
             stack.certificate_authority_manager)
-
-        # Execute the test class with the config
-        ok = True
 
         def _handler(loop, context):
             loop.default_exception_handler(context)
@@ -521,14 +755,47 @@ def run_tests_no_exit(
                 LOGGER.info("Skipping commissioning: %s (pass --force-commissioning to commission anyway)", reason)
                 matter_test_config.commissioning_skipped = True
 
+            # Decide whether to pre-populate the global wildcard from the runner.
+            #
+            #  1. CLI escape hatch --skip-global-wildcard-population is set. Used for
+            #     ad-hoc runs and for tests where touching the DUT before the test body
+            #     would change what is being tested (e.g. a PASE session stops the DUT
+            #     from advertising as commissionable). Guards populate on demand.
+            #
+            #  2. Default: pre-populate now. _prepopulate_global_wildcard picks the
+            #     route from requires_dut, the commissioning flags and a bounded CASE
+            #     probe (no DNS-SD browsing). Any failure falls back to on-demand.
+            #
+            # Every DUT is read with its own setup code, and pseudo-PICS are generated from
+            # these reads. Only the first DUT's read is stashed as stored_global_wildcard.
+            wildcards: dict[int, Attribute.AsyncReadTransaction.ReadResponse] = {}
+            if getattr(matter_test_config, "skip_global_wildcard_population", False):
+                LOGGER.info(
+                    "--skip-global-wildcard-population set; skipping runner pre-populate. "
+                    "Guards will populate the global wildcard on-demand when first called."
+                )
+            else:
+                setup_codes = get_setup_codes(default_controller, matter_test_config)
+                for index, dut_node_id in enumerate(matter_test_config.dut_node_ids):
+                    setup_code = setup_codes[index] if index < len(setup_codes) else None
+                    wildcard = event_loop.run_until_complete(
+                        _prepopulate_global_wildcard(
+                            test_class, default_controller, dut_node_id, setup_code,
+                            matter_test_config, test_config, stash=(index == 0))
+                    )
+                    if wildcard is not None:
+                        wildcards[dut_node_id] = wildcard
+
+            pseudo_pics: dict[int, dict[int, list[str]]] = {}
+            if data_model is not None:
+                pseudo_pics = generate_pseudo_pics(wildcards, data_model.clusters)
+            test_config.user_params["pseudo_pics"] = global_stash.stash_globally(pseudo_pics)
+
             # Add the tests selected unless we have a commission-only request
             if not matter_test_config.commission_only and not matter_test_config.commission_only_re_open_window:
                 runner.add_test_class(test_config, test_class, tests)
 
             if hooks:
-                # Right now, we only support running a single test class at once,
-                # but it's relatively easy to expand that to make the test process faster
-                # TODO: support a list of tests
                 hooks.start(count=1)
                 # Mobly gives the test run time in seconds, lets be a bit more
                 # precise
@@ -617,12 +884,22 @@ class MockTestRunner:
     """
 
     def __init__(self, abs_filename: str, classname: str, test: str, endpoint: int | None = None,
-                 pics: dict[str, bool] | None = None, paa_trust_store_path=None):
+                 pics: dict[int, dict[str, bool]] | None = None, paa_trust_store_path=None,
+                 use_device_pics: bool = False):
+        """
+        Args:
+            use_device_pics: Let check_pics replace the given PICS with PICS generated from
+                the mocked read. Off by default because a mocked read cache usually holds only
+                the attributes one test needs, so the generated PICS would report every other
+                element as unsupported. With it off, mock tests (for example the ICDM unit
+                tests) run on exactly the PICS they pass in.
+        """
 
         from matter.testing.matter_stack_state import MatterStackState
         from matter.testing.matter_test_config import MatterTestConfig
 
         self.kvs_storage = 'kvs_admin.json'
+        self.use_device_pics = use_device_pics
 
         self.config = MatterTestConfig(endpoint=endpoint, paa_trust_store_path=paa_trust_store_path,
                                        pics=pics or {}, storage_path=Path(self.kvs_storage))
@@ -662,6 +939,8 @@ class MockTestRunner:
         self.config = test_config
         self.config.tests = [self.test]
         self.config.storage_path = Path(self.kvs_storage)
+        # A new MatterTestConfig defaults use_device_pics to True; keep this runner's choice.
+        self.config.use_device_pics = self.use_device_pics
         if not self.config.dut_node_ids:
             self.config.dut_node_ids = [1]
 
@@ -867,7 +1146,10 @@ def convert_args_to_matter_config(args: argparse.Namespace):
     if args.PICS is None:
         config.pics = {}
     else:
-        config.pics = read_pics_from_file(args.PICS, endpoint=args.endpoint)
+        # A PICS input with no endpoint structure (CI-format text file, or a
+        # directory of XMLs for a single endpoint) carries no endpoint labels,
+        # so its codes are attributed to the endpoint under test.
+        config.pics = read_pics_from_file(args.PICS, default_endpoint=args.endpoint if args.endpoint is not None else 0)
     config.tests = list(chain.from_iterable(args.tests or []))
     config.timeout = args.timeout  # This can be none, we pull the default from the test if it's unspecified
     config.endpoint = args.endpoint  # This can be None, the get_endpoint function allows the tests to supply a default
@@ -895,6 +1177,8 @@ def convert_args_to_matter_config(args: argparse.Namespace):
 
     config.legacy = args.use_legacy_test_event_triggers
     config.no_wildcard_subscription = args.no_wildcard_subscription
+
+    config.skip_global_wildcard_population = args.skip_global_wildcard_population
 
     config.controller_node_id = args.controller_node_id
     config.trace_to = args.trace_to
@@ -1067,7 +1351,14 @@ def matter_test_args_parser() -> argparse.ArgumentParser:
     basic_group.add_argument('--debug', action="store_true", default=False,
                              help="Run the script in debug mode. This is needed to capture attribute dump at end of test modules if there are problems found during testing.")
     basic_group.add_argument('--timeout', type=int, help="Test timeout in seconds")
-    basic_group.add_argument("--PICS", help="PICS file path", type=str)
+    basic_group.add_argument(
+        "--PICS",
+        type=str,
+        help="Path to PICS input. Accepts a CI-format text file (KEY=1/0 per line), "
+             "a directory of PICS XML files, or a zip archive of PICS XML files. "
+             "Per-endpoint subdirs (endpoint0, EP0, ep_0, 0, ...) hold that endpoint's PICS; "
+             "input without them applies to --endpoint.",
+    )
 
     basic_group.add_argument("--use-legacy-test-event-triggers", action="store_true", default=False,
                              help="Send test event triggers with endpoint 0 for older devices")
@@ -1076,6 +1367,9 @@ def matter_test_args_parser() -> argparse.ArgumentParser:
                              help="Skip the background wildcard attribute subscription that is normally started "
                                   "before each test.  Prefer setting disable_wildcard_subscription = True on the "
                                   "test class (MatterBaseTest) for certification; this flag overrides for ad-hoc runs.")
+    basic_group.add_argument("--skip-global-wildcard-population", action="store_true", default=False,
+                             help="Skip the global wildcard population step in runner file. If you skip this step "
+                                  "you can populate the global wildcard on-demand")
 
     commission_group = parser.add_argument_group(title="Commissioning", description="Arguments to commission a node")
 
