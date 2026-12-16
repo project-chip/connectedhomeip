@@ -387,19 +387,6 @@ public:
         return CHIP_NO_ERROR;
     }
 
-    CHIP_ERROR FetchGroupKeySet(NodeId nodeId, uint16_t groupKeySetID,
-                                std::function<void(CHIP_ERROR, const GroupKeySetType &)> onSuccess) override
-    {
-        ++fetchGroupKeySetCalls;
-
-        fetchedGroupKeySet.groupKeySetID = groupKeySetID;
-        fetchedGroupKeySet.epochKey0.SetNonNull(ByteSpan(epochKey0));
-        fetchedGroupKeySet.epochKey1.SetNonNull(ByteSpan(epochKey1));
-        fetchedGroupKeySet.epochKey2.SetNull();
-        onSuccess(CHIP_NO_ERROR, fetchedGroupKeySet);
-        return CHIP_NO_ERROR;
-    }
-
     CHIP_ERROR FetchACLList(NodeId nodeId, std::function<void(CHIP_ERROR, const std::vector<ACLEntryType> &)> onSuccess) override
     {
         ++fetchAclListCalls;
@@ -461,12 +448,8 @@ public:
     std::map<EndpointId, std::vector<GroupId>> groupsToFetch;
     std::vector<EndpointEntryType> endpointsToFetch;
     std::vector<uint16_t> fetchedGroupKeySetIDs;
-    GroupKeySetType fetchedGroupKeySet;
-    EpochKey epochKey0            = kEpochKeyA;
-    EpochKey epochKey1            = kEpochKeyB;
     int fetchEndpointListCalls    = 0;
     int fetchGroupKeySetListCalls = 0;
-    int fetchGroupKeySetCalls     = 0;
     int fetchAclListCalls         = 0;
     EndpointGroupIdEntryType lastEndpointGroupSync;
     NodeKeySetEntryType lastNodeKeySetSync;
@@ -842,33 +825,36 @@ TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATVersionSucceeds)
     EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 7u);
 }
 
-TEST(JointFabricDatastoreTest, RefreshNodeFetchesGroupKeySetsAndCommitsNode)
+// Group Key Management never returns epoch keys, so a refresh compares key set IDs only. It must not change the
+// stored key sets, including the IPK (key set 0), or add key sets that only the node knows.
+TEST(JointFabricDatastoreTest, RefreshNodeKeepsStoredKeySets)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
 
-    delegate.fetchedGroupKeySetIDs = { 77 };
+    for (uint16_t keySetID : { uint16_t(0), uint16_t(77) })
+    {
+        GroupKeySetType keySet;
+        keySet.groupKeySetID = keySetID;
+        keySet.epochKey0.SetNonNull(ByteSpan(kEpochKeyC));
+        keySet.epochKey1.SetNull();
+        keySet.epochKey2.SetNull();
+        ASSERT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+    }
+    delegate.fetchedGroupKeySetIDs = { 0, 77, 88 };
 
     ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
     ASSERT_EQ(store.AddPendingNode(123, "controller-a"_span), CHIP_NO_ERROR);
 
     ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
-    EXPECT_EQ(delegate.fetchEndpointListCalls, 1);
     EXPECT_EQ(delegate.fetchGroupKeySetListCalls, 1);
-    EXPECT_EQ(delegate.fetchGroupKeySetCalls, 1);
-    EXPECT_EQ(delegate.fetchAclListCalls, 1);
 
-    ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
-
-    delegate.epochKey0[0] = 0xAA;
-    delegate.epochKey1[0] = 0xBB;
-
-    const auto & storedKeySet = store.GetGroupKeySetList()[0];
-    EXPECT_EQ(storedKeySet.groupKeySetID, 77);
-    ExpectNullableByteSpanEquals(storedKeySet.epochKey0, ByteSpan(kEpochKeyA));
-    ExpectNullableByteSpanEquals(storedKeySet.epochKey1, ByteSpan(kEpochKeyB));
-
-    ASSERT_EQ(NodeCount(store), 1u);
+    const auto & keySets = store.GetGroupKeySetList();
+    ASSERT_EQ(keySets.size(), 2u);
+    for (const auto & keySet : keySets)
+    {
+        ExpectNullableByteSpanEquals(keySet.epochKey0, ByteSpan(kEpochKeyC));
+    }
     EXPECT_EQ(NodeState(store, 123), JointFabricCluster::DatastoreStateEnum::kCommitted);
 }
 

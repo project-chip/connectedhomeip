@@ -62,7 +62,6 @@ public:
 
         NodeId nodeId;
         EndpointId endpointId = kRootEndpointId;
-        Optional<uint16_t> groupKeySetId;
         Optional<T> objectToWrite;
         Optional<std::vector<T>> objectsToWrite;
         std::vector<uint64_t> aclObjectSubjectsStorage;
@@ -73,7 +72,6 @@ public:
         std::unordered_map<chip::GroupId, uint16_t> groupKeySetMap;
         std::function<void(CHIP_ERROR)> onSuccess;
         std::function<void(CHIP_ERROR, const std::vector<T> &)> onFetchSuccess;
-        std::function<void(CHIP_ERROR, const T &)> onReadEntrySuccess;
         std::function<void(CHIP_ERROR, const std::vector<uint16_t> &)> onReadListSuccess;
 
         CallbackContext(chip::NodeId nId, const T & object, std::function<void(CHIP_ERROR)> onSuccessFn) :
@@ -129,10 +127,6 @@ public:
 
         CallbackContext(chip::NodeId nId, EndpointId eId, std::function<void(CHIP_ERROR, const std::vector<T> &)> onFetchFn) :
             nodeId(nId), endpointId(eId), objectToWrite(), objectsToWrite(), onFetchSuccess(onFetchFn)
-        {}
-
-        CallbackContext(chip::NodeId nId, uint16_t gksId, std::function<void(CHIP_ERROR, const T &)> onReadFn) :
-            nodeId(nId), groupKeySetId(MakeOptional(gksId)), objectToWrite(), objectsToWrite(), onReadEntrySuccess(onReadFn)
         {}
 
         CallbackContext(chip::NodeId nId, EndpointId eId, const std::vector<T> & objects,
@@ -214,10 +208,6 @@ public:
             {
                 cb(err, {});
             }
-            if (auto cb = std::exchange(onReadEntrySuccess, nullptr))
-            {
-                cb(err, T{});
-            }
         }
     };
 
@@ -271,19 +261,6 @@ public:
     {
         mContext   = std::make_shared<CallbackContext>(nodeId, endpointId, onFetchSuccess);
         mFetchOnly = true;
-    }
-
-    DevicePairedCommand(chip::NodeId nodeId, uint16_t groupKeySetId, std::function<void(CHIP_ERROR, const T &)> onReadSuccess,
-                        std::function<void()> removalCallback) :
-        mOnDeviceConnectedCallback(OnDeviceConnectedFn, this),
-        mOnDeviceConnectionFailureCallback(OnDeviceConnectionFailureFn, this),
-        mOnFetchGroupsConnectedCallback(OnFetchGroupsConnectedFn, this),
-        mOnFetchGroupsConnectionFailureCallback(OnFetchGroupsConnectionFailureFn, this),
-        mOnAddGroupConnectedCallback(OnAddGroupConnectedFn, this),
-        mOnAddGroupConnectionFailureCallback(OnAddGroupConnectionFailureFn, this), mRemovalCallback(removalCallback)
-    {
-        mContext  = std::make_shared<CallbackContext>(nodeId, groupKeySetId, onReadSuccess);
-        mReadOnly = true;
     }
 
     DevicePairedCommand(chip::NodeId nodeId, EndpointId endpointId, const std::vector<T> & objects,
@@ -1104,146 +1081,72 @@ public:
             {
                 if constexpr (std::is_same_v<T, app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type>)
                 {
-                    if (!cbContext->groupKeySetId.HasValue())
-                    {
-                        ChipLogProgress(Controller, "Reading all GroupKeySet Indices");
+                    ChipLogProgress(Controller, "Reading all GroupKeySet Indices");
 
-                        chip::Controller::ClusterBase groupKeyMgmtCluster(exchangeMgr, sessionHandle, kRootEndpointId);
+                    chip::Controller::ClusterBase groupKeyMgmtCluster(exchangeMgr, sessionHandle, kRootEndpointId);
 
-                        // Use KeySetReadAllIndices command to get the list of all key set IDs
-                        chip::app::Clusters::GroupKeyManagement::Commands::KeySetReadAllIndices::Type keySetReadAllIndices;
+                    // Use KeySetReadAllIndices command to get the list of all key set IDs
+                    chip::app::Clusters::GroupKeyManagement::Commands::KeySetReadAllIndices::Type keySetReadAllIndices;
 
-                        err = groupKeyMgmtCluster.InvokeCommand(
-                            keySetReadAllIndices, pairingCommand,
-                            // Success callback
-                            [](void * lambdaContext,
-                               const chip::app::Clusters::GroupKeyManagement::Commands::KeySetReadAllIndicesResponse::
-                                   DecodableType & response) {
-                                auto * instance      = static_cast<DevicePairedCommand *>(lambdaContext);
-                                auto lambdaCbContext = instance->mContext;
+                    err = groupKeyMgmtCluster.InvokeCommand(
+                        keySetReadAllIndices, pairingCommand,
+                        // Success callback
+                        [](void * lambdaContext,
+                           const chip::app::Clusters::GroupKeyManagement::Commands::KeySetReadAllIndicesResponse::DecodableType &
+                               response) {
+                            auto * instance      = static_cast<DevicePairedCommand *>(lambdaContext);
+                            auto lambdaCbContext = instance->mContext;
 
-                                if (!lambdaCbContext)
-                                {
-                                    if (instance && instance->mRemovalCallback)
-                                    {
-                                        instance->mRemovalCallback();
-                                    }
-                                    return;
-                                }
-
-                                std::vector<uint16_t> groupKeySetIDs;
-
-                                // Collect all key set IDs from the response
-                                auto iter = response.groupKeySetIDs.begin();
-                                while (iter.Next())
-                                {
-                                    groupKeySetIDs.push_back(iter.GetValue());
-                                    ChipLogProgress(Controller, "Found key set ID: %u", groupKeySetIDs.back());
-                                }
-
-                                ChipLogProgress(Controller, "Retrieved all key set IDs");
-
-                                if (auto cb = std::exchange(lambdaCbContext->onReadListSuccess, nullptr))
-                                {
-                                    cb(CHIP_NO_ERROR, groupKeySetIDs);
-                                }
-
-                                // Clean up in-flight command
+                            if (!lambdaCbContext)
+                            {
                                 if (instance && instance->mRemovalCallback)
                                 {
                                     instance->mRemovalCallback();
                                 }
-                            },
-                            // Failure callback
-                            [](void * lambdaContext, CHIP_ERROR error) {
-                                auto * instance      = static_cast<DevicePairedCommand *>(lambdaContext);
-                                auto lambdaCbContext = instance->mContext;
+                                return;
+                            }
 
-                                ChipLogError(Controller, "KeySetReadAllIndices command failed: %s", ErrorStr(error));
+                            std::vector<uint16_t> groupKeySetIDs;
 
-                                if (lambdaCbContext)
-                                {
-                                    lambdaCbContext->Complete(error);
-                                }
+                            // Collect all key set IDs from the response
+                            auto iter = response.groupKeySetIDs.begin();
+                            while (iter.Next())
+                            {
+                                groupKeySetIDs.push_back(iter.GetValue());
+                                ChipLogProgress(Controller, "Found key set ID: %u", groupKeySetIDs.back());
+                            }
 
-                                // Clean up in-flight command
-                                if (instance && instance->mRemovalCallback)
-                                {
-                                    instance->mRemovalCallback();
-                                }
-                            });
-                    }
-                    else
-                    {
-                        ChipLogProgress(Controller, "Reading GroupKeySet with GroupKeySetId: %u", cbContext->groupKeySetId.Value());
+                            ChipLogProgress(Controller, "Retrieved all key set IDs");
 
-                        chip::Controller::ClusterBase groupKeyMgmtCluster(exchangeMgr, sessionHandle, kRootEndpointId);
+                            if (auto cb = std::exchange(lambdaCbContext->onReadListSuccess, nullptr))
+                            {
+                                cb(CHIP_NO_ERROR, groupKeySetIDs);
+                            }
 
-                        // Use KeySetRead command for the specific key set ID provided in the context
-                        chip::app::Clusters::GroupKeyManagement::Commands::KeySetRead::Type keySetRead;
-                        keySetRead.groupKeySetID = cbContext->groupKeySetId.Value();
+                            // Clean up in-flight command
+                            if (instance && instance->mRemovalCallback)
+                            {
+                                instance->mRemovalCallback();
+                            }
+                        },
+                        // Failure callback
+                        [](void * lambdaContext, CHIP_ERROR error) {
+                            auto * instance      = static_cast<DevicePairedCommand *>(lambdaContext);
+                            auto lambdaCbContext = instance->mContext;
 
-                        err = groupKeyMgmtCluster.InvokeCommand(
-                            keySetRead, pairingCommand,
-                            // Success callback
-                            [](void * lambdaContext,
-                               const chip::app::Clusters::GroupKeyManagement::Commands::KeySetReadResponse::DecodableType &
-                                   response) {
-                                auto * instance      = static_cast<DevicePairedCommand *>(lambdaContext);
-                                auto lambdaCbContext = instance->mContext;
+                            ChipLogError(Controller, "KeySetReadAllIndices command failed: %s", ErrorStr(error));
 
-                                if (!lambdaCbContext)
-                                {
-                                    if (instance && instance->mRemovalCallback)
-                                    {
-                                        instance->mRemovalCallback();
-                                    }
-                                    return;
-                                }
+                            if (lambdaCbContext)
+                            {
+                                lambdaCbContext->Complete(error);
+                            }
 
-                                // Convert the response to the datastore struct type
-                                T entry;
-                                entry.groupKeySetID          = response.groupKeySet.groupKeySetID;
-                                entry.groupKeySecurityPolicy = static_cast<decltype(entry.groupKeySecurityPolicy)>(
-                                    response.groupKeySet.groupKeySecurityPolicy);
-                                entry.epochKey0       = response.groupKeySet.epochKey0;
-                                entry.epochStartTime0 = response.groupKeySet.epochStartTime0;
-                                entry.epochKey1       = response.groupKeySet.epochKey1;
-                                entry.epochStartTime1 = response.groupKeySet.epochStartTime1;
-                                entry.epochKey2       = response.groupKeySet.epochKey2;
-                                entry.epochStartTime2 = response.groupKeySet.epochStartTime2;
-
-                                // Call the single-item success callback
-                                if (auto cb = std::exchange(lambdaCbContext->onReadEntrySuccess, nullptr))
-                                {
-                                    cb(CHIP_NO_ERROR, entry);
-                                }
-
-                                // Clean up in-flight command
-                                if (instance && instance->mRemovalCallback)
-                                {
-                                    instance->mRemovalCallback();
-                                }
-                            },
-                            // Failure callback
-                            [](void * lambdaContext, CHIP_ERROR error) {
-                                auto * instance      = static_cast<DevicePairedCommand *>(lambdaContext);
-                                auto lambdaCbContext = instance->mContext;
-
-                                ChipLogError(Controller, "KeySetRead command failed: %s", ErrorStr(error));
-
-                                if (lambdaCbContext)
-                                {
-                                    lambdaCbContext->Complete(error);
-                                }
-
-                                // Clean up in-flight command
-                                if (instance && instance->mRemovalCallback)
-                                {
-                                    instance->mRemovalCallback();
-                                }
-                            });
-                    }
+                            // Clean up in-flight command
+                            if (instance && instance->mRemovalCallback)
+                            {
+                                instance->mRemovalCallback();
+                            }
+                        });
                 }
                 else
                 {
@@ -2043,31 +1946,6 @@ CHIP_ERROR JFADatastoreSync::FetchGroupKeySetList(NodeId nodeId,
         pairingCommand =
             std::make_shared<DevicePairedCommand<app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type>>(
                 nodeId, onSuccess, [this, inFlightToken]() { RemoveInFlightCommand(inFlightToken); });
-
-    StoreInFlightCommand(inFlightToken, pairingCommand);
-
-    CHIP_ERROR err = chip::JFAFindOrEstablishSession(nodeId, &pairingCommand->mOnDeviceConnectedCallback,
-                                                     &pairingCommand->mOnDeviceConnectionFailureCallback);
-    if (err != CHIP_NO_ERROR)
-    {
-        RemoveInFlightCommand(inFlightToken);
-    }
-    return err;
-}
-
-CHIP_ERROR JFADatastoreSync::FetchGroupKeySet(
-    NodeId nodeId, uint16_t groupKeySetId,
-    std::function<void(CHIP_ERROR, const app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type &)>
-        onSuccess)
-{
-    ChipLogProgress(DeviceLayer, "Creating Pairing Command with node id: " ChipLogFormatX64, ChipLogValueX64(nodeId));
-
-    const uint64_t inFlightToken = AllocateInFlightCommandToken();
-
-    std::shared_ptr<DevicePairedCommand<app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type>>
-        pairingCommand =
-            std::make_shared<DevicePairedCommand<app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type>>(
-                nodeId, groupKeySetId, onSuccess, [this, inFlightToken]() { RemoveInFlightCommand(inFlightToken); });
 
     StoreInFlightCommand(inFlightToken, pairingCommand);
 
