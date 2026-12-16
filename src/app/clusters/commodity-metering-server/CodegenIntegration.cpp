@@ -28,73 +28,14 @@ namespace chip::app::Clusters::CommodityMetering {
 
 CHIP_ERROR Instance::Init()
 {
-    VerifyOrReturnError(!mCluster.IsConstructed(), CHIP_ERROR_INCORRECT_STATE);
-
-    mCluster.Create(mEndpointId);
-    CHIP_ERROR err = CodegenDataModelProvider::Instance().Registry().Register(mCluster.Registration());
-    if (err != CHIP_NO_ERROR)
-    {
-        mCluster.Destroy();
-    }
-    return err;
+    VerifyOrReturnError(!mCluster.Registration().IsRegistered(), CHIP_ERROR_INCORRECT_STATE);
+    return CodegenDataModelProvider::Instance().Registry().Register(mCluster.Registration());
 }
 
 void Instance::Shutdown()
 {
-    VerifyOrReturn(mCluster.IsConstructed());
-    if (mCluster.Registration().IsRegistered())
-    {
-        LogErrorOnFailure(CodegenDataModelProvider::Instance().Registry().Unregister(&mCluster.Cluster()));
-    }
-    mCluster.Destroy();
-}
-
-const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & Instance::GetMeteredQuantity() const
-{
-    static const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> kNoValue;
-    return mCluster.IsConstructed() ? mCluster.Cluster().GetMeteredQuantity() : kNoValue;
-}
-
-const DataModel::Nullable<uint32_t> & Instance::GetMeteredQuantityTimestamp() const
-{
-    static const DataModel::Nullable<uint32_t> kNoValue;
-    return mCluster.IsConstructed() ? mCluster.Cluster().GetMeteredQuantityTimestamp() : kNoValue;
-}
-
-const DataModel::Nullable<Globals::TariffUnitEnum> & Instance::GetTariffUnit() const
-{
-    static const DataModel::Nullable<Globals::TariffUnitEnum> kNoValue;
-    return mCluster.IsConstructed() ? mCluster.Cluster().GetTariffUnit() : kNoValue;
-}
-
-const DataModel::Nullable<uint16_t> & Instance::GetMaximumMeteredQuantities() const
-{
-    static const DataModel::Nullable<uint16_t> kNoValue;
-    return mCluster.IsConstructed() ? mCluster.Cluster().GetMaximumMeteredQuantities() : kNoValue;
-}
-
-CHIP_ERROR Instance::SetMeteredQuantity(const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & value)
-{
-    VerifyOrReturnError(mCluster.IsConstructed(), CHIP_ERROR_INCORRECT_STATE);
-    return mCluster.Cluster().SetMeteredQuantity(value);
-}
-
-CHIP_ERROR Instance::SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t> value)
-{
-    VerifyOrReturnError(mCluster.IsConstructed(), CHIP_ERROR_INCORRECT_STATE);
-    return mCluster.Cluster().SetMeteredQuantityTimestamp(value);
-}
-
-CHIP_ERROR Instance::SetTariffUnit(DataModel::Nullable<Globals::TariffUnitEnum> value)
-{
-    VerifyOrReturnError(mCluster.IsConstructed(), CHIP_ERROR_INCORRECT_STATE);
-    return mCluster.Cluster().SetTariffUnit(value);
-}
-
-CHIP_ERROR Instance::SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t> value)
-{
-    VerifyOrReturnError(mCluster.IsConstructed(), CHIP_ERROR_INCORRECT_STATE);
-    return mCluster.Cluster().SetMaximumMeteredQuantities(value);
+    VerifyOrReturn(mCluster.Registration().IsRegistered());
+    LogErrorOnFailure(CodegenDataModelProvider::Instance().Registry().Unregister(&mCluster.Cluster()));
 }
 
 } // namespace chip::app::Clusters::CommodityMetering

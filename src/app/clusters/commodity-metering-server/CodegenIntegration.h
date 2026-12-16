@@ -29,31 +29,47 @@ namespace chip::app::Clusters::CommodityMetering {
 class Instance
 {
 public:
-    explicit Instance(EndpointId endpointId) : mEndpointId(endpointId) {}
+    explicit Instance(EndpointId endpointId) : mCluster(endpointId) {}
     ~Instance() { Shutdown(); }
 
     Instance(const Instance &)             = delete;
     Instance & operator=(const Instance &) = delete;
 
-    /// Creates and registers the cluster. Call after the endpoint is initialized.
+    /// Registers the cluster. Call after the endpoint is initialized.
     CHIP_ERROR Init();
-    /// Unregisters and destroys the cluster. Doing this more than once is a no-op.
+    /// Unregisters the cluster. Doing this more than once is a no-op.
     void Shutdown();
 
-    // Before Init() and after Shutdown(), getters return null and setters return CHIP_ERROR_INCORRECT_STATE.
-    const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & GetMeteredQuantity() const;
-    const DataModel::Nullable<uint32_t> & GetMeteredQuantityTimestamp() const;
-    const DataModel::Nullable<Globals::TariffUnitEnum> & GetTariffUnit() const;
-    const DataModel::Nullable<uint16_t> & GetMaximumMeteredQuantities() const;
+    const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & GetMeteredQuantity() const
+    {
+        return mCluster.Cluster().GetMeteredQuantity();
+    }
+    const DataModel::Nullable<uint32_t> & GetMeteredQuantityTimestamp() const
+    {
+        return mCluster.Cluster().GetMeteredQuantityTimestamp();
+    }
+    const DataModel::Nullable<Globals::TariffUnitEnum> & GetTariffUnit() const { return mCluster.Cluster().GetTariffUnit(); }
+    const DataModel::Nullable<uint16_t> & GetMaximumMeteredQuantities() const
+    {
+        return mCluster.Cluster().GetMaximumMeteredQuantities();
+    }
 
-    CHIP_ERROR SetMeteredQuantity(const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & value);
-    CHIP_ERROR SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t> value);
-    CHIP_ERROR SetTariffUnit(DataModel::Nullable<Globals::TariffUnitEnum> value);
-    CHIP_ERROR SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t> value);
+    CHIP_ERROR SetMeteredQuantity(const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & value)
+    {
+        return mCluster.Cluster().SetMeteredQuantity(value);
+    }
+    CHIP_ERROR SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t> value)
+    {
+        return mCluster.Cluster().SetMeteredQuantityTimestamp(value);
+    }
+    CHIP_ERROR SetTariffUnit(DataModel::Nullable<Globals::TariffUnitEnum> value) { return mCluster.Cluster().SetTariffUnit(value); }
+    CHIP_ERROR SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t> value)
+    {
+        return mCluster.Cluster().SetMaximumMeteredQuantities(value);
+    }
 
 private:
-    const EndpointId mEndpointId;
-    LazyRegisteredServerCluster<CommodityMeteringCluster> mCluster;
+    RegisteredServerCluster<CommodityMeteringCluster> mCluster;
 };
 
 } // namespace chip::app::Clusters::CommodityMetering

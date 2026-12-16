@@ -36,15 +36,10 @@ namespace {
 constexpr uint8_t kMaxTariffComponentIDsPerMeteredQuantityEntry = 128;
 constexpr uint16_t kMaximumMeteredQuantitiesMinValue            = 1;
 
-bool SpanEqual(const Span<const uint32_t> & a, const Span<const uint32_t> & b)
-{
-    return std::equal(a.begin(), a.end(), b.begin(), b.end());
-}
-
 bool MeteredQuantityStructEqual(const CommodityMetering::Structs::MeteredQuantityStruct::Type & lhs,
                                 const CommodityMetering::Structs::MeteredQuantityStruct::Type & rhs)
 {
-    return SpanEqual(lhs.tariffComponentIDs, rhs.tariffComponentIDs) && (lhs.quantity == rhs.quantity);
+    return lhs.tariffComponentIDs.data_equal(rhs.tariffComponentIDs) && (lhs.quantity == rhs.quantity);
 }
 
 bool NullableListsEqual(const DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> & a,
