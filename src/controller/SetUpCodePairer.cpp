@@ -883,7 +883,7 @@ void SetUpCodePairer::ResetDiscoveryState()
     mDiscoveredParameters.clear();
     mCurrentPASEParameters.ClearValue();
     mDiscoveryWindowEndedDuringPASE = false;
-    mLastPASEError = CHIP_NO_ERROR;
+    mLastPASEError                  = CHIP_NO_ERROR;
 
     mSetupPayloads.clear();
 
