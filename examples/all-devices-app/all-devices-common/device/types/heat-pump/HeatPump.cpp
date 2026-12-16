@@ -28,7 +28,7 @@ namespace {
 
 const EndpointComposition::SemanticTag kGridPowerSourceTag[] = {
     { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPowerSource),
+      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPowerSource),
       .tag         = 0x01 },
 };
 

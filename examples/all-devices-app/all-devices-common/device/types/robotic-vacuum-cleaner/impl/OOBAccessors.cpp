@@ -1,7 +1,5 @@
 /*
- *
- *    Copyright (c) 2020 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,35 +14,17 @@
  *    limitations under the License.
  */
 
-/**
- * @file QRCodeScreen.h
- *
- * Screen which displays a QR code.
- *
- */
+#include "OOBAccessors.h"
 
-#pragma once
+#include <lib/support/CodeUtils.h>
+#include <memory>
+#include <oob-accessors/clusters/RvcOOBAccessor.h>
 
-#include "Screen.h"
-#include "ScreenManager.h"
+namespace chip::app {
 
-#if CONFIG_HAVE_DISPLAY
-
-#include <cstdint>
-#include <string>
-#include <vector>
-
-class QRCodeScreen : public Screen
+void RegisterOOBAccessors(SimulatedRoboticVacuumCleaner & device, OOBAccessorRegistry & registry)
 {
-    std::vector<uint8_t> qrCode;
-    std::string title;
+    LogErrorOnFailure(registry.Register(std::make_unique<RvcOOBAccessor>(device, device.GetEndpointId())));
+}
 
-public:
-    QRCodeScreen(std::string text, std::string title = "QR Code");
-
-    virtual std::string GetTitle() { return title; }
-
-    virtual void Display();
-};
-
-#endif // CONFIG_HAVE_DISPLAY
+} // namespace chip::app

@@ -16,14 +16,5 @@
 
 #pragma once
 
-#include <posix/named_pipe/Dispatcher.h>
-
-namespace chip::app {
-
-class RoboticVacuumCleaner;
-class SimulatedRoboticVacuumCleaner;
-
-void RegisterNamedPipeTranslators(RoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
-void RegisterNamedPipeTranslators(SimulatedRoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
-
-} // namespace chip::app
+// This code-driven application does not use app-specific ZAP-generated headers.
+#define CHIP_CONFIG_SKIP_APP_SPECIFIC_GENERATED_HEADER_INCLUDES 1
