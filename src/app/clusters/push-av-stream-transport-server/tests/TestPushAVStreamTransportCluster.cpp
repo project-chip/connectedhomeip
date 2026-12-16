@@ -15,6 +15,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <vector>
@@ -428,6 +429,25 @@ public:
     std::vector<uint16_t> modifiedTLSEndpointIDs;
     std::map<uint16_t, TransportStatusEnum> statusByConnection;
     std::vector<SetStatusCall> setStatusCalls;
+};
+
+// Rejects activating any list that includes rejectedActivationID, as the camera app does for a connection whose restore
+// failed.
+class RejectingActivationDelegate : public RecordingDelegate
+{
+public:
+    Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
+                                                           TransportStatusEnum transportStatus) override
+    {
+        if (rejectedActivationID.has_value() && transportStatus == TransportStatusEnum::kActive &&
+            std::find(connectionIDList.begin(), connectionIDList.end(), *rejectedActivationID) != connectionIDList.end())
+        {
+            return Protocols::InteractionModel::Status::Failure;
+        }
+        return RecordingDelegate::SetTransportStatus(connectionIDList, transportStatus);
+    }
+
+    std::optional<uint16_t> rejectedActivationID;
 };
 
 class TestTLSClientManagementDelegate : public TLSClientManagementDelegate
@@ -1167,6 +1187,49 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfTransportStatusRestore
     ASSERT_EQ(mockDelegate.setStatusCalls.size(), (size_t) 2);
     EXPECT_EQ(mockDelegate.setStatusCalls[1].connectionIDs, (std::vector<uint16_t>{ inactiveID }));
     EXPECT_EQ(mockDelegate.setStatusCalls[1].status, TransportStatusEnum::kInactive);
+}
+
+// A connection the delegate cannot set back to Active must not keep the other connections from being set back when a
+// status change cannot be stored.
+TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfTransportStatusRestoresEachConnectionOnItsOwn)
+{
+    RejectingActivationDelegate mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 2);
+    uint16_t healthyID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+    uint16_t brokenID  = mServer.GetLogic().mCurrentConnections[1].connectionID;
+
+    ConcreteCommandPath kSetStatusPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::SetTransportStatus::Id };
+    Commands::SetTransportStatus::DecodableType commandData;
+    commandData.connectionID.SetNull();
+    {
+        Testing::MockCommandHandler handler;
+        handler.SetFabricIndex(1);
+        commandData.transportStatus = TransportStatusEnum::kActive;
+        EXPECT_EQ(mServer.GetLogic().HandleSetTransportStatus(handler, kSetStatusPath, commandData), std::nullopt);
+        EXPECT_TRUE(handler.GetLastStatus().status.IsSuccess());
+    }
+
+    mockDelegate.rejectedActivationID = brokenID;
+    mClusterTester.GetTestContext().StorageDelegate().SetRejectWrites(true);
+
+    Testing::MockCommandHandler handler;
+    handler.SetFabricIndex(1);
+    commandData.transportStatus = TransportStatusEnum::kInactive;
+    EXPECT_EQ(mServer.GetLogic().HandleSetTransportStatus(handler, kSetStatusPath, commandData), std::nullopt);
+
+    EXPECT_EQ(handler.GetLastStatus().status.GetStatus(), Status::Failure);
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].transportStatus, TransportStatusEnum::kActive);
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections[1].transportStatus, TransportStatusEnum::kActive);
+    EXPECT_EQ(mockDelegate.statusByConnection[healthyID], TransportStatusEnum::kActive);
+    EXPECT_EQ(mockDelegate.statusByConnection[brokenID], TransportStatusEnum::kInactive);
 }
 
 // The two tests below cover upgrading from firmware that did not count push transports in the ReferenceCount of their

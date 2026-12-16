@@ -252,8 +252,9 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
                         connectionID);
         if (mPushAvStreamTransportServer != nullptr)
         {
-            TEMPORARY_RETURN_IGNORED PushAVTransport::ClearPersistedSessionNumber(
-                mPushAvStreamTransportServer->GetLogic().mEndpointId, connectionID);
+            // ClearPersistedSessionNumber logs any storage error; deallocation proceeds regardless.
+            RETURN_SAFELY_IGNORED PushAVTransport::ClearPersistedSessionNumber(mPushAvStreamTransportServer->GetLogic().mEndpointId,
+                                                                               connectionID);
         }
         mTransportOptionsMap.erase(connectionID);
         return Status::Success;
@@ -878,14 +879,11 @@ PushAvStreamTransportManager::PersistentAttributesLoadedCallback()
                     continue;
                 }
 
+                // The transport, not the command-time privacy check, applies privacy here: a transport paused by
+                // CreatePushTransport() stays paused when set Active and resumes when the privacy mode turns off.
                 if (transportConfig.transportStatus == TransportStatusEnum::kActive)
                 {
-                    status = this->SetTransportStatus({ connectionID }, TransportStatusEnum::kActive);
-                    if (status != Protocols::InteractionModel::Status::Success)
-                    {
-                        ChipLogError(Zcl, "Failed to restart transport for connection ID: %u, status: %u", connectionID,
-                                     to_underlying(status));
-                    }
+                    mTransportMap[connectionID]->SetTransportStatus(TransportStatusEnum::kActive);
                 }
             }
             else
