@@ -67,7 +67,7 @@ menu "Demo"
     endchoice
 
     config BUTTON_GPIO
-        int
+        int "Light toggle button GPIO"
         default 0 if IDF_TARGET_ESP32 || IDF_TARGET_ESP32S3
         default 28 if IDF_TARGET_ESP32C5
         default 35 if IDF_TARGET_ESP32P4

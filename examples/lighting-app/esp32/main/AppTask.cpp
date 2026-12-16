@@ -153,8 +153,12 @@ void AppTask::DispatchEvent(AppEvent * aEvent)
 
 void AppTask::LightingActionEventHandler(AppEvent * aEvent)
 {
-    AppLED.Toggle();
-    chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t) { sAppTask.UpdateClusterState(); }, 0);
+    LogErrorOnFailure(chip::DeviceLayer::PlatformMgr().ScheduleWork(
+        [](intptr_t) {
+            AppLED.Toggle();
+            sAppTask.UpdateClusterState();
+        },
+        0));
 }
 
 void AppTask::UpdateClusterState()
