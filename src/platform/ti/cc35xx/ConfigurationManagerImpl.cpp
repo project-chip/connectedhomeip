@@ -35,10 +35,10 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 
-#include <ti/devices/cc35xx/inc/hw_types.h>
-#include <ti/devices/cc35xx/inc/hw_memmap.h>
 #include <ti/devices/cc35xx/inc/hw_hostmcu_aon.h>
+#include <ti/devices/cc35xx/inc/hw_memmap.h>
 #include <ti/devices/cc35xx/inc/hw_prcm_aon.h>
+#include <ti/devices/cc35xx/inc/hw_types.h>
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"

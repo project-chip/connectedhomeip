@@ -27,14 +27,13 @@
 
 #include <CC35XXConfig.h>
 #include <lib/core/CHIPEncoding.h>
+#include <lib/core/CHIPPersistentStorageDelegate.h>
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
-#include <lib/core/CHIPPersistentStorageDelegate.h>
 #include <platform/ti/cc35xx/CC35XXConfig.h>
 
 #include <ti/common/nv/nvintf.h>
 #include <ti/common/nv/nvocmp.h>
-
 
 extern "C" void cc35xxLog(const char * aFormat, ...);
 
@@ -125,9 +124,9 @@ const CC35XXConfig::Key CC35XXConfig::kConfigKey_UniqueId = {
 
 /* Internal for the KVS interface. */
 const CC35XXConfig::Key CC35XXConfig::kConfigKey_KVS_key   = { { .systemID = kCC35XXMatter_SysID,
-                                                                           .itemID   = kCC35XXMatter_ItemID_ChipKVS_key } };
+                                                                 .itemID   = kCC35XXMatter_ItemID_ChipKVS_key } };
 const CC35XXConfig::Key CC35XXConfig::kConfigKey_KVS_value = { { .systemID = kCC35XXMatter_SysID,
-                                                                           .itemID   = kCC35XXMatter_ItemID_ChipKVS_value } };
+                                                                 .itemID   = kCC35XXMatter_ItemID_ChipKVS_value } };
 
 /* Static local variables */
 static NVINTF_nvFuncts_t sNvoctpFps = { 0 };
@@ -237,8 +236,7 @@ static uint8_t FindKVSSubID(const char * key, uint16_t & subID)
     return status;
 }
 
-CHIP_ERROR CC35XXConfig::ReadKVS(const char * key, void * value, size_t value_size, size_t * read_bytes_size,
-                                      size_t offset_bytes)
+CHIP_ERROR CC35XXConfig::ReadKVS(const char * key, void * value, size_t value_size, size_t * read_bytes_size, size_t offset_bytes)
 {
     CHIP_ERROR err           = CHIP_NO_ERROR;
     NVINTF_itemID_t val_item = CC35XXConfig::kConfigKey_KVS_value.nvID;
@@ -400,7 +398,6 @@ CHIP_ERROR CC35XXConfig::ClearKVS(const char * key)
         }
 
         err = CHIP_NO_ERROR;
-
     }
 
     return err;

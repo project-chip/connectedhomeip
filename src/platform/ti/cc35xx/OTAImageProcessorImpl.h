@@ -53,12 +53,12 @@ private:
     CHIP_ERROR ReleaseBlock();
 
     // PSA FWU state — valid for the duration of one OTA session
-    psa_fwu_component_t mStagingSlot          = Vendor_Image_Slot_1;
-    PSA_FWU_GPESlot_t   mManifestBuffer        = {};
-    size_t              mManifestBytesReceived  = 0;
-    size_t              mImageOffset            = 0; // offset for psa_fwu_write; starts at TI_FWU_MANIFEST_SIZE
-    bool                mFwuStartCalled         = false;
-    uint32_t            mLastProcessedImageOffset = 0; // track last successful offset to detect retransmissions
+    psa_fwu_component_t mStagingSlot   = Vendor_Image_Slot_1;
+    PSA_FWU_GPESlot_t mManifestBuffer  = {};
+    size_t mManifestBytesReceived      = 0;
+    size_t mImageOffset                = 0; // offset for psa_fwu_write; starts at TI_FWU_MANIFEST_SIZE
+    bool mFwuStartCalled               = false;
+    uint32_t mLastProcessedImageOffset = 0; // track last successful offset to detect retransmissions
 
     // Matter OTA header parser — consumed once per session
     OTAImageHeaderParser mHeaderParser;

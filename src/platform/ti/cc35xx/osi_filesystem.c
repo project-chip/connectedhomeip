@@ -35,7 +35,6 @@
 #include "ti/common/nv/nvocmp.h"
 #include "ti_flash_map_config.h"
 
-
 /*!
     \brief the below functions are needed for file management of the upper mac.
            currently only supported file is the WiFi part firmware bin file.
@@ -44,7 +43,7 @@
            those functions are redirected from fxxx to osi_fxxx in the linker command (--symbol_map=fread=osi_fread).
            if already have system that use fopen fclose fread etc. this file should not be compiled in.
 */
-#define ATTRIBUTE __attribute__ ((used))
+#define ATTRIBUTE __attribute__((used))
 #define NVID_BLE_OUR_SEC_OFFSET_IN_FLASH (0x1)
 #define NVID_BLE_PEER_SEC_OFFSET_IN_FLASH (0x2)
 #define NVID_BLE_CCCD_OFFSET_IN_FLASH (0x3)
@@ -54,11 +53,11 @@
 #define NVID_WLAN_FAST_CONNECT_OFFSET_IN_FLASH (0x6)
 
 #define GPE_MANIFEST_IMAGE_START_OFFSET (0xFFC)
-#define GPE_MANIFEST_INTEGRITY_LEN      (0x10)
-#define GPE_HEADER_MAGIC_NUM            (0x690c47c2)
-#define GPE_PROTECTED_TLV_MAGIC_NUM     (0x6908)
-#define CONF_BIN_TLV_TYPE               (0x00B2)
-#define GPE_MANIFEST_TLV_TYPE           (0x00A0)
+#define GPE_MANIFEST_INTEGRITY_LEN (0x10)
+#define GPE_HEADER_MAGIC_NUM (0x690c47c2)
+#define GPE_PROTECTED_TLV_MAGIC_NUM (0x6908)
+#define CONF_BIN_TLV_TYPE (0x00B2)
+#define GPE_MANIFEST_TLV_TYPE (0x00A0)
 
 typedef enum
 {
@@ -72,13 +71,13 @@ typedef enum
     OSI_FILE_WLAN_CONNECTION_POLICY,
     OSI_FILE_WLAN_PROFILE,
     OSI_FILE_WLAN_FAST_CONNECT,
-}osiInternalType_e;
+} osiInternalType_e;
 
 typedef struct
 {
     osiInternalType_e ftype;
-    void *ptr;
-}osiFileP_t;
+    void * ptr;
+} osiFileP_t;
 
 typedef struct
 {
@@ -115,20 +114,17 @@ typedef struct
     uint16_t itLen;
 } gpeTlvHeader_t;
 
-#define IS_OSI_FILE(osiFileType) ((osiFileType) == OSI_FILE_BLE_OUR_SEC || \
-                                    (osiFileType) == OSI_FILE_BLE_PEER_SEC || \
-                                    (osiFileType) == OSI_FILE_BLE_CCCD || \
-                                    (osiFileType) == OSI_FILE_WLAN_CONNECTION_POLICY || \
-                                    (osiFileType) == OSI_FILE_WLAN_PROFILE || \
-                                    (osiFileType) == OSI_FILE_WLAN_FAST_CONNECT)
+#define IS_OSI_FILE(osiFileType)                                                                                                   \
+    ((osiFileType) == OSI_FILE_BLE_OUR_SEC || (osiFileType) == OSI_FILE_BLE_PEER_SEC || (osiFileType) == OSI_FILE_BLE_CCCD ||      \
+     (osiFileType) == OSI_FILE_WLAN_CONNECTION_POLICY || (osiFileType) == OSI_FILE_WLAN_PROFILE ||                                 \
+     (osiFileType) == OSI_FILE_WLAN_FAST_CONNECT)
 
-XMEM_Handle        fwHandle;
-XMEM_Handle        confFileHandle;
-NVINTF_nvFuncts_t *nvFptrs  = NULL;
-uint32_t           Fwslot   = OSI_FLASH_CONNECTIVITY_FW_SLOT_1;
-uint32_t           FwGpeDataOffset = 0x101c;
-uint32_t           confGpeDataOffset = 0;
-
+XMEM_Handle fwHandle;
+XMEM_Handle confFileHandle;
+NVINTF_nvFuncts_t * nvFptrs = NULL;
+uint32_t Fwslot             = OSI_FLASH_CONNECTIVITY_FW_SLOT_1;
+uint32_t FwGpeDataOffset    = 0x101c;
+uint32_t confGpeDataOffset  = 0;
 
 /******************************************************************************
 
@@ -179,20 +175,17 @@ uint32_t           confGpeDataOffset = 0;
 
     RETURNS:     0 upon success, negative value otherwise.
 ******************************************************************************/
-int32_t getProtectedTlvManifestHdr(XMEM_Handle flashHandle,
-                                   gpeTlvManifestHeader_t *tlvManifestHdr,
-                                   uint32_t *hdrOffset)
+int32_t getProtectedTlvManifestHdr(XMEM_Handle flashHandle, gpeTlvManifestHeader_t * tlvManifestHdr, uint32_t * hdrOffset)
 {
-    int32_t ret = 0;
-    uint32_t offset = 0;
-    gpeTlvInfo_t tlvInfo = {0};
-    gpeManifestHeader_t gpeManifestHdr = {0};
+    int32_t ret                        = 0;
+    uint32_t offset                    = 0;
+    gpeTlvInfo_t tlvInfo               = { 0 };
+    gpeManifestHeader_t gpeManifestHdr = { 0 };
 
     /* The GPE Manifest starts at this address */
     offset = GPE_MANIFEST_IMAGE_START_OFFSET;
 
-    ret = XMEMWFF3_read(flashHandle, offset, &gpeManifestHdr,
-                        sizeof(gpeManifestHeader_t), 0);
+    ret = XMEMWFF3_read(flashHandle, offset, &gpeManifestHdr, sizeof(gpeManifestHeader_t), 0);
     if (ret < 0)
     {
         Report("\n\rERROR: Failed reading GPE manifest header");
@@ -202,8 +195,7 @@ int32_t getProtectedTlvManifestHdr(XMEM_Handle flashHandle,
     /* Goto protected TLV info struct */
     offset += gpeManifestHdr.ihHdrSize + gpeManifestHdr.ihImgSize;
 
-    ret = XMEMWFF3_read(flashHandle, offset, &tlvInfo,
-                        sizeof(gpeTlvInfo_t), 0);
+    ret = XMEMWFF3_read(flashHandle, offset, &tlvInfo, sizeof(gpeTlvInfo_t), 0);
     if (ret < 0)
     {
         Report("\n\rERROR: Failed reading GPE protected tlv info");
@@ -219,8 +211,7 @@ int32_t getProtectedTlvManifestHdr(XMEM_Handle flashHandle,
     /* Goto protected TLV manifest Header */
     offset += sizeof(gpeTlvInfo_t);
 
-    ret = XMEMWFF3_read(flashHandle, offset, tlvManifestHdr,
-                        sizeof(gpeTlvManifestHeader_t), 0);
+    ret = XMEMWFF3_read(flashHandle, offset, tlvManifestHdr, sizeof(gpeTlvManifestHeader_t), 0);
     if (ret < 0)
     {
         Report("\n\rERROR: Failed reading GPE tlv manifest header");
@@ -237,7 +228,6 @@ int32_t getProtectedTlvManifestHdr(XMEM_Handle flashHandle,
 
     return 0;
 }
-
 
 /******************************************************************************
 
@@ -304,17 +294,14 @@ int32_t getProtectedTlvManifestHdr(XMEM_Handle flashHandle,
 
     RETURNS:     0 upon success, negative value otherwise.
 ******************************************************************************/
-int32_t findTlvInTlvManifestTlv(XMEM_Handle flashHandle,
-                                uint32_t tlvManifestHdrOffset,
-                                gpeTlvManifestHeader_t *tlvManifestHdr,
-                                uint16_t requestedTlvType,
-                                uint32_t *requestedTlvOffset)
+int32_t findTlvInTlvManifestTlv(XMEM_Handle flashHandle, uint32_t tlvManifestHdrOffset, gpeTlvManifestHeader_t * tlvManifestHdr,
+                                uint16_t requestedTlvType, uint32_t * requestedTlvOffset)
 {
-    int32_t ret = 0;
-    uint16_t i = 0;
+    int32_t ret                = 0;
+    uint16_t i                 = 0;
     uint16_t protectedTlvCount = 0;
     uint32_t tlvStartOffset = 0, tableOffset = 0;
-    gpeTlvManifestTableLine_t manifestTableLine = {0};
+    gpeTlvManifestTableLine_t manifestTableLine = { 0 };
 
     /* Goto TLV records table lines */
     tableOffset = tlvManifestHdrOffset + sizeof(gpeTlvManifestHeader_t);
@@ -327,8 +314,7 @@ int32_t findTlvInTlvManifestTlv(XMEM_Handle flashHandle,
 
     for (i = 0; i < protectedTlvCount; i++)
     {
-        ret = XMEMWFF3_read(flashHandle, tableOffset, &manifestTableLine,
-                            sizeof(gpeTlvManifestTableLine_t), 0);
+        ret = XMEMWFF3_read(flashHandle, tableOffset, &manifestTableLine, sizeof(gpeTlvManifestTableLine_t), 0);
         if (ret < 0)
         {
             Report("\n\rERROR: Failed reading GPE tlv manifest table line");
@@ -340,8 +326,7 @@ int32_t findTlvInTlvManifestTlv(XMEM_Handle flashHandle,
             /* The requested TLV start at the end of the TLV record table,
              * in addition to the matching TLV record table line shift.
              */
-            *requestedTlvOffset = tlvStartOffset +
-                                  manifestTableLine.tlvTablePointerShift;
+            *requestedTlvOffset = tlvStartOffset + manifestTableLine.tlvTablePointerShift;
             return 0;
         }
 
@@ -366,26 +351,19 @@ int32_t findTlvInTlvManifestTlv(XMEM_Handle flashHandle,
 
     RETURNS:     0 upon success, negative value otherwise.
 ******************************************************************************/
-int32_t getProtectedTlvOffset(XMEM_Handle gpeFlashHandle,
-                              uint32_t *requestedTlvOffset,
-                              uint16_t requestedTlvType)
+int32_t getProtectedTlvOffset(XMEM_Handle gpeFlashHandle, uint32_t * requestedTlvOffset, uint16_t requestedTlvType)
 {
-    int32_t ret = 0;
-    uint32_t tlvManifestHdrOffset = 0;
-    gpeTlvManifestHeader_t tlvManifestHdr = {0};
+    int32_t ret                           = 0;
+    uint32_t tlvManifestHdrOffset         = 0;
+    gpeTlvManifestHeader_t tlvManifestHdr = { 0 };
 
-    ret = getProtectedTlvManifestHdr(gpeFlashHandle, &tlvManifestHdr,
-                                     &tlvManifestHdrOffset);
+    ret = getProtectedTlvManifestHdr(gpeFlashHandle, &tlvManifestHdr, &tlvManifestHdrOffset);
     if (ret < 0)
     {
         return ret;
     }
 
-    ret = findTlvInTlvManifestTlv(gpeFlashHandle,
-                                  tlvManifestHdrOffset,
-                                  &tlvManifestHdr,
-                                  requestedTlvType,
-                                  requestedTlvOffset);
+    ret = findTlvInTlvManifestTlv(gpeFlashHandle, tlvManifestHdrOffset, &tlvManifestHdr, requestedTlvType, requestedTlvOffset);
     if (ret < 0)
     {
         return ret;
@@ -407,12 +385,10 @@ int32_t getProtectedTlvOffset(XMEM_Handle gpeFlashHandle,
 ******************************************************************************/
 int32_t getConfContent(XMEM_Handle flashHandle)
 {
-    int32_t ret = 0;
+    int32_t ret            = 0;
     uint32_t confTlvOffset = 0;
 
-    ret = getProtectedTlvOffset(flashHandle,
-                                &confTlvOffset,
-                                CONF_BIN_TLV_TYPE);
+    ret = getProtectedTlvOffset(flashHandle, &confTlvOffset, CONF_BIN_TLV_TYPE);
     if (ret < 0)
     {
         return ret;
@@ -427,17 +403,16 @@ int32_t getConfContent(XMEM_Handle flashHandle)
     return ret;
 }
 
-
-int ATTRIBUTE osi_fset(osiFileSetType containerType, void *params)
+int ATTRIBUTE osi_fset(osiFileSetType containerType, void * params)
 {
-    if(containerType == OSI_FILESYSTEM_SET_CONNECTIVITY_FW_CONTAINER)
+    if (containerType == OSI_FILESYSTEM_SET_CONNECTIVITY_FW_CONTAINER)
     {
-        osiFlashFwSlot_e osiFlashFwSlot = *(osiFlashFwSlot_e *)params;
-        if(osiFlashFwSlot == OSI_FLASH_CONNECTIVITY_FW_SLOT_1)
+        osiFlashFwSlot_e osiFlashFwSlot = *(osiFlashFwSlot_e *) params;
+        if (osiFlashFwSlot == OSI_FLASH_CONNECTIVITY_FW_SLOT_1)
         {
             Fwslot = OSI_FLASH_CONNECTIVITY_FW_SLOT_1;
         }
-        else if(osiFlashFwSlot == OSI_FLASH_CONNECTIVITY_FW_SLOT_2)
+        else if (osiFlashFwSlot == OSI_FLASH_CONNECTIVITY_FW_SLOT_2)
         {
             Fwslot = OSI_FLASH_CONNECTIVITY_FW_SLOT_2;
         }
@@ -446,44 +421,45 @@ int ATTRIBUTE osi_fset(osiFileSetType containerType, void *params)
     return 0;
 }
 
-int ATTRIBUTE osi_fget(osiFileGetType containerType, void *params)
+int ATTRIBUTE osi_fget(osiFileGetType containerType, void * params)
 {
-    if(containerType == OSI_FILESYSTEM_GET_CONNECTIVITY_FW_CONTAINER)
+    if (containerType == OSI_FILESYSTEM_GET_CONNECTIVITY_FW_CONTAINER)
     {
-        osiFlashFwSlot_e *osiFlashFwSlot = (osiFlashFwSlot_e *)params;
-        *osiFlashFwSlot = Fwslot;
+        osiFlashFwSlot_e * osiFlashFwSlot = (osiFlashFwSlot_e *) params;
+        *osiFlashFwSlot                   = Fwslot;
     }
 
     return 0;
 }
 
-int ATTRIBUTE osi_fclose(FILE *_fp)
+int ATTRIBUTE osi_fclose(FILE * _fp)
 {
-    osiFileP_t *osiFile;
-    osiFile = (osiFileP_t *)_fp;
+    osiFileP_t * osiFile;
+    osiFile = (osiFileP_t *) _fp;
 
-    if(NULL == osiFile)
+    if (NULL == osiFile)
     {
         return 0;
     }
 
-    if ((osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_1) ||
-        (osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_2) ||
+    if ((osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_1) || (osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_2) ||
         (osiFile->ftype == OSI_FILE_CONF))
     {
-        XMEMWFF3_close((XMEM_Handle)osiFile->ptr);
+        XMEMWFF3_close((XMEM_Handle) osiFile->ptr);
     }
-    else if((osiFile->ftype == OSI_FILE_BLE_OUR_SEC) || (osiFile->ftype == OSI_FILE_BLE_PEER_SEC) || (osiFile->ftype == OSI_FILE_BLE_CCCD))
+    else if ((osiFile->ftype == OSI_FILE_BLE_OUR_SEC) || (osiFile->ftype == OSI_FILE_BLE_PEER_SEC) ||
+             (osiFile->ftype == OSI_FILE_BLE_CCCD))
     {
-        if(osiFile->ptr != NULL)
+        if (osiFile->ptr != NULL)
         {
-            nvFptrs->deleteItem((*(NVINTF_itemID_t *)osiFile->ptr));
+            nvFptrs->deleteItem((*(NVINTF_itemID_t *) osiFile->ptr));
             os_free(osiFile->ptr);
         }
     }
-    else if((osiFile->ftype == OSI_FILE_WLAN_FAST_CONNECT) || (osiFile->ftype == OSI_FILE_WLAN_CONNECTION_POLICY) || (osiFile->ftype == OSI_FILE_WLAN_PROFILE))
+    else if ((osiFile->ftype == OSI_FILE_WLAN_FAST_CONNECT) || (osiFile->ftype == OSI_FILE_WLAN_CONNECTION_POLICY) ||
+             (osiFile->ftype == OSI_FILE_WLAN_PROFILE))
     {
-        if(osiFile->ptr != NULL)
+        if (osiFile->ptr != NULL)
         {
             os_free(osiFile->ptr);
         }
@@ -492,13 +468,13 @@ int ATTRIBUTE osi_fclose(FILE *_fp)
     return 0;
 }
 
-FILE * ATTRIBUTE osi_fopen(const char *_fname, const char *_mode)
+FILE * ATTRIBUTE osi_fopen(const char * _fname, const char * _mode)
 {
-    osiFileP_t      *osiFile = NULL;
-    NVINTF_itemID_t *nvItem = NULL;
-    XMEM_Params      params;
+    osiFileP_t * osiFile     = NULL;
+    NVINTF_itemID_t * nvItem = NULL;
+    XMEM_Params params;
 
-    if(NULL == nvFptrs)
+    if (NULL == nvFptrs)
     {
         nvFptrs = os_malloc(sizeof(NVINTF_nvFuncts_t));
         NVOCMP_loadApiPtrs(nvFptrs);
@@ -509,142 +485,142 @@ FILE * ATTRIBUTE osi_fopen(const char *_fname, const char *_mode)
         }
     }
 
-    if(strcmp("rambtlr",_fname) == 0)
+    if (strcmp("rambtlr", _fname) == 0)
     {
-        osiFile = os_malloc(sizeof(osiFileP_t));
+        osiFile        = os_malloc(sizeof(osiFileP_t));
         osiFile->ftype = OSI_FILE_RAMBTLR;
-        osiFile->ptr = NULL;
-        return (FILE *)(osiFile);
+        osiFile->ptr   = NULL;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp("fw",_fname) == 0)
+    else if (strcmp("fw", _fname) == 0)
     {
         osiFile = os_malloc(sizeof(osiFileP_t));
-        if(Fwslot == OSI_FLASH_CONNECTIVITY_FW_SLOT_1)
+        if (Fwslot == OSI_FLASH_CONNECTIVITY_FW_SLOT_1)
         {
-            osiFile->ftype = OSI_FILE_CONNECTIVITY_FW_SLOT_1;
-            params.regionBase =  wifi_connectivity_physical_slot_1_address;
+            osiFile->ftype         = OSI_FILE_CONNECTIVITY_FW_SLOT_1;
+            params.regionBase      = wifi_connectivity_physical_slot_1_address;
             params.regionStartAddr = wifi_connectivity_logical_slot_1_address;
-            params.regionSize = wifi_connectivity_slot_1_region_size;
-            params.deviceNum = 0;
-            fwHandle = XMEMWFF3_open(&params);
+            params.regionSize      = wifi_connectivity_slot_1_region_size;
+            params.deviceNum       = 0;
+            fwHandle               = XMEMWFF3_open(&params);
         }
-        else if(Fwslot == OSI_FLASH_CONNECTIVITY_FW_SLOT_2)
+        else if (Fwslot == OSI_FLASH_CONNECTIVITY_FW_SLOT_2)
         {
-            osiFile->ftype = OSI_FILE_CONNECTIVITY_FW_SLOT_2;
-            params.regionBase =  wifi_connectivity_physical_slot_2_address;
+            osiFile->ftype         = OSI_FILE_CONNECTIVITY_FW_SLOT_2;
+            params.regionBase      = wifi_connectivity_physical_slot_2_address;
             params.regionStartAddr = wifi_connectivity_logical_slot_2_address;
-            params.regionSize = wifi_connectivity_slot_2_region_size;
-            params.deviceNum = 0;
-            fwHandle = XMEMWFF3_open(&params);
+            params.regionSize      = wifi_connectivity_slot_2_region_size;
+            params.deviceNum       = 0;
+            fwHandle               = XMEMWFF3_open(&params);
         }
-        osiFile->ptr = (void *)fwHandle;
-        return (FILE *)(osiFile);
+        osiFile->ptr = (void *) fwHandle;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp("cc35xx-conf",_fname) == 0)
+    else if (strcmp("cc35xx-conf", _fname) == 0)
     {
         osiFile = os_malloc(sizeof(osiFileP_t));
         if (!osiFile)
         {
-            return (FILE *)(NULL);
+            return (FILE *) (NULL);
         }
         osiFile->ftype = OSI_FILE_CONF;
 
-        params.regionBase =  vendor_image_physical_slot_1_address;
+        params.regionBase      = vendor_image_physical_slot_1_address;
         params.regionStartAddr = vendor_image_logical_slot_1_address;
-        params.regionSize = vendor_image_slot_1_region_size;
-        params.deviceNum = 0;
+        params.regionSize      = vendor_image_slot_1_region_size;
+        params.deviceNum       = 0;
 
         confFileHandle = XMEMWFF3_open(&params);
         if (confFileHandle == NULL)
         {
             os_free(osiFile);
-            return (FILE *)NULL;
+            return (FILE *) NULL;
         }
 
         if (getConfContent(confFileHandle) < 0)
         {
             XMEMWFF3_close(confFileHandle);
             os_free(osiFile);
-            return (FILE *)NULL;
+            return (FILE *) NULL;
         }
 
-        osiFile->ptr = (void *)confFileHandle;
-        return (FILE *)(osiFile);
+        osiFile->ptr = (void *) confFileHandle;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp("our_sec",_fname) == 0)
+    else if (strcmp("our_sec", _fname) == 0)
     {
-        osiFile = os_malloc(sizeof(osiFileP_t));
-        nvItem = os_malloc(sizeof(NVINTF_itemID_t));
-        osiFile->ftype = OSI_FILE_BLE_OUR_SEC;
-        nvItem->itemID = NVID_BLE_OUR_SEC_OFFSET_IN_FLASH;
+        osiFile          = os_malloc(sizeof(osiFileP_t));
+        nvItem           = os_malloc(sizeof(NVINTF_itemID_t));
+        osiFile->ftype   = OSI_FILE_BLE_OUR_SEC;
+        nvItem->itemID   = NVID_BLE_OUR_SEC_OFFSET_IN_FLASH;
         nvItem->systemID = NVINTF_SYSID_BLE;
-        nvItem->subID = 0;
-        osiFile->ptr = nvItem;
-        return (FILE *)(osiFile);
+        nvItem->subID    = 0;
+        osiFile->ptr     = nvItem;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp("peer_sec",_fname) == 0)
+    else if (strcmp("peer_sec", _fname) == 0)
     {
-        osiFile = os_malloc(sizeof(osiFileP_t));
-        nvItem = os_malloc(sizeof(NVINTF_itemID_t));
-        osiFile->ftype = OSI_FILE_BLE_PEER_SEC;
-        nvItem->itemID = NVID_BLE_PEER_SEC_OFFSET_IN_FLASH;
+        osiFile          = os_malloc(sizeof(osiFileP_t));
+        nvItem           = os_malloc(sizeof(NVINTF_itemID_t));
+        osiFile->ftype   = OSI_FILE_BLE_PEER_SEC;
+        nvItem->itemID   = NVID_BLE_PEER_SEC_OFFSET_IN_FLASH;
         nvItem->systemID = NVINTF_SYSID_BLE;
-        nvItem->subID = 0;
-        osiFile->ptr = nvItem;
-        return (FILE *)(osiFile);
+        nvItem->subID    = 0;
+        osiFile->ptr     = nvItem;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp("cccd", _fname) == 0)
+    else if (strcmp("cccd", _fname) == 0)
     {
-        osiFile = os_malloc(sizeof(osiFileP_t));
-        nvItem = os_malloc(sizeof(NVINTF_itemID_t));
-        osiFile->ftype = OSI_FILE_BLE_CCCD;
-        nvItem->itemID = NVID_BLE_CCCD_OFFSET_IN_FLASH;
+        osiFile          = os_malloc(sizeof(osiFileP_t));
+        nvItem           = os_malloc(sizeof(NVINTF_itemID_t));
+        osiFile->ftype   = OSI_FILE_BLE_CCCD;
+        nvItem->itemID   = NVID_BLE_CCCD_OFFSET_IN_FLASH;
         nvItem->systemID = NVINTF_SYSID_BLE;
-        nvItem->subID = 0;
-        osiFile->ptr = nvItem;
-        return (FILE *)(osiFile);
+        nvItem->subID    = 0;
+        osiFile->ptr     = nvItem;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp("conn_p", _fname) == 0)
+    else if (strcmp("conn_p", _fname) == 0)
     {
-        osiFile = os_malloc(sizeof(osiFileP_t));
-        nvItem = os_malloc(sizeof(NVINTF_itemID_t));
-        osiFile->ftype = OSI_FILE_WLAN_CONNECTION_POLICY;
-        nvItem->itemID = NVID_WLAN_CONNECTION_POLICY_OFFSET_IN_FLASH;
+        osiFile          = os_malloc(sizeof(osiFileP_t));
+        nvItem           = os_malloc(sizeof(NVINTF_itemID_t));
+        osiFile->ftype   = OSI_FILE_WLAN_CONNECTION_POLICY;
+        nvItem->itemID   = NVID_WLAN_CONNECTION_POLICY_OFFSET_IN_FLASH;
         nvItem->systemID = NVINTF_SYSID_WIFI;
-        nvItem->subID = 0;
-        osiFile->ptr = nvItem;
-        return (FILE *)(osiFile);
+        nvItem->subID    = 0;
+        osiFile->ptr     = nvItem;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp("profiles", _fname) == 0)
+    else if (strcmp("profiles", _fname) == 0)
     {
-        osiFile = os_malloc(sizeof(osiFileP_t));
-        nvItem = os_malloc(sizeof(NVINTF_itemID_t));
-        osiFile->ftype = OSI_FILE_WLAN_PROFILE;
-        nvItem->itemID = NVID_WLAN_PROFILES_OFFSET_IN_FLASH;
+        osiFile          = os_malloc(sizeof(osiFileP_t));
+        nvItem           = os_malloc(sizeof(NVINTF_itemID_t));
+        osiFile->ftype   = OSI_FILE_WLAN_PROFILE;
+        nvItem->itemID   = NVID_WLAN_PROFILES_OFFSET_IN_FLASH;
         nvItem->systemID = NVINTF_SYSID_WIFI;
-        nvItem->subID = 0;
-        osiFile->ptr = nvItem;
-        return (FILE *)(osiFile);
+        nvItem->subID    = 0;
+        osiFile->ptr     = nvItem;
+        return (FILE *) (osiFile);
     }
-    else if(strcmp(".fast", _fname) == 0)
+    else if (strcmp(".fast", _fname) == 0)
     {
-        osiFile = os_malloc(sizeof(osiFileP_t));
-        nvItem = os_malloc(sizeof(NVINTF_itemID_t));
-        osiFile->ftype = OSI_FILE_WLAN_FAST_CONNECT;
-        nvItem->itemID = NVID_WLAN_FAST_CONNECT_OFFSET_IN_FLASH;
+        osiFile          = os_malloc(sizeof(osiFileP_t));
+        nvItem           = os_malloc(sizeof(NVINTF_itemID_t));
+        osiFile->ftype   = OSI_FILE_WLAN_FAST_CONNECT;
+        nvItem->itemID   = NVID_WLAN_FAST_CONNECT_OFFSET_IN_FLASH;
         nvItem->systemID = NVINTF_SYSID_WIFI;
-        nvItem->subID = 0;
-        osiFile->ptr = nvItem;
-        return (FILE *)(osiFile);
+        nvItem->subID    = 0;
+        osiFile->ptr     = nvItem;
+        return (FILE *) (osiFile);
     }
 
-    return (FILE *)(NULL);
+    return (FILE *) (NULL);
 }
 
-size_t ATTRIBUTE osi_fread(void *_ptr, size_t len, size_t offset, FILE *_fp)
+size_t ATTRIBUTE osi_fread(void * _ptr, size_t len, size_t offset, FILE * _fp)
 {
-    osiFileP_t *osiFile;
-    osiFile = (osiFileP_t *)_fp;
+    osiFileP_t * osiFile;
+    osiFile     = (osiFileP_t *) _fp;
     int16_t ret = 0;
 
     if (NULL == osiFile)
@@ -654,27 +630,22 @@ size_t ATTRIBUTE osi_fread(void *_ptr, size_t len, size_t offset, FILE *_fp)
 
     if (osiFile->ftype == OSI_FILE_RAMBTLR)
     {
-        memcpy(_ptr,(void *)((uint32_t)(osiFile->ptr) + offset),len);
+        memcpy(_ptr, (void *) ((uint32_t) (osiFile->ptr) + offset), len);
         return len;
     }
     else if (osiFile->ftype == OSI_FILE_CONF)
     {
-        ret = XMEMWFF3_read((XMEM_Handle )osiFile->ptr,
-                            confGpeDataOffset + offset,
-                            (void*)_ptr, len, 0);
+        ret = XMEMWFF3_read((XMEM_Handle) osiFile->ptr, confGpeDataOffset + offset, (void *) _ptr, len, 0);
         if (ret < 0)
         {
             return 0;
         }
         return len;
     }
-    else if ((osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_1) ||
-             (osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_2))
+    else if ((osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_1) || (osiFile->ftype == OSI_FILE_CONNECTIVITY_FW_SLOT_2))
     {
 
-        ret = XMEMWFF3_read((XMEM_Handle )osiFile->ptr,
-                            FwGpeDataOffset + offset,
-                            (void*)_ptr, len, 0);
+        ret = XMEMWFF3_read((XMEM_Handle) osiFile->ptr, FwGpeDataOffset + offset, (void *) _ptr, len, 0);
         if (ret < 0)
         {
             return 0;
@@ -683,7 +654,7 @@ size_t ATTRIBUTE osi_fread(void *_ptr, size_t len, size_t offset, FILE *_fp)
     }
     else if (IS_OSI_FILE(osiFile->ftype))
     {
-        if (nvFptrs->readItem((*(NVINTF_itemID_t *)osiFile->ptr), 0, len, _ptr) == 0)
+        if (nvFptrs->readItem((*(NVINTF_itemID_t *) osiFile->ptr), 0, len, _ptr) == 0)
         {
             return (len);
         }
@@ -696,20 +667,20 @@ size_t ATTRIBUTE osi_fread(void *_ptr, size_t len, size_t offset, FILE *_fp)
     return 0;
 }
 
-size_t osi_fwrite(const void *_ptr, size_t _size, size_t _count, FILE *_fp)
+size_t osi_fwrite(const void * _ptr, size_t _size, size_t _count, FILE * _fp)
 {
-    osiFileP_t *osiFile;
-    osiFile = (osiFileP_t *)_fp;
+    osiFileP_t * osiFile;
+    osiFile = (osiFileP_t *) _fp;
 
-    if(NULL == osiFile)
+    if (NULL == osiFile)
     {
         return 0;
     }
 
-    if(IS_OSI_FILE(osiFile->ftype))
+    if (IS_OSI_FILE(osiFile->ftype))
     {
-        nvFptrs->deleteItem((*(NVINTF_itemID_t *)osiFile->ptr));
-        if(nvFptrs->writeItem((*(NVINTF_itemID_t *)osiFile->ptr), _size, (void *)_ptr) == 0)
+        nvFptrs->deleteItem((*(NVINTF_itemID_t *) osiFile->ptr));
+        if (nvFptrs->writeItem((*(NVINTF_itemID_t *) osiFile->ptr), _size, (void *) _ptr) == 0)
         {
             return (_size);
         }
@@ -722,19 +693,19 @@ size_t osi_fwrite(const void *_ptr, size_t _size, size_t _count, FILE *_fp)
     return 0;
 }
 
-int osi_fremove(FILE *_fp)
+int osi_fremove(FILE * _fp)
 {
-    osiFileP_t *osiFile;
-    osiFile = (osiFileP_t *)_fp;
+    osiFileP_t * osiFile;
+    osiFile = (osiFileP_t *) _fp;
 
-    if(NULL == osiFile)
+    if (NULL == osiFile)
     {
         return -1;
     }
 
-    if(osiFile->ftype == OSI_FILE_WLAN_FAST_CONNECT)
+    if (osiFile->ftype == OSI_FILE_WLAN_FAST_CONNECT)
     {
-        if(nvFptrs->deleteItem((*(NVINTF_itemID_t *)osiFile->ptr)) == 0)
+        if (nvFptrs->deleteItem((*(NVINTF_itemID_t *) osiFile->ptr)) == 0)
         {
             return 0;
         }
@@ -745,7 +716,6 @@ int osi_fremove(FILE *_fp)
     }
 
     return 0;
-
 }
 
 /*!

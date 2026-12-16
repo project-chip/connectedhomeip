@@ -14,22 +14,39 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-extern "C" void assert(int condition) {
-    if(condition == 0){
-        for(;;);
+extern "C" void assert(int condition)
+{
+    if (condition == 0)
+    {
+        for (;;)
+            ;
     }
 }
 
-
-extern "C" void ASSERT_GENERAL(int condition) {
-    if(condition == 0){
-        for(;;);
+extern "C" void ASSERT_GENERAL(int condition)
+{
+    if (condition == 0)
+    {
+        for (;;)
+            ;
     }
 }
 
-extern "C" void hostapd_parse_ip_addr(void){ for(;;);}
-extern "C" void _link(void){ for(;;);}
-extern "C" void _unlink(void){ for(;;);}
+extern "C" void hostapd_parse_ip_addr(void)
+{
+    for (;;)
+        ;
+}
+extern "C" void _link(void)
+{
+    for (;;)
+        ;
+}
+extern "C" void _unlink(void)
+{
+    for (;;)
+        ;
+}
 
 /* See Project CHIP LICENSE file for licensing information. */
 
@@ -46,10 +63,10 @@ extern "C" void _unlink(void){ for(;;);}
 
 #include <ti/drivers/UART2.h>
 
-#include <stdio.h>
 #include <FreeRTOS.h>
-#include <task.h>
 #include <semphr.h>
+#include <stdio.h>
+#include <task.h>
 
 #define LOGGING_UART_BAUD_RATE 115200
 
@@ -177,7 +194,7 @@ extern "C" void cc35xxLog(const char * msg, ...)
     va_end(v);
 }
 
-extern "C" int Report(const char *pcFormat,...)
+extern "C" int Report(const char * pcFormat, ...)
 {
     va_list v;
 

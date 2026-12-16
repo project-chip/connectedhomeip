@@ -30,15 +30,14 @@
  * EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 #include "FreeRTOS.h"
-#include <stdlib.h>
-#include <osi_kernel.h>
-#include "ti/drivers/dpl/SemaphoreP.h"
-#include "ti/drivers/dpl/TaskP.h"
-#include "ti/drivers/dpl/MutexP.h"
-#include "ti/drivers/dpl/MessageQueueP.h"
 #include "ti/drivers/dpl/ClockP.h"
 #include "ti/drivers/dpl/HwiP.h"
-
+#include "ti/drivers/dpl/MessageQueueP.h"
+#include "ti/drivers/dpl/MutexP.h"
+#include "ti/drivers/dpl/SemaphoreP.h"
+#include "ti/drivers/dpl/TaskP.h"
+#include <osi_kernel.h>
+#include <stdlib.h>
 
 /*******************************************************************************
 
@@ -51,19 +50,17 @@
 /* System tick period in microseconds */
 #define TICK_PERIOD_MS (1000 / configTICK_RATE_HZ)
 
-
-
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
 heap_debug_t heapdebug[HEAP_DBG_SIZE];
 heap_debug_vport_t heapDebugVport[HEAP_DBG_VPORT_SIZE];
-uint32_t dbg_offset = 0;
-uint32_t dbg_vport_offset = 0;
+uint32_t dbg_offset         = 0;
+uint32_t dbg_vport_offset   = 0;
 uint32_t heapDbg_alloc_fail = 0;
 int64_t heapDbg_total_alloc = 0;
 #endif
 
 // ClockP tick period, in microseconds convert to mSEC
-#define ClockP_TICK_PERIOD_MS      ( ClockP_getSystemTickPeriod() * 1000 )
+#define ClockP_TICK_PERIOD_MS (ClockP_getSystemTickPeriod() * 1000)
 
 /*******************************************************************************
 
@@ -96,13 +93,11 @@ uint32_t mSEC_TO_TICK(uint32_t mSec)
     \warning
 */
 
-
 /*******************************************************************************
 
     Critical section
 
 ********************************************************************************/
-
 
 /*!
     \brief  This function use to entering into critical section. It is provide a basic critical section implementation that works
@@ -116,7 +111,7 @@ uint32_t osi_EnterCritical(void)
 {
     uint32_t ulKey;
 
-    ulKey = (uint32_t)HwiP_disable();
+    ulKey = (uint32_t) HwiP_disable();
     TaskP_disableScheduler();
     return ulKey;
 }
@@ -131,12 +126,10 @@ uint32_t osi_EnterCritical(void)
 uint32_t osi_ExitCritical(uint32_t ulKey)
 {
 
-    TaskP_restoreScheduler((uintptr_t)ulKey);
-    HwiP_restore((uintptr_t)ulKey);
+    TaskP_restoreScheduler((uintptr_t) ulKey);
+    HwiP_restore((uintptr_t) ulKey);
     return 0;
-
 }
-
 
 /*******************************************************************************
 
@@ -144,32 +137,31 @@ uint32_t osi_ExitCritical(uint32_t ulKey)
 
 ********************************************************************************/
 
-
 /*!
-	\brief 	This function creates a sync object
+        \brief 	This function creates a sync object
 
-	The sync object is used for synchronization between different thread or ISR and
-	a thread.
+        The sync object is used for synchronization between different thread or ISR and
+        a thread.
 
-	\param	pSyncObj	-	pointer to the sync object control block
+        \param	pSyncObj	-	pointer to the sync object control block
 
-	\return upon successful creation the function should return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful creation the function should return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_SyncObjCreate(OsiSyncObj_t* pSyncObj)
+OsiReturnVal_e osi_SyncObjCreate(OsiSyncObj_t * pSyncObj)
 {
-    //Check for NULL
-    if(NULL == pSyncObj)
+    // Check for NULL
+    if (NULL == pSyncObj)
     {
         return OSI_INVALID_PARAMS;
     }
-    SemaphoreP_Handle *pl_SyncObj = (SemaphoreP_Handle *)pSyncObj;
+    SemaphoreP_Handle * pl_SyncObj = (SemaphoreP_Handle *) pSyncObj;
 
     *pl_SyncObj = SemaphoreP_createBinary(0);
 
-    if((SemaphoreP_Handle)(*pl_SyncObj) != NULL)
+    if ((SemaphoreP_Handle) (*pl_SyncObj) != NULL)
     {
         return OSI_OK;
     }
@@ -180,102 +172,103 @@ OsiReturnVal_e osi_SyncObjCreate(OsiSyncObj_t* pSyncObj)
 }
 
 /*!
-	\brief 	This function deletes a sync object
+        \brief 	This function deletes a sync object
 
-	\param	pSyncObj	-	pointer to the sync object control block
+        \param	pSyncObj	-	pointer to the sync object control block
 
-	\return upon successful deletion the function should return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful deletion the function should return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_SyncObjDelete(OsiSyncObj_t* pSyncObj)
+OsiReturnVal_e osi_SyncObjDelete(OsiSyncObj_t * pSyncObj)
 {
-	//Check for NULL
-	if(NULL == pSyncObj)
-	{
-		return OSI_INVALID_PARAMS;
-	}
+    // Check for NULL
+    if (NULL == pSyncObj)
+    {
+        return OSI_INVALID_PARAMS;
+    }
 
-    SemaphoreP_Handle *pl_SyncObj = (SemaphoreP_Handle *)pSyncObj;
+    SemaphoreP_Handle * pl_SyncObj = (SemaphoreP_Handle *) pSyncObj;
 
     SemaphoreP_delete(*pl_SyncObj);
     return OSI_OK;
 }
 
 /*!
-	\brief 		This function generates a sync signal for the object.
+        \brief 		This function generates a sync signal for the object.
 
-	All suspended threads waiting on this sync object are resumed
+        All suspended threads waiting on this sync object are resumed
 
-	\param		pSyncObj	-	pointer to the sync object control block
+        \param		pSyncObj	-	pointer to the sync object control block
 
-	\return 	upon successful signaling the function should return 0
-				Otherwise, a negative value indicating the error code shall be returned
-	\note		the function could be called from ISR context
-	\warning
+        \return 	upon successful signaling the function should return 0
+                                Otherwise, a negative value indicating the error code shall be returned
+        \note		the function could be called from ISR context
+        \warning
 */
-OsiReturnVal_e osi_SyncObjSignal(OsiSyncObj_t* pSyncObj)
+OsiReturnVal_e osi_SyncObjSignal(OsiSyncObj_t * pSyncObj)
 {
-	//Check for NULL
-	if(NULL == pSyncObj)
-	{
-		return OSI_INVALID_PARAMS;
-	}
+    // Check for NULL
+    if (NULL == pSyncObj)
+    {
+        return OSI_INVALID_PARAMS;
+    }
 
-    SemaphoreP_Handle *pl_SyncObj = (SemaphoreP_Handle *)pSyncObj;
-    SemaphoreP_post( *pl_SyncObj );
+    SemaphoreP_Handle * pl_SyncObj = (SemaphoreP_Handle *) pSyncObj;
+    SemaphoreP_post(*pl_SyncObj);
 
     return OSI_OK;
 }
 /*!
-	\brief 		This function generates a sync signal for the object
-				from ISR context.
+        \brief 		This function generates a sync signal for the object
+                                from ISR context.
 
-	All suspended threads waiting on this sync object are resumed
+        All suspended threads waiting on this sync object are resumed
 
-	\param		pSyncObj	-	pointer to the sync object control block
+        \param		pSyncObj	-	pointer to the sync object control block
 
-	\return 	upon successful signalling the function should return 0
-				Otherwise, a negative value indicating the error code shall be returned
-	\note		the function is called from ISR context
-	\warning
+        \return 	upon successful signalling the function should return 0
+                                Otherwise, a negative value indicating the error code shall be returned
+        \note		the function is called from ISR context
+        \warning
 */
-OsiReturnVal_e osi_SyncObjSignalFromISR(OsiSyncObj_t* pSyncObj)
+OsiReturnVal_e osi_SyncObjSignalFromISR(OsiSyncObj_t * pSyncObj)
 {
 
-   return osi_SyncObjSignal(pSyncObj);
+    return osi_SyncObjSignal(pSyncObj);
 }
 
 /*!
-	\brief 	This function waits for a sync signal of the specific sync object
+        \brief 	This function waits for a sync signal of the specific sync object
 
-	\param	pSyncObj	-	pointer to the sync object control block
-	\param	Timeout		-	numeric value specifies the maximum number of mSec to
-							stay suspended while waiting for the sync signal
-							Currently, the simple link driver uses only two values:
-								- OSI_WAIT_FOREVER
-								- OSI_NO_WAIT
+        \param	pSyncObj	-	pointer to the sync object control block
+        \param	Timeout		-	numeric value specifies the maximum number of mSec to
+                                                        stay suspended while waiting for the sync signal
+                                                        Currently, the simple link driver uses only two values:
+                                                                - OSI_WAIT_FOREVER
+                                                                - OSI_NO_WAIT
 
-	\return upon successful reception of the signal within the timeout window return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful reception of the signal within the timeout window return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_SyncObjWait(OsiSyncObj_t* pSyncObj , OsiTime_t Timeout)
+OsiReturnVal_e osi_SyncObjWait(OsiSyncObj_t * pSyncObj, OsiTime_t Timeout)
 {
 
-	if(NULL == pSyncObj)
-	{
-		return OSI_INVALID_PARAMS;
-	}
-	//converting to ClockP Ticks
-    if(Timeout != OSI_WAIT_FOREVER){
+    if (NULL == pSyncObj)
+    {
+        return OSI_INVALID_PARAMS;
+    }
+    // converting to ClockP Ticks
+    if (Timeout != OSI_WAIT_FOREVER)
+    {
         Timeout = (Timeout * 1000) / ClockP_getSystemTickPeriod();
     }
 
-    SemaphoreP_Handle *pl_SyncObj = (SemaphoreP_Handle *)pSyncObj;
-    if(SemaphoreP_OK == SemaphoreP_pend(*pl_SyncObj, (uint32_t)Timeout))
+    SemaphoreP_Handle * pl_SyncObj = (SemaphoreP_Handle *) pSyncObj;
+    if (SemaphoreP_OK == SemaphoreP_pend(*pl_SyncObj, (uint32_t) Timeout))
     {
         return OSI_OK;
     }
@@ -286,24 +279,24 @@ OsiReturnVal_e osi_SyncObjWait(OsiSyncObj_t* pSyncObj , OsiTime_t Timeout)
 }
 
 /*!
-	\brief 	This function clears a sync object
+        \brief 	This function clears a sync object
 
-	\param	pSyncObj	-	pointer to the sync object control block
+        \param	pSyncObj	-	pointer to the sync object control block
 
-	\return upon successful clearing the function should return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful clearing the function should return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_SyncObjClear(OsiSyncObj_t* pSyncObj)
+OsiReturnVal_e osi_SyncObjClear(OsiSyncObj_t * pSyncObj)
 {
-	//Check for NULL
-	if(NULL == pSyncObj)
-	{
-		return OSI_INVALID_PARAMS;
-	}
+    // Check for NULL
+    if (NULL == pSyncObj)
+    {
+        return OSI_INVALID_PARAMS;
+    }
 
-    if (OSI_OK == osi_SyncObjWait(pSyncObj,0) )
+    if (OSI_OK == osi_SyncObjWait(pSyncObj, 0))
     {
         return OSI_OK;
     }
@@ -312,8 +305,6 @@ OsiReturnVal_e osi_SyncObjClear(OsiSyncObj_t* pSyncObj)
         return OSI_OPERATION_FAILED;
     }
 }
-
-
 
 /*******************************************************************************
 
@@ -321,30 +312,30 @@ OsiReturnVal_e osi_SyncObjClear(OsiSyncObj_t* pSyncObj)
 
 ********************************************************************************/
 /*!
-	\brief 	This function creates a locking object.
+        \brief 	This function creates a locking object.
 
-	The locking object is used for protecting a shared resources between different
-	threads. Allow only one thread to access a section of code at a time.
+        The locking object is used for protecting a shared resources between different
+        threads. Allow only one thread to access a section of code at a time.
 
-	\param	pLockObj	-	pointer to the locking object control block
+        \param	pLockObj	-	pointer to the locking object control block
 
-	\return upon successful creation the function should return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful creation the function should return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_LockObjCreate(OsiLockObj_t*  pLockObj)
+OsiReturnVal_e osi_LockObjCreate(OsiLockObj_t * pLockObj)
 {
-    //Check for NULL
-    if(NULL == pLockObj)
+    // Check for NULL
+    if (NULL == pLockObj)
     {
-            return OSI_INVALID_PARAMS;
+        return OSI_INVALID_PARAMS;
     }
     MutexP_Params params;
     params.callback = NULL;
 
-    *pLockObj = (OsiLockObj_t)MutexP_create(&params);
-    if(*pLockObj != NULL)
+    *pLockObj = (OsiLockObj_t) MutexP_create(&params);
+    if (*pLockObj != NULL)
     {
         return OSI_OK;
     }
@@ -354,59 +345,58 @@ OsiReturnVal_e osi_LockObjCreate(OsiLockObj_t*  pLockObj)
     }
 }
 
-
-
 /*!
-	\brief 	This function deletes a locking object.
+        \brief 	This function deletes a locking object.
 
-	\param	pLockObj	-	pointer to the locking object control block
+        \param	pLockObj	-	pointer to the locking object control block
 
-	\return upon successful deletion the function should return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful deletion the function should return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_LockObjDelete(OsiLockObj_t* pLockObj)
+OsiReturnVal_e osi_LockObjDelete(OsiLockObj_t * pLockObj)
 {
-    SemaphoreP_Handle *pl_LockObj = (SemaphoreP_Handle *)pLockObj;
+    SemaphoreP_Handle * pl_LockObj = (SemaphoreP_Handle *) pLockObj;
 
-    SemaphoreP_delete(*pl_LockObj );
+    SemaphoreP_delete(*pl_LockObj);
     return OSI_OK;
 }
 
 /*!
-	\brief 	This function locks a locking object.
+        \brief 	This function locks a locking object.
 
-	All other threads that call this function before this thread calls
-	the osi_LockObjUnlock would be suspended
+        All other threads that call this function before this thread calls
+        the osi_LockObjUnlock would be suspended
 
-	\param	pLockObj	-	pointer to the locking object control block
-	\param	Timeout		-	numeric value specifies the maximum number of mSec to
-							stay suspended while waiting for the locking object
-							Currently, the simple link driver uses only two values:
-								- OSI_WAIT_FOREVER
-								- OSI_NO_WAIT
+        \param	pLockObj	-	pointer to the locking object control block
+        \param	Timeout		-	numeric value specifies the maximum number of mSec to
+                                                        stay suspended while waiting for the locking object
+                                                        Currently, the simple link driver uses only two values:
+                                                                - OSI_WAIT_FOREVER
+                                                                - OSI_NO_WAIT
 
 
-	\return upon successful reception of the locking object the function should return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful reception of the locking object the function should return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_LockObjLock(OsiLockObj_t* pLockObj , OsiTime_t Timeout)
+OsiReturnVal_e osi_LockObjLock(OsiLockObj_t * pLockObj, OsiTime_t Timeout)
 {
-    //Check for NULL
-    if(NULL == pLockObj)
+    // Check for NULL
+    if (NULL == pLockObj)
     {
-            return OSI_INVALID_PARAMS;
+        return OSI_INVALID_PARAMS;
     }
-    //converting to ClockP Ticks
-    if(Timeout != OSI_WAIT_FOREVER){
+    // converting to ClockP Ticks
+    if (Timeout != OSI_WAIT_FOREVER)
+    {
         Timeout = (Timeout * 1000) / ClockP_getSystemTickPeriod();
     }
 
-    SemaphoreP_Handle *pl_LockObj = (SemaphoreP_Handle *)pLockObj;
-    if(SemaphoreP_OK == SemaphoreP_pend(*pl_LockObj, (uint32_t)Timeout))
+    SemaphoreP_Handle * pl_LockObj = (SemaphoreP_Handle *) pLockObj;
+    if (SemaphoreP_OK == SemaphoreP_pend(*pl_LockObj, (uint32_t) Timeout))
     {
         return OSI_OK;
     }
@@ -417,27 +407,27 @@ OsiReturnVal_e osi_LockObjLock(OsiLockObj_t* pLockObj , OsiTime_t Timeout)
 }
 
 /*!
-	\brief 	This function unlock a locking object.
+        \brief 	This function unlock a locking object.
 
-	\param	pLockObj	-	pointer to the locking object control block
+        \param	pLockObj	-	pointer to the locking object control block
 
-	\return upon successful unlocking the function should return 0
-			Otherwise, a negative value indicating the error code shall be returned
-	\note
-	\warning
+        \return upon successful unlocking the function should return 0
+                        Otherwise, a negative value indicating the error code shall be returned
+        \note
+        \warning
 */
-OsiReturnVal_e osi_LockObjUnlock(OsiLockObj_t* pLockObj)
+OsiReturnVal_e osi_LockObjUnlock(OsiLockObj_t * pLockObj)
 {
-	//Check for NULL
-	if(NULL == pLockObj)
-	{
-		return OSI_INVALID_PARAMS;
-	}
-	//Release Semaphore
-    SemaphoreP_Handle *pl_LockObj = (SemaphoreP_Handle *)pLockObj;
-    SemaphoreP_post( *pl_LockObj );
+    // Check for NULL
+    if (NULL == pLockObj)
+    {
+        return OSI_INVALID_PARAMS;
+    }
+    // Release Semaphore
+    SemaphoreP_Handle * pl_LockObj = (SemaphoreP_Handle *) pLockObj;
+    SemaphoreP_post(*pl_LockObj);
 
-   return OSI_OK;
+    return OSI_OK;
 }
 
 /*******************************************************************************
@@ -446,39 +436,36 @@ OsiReturnVal_e osi_LockObjUnlock(OsiLockObj_t* pLockObj)
 
 ********************************************************************************/
 /*!
-	\brief 	This function is used to create the MsgQ
+        \brief 	This function is used to create the MsgQ
 
-	\param	pMsgQ	-	pointer to the message queue
-	\param	pMsgQName	-	msg queue name
-	\param	MsgSize	-	size of message on the queue
-	\param	MaxMsgs	-	max. number of msgs that the queue can hold
+        \param	pMsgQ	-	pointer to the message queue
+        \param	pMsgQName	-	msg queue name
+        \param	MsgSize	-	size of message on the queue
+        \param	MaxMsgs	-	max. number of msgs that the queue can hold
 
-	\return - OsiReturnVal_e
-	\note
-	\warning
+        \return - OsiReturnVal_e
+        \note
+        \warning
 */
-OsiReturnVal_e osi_MsgQCreate(OsiMsgQ_t*         pMsgQ ,
-                              char*              pMsgQName,
-                              uint32_t             MsgSize,
-                              uint32_t             MaxMsgs)
+OsiReturnVal_e osi_MsgQCreate(OsiMsgQ_t * pMsgQ, char * pMsgQName, uint32_t MsgSize, uint32_t MaxMsgs)
 {
-	//Check for NULL
-	if(NULL == pMsgQ)
-	{
-		return OSI_INVALID_PARAMS;
-	}
+    // Check for NULL
+    if (NULL == pMsgQ)
+    {
+        return OSI_INVALID_PARAMS;
+    }
 
-	MessageQueueP_Handle handle =0;
+    MessageQueueP_Handle handle = 0;
 
-	//Create Queue
-	handle = MessageQueueP_create( (size_t)MsgSize, (size_t)MaxMsgs);
-	if (handle==0)
-	{
-		return OSI_OPERATION_FAILED;
-	}
+    // Create Queue
+    handle = MessageQueueP_create((size_t) MsgSize, (size_t) MaxMsgs);
+    if (handle == 0)
+    {
+        return OSI_OPERATION_FAILED;
+    }
 
-	*pMsgQ = (OsiMsgQ_t)handle;
-    if((*pMsgQ) != NULL)
+    *pMsgQ = (OsiMsgQ_t) handle;
+    if ((*pMsgQ) != NULL)
     {
         return OSI_OK;
     }
@@ -489,110 +476,110 @@ OsiReturnVal_e osi_MsgQCreate(OsiMsgQ_t*         pMsgQ ,
 }
 
 /*!
-	\brief 	This function is used to delete the MsgQ
+        \brief 	This function is used to delete the MsgQ
 
-	\param	pMsgQ	-	pointer to the message queue
+        \param	pMsgQ	-	pointer to the message queue
 
-	\return - OsiReturnVal_e
-	\note
-	\warning
+        \return - OsiReturnVal_e
+        \note
+        \warning
 */
-OsiReturnVal_e osi_MsgQDelete(OsiMsgQ_t* pMsgQ)
+OsiReturnVal_e osi_MsgQDelete(OsiMsgQ_t * pMsgQ)
 {
-	//Check for NULL
-	if(NULL == pMsgQ)
-	{
-		return OSI_INVALID_PARAMS;
-	}
-	MessageQueueP_delete((MessageQueueP_Handle) *pMsgQ );
+    // Check for NULL
+    if (NULL == pMsgQ)
+    {
+        return OSI_INVALID_PARAMS;
+    }
+    MessageQueueP_delete((MessageQueueP_Handle) *pMsgQ);
     return OSI_OK;
 }
 
 /*!
-	\brief 	This function is used to write data to the MsgQ
+        \brief 	This function is used to write data to the MsgQ
 
-	\param	pMsgQ	-	pointer to the message queue
-	\param	pMsg	-	pointer to the Msg strut to read into
-	\param	Timeout	-	timeout to wait for the Msg to be available
+        \param	pMsgQ	-	pointer to the message queue
+        \param	pMsg	-	pointer to the Msg strut to read into
+        \param	Timeout	-	timeout to wait for the Msg to be available
 
-	\return - OsiReturnVal_e
-	\note
-	\warning
+        \return - OsiReturnVal_e
+        \note
+        \warning
 */
-OsiReturnVal_e osi_MsgQWrite(OsiMsgQ_t* pMsgQ, void* pMsg , OsiTime_t Timeout, uint8_t flags)
+OsiReturnVal_e osi_MsgQWrite(OsiMsgQ_t * pMsgQ, void * pMsg, OsiTime_t Timeout, uint8_t flags)
 {
-	//Check for NULL
-	if(NULL == pMsgQ)
-	{
-		return OSI_INVALID_PARAMS;
-	}
-
-
-    if(MessageQueueP_OK == MessageQueueP_post((MessageQueueP_Handle) *pMsgQ, pMsg, (uint32_t)Timeout  ))
+    // Check for NULL
+    if (NULL == pMsgQ)
     {
-		return OSI_OK;
+        return OSI_INVALID_PARAMS;
     }
-	else
-	{
-		return OSI_OPERATION_FAILED;
-	}
+
+    if (MessageQueueP_OK == MessageQueueP_post((MessageQueueP_Handle) *pMsgQ, pMsg, (uint32_t) Timeout))
+    {
+        return OSI_OK;
+    }
+    else
+    {
+        return OSI_OPERATION_FAILED;
+    }
 }
 
 /*!
-	\brief 	This function is used to read data from the MsgQ
+        \brief 	This function is used to read data from the MsgQ
 
-	\param	pMsgQ	-	pointer to the message queue
-	\param	pMsg	-	pointer to the Msg strut to read into
-	\param	Timeout	-	timeout to wait for the Msg to be available
+        \param	pMsgQ	-	pointer to the message queue
+        \param	pMsg	-	pointer to the Msg strut to read into
+        \param	Timeout	-	timeout to wait for the Msg to be available
 
-	\return - OsiReturnVal_e
-	\note
-	\warning
+        \return - OsiReturnVal_e
+        \note
+        \warning
 */
-OsiReturnVal_e osi_MsgQRead(OsiMsgQ_t* pMsgQ, void* pMsg , OsiTime_t Timeout)
+OsiReturnVal_e osi_MsgQRead(OsiMsgQ_t * pMsgQ, void * pMsg, OsiTime_t Timeout)
 {
     BaseType_t status_MSG;
-	//Check for NULL
-	if(NULL == pMsgQ)
-	{
-		return OSI_INVALID_PARAMS;
-	}
-
-	if ( Timeout == OSI_WAIT_FOREVER )
-	{
-		Timeout = portMAX_DELAY ;
-	}
-	else{
-	    Timeout = Timeout*1000;
-	}
-	status_MSG = MessageQueueP_pend((MessageQueueP_Handle)*pMsgQ,pMsg,(uint32_t)Timeout);
-
-    if( status_MSG  == MessageQueueP_OK)
+    // Check for NULL
+    if (NULL == pMsgQ)
     {
-		return OSI_OK;
-	}
-	else
-	{
-		return OSI_OPERATION_FAILED;
-	}
+        return OSI_INVALID_PARAMS;
+    }
+
+    if (Timeout == OSI_WAIT_FOREVER)
+    {
+        Timeout = portMAX_DELAY;
+    }
+    else
+    {
+        Timeout = Timeout * 1000;
+    }
+    status_MSG = MessageQueueP_pend((MessageQueueP_Handle) *pMsgQ, pMsg, (uint32_t) Timeout);
+
+    if (status_MSG == MessageQueueP_OK)
+    {
+        return OSI_OK;
+    }
+    else
+    {
+        return OSI_OPERATION_FAILED;
+    }
 }
 
 /*!
-	\brief 	This function returns the number of messages ready in the Queue.
+        \brief 	This function returns the number of messages ready in the Queue.
 
-	\param	pMsgQ	-	pointer to the message queue
+        \param	pMsgQ	-	pointer to the message queue
 
-	\return - The number of messages available in the queue.
-	\note
-	\warning
+        \return - The number of messages available in the queue.
+        \note
+        \warning
 */
-uint32_t osi_MsgQCount(OsiMsgQ_t* pMsgQ)
+uint32_t osi_MsgQCount(OsiMsgQ_t * pMsgQ)
 {
     uint32_t Enqueued;
 
     if (NULL != pMsgQ)
     {
-        Enqueued = MessageQueueP_getPendingCount((MessageQueueP_Handle)*pMsgQ);
+        Enqueued = MessageQueueP_getPendingCount((MessageQueueP_Handle) *pMsgQ);
         return Enqueued;
     }
 
@@ -600,19 +587,18 @@ uint32_t osi_MsgQCount(OsiMsgQ_t* pMsgQ)
 }
 
 /*!
-	\brief 	This function returns whether there are any messages ready in the Queue.
+        \brief 	This function returns whether there are any messages ready in the Queue.
 
-	\param	pMsgQ	-	pointer to the message queue
+        \param	pMsgQ	-	pointer to the message queue
 
-	\return - BOOLEAN
-	\note
-	\warning
+        \return - BOOLEAN
+        \note
+        \warning
 */
-BOOLEAN osi_MsgQIsEmpty(OsiMsgQ_t* pMsgQ)
+BOOLEAN osi_MsgQIsEmpty(OsiMsgQ_t * pMsgQ)
 {
     return (osi_MsgQCount(pMsgQ) == 0);
 }
-
 
 /*******************************************************************************
 
@@ -630,61 +616,60 @@ BOOLEAN osi_MsgQIsEmpty(OsiMsgQ_t* pMsgQ)
     \warning
 */
 #ifdef PRINT_DBG_TOTAL_MALLOC_FREE
-    volatile INT32 totalloc = 0;
+volatile INT32 totalloc = 0;
 #endif
-void *os_malloc(size_t size)
+void * os_malloc(size_t size)
 {
     uintptr_t sus_key;
-    void *ptr = NULL;
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
+    void * ptr = NULL;
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
     uint32_t local_dbg_offset, lr;
-    lr =__get_LR();
+    lr      = __get_LR();
     sus_key = TaskP_disableScheduler();
     dbg_offset++;
-    dbg_offset = dbg_offset % HEAP_DBG_SIZE;
+    dbg_offset       = dbg_offset % HEAP_DBG_SIZE;
     local_dbg_offset = dbg_offset;
     TaskP_restoreScheduler(sus_key);
-    heapdebug[local_dbg_offset].isFree = 0;
-    heapdebug[local_dbg_offset].isUsed = 1;
+    heapdebug[local_dbg_offset].isFree    = 0;
+    heapdebug[local_dbg_offset].isUsed    = 1;
     heapdebug[local_dbg_offset].isfinshed = 0;
-    heapdebug[local_dbg_offset].ptr = 0;
-    heapdebug[local_dbg_offset].funcId = 1;
-    heapdebug[local_dbg_offset].lr = lr;
+    heapdebug[local_dbg_offset].ptr       = 0;
+    heapdebug[local_dbg_offset].funcId    = 1;
+    heapdebug[local_dbg_offset].lr        = lr;
     heapdebug[local_dbg_offset].allocFail = 0;
     heapdebug[local_dbg_offset].allocFail = 0;
-    heapdebug[local_dbg_offset].size = size;
+    heapdebug[local_dbg_offset].size      = size;
 #endif
 #ifdef PRINT_DBG_MALLOC_FREE
-    Report("\n\r+++++++++++++MALLOC  LR 0x%x %d++++++++++", __get_LR(),size);
-#endif //PRINT_DBG_MALLOC_FREE
-    if(0 != size)
+    Report("\n\r+++++++++++++MALLOC  LR 0x%x %d++++++++++", __get_LR(), size);
+#endif // PRINT_DBG_MALLOC_FREE
+    if (0 != size)
     {
         sus_key = TaskP_disableScheduler();
-        ptr = malloc(size);
+        ptr     = malloc(size);
         TaskP_restoreScheduler(sus_key);
-
     }
 #ifdef PRINT_DBG_MALLOC_FREE
-    Report("\n\r+++++++++++++MALLOC = 0x%x ++++++++++", (uint32_t)ptr);
-#endif //PRINT_DBG_MALLOC_FREE
+    Report("\n\r+++++++++++++MALLOC = 0x%x ++++++++++", (uint32_t) ptr);
+#endif // PRINT_DBG_MALLOC_FREE
 
 #ifdef ASSERT_ON_MALLOC_FAIL
-    if(!ptr)
+    if (!ptr)
     {
         assert(0);
     }
 #endif
 
 #ifdef PRINT_DBG_TOTAL_MALLOC_FREE
-    sus_key = TaskP_disableScheduler();
-    totalloc  = totalloc + (uint32_t)(*((uint32_t *)ptr-2) - 1);
+    sus_key  = TaskP_disableScheduler();
+    totalloc = totalloc + (uint32_t) (*((uint32_t *) ptr - 2) - 1);
     TaskP_restoreScheduler(sus_key);
-    //Report("+++++++++++++ os_malloc total_allloc = %d\n\r", totalloc);
+    // Report("+++++++++++++ os_malloc total_allloc = %d\n\r", totalloc);
 #endif
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
     heapdebug[local_dbg_offset].isfinshed = 1;
-    heapdebug[local_dbg_offset].ptr = (uint32_t)ptr;
-    if(!ptr)
+    heapdebug[local_dbg_offset].ptr       = (uint32_t) ptr;
+    if (!ptr)
     {
         sus_key = TaskP_disableScheduler();
         heapDbg_alloc_fail++;
@@ -694,7 +679,7 @@ void *os_malloc(size_t size)
     else
     {
         sus_key = TaskP_disableScheduler();
-        heapDbg_total_alloc += (uint32_t)(*((uint32_t *)ptr-2)-1)+8;//(8 overhead)
+        heapDbg_total_alloc += (uint32_t) (*((uint32_t *) ptr - 2) - 1) + 8; //(8 overhead)
         TaskP_restoreScheduler(sus_key);
     }
 #endif
@@ -713,71 +698,71 @@ void *os_malloc(size_t size)
                 If re-allocation fails, %NULL is returned and the original buffer (ptr) is
                 not freed and caller is still responsible for freeing it.
 */
-void* os_realloc(void *ptr, size_t newsize)
+void * os_realloc(void * ptr, size_t newsize)
 {
     uintptr_t sus_key;
-    void *ptrnew = NULL;
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
-    uint32_t local_dbg_offset, lr, sizeToRemove=0;
-    lr =__get_LR();
+    void * ptrnew = NULL;
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
+    uint32_t local_dbg_offset, lr, sizeToRemove = 0;
+    lr      = __get_LR();
     sus_key = TaskP_disableScheduler();
     dbg_offset++;
-    dbg_offset = dbg_offset % HEAP_DBG_SIZE;
+    dbg_offset       = dbg_offset % HEAP_DBG_SIZE;
     local_dbg_offset = dbg_offset;
     TaskP_restoreScheduler(sus_key);
-    heapdebug[local_dbg_offset].isFree = 0;
-    heapdebug[local_dbg_offset].isUsed = 1;
+    heapdebug[local_dbg_offset].isFree    = 0;
+    heapdebug[local_dbg_offset].isUsed    = 1;
     heapdebug[local_dbg_offset].isfinshed = 0;
-    heapdebug[local_dbg_offset].lr = lr;
-    heapdebug[local_dbg_offset].ptr = 0;// (uint32_t)ptr;
-    heapdebug[local_dbg_offset].funcId = 2;
+    heapdebug[local_dbg_offset].lr        = lr;
+    heapdebug[local_dbg_offset].ptr       = 0; // (uint32_t)ptr;
+    heapdebug[local_dbg_offset].funcId    = 2;
     heapdebug[local_dbg_offset].allocFail = 0;
-    heapdebug[local_dbg_offset].ptrOld = (uint32_t)ptr;
-    if(ptr)
+    heapdebug[local_dbg_offset].ptrOld    = (uint32_t) ptr;
+    if (ptr)
     {
-        heapdebug[local_dbg_offset].size =(uint32_t)(*((uint32_t *)ptr-2)-1);
-        sizeToRemove = (uint32_t)(*((uint32_t *)ptr-2)-1)+8;
+        heapdebug[local_dbg_offset].size = (uint32_t) (*((uint32_t *) ptr - 2) - 1);
+        sizeToRemove                     = (uint32_t) (*((uint32_t *) ptr - 2) - 1) + 8;
     }
 #endif
 
 #ifdef PRINT_DBG_MALLOC_FREE
     Report("\n\r+++++++++++++REALLOC  LR 0x%x ++++++++++", __get_LR());
-#endif //PRINT_DBG_MALLOC_FREE
-    if(0 != newsize)
+#endif // PRINT_DBG_MALLOC_FREE
+    if (0 != newsize)
     {
 #ifdef PRINT_DBG_TOTAL_MALLOC_FREE
         if (ptr)
         {
             vsus_key = TaskP_disableScheduler();
-            totalloc  = totalloc - (uint32_t)(*((uint32_t *)ptr-2) - 1);
+            totalloc = totalloc - (uint32_t) (*((uint32_t *) ptr - 2) - 1);
             TaskP_restoreScheduler(sus_key);
         }
 #endif
         sus_key = TaskP_disableScheduler();
-        ptrnew = realloc(ptr,newsize);
+        ptrnew  = realloc(ptr, newsize);
         TaskP_restoreScheduler(sus_key);
     }
 #ifdef PRINT_DBG_MALLOC_FREE
-    Report("\n\r+++++++++++++REALLOC old ptr 0x%x newptr = 0x%x ++++++++++", (uint32_t)ptr,ptrnew);
-#endif //PRINT_DBG_MALLOC_FREE
+    Report("\n\r+++++++++++++REALLOC old ptr 0x%x newptr = 0x%x ++++++++++", (uint32_t) ptr, ptrnew);
+#endif // PRINT_DBG_MALLOC_FREE
 
 #ifdef ASSERT_ON_MALLOC_FAIL
-    if(!ptrnew)
+    if (!ptrnew)
     {
         assert(0);
     }
 #endif
 #ifdef PRINT_DBG_TOTAL_MALLOC_FREE
-    sus_key = TaskP_disableScheduler();
-    totalloc  = totalloc + (uint32_t)(*((uint32_t *)ptrnew-2) - 1);
+    sus_key  = TaskP_disableScheduler();
+    totalloc = totalloc + (uint32_t) (*((uint32_t *) ptrnew - 2) - 1);
     TaskP_restoreScheduler(sus_key);
-        //Report("+++++++++++++ os_realloc total_alloc = %d\n\r", totalloc);
+    // Report("+++++++++++++ os_realloc total_alloc = %d\n\r", totalloc);
 #endif
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
     heapdebug[local_dbg_offset].isfinshed = 1;
-    heapdebug[local_dbg_offset].ptr = (uint32_t)ptrnew;
-    heapdebug[local_dbg_offset].size = newsize;
-    if(!ptrnew)
+    heapdebug[local_dbg_offset].ptr       = (uint32_t) ptrnew;
+    heapdebug[local_dbg_offset].size      = newsize;
+    if (!ptrnew)
     {
         sus_key = TaskP_disableScheduler();
         heapDbg_alloc_fail++;
@@ -787,14 +772,13 @@ void* os_realloc(void *ptr, size_t newsize)
     else
     {
         sus_key = TaskP_disableScheduler();
-        heapDbg_total_alloc +=  ((uint32_t)(*((uint32_t *)ptrnew-2)))+8 - sizeToRemove ;//(8 overhead)
+        heapDbg_total_alloc += ((uint32_t) (*((uint32_t *) ptrnew - 2))) + 8 - sizeToRemove; //(8 overhead)
         TaskP_restoreScheduler(sus_key);
     }
 #endif
 
     return ptrnew;
 }
-
 
 /*!
     \brief  Re-Allocate and zero memory blocks
@@ -806,13 +790,12 @@ void* os_realloc(void *ptr, size_t newsize)
     \return - Allocated buffer or %NULL on failure
     \note
 */
-void * os_realloc_array(void *ptr, size_t nmemb, size_t size)
+void * os_realloc_array(void * ptr, size_t nmemb, size_t size)
 {
     if (size && nmemb > (~(size_t) 0) / size)
         return NULL;
     return os_realloc(ptr, nmemb * size);
 }
-
 
 /*!
     \brief  Allocate and zero memory blocks
@@ -823,60 +806,59 @@ void * os_realloc_array(void *ptr, size_t nmemb, size_t size)
     \return - Allocated buffer or %NULL on failure
     \note
 */
-void *os_calloc(size_t nmemb, size_t size)
+void * os_calloc(size_t nmemb, size_t size)
 {
     uintptr_t sus_key;
-    void *ptr = NULL;
+    void * ptr = NULL;
 
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
     uint32_t local_dbg_offset, lr;
-    lr =__get_LR();
+    lr      = __get_LR();
     sus_key = TaskP_disableScheduler();
     dbg_offset++;
-    dbg_offset = dbg_offset % HEAP_DBG_SIZE;
+    dbg_offset       = dbg_offset % HEAP_DBG_SIZE;
     local_dbg_offset = dbg_offset;
     TaskP_restoreScheduler(sus_key);
-    heapdebug[local_dbg_offset].isFree = 0;
-    heapdebug[local_dbg_offset].isUsed = 1;
+    heapdebug[local_dbg_offset].isFree    = 0;
+    heapdebug[local_dbg_offset].isUsed    = 1;
     heapdebug[local_dbg_offset].isfinshed = 0;
-    heapdebug[local_dbg_offset].lr = lr;
-    heapdebug[local_dbg_offset].size =size;
-    heapdebug[local_dbg_offset].ptr = 0;//(uint32_t)ptr;
-    heapdebug[local_dbg_offset].funcId = 3;
+    heapdebug[local_dbg_offset].lr        = lr;
+    heapdebug[local_dbg_offset].size      = size;
+    heapdebug[local_dbg_offset].ptr       = 0; //(uint32_t)ptr;
+    heapdebug[local_dbg_offset].funcId    = 3;
     heapdebug[local_dbg_offset].allocFail = 0;
-    heapdebug[local_dbg_offset].size =size;
+    heapdebug[local_dbg_offset].size      = size;
 #endif
 
 #ifdef PRINT_DBG_MALLOC_FREE
     Report("\n\r+++++++++++++CALLOC  LR 0x%x ++++++++++", __get_LR());
-#endif //PRINT_DBG_MALLOC_FREE
-    if(0 != size)
+#endif // PRINT_DBG_MALLOC_FREE
+    if (0 != size)
     {
         sus_key = TaskP_disableScheduler();
-        ptr = calloc(nmemb, size);
+        ptr     = calloc(nmemb, size);
         TaskP_restoreScheduler(sus_key);
     }
 
-
 #ifdef PRINT_DBG_MALLOC_FREE
-    Report("\n\r+++++++++++++CALLOC = 0x%x ++++++++++", (uint32_t)ptr);
+    Report("\n\r+++++++++++++CALLOC = 0x%x ++++++++++", (uint32_t) ptr);
 #endif
 #ifdef ASSERT_ON_MALLOC_FAIL
-    if(!ptr)
+    if (!ptr)
     {
         assert(0);
     }
 #endif
 #ifdef PRINT_DBG_TOTAL_MALLOC_FREE
-    sus_key = TaskP_disableScheduler();
-    totalloc  = totalloc + (uint32_t)(*((uint32_t *)ptr-2) - 1);
+    sus_key  = TaskP_disableScheduler();
+    totalloc = totalloc + (uint32_t) (*((uint32_t *) ptr - 2) - 1);
     TaskP_restoreScheduler(sus_key);
-    //Report("+++++++++++++ os_calloc total_alloc = %d\n\r", totalloc);
+    // Report("+++++++++++++ os_calloc total_alloc = %d\n\r", totalloc);
 #endif
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17 //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17 //OSPREY_MX-17
     heapdebug[local_dbg_offset].isfinshed = 1;
-    heapdebug[local_dbg_offset].ptr = (uint32_t)ptr;
-    if(!ptr)
+    heapdebug[local_dbg_offset].ptr       = (uint32_t) ptr;
+    if (!ptr)
     {
         sus_key = TaskP_disableScheduler();
         heapDbg_alloc_fail++;
@@ -886,13 +868,12 @@ void *os_calloc(size_t nmemb, size_t size)
     else
     {
         sus_key = TaskP_disableScheduler();
-        heapDbg_total_alloc +=  (uint32_t)(*((uint32_t *)ptr-2)-1)+8;
+        heapDbg_total_alloc += (uint32_t) (*((uint32_t *) ptr - 2) - 1) + 8;
         TaskP_restoreScheduler(sus_key);
     }
 #endif
 
     return ptr;
-
 }
 
 /*!
@@ -903,56 +884,56 @@ void *os_calloc(size_t nmemb, size_t size)
     \return - Allocated buffer or %NULL on failure
     \note
 */
-void* os_zalloc(size_t size)
+void * os_zalloc(size_t size)
 {
     uintptr_t sus_key;
-    void *ptr = NULL;
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17 //OSPREY_MX-17
+    void * ptr = NULL;
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17 //OSPREY_MX-17
     uint32_t local_dbg_offset, lr;
-    lr =__get_LR();
+    lr      = __get_LR();
     sus_key = TaskP_disableScheduler();
     dbg_offset++;
-    dbg_offset = dbg_offset % HEAP_DBG_SIZE;
+    dbg_offset       = dbg_offset % HEAP_DBG_SIZE;
     local_dbg_offset = dbg_offset;
     TaskP_restoreScheduler(sus_key);
-    heapdebug[local_dbg_offset].isFree = 0;
-    heapdebug[local_dbg_offset].isUsed = 1;
+    heapdebug[local_dbg_offset].isFree    = 0;
+    heapdebug[local_dbg_offset].isUsed    = 1;
     heapdebug[local_dbg_offset].isfinshed = 0;
-    heapdebug[local_dbg_offset].lr =lr;
-    heapdebug[local_dbg_offset].size =size;
-    heapdebug[local_dbg_offset].ptr = 0;//(uint32_t)ptr;
-    heapdebug[local_dbg_offset].funcId = 4;
+    heapdebug[local_dbg_offset].lr        = lr;
+    heapdebug[local_dbg_offset].size      = size;
+    heapdebug[local_dbg_offset].ptr       = 0; //(uint32_t)ptr;
+    heapdebug[local_dbg_offset].funcId    = 4;
     heapdebug[local_dbg_offset].allocFail = 0;
 #endif
 
 #ifdef PRINT_DBG_MALLOC_FREE
-    Report("\n\r+++++++++++++ZALLOC  LR 0x%x  %d ++++++++++", __get_LR(),size);
+    Report("\n\r+++++++++++++ZALLOC  LR 0x%x  %d ++++++++++", __get_LR(), size);
 #endif //
-    if(0 != size)
+    if (0 != size)
     {
         sus_key = TaskP_disableScheduler();
-        ptr = calloc(1,size);
+        ptr     = calloc(1, size);
         TaskP_restoreScheduler(sus_key);
     }
 #ifdef PRINT_DBG_MALLOC_FREE
-    Report("\n\r+++++++++++++ZALLOC = 0x%x ++++++++++", (uint32_t)ptr);
+    Report("\n\r+++++++++++++ZALLOC = 0x%x ++++++++++", (uint32_t) ptr);
 #endif
 #ifdef ASSERT_ON_MALLOC_FAIL
-    if(!ptr)
+    if (!ptr)
     {
         assert(0);
     }
 #endif
 #ifdef PRINT_DBG_TOTAL_MALLOC_FREE
-    sus_key = TaskP_disableScheduler();
-    totalloc  = totalloc + (uint32_t)(*((uint32_t *)ptr-2) - 1);
+    sus_key  = TaskP_disableScheduler();
+    totalloc = totalloc + (uint32_t) (*((uint32_t *) ptr - 2) - 1);
     TaskP_restoreScheduler(sus_key);
     Report("\n\r+++++++++++++ os_malloc total_alloc = %d", totalloc);
 #endif
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17 //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17 //OSPREY_MX-17
     heapdebug[local_dbg_offset].isfinshed = 1;
-    heapdebug[local_dbg_offset].ptr = (uint32_t)ptr;
-    if(!ptr)
+    heapdebug[local_dbg_offset].ptr       = (uint32_t) ptr;
+    if (!ptr)
     {
         sus_key = TaskP_disableScheduler();
         heapDbg_alloc_fail++;
@@ -962,13 +943,12 @@ void* os_zalloc(size_t size)
     else
     {
         sus_key = TaskP_disableScheduler();
-        heapDbg_total_alloc +=  (uint32_t)(*((uint32_t *)ptr-2)-1)+8;//(8 overhead)
+        heapDbg_total_alloc += (uint32_t) (*((uint32_t *) ptr - 2) - 1) + 8; //(8 overhead)
         TaskP_restoreScheduler(sus_key);
     }
 #endif
     return ptr;
 }
-
 
 /*!
     \brief  Free memory
@@ -978,41 +958,41 @@ void* os_zalloc(size_t size)
     \return
     \note
 */
-void os_free(void *ptr)
+void os_free(void * ptr)
 {
     uintptr_t sus_key;
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17 //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17 //OSPREY_MX-17
     uint32_t local_dbg_offset, lr;
 #endif
-    if(!ptr)
+    if (!ptr)
         return;
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17 //OSPREY_MX-17
-    lr =__get_LR();
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17 //OSPREY_MX-17
+    lr      = __get_LR();
     sus_key = TaskP_disableScheduler();
     dbg_offset++;
-    dbg_offset = dbg_offset % HEAP_DBG_SIZE;
+    dbg_offset       = dbg_offset % HEAP_DBG_SIZE;
     local_dbg_offset = dbg_offset;
-    heapDbg_total_alloc -=  (uint32_t)(*((uint32_t *)ptr-2)-1)+8;//(8 overhead)
+    heapDbg_total_alloc -= (uint32_t) (*((uint32_t *) ptr - 2) - 1) + 8; //(8 overhead)
     TaskP_restoreScheduler(sus_key);
-    heapdebug[local_dbg_offset].isFree = 1;
-    heapdebug[local_dbg_offset].isUsed = 1;
+    heapdebug[local_dbg_offset].isFree    = 1;
+    heapdebug[local_dbg_offset].isUsed    = 1;
     heapdebug[local_dbg_offset].isfinshed = 0;
-    heapdebug[local_dbg_offset].size =(uint32_t)(*((uint32_t *)ptr-2)-1);
-    heapdebug[local_dbg_offset].ptr = (uint32_t)ptr;
-    heapdebug[local_dbg_offset].funcId = 5;
+    heapdebug[local_dbg_offset].size      = (uint32_t) (*((uint32_t *) ptr - 2) - 1);
+    heapdebug[local_dbg_offset].ptr       = (uint32_t) ptr;
+    heapdebug[local_dbg_offset].funcId    = 5;
     heapdebug[local_dbg_offset].allocFail = 0;
-    heapdebug[local_dbg_offset].lr = lr;
+    heapdebug[local_dbg_offset].lr        = lr;
 #endif
 #ifdef PRINT_DBG_MALLOC_FREE
     Report("\n\r+++++++++++++FREE  LR 0x%x ++++++++++", __get_LR());
-    Report("\n\r+++++++++++++FREE = 0x%x ++++++++++", (uint32_t)ptr);
-#endif //PRINT_DBG_MALLOC_FREE
+    Report("\n\r+++++++++++++FREE = 0x%x ++++++++++", (uint32_t) ptr);
+#endif // PRINT_DBG_MALLOC_FREE
 
 #ifdef PRINT_DBG_TOTAL_MALLOC_FREE
-    sus_key = TaskP_disableScheduler();
-    totalloc  = totalloc - (uint32_t)(*((uint32_t *)ptr-2) - 1);
+    sus_key  = TaskP_disableScheduler();
+    totalloc = totalloc - (uint32_t) (*((uint32_t *) ptr - 2) - 1);
     TaskP_restoreScheduler(sus_key);
-    if(totalloc < 0)
+    if (totalloc < 0)
     {
         Report("\n\r+++++++++++++ 1 os_free total_alloc = %d", totalloc);
         assert(0);
@@ -1026,63 +1006,46 @@ void os_free(void *ptr)
     free(ptr);
     TaskP_restoreScheduler(sus_key);
 #ifdef PRINT_DBG_MALLOC_FREE
-    Report("\n\r+++++++++++++FREE DONE = 0x%x ++++++++++", (uint32_t)ptr);
+    Report("\n\r+++++++++++++FREE DONE = 0x%x ++++++++++", (uint32_t) ptr);
 #endif
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
     heapdebug[local_dbg_offset].isfinshed = 1;
 #endif
 }
 
-#ifdef COLLECT_HEAP_DEBUG_INFO //OSPREY_MX-17
+#ifdef COLLECT_HEAP_DEBUG_INFO // OSPREY_MX-17
 
 void os_printHeapdbg()
 {
     int i;
     uint32_t local_dbg_offset;
 
-    sus_key = TaskP_disableScheduler();
+    sus_key          = TaskP_disableScheduler();
     local_dbg_offset = dbg_offset;
     TaskP_restoreScheduler(sus_key);
 
-    ReportNoLock("\n\rTotals alloc_fail:%d heapDbg_total_alloc:%d local_dbg_offset:%d"
-            , heapDbg_alloc_fail,heapDbg_total_alloc,local_dbg_offset);
+    ReportNoLock("\n\rTotals alloc_fail:%d heapDbg_total_alloc:%d local_dbg_offset:%d", heapDbg_alloc_fail, heapDbg_total_alloc,
+                 local_dbg_offset);
 
-    i=(local_dbg_offset+1);
+    i = (local_dbg_offset + 1);
     while (i != local_dbg_offset)
     {
-        ReportNoLock("\n\r id:%d isUsed:%d funcId:%d isFree:%d isfinshed:%d allocFail:%d ptr:0x%x lr:0x%x size:%d ptrOld:%d",
-               i,
-               heapdebug[i].isUsed,
-               heapdebug[i].funcId,
-               heapdebug[i].isFree,
-               heapdebug[i].isfinshed,
-               heapdebug[i].allocFail,
-               heapdebug[i].ptr,
-               heapdebug[i].lr,
-               heapdebug[i].size,
-               heapdebug[i].ptrOld);
+        ReportNoLock("\n\r id:%d isUsed:%d funcId:%d isFree:%d isfinshed:%d allocFail:%d ptr:0x%x lr:0x%x size:%d ptrOld:%d", i,
+                     heapdebug[i].isUsed, heapdebug[i].funcId, heapdebug[i].isFree, heapdebug[i].isfinshed, heapdebug[i].allocFail,
+                     heapdebug[i].ptr, heapdebug[i].lr, heapdebug[i].size, heapdebug[i].ptrOld);
         i++;
-        i= (i % HEAP_DBG_SIZE);
-        //os_sleep(0,50000);
+        i = (i % HEAP_DBG_SIZE);
+        // os_sleep(0,50000);
     }
-    //last print for i == local_dbg_offset
-    ReportNoLock("\n\r id:%d isUsed:%d funcId:%d isFree:%d isfinshed:%d allocFail:%d ptr:0x%x lr:0x%x size:%d ptrOld:%d",
-           i,
-           heapdebug[i].isUsed,
-           heapdebug[i].funcId,
-           heapdebug[i].isFree,
-           heapdebug[i].isfinshed,
-           heapdebug[i].allocFail,
-           heapdebug[i].ptr,
-           heapdebug[i].lr,
-           heapdebug[i].size,
-           heapdebug[i].ptrOld);
+    // last print for i == local_dbg_offset
+    ReportNoLock("\n\r id:%d isUsed:%d funcId:%d isFree:%d isfinshed:%d allocFail:%d ptr:0x%x lr:0x%x size:%d ptrOld:%d", i,
+                 heapdebug[i].isUsed, heapdebug[i].funcId, heapdebug[i].isFree, heapdebug[i].isfinshed, heapdebug[i].allocFail,
+                 heapdebug[i].ptr, heapdebug[i].lr, heapdebug[i].size, heapdebug[i].ptrOld);
 
-    ReportNoLock("\n\rTotals alloc_fail:%d heapDbg_total_alloc:%d local_dbg_offset:%d"
-            , heapDbg_alloc_fail,heapDbg_total_alloc,dbg_offset);
+    ReportNoLock("\n\rTotals alloc_fail:%d heapDbg_total_alloc:%d local_dbg_offset:%d", heapDbg_alloc_fail, heapDbg_total_alloc,
+                 dbg_offset);
 }
 #endif
-
 
 /*******************************************************************************
 
@@ -1131,10 +1094,10 @@ OsiReturnVal_e osi_uSleep(OsiTime_t usec)
 uint32_t osi_GetTimeMS()
 {
     static uint32_t prev_ticks = 0;
-    static uint32_t msec = 0;
-    static uint32_t remainder = 0;
+    static uint32_t msec       = 0;
+    static uint32_t remainder  = 0;
 
-    uint32_t current_ticks = (uint32_t)ClockP_getSystemTicks();
+    uint32_t current_ticks = (uint32_t) ClockP_getSystemTicks();
     uint32_t ticks_delta;
     uint32_t total_ticks;
 
@@ -1173,32 +1136,27 @@ uint32_t osi_GetTimeMS()
     \note
     \warning
 */
-OsiReturnVal_e osi_TimerCreate(OsiTimer_t*                      pTimer,
-                               char*                            pTimerName, //NOT USED - remnant from freertos
-                               P_TIMER_EXPIRY_LEGACY_FUNCTION   pExpiryFunc,
-                               void*                            pParam)
+OsiReturnVal_e osi_TimerCreate(OsiTimer_t * pTimer,
+                               char * pTimerName, // NOT USED - remnant from freertos
+                               P_TIMER_EXPIRY_LEGACY_FUNCTION pExpiryFunc, void * pParam)
 {
-    if ((NULL == pTimer) ||
-        (NULL == pExpiryFunc))
+    if ((NULL == pTimer) || (NULL == pExpiryFunc))
     {
         return OSI_INVALID_PARAMS;
     }
 
-    ClockP_Fxn pl_ExpiryFunc = (ClockP_Fxn)pExpiryFunc;
-    uintptr_t pl_Param = (uintptr_t)pParam;
+    ClockP_Fxn pl_ExpiryFunc = (ClockP_Fxn) pExpiryFunc;
+    uintptr_t pl_Param       = (uintptr_t) pParam;
 
     ClockP_Params clock_params;
-    clock_params.startFlag = 0;                 //will not start immediately
+    clock_params.startFlag = 0; // will not start immediately
     clock_params.period    = 0xFFFFFFFF;
     clock_params.arg       = pl_Param;
 
-    pTimer->osTimerHandler = ClockP_create (pl_ExpiryFunc,
-                                            0xFFFFFFFF,
-                                            &clock_params);
-
+    pTimer->osTimerHandler = ClockP_create(pl_ExpiryFunc, 0xFFFFFFFF, &clock_params);
 
     pTimer->callBackFunc = pExpiryFunc;
-    pTimer->params = pParam;
+    pTimer->params       = pParam;
 
     if (NULL == pTimer->osTimerHandler)
     {
@@ -1219,9 +1177,9 @@ OsiReturnVal_e osi_TimerCreate(OsiTimer_t*                      pTimer,
     \note
     \warning
 */
-OsiReturnVal_e osi_TimerDelete(OsiTimer_t* pTimer)
+OsiReturnVal_e osi_TimerDelete(OsiTimer_t * pTimer)
 {
-    //uint32_t RetVal;
+    // uint32_t RetVal;
 
     if (NULL == pTimer)
     {
@@ -1243,9 +1201,7 @@ OsiReturnVal_e osi_TimerDelete(OsiTimer_t* pTimer)
     \note
     \warning
 */
-OsiReturnVal_e osi_TimerStart(OsiTimer_t*     pTimer,
-                              OsiTime_t       DurationMiliSec,
-                              BOOLEAN         Periodic)
+OsiReturnVal_e osi_TimerStart(OsiTimer_t * pTimer, OsiTime_t DurationMiliSec, BOOLEAN Periodic)
 {
     uint32_t DurationInTicks;
 
@@ -1253,7 +1209,7 @@ OsiReturnVal_e osi_TimerStart(OsiTimer_t*     pTimer,
     osi_TimerStop(pTimer);
 
     DurationInTicks = mSEC_TO_TICK(DurationMiliSec);
-    ClockP_setTimeout(pTimer->osTimerHandler,DurationInTicks);
+    ClockP_setTimeout(pTimer->osTimerHandler, DurationInTicks);
     ClockP_start(pTimer->osTimerHandler);
     return OSI_OK;
 }
@@ -1266,17 +1222,17 @@ OsiReturnVal_e osi_TimerStart(OsiTimer_t*     pTimer,
     \note
     \warning
 */
-OsiReturnVal_e osi_TimerStop(OsiTimer_t* pTimer)
+OsiReturnVal_e osi_TimerStop(OsiTimer_t * pTimer)
 {
-    //uint32_t RetVal;
+    // uint32_t RetVal;
 
     if (NULL == pTimer)
     {
         return OSI_INVALID_PARAMS;
     }
 
-   ClockP_stop(pTimer->osTimerHandler);
-   return OSI_OK;
+    ClockP_stop(pTimer->osTimerHandler);
+    return OSI_OK;
 }
 
 /*!
@@ -1286,7 +1242,7 @@ OsiReturnVal_e osi_TimerStop(OsiTimer_t* pTimer)
     \note
     \warning
 */
-OsiReturnVal_e osi_TimerIsActive(OsiTimer_t* pTimer)
+OsiReturnVal_e osi_TimerIsActive(OsiTimer_t * pTimer)
 {
     uint32_t RetVal;
 
@@ -1316,11 +1272,11 @@ Parameters:
     pTimer        -    pointer to the timer control block
 
 */
-OsiTime_t osi_TimerGetRemainingTime(OsiTimer_t* pTimer)
+OsiTime_t osi_TimerGetRemainingTime(OsiTimer_t * pTimer)
 {
-    uint32_t       RetVal;
-    uint32_t       RemainingTicks;
-    OsiTime_t    RemainingDuration = 0;
+    uint32_t RetVal;
+    uint32_t RemainingTicks;
+    OsiTime_t RemainingDuration = 0;
 
     if (NULL != pTimer)
     {
@@ -1328,7 +1284,7 @@ OsiTime_t osi_TimerGetRemainingTime(OsiTimer_t* pTimer)
 
         if (RetVal > 0)
         {
-            RemainingTicks = RetVal;
+            RemainingTicks    = RetVal;
             RemainingDuration = TICK_TO_mSEC(RemainingTicks);
         }
     }
@@ -1353,41 +1309,32 @@ OsiTime_t osi_TimerGetRemainingTime(OsiTimer_t* pTimer)
     \note
     \warning
 */
-OsiReturnVal_e osi_ThreadCreate(OsiThread_t*                 pThread,
-                                char*                        pThreadName,
-                                uint32_t                       StackSize,
-                                uint32_t                       Priority,
-                                P_THREAD_ENTRY_FUNCTION      pEntryFunc,
-                                void*                        pParam
-                                )
+OsiReturnVal_e osi_ThreadCreate(OsiThread_t * pThread, char * pThreadName, uint32_t StackSize, uint32_t Priority,
+                                P_THREAD_ENTRY_FUNCTION pEntryFunc, void * pParam)
 {
-    //TaskP_Handle RetVal;
+    // TaskP_Handle RetVal;
     TaskP_Params params;
 
     // it is possible to check that the thread is not created already using the
     // stack pointer in the OsiThread_t structure but for now it seems too
     // "tough". would be consider in the future...
 
-    if ((NULL == pThread) ||
-        (StackSize < OSI_MIN_THREAD_STACK_SIZE) ||
-        (Priority >=32) ||
-        (NULL == pEntryFunc))
+    if ((NULL == pThread) || (StackSize < OSI_MIN_THREAD_STACK_SIZE) || (Priority >= 32) || (NULL == pEntryFunc))
     {
         return OSI_INVALID_PARAMS;
     }
 
     params.name      = pThreadName;
     params.arg       = pParam;
-    params.priority  = (int)Priority;
-    params.stackSize = (size_t)StackSize;
+    params.priority  = (int) Priority;
+    params.stackSize = (size_t) StackSize;
     params.stack     = NULL;
 
-    //RetVal =
-    *pThread = TaskP_create((TaskP_Function)pEntryFunc,&params);
+    // RetVal =
+    *pThread = TaskP_create((TaskP_Function) pEntryFunc, &params);
 
-   return OSI_OK;
+    return OSI_OK;
 }
-
 
 /*!
     \brief  Deletes a thread in the OS
@@ -1397,14 +1344,14 @@ OsiReturnVal_e osi_ThreadCreate(OsiThread_t*                 pThread,
     \warning thread should to be in a safe code - while (1) loop for example
              in order to be deleted
 */
-OsiReturnVal_e osi_ThreadDelete(OsiThread_t* pThread)
+OsiReturnVal_e osi_ThreadDelete(OsiThread_t * pThread)
 {
     if (NULL == pThread)
     {
         return OSI_INVALID_PARAMS;
     }
 
-    TaskP_delete((TaskP_Handle)*pThread);
+    TaskP_delete((TaskP_Handle) *pThread);
 
     return OSI_OK;
 }
@@ -1418,9 +1365,8 @@ OsiReturnVal_e osi_ThreadDelete(OsiThread_t* pThread)
 */
 OsiThread_t osi_GetCurrentThread()
 {
-    return (OsiThread_t)TaskP_getCurrentTask();
+    return (OsiThread_t) TaskP_getCurrentTask();
 }
-
 
 /*!
     \brief  Get the current  available heap size
@@ -1431,7 +1377,7 @@ OsiThread_t osi_GetCurrentThread()
 */
 size_t osi_GetFreeHeapSize()
 {
-    return (size_t)xPortGetFreeHeapSize();
+    return (size_t) xPortGetFreeHeapSize();
 }
 
 /*******************************************************************************
@@ -1456,13 +1402,11 @@ size_t osi_GetFreeHeapSize()
     \return upon successful unlocking the function should return 0
             Otherwise, a negative value indicating the error code shall be returned
 */
-OsiReturnVal_e osi_SemaphoreObjCreate(OsiSemaphoreObj_t*      pSemaphoreObj     ,
-                                      const char*             pSemaphoreObjName ,
-                                      const uint32            initialCount      ,
-                                      const uint32            maxCount          )
+OsiReturnVal_e osi_SemaphoreObjCreate(OsiSemaphoreObj_t * pSemaphoreObj, const char * pSemaphoreObjName, const uint32 initialCount,
+                                      const uint32 maxCount)
 {
-    //Check for NULL
-    if(NULL == pSemaphoreObj)
+    // Check for NULL
+    if (NULL == pSemaphoreObj)
     {
         return OSI_INVALID_PARAMS;
     }
@@ -1475,10 +1419,10 @@ OsiReturnVal_e osi_SemaphoreObjCreate(OsiSemaphoreObj_t*      pSemaphoreObj     
     params.mode     = SemaphoreP_Mode_COUNTING;
     params.callback = NULL;
 
-    handle = SemaphoreP_create((unsigned int)initialCount, &params);
+    handle = SemaphoreP_create((unsigned int) initialCount, &params);
 
     pSemaphoreObj->Semaphore = handle;
-    if((SemaphoreP_Handle)(pSemaphoreObj->Semaphore) != NULL)
+    if ((SemaphoreP_Handle) (pSemaphoreObj->Semaphore) != NULL)
     {
         return OSI_OK;
     }
@@ -1498,14 +1442,14 @@ OsiReturnVal_e osi_SemaphoreObjCreate(OsiSemaphoreObj_t*      pSemaphoreObj     
     \return upon successful unlocking the function should return 0
             Otherwise, a negative value indicating the error code shall be returned
 */
-OsiReturnVal_e osi_SemaphoreObjDelete(OsiSemaphoreObj_t* pSemaphoreObj)
+OsiReturnVal_e osi_SemaphoreObjDelete(OsiSemaphoreObj_t * pSemaphoreObj)
 {
-    //Check for NULL
-    if(NULL == pSemaphoreObj)
+    // Check for NULL
+    if (NULL == pSemaphoreObj)
     {
         return OSI_INVALID_PARAMS;
     }
-    SemaphoreP_Handle *pl_SemaphoreObj = (SemaphoreP_Handle *)pSemaphoreObj->Semaphore;
+    SemaphoreP_Handle * pl_SemaphoreObj = (SemaphoreP_Handle *) pSemaphoreObj->Semaphore;
     SemaphoreP_delete(*pl_SemaphoreObj);
     return OSI_OK;
 }
@@ -1520,21 +1464,21 @@ OsiReturnVal_e osi_SemaphoreObjDelete(OsiSemaphoreObj_t* pSemaphoreObj)
     \return upon successful unlocking the function should return 0
             Otherwise, a negative value indicating the error code shall be returned
 */
-OsiReturnVal_e osi_SemaphoreObjObtain(OsiSemaphoreObj_t* pSemaphoreObj , OsiTime_t Timeout)
+OsiReturnVal_e osi_SemaphoreObjObtain(OsiSemaphoreObj_t * pSemaphoreObj, OsiTime_t Timeout)
 {
 
-    if(OSI_WAIT_FOREVER != Timeout)
+    if (OSI_WAIT_FOREVER != Timeout)
     {
         Timeout = (Timeout * 1000) / ClockP_getSystemTickPeriod();
     }
-    //Check for NULL
-    if(NULL == pSemaphoreObj)
+    // Check for NULL
+    if (NULL == pSemaphoreObj)
     {
         return OSI_INVALID_PARAMS;
     }
 
-    SemaphoreP_Handle *pl_SemaphoreObj = (SemaphoreP_Handle *)pSemaphoreObj->Semaphore;
-    if(SemaphoreP_OK == SemaphoreP_pend(*pl_SemaphoreObj, (uint32_t)Timeout))
+    SemaphoreP_Handle * pl_SemaphoreObj = (SemaphoreP_Handle *) pSemaphoreObj->Semaphore;
+    if (SemaphoreP_OK == SemaphoreP_pend(*pl_SemaphoreObj, (uint32_t) Timeout))
     {
         return OSI_OK;
     }
@@ -1554,16 +1498,16 @@ OsiReturnVal_e osi_SemaphoreObjObtain(OsiSemaphoreObj_t* pSemaphoreObj , OsiTime
     \return upon successful unlocking the function should return 0
             Otherwise, a negative value indicating the error code shall be returned
 */
-OsiReturnVal_e osi_SemaphoreObjRelease(OsiSemaphoreObj_t* pSemaphoreObj)
+OsiReturnVal_e osi_SemaphoreObjRelease(OsiSemaphoreObj_t * pSemaphoreObj)
 {
-    //Check for NULL
-    if(NULL == pSemaphoreObj)
+    // Check for NULL
+    if (NULL == pSemaphoreObj)
     {
         return OSI_INVALID_PARAMS;
     }
 
-    SemaphoreP_Handle *pl_SemaphoreObj = (SemaphoreP_Handle *)pSemaphoreObj->Semaphore;
-    SemaphoreP_post( *pl_SemaphoreObj );
+    SemaphoreP_Handle * pl_SemaphoreObj = (SemaphoreP_Handle *) pSemaphoreObj->Semaphore;
+    SemaphoreP_post(*pl_SemaphoreObj);
     return OSI_OK;
 }
 
@@ -1576,13 +1520,13 @@ OsiReturnVal_e osi_SemaphoreObjRelease(OsiSemaphoreObj_t* pSemaphoreObj)
 
     \return the function should return the count of a semaphore
 */
-uint32_t osi_SemaphoreObjGetCount(OsiSemaphoreObj_t* pSemaphoreObj)
+uint32_t osi_SemaphoreObjGetCount(OsiSemaphoreObj_t * pSemaphoreObj)
 {
-    //Check for NULL
-    if(NULL == pSemaphoreObj)
+    // Check for NULL
+    if (NULL == pSemaphoreObj)
     {
         return OSI_INVALID_PARAMS;
     }
-    MessageQueueP_Handle *pl_SemaphoreObj = (MessageQueueP_Handle *)pSemaphoreObj->Semaphore;
-    return MessageQueueP_getPendingCount( *pl_SemaphoreObj );
+    MessageQueueP_Handle * pl_SemaphoreObj = (MessageQueueP_Handle *) pSemaphoreObj->Semaphore;
+    return MessageQueueP_getPendingCount(*pl_SemaphoreObj);
 }

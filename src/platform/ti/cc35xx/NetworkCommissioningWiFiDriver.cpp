@@ -35,9 +35,9 @@ namespace DeviceLayer {
 namespace NetworkCommissioning {
 
 namespace {
-constexpr char kWiFiSSIDKey[]    = "cc35xx/wifi-ssid";
-constexpr char kWiFiCredKey[]    = "cc35xx/wifi-credentials";
-constexpr char kWiFiSecTypeKey[] = "cc35xx/wifi-sectype";
+constexpr char kWiFiSSIDKey[]            = "cc35xx/wifi-ssid";
+constexpr char kWiFiCredKey[]            = "cc35xx/wifi-credentials";
+constexpr char kWiFiSecTypeKey[]         = "cc35xx/wifi-sectype";
 constexpr uint8_t kWiFiDeleteAllProfiles = 0xFF;
 } // namespace
 
@@ -66,8 +66,8 @@ CHIP_ERROR CC35XXWiFiDriver::Init()
     }
     mSavedNetwork.ssidLen = static_cast<uint8_t>(bytesRead);
 
-    err = PersistedStorage::KeyValueStoreMgr().Get(kWiFiCredKey, mSavedNetwork.credentials,
-                                                   sizeof(mSavedNetwork.credentials), &bytesRead);
+    err = PersistedStorage::KeyValueStoreMgr().Get(kWiFiCredKey, mSavedNetwork.credentials, sizeof(mSavedNetwork.credentials),
+                                                   &bytesRead);
     if (err == CHIP_NO_ERROR)
     {
         mSavedNetwork.credentialsLen = static_cast<uint8_t>(bytesRead);
@@ -78,13 +78,12 @@ CHIP_ERROR CC35XXWiFiDriver::Init()
         ChipLogError(DeviceLayer, "WiFi driver: KVS Get failed for credentials: %" CHIP_ERROR_FORMAT, err.Format());
     }
 
-    uint32_t secType  = 0;
-    size_t secTypeLen = 0;
-    err               = PersistedStorage::KeyValueStoreMgr().Get(kWiFiSecTypeKey, &secType, sizeof(secType), &secTypeLen);
-    mSavedNetwork.secType =
-        (err == CHIP_NO_ERROR) ? secType : ((mSavedNetwork.credentialsLen > 0) ? WLAN_SEC_TYPE_WPA2_WPA3 : 0);
+    uint32_t secType      = 0;
+    size_t secTypeLen     = 0;
+    err                   = PersistedStorage::KeyValueStoreMgr().Get(kWiFiSecTypeKey, &secType, sizeof(secType), &secTypeLen);
+    mSavedNetwork.secType = (err == CHIP_NO_ERROR) ? secType : ((mSavedNetwork.credentialsLen > 0) ? WLAN_SEC_TYPE_WPA2_WPA3 : 0);
 
-    mStagingNetwork = mSavedNetwork;
+    mStagingNetwork  = mSavedNetwork;
     mScanResultCount = 0;
     return CHIP_NO_ERROR;
 }
@@ -167,8 +166,8 @@ void CC35XXWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * call
     mpConnectCallback = callback;
 
     // Start a watchdog timer: if no WiFi event fires within the timeout, report failure.
-    DeviceLayer::SystemLayer().StartTimer(
-        chip::System::Clock::Seconds32(kWiFiConnectNetworkTimeoutSeconds), HandleConnectTimeout, this);
+    DeviceLayer::SystemLayer().StartTimer(chip::System::Clock::Seconds32(kWiFiConnectNetworkTimeoutSeconds), HandleConnectTimeout,
+                                          this);
 
     // If device is already connected to a different AP, issue an explicit Wlan_Connect
     // to connect to the new network. This is necessary because the CME profile manager
@@ -179,19 +178,17 @@ void CC35XXWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * call
     // sufficient—profile manager will trigger auto-connect since SM is IDLE.
     if (IS_STA_CONNECTED(app_CB.Status))
     {
-        int ret = Wlan_Connect(reinterpret_cast<const signed char *>(mStagingNetwork.ssid),
-                               mStagingNetwork.ssidLen,
-                               nullptr,
-                               static_cast<char>(mStagingNetwork.secType),
-                               reinterpret_cast<const char *>(mStagingNetwork.credentials),
-                               static_cast<char>(mStagingNetwork.credentialsLen),
-                               0);
+        int ret =
+            Wlan_Connect(reinterpret_cast<const signed char *>(mStagingNetwork.ssid), mStagingNetwork.ssidLen, nullptr,
+                         static_cast<char>(mStagingNetwork.secType), reinterpret_cast<const char *>(mStagingNetwork.credentials),
+                         static_cast<char>(mStagingNetwork.credentialsLen), 0);
         if (ret != 0)
         {
             ChipLogError(DeviceLayer, "WiFi driver: Wlan_Connect failed: %d", ret);
             DeviceLayer::SystemLayer().CancelTimer(HandleConnectTimeout, this);
             mpConnectCallback = nullptr;
-            DeviceLayer::SystemLayer().ScheduleLambda([callback]() { callback->OnResult(Status::kOtherConnectionFailure, CharSpan(), 0); });
+            DeviceLayer::SystemLayer().ScheduleLambda(
+                [callback]() { callback->OnResult(Status::kOtherConnectionFailure, CharSpan(), 0); });
         }
     }
 }
@@ -278,9 +275,8 @@ CHIP_ERROR CC35XXWiFiDriver::AddWifiProfile()
 
     // Only one profile exists at a time (DeleteWifiProfile cleans up stale ones),
     // so Priority value doesn't affect connect order. Using 7 as an arbitrary choice.
-    int ret = Wlan_ProfileAdd(reinterpret_cast<const signed char *>(mStagingNetwork.ssid),
-                              mStagingNetwork.ssidLen,
-                              nullptr, &secParams, nullptr,
+    int ret = Wlan_ProfileAdd(reinterpret_cast<const signed char *>(mStagingNetwork.ssid), mStagingNetwork.ssidLen, nullptr,
+                              &secParams, nullptr,
                               /*Priority=*/7, /*Hidden=*/0, /*Options=*/0);
     if (ret < 0)
     {
@@ -311,7 +307,7 @@ void CC35XXWiFiDriver::ClearNetworkConfig()
     DeleteWifiProfile();
 
     // Reset both networks to empty state (ssidLen=0, credentialsLen=0, secType=0)
-    mSavedNetwork = WiFiNetwork();
+    mSavedNetwork   = WiFiNetwork();
     mStagingNetwork = WiFiNetwork();
 
     CHIP_ERROR err = PersistedStorage::KeyValueStoreMgr().Delete(kWiFiSSIDKey);
@@ -351,9 +347,9 @@ void CC35XXWiFiDriver::ScanNetworks(ByteSpan ssid, ScanCallback * callback)
     SET_STATUS_BIT(app_CB.Status, STATUS_BIT_SCAN_RUNNING);
 
     // Store callback for when scan results arrive
-    mpScanCallback = callback;
+    mpScanCallback   = callback;
     mScanResultCount = 0;
-    mScanInProgress = true;
+    mScanInProgress  = true;
 
     // Initialize scan parameters
     scanCommon_t scanParams;
@@ -366,7 +362,7 @@ void CC35XXWiFiDriver::ScanNetworks(ByteSpan ssid, ScanCallback * callback)
         if (ssid.size() > WLAN_SSID_MAX_LENGTH)
         {
             ChipLogError(DeviceLayer, "WiFi driver: SSID too long (%u bytes), falling back to wildcard scan",
-                     static_cast<unsigned>(ssid.size()));
+                         static_cast<unsigned>(ssid.size()));
         }
         else
         {
@@ -382,7 +378,7 @@ void CC35XXWiFiDriver::ScanNetworks(ByteSpan ssid, ScanCallback * callback)
         // Clear scan running status bit on error
         CLR_STATUS_BIT(app_CB.Status, STATUS_BIT_SCAN_RUNNING);
         mScanInProgress = false;
-        mpScanCallback = nullptr;
+        mpScanCallback  = nullptr;
         ChipLogError(DeviceLayer, "WiFi driver: Wlan_Scan failed: %" PRId32, ret);
         if (callback != nullptr)
         {

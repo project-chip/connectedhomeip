@@ -205,7 +205,7 @@ int update_arp(void * ip_addr)
         UNLOCK_TCPIP_CORE();
         if (result == ERR_OK)
         {
-            result = ERR_CONN;
+            result                        = ERR_CONN;
             const uint32_t kMaxArpRetries = 10;
             for (uint32_t retry = 0; retry < kMaxArpRetries; retry++)
             {

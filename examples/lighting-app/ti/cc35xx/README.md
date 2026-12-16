@@ -23,9 +23,9 @@ Instruments CC35XX family of Wireless MCUs.
 
 ## Introduction
 
-The CC35XX lighting example application provides a working demonstration of
-a connected light device. This uses the open-source Matter implementation and
-the Texas Instruments SimpleLink™ CC35XX software development kit.
+The CC35XX lighting example application provides a working demonstration of a
+connected light device. This uses the open-source Matter implementation and the
+Texas Instruments SimpleLink™ CC35XX software development kit.
 
 This example is enabled to build for CC35XX devices.
 
@@ -47,26 +47,28 @@ the Texas Instruments devices.
 ## Prerequisites
 
 **Hardware:**
-- LP-EM-CC35X1 Rev A LaunchPad
-- XDS110 Programmer/Debugger
+
+-   LP-EM-CC35X1 Rev A LaunchPad
+-   XDS110 Programmer/Debugger
 
 **Software:**
-- SimpleLink Wi-Fi SDK `10.20.00.39`
-- SysConfig `1.28.0`
-- SimpleLink Wi-Fi Toolbox `4.3.23`
+
+-   SimpleLink Wi-Fi SDK `10.20.00.39`
+-   SysConfig `1.28.0`
+-   SimpleLink Wi-Fi Toolbox `4.3.23`
 
 ## Building
 
 ### Preparation
 
-Before building the lighting example, complete the one-time environment setup in the
-[CC35XX Matter Getting Started Guide][getting-started]. This covers installing build
-dependencies, cloning the repository, checking out submodules, and bootstrapping the
-build environment.
+Before building the lighting example, complete the one-time environment setup in
+the [CC35XX Matter Getting Started Guide][getting-started]. This covers
+installing build dependencies, cloning the repository, checking out submodules,
+and bootstrapping the build environment.
 
-When updating to a new TI Matter release, rerun the submodule checkout step as the SDK
-submodule may be updated. This guide assumes a Linux-based environment and recommends
-Ubuntu 22.04.
+When updating to a new TI Matter release, rerun the submodule checkout step as
+the SDK submodule may be updated. This guide assumes a Linux-based environment
+and recommends Ubuntu 22.04.
 
 ### Compilation
 
@@ -81,11 +83,11 @@ Ninja to build the executable.
 
     ```
 
--   Run the build to produce the lighting application binary. By default on Linux,
-    SysConfig and SimpleLink Wi-Fi Toolbox are located in a `ti` folder in the user's
-    home directory. You must provide the absolute path to these tools. For example
-    `/home/username/ti/sysconfig_1.26.3`. On Windows the default directory is
-    `C:\ti`.
+-   Run the build to produce the lighting application binary. By default on
+    Linux, SysConfig and SimpleLink Wi-Fi Toolbox are located in a `ti` folder
+    in the user's home directory. You must provide the absolute path to these
+    tools. For example `/home/username/ti/sysconfig_1.26.3`. On Windows the
+    default directory is `C:\ti`.
 
     ```
     $ cd {matter-root}/examples/lighting-app/ti/cc35xx
@@ -94,34 +96,40 @@ Ninja to build the executable.
 
     ```
 
-    Optional: Add build arguments to customize the build. Common arguments include
-    version overrides for OTA updates or additional features:
+    Optional: Add build arguments to customize the build. Common arguments
+    include version overrides for OTA updates or additional features:
 
     ```
     gn gen out/debug --args="ti_sysconfig_root=\"$HOME/ti/sysconfig_1.28.0\" ti_simplelink_wifi_toolbox_root=\"$HOME/ti/simplelink_wifi_toolbox_lin_4_3_23\" matter_software_ver=\"0x00020000\" matter_software_ver_str=\"0.2.0\" target_defines=[\"TI_ATTESTATION_CREDENTIALS=1\"]"
     ```
-    **Note:** build_cc35xx_lighting_app.sh script can be used for building this example. Modify the paths for syscfg and others in the script if the default is not valid for your setup.
+
+    **Note:** build_cc35xx_lighting_app.sh script can be used for building this
+    example. Modify the paths for syscfg and others in the script if the default
+    is not valid for your setup.
 
 ## Programming
 
-Loading the built image onto a LaunchPad is supported via the SimpleLink Wi-Fi Toolbox. To program the Matter image using the toolbox, run the below command with the appropriate path to the `tool_settings.json` file in your setup:
+Loading the built image onto a LaunchPad is supported via the SimpleLink Wi-Fi
+Toolbox. To program the Matter image using the toolbox, run the below command
+with the appropriate path to the `tool_settings.json` file in your setup:
 
 ```
 cd {simplelink-wifi-toolbox-install-dir}
 sudo ./simplelink-wifi-toolbox programmer -i XDS110 -param1 auto programming --tool_settings {matter-root}/examples/lighting-app/ti/cc35xx/out/debug/toolbox/tool_settings.json --verbose
 ```
 
-For more details on programming with the Wi-Fi Toolbox, refer to the [Programmer User Guide][programmer_user_guide].
+For more details on programming with the Wi-Fi Toolbox, refer to the [Programmer
+User Guide][programmer_user_guide].
 
 ### Code Composer Studio
 
-CCS will allow for a full debug environment within the IDE.
-This is accomplished by creating a target connection to the XDS110 debugger and
-starting a project-less debug session. The CCS IDE will attempt to find the
-source files on the local machine based on the debug information embedded within
-the ELF. CCS may prompt you to find the source code if the image was built on
-another machine or the source code is located in a different location than is
-recorded within the ELF.
+CCS will allow for a full debug environment within the IDE. This is accomplished
+by creating a target connection to the XDS110 debugger and starting a
+project-less debug session. The CCS IDE will attempt to find the source files on
+the local machine based on the debug information embedded within the ELF. CCS
+may prompt you to find the source code if the image was built on another machine
+or the source code is located in a different location than is recorded within
+the ELF.
 
 Download and install [Code Composer Studio][ccs].
 
@@ -178,13 +186,14 @@ network and control it once it has been commissioned.
 
 **Step 0**
 
-Set up the CHIP tool by following the instructions outlined in the **Build the CHIP TOOL project** section in [Matter
-Fabric Formation][matter-fabric-formation] Guide.
+Set up the CHIP tool by following the instructions outlined in the **Build the
+CHIP TOOL project** section in [Matter Fabric
+Formation][matter-fabric-formation] Guide.
 
 **Step 1**
 
-Commission the light device onto the Matter network over BLE. Run the following command
-on the CHIP tool:
+Commission the light device onto the Matter network over BLE. Run the following
+command on the CHIP tool:
 
 ```
 
@@ -192,7 +201,9 @@ on the CHIP tool:
 Example: ./chip-tool pairing ble-wifi 1 test_ssid test_pwd 20202021 3840
 
 ```
-**Note:** nodeID parameter can be set to a desired value and the same value should be used in subsequent commands
+
+**Note:** nodeID parameter can be set to a desired value and the same value
+should be used in subsequent commands
 
 Once the device has been successfully commissioned, you will see the following
 message on the CHIP tool output:
@@ -243,19 +254,18 @@ Identify
 
 ## Over-The-Air (OTA) Updates
 
-For instructions on performing OTA firmware updates on the CC35XX lighting device, see the [CC35XX OTA Update Guide][ota-guide].
+For instructions on performing OTA firmware updates on the CC35XX lighting
+device, see the [CC35XX OTA Update Guide][ota-guide].
 
 ## TI Support
 
 For technical support, please consider creating a post on TI's [E2E forum][e2e].
 Additionally, we welcome any feedback.
 
-[matter]:
-    https://csa-iot.org/all-solutions/matter/
+[matter]: https://csa-iot.org/all-solutions/matter/
 [simplelink-wifi-sdk]:
     https://www.ti.com/tool/download/SIMPLELINK-WIFI-SDK/10.20.00.39
-[ccs]:
-    https://www.ti.com/tool/CCSTUDIO
+[ccs]: https://www.ti.com/tool/CCSTUDIO
 [ccs_after_launch]:
     https://software-dl.ti.com/ccs/esd/documents/users_guide/ccs_debug-main.html?configuration#after-launch
 [ccs_debug_view]:

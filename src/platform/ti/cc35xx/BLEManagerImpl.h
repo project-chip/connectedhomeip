@@ -76,25 +76,25 @@ private:
     };
 
     // Maximum one simultaneous BLE commissioning connection
-    static constexpr uint16_t kMaxConnections      = 1;
-    static constexpr uint8_t  kMaxDeviceNameLength = 16;
+    static constexpr uint16_t kMaxConnections     = 1;
+    static constexpr uint8_t kMaxDeviceNameLength = 16;
     // Extended advertising instance 0
-    static constexpr uint8_t  kAdvInstance         = 0;
+    static constexpr uint8_t kAdvInstance = 0;
     // NimBLE host task runs below the CHIP task (priority 4) to avoid starving it
-    static constexpr uint8_t  kNimBLEHostTaskPriority = 3;
+    static constexpr uint8_t kNimBLEHostTaskPriority   = 3;
     static constexpr uint16_t kNimBLEHostTaskStackSize = 4096;
 
     // ===== BLEManager interface methods =====
     CHIP_ERROR _Init();
-    void       _Shutdown();
-    bool       _IsAdvertisingEnabled();
+    void _Shutdown();
+    bool _IsAdvertisingEnabled();
     CHIP_ERROR _SetAdvertisingEnabled(bool val);
-    bool       _IsAdvertising();
+    bool _IsAdvertising();
     CHIP_ERROR _SetAdvertisingMode(BLEAdvertisingMode mode);
     CHIP_ERROR _GetDeviceName(char * buf, size_t bufSize);
     CHIP_ERROR _SetDeviceName(const char * deviceName);
-    uint16_t   _NumConnections();
-    void       _OnPlatformEvent(const ChipDeviceEvent * event);
+    uint16_t _NumConnections();
+    void _OnPlatformEvent(const ChipDeviceEvent * event);
     Ble::BleLayer * _GetBleLayer();
 
     // ===== BlePlatformDelegate =====
@@ -107,7 +107,7 @@ private:
     CHIP_ERROR UnsubscribeCharacteristic(BLE_CONNECTION_OBJECT conId, const Ble::ChipBleUUID * svcId,
                                          const Ble::ChipBleUUID * charId) override;
     CHIP_ERROR CloseConnection(BLE_CONNECTION_OBJECT conId) override;
-    uint16_t   GetMTU(BLE_CONNECTION_OBJECT conId) const override;
+    uint16_t GetMTU(BLE_CONNECTION_OBJECT conId) const override;
 
     // ===== BleApplicationDelegate =====
     void NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId) override;
@@ -116,17 +116,17 @@ private:
     CHIP_ERROR InitBLELayer();
     CHIP_ERROR PrepareAdvertisingConfig();
     CHIP_ERROR BuildAdvertisingPayload(uint8_t * advData, uint8_t & advIndex, uint8_t * srData, uint8_t & srIndex);
-    void       SetAdvertisingParameters(struct ble_gap_ext_adv_params & advParams);
+    void SetAdvertisingParameters(struct ble_gap_ext_adv_params & advParams);
     CHIP_ERROR StartAdvertising();
     CHIP_ERROR StopAdvertising();
 
     CHIP_ERROR SetSubscribed(uint16_t conHandle);
-    void       UnsetSubscribed(uint16_t conHandle);
-    bool       IsSubscribed(uint16_t conHandle);
+    void UnsetSubscribed(uint16_t conHandle);
+    bool IsSubscribed(uint16_t conHandle);
 
     // Advertising state machine — runs on CHIP task
     static void DriveBLEState(intptr_t arg);
-    void        DriveBLEState();
+    void DriveBLEState();
 
     // NimBLE host task entry point
     static void HandleNimBLEHostTask(void * param);
@@ -137,8 +137,7 @@ private:
 
     // GAP/GATT event callbacks (NimBLE task → CHIP task via ScheduleWork)
     static int ble_svr_gap_event(struct ble_gap_event * event, void * arg);
-    static int gatt_svr_chr_access(uint16_t conn_handle, uint16_t attr_handle,
-                                   struct ble_gatt_access_ctxt * ctxt, void * arg);
+    static int gatt_svr_chr_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt * ctxt, void * arg);
 
     // Per-event handlers (run on CHIP task)
     static void HandleGAPConnect(intptr_t connHandle);
@@ -151,17 +150,17 @@ private:
     static const struct ble_gatt_svc_def kCHIPoBLEGATTSvc;
 
     // ===== State =====
-    BitFlags<Flags>      mFlags;
-    char                 mDeviceName[kMaxDeviceNameLength + 1];
-    CHIPoBLEServiceMode  mServiceMode;
-    uint16_t             mNumGAPCons;
-    uint16_t             mSubscribedConIds[kMaxConnections];
-    uint16_t             mRXCharAttrHandle;
-    uint16_t             mTXCharCCCDAttrHandle;
+    BitFlags<Flags> mFlags;
+    char mDeviceName[kMaxDeviceNameLength + 1];
+    CHIPoBLEServiceMode mServiceMode;
+    uint16_t mNumGAPCons;
+    uint16_t mSubscribedConIds[kMaxConnections];
+    uint16_t mRXCharAttrHandle;
+    uint16_t mTXCharCCCDAttrHandle;
 
     // NimBLE host task and init sync
     struct ble_npl_task mHostTask;
-    OsiSyncObj_t        mHostSyncObj;
+    OsiSyncObj_t mHostSyncObj;
 };
 
 // ===== Inline implementations =====

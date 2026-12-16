@@ -72,7 +72,6 @@
 #define HWREG(x) (*((volatile unsigned long *) (x))) // TODO temporary need to be removed
 #define ICACHE_BASE 0x41902000                       // TODO temporary need to be removed, only for M3, M33 has different address
 
-
 using namespace ::chip;
 using namespace ::chip::Inet;
 using namespace ::chip::System;
@@ -289,10 +288,10 @@ void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
         Report("[WLAN SCAN] Results:\n\r");
 
         // Store scan results in the WiFi driver
-        NetworkCommissioning::CC35XXWiFiDriver & wifiDriver = NetworkCommissioning::CC35XXWiFiDriver::GetInstance();
+        NetworkCommissioning::CC35XXWiFiDriver & wifiDriver  = NetworkCommissioning::CC35XXWiFiDriver::GetInstance();
         NetworkCommissioning::WiFiScanResponse * scanResults = nullptr;
-        uint8_t maxScanResults = wifiDriver.GetScanResultsBuffer(scanResults);
-        uint8_t scanCount    = (numResults < maxScanResults) ? numResults : maxScanResults;
+        uint8_t maxScanResults                               = wifiDriver.GetScanResultsBuffer(scanResults);
+        uint8_t scanCount                                    = (numResults < maxScanResults) ? numResults : maxScanResults;
 
         for (uint32_t index = 0; index < scanCount; index++)
         {
@@ -305,8 +304,8 @@ void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
             scanResults[index].ssidLen = ssidLen;
             memcpy(scanResults[index].ssid, entry.Ssid, ssidLen);
             memcpy(scanResults[index].bssid, entry.Bssid, 6);
-            scanResults[index].channel = entry.Channel;
-            scanResults[index].signal.type = chip::DeviceLayer::NetworkCommissioning::WirelessSignalType::kdBm;
+            scanResults[index].channel         = entry.Channel;
+            scanResults[index].signal.type     = chip::DeviceLayer::NetworkCommissioning::WirelessSignalType::kdBm;
             scanResults[index].signal.strength = entry.Rssi;
 
             // Map SDK SecurityInfo bits to Matter WiFiSecurityBitmap
@@ -334,13 +333,12 @@ void WlanStackEventHandler(WlanEvent_t * pWlanEvent)
         auto scanCallback = wifiDriver.GetScanCallback();
         if (scanCallback != nullptr)
         {
-            auto * cb  = scanCallback;
+            auto * cb   = scanCallback;
             auto * iter = wifiDriver.SetupAndGetScanIterator();
             wifiDriver.SetScanCallback(nullptr);
             wifiDriver.SetScanInProgress(false);
-            DeviceLayer::SystemLayer().ScheduleLambda([cb, iter]() {
-                    cb->OnFinished(NetworkCommissioning::Status::kSuccess, CharSpan(), iter);
-            });
+            DeviceLayer::SystemLayer().ScheduleLambda(
+                [cb, iter]() { cb->OnFinished(NetworkCommissioning::Status::kSuccess, CharSpan(), iter); });
         }
         else
         {
@@ -617,7 +615,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     NetworkCommissioning::CC35XXWiFiDriver & wifiDriver = NetworkCommissioning::CC35XXWiFiDriver::GetInstance();
     ReturnErrorOnFailure(wifiDriver.Init());
 
-     if (!wifiDriver.HasStagedNetwork())
+    if (!wifiDriver.HasStagedNetwork())
     {
         // No commissioned credentials. Delete any stale profiles from a previous
         // boot or failed commissioning attempt to prevent auto-connect to an old AP.
@@ -682,7 +680,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     WlanPolicySetGet_t connPolicy;
     os_memset(&connPolicy, 0, sizeof(connPolicy));
     connPolicy.autoPolicy = 1;
-    connPolicy.fastPolicy  = 0;
+    connPolicy.fastPolicy = 0;
     Wlan_Set(WLAN_SET_CONNECTION_POLICY, &connPolicy);
 
     // Check if the device was commissioned before and has a staged network

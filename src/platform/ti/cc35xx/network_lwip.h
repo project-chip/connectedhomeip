@@ -52,7 +52,7 @@ void network_stack_init();
 
     \return         pointer to the station network if
 */
-void *network_get_sta_if();
+void * network_get_sta_if();
 
 /*!
     \brief returns an handler for the access point network if
@@ -72,7 +72,7 @@ void * network_get_ap_if();
 
     \sa             network_set_down
 */
-void network_set_up(void *newif);
+void network_set_up(void * newif);
 
 /*!
     \brief set the interface down
@@ -84,7 +84,7 @@ void network_set_up(void *newif);
 
     \sa             network_set_up
 */
-void network_set_down(void *newif);
+void network_set_down(void * newif);
 
 /*!
     \brief adds station
@@ -131,7 +131,7 @@ void network_stack_remove_if_ap();
 
 */
 
-int update_arp(void* ip_addr);
+int update_arp(void * ip_addr);
 
 /*!
     \brief Notify the CHIP stack that an IPv4 address has been assigned.

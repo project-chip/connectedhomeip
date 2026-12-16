@@ -59,8 +59,8 @@ void ble_transport_ll_init(void);
 
 #define MAX_ADV_DATA_LEN 31
 
-#define CHIP_ADV_DATA_TYPE_FLAGS        0x01
-#define CHIP_ADV_DATA_FLAGS             0x06
+#define CHIP_ADV_DATA_TYPE_FLAGS 0x01
+#define CHIP_ADV_DATA_FLAGS 0x06
 #define CHIP_ADV_DATA_TYPE_SERVICE_DATA 0x16
 #define CHIP_ADV_DATA_TYPE_COMPLETE_NAME 0x09
 
@@ -99,25 +99,24 @@ struct CC35XXChipServiceData
 
 BLEManagerImpl BLEManagerImpl::sInstance;
 
-const struct ble_gatt_svc_def BLEManagerImpl::kCHIPoBLEGATTSvc = {
-    .type            = BLE_GATT_SVC_TYPE_PRIMARY,
-    .uuid            = (ble_uuid_t *) (&kCHIPoBLEServiceUUID16),
-    .characteristics = (struct ble_gatt_chr_def[]){
-        {
-            .uuid       = (ble_uuid_t *) (&kCHIPoBLECharRXUUID),
-            .access_cb  = gatt_svr_chr_access,
-            .flags      = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
-            .val_handle = &sInstance.mRXCharAttrHandle,
-        },
-        {
-            .uuid      = (ble_uuid_t *) (&kCHIPoBLECharTXUUID),
-            .access_cb = gatt_svr_chr_access,
-            .flags     = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_INDICATE,
-            .val_handle = &sInstance.mTXCharCCCDAttrHandle,
-        },
-        { 0 }, // terminator
-    }
-};
+const struct ble_gatt_svc_def BLEManagerImpl::kCHIPoBLEGATTSvc = { .type            = BLE_GATT_SVC_TYPE_PRIMARY,
+                                                                   .uuid            = (ble_uuid_t *) (&kCHIPoBLEServiceUUID16),
+                                                                   .characteristics = (struct ble_gatt_chr_def[]){
+                                                                       {
+                                                                           .uuid      = (ble_uuid_t *) (&kCHIPoBLECharRXUUID),
+                                                                           .access_cb = gatt_svr_chr_access,
+                                                                           .flags =
+                                                                               BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+                                                                           .val_handle = &sInstance.mRXCharAttrHandle,
+                                                                       },
+                                                                       {
+                                                                           .uuid      = (ble_uuid_t *) (&kCHIPoBLECharTXUUID),
+                                                                           .access_cb = gatt_svr_chr_access,
+                                                                           .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_INDICATE,
+                                                                           .val_handle = &sInstance.mTXCharCCCDAttrHandle,
+                                                                       },
+                                                                       { 0 }, // terminator
+                                                                   } };
 
 // ===== BLEManager interface =====
 
@@ -129,10 +128,10 @@ CHIP_ERROR BLEManagerImpl::_Init()
     mFlags.ClearAll();
     mFlags.Set(Flags::kAdvertisingEnabled, CHIP_DEVICE_CONFIG_CHIPOBLE_ENABLE_ADVERTISING_AUTOSTART);
     mFlags.Set(Flags::kFastAdvertisingEnabled, true);
-    mNumGAPCons = 0;
+    mNumGAPCons           = 0;
     mRXCharAttrHandle     = 0;
     mTXCharCCCDAttrHandle = 0;
-    mDeviceName[0] = 0;
+    mDeviceName[0]        = 0;
     for (uint16_t i = 0; i < kMaxConnections; i++)
     {
         mSubscribedConIds[i] = BLE_CONNECTION_UNINITIALIZED;
@@ -424,7 +423,7 @@ CHIP_ERROR BLEManagerImpl::InitBLELayer()
 
     // Register CHIPoBLE GATT service
     static const struct ble_gatt_svc_def kGATTSvcs[] = { kCHIPoBLEGATTSvc, { 0 } };
-    rc                                                 = ble_gatts_count_cfg(kGATTSvcs);
+    rc                                               = ble_gatts_count_cfg(kGATTSvcs);
     if (rc != 0)
     {
         ChipLogError(DeviceLayer, "BLE: ble_gatts_count_cfg failed: %d", rc);
@@ -448,8 +447,8 @@ CHIP_ERROR BLEManagerImpl::InitBLELayer()
     ble_store_config_init();
 
     // Create NimBLE host task (runs nimble_port_run; never returns)
-    rc = ble_npl_task_init(&mHostTask, "nimble_host", HandleNimBLEHostTask, nullptr, kNimBLEHostTaskPriority,
-                           BLE_NPL_TIME_FOREVER, nullptr, kNimBLEHostTaskStackSize);
+    rc = ble_npl_task_init(&mHostTask, "nimble_host", HandleNimBLEHostTask, nullptr, kNimBLEHostTaskPriority, BLE_NPL_TIME_FOREVER,
+                           nullptr, kNimBLEHostTaskStackSize);
     if (rc != 0)
     {
         ChipLogError(DeviceLayer, "BLE: ble_npl_task_init failed: %d", rc);
@@ -625,7 +624,7 @@ CHIP_ERROR BLEManagerImpl::StartAdvertising()
 
     ChipLogProgress(DeviceLayer, "CHIPoBLE advertising started (%s, itvl ~%" PRIu32 " ms)",
                     mFlags.Has(Flags::kFastAdvertisingEnabled) ? "fast" : "slow",
-                    (uint32_t)(((uint32_t) advParams.itvl_min) * 10) / 16);
+                    (uint32_t) (((uint32_t) advParams.itvl_min) * 10) / 16);
     return CHIP_NO_ERROR;
 }
 
@@ -769,8 +768,8 @@ int BLEManagerImpl::ble_svr_gap_event(struct ble_gap_event * event, void * arg)
 
     case BLE_GAP_EVENT_DISCONNECT: {
         // Pack conn_handle + reason into intptr_t
-        intptr_t disconnArg = (static_cast<intptr_t>(event->disconnect.conn.conn_handle) << 8) |
-                              static_cast<intptr_t>(event->disconnect.reason);
+        intptr_t disconnArg =
+            (static_cast<intptr_t>(event->disconnect.conn.conn_handle) << 8) | static_cast<intptr_t>(event->disconnect.reason);
         LogErrorOnFailure(PlatformMgr().ScheduleWork(HandleGAPDisconnect, disconnArg));
         break;
     }
@@ -823,8 +822,7 @@ int BLEManagerImpl::ble_svr_gap_event(struct ble_gap_event * event, void * arg)
 
 // ===== GATT access callback (NimBLE host task context) =====
 
-int BLEManagerImpl::gatt_svr_chr_access(uint16_t conn_handle, uint16_t attr_handle,
-                                        struct ble_gatt_access_ctxt * ctxt, void * arg)
+int BLEManagerImpl::gatt_svr_chr_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt * ctxt, void * arg)
 {
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR && attr_handle == sInstance.mRXCharAttrHandle)
     {
@@ -874,8 +872,7 @@ void BLEManagerImpl::HandleGAPDisconnect(intptr_t arg)
 {
     uint16_t connHandle = static_cast<uint16_t>((arg >> 8) & 0xFFFF);
 
-    ChipLogProgress(DeviceLayer, "BLE: GAP disconnected (con %u reason 0x%02x)", connHandle,
-                    static_cast<unsigned>(arg & 0xFF));
+    ChipLogProgress(DeviceLayer, "BLE: GAP disconnected (con %u reason 0x%02x)", connHandle, static_cast<unsigned>(arg & 0xFF));
 
     if (sInstance.mNumGAPCons > 0)
     {
@@ -940,7 +937,7 @@ void BLEManagerImpl::HandleTXComplete(intptr_t arg)
     }
 
     uint16_t connHandle = gapEvent->notify_tx.conn_handle;
-    int      status     = gapEvent->notify_tx.status;
+    int status          = gapEvent->notify_tx.status;
     delete gapEvent;
 
     if (status == BLE_HS_EDONE)

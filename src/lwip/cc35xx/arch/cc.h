@@ -29,33 +29,39 @@
 #include <stdint.h>
 
 /* Disable lwIP's private definition of 'struct timeval' */
-//#define LWIP_TIMEVAL_PRIVATE 0
+// #define LWIP_TIMEVAL_PRIVATE 0
 #include <sys/select.h>
 
 /* Define byte order of the system */
-//#define BYTE_ORDER LITTLE_ENDIAN
+// #define BYTE_ORDER LITTLE_ENDIAN
 
 /* Use lwip provided errors as ti compiler is too granular*/
-#define LWIP_PROVIDE_ERRNO  1
+#define LWIP_PROVIDE_ERRNO 1
 
 uint32_t cc35xx_lwip_rand();
 #define LWIP_RAND() ((u32_t) cc35xx_lwip_rand())
 
 /* Setup Packing Macros */
 #define PACK_STRUCT_BEGIN
-#define PACK_STRUCT_STRUCT __attribute__ ((__packed__))
+#define PACK_STRUCT_STRUCT __attribute__((__packed__))
 #define PACK_STRUCT_END
 #define PACK_STRUCT_FIELD(x) x
 
 /* Different handling for unit test, normally not needed */
 #ifdef LWIP_NOASSERT_ON_ERROR
-#define LWIP_ERROR(message, expression, handler) do { if (!(expression)) { \
-  handler;}} while(0)
+#define LWIP_ERROR(message, expression, handler)                                                                                   \
+    do                                                                                                                             \
+    {                                                                                                                              \
+        if (!(expression))                                                                                                         \
+        {                                                                                                                          \
+            handler;                                                                                                               \
+        }                                                                                                                          \
+    } while (0)
 #endif
 
 struct sio_status_s;
 typedef struct sio_status_s sio_status_t;
-#define sio_fd_t sio_status_t*
+#define sio_fd_t sio_status_t *
 #define __sio_fd_t_defined
 
 typedef uint32_t sys_prot_t;

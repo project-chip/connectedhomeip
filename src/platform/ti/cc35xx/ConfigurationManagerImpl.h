@@ -23,8 +23,8 @@
 
 #pragma once
 
-#include <platform/ti/cc35xx/CC35XXConfig.h>
 #include <platform/internal/GenericConfigurationManagerImpl.h>
+#include <platform/ti/cc35xx/CC35XXConfig.h>
 
 namespace chip {
 namespace DeviceLayer {

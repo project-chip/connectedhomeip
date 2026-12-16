@@ -91,7 +91,6 @@ static uint32_t identify_trigger_effect = IDENTIFY_TRIGGER_EFFECT_FINISH_STOP;
 #endif
 #define BUTTON_ENABLE 1
 
-
 using namespace ::chip;
 using namespace ::chip::app;
 using namespace ::chip::Credentials;
@@ -252,7 +251,6 @@ int AppTask::Init()
             ;
     }
 
-
     // Initialize device attestation config
 #ifdef TI_ATTESTATION_CREDENTIALS
     SetDeviceAttestationCredentialsProvider(TI::GetTIDacProvider());
@@ -393,7 +391,6 @@ void printStackAndHeapUsage(void)
     PLAT_LOG("Minimum ever free heap space: %u bytes", (unsigned int) xMinimumEverFreeHeapSpace);
 }
 #endif
-
 
 void AppTask::ActionInitiated(LightingManager::Action_t aAction, int32_t aActor)
 {

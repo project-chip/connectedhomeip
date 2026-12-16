@@ -27,13 +27,13 @@
 #include <platform/internal/CHIPDeviceLayerInternal.h>
 
 #include <FreeRTOS.h>
-#include <portable.h>
 #include <platform/ti/cc35xx/DiagnosticDataProviderImpl.h>
+#include <portable.h>
 
 #include <lwip/netif.h>
 #include <network_lwip.h>
-#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
 #include <platform/ti/cc35xx/ti_wifi_structs.h>
+#include <ti/drivers/net/wifi/wifi_host_driver/inc_adapt/wlan_if.h>
 
 namespace chip {
 namespace DeviceLayer {

@@ -3,28 +3,36 @@
 ## Prerequisites
 
 **Hardware:**
-- LP-EM-CC35X1 Rev A LaunchPad
-- XDS110 Programmer/Debugger
+
+-   LP-EM-CC35X1 Rev A LaunchPad
+-   XDS110 Programmer/Debugger
 
 **Software:**
-- Ubuntu 22.04 (host machine)
-- SimpleLink Wi-Fi SDK `10.20.00.39`
-- SysConfig `1.28.0`
-- SimpleLink Wi-Fi Toolbox `4.3.23`
-- cmake `3.21.3`
-- arm gnu toolchain `12.3.rel1`
 
-> **Note:** 
->- The SimpleLink Wi-Fi SDK `10.20.00.39` is included as a git submodule and fetched via `checkout_submodules.py`
->- SysConfig and SimpleLink Wi-Fi Toolbox can be either installed separately or can be installed with SimpleLink Wi-Fi SDK `10.20.00.39` installer.
+-   Ubuntu 22.04 (host machine)
+-   SimpleLink Wi-Fi SDK `10.20.00.39`
+-   SysConfig `1.28.0`
+-   SimpleLink Wi-Fi Toolbox `4.3.23`
+-   cmake `3.21.3`
+-   arm gnu toolchain `12.3.rel1`
+
+> **Note:**
+>
+> -   The SimpleLink Wi-Fi SDK `10.20.00.39` is included as a git submodule and
+>     fetched via `checkout_submodules.py`
+> -   SysConfig and SimpleLink Wi-Fi Toolbox can be either installed separately
+>     or can be installed with SimpleLink Wi-Fi SDK `10.20.00.39` installer.
 
 ---
 
 ## Overview
 
-This guide covers the environment setup required to build and flash a Matter example to the TI CC35XX LaunchPad.
+This guide covers the environment setup required to build and flash a Matter
+example to the TI CC35XX LaunchPad.
 
-The TI CC35XX currently supports the **lighting-app** example demonstrating the use of the OnOff cluster. The On/Off operations are emulated through the status of the red LED on the LaunchPad.
+The TI CC35XX currently supports the **lighting-app** example demonstrating the
+use of the OnOff cluster. The On/Off operations are emulated through the status
+of the red LED on the LaunchPad.
 
 ---
 
@@ -56,7 +64,9 @@ git checkout <CC35xx-v1.5-Release-Tag>
 source ./scripts/bootstrap.sh
 ```
 
-> **Note:** After the one-time bootstrap, activate the environment in every new shell before building:
+> **Note:** After the one-time bootstrap, activate the environment in every new
+> shell before building:
+>
 > ```bash
 > source ./scripts/activate.sh
 > ```
@@ -70,9 +80,12 @@ source ./scripts/bootstrap.sh
 ```bash
 cd third_party/ti_simplelink_sdk/repo_cc35xx
 ```
-3. Set appropriate paths to SYSCONFIG_TOOL, SIMPLELINK_WIFI_TOOLBOX_INSTALL_DIR, CMAKE, GCC_ARMCOMPILER in **imports.mak** file in the SDK root.
 
-4. Run the following command to build library archives needed for building the Matter application:
+3. Set appropriate paths to SYSCONFIG_TOOL, SIMPLELINK_WIFI_TOOLBOX_INSTALL_DIR,
+   CMAKE, GCC_ARMCOMPILER in **imports.mak** file in the SDK root.
+
+4. Run the following command to build library archives needed for building the
+   Matter application:
 
 ```bash
 make GENERATOR=Ninja build-gcc
@@ -82,11 +95,14 @@ make GENERATOR=Ninja build-gcc
 
 ## Next Steps
 
-Once the environment is set up, refer to the [lighting-app README](../../../examples/lighting-app/ti/cc35xx/README.md) for:
-- Building the lighting example
-- Flashing the device
-- Commissioning and controlling the light with CHIP Tool
+Once the environment is set up, refer to the
+[lighting-app README](../../../examples/lighting-app/ti/cc35xx/README.md) for:
 
-For additional environment setup or build related documentation, see the [Matter Building Guide](https://project-chip.github.io/connectedhomeip-doc/guides/BUILDING.html).
+-   Building the lighting example
+-   Flashing the device
+-   Commissioning and controlling the light with CHIP Tool
+
+For additional environment setup or build related documentation, see the
+[Matter Building Guide](https://project-chip.github.io/connectedhomeip-doc/guides/BUILDING.html).
 
 ---

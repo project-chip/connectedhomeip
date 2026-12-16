@@ -35,10 +35,11 @@ public:
     static constexpr uint8_t kMaxScanResults                   = WLAN_MAX_SCAN_COUNT;
 
     // Consolidated accessor for staged network credentials
-    struct StagedNetworkCredentials {
-        const uint8_t* ssid;
+    struct StagedNetworkCredentials
+    {
+        const uint8_t * ssid;
         size_t ssidLen;
-        const uint8_t* credentials;
+        const uint8_t * credentials;
         size_t credentialsLen;
         uint32_t secType;
     };
@@ -137,7 +138,7 @@ private:
         uint8_t ssidLen = 0;
         uint8_t credentials[DeviceLayer::Internal::kMaxWiFiKeyLength];
         uint8_t credentialsLen = 0;
-        uint32_t secType = 0;
+        uint32_t secType       = 0;
     };
 
     WiFiNetwork mSavedNetwork;
@@ -146,7 +147,7 @@ private:
     ScanCallback * mpScanCallback       = nullptr;
     WiFiScanResponse mScanResults[kMaxScanResults];
     size_t mScanResultCount;
-    bool mScanInProgress                = false;
+    bool mScanInProgress = false;
     CC35XXScanResponseIterator mScanIterator;
 
     class WiFiNetworkIterator final : public NetworkIterator

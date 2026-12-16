@@ -28,8 +28,8 @@
 #include <crypto/CHIPCryptoPAL.h>
 #include <lib/support/TimeUtils.h>
 #include <platform/PlatformManager.h>
-#include <platform/ti/cc35xx/DiagnosticDataProviderImpl.h>
 #include <platform/internal/GenericPlatformManagerImpl_FreeRTOS.ipp>
+#include <platform/ti/cc35xx/DiagnosticDataProviderImpl.h>
 
 #include <lwip/tcpip.h>
 

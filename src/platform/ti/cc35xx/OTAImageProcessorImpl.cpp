@@ -36,9 +36,9 @@ namespace chip {
 
 // OTA flow: Download → Reboot 1 (test new image) → Accept → Reboot 2 (image permanent)
 // This macro checks if device is in Reboot 2 (post-acceptance), when NotifyUpdateApplied should be sent
-#define IS_BOOT_POST_ACCEPT(info) \
-    ((info).impl.Primary && (info).state == PSA_FWU_UPDATED && \
-     ((info).impl.request_type == PSA_FWU_REQUEST_OTA_COMMIT || \
+#define IS_BOOT_POST_ACCEPT(info)                                                                                                  \
+    ((info).impl.Primary && (info).state == PSA_FWU_UPDATED &&                                                                     \
+     ((info).impl.request_type == PSA_FWU_REQUEST_OTA_COMMIT ||                                                                    \
       (info).impl.request_type == PSA_FWU_REQUEST_OTA_COMMIT_AND_PROTECT))
 
 // ── Public interface — schedule work on the CHIP task ────────────────────────
@@ -92,16 +92,14 @@ bool OTAImageProcessorImpl::IsFirstImageRun()
     psa_status_t s2 = psa_fwu_query(Vendor_Image_Slot_2, &info2);
 
     // Boot 1: Any slot in TRIAL state needs acceptance via psa_fwu_accept()
-    if ((s1 == PSA_SUCCESS && info1.state == PSA_FWU_TRIAL) ||
-        (s2 == PSA_SUCCESS && info2.state == PSA_FWU_TRIAL))
+    if ((s1 == PSA_SUCCESS && info1.state == PSA_FWU_TRIAL) || (s2 == PSA_SUCCESS && info2.state == PSA_FWU_TRIAL))
     {
         return true;
     }
 
     // Boot 2 only: OTA commit just completed, send NotifyUpdateApplied
     // Boot 3+: request_type is NO_OTA, so this check fails and ConfirmCurrentImage is skipped
-    if ((s1 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info1)) ||
-        (s2 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info2)))
+    if ((s1 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info1)) || (s2 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info2)))
     {
         return true;
     }
@@ -140,8 +138,7 @@ CHIP_ERROR OTAImageProcessorImpl::ConfirmCurrentImage()
     psa_status_t s2 = psa_fwu_query(Vendor_Image_Slot_2, &info2);
 
     // Boot 1: Check if ANY slot is in TRIAL state (psa_fwu_accept handles all TRIAL slots)
-    if ((s1 == PSA_SUCCESS && info1.state == PSA_FWU_TRIAL) ||
-        (s2 == PSA_SUCCESS && info2.state == PSA_FWU_TRIAL))
+    if ((s1 == PSA_SUCCESS && info1.state == PSA_FWU_TRIAL) || (s2 == PSA_SUCCESS && info2.state == PSA_FWU_TRIAL))
     {
         // Image running in TRIAL (ACTIVE+NOT_PRIMARY), accept and request commit reboot
         psa_status_t status = psa_fwu_accept();
@@ -154,8 +151,7 @@ CHIP_ERROR OTAImageProcessorImpl::ConfirmCurrentImage()
         psa_fwu_request_reboot();
     }
     // Boot 2: No TRIAL slot, check if OTA commit just completed
-    else if ((s1 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info1)) ||
-             (s2 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info2)))
+    else if ((s1 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info1)) || (s2 == PSA_SUCCESS && IS_BOOT_POST_ACCEPT(info2)))
     {
         // Image committed (UPDATED+PRIMARY), NotifyUpdateApplied will execute after this
         ChipLogProgress(SoftwareUpdate, "OTA image already confirmed (UPDATED state), ready to send NotifyUpdateApplied");
@@ -297,12 +293,12 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
     }
 
     // Reset per-session state
-    imageProcessor->mManifestBytesReceived = 0;
-    imageProcessor->mManifestBuffer        = {};
-    imageProcessor->mFwuStartCalled        = false;
-    imageProcessor->mImageOffset           = TI_FWU_MANIFEST_SIZE;
+    imageProcessor->mManifestBytesReceived    = 0;
+    imageProcessor->mManifestBuffer           = {};
+    imageProcessor->mFwuStartCalled           = false;
+    imageProcessor->mImageOffset              = TI_FWU_MANIFEST_SIZE;
     imageProcessor->mLastProcessedImageOffset = 0;
-    imageProcessor->mParams.downloadedBytes = 0;
+    imageProcessor->mParams.downloadedBytes   = 0;
     imageProcessor->mHeaderParser.Init();
 
     LogErrorOnFailure(imageProcessor->mDownloader->OnPreparedForDownload(CHIP_NO_ERROR));
@@ -351,15 +347,15 @@ void OTAImageProcessorImpl::HandleProcessBlock(intptr_t context)
 
     // ── Step 2: buffer PSA FWU manifest (first TI_FWU_MANIFEST_SIZE payload bytes) ──
     const uint8_t * payloadData = block.data();
-    size_t          payloadSize = block.size();
+    size_t payloadSize          = block.size();
 
     if (imageProcessor->mManifestBytesReceived < TI_FWU_MANIFEST_SIZE)
     {
         size_t needed = TI_FWU_MANIFEST_SIZE - imageProcessor->mManifestBytesReceived;
         size_t toCopy = std::min(payloadSize, needed);
 
-        memcpy(reinterpret_cast<uint8_t *>(&imageProcessor->mManifestBuffer) + imageProcessor->mManifestBytesReceived,
-               payloadData, toCopy);
+        memcpy(reinterpret_cast<uint8_t *>(&imageProcessor->mManifestBuffer) + imageProcessor->mManifestBytesReceived, payloadData,
+               toCopy);
 
         imageProcessor->mManifestBytesReceived += toCopy;
         payloadData += toCopy;
@@ -369,8 +365,7 @@ void OTAImageProcessorImpl::HandleProcessBlock(intptr_t context)
     // ── Step 3: call psa_fwu_start once manifest is complete ─────────────────
     if (imageProcessor->mManifestBytesReceived == TI_FWU_MANIFEST_SIZE && !imageProcessor->mFwuStartCalled)
     {
-        psa_status_t status =
-            psa_fwu_start(imageProcessor->mStagingSlot, &imageProcessor->mManifestBuffer, TI_FWU_MANIFEST_SIZE);
+        psa_status_t status = psa_fwu_start(imageProcessor->mStagingSlot, &imageProcessor->mManifestBuffer, TI_FWU_MANIFEST_SIZE);
         if (status != PSA_SUCCESS)
         {
             ChipLogError(SoftwareUpdate, "psa_fwu_start failed: %" PRId32, (int32_t) status);
@@ -385,12 +380,11 @@ void OTAImageProcessorImpl::HandleProcessBlock(intptr_t context)
     // ── Step 4: stream image data via psa_fwu_write ───────────────────────────
     if (payloadSize > 0 && imageProcessor->mFwuStartCalled)
     {
-        psa_status_t status =
-            psa_fwu_write(imageProcessor->mStagingSlot, imageProcessor->mImageOffset, payloadData, payloadSize);
+        psa_status_t status = psa_fwu_write(imageProcessor->mStagingSlot, imageProcessor->mImageOffset, payloadData, payloadSize);
         if (status != PSA_SUCCESS)
         {
-            ChipLogError(SoftwareUpdate, "psa_fwu_write failed at offset %u: %" PRId32,
-                         (unsigned) imageProcessor->mImageOffset, (int32_t) status);
+            ChipLogError(SoftwareUpdate, "psa_fwu_write failed at offset %u: %" PRId32, (unsigned) imageProcessor->mImageOffset,
+                         (int32_t) status);
             imageProcessor->mDownloader->EndDownload(CHIP_ERROR_WRITE_FAILED);
             return;
         }
@@ -407,7 +401,7 @@ void OTAImageProcessorImpl::HandleProcessBlock(intptr_t context)
     }
 
     cc35xxLog("Downloaded %lu / %lu bytes", (unsigned long) imageProcessor->mParams.downloadedBytes,
-             (unsigned long) imageProcessor->mParams.totalFileBytes);
+              (unsigned long) imageProcessor->mParams.totalFileBytes);
     LogErrorOnFailure(imageProcessor->mDownloader->FetchNextData());
 }
 

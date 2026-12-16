@@ -35,12 +35,12 @@
 #define MBEDTLS_CONFIG_FILE "config-hsm.h" // note ! need to be located before the includes of mbedtls
 #endif
 
-#include <stdio.h>
-#include <stdarg.h>
-#include <string.h>
-#include <time.h>
 #include <mbedtls/threading.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
 #include <threading_alt.h>
+#include <time.h>
 
 /* The SDK's prebuilt mbedtls.a (platform_util.obj) references gmtime() when
  * compiled with MBEDTLS_HAVE_TIME_DATE. newlib-nano for bare-metal does not
@@ -55,14 +55,12 @@ struct tm * gmtime(const time_t * timer)
 #ifdef MBEDTLS_THREADING_ALT
 
 // Function to call in your main application to set the hooks
-void initialize_mbedtls_threading() {
-    mbedtls_threading_set_alt(threading_mutex_init_pthread,
-                                  threading_mutex_free_pthread,
-                                  threading_mutex_lock_pthread,
-                                  threading_mutex_unlock_pthread);
-
+void initialize_mbedtls_threading()
+{
+    mbedtls_threading_set_alt(threading_mutex_init_pthread, threading_mutex_free_pthread, threading_mutex_lock_pthread,
+                              threading_mutex_unlock_pthread);
 }
 
 #else
-void initialize_mbedtls_threading(){};//empty function
+void initialize_mbedtls_threading(){}; // empty function
 #endif
