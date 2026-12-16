@@ -482,6 +482,31 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertIn("Revision is less than 1", str(summary))
         self.assertIn("mobly reported 2 test error(s)", str(summary))
 
+    def test_report_shows_invalid_reason_next_to_problems(self) -> None:
+        prefix = "[2026-12-14][TEST][STDOUT]"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            log_path = tmp_path / "TC_DeviceConformance_fan.txt"
+            log_path.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device fan\n"
+                f"{prefix}Problem: ProblemSeverity.ERROR\n"
+                f"{prefix}    test_name: Conformance test\n"
+                f"{prefix}    location: Cluster 0x0202\n"
+                f"{prefix}    problem: Extra cluster\n"
+                "Test results: Error 1, Executed 6, Failed 1, Passed 4, Requested 6, Skipped 0\n"
+                "Final result: FAIL !\n",
+                encoding="utf-8",
+            )
+            results = parse_test_logs([str(log_path)])
+            csv_paths = generate_csv_summaries(results, str(tmp_path))
+            csv_to_html_report(csv_paths, "Report", str(tmp_path), "sha")
+            html = (tmp_path / "index.html").read_text(encoding="utf-8")
+
+        self.assertEqual(results["TC_DeviceConformance"][0][1], "INVALID")
+        self.assertIn("Extra cluster", html)
+        self.assertIn("Test reported FAIL, but mobly reported 1 test error(s).", html)
+
     def test_skip_testing_reuse_restores_invalid_rows_for_saved_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

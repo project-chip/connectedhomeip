@@ -218,7 +218,8 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
             if exit_reason:
                 reasons.append(exit_reason)
             if reasons:
-                failures.append(f"Test reported {test_pass_fail}, but {' and '.join(reasons)}. Last log lines:\n" +
+                # The INVALID reason goes before the problem blocks: text after a problem block is read as part of it.
+                failures.insert(0, f"Test reported {test_pass_fail}, but {' and '.join(reasons)}. Last log lines:\n" +
                                 "".join(output_lines[-100:]).rstrip())
                 test_pass_fail = "INVALID"
 
