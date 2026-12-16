@@ -33,7 +33,6 @@ def get_platform_vars():
         platform_name = "mac"
     elif platform == "linux":
         platform_name = "linux"
-        host_arch = "x64"
     else:
         logger.error("Platform %s is not supported (Linux and macOS only)", platform)
         sys.exit(1)
