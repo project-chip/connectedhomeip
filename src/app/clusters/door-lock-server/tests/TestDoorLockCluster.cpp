@@ -1066,12 +1066,16 @@ public:
     static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 
     TestDoorLockClusterStorage() :
-        mCluster(kTestEndpointId, mDelegate, StorageConfig(mTimerDelegate, fabricFixture.GetFabricTable()))
+        mDelegate(chip::Platform::MakeUnique<StorageDelegate>()),
+        mCluster(kTestEndpointId, *mDelegate, StorageConfig(mTimerDelegate, fabricFixture.GetFabricTable()))
     {}
 
     void SetUp() override { ASSERT_EQ(mCluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR); }
 
-    StorageDelegate mDelegate;
+    // The delegate's database exceeds the pw unit-test memory pool when the
+    // fixture instance itself grows: keep it on the heap so every test
+    // fixture stays inside the pool (the Android test build fails otherwise).
+    chip::Platform::UniquePtr<StorageDelegate> mDelegate;
     TimerDelegateMock mTimerDelegate;
     chip::TestPersistentStorageDelegate fabricStorage;
     chip::Testing::FabricTestFixture fabricFixture{ &fabricStorage };
@@ -1262,7 +1266,7 @@ TEST_F(TestDoorLockClusterStorage, SetUserCreateModifyClearEmitsUserChangeEvents
     {
         EXPECT_EQ(createResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
     }
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
     ExpectLockUserChangeEvent(tester, DataOperationTypeEnum::kAdd, 1);
 
     // Creating on the same slot again reports the cluster-specific OCCUPIED (3).
@@ -1287,7 +1291,7 @@ TEST_F(TestDoorLockClusterStorage, SetUserCreateModifyClearEmitsUserChangeEvents
     {
         EXPECT_EQ(modifyUser.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
     }
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
     ExpectLockUserChangeEvent(tester, DataOperationTypeEnum::kModify, 1);
 
     // The modify stored the new name.
@@ -1313,7 +1317,7 @@ TEST_F(TestDoorLockClusterStorage, SetUserCreateModifyClearEmitsUserChangeEvents
     {
         EXPECT_EQ(clearResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
     }
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
     ExpectLockUserChangeEvent(tester, DataOperationTypeEnum::kClear, 1);
 }
 
@@ -1336,22 +1340,22 @@ TEST_F(TestDoorLockClusterStorage, ClearUserFailsAtomicallyWhenDelegateRejectsTh
     // Seed a referenced credential and both schedule kinds so the batch check
     // covers every record the user owns.
     CredentialStruct pinCredential{ CredentialTypeEnum::kPin, 1 };
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(1), 2, 2, CharSpan::fromCharString("alice"), 0,
-                                  UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  &pinCredential, 1));
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(1), 2, 2, CharSpan::fromCharString("alice"), 0,
+                                   UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
+                                   &pinCredential, 1));
     uint8_t pinData[] = { 0x11, 0x22, 0x33, 0x44 };
-    EXPECT_TRUE(mDelegate.SetCredential(CredentialIndex::FromOneBased(1), 2, 2, DlCredentialStatus::kOccupied,
-                                        CredentialTypeEnum::kPin, ByteSpan(pinData)));
-    EXPECT_EQ(mDelegate.SetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied,
-                                    DaysMaskMap(0x01), 6, 0, 8, 0),
+    EXPECT_TRUE(mDelegate->SetCredential(CredentialIndex::FromOneBased(1), 2, 2, DlCredentialStatus::kOccupied,
+                                         CredentialTypeEnum::kPin, ByteSpan(pinData)));
+    EXPECT_EQ(mDelegate->SetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied,
+                                     DaysMaskMap(0x01), 6, 0, 8, 0),
               DlStatus::kSuccess);
     EXPECT_EQ(
-        mDelegate.SetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied, 100, 200),
+        mDelegate->SetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied, 100, 200),
         DlStatus::kSuccess);
 
     // A rejected batch leaves every record untouched: the command reports
     // FAILURE while the user, its credential and both schedules stay.
-    mDelegate.failClearUserSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(1));
+    mDelegate->failClearUserSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(1));
     Commands::ClearUser::Type clearRequest;
     clearRequest.userIndex = 1;
     auto failedClear       = tester.Invoke(Commands::ClearUser::Id, clearRequest);
@@ -1359,24 +1363,24 @@ TEST_F(TestDoorLockClusterStorage, ClearUserFailsAtomicallyWhenDelegateRejectsTh
     EXPECT_EQ(failedClear.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Failure);
 
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kOccupied);
-    EXPECT_EQ(mDelegate.StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kOccupiedEnabled);
-    EXPECT_TRUE(mDelegate.StoredUserName(UserIndex::FromOneBased(1)).data_equal("alice"_span));
-    EXPECT_TRUE(mDelegate.IsWeekDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
-    EXPECT_TRUE(mDelegate.IsYearDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kOccupiedEnabled);
+    EXPECT_TRUE(mDelegate->StoredUserName(UserIndex::FromOneBased(1)).data_equal("alice"_span));
+    EXPECT_TRUE(mDelegate->IsWeekDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
+    EXPECT_TRUE(mDelegate->IsYearDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
 
-    mDelegate.failClearUserSlot = chip::Optional<UserIndex>();
-    auto clear                  = tester.Invoke(Commands::ClearUser::Id, clearRequest);
+    mDelegate->failClearUserSlot = chip::Optional<UserIndex>();
+    auto clear                   = tester.Invoke(Commands::ClearUser::Id, clearRequest);
     ASSERT_TRUE(clear.IsSuccess());
 
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kAvailable);
-    EXPECT_EQ(mDelegate.StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kAvailable);
-    EXPECT_FALSE(mDelegate.IsWeekDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
-    EXPECT_FALSE(mDelegate.IsYearDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kAvailable);
+    EXPECT_FALSE(mDelegate->IsWeekDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
+    EXPECT_FALSE(mDelegate->IsYearDayScheduleOccupied(UserIndex::FromOneBased(1), ScheduleIndex::FromOneBased(1)));
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
     ExpectLockUserChangeEvent(tester, DataOperationTypeEnum::kClear, 1);
 }
 
@@ -1397,7 +1401,7 @@ TEST_F(TestDoorLockClusterStorage, LockStateIsPersistedAndRestoredWithAStartupRe
     // the restored unlocked state.
     Config reloadedConfig         = StorageConfig(mTimerDelegate, fabricFixture.GetFabricTable());
     reloadedConfig.autoRelockTime = 30;
-    DoorLockCluster reloadedCluster(kTestEndpointId, mDelegate, reloadedConfig);
+    DoorLockCluster reloadedCluster(kTestEndpointId, *mDelegate, reloadedConfig);
     ClusterTester reloadedTester{ reloadedCluster };
     EXPECT_EQ(reloadedCluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
 
@@ -1419,9 +1423,9 @@ TEST_F(TestDoorLockClusterStorage, LockStateIsPersistedAndRestoredWithAStartupRe
 TEST_F(TestDoorLockClusterStorage, ModifyUserAppliesTheCrossFabricRules)
 {
     // Seed user 1 created by a different fabric than the tester's.
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(1), 2, 2, CharSpan::fromCharString("alice"), 7,
-                                  UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  nullptr, 0));
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(1), 2, 2, CharSpan::fromCharString("alice"), 7,
+                                   UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
+                                   nullptr, 0));
 
     // The name and the unique id only change with the creator fabric.
     Commands::SetUser::Type request;
@@ -1435,7 +1439,7 @@ TEST_F(TestDoorLockClusterStorage, ModifyUserAppliesTheCrossFabricRules)
     auto modifyNamed       = tester.Invoke(Commands::SetUser::Id, request);
     ASSERT_TRUE(modifyNamed.status.has_value());
     EXPECT_EQ(modifyNamed.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
-    EXPECT_TRUE(mDelegate.StoredUserName(UserIndex::FromOneBased(1)).data_equal("alice"_span));
+    EXPECT_TRUE(mDelegate->StoredUserName(UserIndex::FromOneBased(1)).data_equal("alice"_span));
 
     // A status-only modify (name and id null) is allowed for other fabrics.
     request.userName     = DataModel::Nullable<CharSpan>();
@@ -1443,7 +1447,7 @@ TEST_F(TestDoorLockClusterStorage, ModifyUserAppliesTheCrossFabricRules)
     auto modifyStatus    = tester.Invoke(Commands::SetUser::Id, request);
     ASSERT_TRUE(modifyStatus.status.has_value());
     EXPECT_EQ(modifyStatus.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
-    EXPECT_EQ(mDelegate.StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kOccupiedEnabled);
+    EXPECT_EQ(mDelegate->StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kOccupiedEnabled);
 
     // Modifying an empty slot is rejected.
     request.userIndex = 4;
@@ -1468,7 +1472,7 @@ TEST_F(TestDoorLockClusterStorage, GetUserReportsFailureWhenALaterSlotLookupFail
 
     // The next-occupied-user lookup hits slot 2; a failing delegate lookup
     // there reports FAILURE and no response is sent.
-    mDelegate.failGetUserFromSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(2));
+    mDelegate->failGetUserFromSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(2));
     Commands::GetUser::Type getUserRequest;
     getUserRequest.userIndex = 1;
     auto result              = tester.Invoke(Commands::GetUser::Id, getUserRequest);
@@ -1497,7 +1501,7 @@ TEST_F(TestDoorLockClusterStorage, ClearAllRemovesEveryUserAndEmitsOneWildcardEv
     clearRequest.userIndex = kClearAllUserIndex;
     auto clear             = tester.Invoke(Commands::ClearUser::Id, clearRequest);
     ASSERT_TRUE(clear.IsSuccess());
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
 
     // One wildcard event represents the whole clear-all command.
     auto event = tester.GetNextGeneratedEvent();
@@ -1531,14 +1535,14 @@ TEST_F(TestDoorLockClusterStorage, ClearAllFailsWithoutAnyEventWhenABatchFails)
 
     // Failing the slot-3 batch aborts the clear-all: slot 1 is already
     // removed and no wildcard event is emitted, while slot 3 stays occupied.
-    mDelegate.failClearUserSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(3));
+    mDelegate->failClearUserSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(3));
     Commands::ClearUser::Type clearRequest;
     clearRequest.userIndex = kClearAllUserIndex;
     auto clear             = tester.Invoke(Commands::ClearUser::Id, clearRequest);
     ASSERT_TRUE(clear.status.has_value());
     EXPECT_EQ(clear.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Failure);
-    EXPECT_EQ(mDelegate.StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kAvailable);
-    EXPECT_EQ(mDelegate.StoredUserStatus(UserIndex::FromOneBased(3)), UserStatusEnum::kOccupiedEnabled);
+    EXPECT_EQ(mDelegate->StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kAvailable);
+    EXPECT_EQ(mDelegate->StoredUserStatus(UserIndex::FromOneBased(3)), UserStatusEnum::kOccupiedEnabled);
     EXPECT_FALSE(tester.GetNextGeneratedEvent().has_value());
 }
 
@@ -1546,25 +1550,25 @@ TEST_F(TestDoorLockClusterStorage, FabricRemovalReclaimsUserRecordsAndNotifiesTh
 {
     // Seed a user created by fabric 2 (outside the tester fabric setup), and
     // a PIN credential owned by that fabric, linked to another user.
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(1), 2, 2, CharSpan::fromCharString("alice"), 0,
-                                  UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  nullptr, 0));
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(1), 2, 2, CharSpan::fromCharString("alice"), 0,
+                                   UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
+                                   nullptr, 0));
     static uint8_t pinData[]       = { '6', '7', '8', '9' };
     CredentialStruct pinCredential = { CredentialTypeEnum::kPin, 1 };
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(2), 2, 2, CharSpan::fromCharString("carol"), 0,
-                                  UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  &pinCredential, 1));
-    EXPECT_TRUE(mDelegate.SetCredential(CredentialIndex::FromOneBased(1), 2, 2, DlCredentialStatus::kOccupied,
-                                        CredentialTypeEnum::kPin, ByteSpan(pinData)));
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(2), 2, 2, CharSpan::fromCharString("carol"), 0,
+                                   UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
+                                   &pinCredential, 1));
+    EXPECT_TRUE(mDelegate->SetCredential(CredentialIndex::FromOneBased(1), 2, 2, DlCredentialStatus::kOccupied,
+                                         CredentialTypeEnum::kPin, ByteSpan(pinData)));
 
     mCluster.OnFabricRemoved(2);
-    EXPECT_EQ(mDelegate.fabricRemovedCalls, 1u);
-    EXPECT_EQ(mDelegate.StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kOccupiedEnabled);
+    EXPECT_EQ(mDelegate->fabricRemovedCalls, 1u);
+    EXPECT_EQ(mDelegate->StoredUserStatus(UserIndex::FromOneBased(1)), UserStatusEnum::kOccupiedEnabled);
 
     // The credential record survives, but the removed fabric's indices are
     // gone: a newly commissioned fabric would otherwise match them.
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kOccupied);
     EXPECT_EQ(storedCredential.createdBy, static_cast<FabricIndex>(0));
     EXPECT_EQ(storedCredential.lastModifiedBy, static_cast<FabricIndex>(0));
@@ -1621,7 +1625,7 @@ TEST_F(TestDoorLockClusterStorage, SetUserIndexBoundsAndInvalidStatus)
     {
         EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
     }
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
 }
 
 TEST_F(TestDoorLockClusterStorage, SetUserRejectsUnadvertisedCredentialRule)
@@ -1638,13 +1642,13 @@ TEST_F(TestDoorLockClusterStorage, SetUserRejectsUnadvertisedCredentialRule)
     auto result            = tester.Invoke(Commands::SetUser::Id, request);
     ASSERT_TRUE(result.status.has_value());
     EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
 
     // The advertised rule is accepted.
     request.credentialRule = DataModel::Nullable<CredentialRuleEnum>(CredentialRuleEnum::kSingle);
     auto accepted          = tester.Invoke(Commands::SetUser::Id, request);
     ASSERT_TRUE(accepted.IsSuccess());
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
 }
 
 TEST_F(TestDoorLockClusterStorage, GetUserReportsNextUserIndex)
@@ -1837,7 +1841,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialCreateReadDuplicate)
             EXPECT_EQ(clearResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
         }
     }
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
 }
 
 TEST_F(TestDoorLockClusterStorage, SetCredentialCreatesNoUserWhenTheCredentialWriteFails)
@@ -1847,7 +1851,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialCreatesNoUserWhenTheCredentialWr
     // behind, so a retry cannot create a second user for the same slot.
     static uint8_t pinData[] = { '7', '7', '7', '7' };
 
-    mDelegate.failSetCredentialType = chip::Optional<CredentialTypeEnum>(CredentialTypeEnum::kPin);
+    mDelegate->failSetCredentialType = chip::Optional<CredentialTypeEnum>(CredentialTypeEnum::kPin);
     Commands::SetCredential::Type request;
     request.credential.credentialType  = CredentialTypeEnum::kPin;
     request.credential.credentialIndex = 1;
@@ -1864,20 +1868,20 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialCreatesNoUserWhenTheCredentialWr
         EXPECT_EQ(result.response->status, DlStatus::kFailure);
     }
 
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
     EXPECT_FALSE(tester.GetNextGeneratedEvent().has_value());
 
     // With the write succeeding, the retry creates the user: the failure left
     // nothing behind that blocks the retry.
-    mDelegate.failSetCredentialType = chip::Optional<CredentialTypeEnum>();
-    auto retry                      = tester.Invoke(Commands::SetCredential::Id, request);
+    mDelegate->failSetCredentialType = chip::Optional<CredentialTypeEnum>();
+    auto retry                       = tester.Invoke(Commands::SetCredential::Id, request);
     ASSERT_TRUE(retry.IsSuccess());
     ASSERT_TRUE(retry.response.has_value());
     if (retry.response.has_value())
     {
         EXPECT_EQ(retry.response->status, DlStatus::kSuccess);
     }
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
 }
 
 TEST_F(TestDoorLockClusterStorage, RemoteLockOperationWithBrokenPinStorageIsDeniedButNotCharged)
@@ -1885,7 +1889,7 @@ TEST_F(TestDoorLockClusterStorage, RemoteLockOperationWithBrokenPinStorageIsDeni
     // A delegate read error during the PIN lookup is a storage failure, not a
     // wrong credential entry: the request is denied, but it does not count
     // towards WrongCodeEntryLimit.
-    mDelegate.failGetUserFromSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(1));
+    mDelegate->failGetUserFromSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(1));
 
     static uint8_t pinData[] = { '9', '9', '9', '9' };
     Commands::LockDoor::Type request;
@@ -1974,7 +1978,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialRollsBackTheSlotWhenTheUserWrite
     // by an occupied slot with no user attached to it.
     static uint8_t pinData[] = { '3', '3', '3', '3' };
 
-    mDelegate.failSetUserSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(1));
+    mDelegate->failSetUserSlot = chip::Optional<UserIndex>(UserIndex::FromOneBased(1));
     Commands::SetCredential::Type request;
     request.credential.credentialType  = CredentialTypeEnum::kPin;
     request.credential.credentialIndex = 1;
@@ -1992,20 +1996,20 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialRollsBackTheSlotWhenTheUserWrite
     }
 
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kAvailable);
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 0u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 0u);
 
     // The retry succeeds with the write hook released.
-    mDelegate.failSetUserSlot = chip::Optional<UserIndex>();
-    auto retry                = tester.Invoke(Commands::SetCredential::Id, request);
+    mDelegate->failSetUserSlot = chip::Optional<UserIndex>();
+    auto retry                 = tester.Invoke(Commands::SetCredential::Id, request);
     ASSERT_TRUE(retry.IsSuccess());
     ASSERT_TRUE(retry.response.has_value());
     if (retry.response.has_value())
     {
         EXPECT_EQ(retry.response->status, DlStatus::kSuccess);
     }
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
     tester.GetNextGeneratedEvent(); // LockUserChange (pin add)
 }
 
@@ -2082,7 +2086,7 @@ void ExpectLockUserChangeForCredential(ClusterTester & tester, DataOperationType
 
 TEST_F(TestDoorLockClusterStorage, SetCredentialModifyUpdatesDataAndAttribution)
 {
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
 
     Commands::SetCredential::Type request;
     request.credential.credentialType  = CredentialTypeEnum::kPin;
@@ -2103,7 +2107,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialModifyUpdatesDataAndAttribution)
     }
 
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kOccupied);
     EXPECT_EQ(storedCredential.lastModifiedBy, static_cast<FabricIndex>(1));
     EXPECT_TRUE(storedCredential.credentialData.data_equal(ByteSpan(newData)));
@@ -2114,8 +2118,8 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialModifyWithoutOwnershipWritesNoth
 {
     // A same-fabric modify naming a user that does not own the credential
     // must reject before any write.
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(2), kTestOwnerFabric, "bob", { 2 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(2), kTestOwnerFabric, "bob", { 2 });
 
     Commands::SetCredential::Type request;
     request.credential.credentialType  = CredentialTypeEnum::kPin;
@@ -2137,7 +2141,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialModifyWithoutOwnershipWritesNoth
 
     static uint8_t originalData[] = { '1', '1', '1', '1' };
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_TRUE(storedCredential.credentialData.data_equal(ByteSpan(originalData)));
 }
 
@@ -2145,7 +2149,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialModifyRejectsCrossFabricOwner)
 {
     // User 1 and its credential were created by fabric 2: the command from
     // fabric 1 must be rejected without touching the data.
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(1), 2, "carol", { 1 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), 2, "carol", { 1 });
 
     Commands::SetCredential::Type request;
     request.credential.credentialType  = CredentialTypeEnum::kPin;
@@ -2167,7 +2171,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialModifyRejectsCrossFabricOwner)
 
     static uint8_t originalData[] = { '1', '1', '1', '1' };
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_TRUE(storedCredential.credentialData.data_equal(ByteSpan(originalData)));
 }
 
@@ -2177,12 +2181,13 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialModifyProgrammingPin)
     // the modify runs with a null userIndex and the programming user type,
     // and requires the credential to be linked to a user record.
     static uint8_t progPinData[] = { '1', '2', '3', '4' };
-    EXPECT_TRUE(mDelegate.SetCredential(CredentialIndex::FromOneBased(0), kTestOwnerFabric, kTestOwnerFabric,
-                                        DlCredentialStatus::kOccupied, CredentialTypeEnum::kProgrammingPIN, ByteSpan(progPinData)));
+    EXPECT_TRUE(mDelegate->SetCredential(CredentialIndex::FromOneBased(0), kTestOwnerFabric, kTestOwnerFabric,
+                                         DlCredentialStatus::kOccupied, CredentialTypeEnum::kProgrammingPIN,
+                                         ByteSpan(progPinData)));
     CredentialStruct programmingPinCredential{ CredentialTypeEnum::kProgrammingPIN, 0 };
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(1), kTestOwnerFabric, kTestOwnerFabric, CharSpan::fromCharString("admin"),
-                                  0, UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  &programmingPinCredential, 1));
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(1), kTestOwnerFabric, kTestOwnerFabric,
+                                   CharSpan::fromCharString("admin"), 0, UserStatusEnum::kOccupiedEnabled,
+                                   UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle, &programmingPinCredential, 1));
 
     Commands::SetCredential::Type request;
     request.credential.credentialType  = CredentialTypeEnum::kProgrammingPIN;
@@ -2203,7 +2208,7 @@ TEST_F(TestDoorLockClusterStorage, SetCredentialModifyProgrammingPin)
     }
 
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(0), CredentialTypeEnum::kProgrammingPIN, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(0), CredentialTypeEnum::kProgrammingPIN, storedCredential));
     EXPECT_TRUE(storedCredential.credentialData.data_equal(ByteSpan(newData)));
 }
 
@@ -2211,7 +2216,7 @@ TEST_F(TestDoorLockClusterStorage, ClearCredentialKeepsUserWhenOtherCredentialsR
 {
     // User 1 owns PIN 1 and PIN 2: clearing one keeps the user and its other
     // credential.
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1, 2 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1, 2 });
 
     Commands::ClearCredential::Type clearRequest;
     clearRequest.credential.SetNonNull(CredentialStruct{ CredentialTypeEnum::kPin, 1 });
@@ -2223,26 +2228,26 @@ TEST_F(TestDoorLockClusterStorage, ClearCredentialKeepsUserWhenOtherCredentialsR
     }
 
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kAvailable);
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(2), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(2), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kOccupied);
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
     ExpectLockUserChangeForCredential(tester, DataOperationTypeEnum::kClear, LockDataTypeEnum::kPin, 1);
 }
 
 TEST_F(TestDoorLockClusterStorage, ClearCredentialTypeWildcardSkipsOtherTypes)
 {
     // 0xFFFE with a credential type clears all credentials of that type only.
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
 
     CredentialStruct rfidCredential{ CredentialTypeEnum::kRfid, 1 };
     static uint8_t rfidData[] = { 'A', 'B', 'C', 'D', 'E' };
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(2), kTestOwnerFabric, kTestOwnerFabric, CharSpan::fromCharString("bob"),
-                                  0, UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  &rfidCredential, 1));
-    EXPECT_TRUE(mDelegate.SetCredential(CredentialIndex::FromOneBased(1), kTestOwnerFabric, kTestOwnerFabric,
-                                        DlCredentialStatus::kOccupied, CredentialTypeEnum::kRfid, ByteSpan(rfidData)));
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(2), kTestOwnerFabric, kTestOwnerFabric, CharSpan::fromCharString("bob"),
+                                   0, UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser,
+                                   CredentialRuleEnum::kSingle, &rfidCredential, 1));
+    EXPECT_TRUE(mDelegate->SetCredential(CredentialIndex::FromOneBased(1), kTestOwnerFabric, kTestOwnerFabric,
+                                         DlCredentialStatus::kOccupied, CredentialTypeEnum::kRfid, ByteSpan(rfidData)));
 
     Commands::ClearCredential::Type clearRequest;
     clearRequest.credential.SetNonNull(CredentialStruct{ CredentialTypeEnum::kPin, kClearAllUserIndex });
@@ -2254,11 +2259,11 @@ TEST_F(TestDoorLockClusterStorage, ClearCredentialTypeWildcardSkipsOtherTypes)
     }
 
     CredentialInfo storedCredential;
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kPin, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kAvailable);
-    EXPECT_TRUE(mDelegate.GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kRfid, storedCredential));
+    EXPECT_TRUE(mDelegate->GetCredential(CredentialIndex::FromOneBased(1), CredentialTypeEnum::kRfid, storedCredential));
     EXPECT_EQ(storedCredential.status, DlCredentialStatus::kOccupied);
-    EXPECT_EQ(mDelegate.OccupiedUsers(), 1u);
+    EXPECT_EQ(mDelegate->OccupiedUsers(), 1u);
 }
 
 TEST_F(TestDoorLockClusterStorage, ClearCredentialRejectsProgrammingPin)
@@ -2277,16 +2282,16 @@ TEST_F(TestDoorLockClusterStorage, RemoteLockWithPinVerifiesTheUserStatus)
 {
     // A disabled user is denied with the dedicated error; a missing PIN with
     // RequirePINforRemoteOperation is an INVALID_CREDENTIAL denial.
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(2), kTestOwnerFabric, "alice", { 4 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(2), kTestOwnerFabric, "alice", { 4 });
 
     static uint8_t matchingPin[] = { '1', '1', '1', '1' };
 
     // Disable the user, then present its (still matching) PIN.
     UserInfo stored;
-    ASSERT_TRUE(mDelegate.GetUser(UserIndex::FromOneBased(2), stored));
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(2), 1, 1, CharSpan::fromCharString("alice"), 0,
-                                  UserStatusEnum::kOccupiedDisabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  stored.credentials.data(), stored.credentials.size()));
+    ASSERT_TRUE(mDelegate->GetUser(UserIndex::FromOneBased(2), stored));
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(2), 1, 1, CharSpan::fromCharString("alice"), 0,
+                                   UserStatusEnum::kOccupiedDisabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
+                                   stored.credentials.data(), stored.credentials.size()));
 
     Commands::LockDoor::Type request;
     request.PINCode = chip::Optional<ByteSpan>(ByteSpan(matchingPin));
@@ -2306,17 +2311,17 @@ TEST_F(TestDoorLockClusterStorage, RemoteLockWithPinVerifiesTheUserStatus)
     }
 
     // A matching PIN from an enabled user actuates the hardware.
-    EXPECT_TRUE(mDelegate.SetUser(UserIndex::FromOneBased(2), 1, 1, CharSpan::fromCharString("alice"), 0,
-                                  UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
-                                  stored.credentials.data(), stored.credentials.size()));
-    mDelegate.acceptHardware = true;
-    auto enabledResult       = tester.Invoke(Commands::LockDoor::Id, request);
+    EXPECT_TRUE(mDelegate->SetUser(UserIndex::FromOneBased(2), 1, 1, CharSpan::fromCharString("alice"), 0,
+                                   UserStatusEnum::kOccupiedEnabled, UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle,
+                                   stored.credentials.data(), stored.credentials.size()));
+    mDelegate->acceptHardware = true;
+    auto enabledResult        = tester.Invoke(Commands::LockDoor::Id, request);
     ASSERT_TRUE(enabledResult.status.has_value());
     if (enabledResult.status.has_value())
     {
         EXPECT_EQ(enabledResult.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Success);
     }
-    mDelegate.acceptHardware = false;
+    mDelegate->acceptHardware = false;
 }
 
 TEST_F(TestDoorLockClusterStorage, RemoteLockWithoutRequiredPinIsRejected)
@@ -2358,7 +2363,7 @@ TEST_F(TestDoorLockClusterStorage, RemoteLockWithoutRequiredPinIsRejected)
 
 TEST_F(TestDoorLockClusterStorage, RemoteLockWithWrongPinChargesTowardLockout)
 {
-    SeedUserWithPinCredentials(mDelegate, UserIndex::FromOneBased(2), kTestOwnerFabric, "alice", { 4 });
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(2), kTestOwnerFabric, "alice", { 4 });
 
     static uint8_t wrongPin[] = { '0', '0', '0', '0' };
     Commands::LockDoor::Type request;
