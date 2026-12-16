@@ -17,6 +17,8 @@
  */
 
 #include "AppTask.h"
+#include "Button.h"
+#include "driver/gpio.h"
 #include "LEDWidget.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -77,11 +79,19 @@ void AppTask::ButtonEventHandler(const uint8_t buttonHandle, uint8_t btnAction)
 
 CHIP_ERROR AppTask::Init()
 {
-    CHIP_ERROR err = CHIP_NO_ERROR;
-
     AppLED.Init();
 
-    return err;
+    esp_err_t ret = gpio_install_isr_service(0);
+    VerifyOrReturnError(ret == ESP_OK, CHIP_ERROR_INTERNAL,
+                        ESP_LOGE(TAG, "gpio_install_isr_service() failed: %s", esp_err_to_name(ret)));
+    for (Button & button : gButtons)
+    {
+        ret = button.Init();
+        VerifyOrReturnError(ret == ESP_OK, CHIP_ERROR_INTERNAL,
+                            ESP_LOGE(TAG, "Button.Init() failed: %s", esp_err_to_name(ret)));
+    }
+
+    return CHIP_NO_ERROR;
 }
 
 void AppTask::AppTaskMain(void * pvParameter)
@@ -145,9 +155,7 @@ void AppTask::DispatchEvent(AppEvent * aEvent)
 void AppTask::LightingActionEventHandler(AppEvent * aEvent)
 {
     AppLED.Toggle();
-    chip::DeviceLayer::PlatformMgr().LockChipStack();
-    sAppTask.UpdateClusterState();
-    chip::DeviceLayer::PlatformMgr().UnlockChipStack();
+    chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t) { sAppTask.UpdateClusterState(); }, 0);
 }
 
 void AppTask::UpdateClusterState()
@@ -159,13 +167,5 @@ void AppTask::UpdateClusterState()
     if (status != Protocols::InteractionModel::Status::Success)
     {
         ESP_LOGE(TAG, "Updating on/off cluster failed: %x", to_underlying(status));
-    }
-
-    ESP_LOGI(TAG, "Writing to Current Level cluster");
-    status = Clusters::LevelControl::Attributes::CurrentLevel::Set(kLightEndpointId, AppLED.GetLevel());
-
-    if (status != Protocols::InteractionModel::Status::Success)
-    {
-        ESP_LOGE(TAG, "Updating level cluster failed: %x", to_underlying(status));
     }
 }

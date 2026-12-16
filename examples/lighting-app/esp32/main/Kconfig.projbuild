@@ -66,6 +66,16 @@ menu "Demo"
             depends on IDF_TARGET_ESP32S31
     endchoice
 
+    config BUTTON_GPIO
+        int
+        default 0 if IDF_TARGET_ESP32 || IDF_TARGET_ESP32S3
+        default 28 if IDF_TARGET_ESP32C5
+        default 35 if IDF_TARGET_ESP32P4
+        default 9
+        help
+            GPIO of the button that toggles the light. Defaults to the BOOT
+            button on the supported devkits.
+
     config CHIP_PROJECT_CONFIG
         string "CHIP Project Configuration file"
         default "main/include/CHIPProjectConfig.h"
