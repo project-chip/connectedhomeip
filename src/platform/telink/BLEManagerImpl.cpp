@@ -1404,6 +1404,11 @@ void BLEManagerImpl::HandleConnect(struct bt_conn * conId, uint8_t err)
 
     // Drop all callbacks incoming for the role other than peripheral, required by the Matter accessory
     VerifyOrExit(bt_info.role == BT_CONN_ROLE_PERIPHERAL, );
+
+#if CONFIG_BT_ID_MAX > 1
+    // Ignore connections belonging to other BLE identities.
+    VerifyOrExit(bt_info.id == BT_ID_DEFAULT, );
+#endif
     // Don't handle BLE connecting events when it is not related to CHIPoBLE
     VerifyOrExit(sInstance.mFlags.Has(Flags::kChipoBleGattServiceRegister), );
 
@@ -1435,6 +1440,11 @@ void BLEManagerImpl::HandleDisconnect(struct bt_conn * conId, uint8_t reason)
 
     // Drop all callbacks incoming for the role other than peripheral, required by the Matter accessory
     VerifyOrExit(bt_info.role == BT_CONN_ROLE_PERIPHERAL, );
+
+#if CONFIG_BT_ID_MAX > 1
+    // Ignore connections belonging to other BLE identities.
+    VerifyOrExit(bt_info.id == BT_ID_DEFAULT, );
+#endif
     // Don't handle BLE disconnecting events when it is not related to CHIPoBLE
     VerifyOrExit(sInstance.mFlags.Has(Flags::kChipoBleGattServiceRegister), );
 
