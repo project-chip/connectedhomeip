@@ -289,7 +289,13 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
         // The resource exhaustion happens internally in the DUT, but it still creates a session
         // and then sends an End command with OutOfResources reason.
         transport->MarkEnding(WebRTCEndReasonEnum::kOutOfResources);
-        ReturnErrorOnFailure(ScheduleEndSend(args.sessionId));
+        CHIP_ERROR err = ScheduleEndSend(args.sessionId);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Camera, "End for session %u could not be scheduled; cleaning up the session", args.sessionId);
+            CleanupSession(args.sessionId);
+            return err;
+        }
 
         return CHIP_NO_ERROR;
     }
@@ -1032,6 +1038,10 @@ void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::Exchang
     if (sessionHandle->GetPeer() != transport->GetRequestArgs().peerId)
     {
         ChipLogError(Camera, "OnDeviceConnected:: CASE session peer is not the requestor of session %u", sessionId);
+        if (transport->IsEnding())
+        {
+            self.CleanupSession(sessionId);
+        }
         return;
     }
 
