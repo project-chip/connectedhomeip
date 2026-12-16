@@ -57,8 +57,9 @@ CHIP_ERROR GetRef(ParserT aParser, Optional<uint16_t> & aRef, bool commandRefReq
 CommandSender::CommandSender(Callback * apCallback, Messaging::ExchangeManager * apExchangeMgr,
                              const OptionalSessionHandleRef & aSession, bool aIsTimedRequest, bool aSuppressResponse,
                              bool aAllowLargePayload) :
-    mExchangeCtx(*this), mCallbackHandle(apCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession),
-    mSuppressResponse(aSuppressResponse), mTimedRequest(aIsTimedRequest), mAllowLargePayload(aAllowLargePayload)
+    mExchangeCtx(*this),
+    mCallbackHandle(apCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession), mSuppressResponse(aSuppressResponse),
+    mTimedRequest(aIsTimedRequest), mAllowLargePayload(aAllowLargePayload)
 {
     assertChipStackLockedByCurrentThread();
 }
@@ -66,7 +67,8 @@ CommandSender::CommandSender(Callback * apCallback, Messaging::ExchangeManager *
 CommandSender::CommandSender(ExtendableCallback * apExtendableCallback, Messaging::ExchangeManager * apExchangeMgr,
                              const OptionalSessionHandleRef & aSession, bool aIsTimedRequest, bool aSuppressResponse,
                              bool aAllowLargePayload) :
-    mExchangeCtx(*this), mCallbackHandle(apExtendableCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession),
+    mExchangeCtx(*this),
+    mCallbackHandle(apExtendableCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession),
     mSuppressResponse(aSuppressResponse), mTimedRequest(aIsTimedRequest), mUseExtendableCallback(true),
     mAllowLargePayload(aAllowLargePayload)
 {
