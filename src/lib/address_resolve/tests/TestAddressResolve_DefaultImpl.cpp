@@ -681,6 +681,14 @@ public:
     CHIP_ERROR ResolveNodeId(const PeerId & peerId) override
     {
         ResolveNodeIdCalls++;
+        if (ResolveNodeIdCalls == FailResolveNodeIdOnCall)
+        {
+            return CHIP_ERROR_NO_MEMORY;
+        }
+        if (ResolveNodeIdStatus == CHIP_NO_ERROR)
+        {
+            SuccessfulResolveNodeIdCalls++;
+        }
         return ResolveNodeIdStatus;
     }
     void NodeIdResolutionNoLongerNeeded(const PeerId & peerId) override { NoLongerNeededCalls++; }
@@ -701,6 +709,8 @@ public:
     CHIP_ERROR DiscoverCommissionersStatus = CHIP_NO_ERROR;
     int ResolveNodeIdCalls                 = 0;
     int NoLongerNeededCalls                = 0;
+    int SuccessfulResolveNodeIdCalls       = 0;
+    int FailResolveNodeIdOnCall            = 0; // 1-based call number that fails; 0 never fails
 };
 
 class TestAddressResolveDefaultImplWithSystemLayer : public ::testing::Test
@@ -1107,6 +1117,47 @@ TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, ArmsTheTimer
     EXPECT_LT(lastDelay, remainingToMax);
 
     resolver.Shutdown();
+}
+
+TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, AFailedResolveRestartDoesNotReleaseAnotherLookupsResolve)
+{
+    chip::AddressResolve::Impl::Resolver resolver;
+    ASSERT_EQ(resolver.Init(&mSystemLayer), CHIP_NO_ERROR);
+
+    System::Clock::Internal::RAIIMockClock clock;
+
+    System::TimerCompleteCallback timerCallback = nullptr;
+    void * timerContext                         = nullptr;
+    mSystemLayer.mStartTimerCallback            = [&timerCallback, &timerContext](auto, System::TimerCompleteCallback complete,
+                                                                                  void * context) {
+        timerCallback = complete;
+        timerContext  = context;
+        return CHIP_NO_ERROR;
+    };
+
+    // Two lookups for the same peer share its DNSSD resolve.
+    AddressResolve::NodeLookupHandle first;
+    AddressResolve::NodeLookupHandle second;
+    first.SetListener(&mNodeListener);
+    second.SetListener(&mNodeListener);
+    auto request = NodeLookupRequest(chip::PeerId(1, 2));
+
+    ASSERT_EQ(resolver.LookupNode(request, first), CHIP_NO_ERROR);
+    ASSERT_EQ(resolver.LookupNode(request, second), CHIP_NO_ERROR);
+    ASSERT_TRUE(timerCallback != nullptr);
+
+    // The first lookup's restart fails to start a new resolve; the second lookup's restart succeeds.
+    mockResolver.FailResolveNodeIdOnCall = 3;
+    clock.AdvanceMonotonic(System::Clock::Milliseconds64(request.GetMaxLookupTime().count() / 2));
+    timerCallback(&mSystemLayer, timerContext);
+    ASSERT_EQ(mockResolver.ResolveNodeIdCalls, 4);
+
+    // Both lookups end. Every resolve that was started is released exactly once, so the first lookup, which holds no
+    // resolve after its failed restart, does not release one held for the second.
+    EXPECT_EQ(resolver.CancelLookup(first, Resolver::FailureCallback::Skip), CHIP_NO_ERROR);
+    EXPECT_EQ(mockResolver.NoLongerNeededCalls, 2);
+    EXPECT_EQ(resolver.CancelLookup(second, Resolver::FailureCallback::Skip), CHIP_NO_ERROR);
+    EXPECT_EQ(mockResolver.NoLongerNeededCalls, mockResolver.SuccessfulResolveNodeIdCalls);
 }
 
 } // namespace
