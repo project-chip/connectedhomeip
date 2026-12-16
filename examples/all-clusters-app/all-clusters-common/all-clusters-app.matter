@@ -448,7 +448,7 @@ cluster Groups = 4 {
     kGroupNames = 0x80;
   }
 
-  readonly attribute NameSupportBitmap nameSupport = 0;
+  readonly fixed attribute NameSupportBitmap nameSupport = 0;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -681,8 +681,8 @@ cluster LevelControl = 8 {
 
   readonly attribute nullable int8u currentLevel = 0;
   readonly attribute optional int16u remainingTime = 1;
-  readonly attribute optional int8u minLevel = 2;
-  readonly attribute optional int8u maxLevel = 3;
+  readonly fixed attribute optional int8u minLevel = 2;
+  readonly fixed attribute optional int8u maxLevel = 3;
   readonly attribute optional int16u currentFrequency = 4;
   readonly attribute optional int16u minFrequency = 5;
   readonly attribute optional int16u maxFrequency = 6;
@@ -790,12 +790,12 @@ cluster Descriptor = 29 {
     int16u revision = 1;
   }
 
-  readonly attribute DeviceTypeStruct deviceTypeList[] = 0;
-  readonly attribute cluster_id serverList[] = 1;
-  readonly attribute cluster_id clientList[] = 2;
+  readonly fixed attribute DeviceTypeStruct deviceTypeList[] = 0;
+  readonly fixed attribute cluster_id serverList[] = 1;
+  readonly fixed attribute cluster_id clientList[] = 2;
   readonly attribute endpoint_no partsList[] = 3;
-  readonly attribute optional SemanticTagStruct tagList[] = 4;
-  readonly attribute optional char_string<32> endpointUniqueID = 5;
+  readonly fixed attribute optional SemanticTagStruct tagList[] = 4;
+  readonly fixed attribute optional char_string<32> endpointUniqueID = 5;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -933,12 +933,12 @@ cluster AccessControl = 31 {
 
   attribute access(read: administer, write: administer) AccessControlEntryStruct acl[] = 0;
   attribute access(read: administer, write: administer) optional AccessControlExtensionStruct extension[] = 1;
-  readonly attribute int16u subjectsPerAccessControlEntry = 2;
-  readonly attribute int16u targetsPerAccessControlEntry = 3;
-  readonly attribute int16u accessControlEntriesPerFabric = 4;
-  readonly attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
+  readonly fixed attribute int16u subjectsPerAccessControlEntry = 2;
+  readonly fixed attribute int16u targetsPerAccessControlEntry = 3;
+  readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
+  readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1201,29 +1201,29 @@ cluster BasicInformation = 40 {
     boolean reachableNewValue = 0;
   }
 
-  readonly attribute int16u dataModelRevision = 0;
-  readonly attribute char_string<32> vendorName = 1;
-  readonly attribute vendor_id vendorID = 2;
-  readonly attribute char_string<32> productName = 3;
-  readonly attribute int16u productID = 4;
+  readonly fixed attribute int16u dataModelRevision = 0;
+  readonly fixed attribute char_string<32> vendorName = 1;
+  readonly fixed attribute vendor_id vendorID = 2;
+  readonly fixed attribute char_string<32> productName = 3;
+  readonly fixed attribute int16u productID = 4;
   attribute access(write: manage) char_string<32> nodeLabel = 5;
   attribute access(write: administer) char_string<2> location = 6;
-  readonly attribute int16u hardwareVersion = 7;
-  readonly attribute char_string<64> hardwareVersionString = 8;
-  readonly attribute int32u softwareVersion = 9;
-  readonly attribute char_string<64> softwareVersionString = 10;
-  readonly attribute optional char_string<16> manufacturingDate = 11;
-  readonly attribute optional char_string<32> partNumber = 12;
-  readonly attribute optional long_char_string<256> productURL = 13;
-  readonly attribute optional char_string<64> productLabel = 14;
-  readonly attribute optional char_string<32> serialNumber = 15;
+  readonly fixed attribute int16u hardwareVersion = 7;
+  readonly fixed attribute char_string<64> hardwareVersionString = 8;
+  readonly fixed attribute int32u softwareVersion = 9;
+  readonly fixed attribute char_string<64> softwareVersionString = 10;
+  readonly fixed attribute optional char_string<16> manufacturingDate = 11;
+  readonly fixed attribute optional char_string<32> partNumber = 12;
+  readonly fixed attribute optional long_char_string<256> productURL = 13;
+  readonly fixed attribute optional char_string<64> productLabel = 14;
+  readonly fixed attribute optional char_string<32> serialNumber = 15;
   attribute access(write: manage) optional boolean localConfigDisabled = 16;
   readonly attribute optional boolean reachable = 17;
-  readonly attribute optional char_string<32> uniqueID = 18;
-  readonly attribute CapabilityMinimaStruct capabilityMinima = 19;
-  readonly attribute optional ProductAppearanceStruct productAppearance = 20;
-  readonly attribute optional int32u specificationVersion = 21;
-  readonly attribute optional int16u maxPathsPerInvoke = 22;
+  readonly fixed attribute optional char_string<32> uniqueID = 18;
+  readonly fixed attribute CapabilityMinimaStruct capabilityMinima = 19;
+  readonly fixed attribute optional ProductAppearanceStruct productAppearance = 20;
+  readonly fixed attribute optional int32u specificationVersion = 21;
+  readonly fixed attribute optional int16u maxPathsPerInvoke = 22;
   readonly attribute optional int32u configurationVersion = 24;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -1394,7 +1394,7 @@ cluster LocalizationConfiguration = 43 {
   revision 1;
 
   attribute access(write: manage) char_string<35> activeLocale = 0;
-  readonly attribute char_string supportedLocales[] = 1;
+  readonly fixed attribute char_string supportedLocales[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1437,7 +1437,7 @@ cluster TimeFormatLocalization = 44 {
 
   attribute access(write: manage) HourFormatEnum hourFormat = 0;
   attribute access(write: manage) optional CalendarTypeEnum activeCalendarType = 1;
-  readonly attribute optional CalendarTypeEnum supportedCalendarTypes[] = 2;
+  readonly fixed attribute optional CalendarTypeEnum supportedCalendarTypes[] = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1463,7 +1463,7 @@ cluster UnitLocalization = 45 {
   }
 
   attribute access(write: manage) optional TempUnitEnum temperatureUnit = 0;
-  provisional readonly attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
+  provisional readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1704,34 +1704,34 @@ cluster PowerSource = 47 {
 
   readonly attribute PowerSourceStatusEnum status = 0;
   readonly attribute int8u order = 1;
-  readonly attribute char_string<60> description = 2;
-  readonly attribute optional nullable int32u wiredAssessedInputVoltage = 3;
-  readonly attribute optional nullable int16u wiredAssessedInputFrequency = 4;
-  readonly attribute optional WiredCurrentTypeEnum wiredCurrentType = 5;
-  readonly attribute optional nullable int32u wiredAssessedCurrent = 6;
-  readonly attribute optional int32u wiredNominalVoltage = 7;
-  readonly attribute optional int32u wiredMaximumCurrent = 8;
+  readonly fixed attribute char_string<60> description = 2;
+  readonly changes_omitted attribute optional nullable int32u wiredAssessedInputVoltage = 3;
+  readonly changes_omitted attribute optional nullable int16u wiredAssessedInputFrequency = 4;
+  readonly fixed attribute optional WiredCurrentTypeEnum wiredCurrentType = 5;
+  readonly changes_omitted attribute optional nullable int32u wiredAssessedCurrent = 6;
+  readonly fixed attribute optional int32u wiredNominalVoltage = 7;
+  readonly fixed attribute optional int32u wiredMaximumCurrent = 8;
   readonly attribute optional boolean wiredPresent = 9;
   readonly attribute optional WiredFaultEnum activeWiredFaults[] = 10;
-  readonly attribute optional nullable int32u batVoltage = 11;
+  readonly changes_omitted attribute optional nullable int32u batVoltage = 11;
   readonly attribute optional nullable int8u batPercentRemaining = 12;
   readonly attribute optional nullable int32u batTimeRemaining = 13;
   readonly attribute optional BatChargeLevelEnum batChargeLevel = 14;
   readonly attribute optional boolean batReplacementNeeded = 15;
-  readonly attribute optional BatReplaceabilityEnum batReplaceability = 16;
+  readonly fixed attribute optional BatReplaceabilityEnum batReplaceability = 16;
   readonly attribute optional boolean batPresent = 17;
   readonly attribute optional BatFaultEnum activeBatFaults[] = 18;
-  readonly attribute optional char_string<60> batReplacementDescription = 19;
-  readonly attribute optional BatCommonDesignationEnum batCommonDesignation = 20;
-  readonly attribute optional char_string<20> batANSIDesignation = 21;
-  readonly attribute optional char_string<20> batIECDesignation = 22;
-  readonly attribute optional BatApprovedChemistryEnum batApprovedChemistry = 23;
-  readonly attribute optional int32u batCapacity = 24;
-  readonly attribute optional int8u batQuantity = 25;
+  readonly fixed attribute optional char_string<60> batReplacementDescription = 19;
+  readonly fixed attribute optional BatCommonDesignationEnum batCommonDesignation = 20;
+  readonly fixed attribute optional char_string<20> batANSIDesignation = 21;
+  readonly fixed attribute optional char_string<20> batIECDesignation = 22;
+  readonly fixed attribute optional BatApprovedChemistryEnum batApprovedChemistry = 23;
+  readonly fixed attribute optional int32u batCapacity = 24;
+  readonly fixed attribute optional int8u batQuantity = 25;
   readonly attribute optional BatChargeStateEnum batChargeState = 26;
   readonly attribute optional nullable int32u batTimeToFullCharge = 27;
   readonly attribute optional boolean batFunctionalWhileCharging = 28;
-  readonly attribute optional nullable int32u batChargingCurrent = 29;
+  readonly changes_omitted attribute optional nullable int32u batChargingCurrent = 29;
   readonly attribute optional BatChargeFaultEnum activeBatChargeFaults[] = 30;
   readonly attribute endpoint_no endpointList[] = 31;
   readonly attribute command_id generatedCommandList[] = 65528;
@@ -1779,10 +1779,10 @@ cluster GeneralCommissioning = 48 {
   }
 
   attribute access(write: administer) int64u breadcrumb = 0;
-  readonly attribute BasicCommissioningInfo basicCommissioningInfo = 1;
+  readonly fixed attribute BasicCommissioningInfo basicCommissioningInfo = 1;
   readonly attribute RegulatoryLocationTypeEnum regulatoryConfig = 2;
-  readonly attribute RegulatoryLocationTypeEnum locationCapability = 3;
-  readonly attribute boolean supportsConcurrentConnection = 4;
+  readonly fixed attribute RegulatoryLocationTypeEnum locationCapability = 3;
+  readonly fixed attribute boolean supportsConcurrentConnection = 4;
   readonly attribute access(read: administer) optional int16u TCAcceptedVersion = 5;
   readonly attribute access(read: administer) optional int16u TCMinRequiredVersion = 6;
   readonly attribute access(read: administer) optional bitmap16 TCAcknowledgements = 7;
@@ -1922,17 +1922,17 @@ cluster NetworkCommissioning = 49 {
     int8s rssi = 5;
   }
 
-  readonly attribute access(read: administer) int8u maxNetworks = 0;
+  readonly fixed attribute access(read: administer) int8u maxNetworks = 0;
   readonly attribute access(read: administer) NetworkInfoStruct networks[] = 1;
-  readonly attribute optional int8u scanMaxTimeSeconds = 2;
-  readonly attribute optional int8u connectMaxTimeSeconds = 3;
+  readonly fixed attribute optional int8u scanMaxTimeSeconds = 2;
+  readonly fixed attribute optional int8u connectMaxTimeSeconds = 3;
   attribute access(write: administer) boolean interfaceEnabled = 4;
   readonly attribute access(read: administer) nullable NetworkCommissioningStatusEnum lastNetworkingStatus = 5;
   readonly attribute access(read: administer) nullable octet_string<32> lastNetworkID = 6;
   readonly attribute access(read: administer) nullable int32s lastConnectErrorValue = 7;
-  readonly attribute optional WiFiBandEnum supportedWiFiBands[] = 8;
-  readonly attribute optional ThreadCapabilitiesBitmap supportedThreadFeatures = 9;
-  readonly attribute optional int16u threadVersion = 10;
+  readonly fixed attribute optional WiFiBandEnum supportedWiFiBands[] = 8;
+  readonly fixed attribute optional ThreadCapabilitiesBitmap supportedThreadFeatures = 9;
+  readonly fixed attribute optional int16u threadVersion = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2164,14 +2164,14 @@ cluster GeneralDiagnostics = 51 {
 
   readonly attribute NetworkInterface networkInterfaces[] = 0;
   readonly attribute int16u rebootCount = 1;
-  readonly attribute optional int64u upTime = 2;
-  readonly attribute optional int32u totalOperationalHours = 3;
+  readonly changes_omitted attribute optional int64u upTime = 2;
+  readonly changes_omitted attribute optional int32u totalOperationalHours = 3;
   readonly attribute optional BootReasonEnum bootReason = 4;
   readonly attribute optional HardwareFaultEnum activeHardwareFaults[] = 5;
   readonly attribute optional RadioFaultEnum activeRadioFaults[] = 6;
   readonly attribute optional NetworkFaultEnum activeNetworkFaults[] = 7;
   readonly attribute boolean testEventTriggersEnabled = 8;
-  readonly attribute optional DeviceLoadStruct deviceLoadStatus = 10;
+  readonly changes_omitted attribute optional DeviceLoadStruct deviceLoadStatus = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2228,10 +2228,10 @@ cluster SoftwareDiagnostics = 52 {
     optional long_octet_string faultRecording = 2;
   }
 
-  readonly attribute optional ThreadMetricsStruct threadMetrics[] = 0;
-  readonly attribute optional int64u currentHeapFree = 1;
-  readonly attribute optional int64u currentHeapUsed = 2;
-  readonly attribute optional int64u currentHeapHighWatermark = 3;
+  readonly changes_omitted attribute optional ThreadMetricsStruct threadMetrics[] = 0;
+  readonly changes_omitted attribute optional int64u currentHeapFree = 1;
+  readonly changes_omitted attribute optional int64u currentHeapUsed = 2;
+  readonly changes_omitted attribute optional int64u currentHeapHighWatermark = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2340,7 +2340,7 @@ cluster ThreadNetworkDiagnostics = 53 {
   readonly attribute nullable int16u panId = 3;
   readonly attribute nullable int64u extendedPanId = 4;
   readonly attribute nullable octet_string<17> meshLocalPrefix = 5;
-  readonly attribute optional int64u overrunCount = 6;
+  readonly changes_omitted attribute optional int64u overrunCount = 6;
   readonly attribute NeighborTableStruct neighborTable[] = 7;
   readonly attribute RouteTableStruct routeTable[] = 8;
   readonly attribute nullable int32u partitionId = 9;
@@ -2348,48 +2348,48 @@ cluster ThreadNetworkDiagnostics = 53 {
   readonly attribute nullable int16u dataVersion = 11;
   readonly attribute nullable int16u stableDataVersion = 12;
   readonly attribute nullable int8u leaderRouterId = 13;
-  readonly attribute optional int16u detachedRoleCount = 14;
-  readonly attribute optional int16u childRoleCount = 15;
-  readonly attribute optional int16u routerRoleCount = 16;
-  readonly attribute optional int16u leaderRoleCount = 17;
-  readonly attribute optional int16u attachAttemptCount = 18;
-  readonly attribute optional int16u partitionIdChangeCount = 19;
-  readonly attribute optional int16u betterPartitionAttachAttemptCount = 20;
-  readonly attribute optional int16u parentChangeCount = 21;
-  readonly attribute optional int32u txTotalCount = 22;
-  readonly attribute optional int32u txUnicastCount = 23;
-  readonly attribute optional int32u txBroadcastCount = 24;
-  readonly attribute optional int32u txAckRequestedCount = 25;
-  readonly attribute optional int32u txAckedCount = 26;
-  readonly attribute optional int32u txNoAckRequestedCount = 27;
-  readonly attribute optional int32u txDataCount = 28;
-  readonly attribute optional int32u txDataPollCount = 29;
-  readonly attribute optional int32u txBeaconCount = 30;
-  readonly attribute optional int32u txBeaconRequestCount = 31;
-  readonly attribute optional int32u txOtherCount = 32;
-  readonly attribute optional int32u txRetryCount = 33;
-  readonly attribute optional int32u txDirectMaxRetryExpiryCount = 34;
-  readonly attribute optional int32u txIndirectMaxRetryExpiryCount = 35;
-  readonly attribute optional int32u txErrCcaCount = 36;
-  readonly attribute optional int32u txErrAbortCount = 37;
-  readonly attribute optional int32u txErrBusyChannelCount = 38;
-  readonly attribute optional int32u rxTotalCount = 39;
-  readonly attribute optional int32u rxUnicastCount = 40;
-  readonly attribute optional int32u rxBroadcastCount = 41;
-  readonly attribute optional int32u rxDataCount = 42;
-  readonly attribute optional int32u rxDataPollCount = 43;
-  readonly attribute optional int32u rxBeaconCount = 44;
-  readonly attribute optional int32u rxBeaconRequestCount = 45;
-  readonly attribute optional int32u rxOtherCount = 46;
-  readonly attribute optional int32u rxAddressFilteredCount = 47;
-  readonly attribute optional int32u rxDestAddrFilteredCount = 48;
-  readonly attribute optional int32u rxDuplicatedCount = 49;
-  readonly attribute optional int32u rxErrNoFrameCount = 50;
-  readonly attribute optional int32u rxErrUnknownNeighborCount = 51;
-  readonly attribute optional int32u rxErrInvalidSrcAddrCount = 52;
-  readonly attribute optional int32u rxErrSecCount = 53;
-  readonly attribute optional int32u rxErrFcsCount = 54;
-  readonly attribute optional int32u rxErrOtherCount = 55;
+  readonly changes_omitted attribute optional int16u detachedRoleCount = 14;
+  readonly changes_omitted attribute optional int16u childRoleCount = 15;
+  readonly changes_omitted attribute optional int16u routerRoleCount = 16;
+  readonly changes_omitted attribute optional int16u leaderRoleCount = 17;
+  readonly changes_omitted attribute optional int16u attachAttemptCount = 18;
+  readonly changes_omitted attribute optional int16u partitionIdChangeCount = 19;
+  readonly changes_omitted attribute optional int16u betterPartitionAttachAttemptCount = 20;
+  readonly changes_omitted attribute optional int16u parentChangeCount = 21;
+  readonly changes_omitted attribute optional int32u txTotalCount = 22;
+  readonly changes_omitted attribute optional int32u txUnicastCount = 23;
+  readonly changes_omitted attribute optional int32u txBroadcastCount = 24;
+  readonly changes_omitted attribute optional int32u txAckRequestedCount = 25;
+  readonly changes_omitted attribute optional int32u txAckedCount = 26;
+  readonly changes_omitted attribute optional int32u txNoAckRequestedCount = 27;
+  readonly changes_omitted attribute optional int32u txDataCount = 28;
+  readonly changes_omitted attribute optional int32u txDataPollCount = 29;
+  readonly changes_omitted attribute optional int32u txBeaconCount = 30;
+  readonly changes_omitted attribute optional int32u txBeaconRequestCount = 31;
+  readonly changes_omitted attribute optional int32u txOtherCount = 32;
+  readonly changes_omitted attribute optional int32u txRetryCount = 33;
+  readonly changes_omitted attribute optional int32u txDirectMaxRetryExpiryCount = 34;
+  readonly changes_omitted attribute optional int32u txIndirectMaxRetryExpiryCount = 35;
+  readonly changes_omitted attribute optional int32u txErrCcaCount = 36;
+  readonly changes_omitted attribute optional int32u txErrAbortCount = 37;
+  readonly changes_omitted attribute optional int32u txErrBusyChannelCount = 38;
+  readonly changes_omitted attribute optional int32u rxTotalCount = 39;
+  readonly changes_omitted attribute optional int32u rxUnicastCount = 40;
+  readonly changes_omitted attribute optional int32u rxBroadcastCount = 41;
+  readonly changes_omitted attribute optional int32u rxDataCount = 42;
+  readonly changes_omitted attribute optional int32u rxDataPollCount = 43;
+  readonly changes_omitted attribute optional int32u rxBeaconCount = 44;
+  readonly changes_omitted attribute optional int32u rxBeaconRequestCount = 45;
+  readonly changes_omitted attribute optional int32u rxOtherCount = 46;
+  readonly changes_omitted attribute optional int32u rxAddressFilteredCount = 47;
+  readonly changes_omitted attribute optional int32u rxDestAddrFilteredCount = 48;
+  readonly changes_omitted attribute optional int32u rxDuplicatedCount = 49;
+  readonly changes_omitted attribute optional int32u rxErrNoFrameCount = 50;
+  readonly changes_omitted attribute optional int32u rxErrUnknownNeighborCount = 51;
+  readonly changes_omitted attribute optional int32u rxErrInvalidSrcAddrCount = 52;
+  readonly changes_omitted attribute optional int32u rxErrSecCount = 53;
+  readonly changes_omitted attribute optional int32u rxErrFcsCount = 54;
+  readonly changes_omitted attribute optional int32u rxErrOtherCount = 55;
   readonly attribute optional nullable int64u activeTimestamp = 56;
   readonly attribute optional nullable int64u pendingTimestamp = 57;
   readonly attribute optional nullable int32u delay = 58;
@@ -2466,15 +2466,15 @@ cluster WiFiNetworkDiagnostics = 54 {
   readonly attribute nullable SecurityTypeEnum securityType = 1;
   readonly attribute nullable WiFiVersionEnum wiFiVersion = 2;
   readonly attribute nullable int16u channelNumber = 3;
-  readonly attribute nullable int8s rssi = 4;
-  readonly attribute optional nullable int32u beaconLostCount = 5;
-  readonly attribute optional nullable int32u beaconRxCount = 6;
-  readonly attribute optional nullable int32u packetMulticastRxCount = 7;
-  readonly attribute optional nullable int32u packetMulticastTxCount = 8;
-  readonly attribute optional nullable int32u packetUnicastRxCount = 9;
-  readonly attribute optional nullable int32u packetUnicastTxCount = 10;
-  readonly attribute optional nullable int64u currentMaxRate = 11;
-  readonly attribute optional nullable int64u overrunCount = 12;
+  readonly changes_omitted attribute nullable int8s rssi = 4;
+  readonly changes_omitted attribute optional nullable int32u beaconLostCount = 5;
+  readonly changes_omitted attribute optional nullable int32u beaconRxCount = 6;
+  readonly changes_omitted attribute optional nullable int32u packetMulticastRxCount = 7;
+  readonly changes_omitted attribute optional nullable int32u packetMulticastTxCount = 8;
+  readonly changes_omitted attribute optional nullable int32u packetUnicastRxCount = 9;
+  readonly changes_omitted attribute optional nullable int32u packetUnicastTxCount = 10;
+  readonly changes_omitted attribute optional nullable int64u currentMaxRate = 11;
+  readonly changes_omitted attribute optional nullable int64u overrunCount = 12;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2509,13 +2509,13 @@ cluster EthernetNetworkDiagnostics = 55 {
 
   readonly attribute optional nullable PHYRateEnum PHYRate = 0;
   readonly attribute optional nullable boolean fullDuplex = 1;
-  readonly attribute optional int64u packetRxCount = 2;
-  readonly attribute optional int64u packetTxCount = 3;
-  readonly attribute optional int64u txErrCount = 4;
-  readonly attribute optional int64u collisionCount = 5;
-  readonly attribute optional int64u overrunCount = 6;
-  readonly attribute optional nullable boolean carrierDetect = 7;
-  readonly attribute optional int64u timeSinceReset = 8;
+  readonly changes_omitted attribute optional int64u packetRxCount = 2;
+  readonly changes_omitted attribute optional int64u packetTxCount = 3;
+  readonly changes_omitted attribute optional int64u txErrCount = 4;
+  readonly changes_omitted attribute optional int64u collisionCount = 5;
+  readonly changes_omitted attribute optional int64u overrunCount = 6;
+  readonly changes_omitted attribute optional nullable boolean carrierDetect = 7;
+  readonly changes_omitted attribute optional int64u timeSinceReset = 8;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2616,19 +2616,19 @@ cluster TimeSynchronization = 56 {
   info event MissingTrustedTimeSource = 4 {
   }
 
-  readonly attribute nullable epoch_us UTCTime = 0;
+  readonly changes_omitted attribute nullable epoch_us UTCTime = 0;
   readonly attribute GranularityEnum granularity = 1;
   readonly attribute optional TimeSourceEnum timeSource = 2;
   readonly attribute optional nullable TrustedTimeSourceStruct trustedTimeSource = 3;
   readonly attribute optional nullable char_string<128> defaultNTP = 4;
   readonly attribute optional TimeZoneStruct timeZone[] = 5;
   readonly attribute optional DSTOffsetStruct DSTOffset[] = 6;
-  readonly attribute optional nullable epoch_us localTime = 7;
-  readonly attribute optional TimeZoneDatabaseEnum timeZoneDatabase = 8;
+  readonly changes_omitted attribute optional nullable epoch_us localTime = 7;
+  readonly fixed attribute optional TimeZoneDatabaseEnum timeZoneDatabase = 8;
   readonly attribute optional boolean NTPServerAvailable = 9;
-  readonly attribute optional int8u timeZoneListMaxSize = 10;
-  readonly attribute optional int8u DSTOffsetListMaxSize = 11;
-  readonly attribute optional boolean supportsDNSResolve = 12;
+  readonly fixed attribute optional int8u timeZoneListMaxSize = 10;
+  readonly fixed attribute optional int8u DSTOffsetListMaxSize = 11;
+  readonly fixed attribute optional boolean supportsDNSResolve = 12;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2718,9 +2718,9 @@ cluster Switch = 59 {
     int8u totalNumberOfPressesCounted = 1;
   }
 
-  readonly attribute int8u numberOfPositions = 0;
+  readonly fixed attribute int8u numberOfPositions = 0;
   readonly attribute int8u currentPosition = 1;
-  readonly attribute optional int8u multiPressMax = 2;
+  readonly fixed attribute optional int8u multiPressMax = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2844,13 +2844,13 @@ cluster OperationalCredentials = 62 {
     AttestationCryptoProfileBitmap DACSupportedProfiles = 2;
   }
 
-  readonly attribute access(read: administer) NOCStruct NOCs[] = 0;
+  readonly changes_omitted attribute access(read: administer) NOCStruct NOCs[] = 0;
   readonly attribute FabricDescriptorStruct fabrics[] = 1;
-  readonly attribute int8u supportedFabrics = 2;
+  readonly fixed attribute int8u supportedFabrics = 2;
   readonly attribute int8u commissionedFabrics = 3;
-  readonly attribute octet_string trustedRootCertificates[] = 4;
+  readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2997,10 +2997,10 @@ cluster GroupKeyManagement = 63 {
     nullable epoch_us epochStartTime2 = 7;
   }
 
-  attribute access(write: manage) GroupKeyMapStruct groupKeyMap[] = 0;
+  changes_omitted attribute access(write: manage) GroupKeyMapStruct groupKeyMap[] = 0;
   readonly attribute GroupInfoMapStruct groupTable[] = 1;
-  readonly attribute int16u maxGroupsPerFabric = 2;
-  readonly attribute int16u maxGroupKeysPerFabric = 3;
+  readonly fixed attribute int16u maxGroupsPerFabric = 2;
+  readonly fixed attribute int16u maxGroupKeysPerFabric = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3183,10 +3183,6 @@ cluster OvenMode = 73 {
     kFrozenFood = 16396;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3198,9 +3194,8 @@ cluster OvenMode = 73 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  readonly attribute ModeOptionStruct supportedModes[] = 0;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3216,14 +3211,8 @@ cluster OvenMode = 73 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides a way to access options associated with the operation of
@@ -3266,9 +3255,9 @@ cluster ModeSelect = 80 {
     SemanticTagStruct semanticTags[] = 2;
   }
 
-  readonly attribute char_string<64> description = 0;
-  readonly attribute nullable enum16 standardNamespace = 1;
-  readonly attribute ModeOptionStruct supportedModes[] = 2;
+  readonly fixed attribute char_string<64> description = 0;
+  readonly fixed attribute nullable enum16 standardNamespace = 1;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 2;
   readonly attribute int8u currentMode = 3;
   attribute optional nullable int8u startUpMode = 4;
   attribute optional nullable int8u onMode = 5;
@@ -3307,10 +3296,6 @@ cluster LaundryWasherMode = 81 {
     kWhites = 16387;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3322,9 +3307,8 @@ cluster LaundryWasherMode = 81 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  readonly attribute ModeOptionStruct supportedModes[] = 0;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3340,14 +3324,8 @@ cluster LaundryWasherMode = 81 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3369,10 +3347,6 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     kRapidFreeze = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3384,9 +3358,8 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  readonly attribute ModeOptionStruct supportedModes[] = 0;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3402,14 +3375,8 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster supports remotely monitoring and controlling the different types of functionality available to a washing device, such as a washing machine. */
@@ -3471,7 +3438,6 @@ cluster RvcRunMode = 84 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3486,9 +3452,8 @@ cluster RvcRunMode = 84 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  readonly attribute ModeOptionStruct supportedModes[] = 0;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3504,14 +3469,8 @@ cluster RvcRunMode = 84 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3540,7 +3499,6 @@ cluster RvcCleanMode = 85 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3555,9 +3513,8 @@ cluster RvcCleanMode = 85 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  readonly attribute ModeOptionStruct supportedModes[] = 0;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3573,14 +3530,8 @@ cluster RvcCleanMode = 85 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for configuring the temperature control, and reporting temperature. */
@@ -3594,9 +3545,9 @@ cluster TemperatureControl = 86 {
   }
 
   readonly attribute optional temperature temperatureSetpoint = 0;
-  readonly attribute optional temperature minTemperature = 1;
-  readonly attribute optional temperature maxTemperature = 2;
-  readonly attribute optional temperature step = 3;
+  readonly fixed attribute optional temperature minTemperature = 1;
+  readonly fixed attribute optional temperature maxTemperature = 2;
+  readonly fixed attribute optional temperature step = 3;
   readonly attribute optional int8u selectedTemperatureLevel = 4;
   readonly attribute optional char_string supportedTemperatureLevels[] = 5;
   readonly attribute command_id generatedCommandList[] = 65528;
@@ -3631,7 +3582,7 @@ cluster RefrigeratorAlarm = 87 {
 
   readonly attribute AlarmBitmap mask = 0;
   readonly attribute AlarmBitmap state = 2;
-  readonly attribute AlarmBitmap supported = 3;
+  readonly fixed attribute AlarmBitmap supported = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3659,10 +3610,6 @@ cluster DishwasherMode = 89 {
     kLight = 16386;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3674,9 +3621,8 @@ cluster DishwasherMode = 89 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  readonly attribute ModeOptionStruct supportedModes[] = 0;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3692,14 +3638,8 @@ cluster DishwasherMode = 89 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides an interface to air quality classification using distinct levels with human-readable labels. */
@@ -3832,7 +3772,7 @@ cluster SmokeCoAlarm = 92 {
   readonly attribute optional AlarmStateEnum interconnectCOAlarm = 9;
   readonly attribute optional ContaminationStateEnum contaminationState = 10;
   attribute access(write: manage) optional SensitivityEnum smokeSensitivityLevel = 11;
-  readonly attribute optional epoch_s expiryDate = 12;
+  readonly fixed attribute optional epoch_s expiryDate = 12;
   readonly attribute optional boolean unmounted = 13;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -3869,9 +3809,9 @@ cluster DishwasherAlarm = 93 {
   }
 
   readonly attribute AlarmBitmap mask = 0;
-  readonly attribute optional AlarmBitmap latch = 1;
+  readonly fixed attribute optional AlarmBitmap latch = 1;
   readonly attribute AlarmBitmap state = 2;
-  readonly attribute AlarmBitmap supported = 3;
+  readonly fixed attribute AlarmBitmap supported = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3911,10 +3851,6 @@ cluster MicrowaveOvenMode = 94 {
     kDefrost = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3926,9 +3862,8 @@ cluster MicrowaveOvenMode = 94 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  readonly attribute ModeOptionStruct supportedModes[] = 0;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4124,7 +4059,7 @@ cluster ScenesManagement = 98 {
     fabric_idx fabricIndex = 254;
   }
 
-  readonly attribute int16u sceneTableSize = 1;
+  readonly fixed attribute int16u sceneTableSize = 1;
   readonly attribute SceneInfoStruct fabricSceneInfo[] = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -4241,7 +4176,7 @@ cluster ScenesManagement = 98 {
 }
 
 /** This cluster is derived from the Mode Base cluster, defining additional mode tags and namespaced enumerated values for thermostat devices. */
-provisional cluster ThermostatMode = 99 {
+cluster ThermostatMode = 99 {
   revision 1;
 
   enum ModeTag : enum16 {
@@ -4276,10 +4211,10 @@ provisional cluster ThermostatMode = 99 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  provisional readonly attribute ModeOptionStruct supportedModes[] = 0;
-  provisional readonly attribute int8u currentMode = 1;
-  provisional attribute optional nullable int8u startUpMode = 2;
-  provisional readonly attribute optional enum16 coreModeTags[] = 4;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
+  readonly attribute int8u currentMode = 1;
+  attribute optional nullable int8u startUpMode = 2;
+  readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4340,11 +4275,11 @@ cluster HepaFilterMonitoring = 113 {
   }
 
   readonly attribute optional percent condition = 0;
-  readonly attribute optional DegradationDirectionEnum degradationDirection = 1;
+  readonly fixed attribute optional DegradationDirectionEnum degradationDirection = 1;
   readonly attribute ChangeIndicationEnum changeIndication = 2;
   readonly attribute optional boolean inPlaceIndicator = 3;
   attribute optional nullable epoch_s lastChangedTime = 4;
-  readonly attribute optional ReplacementProductStruct replacementProductList[] = 5;
+  readonly fixed attribute optional ReplacementProductStruct replacementProductList[] = 5;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4390,11 +4325,11 @@ cluster ActivatedCarbonFilterMonitoring = 114 {
   }
 
   readonly attribute optional percent condition = 0;
-  readonly attribute optional DegradationDirectionEnum degradationDirection = 1;
+  readonly fixed attribute optional DegradationDirectionEnum degradationDirection = 1;
   readonly attribute ChangeIndicationEnum changeIndication = 2;
   readonly attribute optional boolean inPlaceIndicator = 3;
   attribute optional nullable epoch_s lastChangedTime = 4;
-  readonly attribute optional ReplacementProductStruct replacementProductList[] = 5;
+  readonly fixed attribute optional ReplacementProductStruct replacementProductList[] = 5;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4440,11 +4375,11 @@ cluster WaterTankLevelMonitoring = 121 {
   }
 
   readonly attribute optional percent condition = 0;
-  readonly attribute optional DegradationDirectionEnum degradationDirection = 1;
+  readonly fixed attribute optional DegradationDirectionEnum degradationDirection = 1;
   readonly attribute ChangeIndicationEnum changeIndication = 2;
   readonly attribute optional boolean inPlaceIndicator = 3;
   attribute optional nullable epoch_s lastChangedTime = 4;
-  readonly attribute optional ReplacementProductStruct replacementProductList[] = 5;
+  readonly fixed attribute optional ReplacementProductStruct replacementProductList[] = 5;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4486,12 +4421,12 @@ cluster BooleanStateConfiguration = 128 {
   }
 
   attribute optional int8u currentSensitivityLevel = 0;
-  readonly attribute optional int8u supportedSensitivityLevels = 1;
-  readonly attribute optional int8u defaultSensitivityLevel = 2;
+  readonly fixed attribute optional int8u supportedSensitivityLevels = 1;
+  readonly fixed attribute optional int8u defaultSensitivityLevel = 2;
   readonly attribute optional AlarmModeBitmap alarmsActive = 3;
   readonly attribute optional AlarmModeBitmap alarmsSuppressed = 4;
   readonly attribute optional AlarmModeBitmap alarmsEnabled = 5;
-  readonly attribute optional AlarmModeBitmap alarmsSupported = 6;
+  readonly fixed attribute optional AlarmModeBitmap alarmsSupported = 6;
   readonly attribute optional SensorFaultBitmap sensorFault = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -4560,7 +4495,7 @@ cluster ValveConfigurationAndControl = 129 {
   readonly attribute optional nullable percent targetLevel = 7;
   attribute optional percent defaultOpenLevel = 8;
   readonly attribute optional ValveFaultBitmap valveFault = 9;
-  readonly attribute optional int8u levelStep = 10;
+  readonly fixed attribute optional int8u levelStep = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4599,10 +4534,10 @@ cluster EnergyPreference = 155 {
     optional char_string<64> label = 1;
   }
 
-  readonly attribute optional BalanceStruct energyBalances[] = 0;
+  readonly fixed attribute optional BalanceStruct energyBalances[] = 0;
   attribute optional int8u currentEnergyBalance = 1;
-  readonly attribute optional EnergyPriorityEnum energyPriorities[] = 2;
-  readonly attribute optional BalanceStruct lowPowerModeSensitivities[] = 3;
+  readonly fixed attribute optional EnergyPriorityEnum energyPriorities[] = 2;
+  readonly fixed attribute optional BalanceStruct lowPowerModeSensitivities[] = 3;
   attribute optional int8u currentLowPowerModeSensitivity = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -4703,9 +4638,9 @@ cluster WindowCovering = 258 {
     kProtection = 0x800;
   }
 
-  readonly attribute Type type = 0;
-  provisional readonly attribute optional int16u physicalClosedLimitLift = 1;
-  provisional readonly attribute optional int16u physicalClosedLimitTilt = 2;
+  readonly fixed attribute Type type = 0;
+  provisional readonly fixed attribute optional int16u physicalClosedLimitLift = 1;
+  provisional readonly fixed attribute optional int16u physicalClosedLimitTilt = 2;
   provisional readonly attribute optional nullable int16u currentPositionLift = 3;
   provisional readonly attribute optional nullable int16u currentPositionTilt = 4;
   readonly attribute optional int16u numberOfActuationsLift = 5;
@@ -4716,7 +4651,7 @@ cluster WindowCovering = 258 {
   readonly attribute OperationalStatus operationalStatus = 10;
   readonly attribute optional nullable percent100ths targetPositionLiftPercent100ths = 11;
   readonly attribute optional nullable percent100ths targetPositionTiltPercent100ths = 12;
-  readonly attribute EndProductType endProductType = 13;
+  readonly fixed attribute EndProductType endProductType = 13;
   readonly attribute optional nullable percent100ths currentPositionLiftPercent100ths = 14;
   readonly attribute optional nullable percent100ths currentPositionTiltPercent100ths = 15;
   provisional readonly attribute optional int16u installedOpenLimitLift = 16;
@@ -4856,19 +4791,19 @@ cluster PumpConfigurationAndControl = 512 {
   info event TurbineOperation = 16 {
   }
 
-  readonly attribute nullable int16s maxPressure = 0;
-  readonly attribute nullable int16u maxSpeed = 1;
-  readonly attribute nullable int16u maxFlow = 2;
-  readonly attribute optional nullable int16s minConstPressure = 3;
-  readonly attribute optional nullable int16s maxConstPressure = 4;
-  readonly attribute optional nullable int16s minCompPressure = 5;
-  readonly attribute optional nullable int16s maxCompPressure = 6;
-  readonly attribute optional nullable int16u minConstSpeed = 7;
-  readonly attribute optional nullable int16u maxConstSpeed = 8;
-  readonly attribute optional nullable int16u minConstFlow = 9;
-  readonly attribute optional nullable int16u maxConstFlow = 10;
-  readonly attribute optional nullable int16s minConstTemp = 11;
-  readonly attribute optional nullable int16s maxConstTemp = 12;
+  readonly fixed attribute nullable int16s maxPressure = 0;
+  readonly fixed attribute nullable int16u maxSpeed = 1;
+  readonly fixed attribute nullable int16u maxFlow = 2;
+  readonly fixed attribute optional nullable int16s minConstPressure = 3;
+  readonly fixed attribute optional nullable int16s maxConstPressure = 4;
+  readonly fixed attribute optional nullable int16s minCompPressure = 5;
+  readonly fixed attribute optional nullable int16s maxCompPressure = 6;
+  readonly fixed attribute optional nullable int16u minConstSpeed = 7;
+  readonly fixed attribute optional nullable int16u maxConstSpeed = 8;
+  readonly fixed attribute optional nullable int16u minConstFlow = 9;
+  readonly fixed attribute optional nullable int16u maxConstFlow = 10;
+  readonly fixed attribute optional nullable int16s minConstTemp = 11;
+  readonly fixed attribute optional nullable int16s maxConstTemp = 12;
   readonly attribute optional PumpStatusBitmap pumpStatus = 16;
   readonly attribute OperationModeEnum effectiveOperationMode = 17;
   readonly attribute ControlModeEnum effectiveControlMode = 18;
@@ -5194,10 +5129,10 @@ cluster Thermostat = 513 {
   readonly attribute nullable temperature localTemperature = 0;
   readonly attribute optional nullable temperature outdoorTemperature = 1;
   readonly attribute optional OccupancyBitmap occupancy = 2;
-  readonly attribute optional temperature absMinHeatSetpointLimit = 3;
-  readonly attribute optional temperature absMaxHeatSetpointLimit = 4;
-  readonly attribute optional temperature absMinCoolSetpointLimit = 5;
-  readonly attribute optional temperature absMaxCoolSetpointLimit = 6;
+  readonly fixed attribute optional temperature absMinHeatSetpointLimit = 3;
+  readonly fixed attribute optional temperature absMaxHeatSetpointLimit = 4;
+  readonly fixed attribute optional temperature absMinCoolSetpointLimit = 5;
+  readonly fixed attribute optional temperature absMaxCoolSetpointLimit = 6;
   readonly attribute optional int8u PICoolingDemand = 7;
   readonly attribute optional int8u PIHeatingDemand = 8;
   attribute access(write: manage) optional HVACSystemTypeBitmap HVACSystemTypeConfiguration = 9;
@@ -5215,9 +5150,9 @@ cluster Thermostat = 513 {
   attribute access(write: manage) ControlSequenceOfOperationEnum controlSequenceOfOperation = 27;
   attribute access(write: manage) SystemModeEnum systemMode = 28;
   readonly attribute optional ThermostatRunningModeEnum thermostatRunningMode = 30;
-  readonly attribute optional StartOfWeekEnum startOfWeek = 32;
-  readonly attribute optional int8u numberOfWeeklyTransitions = 33;
-  readonly attribute optional int8u numberOfDailyTransitions = 34;
+  readonly fixed attribute optional StartOfWeekEnum startOfWeek = 32;
+  readonly fixed attribute optional int8u numberOfWeeklyTransitions = 33;
+  readonly fixed attribute optional int8u numberOfDailyTransitions = 34;
   attribute access(write: manage) optional TemperatureSetpointHoldEnum temperatureSetpointHold = 35;
   attribute access(write: manage) optional nullable int16u temperatureSetpointHoldDuration = 36;
   attribute access(write: manage) optional ProgrammingOperationModeBitmap thermostatProgrammingOperationMode = 37;
@@ -5226,11 +5161,11 @@ cluster Thermostat = 513 {
   readonly attribute optional nullable int16s setpointChangeAmount = 49;
   readonly attribute optional epoch_s setpointChangeSourceTimestamp = 50;
   attribute access(write: manage) optional nullable int8u occupiedSetback = 52;
-  readonly attribute optional nullable int8u occupiedSetbackMin = 53;
-  readonly attribute optional nullable int8u occupiedSetbackMax = 54;
+  readonly fixed attribute optional nullable int8u occupiedSetbackMin = 53;
+  readonly fixed attribute optional nullable int8u occupiedSetbackMax = 54;
   attribute access(write: manage) optional nullable int8u unoccupiedSetback = 55;
-  readonly attribute optional nullable int8u unoccupiedSetbackMin = 56;
-  readonly attribute optional nullable int8u unoccupiedSetbackMax = 57;
+  readonly fixed attribute optional nullable int8u unoccupiedSetbackMin = 56;
+  readonly fixed attribute optional nullable int8u unoccupiedSetbackMax = 57;
   attribute access(write: manage) optional int8u emergencyHeatDelta = 58;
   attribute access(write: manage) optional ACTypeEnum ACType = 64;
   attribute access(write: manage) optional int16u ACCapacity = 65;
@@ -5240,18 +5175,18 @@ cluster Thermostat = 513 {
   attribute access(write: manage) optional ACLouverPositionEnum ACLouverPosition = 69;
   readonly attribute optional nullable temperature ACCoilTemperature = 70;
   attribute access(write: manage) optional ACCapacityFormatEnum ACCapacityformat = 71;
-  readonly attribute optional PresetTypeStruct presetTypes[] = 72;
-  readonly attribute optional ScheduleTypeStruct scheduleTypes[] = 73;
-  readonly attribute optional int8u numberOfPresets = 74;
-  readonly attribute optional int8u numberOfSchedules = 75;
-  readonly attribute optional int8u numberOfScheduleTransitions = 76;
-  readonly attribute optional nullable int8u numberOfScheduleTransitionPerDay = 77;
+  readonly fixed attribute optional PresetTypeStruct presetTypes[] = 72;
+  readonly fixed attribute optional ScheduleTypeStruct scheduleTypes[] = 73;
+  readonly fixed attribute optional int8u numberOfPresets = 74;
+  readonly fixed attribute optional int8u numberOfSchedules = 75;
+  readonly fixed attribute optional int8u numberOfScheduleTransitions = 76;
+  readonly fixed attribute optional nullable int8u numberOfScheduleTransitionPerDay = 77;
   readonly attribute optional nullable octet_string<16> activePresetHandle = 78;
   readonly attribute optional nullable octet_string<16> activeScheduleHandle = 79;
   attribute access(write: manage) optional PresetStruct presets[] = 80;
   attribute access(write: manage) optional ScheduleStruct schedules[] = 81;
   readonly attribute optional nullable epoch_s setpointHoldExpiryTimestamp = 82;
-  readonly attribute optional int8u maxThermostatSuggestions = 83;
+  readonly fixed attribute optional int8u maxThermostatSuggestions = 83;
   readonly attribute optional ThermostatSuggestionStruct thermostatSuggestions[] = 84;
   readonly attribute optional nullable ThermostatSuggestionStruct currentThermostatSuggestion = 85;
   readonly attribute optional nullable ThermostatSuggestionNotFollowingReasonBitmap thermostatSuggestionNotFollowingReason = 86;
@@ -5260,7 +5195,7 @@ cluster Thermostat = 513 {
   provisional readonly attribute optional ThermostatSensorStruct sensors[] = 89;
   provisional attribute access(write: manage) optional octet_string availableSensorHandles[] = 90;
   provisional attribute access(write: manage) optional octet_string enabledSensorHandles[] = 91;
-  provisional readonly attribute optional int8u numberOfSensorScheduleTransitions = 92;
+  provisional readonly fixed attribute optional int8u numberOfSensorScheduleTransitions = 92;
   provisional attribute access(write: manage) optional SensorScheduleTransitionStruct sensorSchedule[] = 93;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -5400,15 +5335,15 @@ cluster FanControl = 514 {
   }
 
   attribute FanModeEnum fanMode = 0;
-  readonly attribute FanModeSequenceEnum fanModeSequence = 1;
+  readonly fixed attribute FanModeSequenceEnum fanModeSequence = 1;
   attribute nullable percent percentSetting = 2;
   readonly attribute percent percentCurrent = 3;
-  readonly attribute optional int8u speedMax = 4;
+  readonly fixed attribute optional int8u speedMax = 4;
   attribute optional nullable int8u speedSetting = 5;
   readonly attribute optional int8u speedCurrent = 6;
-  readonly attribute optional RockBitmap rockSupport = 7;
+  readonly fixed attribute optional RockBitmap rockSupport = 7;
   attribute optional RockBitmap rockSetting = 8;
-  readonly attribute optional WindBitmap windSupport = 9;
+  readonly fixed attribute optional WindBitmap windSupport = 9;
   attribute optional WindBitmap windSetting = 10;
   attribute optional AirflowDirectionEnum airflowDirection = 11;
   readonly attribute command_id generatedCommandList[] = 65528;
@@ -5496,13 +5431,13 @@ provisional cluster Humidistat = 517 {
     kMistWarm = 0x2;
   }
 
-  readonly attribute HumidistatModeEnum supportedModes[] = 0;
+  readonly fixed attribute HumidistatModeEnum supportedModes[] = 0;
   attribute HumidistatModeEnum humidistatMode = 1;
   readonly attribute HumidistatSystemStateEnum humidistatSystemState = 2;
   attribute optional percent userSetpoint = 3;
-  readonly attribute optional percent minSetpoint = 4;
-  readonly attribute optional percent maxSetpoint = 5;
-  readonly attribute optional percent step = 6;
+  readonly fixed attribute optional percent minSetpoint = 4;
+  readonly fixed attribute optional percent maxSetpoint = 5;
+  readonly fixed attribute optional percent step = 6;
   readonly attribute optional percent targetSetpoint = 7;
   attribute optional MistTypeBitmap mistType = 8;
   attribute optional boolean continuous = 9;
@@ -5620,25 +5555,25 @@ cluster ColorControl = 768 {
   readonly attribute optional int16u colorTemperatureMireds = 7;
   readonly attribute ColorModeEnum colorMode = 8;
   attribute OptionsBitmap options = 15;
-  readonly attribute nullable int8u numberOfPrimaries = 16;
-  readonly attribute optional int16u primary1X = 17;
-  readonly attribute optional int16u primary1Y = 18;
-  readonly attribute optional nullable int8u primary1Intensity = 19;
-  readonly attribute optional int16u primary2X = 21;
-  readonly attribute optional int16u primary2Y = 22;
-  readonly attribute optional nullable int8u primary2Intensity = 23;
-  readonly attribute optional int16u primary3X = 25;
-  readonly attribute optional int16u primary3Y = 26;
-  readonly attribute optional nullable int8u primary3Intensity = 27;
-  readonly attribute optional int16u primary4X = 32;
-  readonly attribute optional int16u primary4Y = 33;
-  readonly attribute optional nullable int8u primary4Intensity = 34;
-  readonly attribute optional int16u primary5X = 36;
-  readonly attribute optional int16u primary5Y = 37;
-  readonly attribute optional nullable int8u primary5Intensity = 38;
-  readonly attribute optional int16u primary6X = 40;
-  readonly attribute optional int16u primary6Y = 41;
-  readonly attribute optional nullable int8u primary6Intensity = 42;
+  readonly fixed attribute nullable int8u numberOfPrimaries = 16;
+  readonly fixed attribute optional int16u primary1X = 17;
+  readonly fixed attribute optional int16u primary1Y = 18;
+  readonly fixed attribute optional nullable int8u primary1Intensity = 19;
+  readonly fixed attribute optional int16u primary2X = 21;
+  readonly fixed attribute optional int16u primary2Y = 22;
+  readonly fixed attribute optional nullable int8u primary2Intensity = 23;
+  readonly fixed attribute optional int16u primary3X = 25;
+  readonly fixed attribute optional int16u primary3Y = 26;
+  readonly fixed attribute optional nullable int8u primary3Intensity = 27;
+  readonly fixed attribute optional int16u primary4X = 32;
+  readonly fixed attribute optional int16u primary4Y = 33;
+  readonly fixed attribute optional nullable int8u primary4Intensity = 34;
+  readonly fixed attribute optional int16u primary5X = 36;
+  readonly fixed attribute optional int16u primary5Y = 37;
+  readonly fixed attribute optional nullable int8u primary5Intensity = 38;
+  readonly fixed attribute optional int16u primary6X = 40;
+  readonly fixed attribute optional int16u primary6Y = 41;
+  readonly fixed attribute optional nullable int8u primary6Intensity = 42;
   readonly attribute optional int16u whitePointX = 48;
   readonly attribute optional int16u whitePointY = 49;
   readonly attribute optional int16u colorPointRX = 50;
@@ -5927,7 +5862,7 @@ provisional cluster DynamicLighting = 773 {
     boolean supportsColorPalette = 5;
   }
 
-  readonly attribute EffectStruct availableEffects[] = 0;
+  readonly fixed attribute EffectStruct availableEffects[] = 0;
   readonly attribute nullable int16u currentEffectID = 1;
   attribute nullable int16u currentSpeed = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
@@ -5959,10 +5894,10 @@ cluster IlluminanceMeasurement = 1024 {
   }
 
   readonly attribute nullable int16u measuredValue = 0;
-  readonly attribute nullable int16u minMeasuredValue = 1;
-  readonly attribute nullable int16u maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
-  readonly attribute optional nullable LightSensorTypeEnum lightSensorType = 4;
+  readonly fixed attribute nullable int16u minMeasuredValue = 1;
+  readonly fixed attribute nullable int16u maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
+  readonly fixed attribute optional nullable LightSensorTypeEnum lightSensorType = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5975,9 +5910,9 @@ cluster TemperatureMeasurement = 1026 {
   revision 6;
 
   readonly attribute nullable temperature measuredValue = 0;
-  readonly attribute nullable temperature minMeasuredValue = 1;
-  readonly attribute nullable temperature maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable temperature minMeasuredValue = 1;
+  readonly fixed attribute nullable temperature maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5994,14 +5929,14 @@ cluster PressureMeasurement = 1027 {
   }
 
   readonly attribute nullable int16s measuredValue = 0;
-  readonly attribute nullable int16s minMeasuredValue = 1;
-  readonly attribute nullable int16s maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable int16s minMeasuredValue = 1;
+  readonly fixed attribute nullable int16s maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute optional nullable int16s scaledValue = 16;
-  readonly attribute optional nullable int16s minScaledValue = 17;
-  readonly attribute optional nullable int16s maxScaledValue = 18;
-  readonly attribute optional int16u scaledTolerance = 19;
-  readonly attribute optional int8s scale = 20;
+  readonly fixed attribute optional nullable int16s minScaledValue = 17;
+  readonly fixed attribute optional nullable int16s maxScaledValue = 18;
+  readonly fixed attribute optional int16u scaledTolerance = 19;
+  readonly fixed attribute optional int8s scale = 20;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6014,9 +5949,9 @@ cluster FlowMeasurement = 1028 {
   revision 5;
 
   readonly attribute nullable int16u measuredValue = 0;
-  readonly attribute nullable int16u minMeasuredValue = 1;
-  readonly attribute nullable int16u maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable int16u minMeasuredValue = 1;
+  readonly fixed attribute nullable int16u maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6029,9 +5964,9 @@ cluster RelativeHumidityMeasurement = 1029 {
   revision 5;
 
   readonly attribute nullable int16u measuredValue = 0;
-  readonly attribute nullable int16u minMeasuredValue = 1;
-  readonly attribute nullable int16u maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable int16u minMeasuredValue = 1;
+  readonly fixed attribute nullable int16u maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6091,10 +6026,10 @@ cluster OccupancySensing = 1030 {
   }
 
   readonly attribute OccupancyBitmap occupancy = 0;
-  readonly attribute OccupancySensorTypeEnum occupancySensorType = 1;
-  readonly attribute OccupancySensorTypeBitmap occupancySensorTypeBitmap = 2;
+  readonly fixed attribute OccupancySensorTypeEnum occupancySensorType = 1;
+  readonly fixed attribute OccupancySensorTypeBitmap occupancySensorTypeBitmap = 2;
   attribute access(write: manage) optional int16u holdTime = 3;
-  readonly attribute optional HoldTimeLimitsStruct holdTimeLimits = 4;
+  readonly fixed attribute optional HoldTimeLimitsStruct holdTimeLimits = 4;
   provisional readonly attribute optional PredictedOccupancyStruct predictedOccupancy[] = 5;
   attribute access(write: manage) optional int16u PIROccupiedToUnoccupiedDelay = 16;
   attribute access(write: manage) optional int16u PIRUnoccupiedToOccupiedDelay = 17;
@@ -6153,15 +6088,15 @@ cluster CarbonMonoxideConcentrationMeasurement = 1036 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6211,15 +6146,15 @@ cluster CarbonDioxideConcentrationMeasurement = 1037 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6269,15 +6204,15 @@ cluster NitrogenDioxideConcentrationMeasurement = 1043 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6327,15 +6262,15 @@ cluster OzoneConcentrationMeasurement = 1045 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6385,15 +6320,15 @@ cluster Pm25ConcentrationMeasurement = 1066 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6443,15 +6378,15 @@ cluster FormaldehydeConcentrationMeasurement = 1067 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6501,15 +6436,15 @@ cluster Pm1ConcentrationMeasurement = 1068 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6559,15 +6494,15 @@ cluster Pm10ConcentrationMeasurement = 1069 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6617,15 +6552,15 @@ cluster TotalVolatileOrganicCompoundsConcentrationMeasurement = 1070 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6675,15 +6610,15 @@ cluster RadonConcentrationMeasurement = 1071 {
   }
 
   readonly attribute optional nullable single measuredValue = 0;
-  readonly attribute optional nullable single minMeasuredValue = 1;
-  readonly attribute optional nullable single maxMeasuredValue = 2;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   readonly attribute optional nullable single peakMeasuredValue = 3;
   readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   readonly attribute optional nullable single averageMeasuredValue = 5;
   readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  readonly attribute optional single uncertainty = 7;
-  readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6696,7 +6631,7 @@ cluster RadonConcentrationMeasurement = 1071 {
 cluster SoilMeasurement = 1072 {
   revision 1;
 
-  readonly attribute MeasurementAccuracyStruct soilMoistureMeasurementLimits = 0;
+  readonly fixed attribute MeasurementAccuracyStruct soilMoistureMeasurementLimits = 0;
   readonly attribute nullable percent soilMoistureMeasuredValue = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6746,15 +6681,15 @@ provisional cluster SmokeConcentrationMeasurement = 1076 {
   }
 
   provisional readonly attribute optional nullable single measuredValue = 0;
-  provisional readonly attribute optional nullable single minMeasuredValue = 1;
-  provisional readonly attribute optional nullable single maxMeasuredValue = 2;
+  provisional readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  provisional readonly fixed attribute optional nullable single maxMeasuredValue = 2;
   provisional readonly attribute optional nullable single peakMeasuredValue = 3;
   provisional readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
   provisional readonly attribute optional nullable single averageMeasuredValue = 5;
   provisional readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  provisional readonly attribute optional single uncertainty = 7;
-  provisional readonly attribute optional MeasurementUnitEnum measurementUnit = 8;
-  provisional readonly attribute MeasurementMediumEnum measurementMedium = 9;
+  provisional readonly fixed attribute optional single uncertainty = 7;
+  provisional readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  provisional readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
   provisional readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -6767,8 +6702,8 @@ provisional cluster SmokeConcentrationMeasurement = 1076 {
 cluster WakeOnLan = 1283 {
   revision 1;
 
-  readonly attribute optional char_string<12> MACAddress = 0;
-  readonly attribute optional octet_string<16> linkLocalAddress = 1;
+  readonly fixed attribute optional char_string<12> MACAddress = 0;
+  readonly fixed attribute optional octet_string<16> linkLocalAddress = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6815,9 +6750,9 @@ provisional cluster AudioControl = 1298 {
   readonly attribute boolean softMuted = 0;
   readonly attribute optional boolean physicallyMuted = 1;
   readonly attribute int16u volume = 2;
-  readonly attribute int16u minDeviceVolume = 3;
-  readonly attribute int16u maxDeviceVolume = 4;
-  readonly attribute optional int16u maxDeviceVolumeDB = 5;
+  readonly fixed attribute int16u minDeviceVolume = 3;
+  readonly fixed attribute int16u maxDeviceVolume = 4;
+  readonly fixed attribute optional int16u maxDeviceVolumeDB = 5;
   attribute access(write: manage) optional int16u maxUserVolume = 6;
   attribute access(write: manage) int16u defaultStepSize = 7;
   attribute access(write: manage) UnmutePolicyEnum setVolumeUnmutePolicy = 8;
@@ -6829,8 +6764,8 @@ provisional cluster AudioControl = 1298 {
   attribute optional int16s bass = 14;
   attribute optional int16s mid = 15;
   attribute optional int16s treble = 16;
-  readonly attribute optional int16s minCorrection = 17;
-  readonly attribute optional int16s maxCorrection = 18;
+  readonly fixed attribute optional int16s minCorrection = 17;
+  readonly fixed attribute optional int16s maxCorrection = 18;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6915,9 +6850,9 @@ cluster TlsCertificateManagement = 2049 {
     fabric_idx fabricIndex = 254;
   }
 
-  readonly attribute int8u maxRootCertificates = 0;
+  readonly fixed attribute int8u maxRootCertificates = 0;
   readonly attribute fabric_sensitive TLSCertStruct provisionedRootCertificates[] = 1;
-  readonly attribute int8u maxClientCertificates = 2;
+  readonly fixed attribute int8u maxClientCertificates = 2;
   readonly attribute fabric_sensitive TLSClientCertificateDetailStruct provisionedClientCertificates[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -7033,7 +6968,7 @@ cluster TlsClientManagement = 2050 {
     fabric_idx fabricIndex = 254;
   }
 
-  readonly attribute int8u maxProvisioned = 0;
+  readonly fixed attribute int8u maxProvisioned = 0;
   readonly attribute fabric_sensitive TLSEndpointStruct provisionedEndpoints[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
