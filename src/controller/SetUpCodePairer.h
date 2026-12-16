@@ -334,6 +334,10 @@ private:
     // running past its window until that attempt fails or succeeds.
     bool mDiscoveryWindowEndedDuringPASE = false;
 
+    // True when OnStatusUpdate held back SecurePairingFailed for the current PASE attempt because
+    // discovery was still running, so OnPairingComplete can deliver it if nothing is left to try.
+    bool mSecurePairingFailedHeldBack = false;
+
     // mLastPASEError is the error from the last OnPairingComplete call we got.
     CHIP_ERROR mLastPASEError = CHIP_NO_ERROR;
 

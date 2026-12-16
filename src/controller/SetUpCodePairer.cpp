@@ -883,6 +883,7 @@ void SetUpCodePairer::ResetDiscoveryState()
     mDiscoveredParameters.clear();
     mCurrentPASEParameters.ClearValue();
     mDiscoveryWindowEndedDuringPASE = false;
+    mSecurePairingFailedHeldBack    = false;
     mLastPASEError                  = CHIP_NO_ERROR;
 
     mSetupPayloads.clear();
@@ -893,8 +894,9 @@ void SetUpCodePairer::ResetDiscoveryState()
 void SetUpCodePairer::ExpectPASEEstablishment()
 {
     VerifyOrDie(!mWaitingForPASE);
-    mWaitingForPASE = true;
-    auto * delegate = mCommissioner->GetPairingDelegate();
+    mWaitingForPASE              = true;
+    mSecurePairingFailedHeldBack = false;
+    auto * delegate              = mCommissioner->GetPairingDelegate();
     VerifyOrDie(delegate != this);
     mPairingDelegate = delegate;
     mCommissioner->RegisterPairingDelegate(this);
@@ -928,6 +930,7 @@ void SetUpCodePairer::OnStatusUpdate(DevicePairingDelegate::Status status)
         {
             ChipLogProgress(Controller,
                             "Ignoring SecurePairingFailed status for now; we are waiting to see if we discover more devices");
+            mSecurePairingFailedHeldBack = true;
             return;
         }
     }
@@ -1007,6 +1010,8 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
         }
     }
     mDiscoveryWindowEndedDuringPASE = false;
+    bool securePairingFailedHeldBack = mSecurePairingFailedHeldBack;
+    mSecurePairingFailedHeldBack     = false;
 
     // We failed to establish PASE.  Try the next thing we have discovered, if
     // any.
@@ -1020,6 +1025,12 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
     MATTER_LOG_METRIC_END(kMetricSetupCodePairerPairDevice, error);
     if (pairingDelegate != nullptr)
     {
+        // OnStatusUpdate held SecurePairingFailed back for this attempt because discovery was still
+        // running.  Nothing is left to try, so deliver it before the failure.
+        if (securePairingFailedHeldBack && !DiscoveryInProgress())
+        {
+            pairingDelegate->OnStatusUpdate(DevicePairingDelegate::Status::SecurePairingFailed);
+        }
         pairingDelegate->OnPairingComplete(error, rendezvousParameters, pasePayload);
     }
 }

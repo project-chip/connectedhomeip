@@ -54,6 +54,30 @@ static typename std::enable_if<std::is_pointer<T>::value, T>::type MakeTestConne
     return reinterpret_cast<T>(storage);
 }
 
+// Records what the pairer reports to its caller.
+class RecordingPairingDelegate : public DevicePairingDelegate
+{
+public:
+    void OnStatusUpdate(DevicePairingDelegate::Status status) override
+    {
+        if (status == DevicePairingDelegate::Status::SecurePairingFailed)
+        {
+            mSecurePairingFailedCount++;
+        }
+    }
+
+    void OnPairingComplete(CHIP_ERROR error, const std::optional<RendezvousParameters> &,
+                           const std::optional<SetupPayload> &) override
+    {
+        mPairingCompleteCount++;
+        mPairingCompleteError = error;
+    }
+
+    unsigned mSecurePairingFailedCount = 0;
+    unsigned mPairingCompleteCount     = 0;
+    CHIP_ERROR mPairingCompleteError   = CHIP_NO_ERROR;
+};
+
 constexpr uint16_t kDiscriminatorA = 0xABC;
 constexpr uint16_t kDiscriminatorB = 0xDEF;
 
@@ -429,18 +453,49 @@ TEST_F(TestSetUpCodePairer, LoneDeadCandidate_FailsWhenRestartedWindowEnds)
 // if DNS-SD had been stopped when the window ended.
 TEST_F(TestSetUpCodePairer, PasscodeRejectedAfterDiscoveryTimeout_FailsWithoutNewWindow)
 {
+    RecordingPairingDelegate delegate;
+    Commissioner().RegisterPairingDelegate(&delegate);
     Access().SetRemoteId(1);
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     StartPASEAttempt(Access(),
                      SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
     Access().FireTimeoutCallback();
 
+    // The commissioner reports SecurePairingFailed before OnPairingComplete.  DNS-SD is still running at
+    // that point, so the pairer holds the status back.
+    Access().CallOnStatusUpdate(DevicePairingDelegate::Status::SecurePairingFailed);
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 0u);
+
     // With DNS-SD stopped and nothing queued, OnPairingComplete reports the failure itself instead of
-    // waiting for another discovery window.
+    // waiting for another discovery window, and delivers the status it held back first.
     Access().CallOnPairingComplete(CHIP_ERROR_INVALID_PASE_PARAMETER);
     EXPECT_FALSE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_FALSE(Access().IsDiscoveryTimerActive());
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 0u);
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 1u);
+    EXPECT_EQ(delegate.mPairingCompleteCount, 1u);
+    EXPECT_EQ(delegate.mPairingCompleteError, CHIP_ERROR_INVALID_PASE_PARAMETER);
+    Commissioner().RegisterPairingDelegate(nullptr);
+}
+
+// A failure that ends the pairing after the window without a SecurePairingFailed status from the
+// commissioner (a BLE or Wi-Fi PAF connection error, for example) must not gain one.
+TEST_F(TestSetUpCodePairer, FailureWithoutStatusAfterDiscoveryTimeout_ReportsNoStatus)
+{
+    RecordingPairingDelegate delegate;
+    Commissioner().RegisterPairingDelegate(&delegate);
+    Access().SetRemoteId(1);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+    StartPASEAttempt(Access(),
+                     SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
+    Access().FireTimeoutCallback();
+
+    Access().CallOnPairingComplete(CHIP_ERROR_CONNECTION_ABORTED);
+    EXPECT_FALSE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 0u);
+    EXPECT_EQ(delegate.mPairingCompleteCount, 1u);
+    EXPECT_EQ(delegate.mPairingCompleteError, CHIP_ERROR_CONNECTION_ABORTED);
+    Commissioner().RegisterPairingDelegate(nullptr);
 }
 
 // A PASE attempt over BLE that fails after the first discovery window has ended: DNS-SD is still
