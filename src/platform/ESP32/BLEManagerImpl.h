@@ -150,9 +150,11 @@ public:
     /**
      * Discovery scan on behalf of the Commissioning Proxy cluster server.
      *
-     * The scan runs for kProxyScanDurationSeconds unless StopProxyScan is called first.
-     * Both calls must be made on the Matter event loop. After StopProxyScan returns, no
-     * result from the stopped scan is delivered, including results already queued.
+     * The scan runs for 65535 seconds (about 18 hours) unless StopProxyScan is called
+     * first. Both calls must be made on the Matter event loop. After StopProxyScan
+     * returns, no result from the stopped scan is delivered, including results already
+     * queued. If StopProxyScan fails, the scanner stays held: StartProxyScan returns
+     * CHIP_ERROR_BUSY until a later StopProxyScan or StartProxyScan stops the scan.
      */
     using BleScanResultCallback = void (*)(void * context, const uint8_t bdAddr[6], uint16_t discriminator, uint16_t vendorId,
                                            uint16_t productId);

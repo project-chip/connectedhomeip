@@ -46,6 +46,7 @@ CHIP_ERROR CommissioningProxyBleAdapter::EnableCentralRole()
 CHIP_ERROR CommissioningProxyBleAdapter::StartScan(DiscoveryCallback cb, void * context)
 {
     VerifyOrReturnError(cb != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(mCallback == nullptr, CHIP_ERROR_BUSY);
 
     mCallback = cb;
     mContext  = context;

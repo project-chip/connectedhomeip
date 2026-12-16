@@ -26,6 +26,8 @@
 
 #ifdef CONFIG_ENABLE_ESP32_BLE_CONTROLLER
 #include <ble/Ble.h>
+
+#include <atomic>
 #endif // CONFIG_ENABLE_ESP32_BLE_CONTROLLER
 
 #include <lib/support/CHIPMem.h>
@@ -131,7 +133,7 @@ ChipDeviceScanner & mDeviceScanner = Internal::ChipDeviceScanner::GetInstance();
 
 namespace {
 
-// Upper bound of ChipDeviceScanner::StartScan(). NimBLE ends the scan itself after this,without notifying the delegate
+// Upper bound of ChipDeviceScanner::StartScan(). NimBLE ends the scan itself after this, without notifying the delegate
 constexpr uint16_t kProxyScanDurationSeconds = UINT16_MAX;
 
 // Carried from the NimBLE host task, which reports scan results, onto the Matter event loop
@@ -157,10 +159,13 @@ class ProxyScanForwarder : public ChipDeviceScannerDelegate
 public:
     void Start(BLEManagerImpl::BleScanResultCallback cb, void * context)
     {
-        mCb      = cb;
-        mContext = context;
+        mCb           = cb;
+        mContext      = context;
+        mHoldsScanner = true;
+        mGeneration++;
     }
 
+    /// Stop delivering results. The scanner stays held until Release().
     void Stop()
     {
         mCb      = nullptr;
@@ -168,7 +173,11 @@ public:
         mGeneration++;
     }
 
+    /// Call once the NimBLE scan has stopped and the scanner delegate is restored.
+    void Release() { mHoldsScanner = false; }
+
     bool IsStarted() const { return mCb != nullptr; }
+    bool HoldsScanner() const { return mHoldsScanner; }
 
     void Deliver(const ProxyScanResult & result)
     {
@@ -201,7 +210,8 @@ public:
 private:
     BLEManagerImpl::BleScanResultCallback mCb = nullptr;
     void * mContext                           = nullptr;
-    uint32_t mGeneration                      = 0;
+    std::atomic<uint32_t> mGeneration{ 0 };
+    bool mHoldsScanner = false;
 };
 
 ProxyScanForwarder gProxyScanForwarder;
@@ -2262,6 +2272,8 @@ CHIP_ERROR BLEManagerImpl::StartProxyScan(BleScanResultCallback cb, void * conte
     VerifyOrReturnError(mFlags.Has(Flags::kESPBLELayerInitialized), CHIP_ERROR_INCORRECT_STATE);
 
     VerifyOrReturnError(!gProxyScanForwarder.IsStarted(), CHIP_ERROR_BUSY);
+    // Retry the cancellation of a previous scan whose StopProxyScan() failed.
+    VerifyOrReturnError(StopProxyScan() == CHIP_NO_ERROR, CHIP_ERROR_BUSY);
     VerifyOrReturnError(!mDeviceScanner.mIsScanning, CHIP_ERROR_BUSY);
 
     ReturnErrorOnFailure(mDeviceScanner.Init(&gProxyScanForwarder));
@@ -2274,18 +2286,21 @@ CHIP_ERROR BLEManagerImpl::StartProxyScan(BleScanResultCallback cb, void * conte
         // find this object as the delegate.
         LogErrorOnFailure(mDeviceScanner.Init(this));
         gProxyScanForwarder.Stop();
+        gProxyScanForwarder.Release();
     }
     return err;
 }
 
 CHIP_ERROR BLEManagerImpl::StopProxyScan()
 {
-    VerifyOrReturnError(gProxyScanForwarder.IsStarted(), CHIP_NO_ERROR);
+    VerifyOrReturnError(gProxyScanForwarder.HoldsScanner(), CHIP_NO_ERROR);
 
-    CHIP_ERROR err = mDeviceScanner.StopScan();
-    LogErrorOnFailure(mDeviceScanner.Init(this));
     gProxyScanForwarder.Stop();
-    return err;
+    // On failure the forwarder keeps the scanner, so reports are still dropped and the next call retries.
+    ReturnErrorOnFailure(mDeviceScanner.StopScan());
+    ReturnErrorOnFailure(mDeviceScanner.Init(this));
+    gProxyScanForwarder.Release();
+    return CHIP_NO_ERROR;
 }
 #endif
 
