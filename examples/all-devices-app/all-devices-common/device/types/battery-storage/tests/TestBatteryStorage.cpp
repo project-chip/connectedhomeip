@@ -335,7 +335,7 @@ class ConfiguredBatteryStorage : public BatteryStorage
 {
 public:
     explicit ConfiguredBatteryStorage(const ConfiguredBatteryStorageParts & parts) :
-        BatteryStorage(), mTimerDelegate(parts.timerDelegate), mTestEventTriggerDelegate(parts.testEventTriggerDelegate),
+        BatteryStorage(),
         mEnergyManagement({ .timerDelegate = parts.timerDelegate, .testEventTriggerDelegate = parts.testEventTriggerDelegate },
                           BatteryStorageEnergyManagementConfig()),
         mGridElectricalSensor(parts.gridElectricalSensor), mBatteryElectricalSensor(parts.batteryElectricalSensor),
@@ -405,8 +405,6 @@ private:
         };
     }
 
-    TimerDelegate & mTimerDelegate;
-    TestEventTriggerDelegate & mTestEventTriggerDelegate;
     EnergyManagement mEnergyManagement;
     ElectricalSensor mGridElectricalSensor;
     ElectricalSensor mBatteryElectricalSensor;
