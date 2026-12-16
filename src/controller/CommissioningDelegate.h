@@ -35,6 +35,7 @@
 #include <matter/tracing/build_config.h>
 #include <system/SystemClock.h>
 
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -108,6 +109,8 @@ enum CommissioningStage : uint8_t
     kRequestThreadCredentials,        ///< Thread credentials are needed; ask for those.
     kPDCGetNetworkIdentity,           ///< Retrieve PDC Network Identity from the NetworkIdentityRegistrar
     kUnpoweredPhaseComplete,          ///< Commissioning completed until connect network for unpowered commissioning (NFC)
+    kReadWiFiNetworks,                ///< Read the Wi-Fi network list, because AddOrUpdateWiFiNetwork found it full
+    kRemoveOtherWiFiNetwork,          ///< Remove a Wi-Fi network configuration other than the one being commissioned
 
     // NOTE: kCleanup must remain the highest-numbered stage; per-stage arrays are sized as kCleanup + 1.
     kCleanup, ///< Call delegates with status, free memory, clear timers and state.
@@ -366,6 +369,10 @@ public:
     // it afterwards has no effect on the rollback of a registration that has already been made.
     bool GetManagePDCClientIdentityRollback() const { return mManagePDCClientIdentityRollback; }
 
+    // The NetworkID to remove during kRemoveOtherWiFiNetwork.
+    // The AutoCommissioner populates this from the WiFiNetworksInfo report returned by kReadWiFiNetworks.
+    const Optional<ByteSpan> GetWiFiNetworkIDToRemove() const { return mWiFiNetworkIDToRemove; }
+
     // Thread operational dataset to use when adding/updating and enabling the thread network on the node.
     // This value must be set before calling PerformCommissioningStep for the kThreadNetworkSetup or kThreadNetworkEnable steps.
     const Optional<ByteSpan> GetThreadOperationalDataset() const { return mThreadOperationalDataset; }
@@ -597,6 +604,14 @@ public:
         return *this;
     }
 
+    CommissioningParameters & SetWiFiNetworkIDToRemove(ByteSpan networkID)
+    {
+        mWiFiNetworkIDToRemove.SetValue(networkID);
+        return *this;
+    }
+
+    void ClearWiFiNetworkIDToRemove() { mWiFiNetworkIDToRemove.ClearValue(); }
+
     // If a ThreadOperationalDataset is provided, then the ThreadNetworkScan will not be attempted
     CommissioningParameters & SetThreadOperationalDataset(ByteSpan threadOperationalDataset)
     {
@@ -819,6 +834,7 @@ public:
         mPDCPossessionNonce.ClearValue();
         mPDCClientIdentity.ClearValue();
         mPDCPossessionSignature.ClearValue();
+        mWiFiNetworkIDToRemove.ClearValue();
         mCountryCode.ClearValue();
         mThreadOperationalDataset.ClearValue();
         mNOCChainGenerationParameters.ClearValue();
@@ -854,6 +870,7 @@ private:
     Optional<ByteSpan> mPDCPossessionNonce;
     Optional<ByteSpan> mPDCClientIdentity;
     Optional<ByteSpan> mPDCPossessionSignature;
+    Optional<ByteSpan> mWiFiNetworkIDToRemove;
     bool mManagePDCClientIdentityRollback = true;
     Optional<CharSpan> mCountryCode;
     Optional<TermsAndConditionsAcknowledgement> mTermsAndConditionsAcknowledgement;
@@ -964,6 +981,39 @@ struct NetworkClusterInfo
     app::Clusters::NetworkCommissioning::Attributes::ScanMaxTimeSeconds::TypeInfo::DecodableType maxScanTime = 0;
     // Whether the cluster advertises the Per-Device Credentials feature.
     bool supportsPerDeviceCredentials = false;
+};
+// The network list of the commissionee's Wi-Fi Network Commissioning cluster.
+struct WiFiNetworksInfo
+{
+    static constexpr size_t kMaxNetworkIDLen = 32; // NetworkInfoStruct.NetworkID is at most 32 octets
+    static constexpr size_t kMaxNetworks     = 4;  // entries past this many are counted but not kept
+
+    struct Network
+    {
+        uint8_t networkID[kMaxNetworkIDLen];
+        uint8_t networkIDLen = 0;
+        bool connected       = false;
+
+        ByteSpan NetworkID() const { return ByteSpan(networkID, networkIDLen); }
+    };
+
+    // Keeps a copy of the entry if there is room for it, and counts it either way.
+    CHIP_ERROR AddNetwork(ByteSpan networkID, bool connected)
+    {
+        VerifyOrReturnError(!networkID.empty() && networkID.size() <= kMaxNetworkIDLen, CHIP_ERROR_INVALID_ARGUMENT);
+        networkCount++;
+        VerifyOrReturnError(storedCount < kMaxNetworks, CHIP_ERROR_NO_MEMORY);
+        Network & network = networks[storedCount++];
+        memcpy(network.networkID, networkID.data(), networkID.size());
+        network.networkIDLen = static_cast<uint8_t>(networkID.size());
+        network.connected    = connected;
+        return CHIP_NO_ERROR;
+    }
+
+    uint8_t maxNetworks = 0;
+    size_t networkCount = 0; // as reported by the commissionee
+    size_t storedCount  = 0; // kept in `networks`
+    Network networks[kMaxNetworks];
 };
 struct NetworkClusters
 {
@@ -1126,6 +1176,8 @@ public:
      *                    has been validated, so a success for such a commissionee always carries one.
      *                    NetworkCommissioningStatusInfo if there is an error
      * kPDCRegisterClientIdentity: None
+     * kReadWiFiNetworks: WiFiNetworksInfo
+     * kRemoveOtherWiFiNetwork: None
      * kThreadNetworkSetup: NetworkCommissioningStatusInfo if there is an error
      * kWiFiNetworkEnable: NetworkCommissioningStatusInfo if there is an error
      * kThreadNetworkEnable: NetworkCommissioningStatusInfo if there is an error
@@ -1140,7 +1192,7 @@ public:
         : Variant<RequestedCertificate, AttestationResponse, CSRResponse, NocChain, OperationalNodeFoundData, ReadCommissioningInfo,
                   AttestationErrorInfo, CommissioningErrorInfo, OperationalCertErrorInfo, NetworkCommissioningStatusInfo,
                   TimeZoneResponseInfo, Credentials::JCM::TrustVerificationError, PDCNetworkIdentityInfo, PDCClientIdentityInfo,
-                  AttestationChainNotAvailable>
+                  AttestationChainNotAvailable, WiFiNetworksInfo>
     {
         CommissioningReport() : stageCompleted(CommissioningStage::kError) {}
         CommissioningStage stageCompleted;

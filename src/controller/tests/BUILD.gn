@@ -66,6 +66,7 @@ chip_test_suite("tests") {
       test_sources += [
         "TestCertificateChainRequestTracker.cpp",
         "TestCommissioningInfoReadFailure.cpp",
+        "TestFullWiFiNetworkList.cpp",
         "TestParseOperationalCredentialsInfo.cpp",
       ]
     }

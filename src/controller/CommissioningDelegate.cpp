@@ -160,6 +160,12 @@ const char * StageToString(CommissioningStage stage)
     case kUnpoweredPhaseComplete:
         return "UnpoweredPhaseComplete";
 
+    case kReadWiFiNetworks:
+        return "ReadWiFiNetworks";
+
+    case kRemoveOtherWiFiNetwork:
+        return "RemoveOtherWiFiNetwork";
+
     case kCleanup:
         return "Cleanup";
     }
@@ -306,6 +312,12 @@ const char * MetricKeyForCommissioningStage(CommissioningStage stage)
 
     case kUnpoweredPhaseComplete:
         return "core_commissioning_stage_unpowered_phase";
+
+    case kReadWiFiNetworks:
+        return "core_commissioning_stage_read_wifi_networks";
+
+    case kRemoveOtherWiFiNetwork:
+        return "core_commissioning_stage_remove_other_wifi_network";
 
     case kCleanup:
         return "core_commissioning_stage_cleanup";
