@@ -19,12 +19,12 @@
 #include "AppTask.h"
 #include "Globals.h"
 #include "LEDWidget.h"
-#include <data-model-providers/codegen/CodegenDataModelProvider.h>
 #include "driver/gpio.h"
 #include "esp_idf_version.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include <app/server/Server.h>
+#include <data-model-providers/codegen/CodegenDataModelProvider.h>
 #include <setup_payload/OnboardingCodesUtil.h>
 
 #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 0, 0)
@@ -234,4 +234,3 @@ void AppTask::DispatchEvent(AppEvent * aEvent)
         ESP_LOGI(TAG, "Event received with no handler. Dropping event.");
     }
 }
-
