@@ -3707,12 +3707,13 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         self.assertIn(BASE_MOD.BLE_SCANNER_UNAVAILABLE_MARKER, calls[0])
         sleep_mock.assert_not_called()
 
-    def test_android_emulator_diag_spec_includes_bt_and_pty_bridge_diagnostics(self):
+    def test_android_emulator_diag_spec_omits_redundant_bt_diag_cmds(self):
+        self.assertFalse(hasattr(THREAD_MOD, 'ANDROID_BT_DIAG_CMDS'))
         cmds, suffix = THREAD_MOD._diag_spec_for_device('android_emulator')
         self.assertEqual(suffix, 'logcat-full')
-        self.assertTrue(any('pty_bridge.log' in c for c in cmds))
-        self.assertTrue(any('dumpsys bluetooth_manager' in c for c in cmds))
-        self.assertEqual(cmds[-1], THREAD_MOD.ANDROID_FULL_LOGCAT_CMD)
+        self.assertEqual(cmds, (THREAD_MOD.ANDROID_FULL_LOGCAT_CMD,))
+        self.assertFalse(any('pty_bridge.log' in c for c in cmds))
+        self.assertFalse(any('dumpsys bluetooth_manager' in c for c in cmds))
         self.assertTrue(any(suffix == 'pty-bridge.log' for _cmd, suffix in BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
 
     def test_collect_node_diag_chunks_preserves_quoted_android_guest_cmds(self):
@@ -3733,29 +3734,20 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
             return b'ok'
 
         suite.query_api = fake_query_api
-        cmds, _suffix = THREAD_MOD._diag_spec_for_device('android_emulator')
+        cmds = (
+            'timeout 15 adb shell "cat /data/local/tmp/pty_bridge.log 2>/dev/null || true"',
+            THREAD_MOD.ANDROID_FULL_LOGCAT_CMD,
+        )
         chunks = suite._collect_node_diag_chunks('emu-1', cmds)
-        self.assertEqual(len(chunks), 3)
-        self.assertEqual(len(parsed_scripts), 3)
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual(len(parsed_scripts), 2)
         self.assertIn('cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', parsed_scripts[0][0])
         self.assertEqual(
             parsed_scripts[0][1],
             ['timeout', '15', 'adb', 'shell', 'cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', '2>&1'],
         )
-        self.assertIn('dumpsys bluetooth_manager | head -n 60 2>/dev/null || true', parsed_scripts[1][0])
-        self.assertEqual(
-            parsed_scripts[1][1],
-            [
-                'timeout',
-                '15',
-                'adb',
-                'shell',
-                'dumpsys bluetooth_manager | head -n 60 2>/dev/null || true',
-                '2>&1',
-            ],
-        )
-        self.assertIn('adb logcat -d -v threadtime', parsed_scripts[2][0])
-        self.assertEqual(parsed_scripts[2][1], ['adb', 'logcat', '-d', '-v', 'threadtime', '2>&1'])
+        self.assertIn('adb logcat -d -v threadtime', parsed_scripts[1][0])
+        self.assertEqual(parsed_scripts[1][1], ['adb', 'logcat', '-d', '-v', 'threadtime', '2>&1'])
 
 
 if __name__ == '__main__':
