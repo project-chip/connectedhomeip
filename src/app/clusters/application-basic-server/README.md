@@ -4,13 +4,13 @@
 storage of its own and reads every attribute value from an
 `ApplicationBasic::Delegate`:
 
-| Attribute                                                 | Delegate method                 |
-| --------------------------------------------------------- | ------------------------------- |
-| `VendorName`, `ApplicationName`, `ApplicationVersion`     | `HandleGet<Attribute>(encoder)` |
-| `Application`, `AllowedVendorList`                        | `HandleGet<Attribute>(encoder)` |
-| `VendorID`, `ProductID`, `Status`                         | `HandleGet<Attribute>()`        |
-| `ClusterRevision` (`ApplicationBasic::kRevision`)         | None, constant                  |
-| `FeatureMap` (0, the cluster defines no features)         | None, constant                  |
+| Attribute                                             | Delegate method                 |
+| ----------------------------------------------------- | ------------------------------- |
+| `VendorName`, `ApplicationName`, `ApplicationVersion` | `HandleGet<Attribute>(encoder)` |
+| `Application`, `AllowedVendorList`                    | `HandleGet<Attribute>(encoder)` |
+| `VendorID`, `ProductID`, `Status`                     | `HandleGet<Attribute>()`        |
+| `ClusterRevision` (`ApplicationBasic::kRevision`)     | None, constant                  |
+| `FeatureMap` (0, the cluster defines no features)     | None, constant                  |
 
 `VendorName`, `VendorID` and `ProductID` are optional. They are present only if
 enabled in `ApplicationBasicCluster::Config::optionalAttributes`.
@@ -68,9 +68,9 @@ CodegenDataModelProvider::Instance().Registry().Register(gCluster.Registration()
 
 ## Migrating from the Ember implementation
 
-The public API (`SetDefaultDelegate`, `GetDefaultDelegate`, the `Delegate`
-class and the `application-basic-server.h` include path) is unchanged. Two
-behaviors changed:
+The public API (`SetDefaultDelegate`, `GetDefaultDelegate`, the `Delegate` class
+and the `application-basic-server.h` include path) is unchanged. Two behaviors
+changed:
 
 -   All attributes are now served by the cluster, so ZAP no longer reserves RAM
     for them and the ZAP default values are not used. The generated

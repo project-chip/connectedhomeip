@@ -114,11 +114,11 @@ TEST_F(TestApplicationBasicCluster, AttributeListWithAllOptionalAttributes)
 
 TEST_F(TestApplicationBasicCluster, AttributeListWithOneOptionalAttribute)
 {
-    ApplicationBasicCluster cluster(kTestEndpointId, mDelegate,
-                                    ApplicationBasicCluster::Config{
-                                        .optionalAttributes =
-                                            ApplicationBasicCluster::OptionalAttributeSet().Set<Attributes::ProductID::Id>(),
-                                    });
+    ApplicationBasicCluster cluster(
+        kTestEndpointId, mDelegate,
+        ApplicationBasicCluster::Config{
+            .optionalAttributes = ApplicationBasicCluster::OptionalAttributeSet().Set<Attributes::ProductID::Id>(),
+        });
 
     EXPECT_TRUE(IsAttributesListEqualTo(cluster,
                                         {
