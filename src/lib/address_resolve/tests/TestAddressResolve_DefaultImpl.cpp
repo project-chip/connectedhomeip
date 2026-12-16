@@ -1129,7 +1129,7 @@ TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, AFailedResol
     System::TimerCompleteCallback timerCallback = nullptr;
     void * timerContext                         = nullptr;
     mSystemLayer.mStartTimerCallback            = [&timerCallback, &timerContext](auto, System::TimerCompleteCallback complete,
-                                                                                  void * context) {
+                                                                       void * context) {
         timerCallback = complete;
         timerContext  = context;
         return CHIP_NO_ERROR;
