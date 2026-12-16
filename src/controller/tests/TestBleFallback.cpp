@@ -821,6 +821,23 @@ TEST_F(TestBleFallback, CompleteUdpToFreshBleFallback)
     EXPECT_EQ(state->fresh.closes, 0u);
 }
 
+// A commissionee found over BLE while a PASE attempt to an on-network address is still waiting on
+// its retransmissions is tried over BLE right away, not after that attempt times out.
+TEST_F(TestBleFallback, BleDiscoveredDuringUdpPaseStartsBleWithoutWaitingForUdp)
+{
+    BeginUdp(state->commissioner);
+    auto & pairer = Testing::DeviceCommissionerTestAccess(&state->commissioner).GetSetUpCodePairer();
+    Testing::SetUpCodePairerTestAccess access(&pairer);
+
+    access.CallOnDiscoveredDeviceOverBle(state->discarded.Object(), kDiscriminator);
+
+    EXPECT_EQ(state->ble.requests, 1u);
+    EXPECT_TRUE(state->ble.active);
+    EXPECT_FALSE(access.HasCurrentPASEParameters());
+    state->ble.Complete(state->fresh);
+    ExpectPASE(state->commissioner, state->fresh);
+}
+
 TEST_F(TestBleFallback, DeferredDisconnectDoesNotBlockControllerProgress)
 {
     using namespace DeviceLayer;
