@@ -151,14 +151,18 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
         [advertisedOn addObject:advertisedWhere];
     } else {
         MTR_LOG("Matter operational instance advertisement removed: '%@' on %@", instanceName, advertisedWhere);
-        [advertisedOn removeObject:advertisedWhere];
-        [self->mInstancesRemovedSinceNotified addObject:instanceName];
-        if (advertisedOn.count == 0) {
-            // A later Add finds no entry and is reported anyway, so the removal record is not needed.
-            [self->mInstancesRemovedSinceNotified removeObject:instanceName];
-            [self->mAdvertisedInstances removeObjectForKey:instanceName];
-            // Make sure that we don't notify about things that appear and then disappear.
-            [self->mInstancesToNotify removeObject:instanceName];
+        // A removal for a location we were never told about changes nothing.
+        if ([advertisedOn containsObject:advertisedWhere]) {
+            [advertisedOn removeObject:advertisedWhere];
+            if (advertisedOn.count == 0) {
+                [self->mAdvertisedInstances removeObjectForKey:instanceName];
+                // Make sure that we don't notify about things that appear and then disappear.
+                [self->mInstancesToNotify removeObject:instanceName];
+                // A later Add finds no entry and is reported anyway, so no removal record is needed.
+                [self->mInstancesRemovedSinceNotified removeObject:instanceName];
+            } else {
+                [self->mInstancesRemovedSinceNotified addObject:instanceName];
+            }
         }
     }
 

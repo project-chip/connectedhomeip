@@ -72,6 +72,6 @@ private:
     // Instances to notify about when the current batch of browse results ends.
     NSMutableSet<NSString *> * mInstancesToNotify = nil;
 
-    // Instances with a removal reported since they were last notified about.
+    // Instances that lost a location since they were last notified about, while another location still lists them.
     NSMutableSet<NSString *> * mInstancesRemovedSinceNotified = nil;
 };

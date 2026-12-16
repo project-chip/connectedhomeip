@@ -461,6 +461,21 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
 
     [controller shutdown];
 }
+
+- (void)test009_RemovalOfAnUnknownLocationDoesNotCauseANotification
+{
+    // A removal for an interface the instance was never advertised on leaves the instance as it was.
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+    [self _injectFlags:0 interface:2 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1, @"a removal for an unknown location caused a notification");
+
+    [controller shutdown];
+}
 #endif
 
 @end
