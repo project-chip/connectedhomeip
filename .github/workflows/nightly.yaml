@@ -724,6 +724,7 @@ jobs:
             queue: max
         permissions:
             contents: write
+            pages: read
 
         steps:
             - name: Checkout
@@ -738,6 +739,7 @@ jobs:
                   path: conformance-report-publish
 
             - name: Deploy Conformance Report to GitHub Pages
+              id: deploy
               if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/master'
               uses: peaceiris/actions-gh-pages@v4
               with:
@@ -746,9 +748,33 @@ jobs:
                   destination_dir: conformance-report/all-devices
                   keep_files: false
 
+            # A push to gh-pages only queues a Pages build; report the build result for the pushed commit.
+            # The gh-pages-deploy group keeps other deploys from moving gh-pages while this step waits.
+            - name: Wait for GitHub Pages build
+              id: pages
+              if: steps.deploy.outcome == 'success'
+              timeout-minutes: 12
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  head=$(gh api "repos/${GITHUB_REPOSITORY}/branches/gh-pages" -q .commit.sha || true)
+                  status=unknown
+                  for _ in $(seq 1 30); do
+                    build=$(gh api "repos/${GITHUB_REPOSITORY}/pages/builds/latest" -q '"\(.commit) \(.status)"' || true)
+                    if [ "${build% *}" = "$head" ]; then
+                      status=${build#* }
+                      if [ "$status" = built ] || [ "$status" = errored ]; then
+                        break
+                      fi
+                    fi
+                    sleep 20
+                  done
+                  echo "status=$status" >> "$GITHUB_OUTPUT"
+
             - name: Write GitHub Step Summary
               env:
-                  REPORT_PUBLISHED: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/master' }}
+                  REPORT_PUBLISHED: ${{ steps.deploy.outcome == 'success' }}
+                  PAGES_STATUS: ${{ steps.pages.outputs.status }}
               run: |
                   {
                     echo "### All-Devices Conformance Report"
@@ -758,10 +784,13 @@ jobs:
                       fi
                     done
                     echo ""
-                    if [ "$REPORT_PUBLISHED" = "true" ]; then
-                      echo "Published URL: \`https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/conformance-report/all-devices/\`"
-                    else
+                    url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/conformance-report/all-devices/"
+                    if [ "$REPORT_PUBLISHED" != "true" ]; then
                       echo "Report not published (only master runs deploy to GitHub Pages). Download the \`all-devices-conformance-report\` artifact from this run."
+                    elif [ "$PAGES_STATUS" = "built" ]; then
+                      echo "Published URL: \`$url\`"
+                    else
+                      echo "Report pushed to gh-pages, but the GitHub Pages build is \`${PAGES_STATUS:-unknown}\`; \`$url\` may still show the previous report. Download the \`all-devices-conformance-report\` artifact from this run."
                     fi
                   } >> "$GITHUB_STEP_SUMMARY"
 
