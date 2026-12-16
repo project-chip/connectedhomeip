@@ -18,8 +18,8 @@
 
 #include "AppTask.h"
 #include "Button.h"
-#include "driver/gpio.h"
 #include "LEDWidget.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 
@@ -87,8 +87,7 @@ CHIP_ERROR AppTask::Init()
     for (Button & button : gButtons)
     {
         ret = button.Init();
-        VerifyOrReturnError(ret == ESP_OK, CHIP_ERROR_INTERNAL,
-                            ESP_LOGE(TAG, "Button.Init() failed: %s", esp_err_to_name(ret)));
+        VerifyOrReturnError(ret == ESP_OK, CHIP_ERROR_INTERNAL, ESP_LOGE(TAG, "Button.Init() failed: %s", esp_err_to_name(ret)));
     }
 
     return CHIP_NO_ERROR;
