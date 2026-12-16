@@ -30,12 +30,11 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # pylint: disable=wrong-import-position
-from all_devices_conformance_report import (NOT_RUN_MESSAGE, SPEC_VERSION_PATTERN, TEST_COMMAND,  # noqa: E402
-                                            add_not_run_results, add_run_result, build_target,
-                                            clear_stale_results, count_invalid_results, csv_to_html_report,
-                                            devices_by_test_from_logs, discover_devices, extract_data_model_versions,
-                                            find_executable, generate_csv_summaries, parse_test_logs, record_missing_results,
-                                            run_tests)
+from all_devices_conformance_report import (NOT_RUN_MESSAGE, SPEC_VERSION_PATTERN, TEST_COMMAND, add_not_run_results,  # noqa: E402
+                                            add_run_result, build_target, clear_stale_results, count_invalid_results,
+                                            csv_to_html_report, devices_by_test_from_logs, discover_devices,
+                                            extract_data_model_versions, find_executable, generate_csv_summaries, parse_test_logs,
+                                            record_missing_results, run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
