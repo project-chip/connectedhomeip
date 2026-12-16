@@ -527,13 +527,14 @@ CHIP_ERROR ChipDnssdResolve(DnssdService * service, chip::Inet::InterfaceId inte
     auto interfaceId    = GetInterfaceId(interface);
     const char * domain = nullptr;
 
-    if (BrowseContext::sContextDispatchingSuccess != nullptr)
+    // sDispatchedServices outlives a browse stopped from its own partial-success callback; sContextDispatchingSuccess does not.
+    if (BrowseContext::sDispatchedServices != nullptr)
     {
         for (size_t i = 0; i < BrowseContext::sDispatchedServices->size(); ++i)
         {
             if (service == &BrowseContext::sDispatchedServices->at(i))
             {
-                domain = BrowseContext::sContextDispatchingSuccess->services[i].second.c_str();
+                domain = BrowseContext::sDispatchedDomains->at(i).c_str();
                 break;
             }
         }
