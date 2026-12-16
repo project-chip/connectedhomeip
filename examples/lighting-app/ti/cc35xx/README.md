@@ -138,7 +138,7 @@ CCS should switch to the debug view described in the [After
 Launch][ccs_after_launch] section of the User's Guide. The SoC core will likely
 be disconnected and symbols will not be loaded. Connect to the core as described
 in the [Debug View][ccs_debug_view] section of the User's Guide. Once the core
-is connected, use the `Load` button, and `Load Symbols` option in the drop-down 
+is connected, use the `Load` button, and `Load Symbols` option in the drop-down
 to load the ELF image.
 
 Note that the default configuration of the CCXML uses 2-wire cJTAG instead of
@@ -250,11 +250,11 @@ For instructions on performing OTA firmware updates on the CC35XX lighting devic
 For technical support, please consider creating a post on TI's [E2E forum][e2e].
 Additionally, we welcome any feedback.
 
-[matter]: 
+[matter]:
     https://csa-iot.org/all-solutions/matter/
-[simplelink-wifi-sdk]: 
+[simplelink-wifi-sdk]:
     https://www.ti.com/tool/download/SIMPLELINK-WIFI-SDK/10.20.00.39
-[ccs]: 
+[ccs]:
     https://www.ti.com/tool/CCSTUDIO
 [ccs_after_launch]:
     https://software-dl.ti.com/ccs/esd/documents/users_guide/ccs_debug-main.html?configuration#after-launch
@@ -269,8 +269,8 @@ Additionally, we welcome any feedback.
 [getting-started]:
     ../../../../docs/platforms/ti/cc35xx_matter_v1.5_getting_started.md
 [matter-fabric-formation]:
-    https://dev.ti.com/tirex/explore/node?isTheia=false&node=A__AaOmgef6GwJcKObNX9npTQ__com.ti.SIMPLELINK_ACADEMY_CC13XX_CC26XX_SDK__AfkT0vQ__LATEST   
+    https://dev.ti.com/tirex/explore/node?isTheia=false&node=A__AaOmgef6GwJcKObNX9npTQ__com.ti.SIMPLELINK_ACADEMY_CC13XX_CC26XX_SDK__AfkT0vQ__LATEST
 [programmer_user_guide]:
     https://dev.ti.com/tirex/explore/content/simplelink_wifi_sdk_10_20_00_39/docs/WiFi-toolbox/html/WiFi-toolbox/programmer_index.html#programmer-user-s-guide
-[ota-guide]: 
+[ota-guide]:
     ../../../../docs/platforms/ti/cc35xx_matter_v1.5_ota_update_guide.md

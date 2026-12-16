@@ -208,7 +208,7 @@ SECTIONS
     .bss.lwip_PBUF_POOL : {
         *(.bss.lwip_PBUF_POOL)
         . = ALIGN(4);
-    } > DRAM_NON_SECURE       
+    } > DRAM_NON_SECURE
 
     .bss.app_data : {
         *(.bss.app_CB)

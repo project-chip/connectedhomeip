@@ -307,7 +307,7 @@ void CC35XXWiFiDriver::DeleteWifiProfile()
 void CC35XXWiFiDriver::ClearNetworkConfig()
 {
     ChipLogProgress(DeviceLayer, "WiFi driver: clearing network config");
-    
+
     DeleteWifiProfile();
 
     // Reset both networks to empty state (ssidLen=0, credentialsLen=0, secType=0)

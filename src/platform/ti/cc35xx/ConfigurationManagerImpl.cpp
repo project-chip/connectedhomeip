@@ -221,7 +221,7 @@ void ConfigurationManagerImpl::DoFactoryReset(intptr_t arg)
 
     // Restart the system.
     ChipLogProgress(DeviceLayer, "System restarting");
-    HWREG(PRCM_AON_BASE + PRCM_AON_O_RSTCTL) = PRCM_AON_RSTCTL_SOCAON; 
+    HWREG(PRCM_AON_BASE + PRCM_AON_O_RSTCTL) = PRCM_AON_RSTCTL_SOCAON;
 }
 
 ConfigurationManager & ConfigurationMgrImpl()

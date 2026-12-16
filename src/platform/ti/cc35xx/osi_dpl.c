@@ -171,7 +171,7 @@ OsiReturnVal_e osi_SyncObjCreate(OsiSyncObj_t* pSyncObj)
 
     if((SemaphoreP_Handle)(*pl_SyncObj) != NULL)
     {
-        return OSI_OK; 
+        return OSI_OK;
     }
     else
     {
@@ -345,7 +345,7 @@ OsiReturnVal_e osi_LockObjCreate(OsiLockObj_t*  pLockObj)
 
     *pLockObj = (OsiLockObj_t)MutexP_create(&params);
     if(*pLockObj != NULL)
-    {  
+    {
         return OSI_OK;
     }
     else
@@ -550,7 +550,7 @@ OsiReturnVal_e osi_MsgQWrite(OsiMsgQ_t* pMsgQ, void* pMsg , OsiTime_t Timeout, u
 	\warning
 */
 OsiReturnVal_e osi_MsgQRead(OsiMsgQ_t* pMsgQ, void* pMsg , OsiTime_t Timeout)
-{   
+{
     BaseType_t status_MSG;
 	//Check for NULL
 	if(NULL == pMsgQ)
@@ -847,9 +847,9 @@ void *os_calloc(size_t nmemb, size_t size)
     heapdebug[local_dbg_offset].size =size;
 #endif
 
-#ifdef PRINT_DBG_MALLOC_FREE   
+#ifdef PRINT_DBG_MALLOC_FREE
     Report("\n\r+++++++++++++CALLOC  LR 0x%x ++++++++++", __get_LR());
-#endif //PRINT_DBG_MALLOC_FREE    
+#endif //PRINT_DBG_MALLOC_FREE
     if(0 != size)
     {
         sus_key = TaskP_disableScheduler();
@@ -858,7 +858,7 @@ void *os_calloc(size_t nmemb, size_t size)
     }
 
 
-#ifdef PRINT_DBG_MALLOC_FREE       
+#ifdef PRINT_DBG_MALLOC_FREE
     Report("\n\r+++++++++++++CALLOC = 0x%x ++++++++++", (uint32_t)ptr);
 #endif
 #ifdef ASSERT_ON_MALLOC_FAIL
@@ -1228,7 +1228,7 @@ OsiReturnVal_e osi_TimerDelete(OsiTimer_t* pTimer)
         return OSI_INVALID_PARAMS;
     }
     ClockP_delete(pTimer->osTimerHandler);
-    
+
     return OSI_OK;
 }
 
@@ -1522,7 +1522,7 @@ OsiReturnVal_e osi_SemaphoreObjDelete(OsiSemaphoreObj_t* pSemaphoreObj)
 */
 OsiReturnVal_e osi_SemaphoreObjObtain(OsiSemaphoreObj_t* pSemaphoreObj , OsiTime_t Timeout)
 {
-   
+
     if(OSI_WAIT_FOREVER != Timeout)
     {
         Timeout = (Timeout * 1000) / ClockP_getSystemTickPeriod();
@@ -1586,40 +1586,3 @@ uint32_t osi_SemaphoreObjGetCount(OsiSemaphoreObj_t* pSemaphoreObj)
     MessageQueueP_Handle *pl_SemaphoreObj = (MessageQueueP_Handle *)pSemaphoreObj->Semaphore;
     return MessageQueueP_getPendingCount( *pl_SemaphoreObj );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

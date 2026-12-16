@@ -33,7 +33,7 @@ public:
     static constexpr uint8_t kWiFiScanNetworksTimeOutSeconds   = 10;
     static constexpr uint8_t kWiFiConnectNetworkTimeoutSeconds = 60;
     static constexpr uint8_t kMaxScanResults                   = WLAN_MAX_SCAN_COUNT;
-    
+
     // Consolidated accessor for staged network credentials
     struct StagedNetworkCredentials {
         const uint8_t* ssid;

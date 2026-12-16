@@ -464,7 +464,7 @@ CHIP_ERROR CC35XXConfig::FactoryResetConfig()
     nvProxy.sysid  = kCC35XXMatter_SysID;
     nvProxy.itemid = kCC35XXMatter_ItemID_ChipKVS_key;
     nvProxy.flag   = NVINTF_DOSTART | NVINTF_DOITMID | NVINTF_DODELETE;
- 
+
     /* Lock and wipe all items with kvs_key itemid */
     do
     {

@@ -14,16 +14,16 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-extern "C" void assert(int condition) { 
+extern "C" void assert(int condition) {
     if(condition == 0){
-        for(;;); 
-    } 
+        for(;;);
+    }
 }
 
 
-extern "C" void ASSERT_GENERAL(int condition) { 
+extern "C" void ASSERT_GENERAL(int condition) {
     if(condition == 0){
-        for(;;); 
+        for(;;);
     }
 }
 

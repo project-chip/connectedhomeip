@@ -616,13 +616,13 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     // Load saved WiFi credentials from KVS
     NetworkCommissioning::CC35XXWiFiDriver & wifiDriver = NetworkCommissioning::CC35XXWiFiDriver::GetInstance();
     ReturnErrorOnFailure(wifiDriver.Init());
-    
+
      if (!wifiDriver.HasStagedNetwork())
     {
         // No commissioned credentials. Delete any stale profiles from a previous
         // boot or failed commissioning attempt to prevent auto-connect to an old AP.
-        wifiDriver.DeleteWifiProfile();        
-    }   
+        wifiDriver.DeleteWifiProfile();
+    }
 
     Report("\n\r** Wlan_RoleUp(WLAN_ROLE_STA) **\n\r");
 
@@ -683,7 +683,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
     os_memset(&connPolicy, 0, sizeof(connPolicy));
     connPolicy.autoPolicy = 1;
     connPolicy.fastPolicy  = 0;
-    Wlan_Set(WLAN_SET_CONNECTION_POLICY, &connPolicy);    
+    Wlan_Set(WLAN_SET_CONNECTION_POLICY, &connPolicy);
 
     // Check if the device was commissioned before and has a staged network
     if (!wifiDriver.HasStagedNetwork())
@@ -731,7 +731,7 @@ CHIP_ERROR ConnectivityManagerImpl::_Init()
         Report("\n\r[ERROR]_Init: Timeout waiting for IP address\n\r");
         // Factory reset won't work on stack init failure, so return no error
         return CHIP_NO_ERROR;
-    }    
+    }
 
     Report("\n\rReceived IP address successfully!\n\r");
     return CHIP_NO_ERROR;

@@ -103,10 +103,10 @@ typedef struct ConnectCmd
 typedef enum
 {
 /* This bit is set: Network Processor is powered up */
-    STATUS_BIT_NWP_INIT = 0,          
+    STATUS_BIT_NWP_INIT = 0,
 /* This bit is set: the device is connected to the AP (STA) */
     STATUS_BIT_STA_CONNECTION,
-/* This bit is set: the device is configured as an AP 
+/* This bit is set: the device is configured as an AP
    and is up(AP) */
     STATUS_BIT_AP_CONNECTION,
 /* This bit is set: One or more clients are connected to device (AP) */
@@ -114,33 +114,33 @@ typedef enum
 /* This bit is set: the device has leased IP to any connected client */
     STATUS_BIT_IP_LEASED,
 /* This bit is set: the device has acquired an IP */
-    STATUS_BIT_IP_ACQUIRED,               
+    STATUS_BIT_IP_ACQUIRED,
 /* If this bit is set: the device (P2P mode)
    found any p2p-device in scan */
     STATUS_BIT_P2P_DEV_FOUND,
-/* If this bit is set: the device (P2P mode) 
+/* If this bit is set: the device (P2P mode)
    found any p2p-negotiation request */
     STATUS_BIT_P2P_REQ_RECEIVED,
 /* If this bit is set: the device(P2P mode)
    connection to client(or reverse way) is failed */
     STATUS_BIT_CONNECTION_FAILED,
 /* This bit is set: device is undergoing ping operation */
-    STATUS_BIT_PING_STARTED,              
+    STATUS_BIT_PING_STARTED,
 /* This bit is set: Scan is running is background */
-    STATUS_BIT_SCAN_RUNNING,              
-/* If this bit is set: the device 
+    STATUS_BIT_SCAN_RUNNING,
+/* If this bit is set: the device
    has acquired an IPv6 address */
-    STATUS_BIT_IPV6_ACQUIRED,             
-/* If this bit is set: the device has acquired 
+    STATUS_BIT_IPV6_ACQUIRED,
+/* If this bit is set: the device has acquired
    an IPv6 address */
     STATUS_BIT_IPV6_GLOBAL_ACQUIRED,
 /* If this bit is set: the device has acquired
    an IPv6 address */
-    STATUS_BIT_IPV6_LOCAL_ACQUIRED,   
-                                         
+    STATUS_BIT_IPV6_LOCAL_ACQUIRED,
+
 /* If this bit is set: Authentication with ENT AP failed. */
-    STATUS_BIT_AUTHENTICATION_FAILED, 
-    
+    STATUS_BIT_AUTHENTICATION_FAILED,
+
 
     STATUS_BIT_RESET_REQUIRED,
 

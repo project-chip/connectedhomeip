@@ -146,12 +146,12 @@ uint32_t           confGpeDataOffset = 0;
                         ├────────────────────┤
                         │    GPE Manifest    │
                         │     Integrity      │
-                        ├────────────────────┤                                     
+                        ├────────────────────┤
                         │    GPE Manifest    │
                         │                    │
                         │                    │
                         ├────────────────────┤
-                        │                    │                                     
+                        │                    │
                         │    GPE Container   │
                         │                    │
                  GPE    │                    │
@@ -770,4 +770,3 @@ size_t ATTRIBUTE osi_filelength(const char * FileName)
     return 0;
 }
 //
-
