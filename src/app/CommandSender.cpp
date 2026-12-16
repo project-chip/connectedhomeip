@@ -285,7 +285,7 @@ CHIP_ERROR CommandSender::OnMessageReceived(Messaging::ExchangeContext * apExcha
     {
         mInvokeResponseMessageCount++;
         mProcessingInvokeResponse = true;
-        err = ProcessInvokeResponse(std::move(aPayload), moreChunkedMessages);
+        err                       = ProcessInvokeResponse(std::move(aPayload), moreChunkedMessages);
         mProcessingInvokeResponse = false;
         if (mCancellationRequested)
         {

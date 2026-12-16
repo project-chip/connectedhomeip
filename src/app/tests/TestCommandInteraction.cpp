@@ -1137,7 +1137,7 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderReportsContinuation
     auto * exchange = GetExchangeManager().NewContext(GetSessionBobToAlice(), &commandSender);
     ASSERT_NE(exchange, nullptr);
     commandSender.mExchangeCtx.Grab(exchange);
-    commandSender.mState = CommandSender::State::AwaitingResponse;
+    commandSender.mState                   = CommandSender::State::AwaitingResponse;
     commandSender.mResponseTimeoutOverride = System::Clock::kZero;
     exchange->InjectFailure(Messaging::ExchangeContext::InjectedFailureType::kFailOnSend);
 

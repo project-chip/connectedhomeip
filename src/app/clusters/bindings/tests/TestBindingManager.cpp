@@ -439,7 +439,7 @@ TEST_F(TestBindingManager, CancelOrDestroySessionRequestSuppressesCallbacks)
 TEST_F(TestBindingManager, CancellingSessionRequestsReleasesSetupOnlyAfterLastRequester)
 {
     PendingResolver resolver;
-    const NodeId firstNode  = GetAliceFabric()->GetNodeId();
+    const NodeId firstNode = GetAliceFabric()->GetNodeId();
     const ScopedNodeId firstPeer(firstNode, GetBobFabricIndex());
     const ScopedNodeId secondPeer(firstNode + 1, GetBobFabricIndex());
     const ScopedNodeId thirdPeer(firstNode + 2, GetBobFabricIndex());

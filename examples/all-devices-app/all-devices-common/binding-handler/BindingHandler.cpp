@@ -471,8 +471,8 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         if (iter->type == Clusters::Binding::MATTER_UNICAST_BINDING)
         {
             BindingDispatchHandle & activeHandle = dispatchScope.GetHandle();
-            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(activeHandle, *iter, iter.GetIndex(), *mExchangeManager,
-                                                                              *command, options);
+            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(activeHandle, *iter, iter.GetIndex(),
+                                                                              *mExchangeManager, *command, options);
             if (operation == nullptr)
             {
                 dispatchScope.GetHandle().Cancel();
@@ -491,13 +491,13 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
                 return error;
             }
             BindingDispatchHandle & currentHandle = dispatchScope.GetHandle();
-            operation->mOwner                       = &currentHandle;
+            operation->mOwner                     = &currentHandle;
             currentHandle.mActiveOps.PushBack(operation);
         }
         else if (iter->type == Clusters::Binding::MATTER_MULTICAST_BINDING)
         {
             BindingDispatchHandle & activeHandle = dispatchScope.GetHandle();
-            auto * operation = Platform::New<BindingDispatchHandle::GroupOp>(*iter, iter.GetIndex());
+            auto * operation                     = Platform::New<BindingDispatchHandle::GroupOp>(*iter, iter.GetIndex());
             if (operation == nullptr)
             {
                 dispatchScope.GetHandle().Cancel();
@@ -518,7 +518,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         auto * operation = static_cast<BindingDispatchHandle::GroupOp *>(&*activeHandle.mGroupOps.begin());
         activeHandle.mGroupOps.Remove(operation);
         const Clusters::Binding::TableEntry binding = operation->mBinding;
-        CHIP_ERROR error = CHIP_ERROR_NOT_FOUND;
+        CHIP_ERROR error                            = CHIP_ERROR_NOT_FOUND;
         for (auto iter = mBindingManager->GetBindingTable().begin(); iter != mBindingManager->GetBindingTable().end(); ++iter)
         {
             if (iter.GetIndex() == operation->mBindingEntryId && *iter == binding)

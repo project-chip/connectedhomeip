@@ -40,8 +40,8 @@
 #include <lib/support/Defer.h>
 #include <lib/support/TestGroupData.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
-#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <lib/support/TypeTraits.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/tests/MessagingContext.h>
 #include <protocols/interaction_model/Constants.h>
 #include <pw_unit_test/framework.h>
@@ -157,7 +157,7 @@ private:
 };
 
 BindingDispatchHandle * gHandleToCancelFromResponseDecoder = nullptr;
-bool gResponseDecoderWasCalled                         = false;
+bool gResponseDecoderWasCalled                             = false;
 
 CHIP_ERROR CancelDispatchFromResponseDecoder(const ConcreteCommandPath &, const StatusIB &, TLV::TLVReader *)
 {
@@ -173,13 +173,15 @@ class CancelFromResponseDecoderCommand : public BindingCommand
 {
 public:
     ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
-    std::optional<CommandId> GetRequestCommandId() const override { return Clusters::OnOff::Commands::Toggle::Type::GetCommandId(); }
+    std::optional<CommandId> GetRequestCommandId() const override
+    {
+        return Clusters::OnOff::Commands::Toggle::Type::GetCommandId();
+    }
     void Dispatch(const BindingTarget &) override {}
     CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
     {
         const Clusters::OnOff::Commands::Toggle::Type command;
-        const CommandPathParams path = { endpoint, 0, Clusters::OnOff::Id,
-                                         Clusters::OnOff::Commands::Toggle::Type::GetCommandId(),
+        const CommandPathParams path = { endpoint, 0, Clusters::OnOff::Id, Clusters::OnOff::Commands::Toggle::Type::GetCommandId(),
                                          CommandPathFlags::kEndpointIdValid };
         return sender.AddRequestData(path, command);
     }
@@ -453,9 +455,9 @@ TEST_F(TestBindingHandlerWithManager, TrackedGroupDispatchReportsLocalResult)
 TEST_F(TestBindingHandlerWithManager, TrackedGroupBindingRemovedByEarlierResultIsNotSent)
 {
     auto & bindingTable = mBindingManager.GetBindingTable();
-    ASSERT_EQ(bindingTable.Add(
-                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0108, kLocalEndpoint, kTestClusterId)),
-              CHIP_NO_ERROR);
+    ASSERT_EQ(
+        bindingTable.Add(Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0108, kLocalEndpoint, kTestClusterId)),
+        CHIP_NO_ERROR);
     const Clusters::Binding::TableEntry removedBinding =
         Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0109, kLocalEndpoint, kTestClusterId);
     ASSERT_EQ(bindingTable.Add(removedBinding), CHIP_NO_ERROR);
@@ -511,15 +513,13 @@ TEST_F(TestBindingHandlerWithManager, TrackedDispatchCanMoveHandleDuringUnicastP
     BindingDispatchHandle source;
     BindingDispatchHandle destination;
     TestBindingDispatchDelegate delegate;
-    Platform::UniquePtr<BindingCommand> command(
-        Platform::New<MovingTrackedHandleCommand>(source, destination));
+    Platform::UniquePtr<BindingCommand> command(Platform::New<MovingTrackedHandleCommand>(source, destination));
     ASSERT_NE(command, nullptr);
 
     EXPECT_EQ(mHandler.Dispatch(source, kLocalEndpoint, std::move(command), delegate), CHIP_NO_ERROR);
     EXPECT_FALSE(source.IsInProgress());
     ASSERT_TRUE(destination.IsInProgress());
-    EXPECT_NE(mSessionSetupPool.FindSessionSetup(ScopedNodeId(GetAliceFabric()->GetNodeId(), GetBobFabricIndex()), false),
-              nullptr);
+    EXPECT_NE(mSessionSetupPool.FindSessionSetup(ScopedNodeId(GetAliceFabric()->GetNodeId(), GetBobFabricIndex()), false), nullptr);
 
     destination.Cancel();
     EXPECT_FALSE(destination.IsInProgress());
@@ -1221,7 +1221,7 @@ TEST_F(TestBindingHandlerWithManager, CancellingFromResponseDecoderDefersSenderD
     TestBindingDispatchDelegate delegate;
     gHandleToCancelFromResponseDecoder = &handle;
     gResponseDecoderWasCalled          = false;
-    auto resetDecoderContext = MakeDefer([&] { gHandleToCancelFromResponseDecoder = nullptr; });
+    auto resetDecoderContext           = MakeDefer([&] { gHandleToCancelFromResponseDecoder = nullptr; });
 
     Platform::UniquePtr<BindingCommand> command(Platform::New<CancelFromResponseDecoderCommand>());
     ASSERT_NE(command, nullptr);

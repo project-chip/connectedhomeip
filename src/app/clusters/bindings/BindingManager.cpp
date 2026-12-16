@@ -51,8 +51,8 @@ void SessionRequest::Cancel()
 void SessionRequest::Start(uint8_t bindingEntryId, const TableEntry & binding, CASESessionManager & caseSessionManager)
 {
     VerifyOrDie(!IsInList());
-    mBindingEntryId = bindingEntryId;
-    mBinding        = binding;
+    mBindingEntryId     = bindingEntryId;
+    mBinding            = binding;
     mCASESessionManager = &caseSessionManager;
 }
 
@@ -63,7 +63,7 @@ void SessionRequest::CancelCallbacks()
     if (mCASESessionManager != nullptr)
     {
         CASESessionManager * caseSessionManager = mCASESessionManager;
-        mCASESessionManager                    = nullptr;
+        mCASESessionManager                     = nullptr;
         caseSessionManager->CancelSessionSetupIfUnused(ScopedNodeId(mBinding.nodeId, mBinding.fabricIndex));
     }
 }
