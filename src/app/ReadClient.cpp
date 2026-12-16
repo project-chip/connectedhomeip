@@ -1039,6 +1039,7 @@ CHIP_ERROR ReadClient::RefreshLivenessCheckTimer()
         DataManagement,
         "Refresh LivenessCheckTime for %lu milliseconds with SubscriptionId = 0x%08" PRIx32 " Peer = %02x:" ChipLogFormatX64,
         static_cast<long unsigned>(timeout.count()), mSubscriptionId, GetFabricIndex(), ChipLogValueX64(GetPeerNodeId()));
+    mLivenessTimerStartedAt = System::SystemClock().GetMonotonicTimestamp();
     err = InteractionModelEngine::GetInstance()->GetExchangeManager()->GetSessionManager()->SystemLayer()->StartTimer(
         timeout, OnLivenessTimeoutCallback, this);
 
@@ -1111,9 +1112,13 @@ void ReadClient::OnLivenessTimeoutCallback(System::Layer * apSystemLayer, void *
     //
     VerifyOrDie(_this->mpImEngine->InActiveReadClientList(_this));
 
+    const System::Clock::Milliseconds64 sinceLivenessTimerStart =
+        System::SystemClock().GetMonotonicTimestamp() - _this->mLivenessTimerStartedAt;
     ChipLogError(DataManagement,
-                 "Subscription Liveness timeout with SubscriptionID = 0x%08" PRIx32 ", Peer = %02x:" ChipLogFormatX64,
-                 _this->mSubscriptionId, _this->GetFabricIndex(), ChipLogValueX64(_this->GetPeerNodeId()));
+                 "Subscription Liveness timeout with SubscriptionID = 0x%08" PRIx32 ", Peer = %02x:" ChipLogFormatX64
+                 ", MaxInterval = %u s, %" PRIu64 " ms since the liveness timer started",
+                 _this->mSubscriptionId, _this->GetFabricIndex(), ChipLogValueX64(_this->GetPeerNodeId()),
+                 static_cast<unsigned>(_this->mMaxInterval), static_cast<uint64_t>(sinceLivenessTimerStart.count()));
 
     // If subscription client is able to handle check-in messages and peer operation mode is LIT,
     // use CHIP_ERROR_LIT_SUBSCRIBE_INACTIVE_TIMEOUT as subscriptionTerminationCause.
