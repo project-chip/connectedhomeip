@@ -798,6 +798,34 @@ class TestMatterTestingSupport(CertificationUnitTestNoDevice):
         finally:
             loop.close()
 
+    def test_prepopulate_route_after_commissioning_decision(self):
+        """A DUT the runner found on the fabric is read over CASE; PASE would wait out discovery for a commissioned DUT."""
+        from matter.testing import runner as runner_module
+        from matter.testing.matter_test_config import MatterTestConfig
+
+        class PlainTest(matter_testing.MatterBaseTest):
+            pass
+
+        loop = asyncio.new_event_loop()
+        try:
+            def route(**overrides):
+                config = MatterTestConfig(commissioning_method="on-network", dut_node_ids=[0x11])
+                for key, value in overrides.items():
+                    setattr(config, key, value)
+                controller = MagicMock()
+                controller.GetConnectedDevice = AsyncMock()
+                with patch.object(runner_module, "_prepopulate_wildcard_via_case", new_callable=AsyncMock) as via_case, \
+                        patch.object(runner_module, "_prepopulate_wildcard_via_pase", new_callable=AsyncMock) as via_pase:
+                    loop.run_until_complete(runner_module._prepopulate_global_wildcard(
+                        PlainTest, controller, 0x11, "MT:-24J0AFN00KA0648G00", config, MagicMock()))
+                    return via_case.await_count, via_pase.await_count
+
+            asserts.assert_equal(route(), (0, 1), "About to commission: straight to PASE")
+            asserts.assert_equal(route(commissioning_skipped=True), (1, 0), "Commissioning skipped: CASE, no PASE")
+            asserts.assert_equal(route(commissioning_method=None), (1, 0), "No method: CASE")
+        finally:
+            loop.close()
+
     def test_build_tree(self):
         # Root node is 0
         # We have two trees in the root node and two trees in the aggregator

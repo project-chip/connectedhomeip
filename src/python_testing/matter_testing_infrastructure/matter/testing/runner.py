@@ -544,11 +544,12 @@ async def _prepopulate_global_wildcard(
 
       1. requires_dut = False (e.g. CertificationUnitTestNoDevice): there is no DUT,
          so nothing is read and no network I/O happens.
-      2. --commissioning-method or --in-test-commissioning-method is set: the run is
-         about to commission the DUT, so its starting state is known. Go straight to
-         PASE; the session is kept alive and reused by commissioning, so the only
-         added cost is the wildcard read itself.
-      3. No commissioning method: the DUT is expected on the fabric already. Probe
+      2. --commissioning-method or --in-test-commissioning-method is set and the runner
+         did not skip commissioning: the run is about to commission the DUT, so its
+         starting state is known. Go straight to PASE; the session is kept alive and
+         reused by commissioning, so the only added cost is the wildcard read itself.
+      3. No commissioning method, or commissioning was skipped because the DUT is
+         already on this fabric: the DUT is expected on the fabric. Probe
          with GetConnectedDevice(allowPASE=False) bounded by _CASE_PROBE_TIMEOUT_MS
          (returns immediately when a CASE session is cached). On success read over
          CASE; on failure fall back to PASE, which is a no-op without a setup code.
@@ -573,7 +574,7 @@ async def _prepopulate_global_wildcard(
 
     start = time.monotonic()
 
-    expects_uncommissioned = (
+    expects_uncommissioned = not matter_test_config.commissioning_skipped and (
         matter_test_config.commissioning_method is not None
         or matter_test_config.in_test_commissioning_method is not None
     )
