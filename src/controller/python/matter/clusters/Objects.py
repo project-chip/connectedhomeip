@@ -486,7 +486,7 @@ class Globals:
             # enum value. This specific value should never be transmitted.
             kUnknownEnumValue = 7
 
-        class SemanticTagNamespaceId(MatterIntEnum):
+        class SemanticTagNamespaceID(MatterIntEnum):
             kCompassDirection = 0x02
             kCompassLocation = 0x03
             kDirection = 0x04
@@ -496,7 +496,7 @@ class Globals:
             kPosition = 0x08
             kElectricalMeasurement = 0x0A
             kCommodityTariffChronology = 0x0B
-            kCommodityTariffDirection = 0x0D
+            kCommodityTariffCommodity = 0x0D
             kLaundry = 0x0E
             kPowerSource = 0x0F
             kCommonArea = 0x10
@@ -56708,11 +56708,12 @@ class PushAvStreamTransport(Cluster):
             kAutomation = 0x01
             kEmergency = 0x02
             kDoorbellPressed = 0x03
+            kAmbientContext = 0x04
             # All received enum values that are not listed above will be mapped
             # to kUnknownEnumValue. This is a helper enum value that should only
             # be used by code to process how it handles receiving an unknown
             # enum value. This specific value should never be transmitted.
-            kUnknownEnumValue = 4
+            kUnknownEnumValue = 5
 
     class Bitmaps:
         class Feature(IntFlag):
@@ -57041,12 +57042,12 @@ class PushAvStreamTransport(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="connectionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="motionZones", Tag=1, Type=typing.Union[None, Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]]),
+                        ClusterObjectFieldDescriptor(Label="motionZones", Tag=1, Type=typing.Union[Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]]),
                         ClusterObjectFieldDescriptor(Label="motionSensitivity", Tag=2, Type=typing.Union[None, Nullable, uint]),
                     ])
 
             connectionID: uint = 0
-            motionZones: typing.Union[None, Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]] = None
+            motionZones: typing.Union[Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]] = NullValue
             motionSensitivity: typing.Union[None, Nullable, uint] = None
 
     class Attributes:
