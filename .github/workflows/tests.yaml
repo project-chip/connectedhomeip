@@ -332,7 +332,7 @@ jobs:
                   ./scripts/run_in_build_env.sh \
                   "cd third_party/ot-br-posix/repo && \
                    git submodule update --init --recursive --depth 1 && \
-                   PLATFORM=Linux ./script/cmake-build \
+                   PLATFORM=Linux OTBR_TARGET=otbr-agent ./script/cmake-build \
                    -DBUILD_TESTING=OFF \
                    -DCMAKE_BUILD_TYPE=Debug \
                    -DOTBR_BORDER_ROUTING=ON \
@@ -344,8 +344,7 @@ jobs:
                    -DOT_LOG_LEVEL=INFO \
                    -DOT_TREL=OFF \
                    "
-                   cp third_party/ot-br-posix/repo/build/otbr/src/agent/otbr-agent objdir-clone
-                   cp third_party/ot-br-posix/repo/build/otbr/third_party/openthread/repo/src/posix/ot-ctl objdir-clone
+                  cp third_party/ot-br-posix/repo/build/otbr/src/agent/otbr-agent objdir-clone
 
                   ./scripts/run_in_build_env.sh \
                   "cd third_party/openthread/repo && \
