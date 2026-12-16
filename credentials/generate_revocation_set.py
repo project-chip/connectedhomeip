@@ -256,7 +256,8 @@ def validate_crl(crl: x509.CertificateRevocationList, crl_signer: x509.Certifica
     try:
         crl_sign_allowed = crl_signer.extensions.get_extension_for_class(x509.KeyUsage).value.crl_sign
     except ExtensionNotFound:
-        crl_sign_allowed = False
+        # Section 6.3.3 (f) of RFC 5280 checks cRLSign only when the key usage extension is present.
+        crl_sign_allowed = True
     if not crl_sign_allowed:
         log.warning("CRL Signer certificate does not have the cRLSign key usage, continue...")
         return False
