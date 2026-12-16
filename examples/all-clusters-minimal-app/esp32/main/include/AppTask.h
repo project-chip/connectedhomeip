@@ -35,8 +35,6 @@ public:
     CHIP_ERROR StartAppTask();
     static void AppTaskMain(void * pvParameter);
     void PostEvent(const AppEvent * event);
-    void ButtonEventHandler(uint8_t btnIdx, uint8_t btnAction);
-    static void ButtonPressedAction(AppEvent * aEvent);
 
 private:
     CHIP_ERROR Init();
