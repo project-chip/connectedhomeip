@@ -68,6 +68,7 @@ menu "Demo"
 
     config BUTTON_GPIO
         int "Light toggle button GPIO"
+        range 0 54
         default 0 if IDF_TARGET_ESP32 || IDF_TARGET_ESP32S3
         default 28 if IDF_TARGET_ESP32C5
         default 35 if IDF_TARGET_ESP32P4
