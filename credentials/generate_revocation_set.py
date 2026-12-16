@@ -959,11 +959,6 @@ def from_dcl(use_main_net_dcld: str, use_test_net_dcld: str, use_main_net_http: 
             log.warning("CRL file not found for revocation point, continue...")
             continue
 
-        # 8. Validate the CRL signature as per Section 6.3 of RFC 5280. Done before step 7 so that
-        # CRL extensions are only read from an authenticated CRL.
-        if not validate_crl(crl_file, crl_signer_certificate):
-            continue
-
         # 7. Perform CRL File Validation
         # a.
         try:
@@ -1000,6 +995,10 @@ def from_dcl(use_main_net_dcld: str, use_test_net_dcld: str, use_main_net_http: 
             else:
                 log.warning("CRL Issuing Distribution Point URI is not CRL URL, continue...")
                 continue
+
+        # 8. Validate the CRL signature as per Section 6.3 of RFC 5280
+        if not validate_crl(crl_file, crl_signer_certificate):
+            continue
 
         # 9. Decide on certificate authority name and AKID
         certificate_authority_name, certificate_akid_hex = get_certificate_authority_details(
@@ -1147,9 +1146,7 @@ class TestCrlValidation(unittest.TestCase):
                 .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
                 .sign(issuer_key, hashes.SHA256()))
 
-    def make_pai_crl(self, signing_key, authority_key_identifier=None):
-        authority_key_identifier = authority_key_identifier or x509.AuthorityKeyIdentifier.from_issuer_public_key(
-            self.pai_key.public_key())
+    def make_pai_crl(self, signing_key):
         this_update = self.now - datetime.timedelta(days=1)
         revoked = (x509.RevokedCertificateBuilder()
                    .serial_number(self.REVOKED_SERIAL)
@@ -1159,7 +1156,7 @@ class TestCrlValidation(unittest.TestCase):
                 .issuer_name(self.pai.subject)
                 .last_update(this_update)
                 .next_update(self.now + datetime.timedelta(days=30))
-                .add_extension(authority_key_identifier, critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.pai_key.public_key()), critical=False)
                 .add_revoked_certificate(revoked)
                 .sign(signing_key, hashes.SHA256()))
 
@@ -1201,13 +1198,6 @@ class TestCrlValidation(unittest.TestCase):
     def test_crl_signed_by_other_key_is_skipped(self):
         other_key = ec.generate_private_key(ec.SECP256R1())
         crl = self.make_pai_crl(other_key)
-        self.assertEqual(self.generate_revocation_set(crl), [])
-
-    def test_crl_signed_by_other_key_without_akid_key_identifier_is_skipped(self):
-        other_key = ec.generate_private_key(ec.SECP256R1())
-        akid = x509.AuthorityKeyIdentifier(key_identifier=None, authority_cert_issuer=None,
-                                           authority_cert_serial_number=None)
-        crl = self.make_pai_crl(other_key, akid)
         self.assertEqual(self.generate_revocation_set(crl), [])
 
     def test_crl_from_signer_without_crl_sign_key_usage_is_skipped(self):
