@@ -1,5 +1,7 @@
 /*
- *    Copyright (c) 2026 Project CHIP Authors
+ *    Copyright (c) 2020 Project CHIP Authors
+ *    Copyright (c) 2021 Nest Labs, Inc.
+ *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,13 +18,35 @@
 
 #pragma once
 
-#include <device/types/robotic-vacuum-cleaner/RoboticVacuumCleaner.h>
-#include <device/types/robotic-vacuum-cleaner/impl/SimulatedRoboticVacuumCleaner.h>
-#include <oob-accessors/OOBAccessorRegistry.h>
+#include <cstdint>
 
-namespace chip::app {
+struct AppEvent;
+using EventHandler = void (*)(const AppEvent &);
 
-void RegisterOOBAccessors(RoboticVacuumCleaner & device, OOBAccessorRegistry & registry);
-void RegisterOOBAccessors(SimulatedRoboticVacuumCleaner & device, OOBAccessorRegistry & registry);
+struct AppEvent
+{
+    enum AppEventTypes
+    {
+        kEventType_Timer = 0,
+        kEventType_TurnOn,
+        kEventType_Install,
+    };
 
-} // namespace chip::app
+    uint16_t Type;
+
+    union
+    {
+        struct
+        {
+            void * Context;
+        } TimerEvent;
+        struct
+        {
+            uint8_t Action;
+            int32_t Actor;
+        } ClusterEvent;
+    };
+
+    EventHandler Handler;
+    void * extra;
+};
