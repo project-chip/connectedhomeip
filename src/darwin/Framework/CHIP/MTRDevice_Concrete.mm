@@ -1570,6 +1570,63 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _changeState:MTRDeviceStateUnreachable];
 }
 
+// Returns @YES if the cached Networks attributes of this device's NetworkCommissioning clusters
+// show a connected network only on Thread interfaces, @NO if only on other interfaces, and nil if
+// they show neither or both.
+- (nullable NSNumber *)_connectedNetworkInterfaceUsesThread
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    BOOL threadConnected = NO;
+    BOOL otherConnected = NO;
+    for (NSNumber * endpoint in [self _endpointList]) {
+        auto * featureMapPath = [MTRAttributePath attributePathWithEndpointID:endpoint
+                                                                    clusterID:@(MTRClusterIDTypeNetworkCommissioningID)
+                                                                  attributeID:@(MTRAttributeIDTypeGlobalAttributeFeatureMapID)];
+        NSNumber * featureMap = [self _informationalNumberAtAttributePath:featureMapPath];
+        if (featureMap == nil) {
+            continue;
+        }
+
+        auto * networksPath = [MTRAttributePath attributePathWithEndpointID:endpoint
+                                                                  clusterID:@(MTRClusterIDTypeNetworkCommissioningID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterNetworkCommissioningAttributeNetworksID)];
+        MTRDeviceDataValueDictionary networksValue = [self _cachedAttributeValueForPath:networksPath];
+        if (networksValue == nil) {
+            continue;
+        }
+
+        auto * networksReport = [[MTRAttributeReport alloc] initWithResponseValue:@{
+            MTRAttributePathKey : networksPath,
+            MTRDataKey : networksValue,
+        }
+                                                                            error:nil];
+        if (![networksReport.value isKindOfClass:NSArray.class]) {
+            continue;
+        }
+
+        BOOL isThreadInterface = (featureMap.unsignedLongLongValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0;
+        for (id network in networksReport.value) {
+            if (![network isKindOfClass:MTRNetworkCommissioningClusterNetworkInfoStruct.class]) {
+                continue;
+            }
+            if (![static_cast<MTRNetworkCommissioningClusterNetworkInfoStruct *>(network).connected boolValue]) {
+                continue;
+            }
+            if (isThreadInterface) {
+                threadConnected = YES;
+            } else {
+                otherConnected = YES;
+            }
+        }
+    }
+
+    if (threadConnected == otherConnected) {
+        return nil;
+    }
+    return @(threadConnected);
+}
+
 - (BOOL)deviceUsesThread
 {
     std::lock_guard lock(_lock);
@@ -1578,8 +1635,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
 // This method is used for signaling whether to use the subscription pool. This functions as
 // a heuristic for whether to throttle subscriptions to the device via a pool of subscriptions.
-// If products appear that have both Thread and Wifi enabled but are primarily on wifi, this
-// method will need to be updated to reflect that.
+// For a device with both Thread and Wi-Fi interfaces, the cached Networks attributes say which one
+// is in use.
 - (BOOL)_deviceUsesThread
 {
     os_unfair_lock_assert_owner(&self->_lock);
@@ -1609,6 +1666,14 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     }
 
     uint32_t networkCommissioningClusterFeatureMapValue = static_cast<uint32_t>(networkCommissioningClusterFeatureMapValueNumber.unsignedLongValue);
+
+    // A device with more than one network interface has a NetworkCommissioning cluster for each,
+    // and the root endpoint's one only says which interface is primary. When the cached Networks
+    // attributes say which interface is connected, that decides.
+    NSNumber * connectedInterfaceUsesThread = [self _connectedNetworkInterfaceUsesThread];
+    if (connectedInterfaceUsesThread != nil) {
+        return connectedInterfaceUsesThread.boolValue;
+    }
 
     return (networkCommissioningClusterFeatureMapValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0 ? YES : NO;
 }
