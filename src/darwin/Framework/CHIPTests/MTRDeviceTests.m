@@ -8864,11 +8864,14 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [device unitTestResetSubscription];
     __block uint64_t workIDAfterResets = 0;
     __block uint32_t backoffAfterResets = 0;
+    __block BOOL hasReadClientAfterResets = YES;
     [sController syncRunOnWorkQueue:^{
         [device _handleSubscriptionReset:nil];
         workIDAfterResets = [device unitTestSubscriptionWorkID];
         backoffAfterResets = [device unitTestLastSubscriptionAttemptWait];
+        hasReadClientAfterResets = [device unitTestHasReadClient];
     } error:nil];
+    XCTAssertFalse(hasReadClientAfterResets, @"keeping the pending retry left the ReadClient in place");
     XCTAssertEqualObjects([device unitTestSubscriptionWorkStateName], @"Waiting");
     XCTAssertEqual(workIDAfterResets, workIDWithBusyDelay, @"a reset rescheduled the pending retry");
     XCTAssertEqual(backoffAfterResets, backoffWithBusyDelay, @"a reset advanced the backoff of the pending retry");
