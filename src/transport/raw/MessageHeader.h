@@ -604,12 +604,12 @@ public:
     /** Get the raw exchange flags from this header. */
     uint8_t GetExchangeFlags() const { return mExchangeFlags.Raw(); }
 
-    /** Check whether the header has a given secure message type */
+    /** Check whether the header has a given secure message type(s) */
     bool HasMessageType(uint8_t type) const { return mMessageType == type; }
-    template <typename MessageType, typename... Rest, typename = std::enable_if_t<std::is_enum_v<MessageType>>>
+    template <typename MessageType, typename... Rest,
+              typename = std::enable_if_t<std::is_enum_v<MessageType> && (std::is_same_v<MessageType, Rest> && ...)>>
     bool HasMessageType(MessageType first, Rest... rest) const
     {
-        static_assert((std::is_same_v<MessageType, Rest> && ...), "All message types must share the same enum type");
         return HasProtocol(Protocols::MessageTypeTraits<MessageType>::ProtocolId()) &&
             (HasMessageType(to_underlying(first)) || ... || HasMessageType(to_underlying(rest)));
     }

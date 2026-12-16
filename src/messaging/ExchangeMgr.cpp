@@ -207,19 +207,21 @@ CHIP_ERROR ExchangeManager::UnregisterUMH(Protocols::Id protocolId, int16_t msgT
     return CHIP_ERROR_NO_UNSOLICITED_MESSAGE_HANDLER;
 }
 
-// Returns true if an unmatched message is an orphan PASE/CASE responder message on an unauthenticated
-// session, which should be answered with a failure StatusReport so that the peer aborts its half-open
-// handshake instead of waiting for a response timeout.
+// Returns true if an unmatched message on an unauthenticated initiator session is an unencrypted,
+// non-duplicate, non-initiator Secure Channel message other than StatusReport or StandaloneAck
+// carrying a Destination Node ID, which should be answered with a failure StatusReport so that the
+// peer aborts its half-open handshake instead of waiting for a response timeout.
 static bool ShouldRejectOrphanSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
                                                            const SessionHandle & session, MessageFlags msgFlags)
 {
-    if (!session->IsUnauthenticatedSession())
+    if (!session->IsUnauthenticatedSession() || packetHeader.IsEncrypted() ||
+        session->AsUnauthenticatedSession()->GetSessionRole() != Transport::UnauthenticatedSession::SessionRole::kInitiator)
     {
         return false;
     }
 
-    // Duplicates keep the behavior of Matter spec section 8.5.10.5.2 ("Unsolicited Message
-    // Processing"): they are only acknowledged. When an unauthenticated session remains in the
+    // Duplicates keep the behavior of Matter spec section "Unsolicited Message Processing": they
+    // are only acknowledged. When an unauthenticated session remains in the
     // table (for example on static pools after a completed handshake, or while another exchange or
     // SessionHolder keeps it alive), a late retransmission of a message that was already processed
     // before its exchange closed falls through to SendStandaloneAckIfNeeded and never gets a report.
@@ -352,11 +354,23 @@ void ExchangeManager::OnMessageReceived(const PacketHeader & packetHeader, const
             auto * unauthSession = session->AsUnauthenticatedSession();
             CHIP_ERROR err =
                 mSessionManager->SendUnauthenticatedErrorStatusReport(packetHeader, payloadHeader, unauthSession->GetPeerAddress());
-            LogErrorOnFailure(err);
+            if (err != CHIP_NO_ERROR)
+            {
+                LogErrorOnFailure(err);
+                // Per Matter spec "Unsolicited Message Processing", if sending the StatusReport
+                // fails, fall back to sending a StandaloneAck if requested. Run this before
+                // MarkForEviction() while session->IsActiveSession() holds, because the ephemeral
+                // exchange grabs the session handle and completes synchronously via ScopeExit.
+                if (session->IsActiveSession())
+                {
+                    SendStandaloneAckIfNeeded(packetHeader, payloadHeader, session, msgFlags, std::move(msgBuf));
+                }
+            }
 
             // Per "Orphaned Session Establishment Responses", remove the unsecured session context if
-            // it now has no open exchanges, so a lost StatusReport does not leave a committed peer
-            // message counter that turns the peer's retransmission into an ack-only duplicate.
+            // it now has no open exchanges. Keep this unconditional even when sending fails, so that
+            // if both sends fail (e.g. under OOM or transient error), the committed peer message
+            // counter does not turn the peer's retransmission into an ack-only duplicate.
             bool hasOpenExchange = false;
             mContextPool.ForEachActiveObject([&](const auto * ec) {
                 if (ec->mSession.Contains(session))

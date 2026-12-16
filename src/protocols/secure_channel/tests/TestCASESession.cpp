@@ -35,6 +35,7 @@
 #include <iterator>
 #include <lib/core/CHIPCore.h>
 #include <lib/core/CHIPSafeCasts.h>
+#include <lib/core/CHIPVendorIdentifiers.hpp>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/ScopedNodeId.h>
 #include <lib/core/StringBuilderAdapters.h>
@@ -49,6 +50,7 @@
 #include <protocols/secure_channel/CASEServer.h>
 #include <protocols/secure_channel/CASESession.h>
 #include <protocols/secure_channel/StatusReport.h>
+#include <system/RAIIMockClock.h>
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
 #include <transport/raw/TCP.h>
 #include <transport/raw/tests/TCPBaseTestAccess.h>
@@ -4054,6 +4056,33 @@ TEST_F_FROM_FIXTURE(TestCASESession, TCPConnectionClosedDuringSendStatusReportDe
 }
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
+namespace {
+
+bool DecodeUnsecuredPayloadHeader(const System::PacketBufferHandle & message, PayloadHeader & payloadHeader,
+                                  PacketHeader * outPacketHeader = nullptr, System::PacketBufferHandle * outPayload = nullptr)
+{
+    System::PacketBufferHandle buf = message.CloneData();
+    VerifyOrReturnValue(!buf.IsNull(), false);
+
+    PacketHeader packetHeader;
+    VerifyOrReturnValue(packetHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR, false);
+    // Only unencrypted messages expose a readable payload header.
+    VerifyOrReturnValue(!packetHeader.IsEncrypted(), false);
+    VerifyOrReturnValue(payloadHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR, false);
+
+    if (outPacketHeader != nullptr)
+    {
+        *outPacketHeader = packetHeader;
+    }
+    if (outPayload != nullptr)
+    {
+        *outPayload = std::move(buf);
+    }
+    return true;
+}
+
+} // namespace
+
 // Drops the responder's first CASE_Sigma2 and counts the unencrypted SecureChannel messages that
 // follow.
 //
@@ -4094,19 +4123,6 @@ public:
     uint32_t mStatusReportCount = 0;
 
 private:
-    static bool DecodeUnsecuredPayloadHeader(const System::PacketBufferHandle & message, PayloadHeader & payloadHeader)
-    {
-        System::PacketBufferHandle buf = message.CloneData();
-        VerifyOrReturnValue(!buf.IsNull(), false);
-
-        PacketHeader packetHeader;
-        VerifyOrReturnValue(packetHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR, false);
-        // Only unencrypted messages expose a readable payload header.
-        VerifyOrReturnValue(!packetHeader.IsEncrypted(), false);
-
-        return payloadHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR;
-    }
-
     Testing::LoopbackTransport & mLoopback;
 };
 
@@ -4120,6 +4136,8 @@ TEST_F(TestCASESession, StaleSigma2TriggersStatusReportAndUnwedgesServer)
 
     // Drop the responder's first Sigma2 regardless of where it lands in the packet sequence.
     Sigma2DropperLoopbackDelegate loopbackDelegate(loopback);
+    auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
     loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
 
     EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
@@ -4127,6 +4145,7 @@ TEST_F(TestCASESession, StaleSigma2TriggersStatusReportAndUnwedgesServer)
               CHIP_NO_ERROR);
 
     ExchangeContext * contextCommissioner1 = NewUnauthenticatedExchangeToBob(pairingCommissioner1.get());
+    ASSERT_NE(contextCommissioner1, nullptr);
 
     EXPECT_EQ(pairingCommissioner1->EstablishSession(GetSecureSessionManager(), &gCommissionerFabrics,
                                                      ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner1,
@@ -4140,10 +4159,13 @@ TEST_F(TestCASESession, StaleSigma2TriggersStatusReportAndUnwedgesServer)
     EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kSentSigma2);
 
     // Simulate initiator timing out / closing before Sigma2 arrives.
-    // This closes the initiator ExchangeContext and releases the UnauthenticatedSession from SessionManager.
+    // This aborts the initiator ExchangeContext and drops its handle to the UnauthenticatedSession:
+    // on heap pools the entry is freed immediately (exercising SessionManager), while on static
+    // pools it stays cached at refcount 0 until reused or evicted on orphan rejection (exercising
+    // ExchangeManager).
     pairingCommissioner1.reset();
 
-    // Advance IO until responder retransmits Sigma2 and receives the failure StatusReport from SessionManager.
+    // Advance IO until responder retransmits Sigma2 and receives the failure StatusReport.
     GetIOContext().DriveIOUntil(System::Clock::Milliseconds32(2000), [&] { return loopbackDelegate.mStatusReportCount >= 1; });
     ServiceEvents();
 
@@ -4163,6 +4185,7 @@ TEST_F(TestCASESession, StaleSigma2TriggersStatusReportAndUnwedgesServer)
     CASESession pairingCommissioner2;
     pairingCommissioner2.SetGroupDataProvider(&gCommissionerGroupDataProvider);
     ExchangeContext * contextCommissioner2 = NewUnauthenticatedExchangeToBob(&pairingCommissioner2);
+    ASSERT_NE(contextCommissioner2, nullptr);
 
     EXPECT_EQ(pairingCommissioner2.EstablishSession(GetSecureSessionManager(), &gCommissionerFabrics,
                                                     ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner2,
@@ -4173,8 +4196,6 @@ TEST_F(TestCASESession, StaleSigma2TriggersStatusReportAndUnwedgesServer)
 
     EXPECT_EQ(delegateCommissioner2.mNumPairingComplete, 1u);
     EXPECT_EQ(delegateCommissioner2.mNumPairingErrors, 0u);
-
-    gPairingServer.Shutdown();
 }
 
 TEST_F(TestCASESession, StaleSigma2WithRetainedUnauthSessionTriggersStatusReport)
@@ -4187,6 +4208,8 @@ TEST_F(TestCASESession, StaleSigma2WithRetainedUnauthSessionTriggersStatusReport
 
     // Drop the responder's first Sigma2 regardless of where it lands in the packet sequence.
     Sigma2DropperLoopbackDelegate loopbackDelegate(loopback);
+    auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
     loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
 
     EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
@@ -4194,6 +4217,7 @@ TEST_F(TestCASESession, StaleSigma2WithRetainedUnauthSessionTriggersStatusReport
               CHIP_NO_ERROR);
 
     ExchangeContext * contextCommissioner1 = NewUnauthenticatedExchangeToBob(pairingCommissioner1.get());
+    ASSERT_NE(contextCommissioner1, nullptr);
 
     // Retain a reference to the initiator UnauthenticatedSession so it remains in SessionManager
     // when the initiator ExchangeContext is closed, exercising the ExchangeManager path.
@@ -4231,6 +4255,7 @@ TEST_F(TestCASESession, StaleSigma2WithRetainedUnauthSessionTriggersStatusReport
     CASESession pairingCommissioner2;
     pairingCommissioner2.SetGroupDataProvider(&gCommissionerGroupDataProvider);
     ExchangeContext * contextCommissioner2 = NewUnauthenticatedExchangeToBob(&pairingCommissioner2);
+    ASSERT_NE(contextCommissioner2, nullptr);
 
     EXPECT_EQ(pairingCommissioner2.EstablishSession(GetSecureSessionManager(), &gCommissionerFabrics,
                                                     ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner2,
@@ -4241,74 +4266,6 @@ TEST_F(TestCASESession, StaleSigma2WithRetainedUnauthSessionTriggersStatusReport
 
     EXPECT_EQ(delegateCommissioner2.mNumPairingComplete, 1u);
     EXPECT_EQ(delegateCommissioner2.mNumPairingErrors, 0u);
-
-    gPairingServer.Shutdown();
-}
-
-TEST_F(TestCASESession, MalformedSigma2WithoutDestinationNodeIdDoesNotCrash)
-{
-    auto & loopback            = GetLoopback();
-    loopback.mSentMessageCount = 0;
-
-    // 1. Direct API guard validation: calling SendUnauthenticatedErrorStatusReport without DestinationNodeId
-    // or with IsInitiator() == true must safely return CHIP_ERROR_INVALID_ARGUMENT without crashing.
-    {
-        PacketHeader badPacketHeader;
-        badPacketHeader.SetSourceNodeId(Node01_02); // S=1, DSIZ=0 (DestinationNodeId missing)
-
-        PayloadHeader sigma2PayloadHeader;
-        sigma2PayloadHeader.SetExchangeID(1234).SetMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2).SetInitiator(false);
-
-        EXPECT_EQ(GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(
-                      badPacketHeader, sigma2PayloadHeader,
-                      Transport::PeerAddress::UDP(Inet::IPAddress::Loopback(Inet::IPAddressType::kIPv6))),
-                  CHIP_ERROR_INVALID_ARGUMENT);
-
-        PacketHeader validDestHeader;
-        validDestHeader.SetDestinationNodeId(Node01_01);
-        PayloadHeader initiatorPayloadHeader;
-        initiatorPayloadHeader.SetExchangeID(1234)
-            .SetMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2)
-            .SetInitiator(true); // Invalid: Initiator flag set on Sigma2
-
-        EXPECT_EQ(GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(
-                      validDestHeader, initiatorPayloadHeader,
-                      Transport::PeerAddress::UDP(Inet::IPAddress::Loopback(Inet::IPAddressType::kIPv6))),
-                  CHIP_ERROR_INVALID_ARGUMENT);
-
-        // Neither rejected call may reach the transport.
-        EXPECT_EQ(loopback.mSentMessageCount, 0u);
-    }
-
-    // 2. End-to-end packet injection: inject a spoofed/malformed unauthenticated CASE_Sigma2 with
-    // S=1, DSIZ=0 (SourceNodeId set, DestinationNodeId unset) and I=0 (!IsInitiator(), NeedsAck=true).
-    // Verify SessionManager::UnauthenticatedMessageDispatch and ExchangeManager::OnMessageReceived
-    // process it safely without calling Optional::Value() (no chipDie crash)
-    // and without transmitting any StatusReport. The message still gets the
-    // usual MRP StandaloneAck.
-    System::PacketBufferHandle msg = System::PacketBufferHandle::New(64);
-    ASSERT_FALSE(msg.IsNull());
-
-    PayloadHeader payloadHeader;
-    payloadHeader.SetExchangeID(9999)
-        .SetMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2)
-        .SetInitiator(false)
-        .SetNeedsAck(true);
-    EXPECT_EQ(payloadHeader.EncodeBeforeData(msg), CHIP_NO_ERROR);
-
-    PacketHeader packetHeader;
-    packetHeader.SetSessionId(0)
-        .SetSessionType(Header::SessionType::kUnicastSession)
-        .SetMessageCounter(42)
-        .SetSourceNodeId(Node01_02); // S=1, DSIZ=0
-    EXPECT_EQ(packetHeader.EncodeBeforeData(msg), CHIP_NO_ERROR);
-
-    Transport::PeerAddress peerAddr = Transport::PeerAddress::UDP(Inet::IPAddress::Loopback(Inet::IPAddressType::kIPv6));
-    GetSecureSessionManager().OnMessageReceived(peerAddr, std::move(msg));
-    ServiceEvents();
-
-    // MRP still acks as before while no StatusReport is sent.
-    EXPECT_EQ(loopback.mSentMessageCount, 1u);
 }
 
 // Captures the last message handed to the loopback transport.
@@ -4322,6 +4279,122 @@ public:
 
     System::PacketBufferHandle mLastMessage;
 };
+
+TEST_F(TestCASESession, MalformedSigma2WithoutDestinationNodeIdDoesNotCrash)
+{
+    using Protocols::SecureChannel::MsgType;
+
+    auto & loopback                       = GetLoopback();
+    loopback.mSentMessageCount            = 0;
+    const Transport::PeerAddress peerAddr = Transport::PeerAddress::UDP(Inet::IPAddress::Loopback(Inet::IPAddressType::kIPv6));
+
+    // 1. Direct API guard validation: calling SendUnauthenticatedErrorStatusReport with invalid
+    // packet or payload header preconditions must return CHIP_ERROR_INVALID_ARGUMENT without sending.
+    {
+        PayloadHeader sigma2PayloadHeader;
+        sigma2PayloadHeader.SetExchangeID(1234).SetMessageType(MsgType::CASE_Sigma2).SetInitiator(false);
+
+        PacketHeader missingDestHeader;
+        missingDestHeader.SetSourceNodeId(Node01_02); // S=1, DSIZ=0 (DestinationNodeId missing)
+        EXPECT_EQ(GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(missingDestHeader, sigma2PayloadHeader, peerAddr),
+                  CHIP_ERROR_INVALID_ARGUMENT);
+
+        PacketHeader encryptedHeader;
+        encryptedHeader.SetSessionId(1).SetDestinationNodeId(Node01_01);
+        EXPECT_EQ(GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(encryptedHeader, sigma2PayloadHeader, peerAddr),
+                  CHIP_ERROR_INVALID_ARGUMENT);
+
+        PacketHeader controlMsgHeader;
+        controlMsgHeader.SetDestinationNodeId(Node01_01).SetSecureSessionControlMsg(true);
+        EXPECT_EQ(GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(controlMsgHeader, sigma2PayloadHeader, peerAddr),
+                  CHIP_ERROR_INVALID_ARGUMENT);
+
+        PacketHeader bothNodeIdsHeader;
+        bothNodeIdsHeader.SetSourceNodeId(Node01_02).SetDestinationNodeId(Node01_01);
+        EXPECT_EQ(GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(bothNodeIdsHeader, sigma2PayloadHeader, peerAddr),
+                  CHIP_ERROR_INVALID_ARGUMENT);
+
+        PacketHeader validDestHeader;
+        validDestHeader.SetDestinationNodeId(Node01_01);
+
+        PayloadHeader initiatorPayloadHeader;
+        initiatorPayloadHeader.SetExchangeID(1234).SetMessageType(MsgType::CASE_Sigma2).SetInitiator(true);
+        EXPECT_EQ(GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(validDestHeader, initiatorPayloadHeader, peerAddr),
+                  CHIP_ERROR_INVALID_ARGUMENT);
+
+        PayloadHeader statusReportPayloadHeader;
+        statusReportPayloadHeader.SetExchangeID(1234).SetMessageType(MsgType::StatusReport).SetInitiator(false);
+        EXPECT_EQ(
+            GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(validDestHeader, statusReportPayloadHeader, peerAddr),
+            CHIP_ERROR_INVALID_ARGUMENT);
+
+        PayloadHeader standaloneAckPayloadHeader;
+        standaloneAckPayloadHeader.SetExchangeID(1234).SetMessageType(MsgType::StandaloneAck).SetInitiator(false);
+        EXPECT_EQ(
+            GetSecureSessionManager().SendUnauthenticatedErrorStatusReport(validDestHeader, standaloneAckPayloadHeader, peerAddr),
+            CHIP_ERROR_INVALID_ARGUMENT);
+
+        // None of the rejected calls may reach the transport.
+        EXPECT_EQ(loopback.mSentMessageCount, 0u);
+    }
+
+    // 2. End-to-end control-flag check: an unsecured packet with the secure session control flag
+    // (C=1) is dropped in UnauthenticatedMessageDispatch with zero emitted packets.
+    {
+        System::PacketBufferHandle ctrlMsg = System::PacketBufferHandle::New(64);
+        ASSERT_FALSE(ctrlMsg.IsNull());
+
+        PayloadHeader ctrlPayload;
+        ctrlPayload.SetExchangeID(9998).SetMessageType(MsgType::CASE_Sigma2).SetInitiator(false).SetNeedsAck(true);
+        ASSERT_EQ(ctrlPayload.EncodeBeforeData(ctrlMsg), CHIP_NO_ERROR);
+
+        PacketHeader ctrlPacket;
+        ctrlPacket.SetSessionId(kMsgUnicastSessionIdUnsecured)
+            .SetSessionType(Header::SessionType::kUnicastSession)
+            .SetSecureSessionControlMsg(true)
+            .SetMessageCounter(41)
+            .SetDestinationNodeId(Node01_01);
+        ASSERT_EQ(ctrlPacket.EncodeBeforeData(ctrlMsg), CHIP_NO_ERROR);
+
+        GetSecureSessionManager().OnMessageReceived(peerAddr, std::move(ctrlMsg));
+        ServiceEvents();
+        EXPECT_EQ(loopback.mSentMessageCount, 0u);
+    }
+
+    // 3. End-to-end packet injection: inject a spoofed/malformed unauthenticated CASE_Sigma2 with
+    // S=1, DSIZ=0 (SourceNodeId set, DestinationNodeId unset) and I=0 (!IsInitiator(), NeedsAck=true).
+    // Verify SessionManager::UnauthenticatedMessageDispatch and ExchangeManager::OnMessageReceived
+    // process it safely without calling Optional::Value() (no chipDie crash)
+    // and without transmitting any StatusReport. The message still gets the
+    // usual MRP StandaloneAck.
+    LastMessageCaptureLoopbackDelegate captureDelegate;
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
+    loopback.SetLoopbackTransportDelegate(&captureDelegate);
+
+    System::PacketBufferHandle msg = System::PacketBufferHandle::New(64);
+    ASSERT_FALSE(msg.IsNull());
+
+    PayloadHeader payloadHeader;
+    payloadHeader.SetExchangeID(9999).SetMessageType(MsgType::CASE_Sigma2).SetInitiator(false).SetNeedsAck(true);
+    EXPECT_EQ(payloadHeader.EncodeBeforeData(msg), CHIP_NO_ERROR);
+
+    PacketHeader packetHeader;
+    packetHeader.SetSessionId(kMsgUnicastSessionIdUnsecured)
+        .SetSessionType(Header::SessionType::kUnicastSession)
+        .SetMessageCounter(42)
+        .SetSourceNodeId(Node01_02); // S=1, DSIZ=0
+    EXPECT_EQ(packetHeader.EncodeBeforeData(msg), CHIP_NO_ERROR);
+
+    GetSecureSessionManager().OnMessageReceived(peerAddr, std::move(msg));
+    ServiceEvents();
+
+    // MRP still acks as before while no StatusReport is sent.
+    EXPECT_EQ(loopback.mSentMessageCount, 1u);
+    ASSERT_FALSE(captureDelegate.mLastMessage.IsNull());
+    PayloadHeader decodedResponsePayload;
+    ASSERT_TRUE(DecodeUnsecuredPayloadHeader(captureDelegate.mLastMessage, decodedResponsePayload));
+    EXPECT_TRUE(decodedResponsePayload.HasMessageType(MsgType::StandaloneAck));
+}
 
 // Pins the on-wire contract of the orphan StatusReport, using a Sigma2Resume as the orphan message
 // so that the resumption responder message is covered too.
@@ -4440,6 +4513,14 @@ TEST_F(TestCASESession, ShouldSendErrorStatusReportIfOrphanedMatchesSecureChanne
     PayloadHeader otherProtocol;
     otherProtocol.SetMessageType(Protocols::InteractionModel::Id, to_underlying(MsgType::PBKDFParamResponse)).SetInitiator(false);
     EXPECT_FALSE(SessionManager::ShouldSendErrorStatusReportIfOrphaned(otherProtocol));
+
+    // Non-Common VendorIds with protocol ID 0x0000 never match Secure Channel.
+    PayloadHeader nonCommonVendorProtocol;
+    nonCommonVendorProtocol
+        .SetMessageType(Protocols::Id(VendorId::TestVendor1, Protocols::SecureChannel::Id.GetProtocolId()),
+                        to_underlying(MsgType::CASE_Sigma2))
+        .SetInitiator(false);
+    EXPECT_FALSE(SessionManager::ShouldSendErrorStatusReportIfOrphaned(nonCommonVendorProtocol));
 }
 
 TEST_F(TestCASESession, OrphanNonHandshakeMessagesDoNotTriggerStatusReport)
@@ -4530,19 +4611,6 @@ public:
     Transport::PeerAddress mPeerAddress;
     uint32_t mStatusReportCount  = 0;
     uint32_t mStandaloneAckCount = 0;
-
-private:
-    static bool DecodeUnsecuredPayloadHeader(const System::PacketBufferHandle & message, PayloadHeader & payloadHeader)
-    {
-        System::PacketBufferHandle buf = message.CloneData();
-        VerifyOrReturnValue(!buf.IsNull(), false);
-
-        PacketHeader packetHeader;
-        VerifyOrReturnValue(packetHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR, false);
-        VerifyOrReturnValue(!packetHeader.IsEncrypted(), false);
-
-        return payloadHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR;
-    }
 };
 
 TEST_F(TestCASESession, DuplicateSigma2DoesNotTriggerStatusReport)
@@ -4554,6 +4622,8 @@ TEST_F(TestCASESession, DuplicateSigma2DoesNotTriggerStatusReport)
     auto & loopback = GetLoopback();
 
     DuplicateSigma2LoopbackDelegate loopbackDelegate;
+    auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
     loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
 
     EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
@@ -4591,9 +4661,6 @@ TEST_F(TestCASESession, DuplicateSigma2DoesNotTriggerStatusReport)
     // and instead falls through to SendStandaloneAckIfNeeded which transmits a StandaloneAck.
     EXPECT_EQ(loopbackDelegate.mStatusReportCount, 0u);
     EXPECT_EQ(loopbackDelegate.mStandaloneAckCount, 1u);
-
-    loopback.SetLoopbackTransportDelegate(nullptr);
-    gPairingServer.Shutdown();
 }
 
 // A late retransmission of Sigma2 can arrive after the initiator has completed CASE and released its
@@ -4609,6 +4676,8 @@ TEST_F(TestCASESession, DuplicateSigma2AfterInitiatorSessionReleasedDoesNotAffec
     auto & loopback = GetLoopback();
 
     DuplicateSigma2LoopbackDelegate loopbackDelegate;
+    auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
     loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
 
     EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
@@ -4696,8 +4765,6 @@ TEST_F(TestCASESession, DuplicateSigma2AfterInitiatorSessionReleasedDoesNotAffec
 
     EXPECT_EQ(delegateCommissioner2.mNumPairingComplete, 1u);
     EXPECT_EQ(delegateCommissioner2.mNumPairingErrors, 0u);
-
-    gPairingServer.Shutdown();
 }
 
 // Captures and drops the responder's first CASE_Sigma2, optionally drops the first emitted
@@ -4712,15 +4779,10 @@ public:
 
     void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
     {
-        System::PacketBufferHandle buf = message.CloneData();
-        VerifyOrReturn(!buf.IsNull());
-
         PacketHeader packetHeader;
-        VerifyOrReturn(packetHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR);
-        VerifyOrReturn(!packetHeader.IsEncrypted());
-
         PayloadHeader payloadHeader;
-        VerifyOrReturn(payloadHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR);
+        System::PacketBufferHandle buf;
+        VerifyOrReturn(DecodeUnsecuredPayloadHeader(message, payloadHeader, &packetHeader, &buf));
         VerifyOrReturn(payloadHeader.HasProtocol(Protocols::SecureChannel::Id));
 
         if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2))
@@ -4795,7 +4857,10 @@ TEST_F(TestCASESession, OrphanSigma2EvictsUnusedUnauthSessionAllowingLostStatusR
         pairingCommissioner->SetGroupDataProvider(&gCommissionerGroupDataProvider);
 
         auto & loopback = GetLoopback();
+        loopback.Reset();
         OrphanSigma2StatusReportLossDelegate loopbackDelegate(loopback, /* dropFirstStatusReport = */ true);
+        auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+        auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
         loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
 
         EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
@@ -4855,9 +4920,6 @@ TEST_F(TestCASESession, OrphanSigma2EvictsUnusedUnauthSessionAllowingLostStatusR
         EXPECT_EQ(loopbackDelegate.mValidFailureStatusReportCount, 2u);
         EXPECT_EQ(loopbackDelegate.mPostAbandonStandaloneAckCount, 0u);
         EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kInitialized);
-
-        loopback.SetLoopbackTransportDelegate(nullptr);
-        gPairingServer.Shutdown();
     }
 }
 
@@ -4874,6 +4936,8 @@ TEST_F(TestCASESession, OrphanSigma2OnDifferentExchangeDoesNotEvictLiveHandshake
 
     auto & loopback = GetLoopback();
     OrphanSigma2StatusReportLossDelegate loopbackDelegate(loopback, /* dropFirstStatusReport = */ false);
+    auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
     loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
 
     EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
@@ -4942,9 +5006,447 @@ TEST_F(TestCASESession, OrphanSigma2OnDifferentExchangeDoesNotEvictLiveHandshake
     EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 0u);
     ASSERT_TRUE(delegateCommissioner.GetSessionHolder());
     EXPECT_TRUE(delegateCommissioner.GetSessionHolder()->AsSecureSession()->IsActiveSession());
+}
 
-    loopback.SetLoopbackTransportDelegate(nullptr);
-    gPairingServer.Shutdown();
+TEST_F(TestCASESession, UnknownInitiatorOrphanIgnoredWithoutMessageDelegate)
+{
+    auto & loopback            = GetLoopback();
+    loopback.mSentMessageCount = 0;
+
+    auto restoreMessageDelegate = ScopeExit([&] { GetSecureSessionManager().SetMessageDelegate(&GetExchangeManager()); });
+    GetSecureSessionManager().SetMessageDelegate(nullptr);
+
+    System::PacketBufferHandle msg = System::PacketBufferHandle::New(64);
+    ASSERT_FALSE(msg.IsNull());
+
+    PayloadHeader payloadHeader;
+    payloadHeader.SetExchangeID(4322)
+        .SetMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2)
+        .SetInitiator(false)
+        .SetNeedsAck(true);
+    ASSERT_EQ(payloadHeader.EncodeBeforeData(msg), CHIP_NO_ERROR);
+
+    PacketHeader packetHeader;
+    packetHeader.SetSessionId(kMsgUnicastSessionIdUnsecured)
+        .SetSessionType(Header::SessionType::kUnicastSession)
+        .SetMessageCounter(200)
+        .SetDestinationNodeId(Node01_01);
+    ASSERT_EQ(packetHeader.EncodeBeforeData(msg), CHIP_NO_ERROR);
+
+    GetSecureSessionManager().OnMessageReceived(Transport::PeerAddress::UDP(Inet::IPAddress::Loopback(Inet::IPAddressType::kIPv6)),
+                                                std::move(msg));
+    ServiceEvents();
+
+    EXPECT_EQ(loopback.mSentMessageCount, 0u);
+}
+
+TEST_F(TestCASESession, ExchangeManagerIgnoresOrphanOnResponderSessionAndEncryptedHeader)
+{
+    auto & loopback                       = GetLoopback();
+    const Transport::PeerAddress peerAddr = Transport::PeerAddress::UDP(Inet::IPAddress::Loopback(Inet::IPAddressType::kIPv6));
+
+    DuplicateSigma2LoopbackDelegate loopbackDelegate;
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
+    loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
+
+    Transport::UnauthenticatedSessionTable<2> sessionTable;
+    Optional<SessionHandle> responderSession = sessionTable.FindOrAllocateResponder(Node01_02, GetDefaultMRPConfig(), peerAddr);
+    ASSERT_TRUE(responderSession.HasValue());
+    Optional<SessionHandle> initiatorSession = sessionTable.AllocInitiator(Node01_01, peerAddr, GetDefaultMRPConfig());
+    ASSERT_TRUE(initiatorSession.HasValue());
+    auto releaseSessions = ScopeExit([&] {
+        initiatorSession.ClearValue();
+        responderSession.ClearValue();
+    });
+
+    PayloadHeader payloadHeader;
+    payloadHeader.SetExchangeID(7777)
+        .SetMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2)
+        .SetInitiator(false)
+        .SetNeedsAck(true);
+
+    SessionMessageDelegate & exchangeMsgDelegate = GetExchangeManager();
+
+    // 1. Responder-role UnauthenticatedSession must not be rejected or evicted even when DestinationNodeId is set.
+    {
+        loopbackDelegate.ResetCounts();
+        PacketHeader packetHeader;
+        packetHeader.SetSessionId(kMsgUnicastSessionIdUnsecured)
+            .SetSessionType(Header::SessionType::kUnicastSession)
+            .SetMessageCounter(55)
+            .SetDestinationNodeId(Node01_01);
+
+        System::PacketBufferHandle msg = System::PacketBufferHandle::New(0);
+        ASSERT_FALSE(msg.IsNull());
+        exchangeMsgDelegate.OnMessageReceived(packetHeader, payloadHeader, responderSession.Value(),
+                                              SessionMessageDelegate::DuplicateMessage::No, std::move(msg));
+        ServiceEvents();
+
+        EXPECT_EQ(loopbackDelegate.mStatusReportCount, 0u);
+        EXPECT_EQ(loopbackDelegate.mStandaloneAckCount, 1u);
+        EXPECT_TRUE(responderSession.Value()->IsActiveSession());
+    }
+
+    // 2. Encrypted PacketHeader must not trigger an unauthenticated orphan StatusReport or eviction.
+    {
+        loopbackDelegate.ResetCounts();
+        PacketHeader encryptedHeader;
+        encryptedHeader.SetSessionId(1)
+            .SetSessionType(Header::SessionType::kUnicastSession)
+            .SetMessageCounter(56)
+            .SetDestinationNodeId(Node01_01);
+
+        System::PacketBufferHandle msg = System::PacketBufferHandle::New(0);
+        ASSERT_FALSE(msg.IsNull());
+        exchangeMsgDelegate.OnMessageReceived(encryptedHeader, payloadHeader, initiatorSession.Value(),
+                                              SessionMessageDelegate::DuplicateMessage::No, std::move(msg));
+        ServiceEvents();
+
+        EXPECT_EQ(loopbackDelegate.mStatusReportCount, 0u);
+        EXPECT_EQ(loopbackDelegate.mStandaloneAckCount, 1u);
+        EXPECT_TRUE(initiatorSession.Value()->IsActiveSession());
+    }
+}
+
+class OrphanSigma2SendErrorDelegate : public Testing::LoopbackTransportDelegate
+{
+public:
+    explicit OrphanSigma2SendErrorDelegate(Testing::LoopbackTransport & loopback) : mLoopback(loopback) {}
+
+    void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
+    {
+        PayloadHeader payloadHeader;
+        System::PacketBufferHandle payload;
+        VerifyOrReturn(DecodeUnsecuredPayloadHeader(message, payloadHeader, nullptr, &payload));
+        VerifyOrReturn(payloadHeader.HasProtocol(Protocols::SecureChannel::Id));
+
+        if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2))
+        {
+            if (mFirstSigma2.IsNull())
+            {
+                mFirstSigma2                                = message.CloneData();
+                mPeerAddress                                = Testing::LoopbackTransport::LoopbackPeer(peer);
+                mLoopback.mNumMessagesToAllowBeforeDropping = 0;
+                mLoopback.mNumMessagesToDrop                = 1;
+            }
+            return;
+        }
+
+        if (!mObservePostAbandon)
+        {
+            return;
+        }
+
+        if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
+        {
+            ++mStatusReportAttempts;
+            if (mFailStatusReport)
+            {
+                mLoopback.mNumMessagesToAllowBeforeError = 0;
+                mLoopback.mMessageSendError              = kFatalSendErrorNotRemappedToSuccessByMapSendError;
+                return;
+            }
+            mLoopback.mMessageSendError = CHIP_NO_ERROR;
+            ++mStatusReportSucceeded;
+            Protocols::SecureChannel::StatusReport report;
+            if (report.Parse(std::move(payload)) == CHIP_NO_ERROR &&
+                report.GetGeneralCode() == Protocols::SecureChannel::GeneralStatusCode::kFailure &&
+                report.GetProtocolId() == Protocols::SecureChannel::Id &&
+                report.GetProtocolCode() == Protocols::SecureChannel::kProtocolCodeInvalidParam)
+            {
+                ++mValidFailureStatusReportSucceeded;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StandaloneAck))
+        {
+            ++mStandaloneAckAttempts;
+            if (mFailStandaloneAck)
+            {
+                mLoopback.mNumMessagesToAllowBeforeError = 0;
+                mLoopback.mMessageSendError              = kFatalSendErrorNotRemappedToSuccessByMapSendError;
+                return;
+            }
+            mLoopback.mMessageSendError = CHIP_NO_ERROR;
+            ++mStandaloneAckSucceeded;
+        }
+    }
+
+    System::PacketBufferHandle mFirstSigma2;
+    Transport::PeerAddress mPeerAddress;
+    bool mObservePostAbandon                    = false;
+    bool mFailStatusReport                      = false;
+    bool mFailStandaloneAck                     = false;
+    uint32_t mStatusReportAttempts              = 0;
+    uint32_t mStatusReportSucceeded             = 0;
+    uint32_t mValidFailureStatusReportSucceeded = 0;
+    uint32_t mStandaloneAckAttempts             = 0;
+    uint32_t mStandaloneAckSucceeded            = 0;
+
+private:
+    Testing::LoopbackTransport & mLoopback;
+};
+
+TEST_F(TestCASESession, OrphanSigma2SendErrorFallbackAndEviction)
+{
+    for (bool failFallbackAck : { false, true })
+    {
+        TestCASESecurePairingDelegate delegateCommissioner;
+        auto pairingCommissioner = chip::Platform::MakeUnique<CASESession>();
+        ASSERT_NE(pairingCommissioner, nullptr);
+        pairingCommissioner->SetGroupDataProvider(&gCommissionerGroupDataProvider);
+
+        auto & loopback = GetLoopback();
+        loopback.Reset();
+        OrphanSigma2SendErrorDelegate loopbackDelegate(loopback);
+        auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+        auto clearLoopbackDelegate = ScopeExit([&] {
+            loopback.mMessageSendError = CHIP_NO_ERROR;
+            loopback.SetLoopbackTransportDelegate(nullptr);
+        });
+        loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
+
+        EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
+                                                               nullptr, nullptr, &gDeviceGroupDataProvider),
+                  CHIP_NO_ERROR);
+
+        ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(pairingCommissioner.get());
+        ASSERT_NE(contextCommissioner, nullptr);
+
+        // Hold the initiator UnauthenticatedSession so ExchangeManager::OnMessageReceived handles the orphan.
+        SessionHolder retainedSession(contextCommissioner->GetSessionHandle());
+        ASSERT_TRUE(retainedSession);
+
+        EXPECT_EQ(pairingCommissioner->EstablishSession(GetSecureSessionManager(), &gCommissionerFabrics,
+                                                        ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner,
+                                                        nullptr, nullptr, &delegateCommissioner,
+                                                        Optional<ReliableMessageProtocolConfig>::Missing()),
+                  CHIP_NO_ERROR);
+        ServiceEvents();
+
+        ASSERT_FALSE(loopbackDelegate.mFirstSigma2.IsNull());
+        EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kSentSigma2);
+
+        pairingCommissioner.reset();
+        ASSERT_TRUE(retainedSession);
+
+        loopback.mSentMessageCount           = 0;
+        loopbackDelegate.mObservePostAbandon = true;
+        loopbackDelegate.mFailStatusReport   = true;
+        loopbackDelegate.mFailStandaloneAck  = failFallbackAck;
+
+        System::PacketBufferHandle retryFirst = loopbackDelegate.mFirstSigma2.CloneData();
+        ASSERT_FALSE(retryFirst.IsNull());
+        GetSecureSessionManager().OnMessageReceived(loopbackDelegate.mPeerAddress, std::move(retryFirst));
+
+        loopbackDelegate.mFailStatusReport  = false;
+        loopbackDelegate.mFailStandaloneAck = false;
+        loopback.mMessageSendError          = CHIP_NO_ERROR;
+        ServiceEvents();
+
+        EXPECT_EQ(loopbackDelegate.mStatusReportAttempts, 1u);
+        EXPECT_EQ(loopbackDelegate.mStatusReportSucceeded, 0u);
+        EXPECT_FALSE(retainedSession);
+        EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kSentSigma2);
+
+        if (!failFallbackAck)
+        {
+            EXPECT_EQ(loopbackDelegate.mStandaloneAckAttempts, 1u);
+            EXPECT_EQ(loopbackDelegate.mStandaloneAckSucceeded, 1u);
+            EXPECT_EQ(loopback.mSentMessageCount, 1u);
+        }
+        else
+        {
+            EXPECT_GE(loopbackDelegate.mStandaloneAckAttempts, 1u);
+            EXPECT_EQ(loopbackDelegate.mStandaloneAckSucceeded, 0u);
+            EXPECT_EQ(loopback.mSentMessageCount, 0u);
+
+            // Because the unused session was evicted even though both sends failed, retransmitting
+            // the identical Sigma2 (same message counter) emits a failure StatusReport once sends succeed.
+            System::PacketBufferHandle retrySecond = loopbackDelegate.mFirstSigma2.CloneData();
+            ASSERT_FALSE(retrySecond.IsNull());
+            GetSecureSessionManager().OnMessageReceived(loopbackDelegate.mPeerAddress, std::move(retrySecond));
+            ServiceEvents();
+
+            EXPECT_EQ(loopbackDelegate.mStatusReportSucceeded, 1u);
+            EXPECT_EQ(loopbackDelegate.mValidFailureStatusReportSucceeded, 1u);
+            EXPECT_EQ(loopbackDelegate.mStandaloneAckSucceeded, 0u);
+            EXPECT_EQ(loopback.mSentMessageCount, 1u);
+            EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kInitialized);
+        }
+    }
+}
+
+class CASETimeoutRetransLoopbackDelegate : public Testing::LoopbackTransportDelegate
+{
+public:
+    CASETimeoutRetransLoopbackDelegate(Testing::LoopbackTransport & loopback, Transport::UnauthenticatedSession * initiatorSession,
+                                       System::Clock::Milliseconds32 longMrpInterval) :
+        mLoopback(loopback), mInitiatorSession(initiatorSession), mLongMrpInterval(longMrpInterval)
+    {}
+
+    void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
+    {
+        PayloadHeader payloadHeader;
+        System::PacketBufferHandle payload;
+        VerifyOrReturn(DecodeUnsecuredPayloadHeader(message, payloadHeader, nullptr, &payload));
+        VerifyOrReturn(payloadHeader.HasProtocol(Protocols::SecureChannel::Id));
+
+        if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma1))
+        {
+            ++mSigma1Count;
+            if (mInitiatorSession != nullptr)
+            {
+                // ExchangeContext already armed the short response timer before dispatching Sigma1;
+                // lengthen the remote MRP backoff before StartRetransmision() runs so Sigma1 stays
+                // in mRetransTable when NotifyResponseTimeout fires.
+                mInitiatorSession->SetRemoteSessionParameters(
+                    SessionParameters(ReliableMessageProtocolConfig(mLongMrpInterval, mLongMrpInterval)));
+                mInitiatorSession = nullptr;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::CASE_Sigma2))
+        {
+            ++mSigma2Count;
+            if (mFirstSigma2.IsNull())
+            {
+                mFirstSigma2 = message.CloneData();
+                mPeerAddress = Testing::LoopbackTransport::LoopbackPeer(peer);
+            }
+            if (mDropSigma2)
+            {
+                mLoopback.mNumMessagesToAllowBeforeDropping = 0;
+                mLoopback.mNumMessagesToDrop                = 1;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
+        {
+            ++mStatusReportCount;
+            Protocols::SecureChannel::StatusReport report;
+            if (report.Parse(std::move(payload)) == CHIP_NO_ERROR &&
+                report.GetGeneralCode() == Protocols::SecureChannel::GeneralStatusCode::kFailure &&
+                report.GetProtocolId() == Protocols::SecureChannel::Id &&
+                report.GetProtocolCode() == Protocols::SecureChannel::kProtocolCodeInvalidParam)
+            {
+                ++mValidFailureStatusReportCount;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StandaloneAck))
+        {
+            if (mDropSigma2)
+            {
+                // Drop any standalone ACK emitted by the responder before Sigma2 so Sigma1 remains
+                // unacknowledged in mRetransTable until the response timeout fires.
+                mLoopback.mNumMessagesToAllowBeforeDropping = 0;
+                mLoopback.mNumMessagesToDrop                = 1;
+            }
+            if (mCountStandaloneAcks)
+            {
+                ++mPostTimeoutStandaloneAckCount;
+            }
+        }
+    }
+
+    System::PacketBufferHandle mFirstSigma2;
+    Transport::PeerAddress mPeerAddress;
+    bool mDropSigma2                        = true;
+    bool mCountStandaloneAcks               = false;
+    uint32_t mSigma1Count                   = 0;
+    uint32_t mSigma2Count                   = 0;
+    uint32_t mStatusReportCount             = 0;
+    uint32_t mValidFailureStatusReportCount = 0;
+    uint32_t mPostTimeoutStandaloneAckCount = 0;
+
+private:
+    Testing::LoopbackTransport & mLoopback;
+    Transport::UnauthenticatedSession * mInitiatorSession;
+    System::Clock::Milliseconds32 mLongMrpInterval;
+};
+
+TEST_F(TestCASESession, OnResponseTimeoutClearsRetransTableSoLateSigma2TriggersStatusReport)
+{
+    constexpr System::Clock::Milliseconds32 kShortMrpInterval(50);
+
+    for (bool retainInitiatorSession : { false, true })
+    {
+        const System::Clock::Timestamp startTime = System::SystemClock().GetMonotonicTimestamp();
+        System::Clock::Internal::RAIIMockClock mockClock;
+        mockClock.SetMonotonic(startTime);
+
+        OverrideLocalMRPConfig(kShortMrpInterval, kShortMrpInterval);
+        auto clearMrpOverride = ScopeExit([] { ClearLocalMRPConfigOverride(); });
+
+        const size_t initialActiveExchanges = GetExchangeManager().GetNumActiveExchanges();
+
+        TestCASESecurePairingDelegate delegateCommissioner;
+        CASESession pairingCommissioner;
+        pairingCommissioner.SetGroupDataProvider(&gCommissionerGroupDataProvider);
+
+        ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
+        ASSERT_NE(contextCommissioner, nullptr);
+        auto * initiatorUnauth = contextCommissioner->GetSessionHandle()->AsUnauthenticatedSession();
+        initiatorUnauth->SetRemoteSessionParameters(
+            SessionParameters(ReliableMessageProtocolConfig(kShortMrpInterval, kShortMrpInterval)));
+        const System::Clock::Timeout expectedTimeout = contextCommissioner->GetSessionHandle()->ComputeRoundTripTimeout(
+            System::Clock::Seconds16(2), /* isFirstMessageOnExchange = */ true);
+        const System::Clock::Milliseconds32 longMrpInterval =
+            std::chrono::duration_cast<System::Clock::Milliseconds32>(expectedTimeout) + System::Clock::Seconds16(60);
+
+        SessionHolder retainedSession;
+        if (retainInitiatorSession)
+        {
+            retainedSession.Grab(contextCommissioner->GetSessionHandle());
+        }
+
+        auto & loopback = GetLoopback();
+        loopback.Reset();
+        CASETimeoutRetransLoopbackDelegate loopbackDelegate(loopback, initiatorUnauth, longMrpInterval);
+        auto shutdownServer        = ScopeExit([] { gPairingServer.Shutdown(); });
+        auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
+        loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
+
+        EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
+                                                               nullptr, nullptr, &gDeviceGroupDataProvider),
+                  CHIP_NO_ERROR);
+
+        EXPECT_EQ(pairingCommissioner.EstablishSession(
+                      GetSecureSessionManager(), &gCommissionerFabrics, ScopedNodeId{ Node01_01, gCommissionerFabricIndex },
+                      contextCommissioner, nullptr, nullptr, &delegateCommissioner,
+                      MakeOptional(ReliableMessageProtocolConfig(kShortMrpInterval, kShortMrpInterval))),
+                  CHIP_NO_ERROR);
+        ServiceEvents();
+
+        ASSERT_EQ(loopbackDelegate.mSigma1Count, 1u);
+        ASSERT_EQ(loopbackDelegate.mSigma2Count, 1u);
+        ASSERT_FALSE(loopbackDelegate.mFirstSigma2.IsNull());
+        ASSERT_TRUE(contextCommissioner->IsWaitingForAck());
+        EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), initialActiveExchanges + 2u);
+        EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 0u);
+        EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kSentSigma2);
+
+        // Trigger the genuine response timeout while CASE_Sigma1 is still waiting for an ACK in mRetransTable.
+        mockClock.AdvanceMonotonic(expectedTimeout + System::Clock::Milliseconds32(100));
+        ServiceEvents();
+
+        EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 1u);
+        EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), initialActiveExchanges + 1u);
+        EXPECT_EQ(loopbackDelegate.mStatusReportCount, 0u);
+        EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kSentSigma2);
+
+        // Delivering the late Sigma2 must trigger a failure StatusReport (not a StandaloneAck-only drop)
+        // and immediately abort the responder.
+        loopbackDelegate.mDropSigma2          = false;
+        loopbackDelegate.mCountStandaloneAcks = true;
+        System::PacketBufferHandle lateSigma2 = loopbackDelegate.mFirstSigma2.CloneData();
+        ASSERT_FALSE(lateSigma2.IsNull());
+        GetSecureSessionManager().OnMessageReceived(loopbackDelegate.mPeerAddress, std::move(lateSigma2));
+        ServiceEvents();
+
+        EXPECT_EQ(loopbackDelegate.mStatusReportCount, 1u);
+        EXPECT_EQ(loopbackDelegate.mValidFailureStatusReportCount, 1u);
+        EXPECT_EQ(loopbackDelegate.mPostTimeoutStandaloneAckCount, 0u);
+        EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), initialActiveExchanges);
+        EXPECT_EQ(gPairingServer.GetSession().GetState(), CASESession::State::kInitialized);
+    }
 }
 
 } // namespace chip

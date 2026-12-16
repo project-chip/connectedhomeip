@@ -38,6 +38,7 @@
 #include <lib/support/SafeInt.h>
 #include <lib/support/ScopedMemoryBuffer.h>
 #include <lib/support/TypeTraits.h>
+#include <messaging/ReliableMessageMgr.h>
 #include <messaging/SessionParameters.h>
 #include <platform/PlatformManager.h>
 #include <protocols/Protocols.h>
@@ -612,6 +613,13 @@ void CASESession::OnResponseTimeout(ExchangeContext * ec)
     MATTER_TRACE_SCOPE("OnResponseTimeout", "CASESession");
     VerifyOrReturn(ec != nullptr, ChipLogError(SecureChannel, "CASESession::OnResponseTimeout was called by null exchange"));
     VerifyOrReturn(mExchangeCtxt.Get() == ec, ChipLogError(SecureChannel, "CASESession::OnResponseTimeout exchange doesn't match"));
+    // NotifyResponseTimeout clears ResponseExpected before invoking the delegate, so ExchangeHolder::Release() skips Abort().
+    // Clearing mRetransTable prevents a timed-out kFlagClosed exchange from staying alive and answering a late responder message
+    // with a StandaloneAck instead of an orphan failure StatusReport.
+    if (ec->GetExchangeMgr() != nullptr && ec->GetReliableMessageMgr() != nullptr)
+    {
+        ec->GetReliableMessageMgr()->ClearRetransTable(ec);
+    }
     ChipLogError(SecureChannel,
                  "CASESession timed out while waiting for a response from peer " ChipLogFormatScopedNodeId ". Current state was %u",
                  ChipLogValueScopedNodeId(GetPeer()), to_underlying(mState));
