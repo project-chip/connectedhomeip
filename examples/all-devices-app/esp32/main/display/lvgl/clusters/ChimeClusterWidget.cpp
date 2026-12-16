@@ -176,7 +176,8 @@ lv_obj_t * CreateChimeClusterWidget(lv_obj_t * parent, Chime & device)
             DeviceLayer::SystemLayer().ScheduleLambda([devPtr]() {
                 if (devPtr->ChimeCluster().GetEnabled())
                 {
-                    LogCommandFailure("PlayChimeSound", devPtr->ChimeDelegate().PlayChimeSound(devPtr->ChimeCluster().GetSelectedChime()));
+                    LogCommandFailure("PlayChimeSound",
+                                      devPtr->ChimeDelegate().PlayChimeSound(devPtr->ChimeCluster().GetSelectedChime()));
                 }
             });
         },
