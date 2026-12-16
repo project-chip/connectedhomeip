@@ -22,48 +22,28 @@ using namespace chip;
 
 namespace {
 
-TEST(TestBDXDownloadTimeout, ScalesWithRoundTripTime)
-{
-    // 6 s round trip is allowed to take kBdxDownloadTimeoutRoundTrips times without any progress.
-    EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Seconds16(6)), System::Clock::Seconds16(12));
-    EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Milliseconds32(7500)), System::Clock::Seconds16(15));
-}
-
-TEST(TestBDXDownloadTimeout, ClampsToMinimum)
+TEST(TestBDXDownloadTimeout, NeverShorterThanTheMinimum)
 {
     EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::kZero), kBdxMinDownloadTimeout);
-    EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Milliseconds32(100)), kBdxMinDownloadTimeout);
-    EXPECT_EQ(ComputeBdxDownloadTimeout(kBdxMinDownloadTimeout / kBdxDownloadTimeoutRoundTrips), kBdxMinDownloadTimeout);
-}
-
-TEST(TestBDXDownloadTimeout, CapsOnlyTheStallAllowance)
-{
-    EXPECT_EQ(ComputeBdxDownloadTimeout(kBdxMaxDownloadTimeout / kBdxDownloadTimeoutRoundTrips), kBdxMaxDownloadTimeout);
-    EXPECT_EQ(ComputeBdxDownloadTimeout(kBdxMaxDownloadTimeout - System::Clock::Seconds32(1)), kBdxMaxDownloadTimeout);
+    EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Seconds16(6)), kBdxMinDownloadTimeout);
+    EXPECT_EQ(ComputeBdxDownloadTimeout(kBdxMinDownloadTimeout - System::Clock::Seconds32(1)), kBdxMinDownloadTimeout);
+    EXPECT_EQ(ComputeBdxDownloadTimeout(kBdxMinDownloadTimeout), kBdxMinDownloadTimeout);
 }
 
 TEST(TestBDXDownloadTimeout, NeverShorterThanTheRoundTripTimeout)
 {
-    // A long idle peer (e.g. 360 s idle interval) needs more than the cap for its retransmissions.
-    const System::Clock::Timeout longRoundTrip = System::Clock::Seconds32(407);
-    EXPECT_EQ(ComputeBdxDownloadTimeout(longRoundTrip), longRoundTrip);
+    // A long idle peer (e.g. 30 s idle interval) needs more than the minimum for its retransmissions.
+    EXPECT_EQ(ComputeBdxDownloadTimeout(kBdxMinDownloadTimeout + System::Clock::Seconds32(1)),
+              kBdxMinDownloadTimeout + System::Clock::Seconds32(1));
     EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Seconds32(1000)), System::Clock::Seconds32(1000));
 }
 
-TEST(TestBDXDownloadTimeout, LargeRoundTripDoesNotWrapAround)
+TEST(TestBDXDownloadTimeout, RoundTripBeyondTimeoutRangeSaturates)
 {
-    // Doubling these would overflow 32 bits, and must not wrap to a small value.
-    EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Milliseconds32(0x80000000u)), System::Clock::Milliseconds32(0x80000000u));
-    EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Milliseconds32(0x80000005u)), System::Clock::Milliseconds32(0x80000005u));
-    EXPECT_EQ(ComputeBdxDownloadTimeout(System::Clock::Milliseconds32(UINT32_MAX)), System::Clock::Milliseconds32(UINT32_MAX));
-}
-
-TEST(TestBDXDownloadTimeout, DefaultSessionRoundTripGivesBoundedTimeout)
-{
-    // The expected provider processing time alone must already produce a timeout within the allowed range.
-    const System::Clock::Timeout timeout = ComputeBdxDownloadTimeout(kBdxExpectedProviderProcessingTime);
-    EXPECT_GE(timeout, kBdxMinDownloadTimeout);
-    EXPECT_LE(timeout, kBdxMaxDownloadTimeout);
+    const System::Clock::Milliseconds64 maxTimeout = System::Clock::Milliseconds64(System::Clock::Timeout::max());
+    EXPECT_EQ(ComputeBdxDownloadTimeout(maxTimeout), System::Clock::Timeout::max());
+    EXPECT_EQ(ComputeBdxDownloadTimeout(maxTimeout + System::Clock::Milliseconds64(1)), System::Clock::Timeout::max());
+    EXPECT_EQ(ComputeBdxDownloadTimeout(maxTimeout * 3), System::Clock::Timeout::max());
 }
 
 } // namespace

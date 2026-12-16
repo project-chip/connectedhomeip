@@ -29,32 +29,26 @@ namespace chip {
 inline constexpr System::Clock::Timeout kBdxExpectedProviderProcessingTime =
     System::Clock::Milliseconds32(CHIP_CONFIG_OTA_REQUESTOR_BDX_PROVIDER_PROCESSING_TIME_MS);
 
-// Number of round trips without any BDX progress that is treated as a stalled download.
-inline constexpr uint32_t kBdxDownloadTimeoutRoundTrips = 2;
-
-// Lower bound on the download timeout.
-inline constexpr System::Clock::Timeout kBdxMinDownloadTimeout = System::Clock::Seconds16(10);
-
-// Upper bound on the stall allowance, i.e. on the timeout derived from the round trip by kBdxDownloadTimeoutRoundTrips.
-// It never shortens the round trip timeout itself.
-inline constexpr System::Clock::Timeout kBdxMaxDownloadTimeout = System::Clock::Seconds32(5 * 60);
+// Minimum time without any BDX progress before a download is aborted. The Matter specification requires an OTA BDX idle
+// time-out of no less than 5 minutes.
+inline constexpr System::Clock::Timeout kBdxMinDownloadTimeout = System::Clock::Seconds32(5 * 60);
 
 /**
  * Computes the time without any BDX progress after which a download is treated as stalled.
  *
  * The OTA image processor must request the next block (FetchNextData()) within this time after it received the previous one.
- * The result is never shorter than the round trip timeout, so the retransmissions of a lost message can always complete.
+ * The result is kBdxMinDownloadTimeout, or the round trip timeout if that is longer, so the retransmissions of a lost message
+ * to or from a node with a long idle interval can always complete. It saturates at the largest Timeout.
  *
- * @param roundTripTimeout The session round trip timeout, including kBdxExpectedProviderProcessingTime.
+ * @param roundTripTimeout The session round trip timeout, including kBdxExpectedProviderProcessingTime. It is 64-bit, so
+ *                         callers can add up round trip components without wrapping around.
  */
-inline System::Clock::Timeout ComputeBdxDownloadTimeout(System::Clock::Timeout roundTripTimeout)
+inline System::Clock::Timeout ComputeBdxDownloadTimeout(System::Clock::Milliseconds64 roundTripTimeout)
 {
-    // Multiply in 64 bits, so a large round trip timeout saturates at the upper bound instead of wrapping around.
-    const System::Clock::Milliseconds64 roundTrip = System::Clock::Milliseconds64(roundTripTimeout);
     const System::Clock::Milliseconds64 timeout =
-        std::clamp(roundTrip * kBdxDownloadTimeoutRoundTrips, System::Clock::Milliseconds64(kBdxMinDownloadTimeout),
-                   System::Clock::Milliseconds64(kBdxMaxDownloadTimeout));
-    return System::Clock::Timeout(static_cast<uint32_t>(std::max(timeout, roundTrip).count()));
+        std::clamp(roundTripTimeout, System::Clock::Milliseconds64(kBdxMinDownloadTimeout),
+                   System::Clock::Milliseconds64(System::Clock::Timeout::max()));
+    return System::Clock::Timeout(static_cast<System::Clock::Timeout::rep>(timeout.count()));
 }
 
 } // namespace chip

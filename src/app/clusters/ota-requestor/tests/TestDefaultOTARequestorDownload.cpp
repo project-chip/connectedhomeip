@@ -48,7 +48,7 @@ using app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum;
 using bdx::TransferSession;
 
 // Transfer timeout of the provider's own BDX session, which must not end a transfer before the requestor's timeouts.
-constexpr System::Clock::Seconds32 kProviderTransferTimeout = System::Clock::Seconds32(5 * 60);
+constexpr System::Clock::Seconds32 kProviderTransferTimeout = System::Clock::Seconds32(10 * 60);
 
 // Every block the provider serves is exactly this size; a shorter one would be read as the last block.
 constexpr uint16_t kBlockSize = 64;
@@ -295,7 +295,7 @@ struct DownloadHarness
     TestImageProcessor processor;
     DownloadStateRecorder recorder;
     TestProvider provider;
-    // The BDX exchange's response timeout, which is also the progress timeout, derived from the session round trip.
+    // The BDX exchange's response timeout, which is also the progress timeout.
     System::Clock::Timeout responseTimeout = System::Clock::kZero;
 };
 
@@ -420,17 +420,19 @@ TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutCoversIdleRetransmissions
     Transport::SecureSession * session = GetSessionAliceToBob()->AsSecureSession();
     ASSERT_NE(session, nullptr);
 
-    // A sleepy peer: much longer idle than active retransmission interval, and a short active threshold.
-    const SessionParameters originalParams = session->GetRemoteSessionParameters();
-    SessionParameters sleepyParams         = originalParams;
-    sleepyParams.SetMRPConfig(ReliableMessageProtocolConfig(/* idleInterval = */ 2000_ms32, /* activeInterval = */ 100_ms32,
+    // A sleepy peer: much longer idle than active retransmission interval, and a short active threshold. Its idle
+    // retransmission budget exceeds the minimum download timeout, so the minimum alone would not cover it.
+    constexpr System::Clock::Seconds32 kIdleInterval = System::Clock::Seconds32(30);
+    const SessionParameters originalParams           = session->GetRemoteSessionParameters();
+    SessionParameters sleepyParams                   = originalParams;
+    sleepyParams.SetMRPConfig(ReliableMessageProtocolConfig(kIdleInterval, /* activeInterval = */ 100_ms32,
                                                             /* activeThreshold = */ 500_ms16));
     session->SetRemoteSessionParameters(sleepyParams);
 
     // The timeout must cover all retransmissions of the idle peer, plus the provider processing time.
-    const System::Clock::Timeout idleBudget =
-        GetRetransmissionTimeout(100_ms32, 2000_ms32, System::Clock::kZero, System::Clock::kZero,
-                                 /* isFirstMessageOnExchange = */ true);
+    const System::Clock::Timeout idleBudget = GetRetransmissionTimeout(100_ms32, kIdleInterval, System::Clock::kZero,
+                                                                       System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
+    ASSERT_GT(idleBudget, kBdxMinDownloadTimeout);
     const System::Clock::Timeout minimumTimeout = ComputeBdxDownloadTimeout(idleBudget + kBdxExpectedProviderProcessingTime);
 
     // While the peer is active, because it has just sent a message...
@@ -445,14 +447,15 @@ TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutCoversIdleRetransmissions
 
 TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutCoversIdleRetransmissionsToARequestorThatBecomesIdle)
 {
-    // A sleepy requestor: the provider retransmits a lost block with the requestor's idle interval.
-    OverrideLocalMRPConfig(/* idleRetransTimeout = */ 2000_ms32, /* activeRetransTimeout = */ 100_ms32,
-                           /* activeThresholdTime = */ 500_ms32);
+    // A sleepy requestor: the provider retransmits a lost block with the requestor's idle interval. Its idle retransmission
+    // budget exceeds the minimum download timeout, so the minimum alone would not cover it.
+    constexpr System::Clock::Seconds32 kIdleInterval = System::Clock::Seconds32(30);
+    OverrideLocalMRPConfig(kIdleInterval, /* activeRetransTimeout = */ 100_ms32, /* activeThresholdTime = */ 500_ms32);
     auto restoreLocalMRPConfig = MakeDefer([] { ClearLocalMRPConfigOverride(); });
 
-    const System::Clock::Timeout idleBudget =
-        GetRetransmissionTimeout(100_ms32, 2000_ms32, System::Clock::kZero, System::Clock::kZero,
-                                 /* isFirstMessageOnExchange = */ true);
+    const System::Clock::Timeout idleBudget = GetRetransmissionTimeout(100_ms32, kIdleInterval, System::Clock::kZero,
+                                                                       System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
+    ASSERT_GT(idleBudget, kBdxMinDownloadTimeout);
     const System::Clock::Timeout minimumTimeout = ComputeBdxDownloadTimeout(idleBudget + kBdxExpectedProviderProcessingTime);
 
     // While the requestor is active, because it has just sent a message...
@@ -468,7 +471,7 @@ TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutIsNotShorterThanRetransmi
     Transport::SecureSession * session = GetSessionAliceToBob()->AsSecureSession();
     ASSERT_NE(session, nullptr);
 
-    // A peer with a very long idle interval: its retransmission budget exceeds the cap of the stall allowance.
+    // A peer with a very long idle interval: its retransmission budget exceeds the minimum download timeout.
     const SessionParameters originalParams = session->GetRemoteSessionParameters();
     SessionParameters sleepyParams         = originalParams;
     sleepyParams.SetMRPConfig(ReliableMessageProtocolConfig(/* idleInterval = */ System::Clock::Seconds32(60),
@@ -477,11 +480,33 @@ TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutIsNotShorterThanRetransmi
 
     const System::Clock::Timeout idleBudget = GetRetransmissionTimeout(100_ms32, System::Clock::Seconds32(60), System::Clock::kZero,
                                                                        System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
-    ASSERT_GT(idleBudget, kBdxMaxDownloadTimeout);
+    ASSERT_GT(idleBudget, kBdxMinDownloadTimeout);
 
     EXPECT_GE(DownloadTimeout(), idleBudget + kBdxExpectedProviderProcessingTime);
 
     session->SetRemoteSessionParameters(originalParams);
+}
+
+TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutSaturatesForAPeerIdleIntervalThatOverflowsTheRoundTrip)
+{
+    Transport::SecureSession * session = GetSessionAliceToBob()->AsSecureSession();
+    ASSERT_NE(session, nullptr);
+
+    // The peer's idle retransmission budget alone fits in a Timeout, but not together with the provider processing time.
+    constexpr System::Clock::Milliseconds32 kIdleInterval = System::Clock::Milliseconds32(304640192);
+    const SessionParameters originalParams                = session->GetRemoteSessionParameters();
+    SessionParameters sleepyParams                        = originalParams;
+    sleepyParams.SetMRPConfig(ReliableMessageProtocolConfig(kIdleInterval, /* activeInterval = */ 100_ms32,
+                                                            /* activeThreshold = */ 500_ms16));
+    session->SetRemoteSessionParameters(sleepyParams);
+    auto restoreParams = MakeDefer([&] { session->SetRemoteSessionParameters(originalParams); });
+
+    const System::Clock::Timeout idleBudget = GetRetransmissionTimeout(100_ms32, kIdleInterval, System::Clock::kZero,
+                                                                       System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
+    ASSERT_GT(System::Clock::Milliseconds64(idleBudget) + kBdxExpectedProviderProcessingTime,
+              System::Clock::Milliseconds64(System::Clock::Timeout::max()));
+
+    EXPECT_EQ(DownloadTimeout(), System::Clock::Timeout::max());
 }
 
 TEST_F(TestDefaultOTARequestorDownload, DownloadTimeoutIgnoresIdleIntervalOfAPeerWithoutMRP)

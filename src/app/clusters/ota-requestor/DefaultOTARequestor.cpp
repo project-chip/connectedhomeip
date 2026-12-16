@@ -834,7 +834,7 @@ System::Clock::Timeout DefaultOTARequestor::ComputeDownloadTimeout(const Session
     if (roundTrip == System::Clock::kZero)
     {
         // No round trip estimate is available for this session.
-        return kBdxMaxDownloadTimeout;
+        return kBdxMinDownloadTimeout;
     }
 
     // Without MRP (e.g. over TCP), the round trip already includes the transport timeouts, and the MRP intervals don't apply.
@@ -846,14 +846,16 @@ System::Clock::Timeout DefaultOTARequestor::ComputeDownloadTimeout(const Session
     // The provider and the requestor can become idle before the transfer starts (e.g. while the image is being prepared), and
     // then all retransmissions to that node take its idle interval instead of the active one used above. A zero activity
     // threshold makes GetRetransmissionTimeout() use the idle interval for the whole retransmission budget.
+    // The peer chooses its idle interval, so add up in 64 bits to not wrap around for a very long one.
     auto idleRetransmissionBudget = [](const ReliableMessageProtocolConfig & config) {
-        return GetRetransmissionTimeout(config.mActiveRetransTimeout, config.mIdleRetransTimeout, System::Clock::kZero,
-                                        System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
+        return System::Clock::Milliseconds64(GetRetransmissionTimeout(config.mActiveRetransTimeout, config.mIdleRetransTimeout,
+                                                                      System::Clock::kZero, System::Clock::kZero,
+                                                                      /* isFirstMessageOnExchange = */ true));
     };
-    const System::Clock::Timeout idleRoundTrip = idleRetransmissionBudget(session->GetRemoteMRPConfig()) +
+    const System::Clock::Milliseconds64 idleRoundTrip = idleRetransmissionBudget(session->GetRemoteMRPConfig()) +
         kBdxExpectedProviderProcessingTime + idleRetransmissionBudget(GetLocalMRPConfig().ValueOr(GetDefaultMRPConfig()));
 
-    return ComputeBdxDownloadTimeout(std::max(roundTrip, idleRoundTrip));
+    return ComputeBdxDownloadTimeout(std::max(System::Clock::Milliseconds64(roundTrip), idleRoundTrip));
 }
 
 CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle)
@@ -874,7 +876,7 @@ CHIP_ERROR DefaultOTARequestor::StartDownload(Messaging::ExchangeManager & excha
     chip::Messaging::ExchangeContext * exchangeCtx = exchangeMgr.NewContext(sessionHandle, &mBdxMessenger);
     VerifyOrReturnError(exchangeCtx != nullptr, CHIP_ERROR_NO_MEMORY);
 
-    // Time out after a message gets no response for a timeout derived from the session round trip. The progress timer alone
+    // Time out after a message gets no response for 5 minutes, or the session round trip if longer. The progress timer alone
     // checks only once per timeout whether progress was made, so a stall could take up to twice that long to end. The progress
     // timer gets the same timeout, so that it doesn't end the download before a response that is still within it.
     const System::Clock::Timeout downloadTimeout = ComputeDownloadTimeout(sessionHandle);
