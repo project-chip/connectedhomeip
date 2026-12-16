@@ -102,8 +102,10 @@ CHIP_ERROR PushAvStreamTransportServerLogic::Init(AttributePersistenceProvider &
     RemoveConnectionsForMissingFabrics(fabricTable);
     RaiseTLSEndpointReferenceCounts();
 
-    // Signal delegate that all persistent configuration attributes have been loaded.
-    TEMPORARY_RETURN_IGNORED mDelegate->PersistentAttributesLoadedCallback();
+    if (mDelegate != nullptr)
+    {
+        LogErrorOnFailure(mDelegate->PersistentAttributesLoadedCallback());
+    }
     return CHIP_NO_ERROR;
 }
 
@@ -1346,6 +1348,12 @@ PushAvStreamTransportServerLogic::HandleAllocatePushTransport(CommandHandler & h
 
         if (UpsertStreamTransportConnection(outTransportConfiguration) == UpsertResultEnum::kFailed)
         {
+            Status rollbackStatus = mDelegate->DeallocatePushTransport(connectionID);
+            if (rollbackStatus != Status::Success)
+            {
+                ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: Delegate rollback failed: %u", mEndpointId,
+                             to_underlying(rollbackStatus));
+            }
             LogErrorOnFailure(MutateTLSEndpointReferenceCount(accessingFabricIndex, transportOptions.TLSEndpointID, -1));
             handler.AddStatus(commandPath, Status::Failure);
             return std::nullopt;
@@ -1520,6 +1528,20 @@ PushAvStreamTransportServerLogic::HandleModifyPushTransport(CommandHandler & han
             ChipLogError(Zcl, "Failed to store modified connection, reverting: %" CHIP_ERROR_FORMAT, err.Format());
             transportConfiguration->SetTransportOptionsPtr(oldTransportOptionsPtr); // Revert
             status = Status::Failure;                                               // Reflect storage failure
+
+            // The delegate takes the certificates of the TLS endpoint that the options name before it modifies a transport.
+            // Without them, the delegate would combine the previous options with the new endpoint's certificates, so the
+            // undo is not attempted.
+            CHIP_ERROR certErr    = LoadTLSEndpointCertificates(fabricIndex, previousTLSEndpointID);
+            Status rollbackStatus = (certErr == CHIP_NO_ERROR)
+                ? mDelegate->ModifyPushTransport(connectionID, *oldTransportOptionsPtr)
+                : Status::Failure;
+            if (rollbackStatus != Status::Success)
+            {
+                ChipLogError(Zcl,
+                             "HandleModifyPushTransport[ep=%d]: Delegate rollback failed: %u, certificates: %" CHIP_ERROR_FORMAT,
+                             mEndpointId, to_underlying(rollbackStatus), certErr.Format());
+            }
         }
         else
         {
@@ -1607,6 +1629,29 @@ PushAvStreamTransportServerLogic::HandleSetTransportStatus(CommandHandler & hand
             ChipLogError(Zcl, "Failed to store status update, reverting: %" CHIP_ERROR_FORMAT, err.Format());
             mCurrentConnections = originalConnections; // Revert
             status              = Status::Failure;     // Reflect storage failure
+
+            // Roll back only connections whose status changed. TransportStatusEnum has two values, so every changed
+            // connection returns to previousStatus.
+            const TransportStatusEnum previousStatus =
+                (transportStatus == TransportStatusEnum::kActive) ? TransportStatusEnum::kInactive : TransportStatusEnum::kActive;
+            std::vector<uint16_t> changedConnectionIDs;
+            for (uint16_t connID : connectionIDList)
+            {
+                const TransportConfigurationStorage * connection = FindStreamTransportConnection(connID);
+                if (connection != nullptr && connection->transportStatus == previousStatus)
+                {
+                    changedConnectionIDs.push_back(connID);
+                }
+            }
+            if (!changedConnectionIDs.empty())
+            {
+                Status rollbackStatus = mDelegate->SetTransportStatus(changedConnectionIDs, previousStatus);
+                if (rollbackStatus != Status::Success)
+                {
+                    ChipLogError(Zcl, "HandleSetTransportStatus[ep=%d]: Delegate rollback failed: %u", mEndpointId,
+                                 to_underlying(rollbackStatus));
+                }
+            }
         }
         else
         {

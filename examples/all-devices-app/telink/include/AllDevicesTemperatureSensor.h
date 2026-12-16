@@ -1,5 +1,7 @@
 /*
+ *
  *    Copyright (c) 2026 Project CHIP Authors
+ *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,14 +18,14 @@
 
 #pragma once
 
-#include <posix/named_pipe/Dispatcher.h>
+#include <device-factory/DeviceFactory.h>
 
-namespace chip::app {
+namespace chip {
+namespace app {
+namespace all_devices {
 
-class RoboticVacuumCleaner;
-class SimulatedRoboticVacuumCleaner;
+void RegisterTemperatureSensor(NoHooksDeviceFactory & deviceFactory, TimerDelegate & timerDelegate);
 
-void RegisterNamedPipeTranslators(RoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
-void RegisterNamedPipeTranslators(SimulatedRoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
-
-} // namespace chip::app
+} // namespace all_devices
+} // namespace app
+} // namespace chip

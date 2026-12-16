@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2020 Project CHIP Authors
+ *    Copyright (c) 2026 Project CHIP Authors
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,35 +16,17 @@
  *    limitations under the License.
  */
 
-/**
- * @file QRCodeScreen.h
- *
- * Screen which displays a QR code.
- *
- */
-
 #pragma once
 
-#include "Screen.h"
-#include "ScreenManager.h"
+#include <device-factory/DeviceFactory.h>
 
-#if CONFIG_HAVE_DISPLAY
+namespace chip {
+namespace app {
+namespace all_devices {
 
-#include <cstdint>
-#include <string>
-#include <vector>
+void RegisterThermostat(NoHooksDeviceFactory & deviceFactory, FabricTable & fabricTable,
+                        Credentials::GroupDataProvider & groupDataProvider, TimerDelegate & timerDelegate);
 
-class QRCodeScreen : public Screen
-{
-    std::vector<uint8_t> qrCode;
-    std::string title;
-
-public:
-    QRCodeScreen(std::string text, std::string title = "QR Code");
-
-    virtual std::string GetTitle() { return title; }
-
-    virtual void Display();
-};
-
-#endif // CONFIG_HAVE_DISPLAY
+} // namespace all_devices
+} // namespace app
+} // namespace chip
