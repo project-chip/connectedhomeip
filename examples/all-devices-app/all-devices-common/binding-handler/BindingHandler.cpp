@@ -66,7 +66,8 @@ class BindingDispatchHandle::TargetOp : public IntrusiveListNodeBase<>,
 public:
     TargetOp(BindingDispatchHandle & handle, const Clusters::Binding::TableEntry & binding, uint8_t bindingEntryId,
              Messaging::ExchangeManager & exchangeManager, const BindingCommand & command, const BindingDispatchOptions & options) :
-        mOwner(&handle), mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
+        mOwner(&handle),
+        mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
         mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, command.IsTimedInvoke()),
         mResponseDecoder(command.GetResponseDecoder()), mResponseTimeout(options.invokeResponseTimeout)
     {}
