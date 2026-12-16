@@ -41,7 +41,7 @@ class ElectricalEnergyTariff : public SingleEndpoint
 public:
     /// Semantic tag values from the Commodity Tariff namespaces of the Matter specification that
     /// are not yet generated into Clusters::Globals. The Commodity Tariff Chronology namespace ID
-    /// is available as Clusters::Globals::SemanticTagNamespaceId::kCommodityTariffChronology.
+    /// is available as Clusters::Globals::SemanticTagNamespaceID::kCommodityTariffChronology.
     // TODO: Replace these constants with the generated Clusters::Globals enums once
     //       semantic-tag-namespace-enums.xml matches the current spec (0x0D is the Commodity Tariff
     //       Commodity namespace, and the Commodity Tariff tag enums are missing).
