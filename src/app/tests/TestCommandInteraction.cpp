@@ -566,6 +566,9 @@ public:
     void TestCommandInvalidMessage3();
     void TestCommandInvalidMessage4();
     void TestCommandSenderReportsContinuationStatusSendFailure();
+    void TestCommandSender_CancelIgnoresLaterResponse();
+    void TestCommandSender_CancelFromOnErrorCallsOnDoneOnce();
+    void TestCommandSender_CancelFromOnNoResponseStopsDelivery();
     void TestCommandSender_WithSendCommand();
     void TestCommandSender_LargePayloadBufferFitsLargeMessage();
     void TestCommandSender_WithProcessReceivedMsg();
@@ -1138,7 +1141,6 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderReportsContinuation
     ASSERT_NE(exchange, nullptr);
     commandSender.mExchangeCtx.Grab(exchange);
     commandSender.mState = CommandSender::State::AwaitingResponse;
-    commandSender.mResponseTimeoutOverride = System::Clock::kZero;
     exchange->InjectFailure(Messaging::ExchangeContext::InjectedFailureType::kFailOnSend);
 
     System::PacketBufferHandle msgBuf = System::PacketBufferHandle::New(kMaxSecureSduLengthBytes);
@@ -1173,6 +1175,96 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderReportsContinuation
     EXPECT_EQ(mockCommandSenderDelegate.onErrorCalledTimes, 1);
     EXPECT_EQ(mockCommandSenderDelegate.mError, CHIP_ERROR_SENDING_BLOCKED);
     EXPECT_EQ(mockCommandSenderDelegate.onFinalCalledTimes, 1);
+}
+
+// The sender outlives OnDone, so a response that arrives after Cancel must not reach its callbacks.
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_CancelIgnoresLaterResponse)
+{
+    mockCommandSenderDelegate.ResetCounter();
+    app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+    EXPECT_FALSE(commandSender.Cancel());
+
+    AddInvokeRequestData(&commandSender);
+    asyncCommand = false;
+    EXPECT_FALSE(commandSender.Cancel());
+
+    EXPECT_EQ(commandSender.SendCommandRequest(GetSessionBobToAlice()), CHIP_NO_ERROR);
+    EXPECT_TRUE(commandSender.Cancel());
+    EXPECT_EQ(mockCommandSenderDelegate.onFinalCalledTimes, 1);
+
+    DrainAndServiceIO();
+
+    EXPECT_EQ(mockCommandSenderDelegate.onResponseCalledTimes, 0);
+    EXPECT_EQ(mockCommandSenderDelegate.onErrorCalledTimes, 0);
+    EXPECT_EQ(mockCommandSenderDelegate.onFinalCalledTimes, 1);
+    EXPECT_TRUE(commandSender.Cancel());
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_CancelFromOnErrorCallsOnDoneOnce)
+{
+    class CancelOnErrorCallback : public MockCommandSenderExtendableCallback
+    {
+    public:
+        void OnError(const CommandSender * apCommandSender, const CommandSender::ErrorData & aErrorData) override
+        {
+            MockCommandSenderExtendableCallback::OnError(apCommandSender, aErrorData);
+            EXPECT_TRUE(sender->Cancel());
+        }
+        CommandSender * sender = nullptr;
+    } callback;
+
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &callback, &GetExchangeManager(), std::nullopt,
+                                     &pendingResponseTracker);
+    callback.sender = &commandSender;
+    auto * exchange = GetExchangeManager().NewContext(GetSessionBobToAlice(), &commandSender);
+    ASSERT_NE(exchange, nullptr);
+    commandSender.mExchangeCtx.Grab(exchange);
+    commandSender.mState = CommandSender::State::AwaitingResponse;
+
+    commandSender.OnResponseTimeout(exchange);
+
+    EXPECT_EQ(callback.onErrorCalledTimes, 1);
+    EXPECT_EQ(callback.onFinalCalledTimes, 1);
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_CancelFromOnNoResponseStopsDelivery)
+{
+    class CancelOnNoResponseCallback : public MockCommandSenderExtendableCallback
+    {
+    public:
+        void OnNoResponse(CommandSender * apCommandSender, const CommandSender::NoResponseData & aNoResponseData) override
+        {
+            MockCommandSenderExtendableCallback::OnNoResponse(apCommandSender, aNoResponseData);
+            EXPECT_TRUE(apCommandSender->Cancel());
+        }
+    } callback;
+
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &callback, &GetExchangeManager(), std::nullopt,
+                                     &pendingResponseTracker);
+    for (uint16_t commandRef = 1; commandRef <= 3; commandRef++)
+    {
+        EXPECT_SUCCESS(pendingResponseTracker.Add(commandRef));
+    }
+    commandSender.mFinishedCommandCount = 3;
+    auto * exchange                     = GetExchangeManager().NewContext(GetSessionBobToAlice(), &commandSender);
+    ASSERT_NE(exchange, nullptr);
+    commandSender.mExchangeCtx.Grab(exchange);
+    commandSender.mState = CommandSender::State::AwaitingResponse;
+
+    // Answer only the first command, so the sender reports the other two as unanswered.
+    System::PacketBufferHandle msgBuf = System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize);
+    GenerateInvokeResponse(msgBuf, kTestCommandIdWithData, kTestClusterId, kTestEndpointId, /* aCommandRef = */ 1);
+    PayloadHeader payloadHeader;
+    payloadHeader.SetExchangeID(0);
+    payloadHeader.SetMessageType(Protocols::InteractionModel::MsgType::InvokeCommandResponse);
+
+    EXPECT_EQ(commandSender.OnMessageReceived(exchange, payloadHeader, std::move(msgBuf)), CHIP_NO_ERROR);
+    EXPECT_EQ(callback.onResponseCalledTimes, 1);
+    EXPECT_EQ(callback.onNoResponseCalledTimes, 1);
+    EXPECT_EQ(callback.onErrorCalledTimes, 0);
+    EXPECT_EQ(callback.onFinalCalledTimes, 1);
 }
 
 // Command Sender sends invoke request, command handler drops invoke response, then test injects malformed status response to

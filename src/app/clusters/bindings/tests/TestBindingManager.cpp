@@ -438,21 +438,27 @@ TEST_F(TestBindingManager, CancelOrDestroySessionRequestSuppressesCallbacks)
 
 TEST_F(TestBindingManager, CancellingSessionRequestsReleasesSetupOnlyAfterLastRequester)
 {
+    // Table::Add appends, so the new entry is the last one in iteration order.
+    auto AddBinding = [this](const ScopedNodeId & peer) {
+        EXPECT_SUCCESS(mManager.GetBindingTable().Add(
+            Binding::TableEntry::ForNode(peer.GetFabricIndex(), peer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+        uint8_t index = 0;
+        for (auto iter = mManager.GetBindingTable().begin(); iter != mManager.GetBindingTable().end(); ++iter)
+        {
+            index = iter.GetIndex();
+        }
+        return index;
+    };
+
     PendingResolver resolver;
-    const NodeId firstNode  = GetAliceFabric()->GetNodeId();
+    const NodeId firstNode = GetAliceFabric()->GetNodeId();
     const ScopedNodeId firstPeer(firstNode, GetBobFabricIndex());
     const ScopedNodeId secondPeer(firstNode + 1, GetBobFabricIndex());
     const ScopedNodeId thirdPeer(firstNode + 2, GetBobFabricIndex());
 
-    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
-        Binding::TableEntry::ForNode(firstPeer.GetFabricIndex(), firstPeer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
-    const uint8_t firstBindingId = mManager.GetBindingTable().begin().GetIndex();
-    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
-        Binding::TableEntry::ForNode(secondPeer.GetFabricIndex(), secondPeer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
-    const uint8_t secondBindingId = mManager.GetBindingTable().begin().GetIndex();
-    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
-        Binding::TableEntry::ForNode(thirdPeer.GetFabricIndex(), thirdPeer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
-    const uint8_t thirdBindingId = mManager.GetBindingTable().begin().GetIndex();
+    const uint8_t firstBindingId  = AddBinding(firstPeer);
+    const uint8_t secondBindingId = AddBinding(secondPeer);
+    const uint8_t thirdBindingId  = AddBinding(thirdPeer);
 
     TestSessionRequestDelegate firstDelegate;
     TestSessionRequestDelegate siblingDelegate;

@@ -542,7 +542,8 @@ public:
 
     /**
      * Cancels an active command request. Returns false if the request has not been sent.
-     * Cancellation from an Invoke response callback is completed after response processing returns.
+     * OnDone is called without OnError, and no callback runs for a response that arrives later.
+     * When called from OnResponse, OnNoResponse or OnError, OnDone runs after that callback returns.
      */
     bool Cancel();
 
@@ -653,6 +654,7 @@ private:
 
     void OnResponseCallback(const ResponseData & aResponseData)
     {
+        mDeliveringCallback = true;
         // mpExtendableCallback and mpCallback are mutually exclusive.
         if (mUseExtendableCallback && mCallbackHandle.extendableCallback)
         {
@@ -662,10 +664,12 @@ private:
         {
             mCallbackHandle.legacyCallback->OnResponse(this, aResponseData.path, aResponseData.statusIB, aResponseData.data);
         }
+        mDeliveringCallback = false;
     }
 
     void OnErrorCallback(CHIP_ERROR aError)
     {
+        mDeliveringCallback = true;
         // mpExtendableCallback and mpCallback are mutually exclusive.
         if (mUseExtendableCallback && mCallbackHandle.extendableCallback)
         {
@@ -676,6 +680,7 @@ private:
         {
             mCallbackHandle.legacyCallback->OnError(this, aError);
         }
+        mDeliveringCallback = false;
     }
 
     void OnDoneCallback()
@@ -718,15 +723,15 @@ private:
 
     RequestSession mRequestSession;
 
-    State mState                = State::Idle;
-    bool mSuppressResponse      = false;
-    bool mTimedRequest          = false;
-    bool mBufferAllocated       = false;
-    bool mBatchCommandsEnabled  = false;
-    bool mUseExtendableCallback = false;
-    bool mProcessingInvokeResponse = false;
+    State mState                   = State::Idle;
+    bool mSuppressResponse         = false;
+    bool mTimedRequest             = false;
+    bool mBufferAllocated          = false;
+    bool mBatchCommandsEnabled     = false;
+    bool mUseExtendableCallback    = false;
+    bool mDeliveringCallback      = false;
     bool mCancellationRequested    = false;
-    bool mAllowLargePayload     = false;
+    bool mAllowLargePayload        = false;
     std::optional<InvokeRequestMessage::DelayReportData> mDelayReportData;
 };
 

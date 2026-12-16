@@ -151,6 +151,10 @@ public:
      * Shutdown is final: subsequent Dispatch and Init calls fail with CHIP_ERROR_INCORRECT_STATE. Unicast
      * commands already queued in the manager are still sent if the session to the peer is established
      * later, and are released as usual. Safe to call when not initialized.
+     *
+     * Tracked targets that already started keep running until they complete or their handle is cancelled.
+     * When Shutdown is called from a tracked callback, the targets of that dispatch that have not started
+     * report CHIP_ERROR_INCORRECT_STATE, and OnAllComplete still runs.
      */
     void Shutdown();
 
@@ -187,6 +191,9 @@ public:
      *
      * On error, the handle remains inactive and no callbacks run. A command that cannot provide the tracked
      * unicast encoding interface fails before any target is sent.
+     *
+     * The targets are the matching bindings when Dispatch is called. A target whose binding is removed
+     * before it is sent reports CHIP_ERROR_NOT_FOUND.
      */
     CHIP_ERROR Dispatch(BindingDispatchHandle & handle, EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command,
                         BindingDispatchDelegate & delegate, const BindingDispatchOptions & options = {});

@@ -284,9 +284,7 @@ CHIP_ERROR CommandSender::OnMessageReceived(Messaging::ExchangeContext * apExcha
     if (aPayloadHeader.HasMessageType(MsgType::InvokeCommandResponse))
     {
         mInvokeResponseMessageCount++;
-        mProcessingInvokeResponse = true;
         err = ProcessInvokeResponse(std::move(aPayload), moreChunkedMessages);
-        mProcessingInvokeResponse = false;
         if (mCancellationRequested)
         {
             Close();
@@ -339,7 +337,7 @@ exit:
         TEMPORARY_RETURN_IGNORED StatusResponse::Send(Status::InvalidAction, apExchangeContext, /*aExpectResponse = */ false);
     }
 
-    if (mState != State::AwaitingResponse)
+    if (mState != State::AwaitingResponse || mCancellationRequested)
     {
         if (err == CHIP_NO_ERROR)
         {
@@ -427,11 +425,13 @@ void CommandSender::FlushNoCommandResponse()
     if (mpPendingResponseTracker && mUseExtendableCallback && mCallbackHandle.extendableCallback)
     {
         Optional<uint16_t> commandRef = mpPendingResponseTracker->PopPendingResponse();
-        while (commandRef.HasValue())
+        while (commandRef.HasValue() && !mCancellationRequested)
         {
             NoResponseData noResponseData = { commandRef.Value() };
+            mDeliveringCallback           = true;
             mCallbackHandle.extendableCallback->OnNoResponse(this, noResponseData);
-            commandRef = mpPendingResponseTracker->PopPendingResponse();
+            mDeliveringCallback = false;
+            commandRef          = mpPendingResponseTracker->PopPendingResponse();
         }
     }
 }
@@ -441,6 +441,10 @@ void CommandSender::Close()
     mSuppressResponse = false;
     mTimedRequest     = false;
     mDelayReportData.reset();
+    if (mCancellationRequested)
+    {
+        mExchangeCtx.Release();
+    }
     MoveToState(State::AwaitingDestruction);
     mRequestSession.Release();
     OnDoneCallback();
@@ -458,7 +462,7 @@ bool CommandSender::Cancel()
     }
 
     mCancellationRequested = true;
-    if (!mProcessingInvokeResponse)
+    if (!mDeliveringCallback)
     {
         Close();
     }

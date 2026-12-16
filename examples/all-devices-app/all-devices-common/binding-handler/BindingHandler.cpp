@@ -134,7 +134,6 @@ public:
         if (mHasResponse)
         {
             mMultipleResponses = true;
-            mResult            = BindingTargetResult(CHIP_ERROR_INVALID_TLV_ELEMENT);
             return;
         }
         mHasResponse = true;
@@ -221,6 +220,7 @@ private:
     std::optional<CommandId> mRequestCommandId;
     BindingResponseDecoder mResponseDecoder;
     System::Clock::Timeout mResponseTimeout;
+    bool mRequestEncoded    = false;
     bool mConnectionStarted = false;
     bool mHasResponse       = false;
     bool mMultipleResponses = false;
@@ -434,77 +434,90 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
     VerifyOrReturnError(options.invokeResponseTimeout > System::Clock::kZero, CHIP_ERROR_INVALID_ARGUMENT,
                         ChipLogError(AppServer, "BindingHandler: Invoke response timeout must be positive"));
 
+    // Command hooks and result callbacks may call Shutdown, which clears the member pointers.
+    Clusters::Binding::Manager & bindingManager   = *mBindingManager;
+    Messaging::ExchangeManager & exchangeManager = *mExchangeManager;
+
     const ClusterId clusterId = command->GetClusterId();
-    auto & bindingTable       = mBindingManager->GetBindingTable();
+    auto & bindingTable       = bindingManager.GetBindingTable();
     auto matches              = [=](const Clusters::Binding::TableEntry & binding) {
         return binding.local == localEndpointId && binding.clusterId.value_or(clusterId) == clusterId;
     };
-    auto isSupported = [](const Clusters::Binding::TableEntry & binding) {
-        return binding.type == Clusters::Binding::MATTER_UNICAST_BINDING ||
-            binding.type == Clusters::Binding::MATTER_MULTICAST_BINDING;
-    };
 
-    size_t targetCount = 0;
-    for (const Clusters::Binding::TableEntry & binding : bindingTable)
-    {
-        if (matches(binding) && isSupported(binding))
-        {
-            ++targetCount;
-        }
-    }
-
-    handle.Begin(delegate, targetCount);
+    // Build every target before running command hooks, so a hook that changes the binding table cannot
+    // change the number of targets that report a result.
     BindingDispatchHandle::CallbackScope dispatchScope(handle);
-    if (targetCount == 0)
-    {
-        handle.CompleteEmptyDispatch();
-        return CHIP_NO_ERROR;
-    }
-
+    size_t targetCount = 0;
     for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
     {
-        if (!matches(*iter) || !isSupported(*iter))
+        if (!matches(*iter))
         {
             continue;
         }
 
         if (iter->type == Clusters::Binding::MATTER_UNICAST_BINDING)
         {
-            BindingDispatchHandle & activeHandle = dispatchScope.GetHandle();
-            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(activeHandle, *iter, iter.GetIndex(), *mExchangeManager,
+            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), exchangeManager,
                                                                               *command, options);
-            if (operation == nullptr)
-            {
-                dispatchScope.GetHandle().Cancel();
-                return CHIP_ERROR_NO_MEMORY;
-            }
-            CHIP_ERROR error = operation->AddRequestData(*command);
-            if (dispatchScope.WasCancelled())
-            {
-                Platform::Delete(operation);
-                return CHIP_NO_ERROR;
-            }
-            if (error != CHIP_NO_ERROR)
-            {
-                Platform::Delete(operation);
-                dispatchScope.GetHandle().Cancel();
-                return error;
-            }
-            BindingDispatchHandle & currentHandle = dispatchScope.GetHandle();
-            operation->mOwner                       = &currentHandle;
-            currentHandle.mActiveOps.PushBack(operation);
+            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
+            handle.mActiveOps.PushBack(operation);
         }
         else if (iter->type == Clusters::Binding::MATTER_MULTICAST_BINDING)
         {
-            BindingDispatchHandle & activeHandle = dispatchScope.GetHandle();
             auto * operation = Platform::New<BindingDispatchHandle::GroupOp>(*iter, iter.GetIndex());
-            if (operation == nullptr)
-            {
-                dispatchScope.GetHandle().Cancel();
-                return CHIP_ERROR_NO_MEMORY;
-            }
-            activeHandle.mGroupOps.PushBack(operation);
+            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
+            handle.mGroupOps.PushBack(operation);
         }
+        else
+        {
+            continue;
+        }
+        ++targetCount;
+    }
+
+    handle.Begin(delegate, targetCount);
+    if (targetCount == 0)
+    {
+        handle.CompleteEmptyDispatch();
+        return CHIP_NO_ERROR;
+    }
+
+    // The operation is unlinked while its hook runs: the hook may cancel or move the handle.
+    while (!dispatchScope.WasCancelled())
+    {
+        BindingDispatchHandle & activeHandle        = dispatchScope.GetHandle();
+        BindingDispatchHandle::TargetOp * operation = nullptr;
+        for (IntrusiveListNodeBase<> & node : activeHandle.mActiveOps)
+        {
+            auto & candidate = static_cast<BindingDispatchHandle::TargetOp &>(node);
+            if (!candidate.mRequestEncoded)
+            {
+                operation = &candidate;
+                break;
+            }
+        }
+        if (operation == nullptr)
+        {
+            break;
+        }
+
+        activeHandle.mActiveOps.Remove(operation);
+        operation->mRequestEncoded = true;
+        CHIP_ERROR error           = operation->AddRequestData(*command);
+        if (dispatchScope.WasCancelled())
+        {
+            Platform::Delete(operation);
+            return CHIP_NO_ERROR;
+        }
+        if (error != CHIP_NO_ERROR)
+        {
+            Platform::Delete(operation);
+            dispatchScope.GetHandle().Cancel();
+            return error;
+        }
+        BindingDispatchHandle & currentHandle = dispatchScope.GetHandle();
+        operation->mOwner                     = &currentHandle;
+        currentHandle.mActiveOps.PushBack(operation);
     }
 
     while (!dispatchScope.WasCancelled())
@@ -518,16 +531,20 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         auto * operation = static_cast<BindingDispatchHandle::GroupOp *>(&*activeHandle.mGroupOps.begin());
         activeHandle.mGroupOps.Remove(operation);
         const Clusters::Binding::TableEntry binding = operation->mBinding;
-        CHIP_ERROR error = CHIP_ERROR_NOT_FOUND;
-        for (auto iter = mBindingManager->GetBindingTable().begin(); iter != mBindingManager->GetBindingTable().end(); ++iter)
+        CHIP_ERROR error                            = CHIP_ERROR_INCORRECT_STATE;
+        if (IsInitialized())
         {
-            if (iter.GetIndex() == operation->mBindingEntryId && *iter == binding)
+            error = CHIP_ERROR_NOT_FOUND;
+            for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
             {
-                const GroupBindingTarget target{ .exchangeManager = *mExchangeManager,
-                                                 .fabricIndex     = binding.fabricIndex,
-                                                 .groupId         = binding.groupId };
-                error = command->DispatchGroup(target);
-                break;
+                if (iter.GetIndex() == operation->mBindingEntryId && *iter == binding)
+                {
+                    const GroupBindingTarget target{ .exchangeManager = exchangeManager,
+                                                     .fabricIndex     = binding.fabricIndex,
+                                                     .groupId         = binding.groupId };
+                    error = command->DispatchGroup(target);
+                    break;
+                }
             }
         }
         Platform::Delete(operation);
@@ -536,11 +553,6 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
             return CHIP_NO_ERROR;
         }
         dispatchScope.GetHandle().CompleteSynchronousTarget(binding, BindingTargetResult(error));
-        if (!dispatchScope.WasCancelled() && !IsInitialized())
-        {
-            dispatchScope.GetHandle().Cancel();
-            return CHIP_NO_ERROR;
-        }
     }
 
     while (!dispatchScope.WasCancelled())
@@ -562,15 +574,10 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
             break;
         }
 
-        CHIP_ERROR error = operation->Connect(*mBindingManager);
+        CHIP_ERROR error = IsInitialized() ? operation->Connect(bindingManager) : CHIP_ERROR_INCORRECT_STATE;
         if (error != CHIP_NO_ERROR)
         {
             operation->Fail(error);
-        }
-        if (!dispatchScope.WasCancelled() && !IsInitialized())
-        {
-            dispatchScope.GetHandle().Cancel();
-            return CHIP_NO_ERROR;
         }
     }
     return CHIP_NO_ERROR;
