@@ -49,7 +49,7 @@ REPORT_TEMPLATE_NAME = "all_devices_conformance_report.html.jinja"
 REPORT_PAGE_TITLE = "Matter SDK All-Devices-App Conformance Report"
 RUNNER_EXIT_MARKER = "RUNNER_EXIT_CODE="
 SPEC_VERSION_PATTERN = re.compile(r"-- Running tests against Specification version (\S+)")
-MOBLY_RESULTS_PATTERN = re.compile(r"Test results:\s*Error\s+(\d+),\s*Executed\s+(\d+),\s*Failed\s+(\d+),\s*Passed\s+(\d+)")
+MOBLY_RESULTS_PATTERN = re.compile(r"Test results:\s*Error\s+(\d+),")
 # run_python_test.py prints these exit codes after its "SUBPROCESS failure:" line.
 SCRIPT_EXIT_PATTERN = re.compile(r"\bTEST SCRIPT:\s+(-?\d+)")
 APP_EXIT_PATTERN = re.compile(r"\bAPP:\s+(-?\d+)")
@@ -143,6 +143,7 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
         script_exit_code: int | None = None
         app_exit_code: int | None = None
         mobly_error_count = 0
+        mobly_summary_seen = False
         test_name_from_log = ""
         test_cmd = ""
 
@@ -164,10 +165,8 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
             if "Final result: " in line:
                 test_pass_fail = line.split("Final result: ")[1].split()[0]
             elif results_match := MOBLY_RESULTS_PATTERN.search(line):
-                errors, _, failed, passed = (int(g) for g in results_match.groups())
-                mobly_error_count = errors
-                if not test_pass_fail:
-                    test_pass_fail = "PASS" if (errors == 0 and failed == 0 and passed > 0) else "FAIL"
+                mobly_error_count = int(results_match.group(1))
+                mobly_summary_seen = True
 
             if not test_cmd and "run_python_test.py" in line:
                 test_cmd = "run_python_test.py " + line.split("run_python_test.py")[1].strip()
@@ -195,6 +194,12 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
                 exit_val = line[len(RUNNER_EXIT_MARKER):].strip()
                 if re.fullmatch(r"-?\d+", exit_val):
                     runner_exit_code = int(exit_val)
+
+        # Mobly logs its summary before the framework shuts down the stack and logs the final result.
+        if not test_pass_fail and mobly_summary_seen:
+            failures.insert(0, "Test logged the mobly summary but no final result; the run did not finish. Last log lines:\n" +
+                            "".join(output_lines[-100:]).rstrip())
+            test_pass_fail = "INVALID"
 
         if not all([device_type, test_pass_fail, test_name_from_log]):
             print("Invalid test output file, couldn't parse it. Skipping...")

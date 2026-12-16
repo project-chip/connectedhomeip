@@ -507,6 +507,23 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertIn("Extra cluster", html)
         self.assertIn("Test reported FAIL, but mobly reported 1 test error(s).", html)
 
+    def test_log_without_final_result_is_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "TC_DeviceConformance_light.txt"
+            log_path.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device light\n"
+                "Test results: Error 0, Executed 6, Failed 0, Passed 6, Requested 6, Skipped 0\n"
+                "Shutting down the stack\n",
+                encoding="utf-8",
+            )
+            results = parse_test_logs([str(log_path)])
+
+        device, status, error_count, _, summary = results["TC_DeviceConformance"][0]
+        self.assertEqual((device, status, error_count), ("light", "INVALID", 1))
+        self.assertIn("no final result", str(summary))
+        self.assertIn("Shutting down the stack", str(summary))
+
     def test_skip_testing_reuse_restores_invalid_rows_for_saved_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
