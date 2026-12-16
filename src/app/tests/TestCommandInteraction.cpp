@@ -1138,6 +1138,7 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderReportsContinuation
     ASSERT_NE(exchange, nullptr);
     commandSender.mExchangeCtx.Grab(exchange);
     commandSender.mState = CommandSender::State::AwaitingResponse;
+    commandSender.mResponseTimeoutOverride = System::Clock::kZero;
     exchange->InjectFailure(Messaging::ExchangeContext::InjectedFailureType::kFailOnSend);
 
     System::PacketBufferHandle msgBuf = System::PacketBufferHandle::New(kMaxSecureSduLengthBytes);

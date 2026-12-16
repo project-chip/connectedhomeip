@@ -540,6 +540,12 @@ public:
     //
     CHIP_ERROR SendCommandRequest(const SessionHandle & session, Optional<System::Clock::Timeout> timeout = NullOptional);
 
+    /**
+     * Cancels an active command request. Returns false if the request has not been sent.
+     * Cancellation from an Invoke response callback is completed after response processing returns.
+     */
+    bool Cancel();
+
     // Sends a queued up group command request to the target encapsulated by the secureSession handle.
     // Timed invokes are rejected with CHIP_ERROR_INVALID_ARGUMENT.
     //
@@ -718,6 +724,8 @@ private:
     bool mBufferAllocated       = false;
     bool mBatchCommandsEnabled  = false;
     bool mUseExtendableCallback = false;
+    bool mProcessingInvokeResponse = false;
+    bool mCancellationRequested    = false;
     bool mAllowLargePayload     = false;
     std::optional<InvokeRequestMessage::DelayReportData> mDelayReportData;
 };

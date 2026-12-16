@@ -282,12 +282,19 @@ CHIP_ERROR CommandSender::OnMessageReceived(Messaging::ExchangeContext * apExcha
     if (aPayloadHeader.HasMessageType(MsgType::InvokeCommandResponse))
     {
         mInvokeResponseMessageCount++;
+        mProcessingInvokeResponse = true;
         err = ProcessInvokeResponse(std::move(aPayload), moreChunkedMessages);
+        mProcessingInvokeResponse = false;
+        if (mCancellationRequested)
+        {
+            Close();
+            return CHIP_NO_ERROR;
+        }
         SuccessOrExit(err);
         if (moreChunkedMessages)
         {
             sendStatusResponse = false;
-            if (mResponseTimeoutOverride.has_value())
+            if (mResponseTimeoutOverride.has_value() && *mResponseTimeoutOverride > System::Clock::kZero)
             {
                 err = StatusResponse::Send(Status::Success, apExchangeContext, /*aExpectResponse = */ true,
                                            *mResponseTimeoutOverride);
@@ -369,6 +376,10 @@ CHIP_ERROR CommandSender::ProcessInvokeResponse(System::PacketBufferHandle && pa
         InvokeResponseIB::Parser invokeResponse;
         ReturnErrorOnFailure(invokeResponse.Init(invokeResponsesReader));
         ReturnErrorOnFailure(ProcessInvokeResponseIB(invokeResponse));
+        if (mCancellationRequested)
+        {
+            return CHIP_NO_ERROR;
+        }
     }
 
     err = invokeResponseMessage.GetMoreChunkedMessages(&moreChunkedMessages);
@@ -431,6 +442,25 @@ void CommandSender::Close()
     MoveToState(State::AwaitingDestruction);
     mRequestSession.Release();
     OnDoneCallback();
+}
+
+bool CommandSender::Cancel()
+{
+    if (mState == State::AwaitingDestruction)
+    {
+        return true;
+    }
+    if (mState == State::Idle || mState == State::AddingCommand || mState == State::AddedCommand)
+    {
+        return false;
+    }
+
+    mCancellationRequested = true;
+    if (!mProcessingInvokeResponse)
+    {
+        Close();
+    }
+    return true;
 }
 
 CHIP_ERROR CommandSender::ProcessInvokeResponseIB(InvokeResponseIB::Parser & aInvokeResponse)

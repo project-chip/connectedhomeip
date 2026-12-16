@@ -72,7 +72,7 @@ public:
 private:
     friend class Manager;
 
-    void Start(uint8_t bindingEntryId, const TableEntry & binding);
+    void Start(uint8_t bindingEntryId, const TableEntry & binding, CASESessionManager & caseSessionManager);
     uint8_t GetBindingEntryId() const { return mBindingEntryId; }
     const TableEntry & GetBinding() const { return mBinding; }
     void NotifyReady(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle);
@@ -86,6 +86,7 @@ private:
     Delegate & mDelegate;
     uint8_t mBindingEntryId = 0;
     TableEntry mBinding;
+    CASESessionManager * mCASESessionManager = nullptr;
     Callback::Callback<OnDeviceConnected> mOnConnected;
     Callback::Callback<OnDeviceConnectionFailure> mOnFailure;
 };

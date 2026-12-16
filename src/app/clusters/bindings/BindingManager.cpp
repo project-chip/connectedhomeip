@@ -48,17 +48,24 @@ void SessionRequest::Cancel()
     CancelCallbacks();
 }
 
-void SessionRequest::Start(uint8_t bindingEntryId, const TableEntry & binding)
+void SessionRequest::Start(uint8_t bindingEntryId, const TableEntry & binding, CASESessionManager & caseSessionManager)
 {
     VerifyOrDie(!IsInList());
     mBindingEntryId = bindingEntryId;
     mBinding        = binding;
+    mCASESessionManager = &caseSessionManager;
 }
 
 void SessionRequest::CancelCallbacks()
 {
     mOnConnected.Cancel();
     mOnFailure.Cancel();
+    if (mCASESessionManager != nullptr)
+    {
+        CASESessionManager * caseSessionManager = mCASESessionManager;
+        mCASESessionManager                    = nullptr;
+        caseSessionManager->CancelSessionSetupIfUnused(ScopedNodeId(mBinding.nodeId, mBinding.fabricIndex));
+    }
 }
 
 void SessionRequest::NotifyReady(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle)
@@ -164,7 +171,7 @@ CHIP_ERROR Manager::ConnectBinding(uint8_t bindingEntryId, SessionRequest & requ
     VerifyOrReturnError(binding != nullptr, CHIP_ERROR_NOT_FOUND);
     VerifyOrReturnError(binding->type == MATTER_UNICAST_BINDING, CHIP_ERROR_INVALID_ARGUMENT);
 
-    request.Start(bindingEntryId, *binding);
+    request.Start(bindingEntryId, *binding, *mInitParams.mCASESessionManager);
     mSessionRequests.PushBack(&request);
 
     mInitParams.mCASESessionManager->FindOrEstablishSession(ScopedNodeId(binding->nodeId, binding->fabricIndex),

@@ -18,6 +18,7 @@
 
 #include <app/CASEClientPool.h>
 #include <app/CASESessionManager.h>
+#include <app/CommandSender.h>
 #include <app/MessageDef/InvokeResponseMessage.h>
 #include <app/OperationalSessionSetupPool.h>
 #include <app/StatusResponse.h>
@@ -39,6 +40,7 @@
 #include <lib/support/Defer.h>
 #include <lib/support/TestGroupData.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <lib/support/TypeTraits.h>
 #include <messaging/tests/MessagingContext.h>
 #include <protocols/interaction_model/Constants.h>
@@ -132,6 +134,56 @@ public:
 private:
     int & mDestructorCount;
     DispatchRecord * mRecord = nullptr;
+};
+
+class MovingTrackedHandleCommand : public BindingCommand
+{
+public:
+    MovingTrackedHandleCommand(BindingDispatchHandle & source, BindingDispatchHandle & destination) :
+        mSource(source), mDestination(destination)
+    {}
+
+    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
+    void Dispatch(const BindingTarget &) override {}
+    CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const override
+    {
+        mDestination = std::move(mSource);
+        return CHIP_NO_ERROR;
+    }
+
+private:
+    BindingDispatchHandle & mSource;
+    BindingDispatchHandle & mDestination;
+};
+
+BindingDispatchHandle * gHandleToCancelFromResponseDecoder = nullptr;
+bool gResponseDecoderWasCalled                         = false;
+
+CHIP_ERROR CancelDispatchFromResponseDecoder(const ConcreteCommandPath &, const StatusIB &, TLV::TLVReader *)
+{
+    gResponseDecoderWasCalled = true;
+    if (gHandleToCancelFromResponseDecoder != nullptr)
+    {
+        gHandleToCancelFromResponseDecoder->Cancel();
+    }
+    return CHIP_NO_ERROR;
+}
+
+class CancelFromResponseDecoderCommand : public BindingCommand
+{
+public:
+    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
+    std::optional<CommandId> GetRequestCommandId() const override { return Clusters::OnOff::Commands::Toggle::Type::GetCommandId(); }
+    void Dispatch(const BindingTarget &) override {}
+    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
+    {
+        const Clusters::OnOff::Commands::Toggle::Type command;
+        const CommandPathParams path = { endpoint, 0, Clusters::OnOff::Id,
+                                         Clusters::OnOff::Commands::Toggle::Type::GetCommandId(),
+                                         CommandPathFlags::kEndpointIdValid };
+        return sender.AddRequestData(path, command);
+    }
+    BindingResponseDecoder GetResponseDecoder() const override { return CancelDispatchFromResponseDecoder; }
 };
 
 class TestBindingDispatchDelegate : public BindingDispatchDelegate
@@ -362,6 +414,20 @@ TEST_F(TestBindingHandlerWithManager, TrackedDispatchCompletesForNoTargets)
     EXPECT_EQ(destructorCount, 1);
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchIgnoresUnsupportedBindingTypes)
+{
+    auto unsupported = Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0107, kLocalEndpoint, Clusters::OnOff::Id);
+    unsupported.type = static_cast<Clusters::Binding::EntryType>(2);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(unsupported), CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
 TEST_F(TestBindingHandlerWithManager, TrackedGroupDispatchReportsLocalResult)
 {
     constexpr GroupId kGroupId = 0x0107;
@@ -382,6 +448,83 @@ TEST_F(TestBindingHandlerWithManager, TrackedGroupDispatchReportsLocalResult)
     EXPECT_FALSE(handle.IsInProgress());
     EXPECT_EQ(record.count, 1);
     EXPECT_EQ(destructorCount, 1);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedGroupBindingRemovedByEarlierResultIsNotSent)
+{
+    auto & bindingTable = mBindingManager.GetBindingTable();
+    ASSERT_EQ(bindingTable.Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0108, kLocalEndpoint, kTestClusterId)),
+              CHIP_NO_ERROR);
+    const Clusters::Binding::TableEntry removedBinding =
+        Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0109, kLocalEndpoint, kTestClusterId);
+    ASSERT_EQ(bindingTable.Add(removedBinding), CHIP_NO_ERROR);
+
+    uint8_t removedBindingId = UINT8_MAX;
+    for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
+    {
+        if (*iter == removedBinding)
+        {
+            removedBindingId = iter.GetIndex();
+            break;
+        }
+    }
+    ASSERT_NE(removedBindingId, UINT8_MAX);
+
+    TestBindingDispatchDelegate delegate;
+    delegate.onTargetResult = [&] {
+        if (delegate.results.size() != 1)
+        {
+            return;
+        }
+        for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
+        {
+            if (iter.GetIndex() == removedBindingId)
+            {
+                EXPECT_EQ(bindingTable.RemoveAt(iter), CHIP_NO_ERROR);
+                return;
+            }
+        }
+        ADD_FAILURE() << "Queued group binding was not found";
+    };
+
+    DispatchRecord record;
+    int destructorCount = 0;
+    BindingDispatchHandle handle;
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, MakeTestCommand(destructorCount, &record), delegate), CHIP_NO_ERROR);
+
+    ASSERT_EQ(delegate.results.size(), 2u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_NO_ERROR);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[1]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[1]), CHIP_ERROR_NOT_FOUND);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_EQ(record.count, 1);
+    EXPECT_EQ(destructorCount, 1);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchCanMoveHandleDuringUnicastPreflight)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    BindingDispatchHandle source;
+    BindingDispatchHandle destination;
+    TestBindingDispatchDelegate delegate;
+    Platform::UniquePtr<BindingCommand> command(
+        Platform::New<MovingTrackedHandleCommand>(source, destination));
+    ASSERT_NE(command, nullptr);
+
+    EXPECT_EQ(mHandler.Dispatch(source, kLocalEndpoint, std::move(command), delegate), CHIP_NO_ERROR);
+    EXPECT_FALSE(source.IsInProgress());
+    ASSERT_TRUE(destination.IsInProgress());
+    EXPECT_NE(mSessionSetupPool.FindSessionSetup(ScopedNodeId(GetAliceFabric()->GetNodeId(), GetBobFabricIndex()), false),
+              nullptr);
+
+    destination.Cancel();
+    EXPECT_FALSE(destination.IsInProgress());
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
 }
 
 TEST_F(TestBindingHandlerWithManager, TrackedSimpleGroupDispatchReportsSendFailure)
@@ -1060,6 +1203,37 @@ private:
     CommandId mResponseCommandId;
     Messaging::ExchangeContext * mExchangeContext = nullptr;
 };
+
+TEST_F(TestBindingHandlerWithManager, CancellingFromResponseDecoderDefersSenderDestruction)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kStatusSuccess);
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    gHandleToCancelFromResponseDecoder = &handle;
+    gResponseDecoderWasCalled          = false;
+    auto resetDecoderContext = MakeDefer([&] { gHandleToCancelFromResponseDecoder = nullptr; });
+
+    Platform::UniquePtr<BindingCommand> command(Platform::New<CancelFromResponseDecoderCommand>());
+    ASSERT_NE(command, nullptr);
+    ASSERT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, std::move(command), delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    EXPECT_TRUE(gResponseDecoderWasCalled);
+    EXPECT_FALSE(handle.IsInProgress());
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+}
 
 TEST_F(TestBindingHandlerWithManager, TrackedInvokeReportsPeerStatusResponses)
 {

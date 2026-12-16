@@ -436,6 +436,56 @@ TEST_F(TestBindingManager, CancelOrDestroySessionRequestSuppressesCallbacks)
     EXPECT_EQ(destroyedDelegate.failureCount, 0);
 }
 
+TEST_F(TestBindingManager, CancellingSessionRequestsReleasesSetupOnlyAfterLastRequester)
+{
+    PendingResolver resolver;
+    const NodeId firstNode  = GetAliceFabric()->GetNodeId();
+    const ScopedNodeId firstPeer(firstNode, GetBobFabricIndex());
+    const ScopedNodeId secondPeer(firstNode + 1, GetBobFabricIndex());
+    const ScopedNodeId thirdPeer(firstNode + 2, GetBobFabricIndex());
+
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(firstPeer.GetFabricIndex(), firstPeer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    const uint8_t firstBindingId = mManager.GetBindingTable().begin().GetIndex();
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(secondPeer.GetFabricIndex(), secondPeer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    const uint8_t secondBindingId = mManager.GetBindingTable().begin().GetIndex();
+    ASSERT_SUCCESS(mManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(thirdPeer.GetFabricIndex(), thirdPeer.GetNodeId(), kLocalEndpoint, 2, kTestClusterId)));
+    const uint8_t thirdBindingId = mManager.GetBindingTable().begin().GetIndex();
+
+    TestSessionRequestDelegate firstDelegate;
+    TestSessionRequestDelegate siblingDelegate;
+    TestSessionRequestDelegate secondDelegate;
+    TestSessionRequestDelegate thirdDelegate;
+    Binding::SessionRequest firstRequest(firstDelegate);
+    Binding::SessionRequest siblingRequest(siblingDelegate);
+    Binding::SessionRequest secondRequest(secondDelegate);
+    Binding::SessionRequest thirdRequest(thirdDelegate);
+
+    ASSERT_SUCCESS(mManager.ConnectBinding(firstBindingId, firstRequest));
+    ASSERT_SUCCESS(mManager.ConnectBinding(firstBindingId, siblingRequest));
+    ASSERT_SUCCESS(mManager.ConnectBinding(secondBindingId, secondRequest));
+    ASSERT_NE(mSessionSetupPool.FindSessionSetup(firstPeer, false), nullptr);
+    ASSERT_NE(mSessionSetupPool.FindSessionSetup(secondPeer, false), nullptr);
+
+    firstRequest.Cancel();
+    EXPECT_NE(mSessionSetupPool.FindSessionSetup(firstPeer, false), nullptr);
+    EXPECT_TRUE(siblingRequest.IsPending());
+
+    siblingRequest.Cancel();
+    EXPECT_EQ(mSessionSetupPool.FindSessionSetup(firstPeer, false), nullptr);
+
+    EXPECT_EQ(mManager.ConnectBinding(thirdBindingId, thirdRequest), CHIP_NO_ERROR);
+    EXPECT_TRUE(thirdRequest.IsPending());
+    EXPECT_NE(mSessionSetupPool.FindSessionSetup(thirdPeer, false), nullptr);
+
+    secondRequest.Cancel();
+    thirdRequest.Cancel();
+    EXPECT_EQ(firstDelegate.failureCount, 0);
+    EXPECT_EQ(siblingDelegate.failureCount, 0);
+}
+
 TEST_F(TestBindingManager, ConnectBindingRejectsInactiveAndGroupEntries)
 {
     ASSERT_SUCCESS(

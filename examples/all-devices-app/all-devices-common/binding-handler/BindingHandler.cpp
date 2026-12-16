@@ -97,7 +97,10 @@ public:
     {
         mOwner = nullptr;
         mSessionRequest.Cancel();
-        Platform::Delete(this);
+        if (!mCommandSender.Cancel())
+        {
+            Platform::Delete(this);
+        }
     }
 
     void Fail(CHIP_ERROR error)
@@ -143,6 +146,10 @@ public:
         }
 
         CHIP_ERROR error = mResponseDecoder(response.path, response.statusIB, response.data);
+        if (mOwner == nullptr)
+        {
+            return;
+        }
         if (error != CHIP_NO_ERROR)
         {
             mResult = BindingTargetResult(error);
@@ -222,12 +229,15 @@ private:
 class BindingDispatchHandle::GroupOp : public IntrusiveListNodeBase<>
 {
 public:
-    explicit GroupOp(const Clusters::Binding::TableEntry & binding) : mBinding(binding) {}
+    GroupOp(const Clusters::Binding::TableEntry & binding, uint8_t bindingEntryId) :
+        mBinding(binding), mBindingEntryId(bindingEntryId)
+    {}
 
 private:
     friend class BindingHandler;
 
     Clusters::Binding::TableEntry mBinding;
+    uint8_t mBindingEntryId;
 };
 
 BindingDispatchHandle::~BindingDispatchHandle()
@@ -428,11 +438,15 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
     auto matches              = [=](const Clusters::Binding::TableEntry & binding) {
         return binding.local == localEndpointId && binding.clusterId.value_or(clusterId) == clusterId;
     };
+    auto isSupported = [](const Clusters::Binding::TableEntry & binding) {
+        return binding.type == Clusters::Binding::MATTER_UNICAST_BINDING ||
+            binding.type == Clusters::Binding::MATTER_MULTICAST_BINDING;
+    };
 
     size_t targetCount = 0;
     for (const Clusters::Binding::TableEntry & binding : bindingTable)
     {
-        if (matches(binding))
+        if (matches(binding) && isSupported(binding))
         {
             ++targetCount;
         }
@@ -448,30 +462,47 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
 
     for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
     {
-        if (!matches(*iter))
+        if (!matches(*iter) || !isSupported(*iter))
         {
             continue;
         }
 
         if (iter->type == Clusters::Binding::MATTER_UNICAST_BINDING)
         {
-            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), *mExchangeManager,
+            BindingDispatchHandle & activeHandle = dispatchScope.GetHandle();
+            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(activeHandle, *iter, iter.GetIndex(), *mExchangeManager,
                                                                               *command, options);
-            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
+            if (operation == nullptr)
+            {
+                dispatchScope.GetHandle().Cancel();
+                return CHIP_ERROR_NO_MEMORY;
+            }
             CHIP_ERROR error = operation->AddRequestData(*command);
+            if (dispatchScope.WasCancelled())
+            {
+                Platform::Delete(operation);
+                return CHIP_NO_ERROR;
+            }
             if (error != CHIP_NO_ERROR)
             {
                 Platform::Delete(operation);
-                handle.Cancel();
+                dispatchScope.GetHandle().Cancel();
                 return error;
             }
-            handle.mActiveOps.PushBack(operation);
+            BindingDispatchHandle & currentHandle = dispatchScope.GetHandle();
+            operation->mOwner                       = &currentHandle;
+            currentHandle.mActiveOps.PushBack(operation);
         }
         else if (iter->type == Clusters::Binding::MATTER_MULTICAST_BINDING)
         {
-            auto * operation = Platform::New<BindingDispatchHandle::GroupOp>(*iter);
-            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
-            handle.mGroupOps.PushBack(operation);
+            BindingDispatchHandle & activeHandle = dispatchScope.GetHandle();
+            auto * operation = Platform::New<BindingDispatchHandle::GroupOp>(*iter, iter.GetIndex());
+            if (operation == nullptr)
+            {
+                dispatchScope.GetHandle().Cancel();
+                return CHIP_ERROR_NO_MEMORY;
+            }
+            activeHandle.mGroupOps.PushBack(operation);
         }
     }
 
@@ -486,10 +517,18 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         auto * operation = static_cast<BindingDispatchHandle::GroupOp *>(&*activeHandle.mGroupOps.begin());
         activeHandle.mGroupOps.Remove(operation);
         const Clusters::Binding::TableEntry binding = operation->mBinding;
-        const GroupBindingTarget target{ .exchangeManager = *mExchangeManager,
-                                         .fabricIndex     = binding.fabricIndex,
-                                         .groupId         = binding.groupId };
-        CHIP_ERROR error = command->DispatchGroup(target);
+        CHIP_ERROR error = CHIP_ERROR_NOT_FOUND;
+        for (auto iter = mBindingManager->GetBindingTable().begin(); iter != mBindingManager->GetBindingTable().end(); ++iter)
+        {
+            if (iter.GetIndex() == operation->mBindingEntryId && *iter == binding)
+            {
+                const GroupBindingTarget target{ .exchangeManager = *mExchangeManager,
+                                                 .fabricIndex     = binding.fabricIndex,
+                                                 .groupId         = binding.groupId };
+                error = command->DispatchGroup(target);
+                break;
+            }
+        }
         Platform::Delete(operation);
         if (dispatchScope.WasCancelled())
         {
