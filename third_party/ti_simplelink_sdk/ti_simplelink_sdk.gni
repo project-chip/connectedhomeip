@@ -17,7 +17,6 @@ import("//build_overrides/chip.gni")
 import("//build_overrides/openthread.gni")
 
 import("//build_overrides/freertos.gni")
-
 import("//build_overrides/mbedtls.gni")
 import("//build_overrides/pigweed.gni")
 import("//build_overrides/ti_simplelink_sdk.gni")
@@ -26,14 +25,9 @@ import("${chip_root}/src/app/icd/icd.gni")
 import("${chip_root}/src/platform/device.gni")
 import("${dir_pw_build}/python.gni")
 
+import("${mbedtls_root}/mbedtls.gni")
 import("ti_simplelink_board.gni")
-
-if(ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc32xx") {
-  import("${mbedtls_root}/mbedtls.gni")
-}
-
 import("${build_root}/config/compiler/compiler.gni")
-
 declare_args() {
   # Location of the TI SimpleLink SDK.
 
@@ -99,12 +93,13 @@ if (silk_logging_TRACE_enabled) {
 } else {
   silk_logging_TRACE_enabled_str = "false"
 }
+
 assert(ti_simplelink_sdk_root != "", "ti_simplelink_sdk_root must be specified")
 assert(ti_sysconfig_root != "", "ti_sysconfig_root must be specified")
 
-if(ti_simplelink_device_family == "cc35xx"){
+if (ti_simplelink_device_family == "cc35xx") {
   assert(ti_simplelink_wifi_toolbox_root != "",
-  "ti_simplelink_wifi_toolbox_root must be specified")
+         "ti_simplelink_wifi_toolbox_root must be specified")
 }
 
 template("ti_sysconfig") {
@@ -113,7 +108,6 @@ template("ti_sysconfig") {
          "ti_simplelink_sdk_root must be specified")
 
   output_dir = "${target_gen_dir}/${target_name}"
-
   if (defined(invoker.outputs)) {
     # Explicit mode: use the caller-provided output list (all platforms)
     _sysconfig_outputs = invoker.outputs
@@ -174,13 +168,6 @@ template("ti_sysconfig") {
                ti_simplelink_board == "CC2674R10") {
       defines = [ "DeviceFamily_CC26X4" ]
     }
-
-  }
-
-  config("cc32xx_${target_name}_config") {
-    ldflags = [ "-nostartfiles" ]
-    cflags = [ "-Wno-sign-compare" ]
-    defines = [ "CC32XXWARE" ]
   }
 
   config("cc35xx_${target_name}_config") {
@@ -207,10 +194,14 @@ template("ti_sysconfig") {
     ]
   }
 
-  config("${target_name}_config") {
-    include_dirs = []
+  config("cc32xx_${target_name}_config") {
+    ldflags = [ "-nostartfiles" ]
+    cflags = [ "-Wno-sign-compare" ]
+    defines = [ "CC32XXWARE" ]
+  }
 
-    include_dirs += [
+  config("${target_name}_config") {
+    include_dirs = [
       output_dir,
       "${ti_simplelink_sdk_root}/source",
     ]
@@ -219,8 +210,10 @@ template("ti_sysconfig") {
                            [
                              "cflags",
                              "ldflags",
-                             "cflags_c",
                            ])
+    if (ti_simplelink_device_family == "cc35xx") {
+      forward_variables_from(invoker, [ "cflags_c" ])
+    }
     if (defined(invoker.include_dirs)) {
       include_dirs += invoker.include_dirs
     }
@@ -252,7 +245,7 @@ template("ti_sysconfig") {
         rebase_path(ti_simplelink_sdk_root + "/.metadata/product.json",
                     root_build_dir),
         "-o",
-        rebase_path(output_dir, ""),
+        rebase_path(output_dir, root_build_dir),
         "--compiler",
         "gcc",
         "--board",
@@ -262,11 +255,12 @@ template("ti_sysconfig") {
         "--scriptArgs",
         silk_log_define,
       ]
-      if(ti_simplelink_device_family == "cc35xx"){
+      if (ti_simplelink_device_family == "cc35xx") {
         args += [
           "-s",
-          rebase_path(ti_simplelink_wifi_toolbox_root + "/.metadata/product.json",
-                      root_build_dir),
+          rebase_path(
+              ti_simplelink_wifi_toolbox_root + "/.metadata/product.json",
+              root_build_dir),
         ]
       }
     } else {
@@ -276,7 +270,7 @@ template("ti_sysconfig") {
         rebase_path(ti_simplelink_sdk_root + "/.metadata/product.json",
                     root_build_dir),
         "-o",
-        rebase_path(output_dir, ""),
+        rebase_path(output_dir, root_build_dir),
         "--compiler",
         "gcc",
         "--device",
@@ -328,16 +322,12 @@ template("ti_simplelink_sdk") {
          "ti_simplelink_sdk_root must be specified")
 
   if (ti_simplelink_device_family == "cc13x4_26x4") {
-    driverlibDir = "bin"
-    driverlibExt = "lib"
-
     action("build_external_library") {
       script = "${ti_simplelink_sdk_build_root}/run_sdk_drivers_gen.py"
       outputs = [
         "${target_gen_dir}/drivers_${ti_simplelink_soc_family}.a",
-        "${target_gen_dir}/driverlib." + driverlibExt,
+        "${target_gen_dir}/driverlib.lib",
       ]
-
       args = [
         "--sdk",
         rebase_path(ti_simplelink_sdk_root),
@@ -346,7 +336,8 @@ template("ti_simplelink_sdk") {
         "--src-path-drivers",
         "/source/ti/drivers/lib/gcc/${ti_simplelink_isa}/drivers_${ti_simplelink_soc_family}.a",
         "--src-path-driverlib",
-        "/source/ti/devices/${ti_simplelink_device_family_driverlib}/driverlib/" + driverlibDir + "/gcc/driverlib." + driverlibExt,
+        "/source/ti/devices/${ti_simplelink_device_family_driverlib}/driverlib/bin/gcc/driverlib.lib",
+
         "--dest-path",
         rebase_path(target_gen_dir),
       ]
@@ -455,7 +446,7 @@ template("ti_simplelink_sdk") {
     config("external_library_config") {
       libs = [
         "${target_gen_dir}/drivers_${ti_simplelink_soc_family}.a",
-        "${target_gen_dir}/driverlib." + driverlibExt,
+        "${target_gen_dir}/driverlib.lib",
       ]
     }
 
@@ -466,18 +457,11 @@ template("ti_simplelink_sdk") {
   }
 
   config("${sdk_target_name}_config") {
-    include_dirs = []
-
-    include_dirs += [
+    include_dirs = [
       "${ti_simplelink_sdk_root}/source",
       "${ti_simplelink_sdk_root}/source/third_party/CMSIS/Include",
+      "${chip_root}/third_party/mbedtls/repo/include",
     ]
-
-    if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc32xx") {
-      include_dirs += [
-       "${chip_root}/third_party/mbedtls/repo/include",
-      ]
-    }
 
     if (defined(invoker.include_dirs)) {
       include_dirs += invoker.include_dirs
@@ -492,10 +476,6 @@ template("ti_simplelink_sdk") {
 
     cflags = [ "-Wno-sign-compare" ]
 
-    # For cc35xx, all DPL, FreeRTOS kernel, and POSIX sources are compiled
-    # via the SysConfig-generated ti_freertos_config.c unity build file.
-    # Only include_dirs, public_deps, and public_configs are needed here.
-    if (ti_simplelink_device_family != "cc35xx") {
     sources = [
       "${ti_simplelink_sdk_root}/kernel/freertos/dpl/AppHooks_freertos.c",
       "${ti_simplelink_sdk_root}/kernel/freertos/dpl/DebugP_freertos.c",
@@ -506,7 +486,10 @@ template("ti_simplelink_sdk") {
       "${ti_simplelink_sdk_root}/kernel/freertos/dpl/SwiP_freertos.c",
       "${ti_simplelink_sdk_root}/kernel/freertos/dpl/SystemP_freertos.c",
     ]
-    } else {
+
+    # For cc35xx, DPL, FreeRTOS kernel and POSIX sources are compiled by the
+    # SysConfig-generated ti_freertos_config.c.
+    if (ti_simplelink_device_family == "cc35xx") {
       sources = []
     }
     if (ti_simplelink_device_family == "cc13x4_26x4") {
@@ -525,15 +508,13 @@ template("ti_simplelink_sdk") {
         "${ti_simplelink_sdk_root}/kernel/freertos/dpl/PowerCC32XX_freertos.c",
         "${ti_simplelink_sdk_root}/kernel/freertos/startup/startup_cc32xx_gcc.c",
       ]
-    }
-    else if (ti_simplelink_device_family == "cc35xx") {
-      # Keep include_dirs for header visibility; sources come from
-      # ti_freertos_config.c via the sysconfig source_set.
+    } else if (ti_simplelink_device_family == "cc35xx") {
       include_dirs += [
         "${ti_simplelink_sdk_root}/kernel/freertos/",
         "${ti_simplelink_sdk_root}/kernel/freertos/exception",
       ]
     }
+
     if (ti_simplelink_device_family == "cc13x4_26x4") {
       sources += [ "${ti_simplelink_sdk_root}/kernel/freertos/dpl/TimestampPCC26XX_freertos.c" ]
     }
@@ -564,10 +545,8 @@ template("ti_simplelink_sdk") {
     # POSIX-like porting layer is incompatable with the gnu definitions from -std=gnu11
     configs -= [ "${build_root}/config/compiler:std_default" ]
     configs += [ ":${sdk_target_name}_posix_config" ]
-
-    # For cc35xx, POSIX sources are compiled via ti_freertos_config.c.
-    if (ti_simplelink_device_family != "cc35xx") {
     sources = [
+      "${chip_root}/src/platform/ti/cc13xx_26xx/memory.c",
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/clock.c",
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/mqueue.c",
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/pthread.c",
@@ -580,12 +559,10 @@ template("ti_simplelink_sdk") {
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/sleep.c",
       "${ti_simplelink_sdk_root}/source/ti/posix/freertos/timer.c",
     ]
-    } else {
-      sources = []
-    }
 
-    if(ti_simplelink_device_family == "cc13x4_26x4"){
-      sources += ["${chip_root}/src/platform/ti/cc13x4_26x4/memory.c",]
+    # For cc35xx, POSIX sources are compiled by ti_freertos_config.c.
+    if (ti_simplelink_device_family == "cc35xx") {
+      sources = []
     }
 
     public_deps = [
@@ -596,7 +573,7 @@ template("ti_simplelink_sdk") {
     public_configs = [ ":${sdk_target_name}_config" ]
   }
 
-  if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc35xx") {
+  if (ti_simplelink_device_family == "cc13x4_26x4") {
     source_set("${sdk_target_name}_nvocmp") {
       defines = [ "NVOCMP_POSIX_MUTEX" ]
       cflags = [
@@ -614,29 +591,48 @@ template("ti_simplelink_sdk") {
       ]
 
       configs -= [ "${build_root}/config/compiler:std_default" ]
-      configs -= [ "${build_root}/config/compiler:warnings_default" ]  # removed for -Wshadow
       configs += [ ":${sdk_target_name}_posix_config" ]
-      if(ti_simplelink_device_family == "cc13x4_26x4"){
-        sources = [ "${chip_root}/src/platform/ti/cc13x4_26x4/nvocmp.c", ]
-      } else if (ti_simplelink_device_family == "cc35xx") {
-        sources = [ "${ti_simplelink_sdk_root}/source/ti/common/nv/nvocmp_cc35xx.c",]
-        defines += [
-          "NVOCMP_NVPAGES=8",
-        ]
-      }
-      sources += [
+      sources = [
+        "${chip_root}/src/platform/ti/cc13xx_26xx/nvocmp.c",
         "${ti_simplelink_sdk_root}/source/ti/common/nv/crc.c",
-      ]
-
-      include_dirs = [
-        "${ti_simplelink_sdk_root}/source/ti/common/nv",
       ]
 
       public_configs = [ ":${sdk_target_name}_config" ]
     }
   }
 
-  if(ti_simplelink_device_family == "cc35xx"){
+  if (ti_simplelink_device_family == "cc35xx") {
+    source_set("${sdk_target_name}_nvocmp") {
+      defines = [
+        "NVOCMP_POSIX_MUTEX",
+        "NVOCMP_NVPAGES=8",
+      ]
+      cflags = [
+        "-Wno-int-conversion",
+        "-Wno-address-of-packed-member",
+        "-Wno-implicit-fallthrough",
+        "-Wno-unused-label",
+        "-Wno-shadow",
+      ]
+      public_deps = [
+        ":${sdk_target_name}_freertos",
+        "${chip_root}/third_party/ti_simplelink_sdk:freertos",
+        "${chip_root}/third_party/ti_simplelink_sdk:mbedtls_cc35xx",
+        "${chip_root}/third_party/ti_simplelink_sdk:ti_simplelink_sysconfig",
+      ]
+
+      configs -= [ "${build_root}/config/compiler:std_default" ]
+      configs -= [ "${build_root}/config/compiler:warnings_default" ]
+      configs += [ ":${sdk_target_name}_posix_config" ]
+      sources = [
+        "${ti_simplelink_sdk_root}/source/ti/common/nv/nvocmp_cc35xx.c",
+        "${ti_simplelink_sdk_root}/source/ti/common/nv/crc.c",
+      ]
+      include_dirs = [ "${ti_simplelink_sdk_root}/source/ti/common/nv" ]
+
+      public_configs = [ ":${sdk_target_name}_config" ]
+    }
+
     source_set("${sdk_target_name}_hif"){
       sources = [
         "${ti_simplelink_sdk_root}/source/ti/drivers/net/wifi/wifi_platform/cc35xx/plat/hif.c",
@@ -698,6 +694,7 @@ template("ti_simplelink_sdk") {
       ]
       defines += [ "CC13X2P" ]
     }
+
     defines += [
       "ONE_BLE_LIB_SIZE_OPTIMIZATION",
       "NVOCMP_NVPAGES=12",
@@ -826,10 +823,10 @@ template("ti_simplelink_sdk") {
       ]
 
       sources = [
-        "${chip_root}/src/platform/ti/TI_heap_wrapper.c",
-        "${chip_root}/src/platform/ti/cc13x4_26x4/chipOBleProfile.c",
-        "${chip_root}/src/platform/ti/cc13x4_26x4/icall_FreeRTOS.c",
-        "${chip_root}/src/platform/ti/cc13x4_26x4/dmm_priority_ble_matter.c",
+        "${chip_root}/src/platform/ti/cc13xx_26xx/TI_heap_wrapper.c",
+        "${chip_root}/src/platform/ti/cc13xx_26xx/chipOBleProfile.c",
+        "${chip_root}/src/platform/ti/cc13xx_26xx/dmm_priority_ble_matter.c",
+        "${chip_root}/src/platform/ti/cc13xx_26xx/icall_FreeRTOS.c",
         "${ti_simplelink_sdk_root}/source/ti/ble5stack/common/cc26xx/freertos/bget.c",
         "${ti_simplelink_sdk_root}/source/ti/ble5stack/common/cc26xx/rcosc/rcosc_calibration.c",
         "${ti_simplelink_sdk_root}/source/ti/dmm/apps/common/ble_remote_display/stack/osal_icall_ble.c",
@@ -839,7 +836,7 @@ template("ti_simplelink_sdk") {
 
       if (ti_simplelink_device_family == "cc13x4_26x4") {
         sources += [
-          "${chip_root}/src/platform/ti/cc13x4_26x4/ble_user_config.c",
+          "${chip_root}/src/platform/ti/cc13xx_26xx/cc13x4_26x4/ble_user_config.c",
           "${ti_simplelink_sdk_root}/source/ti/ble5stack_flash/host/gatt_uuid.c",
           "${ti_simplelink_sdk_root}/source/ti/ble5stack_flash/host/gattservapp_util.c",
           "${ti_simplelink_sdk_root}/source/ti/ble5stack_flash/icall/app/icall_api_lite.c",
@@ -883,7 +880,7 @@ template("ti_simplelink_sdk") {
         ":build_external_library",
       ]
     }
-    if(ti_simplelink_device_family == "cc35xx"){
+    if (ti_simplelink_device_family == "cc35xx") {
       public_deps += [
         ":${sdk_target_name}_nvocmp",
         ":${sdk_target_name}_hif",
@@ -901,10 +898,13 @@ template("ti_simplelink_sdk") {
 template("freertos_target") {
   freertos_target_name = target_name
 
-  if (ti_simplelink_device_family == "cc13x4_26x4" || ti_simplelink_device_family == "cc35xx") {
+  if (ti_simplelink_device_family == "cc13x4_26x4") {
     _freertos_root = "${freertos_root}"
   } else {
     _freertos_root = "${freertos_root}/repo"
+  }
+  if (ti_simplelink_device_family == "cc35xx") {
+    _freertos_root = "${freertos_root}"
   }
 
   config("${freertos_target_name}_config") {
@@ -912,23 +912,12 @@ template("freertos_target") {
   }
 
   source_set(freertos_target_name) {
-    # For cc35xx, exclude invoker.sources since port.c/portasm.c are in
-    # the SysConfig-generated ti_freertos_portable_config.c unity build.
-    if (ti_simplelink_device_family == "cc35xx") {
-      forward_variables_from(invoker, "*", [ "sources" ])
-      sources = []
-    } else {
     forward_variables_from(invoker, "*")
 
     if (!defined(sources)) {
       sources = []
-      }
     }
 
-    # For cc35xx, all FreeRTOS sources (kernel + portable) are compiled via
-    # SysConfig-generated unity build files (ti_freertos_config.c and
-    # ti_freertos_portable_config.c). No sources added for cc35xx.
-    if (ti_simplelink_device_family != "cc35xx") {
     sources += [
       "${_freertos_root}/croutine.c",
       "${_freertos_root}/event_groups.c",
@@ -938,6 +927,12 @@ template("freertos_target") {
       "${_freertos_root}/tasks.c",
       "${_freertos_root}/timers.c",
     ]
+
+    # For cc35xx, the SysConfig-generated unity build files
+    # (ti_freertos_config.c and ti_freertos_portable_config.c) compile all
+    # FreeRTOS sources.
+    if (ti_simplelink_device_family == "cc35xx") {
+      sources = []
     }
 
     if (!defined(configs)) {

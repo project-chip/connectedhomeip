@@ -18,7 +18,7 @@ import("//build_overrides/ti_simplelink_sdk.gni")
 
 import("${build_root}/toolchain/flashable_executable.gni")
 import("${chip_root}/src/platform/device.gni")
-import("${chip_root}/src/platform/ti/cc35xx/factory_data_config.gni")
+import("${chip_root}/src/platform/ti/cc13xx_26xx/factory_data_config.gni")
 import("ti_simplelink_board.gni")
 import("ti_simplelink_sdk.gni")
 
@@ -92,17 +92,32 @@ template("ti_simplelink_executable") {
     } else if (ti_simplelink_device_family == "cc35xx") {
       ldscript = "${chip_root}/src/platform/ti/cc35xx/cc35xx_freertos.lds"
     }
+
     inputs = [ ldscript ]
 
     ldflags = [
       "-L" + rebase_path(ti_simplelink_sdk_root + "/source", root_build_dir),
-      "-L" + rebase_path("${target_gen_dir}/sysconfig/", root_build_dir),
-      "-T" + rebase_path(
+      rebase_path(
           "${target_gen_dir}/sysconfig/ti_utils_build_linker.cmd.genlibs",
           root_build_dir),
       "-T" + rebase_path(ldscript, root_build_dir),
     ]
+
+    if (ti_simplelink_device_family == "cc35xx") {
+      # The SysConfig-generated libraries file is a linker script, so it is
+      # passed with -T. The base ldflags pass it as a plain file argument.
+      ldflags -= [ rebase_path(
+              "${target_gen_dir}/sysconfig/ti_utils_build_linker.cmd.genlibs",
+              root_build_dir) ]
+      ldflags += [
+        "-L" + rebase_path("${target_gen_dir}/sysconfig/", root_build_dir),
+        "-T" + rebase_path(
+                "${target_gen_dir}/sysconfig/ti_utils_build_linker.cmd.genlibs",
+                root_build_dir),
+      ]
+    }
   }
+
   if (chip_enable_ota_requestor) {
     if (ti_simplelink_device_family == "cc13x4_26x4") {
       if (custom_factory_data) {
@@ -126,8 +141,6 @@ template("ti_simplelink_executable") {
           ]
         }
         pw_python_action("${simplelink_target_name}-factory-data.hex") {
-          public_deps = [ ":${simplelink_target_name}.out.image" ]
-
           script = "${ti_simplelink_sdk_build_root}/create_factory_data.py"
           sources = [
             "${chip_root}/src/platform/ti/cc13xx_26xx/factory_data.schema",
@@ -145,9 +158,6 @@ template("ti_simplelink_executable") {
             "-o",
             rebase_path("${root_out_dir}/${output_base_name}-factory-data.hex",
                         root_out_dir),
-            "--matter_app_map_file",
-            rebase_path("${root_out_dir}/${output_base_name}.out.map",
-                    root_out_dir),
             "-device",
             "cc13x4_26x4",
           ]
@@ -339,6 +349,7 @@ template("ti_simplelink_executable") {
           "-T" + rebase_path(ldscript, root_build_dir),
         ]
 
+        # We do not want to modify third party code, so we are adding this flag to suppress the warnings coming from it
         cflags_c = [ "-Wno-incompatible-pointer-types" ]
       }
 
@@ -389,11 +400,54 @@ template("ti_simplelink_executable") {
           ]
         }
       }
+      pw_python_action("${target_name}.ota") {
+        # For MCUBoot the image could be truncated to the actual executable
+        # size. The hex file is padded to the slot size.
+        public_deps = [ ":${simplelink_target_name}_header.bin" ]
+
+        script = "${chip_root}/src/app/ota_image_tool.py"
+        sources = [ "${root_out_dir}/${output_base_name}_header.bin" ]
+        outputs = [ "${root_out_dir}/${output_base_name}.ota" ]
+
+        args = [
+          "create",
+          rebase_path("${root_out_dir}/${output_base_name}_header.bin",
+                      root_build_dir),
+          rebase_path("${root_out_dir}/${output_base_name}.ota",
+                      root_build_dir),
+        ]
+
+        args += [
+          "-v",
+          matter_device_vid,
+          "-p",
+          matter_device_pid,
+          "-vn",
+          matter_software_ver,
+          "-vs",
+          matter_software_ver_str,
+        ]
+        if (defined(invoker.ota_digest)) {
+          args += [
+            "-da",
+            matter_ota_digest,
+          ]
+        } else {
+          args += [
+            "-da",
+            "sha256",
+          ]
+        }
+        if (defined(invoker.ota_args)) {
+          args += invoker.ota_args
+        }
+      }
     }
   } else if (ti_simplelink_device_family == "cc13x4_26x4" &&
              custom_factory_data) {
     pw_python_action("${simplelink_target_name}-without-factory-data.hex") {
       public_deps = [ ":${simplelink_target_name}.out.image" ]
+
       script = "${ti_simplelink_sdk_build_root}/factory_data_trim.py"
       sources = [ "${root_out_dir}/${objcopy_image_name}" ]
       outputs =
@@ -410,8 +464,6 @@ template("ti_simplelink_executable") {
       ]
     }
     pw_python_action("${simplelink_target_name}-factory-data.hex") {
-      public_deps = [ ":${simplelink_target_name}.out.image" ]
-
       script = "${ti_simplelink_sdk_build_root}/create_factory_data.py"
       sources = [
         "${chip_root}/src/platform/ti/cc13xx_26xx/factory_data.schema",
@@ -428,9 +480,6 @@ template("ti_simplelink_executable") {
             "${chip_root}/src/platform/ti/cc13xx_26xx/factory_data.schema"),
         "-o",
         rebase_path("${root_out_dir}/${output_base_name}-factory-data.hex",
-                    root_out_dir),
-        "--matter_app_map_file",
-        rebase_path("${root_out_dir}/${output_base_name}.out.map",
                     root_out_dir),
         "-device",
         "cc13x4_26x4",
@@ -461,62 +510,51 @@ template("ti_simplelink_executable") {
     }
   }
 
-  if (chip_enable_ota_requestor) {
-    pw_python_action("${target_name}.ota") {
-      if (ti_simplelink_device_family == "cc13x4_26x4") {
-        # For MCUBoot the image could be truncated to the actual executable
-        # size. The hex file is padded to the slot size.
-        public_deps = [ ":${simplelink_target_name}_header.bin" ]
-        sources = [ "${root_out_dir}/${output_base_name}_header.bin" ]
-        input_image = rebase_path("${root_out_dir}/${output_base_name}_header.bin",
-                                  root_build_dir)
-      } else if (ti_simplelink_device_family == "cc35xx") {
+  if (ti_simplelink_device_family == "cc35xx") {
+    if (chip_enable_ota_requestor) {
+      pw_python_action("${target_name}.ota") {
         public_deps = [ ":vendor_image.sign.bin" ]
         sources = [ "${root_out_dir}/toolbox/primary_vendor_image.sign.bin" ]
-        input_image = rebase_path("${root_out_dir}/toolbox/primary_vendor_image.sign.bin",
-                                  root_build_dir)
-      }
 
-      script = "${chip_root}/src/app/ota_image_tool.py"
-      outputs = [ "${root_out_dir}/${output_base_name}.ota" ]
+        script = "${chip_root}/src/app/ota_image_tool.py"
+        outputs = [ "${root_out_dir}/${output_base_name}.ota" ]
 
-      args = [
-        "create",
-        input_image,
-        rebase_path("${root_out_dir}/${output_base_name}.ota", root_build_dir),
-        "-v",
-        matter_device_vid,
-        "-p",
-        matter_device_pid,
-        "-vn",
-        matter_software_ver,
-        "-vs",
-        matter_software_ver_str,
-      ]
-
-      if (defined(invoker.ota_digest)) {
-        args += [
-          "-da",
-          matter_ota_digest,
+        args = [
+          "create",
+          rebase_path("${root_out_dir}/toolbox/primary_vendor_image.sign.bin",
+                      root_build_dir),
+          rebase_path("${root_out_dir}/${output_base_name}.ota",
+                      root_build_dir),
+          "-v",
+          matter_device_vid,
+          "-p",
+          matter_device_pid,
+          "-vn",
+          matter_software_ver,
+          "-vs",
+          matter_software_ver_str,
         ]
-      } else {
-        args += [
-          "-da",
-          "sha256",
-        ]
-      }
 
-      if (defined(invoker.ota_args)) {
-        args += invoker.ota_args
+        if (defined(invoker.ota_digest)) {
+          args += [
+            "-da",
+            matter_ota_digest,
+          ]
+        } else {
+          args += [
+            "-da",
+            "sha256",
+          ]
+        }
+
+        if (defined(invoker.ota_args)) {
+          args += invoker.ota_args
+        }
       }
     }
-  }
 
-  # Perform post-build steps to sign the application, generate required
-  # binaries, and create programming files for the CC35XX target.
-  #
-  # This block utilizes the Makefile located in 'toolbox_dir/scripts'.
-  if (ti_simplelink_device_family == "cc35xx") {
+    # Post-build steps (signing and programming files) run the Makefile in
+    # the Wi-Fi toolbox scripts directory.
     pw_python_action("vendor_image.sign.bin") {
       public_deps = [ ":${simplelink_target_name}.out.executable" ]
 
