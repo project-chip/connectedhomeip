@@ -915,6 +915,9 @@
           <span class="meta-chip">Generated: <strong>{{ generated_at }}</strong></span>
           <span class="meta-chip">SHA: <code title="{{ sha }}">{{ short_sha }}</code></span>
           <span class="meta-chip">Device types: <strong>{{ unique_device_count }}</strong></span>
+          {% if data_model_versions %}
+          <span class="meta-chip">Data model: <strong>{{ data_model_versions | join(", ") }}</strong></span>
+          {% endif %}
         </div>
       </div>
       <div class="hero__actions">

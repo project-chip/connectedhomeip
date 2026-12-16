@@ -30,9 +30,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # pylint: disable=wrong-import-position
-from all_devices_conformance_report import (TEST_COMMAND, add_run_result, build_target, clear_stale_results,  # noqa: E402
-                                            count_invalid_results, csv_to_html_report, discover_devices, find_executable,
-                                            generate_csv_summaries, parse_test_logs, record_missing_results, run_tests)
+from all_devices_conformance_report import (SPEC_VERSION_PATTERN, TEST_COMMAND, add_run_result, build_target,  # noqa: E402
+                                            clear_stale_results, count_invalid_results, csv_to_html_report, discover_devices,
+                                            extract_data_model_versions, find_executable, generate_csv_summaries, parse_test_logs,
+                                            record_missing_results, run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -442,6 +443,65 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
             "TC_A": [["light", "INVALID", 1, "cmd", "crash"], ["fan", "FAIL", 3, "cmd", ""]],
             "TC_B": [["light", "INVALID", 1, "", "no log"], ["fan", "PASS", 0, "cmd", ""]],
         }), 2)
+
+    def test_extract_data_model_versions_deduplicates_and_ignores_helper_xml_loads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            log_a = tmp_path / "TC_DeviceConformance_light.txt"
+            log_a.write_text(
+                "INFO Reading XML clusters from Path('.../data_model/1.6/allfiles.zip', 'clusters/')\n"
+                "INFO -- Running tests against Specification version 1.7\n"
+                "INFO Reading XML clusters from Path('.../data_model/1.5/allfiles.zip', 'clusters/')\n",
+                encoding="utf-8",
+            )
+            log_b = tmp_path / "TC_DeviceConformance_fan.txt"
+            log_b.write_text(
+                "INFO -- Running tests against Specification version 1.6\r\n"
+                "INFO -- Running tests against Specification version 1.7\n",
+                encoding="utf-8",
+            )
+            log_empty = tmp_path / "TC_DeviceConformance_crash.txt"
+            log_empty.write_text("Segmentation fault\n", encoding="utf-8")
+            missing = tmp_path / "does_not_exist.txt"
+
+            versions = extract_data_model_versions([str(log_a), str(log_b), str(log_empty), str(missing)])
+
+        self.assertEqual(versions, ["1.6", "1.7"])
+
+    def test_spec_version_pattern_matches_basic_composition_log(self) -> None:
+        source = (
+            REPO_ROOT / "src" / "python_testing" / "matter_testing_infrastructure"
+            / "matter" / "testing" / "basic_composition.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"-- Running tests against Specification version %s"', source)
+        match = SPEC_VERSION_PATTERN.search("INFO -- Running tests against Specification version 1.7")
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match.group(1), "1.7")
+
+    def test_report_includes_and_escapes_data_model_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_paths = generate_csv_summaries(
+                {"TC_DeviceConformance": [["fan", "PASS", 0, "cmd", ""]]},
+                str(tmp_path),
+                data_model_versions=["1.7", "1.7.1"],
+            )
+            with open(csv_paths[0], newline="", encoding="utf-8") as f:
+                title_row = next(csv.reader(f))
+            self.assertEqual(title_row, ["TC_DeviceConformance (1 / 1) devices passed (data model 1.7, 1.7.1)"])
+
+            out_dir = tmp_path / "out"
+            out_dir.mkdir()
+            csv_to_html_report(csv_paths, "Report", str(out_dir), "abc123", data_model_versions=["1.7", "<1.8>"])
+            rendered = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn('data-suite-tab="TC_DeviceConformance"', rendered)
+            self.assertIn('<span class="meta-chip">Data model: <strong>1.7, &lt;1.8&gt;</strong></span>', rendered)
+
+            out_empty = tmp_path / "out_empty"
+            out_empty.mkdir()
+            csv_to_html_report(csv_paths, "Report", str(out_empty), "abc123")
+            self.assertNotIn("Data model:", (out_empty / "index.html").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ import glob
 import os
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -48,6 +48,7 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 REPORT_TEMPLATE_NAME = "all_devices_conformance_report.html.jinja"
 REPORT_PAGE_TITLE = "Matter SDK All-Devices-App Conformance Report"
 RUNNER_EXIT_MARKER = "RUNNER_EXIT_CODE="
+SPEC_VERSION_PATTERN = re.compile(r"-- Running tests against Specification version (\S+)")
 
 
 def find_executable(directory: str) -> str | None:
@@ -86,6 +87,26 @@ def discover_devices(executable_path: str) -> list[str]:
         raise RuntimeError(f"No device types found in {executable_path} --help output")
 
     return devices
+
+
+def extract_data_model_versions(test_log_paths: Iterable[str]) -> list[str]:
+    """
+    Extract sorted unique data model versions reported by build_spec_xmls() across test logs.
+
+    Reads the Specification version line logged by BasicCompositionTests rather than raw XML
+    load paths, which also include fixed helper versions (such as 1.5 closure checks).
+    """
+    versions: set[str] = set()
+    for test_log_path in test_log_paths:
+        try:
+            with open(test_log_path, errors="replace") as f:
+                for line in f:
+                    match = SPEC_VERSION_PATTERN.search(line)
+                    if match:
+                        versions.add(match.group(1))
+        except FileNotFoundError:
+            continue
+    return sorted(versions)
 
 
 def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]]]:
@@ -343,24 +364,30 @@ def build_target(target: str, skip_building: bool, app_path: str | None = None) 
         raise
 
 
-def generate_csv_summaries(all_tests_results_dict: dict[str, list[list[str | int]]], out_dir: str) -> list[str]:
+def generate_csv_summaries(
+    all_tests_results_dict: dict[str, list[list[str | int]]],
+    out_dir: str,
+    data_model_versions: Sequence[str] = (),
+) -> list[str]:
     """
     Generates CSV summaries of test results.
 
     Args:
       all_tests_results_dict: Dictionary of test results.
       out_dir: Directory to save CSV files.
+      data_model_versions: Data model versions used during the test run, if detected.
 
     Returns:
       Paths to the generated CSV summary files.
     """
     csv_paths: list[str] = []
+    version_suffix = f" (data model {', '.join(data_model_versions)})" if data_model_versions else ""
     for test_name, test_results in all_tests_results_dict.items():
         csv_filename = os.path.join(out_dir, f"{test_name}_summary.csv")
         with open(csv_filename, 'w', newline='') as f:
             writer = csv.writer(f)
             test_passed_count = sum(1 for result in test_results if result[1] == "PASS")
-            writer.writerow([f"{test_name} ({test_passed_count} / {len(test_results)}) devices passed"])
+            writer.writerow([f"{test_name} ({test_passed_count} / {len(test_results)}) devices passed{version_suffix}"])
             writer.writerow(["Device Type", "Result", "Errors", "Test Command", "Error Summary"])
             writer.writerows(test_results)
 
@@ -515,7 +542,13 @@ def _build_error_details(raw_error: str, row_result: str) -> _ErrorDetails | Non
     )
 
 
-def csv_to_html_report(csv_file_paths: list[str], html_page_title: str, html_out_dir: str, sha: str) -> None:
+def csv_to_html_report(
+    csv_file_paths: list[str],
+    html_page_title: str,
+    html_out_dir: str,
+    sha: str,
+    data_model_versions: Sequence[str] = (),
+) -> None:
     """
     Generates a modern, interactive HTML report from CSV files.
 
@@ -524,6 +557,7 @@ def csv_to_html_report(csv_file_paths: list[str], html_page_title: str, html_out
       html_page_title: Title of the HTML report.
       html_out_dir: Directory to save the HTML report.
       sha: SHA commit hash for the report.
+      data_model_versions: Data model versions used during the test run, if detected.
     """
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -601,6 +635,7 @@ def csv_to_html_report(csv_file_paths: list[str], html_page_title: str, html_out
         sha=sha,
         short_sha=sha[:12],
         unique_device_count=len(unique_devices),
+        data_model_versions=list(data_model_versions),
         suites=suites,
         overall=overall,
         rows=report_rows,
@@ -686,14 +721,18 @@ if __name__ == "__main__":
 
     sha = get_git_revision_hash()
     partial_results: dict[str, list[list[str | int]]] = {}
+    partial_data_model_versions: set[str] = set()
 
     # Rewrite the report after every run so that a CI timeout still leaves a partial report.
     def write_partial_report(test_name: str, device_type: str) -> None:
         add_run_result(partial_results, test_name, device_type, TMP_RESULTS_DIR)
-        csv_paths = generate_csv_summaries(partial_results, TMP_RESULTS_DIR)
+        log_path = os.path.join(TMP_RESULTS_DIR, f"{test_name}_{device_type}.txt")
+        partial_data_model_versions.update(extract_data_model_versions([log_path]))
+        versions = sorted(partial_data_model_versions)
+        csv_paths = generate_csv_summaries(partial_results, TMP_RESULTS_DIR, data_model_versions=versions)
         if not args.skip_html:
             os.makedirs(args.html_out_dir, exist_ok=True)
-            csv_to_html_report(csv_paths, REPORT_PAGE_TITLE, args.html_out_dir, sha)
+            csv_to_html_report(csv_paths, REPORT_PAGE_TITLE, args.html_out_dir, sha, data_model_versions=versions)
 
     run_tests(tests, executable_path, devices, TMP_RESULTS_DIR, args.skip_testing, args.python_env,
               on_run_complete=write_partial_report)
@@ -707,7 +746,12 @@ if __name__ == "__main__":
     aggregated_results_dict = parse_test_logs(test_logs)
     if not args.skip_testing:
         record_missing_results(aggregated_results_dict, tests, devices, TMP_RESULTS_DIR)
-    csv_summaries_paths = generate_csv_summaries(aggregated_results_dict, TMP_RESULTS_DIR)
+    data_model_versions = extract_data_model_versions(test_logs)
+    csv_summaries_paths = generate_csv_summaries(
+        aggregated_results_dict,
+        TMP_RESULTS_DIR,
+        data_model_versions=data_model_versions,
+    )
 
     if not args.skip_html:
         os.makedirs(args.html_out_dir, exist_ok=True)
@@ -715,7 +759,8 @@ if __name__ == "__main__":
             csv_summaries_paths,
             REPORT_PAGE_TITLE,
             args.html_out_dir,
-            sha
+            sha,
+            data_model_versions=data_model_versions,
         )
 
     invalid_count = count_invalid_results(aggregated_results_dict)
