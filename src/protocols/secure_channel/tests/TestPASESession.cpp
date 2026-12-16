@@ -1113,7 +1113,8 @@ class PASETimeoutRetransLoopbackDelegate : public Testing::LoopbackTransportDele
 public:
     PASETimeoutRetransLoopbackDelegate(Testing::LoopbackTransport & loopback, Transport::UnauthenticatedSession * initiatorSession,
                                        System::Clock::Milliseconds32 longMrpInterval) :
-        mLoopback(loopback), mInitiatorSession(initiatorSession), mLongMrpInterval(longMrpInterval)
+        mLoopback(loopback),
+        mInitiatorSession(initiatorSession), mLongMrpInterval(longMrpInterval)
     {}
 
     void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
