@@ -1,7 +1,5 @@
 /*
- *
- *    Copyright (c) 2023 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,6 +14,13 @@
  *    limitations under the License.
  */
 
-#include "Globals.h"
+#pragma once
 
-WiFiWidget wifiLED;
+#include <device/types/robotic-vacuum-cleaner/impl/SimulatedRoboticVacuumCleaner.h>
+#include <posix/named_pipe/Dispatcher.h>
+
+namespace chip::app {
+
+void RegisterNamedPipeTranslators(SimulatedRoboticVacuumCleaner & device, NamedPipe::Dispatcher & dispatcher);
+
+} // namespace chip::app

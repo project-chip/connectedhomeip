@@ -20,9 +20,11 @@
 
 #include "transport.h"
 #include "webrtc-abstract.h"
+#include <app-common/zap-generated/cluster-enums.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/ScopedNodeId.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -61,6 +63,7 @@ public:
         chip::FabricIndex fabricIndex;
         chip::EndpointId originatingEndpointId;
         chip::ScopedNodeId peerId;
+        chip::app::Clusters::Globals::StreamUsageEnum streamUsage;
     };
 
     WebrtcTransport();
@@ -73,6 +76,16 @@ public:
     const char * GetStateStr() const;
 
     State GetState() { return mState; }
+
+    // Stops sending media. No frame is sent after this returns.
+    // Privacy calls this before the End is sent, because the End waits on a CASE session that may never be established.
+    void StopMedia();
+
+    // Makes End, with this reason, the last command of the session.
+    // Later state and command changes are ignored, so signaling cannot replace the pending End.
+    void MarkEnding(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason);
+    bool IsEnding() const { return mState == State::SendingEnd; }
+    chip::app::Clusters::Globals::WebRTCEndReasonEnum GetEndReason() const { return mEndReason; }
 
     // Send video data for a given stream ID
     void SendVideo(const chip::ByteSpan & data, int64_t timestamp, uint16_t videoStreamID) override;
@@ -153,6 +166,9 @@ private:
 
     CommandType mCommandType = CommandType::kUndefined;
     State mState             = State::Idle;
+    std::atomic<bool> mMediaStopped{ false };
+    chip::app::Clusters::Globals::WebRTCEndReasonEnum mEndReason =
+        chip::app::Clusters::Globals::WebRTCEndReasonEnum::kUnknownEnumValue;
 
     bool mSendICECandidatesAfterAnswer = false;
     HeldStreams mHeldStreams;
