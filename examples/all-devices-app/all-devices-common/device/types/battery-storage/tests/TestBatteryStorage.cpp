@@ -335,13 +335,10 @@ class ConfiguredBatteryStorage : public BatteryStorage
 {
 public:
     explicit ConfiguredBatteryStorage(const ConfiguredBatteryStorageParts & parts) :
-        BatteryStorage(),
-        mTimerDelegate(parts.timerDelegate),
-        mTestEventTriggerDelegate(parts.testEventTriggerDelegate),
+        BatteryStorage(), mTimerDelegate(parts.timerDelegate), mTestEventTriggerDelegate(parts.testEventTriggerDelegate),
         mEnergyManagement({ .timerDelegate = parts.timerDelegate, .testEventTriggerDelegate = parts.testEventTriggerDelegate },
                           BatteryStorageEnergyManagementConfig()),
-        mGridElectricalSensor(parts.gridElectricalSensor),
-        mBatteryElectricalSensor(parts.batteryElectricalSensor),
+        mGridElectricalSensor(parts.gridElectricalSensor), mBatteryElectricalSensor(parts.batteryElectricalSensor),
         mGridPowerSource("Battery storage grid connection"_span, Clusters::PowerSource::WiredCurrentTypeEnum::kAc, 0),
         mBatteryPowerSource("Battery storage pack"_span, Clusters::PowerSource::BatReplaceabilityEnum::kNotReplaceable,
                             parts.timerDelegate, 1, BatteryPowerSource::ChargingCapability::kRechargeable)
@@ -390,8 +387,8 @@ protected:
     }
 
 private:
-    CHIP_ERROR ChildRegister(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider,
-                             SingleEndpoint & part, Span<const EndpointComposition::SemanticTag> tags)
+    CHIP_ERROR ChildRegister(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider, SingleEndpoint & part,
+                             Span<const EndpointComposition::SemanticTag> tags)
     {
         const EndpointComposition composition =
             EndpointComposition(GetEndpointId(), DataModel::EndpointCompositionPattern::kTree, tags);
@@ -401,8 +398,8 @@ private:
     EnergyManagement::Config BatteryStorageEnergyManagementConfig()
     {
         return EnergyManagement::Config{
-            .featureFlags   = BitMask<Clusters::DeviceEnergyManagement::Feature>(
-                Clusters::DeviceEnergyManagement::Feature::kPowerAdjustment),
+            .featureFlags =
+                BitMask<Clusters::DeviceEnergyManagement::Feature>(Clusters::DeviceEnergyManagement::Feature::kPowerAdjustment),
             .esaType        = Clusters::DeviceEnergyManagement::ESATypeEnum::kBatteryStorage,
             .esaCanGenerate = true,
         };
@@ -422,11 +419,11 @@ TEST_F(BatteryStorageTestFixture, UsesInjectedSensorConfigurationsAndDelegates)
     using namespace Clusters::ElectricalPowerMeasurement;
     FixedElectricalReadings grid(PowerModeEnum::kAc, 230'000);
     FixedElectricalReadings battery(PowerModeEnum::kDc, 48'000);
-    ConfiguredBatteryStorage device(ConfiguredBatteryStorageParts{
-        .timerDelegate            = mTimerDelegate,
-        .testEventTriggerDelegate = mTestEventTriggerDelegate,
-        .gridElectricalSensor     = grid.GetConfig(mTimerDelegate, Feature::kAlternatingCurrent),
-        .batteryElectricalSensor  = battery.GetConfig(mTimerDelegate, Feature::kDirectCurrent) });
+    ConfiguredBatteryStorage device(
+        ConfiguredBatteryStorageParts{ .timerDelegate            = mTimerDelegate,
+                                       .testEventTriggerDelegate = mTestEventTriggerDelegate,
+                                       .gridElectricalSensor     = grid.GetConfig(mTimerDelegate, Feature::kAlternatingCurrent),
+                                       .batteryElectricalSensor  = battery.GetConfig(mTimerDelegate, Feature::kDirectCurrent) });
     ConsecutiveEndpointIdAllocator allocator;
     ASSERT_SUCCESS(device.Register(allocator, mProvider));
     ASSERT_SUCCESS(mProvider.Startup(mContext.ImContext()));
