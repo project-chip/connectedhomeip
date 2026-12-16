@@ -24,6 +24,7 @@
 #include <messaging/ExchangeMgr.h>
 #include <transport/Session.h>
 
+#include <optional>
 #include <variant>
 
 namespace chip {
@@ -88,6 +89,11 @@ public:
      * Cluster of the command. Only bindings on this cluster (or without a cluster) are served.
      */
     virtual ClusterId GetClusterId() const = 0;
+
+    /**
+     * Returns the command ID in the InvokeRequest path, when the implementation can provide it.
+     */
+    virtual std::optional<CommandId> GetRequestCommandId() const { return std::nullopt; }
 
     /**
      * Sends the command to @p target. Called once per matching binding, on the Matter event loop.

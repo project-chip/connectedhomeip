@@ -59,6 +59,8 @@ public:
 
     ClusterId GetClusterId() const override { return CommandType::GetClusterId(); }
 
+    std::optional<CommandId> GetRequestCommandId() const override { return CommandType::GetCommandId(); }
+
     bool IsTimedInvoke() const override { return CommandType::MustUseTimedInvoke(); }
 
     CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override

@@ -425,6 +425,78 @@ TEST_F(TestBindingHandlerWithManager, TrackedDispatchPreflightsUnicastBeforeSend
     EXPECT_EQ(destructorCount, 1);
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchDoesNotConnectToBindingReplacedByGroupCallback)
+{
+    PendingResolver resolver;
+    auto & bindingTable = mBindingManager.GetBindingTable();
+    ASSERT_EQ(bindingTable.Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x010D, kLocalEndpoint, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    const Clusters::Binding::TableEntry original = Clusters::Binding::TableEntry::ForNode(
+        GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint, 2, Clusters::OnOff::Id);
+    ASSERT_EQ(bindingTable.Add(original), CHIP_NO_ERROR);
+
+    uint8_t originalEntryId = 0;
+    bool foundOriginal      = false;
+    for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
+    {
+        if (*iter == original)
+        {
+            originalEntryId = iter.GetIndex();
+            foundOriginal   = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(foundOriginal);
+
+    TestBindingDispatchDelegate delegate;
+    delegate.onTargetResult = [&] {
+        if (delegate.results.size() != 1)
+        {
+            return;
+        }
+
+        auto iter = bindingTable.begin();
+        while (iter != bindingTable.end() && iter.GetIndex() != originalEntryId)
+        {
+            ++iter;
+        }
+        EXPECT_NE(iter, bindingTable.end());
+        if (iter == bindingTable.end())
+        {
+            return;
+        }
+        if (bindingTable.RemoveAt(iter) != CHIP_NO_ERROR)
+        {
+            ADD_FAILURE() << "Failed to remove the preflight binding";
+            return;
+        }
+
+        const Clusters::Binding::TableEntry replacement =
+            Clusters::Binding::TableEntry::ForNode(GetBobFabricIndex(), 0x1234, kLocalEndpoint, 3, Clusters::OnOff::Id);
+        EXPECT_EQ(bindingTable.Add(replacement), CHIP_NO_ERROR);
+
+        bool replacementReusedEntry = false;
+        for (auto current = bindingTable.begin(); current != bindingTable.end(); ++current)
+        {
+            if (*current == replacement && current.GetIndex() == originalEntryId)
+            {
+                replacementReusedEntry = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(replacementReusedEntry);
+    };
+
+    BindingDispatchHandle handle;
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.results.size(), 2u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[1]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[1]), CHIP_ERROR_NOT_FOUND);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
 TEST_F(TestBindingHandlerWithManager, DispatchToWildcardGroupBinding)
 {
     ASSERT_EQ(mBindingManager.GetBindingTable().Add(
@@ -747,8 +819,14 @@ public:
     {
         kStatusSuccess,
         kStatusFailure,
+        kWrongStatusEndpoint,
+        kWrongStatusCluster,
+        kWrongStatusCommand,
+        kConflictingStatus,
         kData,
         kWrongDataPath,
+        kWrongDataEndpoint,
+        kWrongDataCluster,
         kChunkedData,
         kNoResponse,
         kTimedInvokeSuccess,
@@ -818,13 +896,38 @@ public:
             return StatusResponse::Send(Protocols::InteractionModel::Status::Failure, ec, false /* aExpectResponse */);
         }
 
+        if (mResponse == Response::kConflictingStatus)
+        {
+            return SendConflictingStatusResponses(ec);
+        }
+
         if (mResponse == Response::kTimedInvokeSuccess || mResponse == Response::kStatusSuccess)
         {
             return SendStatusResponse(ec, Protocols::InteractionModel::Status::Success);
         }
 
+        if (mResponse == Response::kWrongStatusEndpoint)
+        {
+            return SendStatusResponse(ec, Protocols::InteractionModel::Status::Success, mEndpointId + 1, mClusterId,
+                                      mRequestCommandId);
+        }
+
+        if (mResponse == Response::kWrongStatusCluster)
+        {
+            return SendStatusResponse(ec, Protocols::InteractionModel::Status::Success, mEndpointId, mClusterId + 1,
+                                      mRequestCommandId);
+        }
+
+        if (mResponse == Response::kWrongStatusCommand)
+        {
+            return SendStatusResponse(ec, Protocols::InteractionModel::Status::Success, mEndpointId, mClusterId,
+                                      mRequestCommandId + 1);
+        }
+
         const CommandId responseCommandId = mResponse == Response::kWrongDataPath ? mRequestCommandId : mResponseCommandId;
-        return SendDataResponse(ec, responseCommandId, mResponse == Response::kChunkedData);
+        const EndpointId responseEndpoint = mResponse == Response::kWrongDataEndpoint ? mEndpointId + 1 : mEndpointId;
+        const ClusterId responseCluster   = mResponse == Response::kWrongDataCluster ? mClusterId + 1 : mClusterId;
+        return SendDataResponse(ec, responseCommandId, mResponse == Response::kChunkedData, responseEndpoint, responseCluster);
     }
 
     void OnResponseTimeout(Messaging::ExchangeContext * ec) override {}
@@ -842,30 +945,41 @@ public:
     std::function<void()> onStatusResponse;
 
 private:
-    CHIP_ERROR SendStatusResponse(Messaging::ExchangeContext * ec, Protocols::InteractionModel::Status status)
+    CHIP_ERROR SendStatusResponse(Messaging::ExchangeContext * ec, Protocols::InteractionModel::Status status,
+                                  EndpointId endpointId = kInvalidEndpointId)
+    {
+        return SendStatusResponse(ec, status, endpointId == kInvalidEndpointId ? mEndpointId : endpointId, mClusterId,
+                                  mRequestCommandId);
+    }
+
+    CHIP_ERROR SendStatusResponse(Messaging::ExchangeContext * ec, Protocols::InteractionModel::Status status,
+                                  EndpointId endpointId, ClusterId clusterId, CommandId commandId)
     {
         return SendInvokeResponse(
             ec,
-            [this, status](InvokeResponseIB::Builder & invokeResponse) {
+            [status, endpointId, clusterId, commandId](InvokeResponseIB::Builder & invokeResponse) {
                 CommandStatusIB::Builder & commandStatus = invokeResponse.CreateStatus();
                 CommandPathIB::Builder & commandPath     = commandStatus.CreatePath();
                 ReturnErrorOnFailure(
-                    commandPath.EndpointId(mEndpointId).ClusterId(mClusterId).CommandId(mRequestCommandId).EndOfCommandPathIB());
+                    commandPath.EndpointId(endpointId).ClusterId(clusterId).CommandId(commandId).EndOfCommandPathIB());
                 commandStatus.CreateErrorStatus().EncodeStatusIB(StatusIB(status));
                 return commandStatus.EndOfCommandStatusIB();
             },
             false);
     }
 
-    CHIP_ERROR SendDataResponse(Messaging::ExchangeContext * ec, CommandId responseCommandId, bool moreChunkedMessages)
+    CHIP_ERROR SendDataResponse(Messaging::ExchangeContext * ec, CommandId responseCommandId, bool moreChunkedMessages,
+                                EndpointId responseEndpoint, ClusterId responseCluster)
     {
         return SendInvokeResponse(
             ec,
-            [this, responseCommandId](InvokeResponseIB::Builder & invokeResponse) {
+            [responseCommandId, responseEndpoint, responseCluster](InvokeResponseIB::Builder & invokeResponse) {
                 CommandDataIB::Builder & commandData = invokeResponse.CreateCommand();
                 CommandPathIB::Builder & commandPath = commandData.CreatePath();
-                ReturnErrorOnFailure(
-                    commandPath.EndpointId(mEndpointId).ClusterId(mClusterId).CommandId(responseCommandId).EndOfCommandPathIB());
+                ReturnErrorOnFailure(commandPath.EndpointId(responseEndpoint)
+                                         .ClusterId(responseCluster)
+                                         .CommandId(responseCommandId)
+                                         .EndOfCommandPathIB());
 
                 TLV::TLVWriter * writer = commandData.GetWriter();
                 TLV::TLVType fields;
@@ -876,6 +990,35 @@ private:
                 return commandData.EndOfCommandDataIB();
             },
             moreChunkedMessages);
+    }
+
+    CHIP_ERROR SendConflictingStatusResponses(Messaging::ExchangeContext * ec)
+    {
+        System::PacketBufferHandle payload = System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize);
+        VerifyOrReturnError(!payload.IsNull(), CHIP_ERROR_NO_MEMORY);
+        System::PacketBufferTLVWriter writer;
+        writer.Init(std::move(payload));
+
+        InvokeResponseMessage::Builder message;
+        ReturnErrorOnFailure(message.Init(&writer));
+        message.SuppressResponse(false);
+        InvokeResponseIBs::Builder & responses = message.CreateInvokeResponses();
+        for (const Protocols::InteractionModel::Status status :
+             { Protocols::InteractionModel::Status::Failure, Protocols::InteractionModel::Status::Success })
+        {
+            InvokeResponseIB::Builder & response     = responses.CreateInvokeResponse();
+            CommandStatusIB::Builder & commandStatus = response.CreateStatus();
+            CommandPathIB::Builder & commandPath     = commandStatus.CreatePath();
+            ReturnErrorOnFailure(
+                commandPath.EndpointId(mEndpointId).ClusterId(mClusterId).CommandId(mRequestCommandId).EndOfCommandPathIB());
+            commandStatus.CreateErrorStatus().EncodeStatusIB(StatusIB(status));
+            ReturnErrorOnFailure(commandStatus.EndOfCommandStatusIB());
+            ReturnErrorOnFailure(response.EndOfInvokeResponseIB());
+        }
+        ReturnErrorOnFailure(responses.EndOfInvokeResponses());
+        ReturnErrorOnFailure(message.EndOfInvokeResponseMessage());
+        ReturnErrorOnFailure(writer.Finalize(&payload));
+        return ec->SendMessage(Protocols::InteractionModel::MsgType::InvokeCommandResponse, std::move(payload));
     }
 
     CHIP_ERROR SendInvokeResponse(Messaging::ExchangeContext * ec,
@@ -946,6 +1089,79 @@ TEST_F(TestBindingHandlerWithManager, TrackedInvokeReportsPeerStatusResponses)
     EXPECT_FALSE(handle.IsInProgress());
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsStatusResponseFromDifferentEndpoint)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kWrongStatusEndpoint);
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_SCHEMA_MISMATCH);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsStatusResponseFromDifferentCluster)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kWrongStatusCluster);
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_SCHEMA_MISMATCH);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsStatusResponseWithDifferentCommand)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kWrongStatusCommand);
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_SCHEMA_MISMATCH);
+}
+
 TEST_F(TestBindingHandlerWithManager, TrackedInvokeReportsPeerIMErrorStatus)
 {
     PendingResolver resolver;
@@ -1001,6 +1217,62 @@ TEST_F(TestBindingHandlerWithManager, TrackedInvokeDecodesDataResponse)
     EXPECT_FALSE(handle.IsInProgress());
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsDataResponseFromDifferentEndpoint)
+{
+    using TestCommand = Clusters::UnitTesting::Commands::TestSpecific::Type;
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::UnitTesting::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kWrongDataEndpoint, 2,
+                                              Clusters::UnitTesting::Id, TestCommand::GetCommandId(),
+                                              Clusters::UnitTesting::Commands::TestSpecificResponse::Type::GetCommandId());
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, TestCommand{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_SCHEMA_MISMATCH);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsDataResponseFromDifferentCluster)
+{
+    using TestCommand = Clusters::UnitTesting::Commands::TestSpecific::Type;
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::UnitTesting::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kWrongDataCluster, 2,
+                                              Clusters::UnitTesting::Id, TestCommand::GetCommandId(),
+                                              Clusters::UnitTesting::Commands::TestSpecificResponse::Type::GetCommandId());
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, TestCommand{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_SCHEMA_MISMATCH);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+}
+
 TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsMismatchedDataResponsePath)
 {
     using TestCommand = Clusters::UnitTesting::Commands::TestSpecific::Type;
@@ -1030,6 +1302,31 @@ TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsMismatchedDataResponse
     EXPECT_FALSE(handle.IsInProgress());
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsMultipleStatusResponses)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kConflictingStatus);
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_INVALID_TLV_ELEMENT);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+}
+
 TEST_F(TestBindingHandlerWithManager, CancellingTrackedInvokeAfterChunkedResponseKeepsTargetOwned)
 {
     using TestCommand = Clusters::UnitTesting::Commands::TestSpecific::Type;
@@ -1057,6 +1354,45 @@ TEST_F(TestBindingHandlerWithManager, CancellingTrackedInvokeAfterChunkedRespons
     ASSERT_FALSE(handle.IsInProgress());
     EXPECT_TRUE(delegate.results.empty());
     EXPECT_EQ(delegate.allCompleteCount, 0);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeResponseTimeoutAppliesAfterChunkedResponse)
+{
+    System::Clock::Internal::RAIIMockClock clock;
+    using TestCommand = Clusters::UnitTesting::Commands::TestSpecific::Type;
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::UnitTesting::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kChunkedData, 2, Clusters::UnitTesting::Id,
+                                              TestCommand::GetCommandId(),
+                                              Clusters::UnitTesting::Commands::TestSpecificResponse::Type::GetCommandId());
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchOptions options;
+    options.invokeResponseTimeout = System::Clock::Seconds32(1);
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, TestCommand{}, delegate, options), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(responder.invokeRequestCount, 1u);
+    ASSERT_TRUE(handle.IsInProgress());
+    EXPECT_TRUE(delegate.results.empty());
+
+    clock.AdvanceMonotonic(System::Clock::Seconds64(1));
+    DrainAndServiceIO();
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_TIMEOUT);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
 }
 
 TEST_F(TestBindingHandlerWithManager, TrackedInvokeTimesOutWithoutPeerResponse)
@@ -1197,6 +1533,24 @@ TEST_F(TestBindingHandlerWithManager, TrackedTimedInvokeRejectsGroupBinding)
     ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
     EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchRejectsZeroInvokeResponseTimeoutBeforeCallbacks)
+{
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x010E, kLocalEndpoint, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchOptions options;
+    options.invokeResponseTimeout = System::Clock::kZero;
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate, options),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
     EXPECT_FALSE(handle.IsInProgress());
 }
 

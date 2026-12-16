@@ -565,6 +565,7 @@ public:
     void TestCommandInvalidMessage2();
     void TestCommandInvalidMessage3();
     void TestCommandInvalidMessage4();
+    void TestCommandSenderReportsContinuationStatusSendFailure();
     void TestCommandSender_WithSendCommand();
     void TestCommandSender_LargePayloadBufferFitsLargeMessage();
     void TestCommandSender_WithProcessReceivedMsg();
@@ -1127,6 +1128,50 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandInvalidMessage3)
     ExpireSessionBobToAlice();
     EXPECT_SUCCESS(CreateSessionAliceToBob());
     EXPECT_SUCCESS(CreateSessionBobToAlice());
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSenderReportsContinuationStatusSendFailure)
+{
+    mockCommandSenderDelegate.ResetCounter();
+    app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+    auto * exchange = GetExchangeManager().NewContext(GetSessionBobToAlice(), &commandSender);
+    ASSERT_NE(exchange, nullptr);
+    commandSender.mExchangeCtx.Grab(exchange);
+    commandSender.mState = CommandSender::State::AwaitingResponse;
+    exchange->InjectFailure(Messaging::ExchangeContext::InjectedFailureType::kFailOnSend);
+
+    System::PacketBufferHandle msgBuf = System::PacketBufferHandle::New(kMaxSecureSduLengthBytes);
+    ASSERT_FALSE(msgBuf.IsNull());
+    System::PacketBufferTLVWriter writer;
+    writer.Init(std::move(msgBuf));
+    InvokeResponseMessage::Builder message;
+    ASSERT_EQ(message.Init(&writer), CHIP_NO_ERROR);
+    message.SuppressResponse(false);
+    InvokeResponseIBs::Builder & responses   = message.CreateInvokeResponses();
+    InvokeResponseIB::Builder & response     = responses.CreateInvokeResponse();
+    CommandStatusIB::Builder & commandStatus = response.CreateStatus();
+    CommandPathIB::Builder & commandPath     = commandStatus.CreatePath();
+    ASSERT_EQ(
+        commandPath.EndpointId(kTestEndpointId).ClusterId(kTestClusterId).CommandId(kTestCommandIdWithData).EndOfCommandPathIB(),
+        CHIP_NO_ERROR);
+    commandStatus.CreateErrorStatus().EncodeStatusIB(StatusIB(Protocols::InteractionModel::Status::Success));
+    ASSERT_EQ(commandStatus.GetError(), CHIP_NO_ERROR);
+    ASSERT_EQ(commandStatus.EndOfCommandStatusIB(), CHIP_NO_ERROR);
+    ASSERT_EQ(response.EndOfInvokeResponseIB(), CHIP_NO_ERROR);
+    ASSERT_EQ(responses.EndOfInvokeResponses(), CHIP_NO_ERROR);
+    message.MoreChunkedMessages(true);
+    ASSERT_EQ(message.EndOfInvokeResponseMessage(), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Finalize(&msgBuf), CHIP_NO_ERROR);
+
+    PayloadHeader payloadHeader;
+    payloadHeader.SetExchangeID(0);
+    payloadHeader.SetMessageType(Protocols::InteractionModel::MsgType::InvokeCommandResponse);
+
+    EXPECT_EQ(commandSender.OnMessageReceived(exchange, payloadHeader, std::move(msgBuf)), CHIP_ERROR_SENDING_BLOCKED);
+    EXPECT_EQ(mockCommandSenderDelegate.onResponseCalledTimes, 1);
+    EXPECT_EQ(mockCommandSenderDelegate.onErrorCalledTimes, 1);
+    EXPECT_EQ(mockCommandSenderDelegate.mError, CHIP_ERROR_SENDING_BLOCKED);
+    EXPECT_EQ(mockCommandSenderDelegate.onFinalCalledTimes, 1);
 }
 
 // Command Sender sends invoke request, command handler drops invoke response, then test injects malformed status response to

@@ -57,9 +57,8 @@ CHIP_ERROR GetRef(ParserT aParser, Optional<uint16_t> & aRef, bool commandRefReq
 CommandSender::CommandSender(Callback * apCallback, Messaging::ExchangeManager * apExchangeMgr,
                              const OptionalSessionHandleRef & aSession, bool aIsTimedRequest, bool aSuppressResponse,
                              bool aAllowLargePayload) :
-    mExchangeCtx(*this),
-    mCallbackHandle(apCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession), mSuppressResponse(aSuppressResponse),
-    mTimedRequest(aIsTimedRequest), mAllowLargePayload(aAllowLargePayload)
+    mExchangeCtx(*this), mCallbackHandle(apCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession),
+    mSuppressResponse(aSuppressResponse), mTimedRequest(aIsTimedRequest), mAllowLargePayload(aAllowLargePayload)
 {
     assertChipStackLockedByCurrentThread();
 }
@@ -67,8 +66,7 @@ CommandSender::CommandSender(Callback * apCallback, Messaging::ExchangeManager *
 CommandSender::CommandSender(ExtendableCallback * apExtendableCallback, Messaging::ExchangeManager * apExchangeMgr,
                              const OptionalSessionHandleRef & aSession, bool aIsTimedRequest, bool aSuppressResponse,
                              bool aAllowLargePayload) :
-    mExchangeCtx(*this),
-    mCallbackHandle(apExtendableCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession),
+    mExchangeCtx(*this), mCallbackHandle(apExtendableCallback), mpExchangeMgr(apExchangeMgr), mRequestSession(aSession),
     mSuppressResponse(aSuppressResponse), mTimedRequest(aIsTimedRequest), mUseExtendableCallback(true),
     mAllowLargePayload(aAllowLargePayload)
 {
@@ -134,6 +132,7 @@ CHIP_ERROR CommandSender::AllocateBuffer()
 
 CHIP_ERROR CommandSender::SendCommandRequestInternal(const SessionHandle & session, Optional<System::Clock::Timeout> timeout)
 {
+    mResponseTimeoutOverride = timeout.HasValue() ? std::make_optional(timeout.Value()) : std::nullopt;
     ReturnErrorOnFailure(mRequestSession.CheckSession(session));
     VerifyOrReturnError(mState == State::AddedCommand, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(!session->IsGroupSession(), CHIP_ERROR_INVALID_MESSAGE_TYPE);
@@ -287,7 +286,22 @@ CHIP_ERROR CommandSender::OnMessageReceived(Messaging::ExchangeContext * apExcha
         SuccessOrExit(err);
         if (moreChunkedMessages)
         {
-            TEMPORARY_RETURN_IGNORED StatusResponse::Send(Status::Success, apExchangeContext, /*aExpectResponse = */ true);
+            sendStatusResponse = false;
+            if (mResponseTimeoutOverride.has_value())
+            {
+                err = StatusResponse::Send(Status::Success, apExchangeContext, /*aExpectResponse = */ true,
+                                           *mResponseTimeoutOverride);
+            }
+            else
+            {
+                err = StatusResponse::Send(Status::Success, apExchangeContext, /*aExpectResponse = */ true);
+            }
+            if (err != CHIP_NO_ERROR)
+            {
+                OnErrorCallback(err);
+                Close();
+                return err;
+            }
             MoveToState(State::AwaitingResponse);
             return CHIP_NO_ERROR;
         }

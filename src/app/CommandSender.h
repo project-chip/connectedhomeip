@@ -686,6 +686,7 @@ private:
     }
 
     Messaging::ExchangeHolder mExchangeCtx;
+    std::optional<System::Clock::Timeout> mResponseTimeoutOverride;
     CallbackHandle mCallbackHandle;
     Messaging::ExchangeManager * mpExchangeMgr = nullptr;
     InvokeRequestMessage::Builder mInvokeRequestBuilder;

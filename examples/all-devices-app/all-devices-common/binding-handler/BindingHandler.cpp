@@ -66,9 +66,9 @@ class BindingDispatchHandle::TargetOp : public IntrusiveListNodeBase<>,
 public:
     TargetOp(BindingDispatchHandle & handle, const Clusters::Binding::TableEntry & binding, uint8_t bindingEntryId,
              Messaging::ExchangeManager & exchangeManager, const BindingCommand & command, const BindingDispatchOptions & options) :
-        mOwner(&handle),
-        mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
+        mOwner(&handle), mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
         mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, command.IsTimedInvoke()),
+        mCommandClusterId(command.GetClusterId()), mRequestCommandId(command.GetRequestCommandId()),
         mResponseDecoder(command.GetResponseDecoder()), mResponseTimeout(options.invokeResponseTimeout)
     {}
 
@@ -79,7 +79,19 @@ public:
         return command.AddUnicastRequestData(mCommandSender, mBinding.remote);
     }
 
-    CHIP_ERROR Connect(Clusters::Binding::Manager & manager) { return manager.ConnectBinding(mBindingEntryId, mSessionRequest); }
+    CHIP_ERROR Connect(Clusters::Binding::Manager & manager)
+    {
+        auto & bindingTable = manager.GetBindingTable();
+        for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
+        {
+            if (iter.GetIndex() == mBindingEntryId)
+            {
+                VerifyOrReturnError(*iter == mBinding, CHIP_ERROR_NOT_FOUND);
+                return manager.ConnectBinding(mBindingEntryId, mSessionRequest);
+            }
+        }
+        return CHIP_ERROR_NOT_FOUND;
+    }
 
     void Cancel()
     {
@@ -115,6 +127,21 @@ public:
 
     void OnResponse(CommandSender *, const CommandSender::ResponseData & response) override
     {
+        if (mHasResponse)
+        {
+            mMultipleResponses = true;
+            mResult            = BindingTargetResult(CHIP_ERROR_INVALID_TLV_ELEMENT);
+            return;
+        }
+        mHasResponse = true;
+
+        if (response.path.mEndpointId != mBinding.remote || response.path.mClusterId != mCommandClusterId ||
+            (response.data == nullptr && mRequestCommandId.has_value() && response.path.mCommandId != *mRequestCommandId))
+        {
+            mResult = BindingTargetResult(CHIP_ERROR_SCHEMA_MISMATCH);
+            return;
+        }
+
         CHIP_ERROR error = mResponseDecoder(response.path, response.statusIB, response.data);
         if (error != CHIP_NO_ERROR)
         {
@@ -145,7 +172,11 @@ public:
 
     void OnDone(CommandSender *) override
     {
-        if (!mResult.has_value())
+        if (mMultipleResponses)
+        {
+            mResult = BindingTargetResult(CHIP_ERROR_INVALID_TLV_ELEMENT);
+        }
+        else if (!mResult.has_value())
         {
             mResult = BindingTargetResult(CHIP_ERROR_TIMEOUT);
         }
@@ -178,9 +209,13 @@ private:
     uint8_t mBindingEntryId;
     Clusters::Binding::SessionRequest mSessionRequest;
     CommandSender mCommandSender;
+    ClusterId mCommandClusterId;
+    std::optional<CommandId> mRequestCommandId;
     BindingResponseDecoder mResponseDecoder;
     System::Clock::Timeout mResponseTimeout;
     bool mConnectionStarted = false;
+    bool mHasResponse       = false;
+    bool mMultipleResponses = false;
     std::optional<BindingTargetResult> mResult;
 };
 
@@ -385,6 +420,8 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
     VerifyOrReturnError(command != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INCORRECT_STATE,
                         ChipLogError(AppServer, "BindingHandler: Dispatch called before Init"));
+    VerifyOrReturnError(options.invokeResponseTimeout > System::Clock::kZero, CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(AppServer, "BindingHandler: Invoke response timeout must be positive"));
 
     const ClusterId clusterId = command->GetClusterId();
     auto & bindingTable       = mBindingManager->GetBindingTable();

@@ -51,7 +51,7 @@ public:
     /** The result is a local error or a peer's Invoke status. */
     virtual void OnTargetResult(const Clusters::Binding::TableEntry &, const BindingTargetResult &) {}
 
-    /** Called after all targets have reported, including when the dispatch matched no bindings. */
+    /** Called after all targets have reported, including when the dispatch matched no bindings. Cancellation suppresses it. */
     virtual void OnAllComplete() {}
 };
 
@@ -181,7 +181,7 @@ public:
 
     /**
      * Dispatches a command while reporting each target's result through @p delegate.
-     * The caller owns @p handle and must keep @p delegate alive until the handle completes or is cancelled.
+     * The caller owns @p handle and must keep @p delegate alive until OnAllComplete() returns or the handle is cancelled.
      * Dispatch cancels any work already owned by @p handle before starting. Completion callbacks may run
      * synchronously, including before this method returns.
      *
