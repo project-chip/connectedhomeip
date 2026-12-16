@@ -773,7 +773,10 @@ def get_git_revision_hash() -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Build all-devices-app, run conformance tests for device types and generate an HTML report."
+        description="Build all-devices-app, run conformance tests for device types and generate an HTML report.",
+        epilog="Each test run passes --factory-reset to run_python_test.py, which removes all Matter state in /tmp "
+               "(chip*, repl*). Do not run this script next to other Matter apps or tests on the same machine, "
+               "or next to another instance of it: both use the same results directory.",
     )
     parser.add_argument(
         "--test-name",
