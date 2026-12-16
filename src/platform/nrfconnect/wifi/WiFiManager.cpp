@@ -702,7 +702,7 @@ void WiFiManager::Recover(System::Layer *, void *)
 {
     // Prevent scheduling recovery if we are already connected to the wanted network.
     WiFiInfo wifiInfo;
-    const bool isConnected = Instance().mWiFiState == WIFI_STATE_COMPLETED;
+    const bool isConnected  = Instance().mWiFiState == WIFI_STATE_COMPLETED;
     const bool isAssociated = CHIP_NO_ERROR == Instance().GetWiFiInfo(wifiInfo);
     const bool isWantedNetwork =
         isAssociated && Instance().mWantedNetwork.GetSsidSpan().data_equal(ByteSpan(wifiInfo.mSsid, wifiInfo.mSsidLen));
