@@ -245,12 +245,14 @@ class TC_FAN_3_5(MatterTestCommissionedDevice):
         self.print_step("10a", "TH writes to the DUT the SpeedSetting attribute with the value of SpeedMax")
         await self.write_speed_setting(endpoint=endpoint, speed_setting=speed_max)
 
-        await asyncio.sleep(1)
+        await self.poll_until_attributes_in_range(
+            Clusters.FanControl, [(Clusters.FanControl.Attributes.SpeedCurrent, speed_max, speed_max)], timeout_sec=5)
 
         self.print_step("10b", "TH sends Step with Direction Increase, Wrap True, LowestOff omitted from command (default true)")
         await self.send_step_command(endpoint=endpoint, direction=Clusters.Objects.FanControl.Enums.StepDirectionEnum.kIncrease, wrap=True, lowest_off=None)
 
-        await asyncio.sleep(1)
+        await self.poll_until_attributes_in_range(
+            Clusters.FanControl, [(Clusters.FanControl.Attributes.SpeedCurrent, 0, 0)], timeout_sec=5)
 
         self.print_step("10c", "Read from the DUT the SpeedCurrent attribute and check its equal to 0")
         speed_current = await self.read_speed_current(endpoint=endpoint)
