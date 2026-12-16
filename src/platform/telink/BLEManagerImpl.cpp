@@ -65,6 +65,9 @@ extern "C" {
 extern __attribute__((noinline)) int b9x_bt_blc_mac_init(uint8_t * bt_mac);
 #elif defined(CONFIG_BT_TLX)
 extern __attribute__((noinline)) int tlx_bt_blc_mac_init(uint8_t * bt_mac);
+#if defined(CONFIG_IEEE802154_TLX_BLE_COEXIST)
+extern __attribute__((noinline)) void tlx_bt_802154_dual_mode_start(void);
+#endif
 #if defined(CONFIG_CHIP_CONCURRENT_BLE_OFF_AFTER_COMMISSIONING)
 extern void tlx_bt_802154_dual_mode_disable(void);
 extern void tlx_bt_802154_dual_mode_suspend(void);
@@ -309,6 +312,13 @@ CHIP_ERROR BLEManagerImpl::_Init()
         {
             ChipLogError(DeviceLayer, "Failed to start minimal BLE advertisement: %d", err);
         }
+#if defined(CONFIG_BT_TLX)
+        else
+        {
+            tlx_bt_802154_dual_mode_start();
+            ChipLogProgress(DeviceLayer, "BLE/Thread coexistence started");
+        }
+#endif
     }
 
 #if defined(CONFIG_CHIP_CONCURRENT_BLE_OFF_AFTER_COMMISSIONING)
