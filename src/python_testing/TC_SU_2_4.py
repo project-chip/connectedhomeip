@@ -141,7 +141,7 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             discriminator=self.provider_discriminator,
             port=self.provider_port,
             extra_args=['--app-pipe', self.provider_app_pipe, '--app-pipe-out',
-                        self.provider_app_pipe_out, '--delayedApplyActionTimeSec', '60', '--applyUpdateAction', 'awaitNextAction'],
+                        self.provider_app_pipe_out],
             kvs_path=self.provider_kvs_path,
             log_file=self.provider_log,
             timeout=20
@@ -309,11 +309,10 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             last_progress_s1[0] = val
             return True
 
-        # kDelayedOnApply: reaching this state means the download completed and the DUT has already
+        # kApplying: reaching this state means the download is complete and the DUT has already
         # sent ApplyUpdateRequest to the OTA-P (and received an ApplyUpdateResponse).
-        # kDelayedOnApply is only used to provide some time time to poll for data.
         subscription_attr_s1.await_first_value_asserting_no_forbidden(
-            target_value=Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDelayedOnApply,
+            target_value=Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kApplying,
             forbidden_values=set(),
             timeout_sec=self.remaining_test_budget_sec(reserve_sec=60),
             expected_attribute=Clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState,
@@ -325,7 +324,7 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         # A delayedApplyActionTimeSec of 60 secs to cover the poll time.
         # The provider exposes this snapshot via the "GetApplyUpdateRequestStatus" pipe command,
         # which returns UpdateToken and NewVersion under Payload alongside the existing fields.
-        poll_command_timeout_sec = 30
+        poll_command_timeout_sec = 10
         poll_command_interval_sec = 1
         poll_command_deadline = time.time() + poll_command_timeout_sec
         attempt = 0
@@ -377,15 +376,7 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             received_new_version, self.expected_software_version,
             f"NewVersion from ApplyUpdateRequest ({received_new_version}) does not match the expected software version ({self.expected_software_version}).")
 
-        # Wait DUT for kApplying and start updating the DUT after the delay
-        subscription_attr_s1.await_first_value_asserting_no_forbidden(
-            target_value=Clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kApplying,
-            forbidden_values=set(),
-            timeout_sec=self.remaining_test_budget_sec(reserve_sec=60),
-            expected_attribute=Clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState,
-        )
-        logger.info("%s - DUT Applying the software update", step_number_s1)
-        # Cancel subscription as is not needed anymore.
+        # # Cancel subscription as is not needed anymore.
         subscription_attr_s1.cancel()
 
         # Wait DUT go back to kIdle after applying the SoftwareUpdate and reboot.
