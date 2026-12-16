@@ -723,15 +723,15 @@ private:
 
     RequestSession mRequestSession;
 
-    State mState                   = State::Idle;
-    bool mSuppressResponse         = false;
-    bool mTimedRequest             = false;
-    bool mBufferAllocated          = false;
-    bool mBatchCommandsEnabled     = false;
-    bool mUseExtendableCallback    = false;
-    bool mDeliveringCallback      = false;
-    bool mCancellationRequested    = false;
-    bool mAllowLargePayload        = false;
+    State mState                = State::Idle;
+    bool mSuppressResponse      = false;
+    bool mTimedRequest          = false;
+    bool mBufferAllocated       = false;
+    bool mBatchCommandsEnabled  = false;
+    bool mUseExtendableCallback = false;
+    bool mDeliveringCallback    = false;
+    bool mCancellationRequested = false;
+    bool mAllowLargePayload     = false;
     std::optional<InvokeRequestMessage::DelayReportData> mDelayReportData;
 };
 

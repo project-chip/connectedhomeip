@@ -40,8 +40,8 @@
 #include <lib/support/Defer.h>
 #include <lib/support/TestGroupData.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
-#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <lib/support/TypeTraits.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/tests/MessagingContext.h>
 #include <protocols/interaction_model/Constants.h>
 #include <pw_unit_test/framework.h>

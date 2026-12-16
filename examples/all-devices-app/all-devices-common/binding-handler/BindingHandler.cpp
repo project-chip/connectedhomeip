@@ -435,7 +435,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
                         ChipLogError(AppServer, "BindingHandler: Invoke response timeout must be positive"));
 
     // Command hooks and result callbacks may call Shutdown, which clears the member pointers.
-    Clusters::Binding::Manager & bindingManager   = *mBindingManager;
+    Clusters::Binding::Manager & bindingManager  = *mBindingManager;
     Messaging::ExchangeManager & exchangeManager = *mExchangeManager;
 
     const ClusterId clusterId = command->GetClusterId();
@@ -457,8 +457,8 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
 
         if (iter->type == Clusters::Binding::MATTER_UNICAST_BINDING)
         {
-            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), exchangeManager,
-                                                                              *command, options);
+            auto * operation =
+                Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), exchangeManager, *command, options);
             VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
             handle.mActiveOps.PushBack(operation);
         }
