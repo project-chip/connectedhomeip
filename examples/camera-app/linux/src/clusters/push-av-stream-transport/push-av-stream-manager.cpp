@@ -385,24 +385,32 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::SetTransportSt
         }
     }
 
-    bool anyTransportUpdated = false;
+    // A connection without a runtime transport failed restore on boot. The cluster stores the new status for every
+    // connection in the list when this returns Success, so:
+    // - Active: fails for the whole list, before any transport changes, if one connection cannot run.
+    // - Inactive: skips such a connection, which has nothing running, so the cluster can clear a stored Active.
+    if (transportStatus == TransportStatusEnum::kActive)
+    {
+        for (uint16_t connectionID : connectionIDList)
+        {
+            if (mTransportMap.find(connectionID) == mTransportMap.end())
+            {
+                ChipLogError(Camera, "PushAvStreamTransportManager, cannot activate Connection :[%u] without a runtime transport",
+                             connectionID);
+                return Status::Failure;
+            }
+        }
+    }
+
     for (uint16_t connectionID : connectionIDList)
     {
-        if (mTransportMap.find(connectionID) == mTransportMap.end())
+        auto it = mTransportMap.find(connectionID);
+        if (it == mTransportMap.end())
         {
             ChipLogError(Camera, "PushAvStreamTransportManager, no runtime transport for Connection :[%u]", connectionID);
             continue;
         }
-        mTransportMap[connectionID]->SetTransportStatus(transportStatus);
-        anyTransportUpdated = true;
-    }
-
-    // Missing mTransportMap entries are connections that failed restore on boot:
-    // - Inactive: succeed (nothing running to stop) so the cluster can clear Active in storage.
-    // - Active: fail if no transport was started.
-    if (transportStatus == TransportStatusEnum::kActive && !anyTransportUpdated)
-    {
-        return Status::Failure;
+        it->second->SetTransportStatus(transportStatus);
     }
     return Status::Success;
 }
