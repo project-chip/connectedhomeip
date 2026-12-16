@@ -1009,7 +1009,7 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
             LogErrorOnFailure(StopDiscoveryOverDNSSD());
         }
     }
-    mDiscoveryWindowEndedDuringPASE = false;
+    mDiscoveryWindowEndedDuringPASE  = false;
     bool securePairingFailedHeldBack = mSecurePairingFailedHeldBack;
     mSecurePairingFailedHeldBack     = false;
 
