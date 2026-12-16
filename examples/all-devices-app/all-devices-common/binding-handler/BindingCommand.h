@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/GroupId.h>
 #include <messaging/ExchangeMgr.h>
@@ -26,7 +27,17 @@
 #include <variant>
 
 namespace chip {
+namespace TLV {
+class TLVReader;
+}
+
 namespace app {
+
+class CommandSender;
+struct ConcreteCommandPath;
+struct StatusIB;
+
+using BindingResponseDecoder = CHIP_ERROR (*)(const ConcreteCommandPath &, const StatusIB &, ::chip::TLV::TLVReader *);
 
 /**
  * Destination of a unicast binding, resolved once the CASE session to the peer is established.
@@ -82,6 +93,30 @@ public:
      * Sends the command to @p target. Called once per matching binding, on the Matter event loop.
      */
     virtual void Dispatch(const BindingTarget & target) = 0;
+
+    /**
+     * Adds the unicast request to a sender before a CASE session is available.
+     * Tracked dispatch is unsupported unless an implementation overrides this method.
+     */
+    virtual CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const { return CHIP_ERROR_NOT_IMPLEMENTED; }
+
+    virtual bool IsTimedInvoke() const { return false; }
+
+    /**
+     * Returns the decoder used to validate an Invoke response. A null reader represents a StatusIB response.
+     */
+    virtual BindingResponseDecoder GetResponseDecoder() const { return DecodeStatusOnlyResponse; }
+
+    /**
+     * Sends a tracked group target and returns the local send result.
+     */
+    virtual CHIP_ERROR DispatchGroup(const GroupBindingTarget &) { return CHIP_ERROR_NOT_IMPLEMENTED; }
+
+private:
+    static CHIP_ERROR DecodeStatusOnlyResponse(const ConcreteCommandPath &, const StatusIB &, ::chip::TLV::TLVReader * data)
+    {
+        return data == nullptr ? CHIP_NO_ERROR : CHIP_ERROR_NOT_IMPLEMENTED;
+    }
 };
 
 } // namespace app

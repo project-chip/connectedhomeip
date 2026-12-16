@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <app/MessageDef/StatusIB.h>
 #include <binding-handler/BindingCommand.h>
 #include <controller/InvokeInteraction.h>
 #include <lib/core/CHIPError.h>
@@ -25,6 +26,7 @@
 #include <lib/support/logging/CHIPLogging.h>
 
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -56,6 +58,37 @@ public:
     explicit SimpleBindingCommand(CommandType && command) : mCommand(std::move(command)) {}
 
     ClusterId GetClusterId() const override { return CommandType::GetClusterId(); }
+
+    bool IsTimedInvoke() const override { return CommandType::MustUseTimedInvoke(); }
+
+    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
+    {
+        const CommandPathParams path = { endpoint, 0, CommandType::GetClusterId(), CommandType::GetCommandId(),
+                                         CommandPathFlags::kEndpointIdValid };
+        if constexpr (CommandType::MustUseTimedInvoke())
+        {
+            CommandSender::AddRequestDataParameters params(MakeOptional(kTimedInvokeTimeoutMs));
+            return sender.AddRequestData(path, mCommand, params);
+        }
+        else
+        {
+            return sender.AddRequestData(path, mCommand);
+        }
+    }
+
+    BindingResponseDecoder GetResponseDecoder() const override { return DecodeResponse; }
+
+    CHIP_ERROR DispatchGroup(const GroupBindingTarget & group) override
+    {
+        if constexpr (CommandType::MustUseTimedInvoke())
+        {
+            return CHIP_ERROR_INVALID_ARGUMENT;
+        }
+        else
+        {
+            return Controller::InvokeGroupCommandRequest(&group.exchangeManager, group.fabricIndex, group.groupId, mCommand);
+        }
+    }
 
     void Dispatch(const BindingTarget & target) override
     {
@@ -113,6 +146,28 @@ public:
     }
 
 private:
+    static CHIP_ERROR DecodeResponse(const ConcreteCommandPath & path, const StatusIB & status, TLV::TLVReader * data)
+    {
+        using ResponseType = typename CommandType::ResponseType;
+        if (!status.IsSuccess())
+        {
+            return data == nullptr ? CHIP_NO_ERROR : CHIP_ERROR_SCHEMA_MISMATCH;
+        }
+
+        if constexpr (std::is_same_v<ResponseType, DataModel::NullObjectType>)
+        {
+            return data == nullptr ? CHIP_NO_ERROR : CHIP_ERROR_SCHEMA_MISMATCH;
+        }
+        else
+        {
+            VerifyOrReturnError(data != nullptr, CHIP_ERROR_SCHEMA_MISMATCH);
+            VerifyOrReturnError(path.mClusterId == ResponseType::GetClusterId() && path.mCommandId == ResponseType::GetCommandId(),
+                                CHIP_ERROR_SCHEMA_MISMATCH);
+            ResponseType response;
+            return DataModel::Decode(*data, response);
+        }
+    }
+
     CommandType mCommand;
 };
 

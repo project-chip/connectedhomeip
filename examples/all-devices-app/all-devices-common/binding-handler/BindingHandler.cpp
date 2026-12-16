@@ -18,10 +18,307 @@
 
 #include <binding-handler/BindingHandler.h>
 
+#include <app/CommandSender.h>
+#include <lib/support/IntrusiveList.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 namespace chip {
 namespace app {
+
+class BindingDispatchHandle::CallbackScope
+{
+public:
+    explicit CallbackScope(BindingDispatchHandle & handle) : mHandle(&handle), mPrevious(handle.mCallbackScopes)
+    {
+        handle.mCallbackScopes = this;
+    }
+
+    ~CallbackScope()
+    {
+        if (mHandle != nullptr)
+        {
+            VerifyOrDie(mHandle->mCallbackScopes == this);
+            mHandle->mCallbackScopes = mPrevious;
+        }
+    }
+
+    bool WasCancelled() const { return mWasCancelled; }
+    BindingDispatchHandle & GetHandle() const
+    {
+        VerifyOrDie(mHandle != nullptr);
+        return *mHandle;
+    }
+
+private:
+    friend class BindingDispatchHandle;
+
+    BindingDispatchHandle * mHandle;
+    CallbackScope * mPrevious;
+    bool mWasCancelled = false;
+};
+
+class BindingDispatchHandle::TargetOp : public IntrusiveListNodeBase<>,
+                                        public Clusters::Binding::SessionRequest::Delegate,
+                                        public CommandSender::ExtendableCallback
+{
+public:
+    TargetOp(BindingDispatchHandle & handle, const Clusters::Binding::TableEntry & binding, uint8_t bindingEntryId,
+             Messaging::ExchangeManager & exchangeManager, const BindingCommand & command, const BindingDispatchOptions & options) :
+        mOwner(&handle), mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
+        mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, command.IsTimedInvoke()),
+        mResponseDecoder(command.GetResponseDecoder()), mResponseTimeout(options.invokeResponseTimeout)
+    {}
+
+    ~TargetOp() override { mSessionRequest.Cancel(); }
+
+    CHIP_ERROR AddRequestData(const BindingCommand & command)
+    {
+        return command.AddUnicastRequestData(mCommandSender, mBinding.remote);
+    }
+
+    CHIP_ERROR Connect(Clusters::Binding::Manager & manager) { return manager.ConnectBinding(mBindingEntryId, mSessionRequest); }
+
+    void Cancel()
+    {
+        mOwner = nullptr;
+        mSessionRequest.Cancel();
+        Platform::Delete(this);
+    }
+
+    void Fail(CHIP_ERROR error)
+    {
+        Complete(BindingTargetResult(error));
+        Platform::Delete(this);
+    }
+
+    void OnSessionReady(const Clusters::Binding::TableEntry & binding, Messaging::ExchangeManager &,
+                        const SessionHandle & sessionHandle) override
+    {
+        mBinding         = binding;
+        CHIP_ERROR error = mCommandSender.SendCommandRequest(sessionHandle, MakeOptional(mResponseTimeout));
+        if (error != CHIP_NO_ERROR)
+        {
+            Complete(BindingTargetResult(error));
+            Platform::Delete(this);
+        }
+    }
+
+    void OnSessionFailure(const Clusters::Binding::TableEntry & binding, CHIP_ERROR error) override
+    {
+        mBinding = binding;
+        Complete(BindingTargetResult(error));
+        Platform::Delete(this);
+    }
+
+    void OnResponse(CommandSender *, const CommandSender::ResponseData & response) override
+    {
+        CHIP_ERROR error = mResponseDecoder(response.path, response.statusIB, response.data);
+        if (error != CHIP_NO_ERROR)
+        {
+            Complete(BindingTargetResult(error));
+        }
+        else
+        {
+            Complete(BindingTargetResult(response.statusIB));
+        }
+    }
+
+    void OnNoResponse(CommandSender *, const CommandSender::NoResponseData &) override
+    {
+        Complete(BindingTargetResult(CHIP_ERROR_TIMEOUT));
+    }
+
+    void OnError(const CommandSender *, const CommandSender::ErrorData & error) override
+    {
+        if (error.error.IsIMStatus())
+        {
+            Complete(BindingTargetResult(StatusIB(error.error)));
+        }
+        else
+        {
+            Complete(BindingTargetResult(error.error));
+        }
+    }
+
+    void OnDone(CommandSender *) override
+    {
+        if (!mResultReported)
+        {
+            Complete(BindingTargetResult(CHIP_ERROR_TIMEOUT));
+        }
+        Platform::Delete(this);
+    }
+
+private:
+    friend class BindingDispatchHandle;
+    friend class BindingHandler;
+
+    void Complete(const BindingTargetResult & result)
+    {
+        if (mResultReported)
+        {
+            return;
+        }
+        mResultReported = true;
+        if (mOwner != nullptr)
+        {
+            mOwner->CompleteTarget(*this, mBinding, result);
+        }
+    }
+
+    BindingDispatchHandle * mOwner;
+    Clusters::Binding::TableEntry mBinding;
+    uint8_t mBindingEntryId;
+    Clusters::Binding::SessionRequest mSessionRequest;
+    CommandSender mCommandSender;
+    BindingResponseDecoder mResponseDecoder;
+    System::Clock::Timeout mResponseTimeout;
+    bool mConnectionStarted = false;
+    bool mResultReported    = false;
+};
+
+class BindingDispatchHandle::GroupOp : public IntrusiveListNodeBase<>
+{
+public:
+    explicit GroupOp(const Clusters::Binding::TableEntry & binding) : mBinding(binding) {}
+
+private:
+    friend class BindingHandler;
+
+    Clusters::Binding::TableEntry mBinding;
+};
+
+BindingDispatchHandle::~BindingDispatchHandle()
+{
+    Cancel();
+}
+
+BindingDispatchHandle::BindingDispatchHandle(BindingDispatchHandle && other) noexcept
+{
+    MoveFrom(other);
+}
+
+BindingDispatchHandle & BindingDispatchHandle::operator=(BindingDispatchHandle && other) noexcept
+{
+    if (this != &other)
+    {
+        Cancel();
+        MoveFrom(other);
+    }
+    return *this;
+}
+
+void BindingDispatchHandle::CancelCallbackScopes()
+{
+    CallbackScope * scope = mCallbackScopes;
+    mCallbackScopes       = nullptr;
+    while (scope != nullptr)
+    {
+        CallbackScope * previous = scope->mPrevious;
+        scope->mWasCancelled     = true;
+        scope->mHandle           = nullptr;
+        scope                    = previous;
+    }
+}
+
+void BindingDispatchHandle::Cancel()
+{
+    CancelCallbackScopes();
+    mDelegate     = nullptr;
+    mPendingCount = 0;
+    while (!mActiveOps.Empty())
+    {
+        TargetOp * operation = static_cast<TargetOp *>(&*mActiveOps.begin());
+        mActiveOps.Remove(operation);
+        operation->Cancel();
+    }
+    while (!mGroupOps.Empty())
+    {
+        GroupOp * operation = static_cast<GroupOp *>(&*mGroupOps.begin());
+        mGroupOps.Remove(operation);
+        Platform::Delete(operation);
+    }
+}
+
+void BindingDispatchHandle::Begin(BindingDispatchDelegate & delegate, size_t pendingCount)
+{
+    mDelegate     = &delegate;
+    mPendingCount = pendingCount;
+}
+
+void BindingDispatchHandle::MoveFrom(BindingDispatchHandle & other)
+{
+    mDelegate             = other.mDelegate;
+    mPendingCount         = other.mPendingCount;
+    mActiveOps            = std::move(other.mActiveOps);
+    mGroupOps             = std::move(other.mGroupOps);
+    mCallbackScopes       = other.mCallbackScopes;
+    other.mDelegate       = nullptr;
+    other.mPendingCount   = 0;
+    other.mCallbackScopes = nullptr;
+    for (CallbackScope * scope = mCallbackScopes; scope != nullptr; scope = scope->mPrevious)
+    {
+        scope->mHandle = this;
+    }
+    for (IntrusiveListNodeBase<> & node : mActiveOps)
+    {
+        static_cast<TargetOp &>(node).mOwner = this;
+    }
+}
+
+void BindingDispatchHandle::CompleteTarget(TargetOp & operation, const Clusters::Binding::TableEntry & binding,
+                                           const BindingTargetResult & result)
+{
+    VerifyOrDie(mDelegate != nullptr && mPendingCount > 0 && mActiveOps.Contains(&operation));
+    mActiveOps.Remove(&operation);
+    operation.mOwner = nullptr;
+    --mPendingCount;
+
+    BindingDispatchDelegate * delegate = mDelegate;
+    const bool allComplete             = mPendingCount == 0;
+    if (allComplete)
+    {
+        mDelegate = nullptr;
+    }
+
+    CallbackScope callbackScope(*this);
+    delegate->OnTargetResult(binding, result);
+    if (allComplete && !callbackScope.WasCancelled())
+    {
+        delegate->OnAllComplete();
+    }
+}
+
+void BindingDispatchHandle::CompleteSynchronousTarget(const Clusters::Binding::TableEntry & binding,
+                                                      const BindingTargetResult & result)
+{
+    VerifyOrDie(mDelegate != nullptr && mPendingCount > 0);
+    --mPendingCount;
+
+    BindingDispatchDelegate * delegate = mDelegate;
+    const bool allComplete             = mPendingCount == 0;
+    if (allComplete)
+    {
+        mDelegate = nullptr;
+    }
+
+    CallbackScope callbackScope(*this);
+    delegate->OnTargetResult(binding, result);
+    if (allComplete && !callbackScope.WasCancelled())
+    {
+        delegate->OnAllComplete();
+    }
+}
+
+void BindingDispatchHandle::CompleteEmptyDispatch()
+{
+    VerifyOrDie(mDelegate != nullptr && mPendingCount == 0);
+    BindingDispatchDelegate * delegate = mDelegate;
+    mDelegate                          = nullptr;
+
+    CallbackScope callbackScope(*this);
+    delegate->OnAllComplete();
+}
 
 // Binding::Manager callbacks carry no handler state, so the context carries the group exchange manager
 // along with the command.
@@ -78,6 +375,128 @@ CHIP_ERROR BindingHandler::Dispatch(EndpointId localEndpointId, Platform::Unique
         ReleaseContext(context);
     }
     return err;
+}
+
+CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId localEndpointId,
+                                    Platform::UniquePtr<BindingCommand> command, BindingDispatchDelegate & delegate,
+                                    const BindingDispatchOptions & options)
+{
+    handle.Cancel();
+    VerifyOrReturnError(command != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INCORRECT_STATE,
+                        ChipLogError(AppServer, "BindingHandler: Dispatch called before Init"));
+
+    const ClusterId clusterId = command->GetClusterId();
+    auto & bindingTable       = mBindingManager->GetBindingTable();
+    auto matches              = [=](const Clusters::Binding::TableEntry & binding) {
+        return binding.local == localEndpointId && binding.clusterId.value_or(clusterId) == clusterId;
+    };
+
+    size_t targetCount = 0;
+    for (const Clusters::Binding::TableEntry & binding : bindingTable)
+    {
+        if (matches(binding))
+        {
+            ++targetCount;
+        }
+    }
+
+    handle.Begin(delegate, targetCount);
+    BindingDispatchHandle::CallbackScope dispatchScope(handle);
+    if (targetCount == 0)
+    {
+        handle.CompleteEmptyDispatch();
+        return CHIP_NO_ERROR;
+    }
+
+    for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
+    {
+        if (!matches(*iter))
+        {
+            continue;
+        }
+
+        if (iter->type == Clusters::Binding::MATTER_UNICAST_BINDING)
+        {
+            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), *mExchangeManager,
+                                                                              *command, options);
+            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
+            CHIP_ERROR error = operation->AddRequestData(*command);
+            if (error != CHIP_NO_ERROR)
+            {
+                Platform::Delete(operation);
+                handle.Cancel();
+                return error;
+            }
+            handle.mActiveOps.PushBack(operation);
+        }
+        else if (iter->type == Clusters::Binding::MATTER_MULTICAST_BINDING)
+        {
+            auto * operation = Platform::New<BindingDispatchHandle::GroupOp>(*iter);
+            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
+            handle.mGroupOps.PushBack(operation);
+        }
+    }
+
+    while (!dispatchScope.WasCancelled())
+    {
+        BindingDispatchHandle & activeHandle = dispatchScope.GetHandle();
+        if (activeHandle.mGroupOps.Empty())
+        {
+            break;
+        }
+
+        auto * operation = static_cast<BindingDispatchHandle::GroupOp *>(&*activeHandle.mGroupOps.begin());
+        activeHandle.mGroupOps.Remove(operation);
+        const Clusters::Binding::TableEntry binding = operation->mBinding;
+        const GroupBindingTarget target{ .exchangeManager = *mExchangeManager,
+                                         .fabricIndex     = binding.fabricIndex,
+                                         .groupId         = binding.groupId };
+        CHIP_ERROR error = command->DispatchGroup(target);
+        Platform::Delete(operation);
+        if (dispatchScope.WasCancelled())
+        {
+            return CHIP_NO_ERROR;
+        }
+        dispatchScope.GetHandle().CompleteSynchronousTarget(binding, BindingTargetResult(error));
+        if (!dispatchScope.WasCancelled() && !IsInitialized())
+        {
+            dispatchScope.GetHandle().Cancel();
+            return CHIP_NO_ERROR;
+        }
+    }
+
+    while (!dispatchScope.WasCancelled())
+    {
+        BindingDispatchHandle & activeHandle        = dispatchScope.GetHandle();
+        BindingDispatchHandle::TargetOp * operation = nullptr;
+        for (IntrusiveListNodeBase<> & node : activeHandle.mActiveOps)
+        {
+            auto & candidate = static_cast<BindingDispatchHandle::TargetOp &>(node);
+            if (!candidate.mConnectionStarted)
+            {
+                candidate.mConnectionStarted = true;
+                operation                    = &candidate;
+                break;
+            }
+        }
+        if (operation == nullptr)
+        {
+            break;
+        }
+
+        CHIP_ERROR error = operation->Connect(*mBindingManager);
+        if (error != CHIP_NO_ERROR)
+        {
+            operation->Fail(error);
+        }
+        if (!dispatchScope.WasCancelled() && !IsInitialized())
+        {
+            dispatchScope.GetHandle().Cancel();
+            return CHIP_NO_ERROR;
+        }
+    }
+    return CHIP_NO_ERROR;
 }
 
 void BindingHandler::HandleBoundDeviceChanged(const Clusters::Binding::TableEntry & binding, OperationalDeviceProxy * peer_device,

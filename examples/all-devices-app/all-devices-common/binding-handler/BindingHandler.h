@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <app/MessageDef/StatusIB.h>
 #include <app/clusters/bindings/BindingManager.h>
 #include <binding-handler/BindingCommand.h>
 #include <binding-handler/SimpleBindingCommand.h>
@@ -25,12 +26,82 @@
 #include <lib/core/DataModelTypes.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/IntrusiveList.h>
 #include <messaging/ExchangeMgr.h>
+#include <system/SystemClock.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <utility>
+#include <variant>
 
 namespace chip {
 namespace app {
+
+using BindingTargetResult = std::variant<CHIP_ERROR, StatusIB>;
+
+/**
+ * Receives one completion per binding target, then one completion for the whole dispatch unless cancelled.
+ */
+class BindingDispatchDelegate
+{
+public:
+    virtual ~BindingDispatchDelegate() = default;
+
+    /** The result is a local error or a peer's Invoke status. */
+    virtual void OnTargetResult(const Clusters::Binding::TableEntry &, const BindingTargetResult &) {}
+
+    /** Called after all targets have reported, including when the dispatch matched no bindings. */
+    virtual void OnAllComplete() {}
+};
+
+/** Invoke response timeout for each unicast target. */
+struct BindingDispatchOptions
+{
+    System::Clock::Timeout invokeResponseTimeout = System::Clock::Seconds32(30);
+};
+
+class BindingHandler;
+
+/**
+ * RAII owner for a tracked dispatch. Moving the handle transfers pending work. Cancel or destruction suppresses
+ * callbacks and cancels outstanding CASE requests and Invokes.
+ */
+class BindingDispatchHandle
+{
+public:
+    BindingDispatchHandle() = default;
+    ~BindingDispatchHandle();
+
+    BindingDispatchHandle(const BindingDispatchHandle &)             = delete;
+    BindingDispatchHandle & operator=(const BindingDispatchHandle &) = delete;
+    BindingDispatchHandle(BindingDispatchHandle && other) noexcept;
+    BindingDispatchHandle & operator=(BindingDispatchHandle && other) noexcept;
+
+    void Cancel();
+    bool IsInProgress() const { return mPendingCount > 0; }
+    size_t PendingCount() const { return mPendingCount; }
+
+private:
+    friend class BindingHandler;
+
+    class TargetOp;
+    class GroupOp;
+    class CallbackScope;
+
+    void Begin(BindingDispatchDelegate & delegate, size_t pendingCount);
+    void CompleteTarget(TargetOp & operation, const Clusters::Binding::TableEntry & binding, const BindingTargetResult & result);
+    void CompleteSynchronousTarget(const Clusters::Binding::TableEntry & binding, const BindingTargetResult & result);
+    void CompleteEmptyDispatch();
+    void MoveFrom(BindingDispatchHandle & other);
+    void CancelCallbackScopes();
+
+    IntrusiveList<IntrusiveListNodeBase<>> mActiveOps;
+    IntrusiveList<IntrusiveListNodeBase<>> mGroupOps;
+    BindingDispatchDelegate * mDelegate = nullptr;
+    CallbackScope * mCallbackScopes     = nullptr;
+    size_t mPendingCount                = 0;
+};
 
 /**
  * Sends commands to the peers bound to a local endpoint, through a Clusters::Binding::Manager.
@@ -101,6 +172,18 @@ public:
     CHIP_ERROR Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command);
 
     /**
+     * Dispatches a command while reporting each target's result through @p delegate.
+     * The caller owns @p handle and must keep @p delegate alive until the handle completes or is cancelled.
+     * Dispatch cancels any work already owned by @p handle before starting. Completion callbacks may run
+     * synchronously, including before this method returns.
+     *
+     * On error, the handle remains inactive and no callbacks run. A command that cannot provide the tracked
+     * unicast encoding interface fails before any target is sent.
+     */
+    CHIP_ERROR Dispatch(BindingDispatchHandle & handle, EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command,
+                        BindingDispatchDelegate & delegate, const BindingDispatchOptions & options = {});
+
+    /**
      * Wraps a standard cluster command struct in a SimpleBindingCommand and calls Dispatch.
      * Same contract as Dispatch.
      */
@@ -110,6 +193,16 @@ public:
         Platform::UniquePtr<BindingCommand> command(Platform::New<SimpleBindingCommand<CommandType>>(commandPayload));
         VerifyOrReturnError(command != nullptr, CHIP_ERROR_NO_MEMORY);
         return Dispatch(localEndpointId, std::move(command));
+    }
+
+    template <typename CommandType>
+    CHIP_ERROR DispatchSimple(BindingDispatchHandle & handle, EndpointId localEndpointId, const CommandType & commandPayload,
+                              BindingDispatchDelegate & delegate, const BindingDispatchOptions & options = {})
+    {
+        handle.Cancel();
+        Platform::UniquePtr<BindingCommand> command(Platform::New<SimpleBindingCommand<CommandType>>(commandPayload));
+        VerifyOrReturnError(command != nullptr, CHIP_ERROR_NO_MEMORY);
+        return Dispatch(handle, localEndpointId, std::move(command), delegate, options);
     }
 
 private:

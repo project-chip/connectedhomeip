@@ -32,6 +32,7 @@
 #include <clusters/OnOff/Ids.h>
 #include <credentials/GroupDataProviderImpl.h>
 #include <crypto/DefaultSessionKeystore.h>
+#include <lib/dnssd/Resolver.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/Defer.h>
 #include <lib/support/TestGroupData.h>
@@ -41,7 +42,10 @@
 #include <protocols/interaction_model/Constants.h>
 #include <pw_unit_test/framework.h>
 
+#include <functional>
+#include <memory>
 #include <optional>
+#include <vector>
 
 using namespace chip;
 using namespace chip::app;
@@ -62,6 +66,29 @@ struct DispatchRecord
     FabricIndex fabricIndex                      = kUndefinedFabricIndex;
     GroupId groupId                              = 0;
     Messaging::ExchangeManager * exchangeManager = nullptr;
+};
+
+class PendingResolver : public Dnssd::Resolver
+{
+public:
+    PendingResolver() : mPrevious(Dnssd::Resolver::Instance()) { Dnssd::Resolver::SetInstance(*this); }
+    ~PendingResolver() override { Dnssd::Resolver::SetInstance(mPrevious); }
+
+    CHIP_ERROR Init(Inet::EndPointManager<Inet::UDPEndPoint> *) override { return CHIP_NO_ERROR; }
+    bool IsInitialized() override { return true; }
+    void Shutdown() override {}
+    void SetOperationalDelegate(Dnssd::OperationalResolveDelegate *) override {}
+    CHIP_ERROR ResolveNodeId(const PeerId &) override { return CHIP_NO_ERROR; }
+    void NodeIdResolutionNoLongerNeeded(const PeerId &) override {}
+    CHIP_ERROR StartDiscovery(Dnssd::DiscoveryType, Dnssd::DiscoveryFilter, Dnssd::DiscoveryContext &) override
+    {
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
+    CHIP_ERROR StopDiscovery(Dnssd::DiscoveryContext &) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+    CHIP_ERROR ReconfirmRecord(const char *, Inet::IPAddress, Inet::InterfaceId) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+
+private:
+    Dnssd::Resolver & mPrevious;
 };
 
 class TestCustomCommand : public BindingCommand
@@ -93,9 +120,34 @@ public:
         }
     }
 
+    CHIP_ERROR DispatchGroup(const GroupBindingTarget & target) override
+    {
+        Dispatch(BindingTarget(target));
+        return CHIP_NO_ERROR;
+    }
+
 private:
     int & mDestructorCount;
     DispatchRecord * mRecord = nullptr;
+};
+
+class TestBindingDispatchDelegate : public BindingDispatchDelegate
+{
+public:
+    void OnTargetResult(const Clusters::Binding::TableEntry &, const BindingTargetResult & result) override
+    {
+        results.push_back(result);
+        if (onTargetResult)
+        {
+            onTargetResult();
+        }
+    }
+
+    void OnAllComplete() override { allCompleteCount++; }
+
+    std::vector<BindingTargetResult> results;
+    std::function<void()> onTargetResult;
+    int allCompleteCount = 0;
 };
 
 template <typename... Args>
@@ -274,6 +326,82 @@ TEST_F(TestBindingHandlerWithManager, DispatchToGroupBindingPassesGroupTargetAnd
     EXPECT_EQ(destructorCount, 1);
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchCompletesForNoTargets)
+{
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    int destructorCount = 0;
+
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, MakeTestCommand(destructorCount), delegate), CHIP_NO_ERROR);
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+    EXPECT_EQ(destructorCount, 1);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedGroupDispatchReportsLocalResult)
+{
+    constexpr GroupId kGroupId = 0x0107;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), kGroupId, kLocalEndpoint, kTestClusterId)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    int destructorCount = 0;
+    DispatchRecord record;
+
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, MakeTestCommand(destructorCount, &record), delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_NO_ERROR);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+    EXPECT_EQ(record.count, 1);
+    EXPECT_EQ(destructorCount, 1);
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedSimpleGroupDispatchReportsSendFailure)
+{
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x010C, kLocalEndpoint, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_NE(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_NO_ERROR);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchPreflightsUnicastBeforeSendingGroups)
+{
+    constexpr FabricIndex kUnknownFabricIndex = 200;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0108, kLocalEndpoint, kTestClusterId)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  kUnknownFabricIndex, 0x1234, kLocalEndpoint, 2 /* remote */, kTestClusterId)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    int destructorCount = 0;
+    DispatchRecord record;
+
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, MakeTestCommand(destructorCount, &record), delegate),
+              CHIP_ERROR_NOT_IMPLEMENTED);
+    EXPECT_EQ(record.count, 0);
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_FALSE(handle.IsInProgress());
+    EXPECT_EQ(destructorCount, 1);
+}
+
 TEST_F(TestBindingHandlerWithManager, DispatchToWildcardGroupBinding)
 {
     ASSERT_EQ(mBindingManager.GetBindingTable().Add(
@@ -382,6 +510,186 @@ TEST_F(TestBindingHandlerWithManager, PendingCommandIsReleasedAfterShutdown)
     EXPECT_EQ(destructorCount, 1);
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchCanMoveHandleDuringGroupCompletion)
+{
+    PendingResolver resolver;
+    constexpr NodeId kPeerNodeId = 0x1234;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), kPeerNodeId, kLocalEndpoint, 2 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0109, kLocalEndpoint, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchHandle source;
+    BindingDispatchHandle destination;
+    TestBindingDispatchDelegate delegate;
+    bool didMove            = false;
+    delegate.onTargetResult = [&] {
+        if (!didMove)
+        {
+            destination = std::move(source);
+            didMove     = true;
+        }
+    };
+    EXPECT_EQ(mHandler.DispatchSimple(source, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    EXPECT_FALSE(source.IsInProgress());
+    ASSERT_TRUE(destination.IsInProgress());
+    ASSERT_EQ(delegate.results.size(), 1u);
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.results.size(), 2u);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(destination.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, MovingTrackedHandleTransfersPendingCaseRequest)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint, 2 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
+
+    BindingDispatchHandle source;
+    BindingDispatchHandle destination;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.DispatchSimple(source, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_TRUE(source.IsInProgress());
+
+    destination = std::move(source);
+    EXPECT_FALSE(source.IsInProgress());
+    ASSERT_TRUE(destination.IsInProgress());
+
+    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.results.size(), 1u);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(destination.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchCancelFromResultCallbackSuppressesRemainingResults)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), 0x1234, kLocalEndpoint, 2 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), 0x5678, kLocalEndpoint, 3 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    delegate.onTargetResult = [&] { handle.Cancel(); };
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+
+    ASSERT_TRUE(handle.IsInProgress());
+    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
+    EXPECT_EQ(delegate.results.size(), 1u);
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedHandleCancellationSuppressesCaseFailure)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint, 2 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_TRUE(handle.IsInProgress());
+
+    handle.Cancel();
+    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, DestroyingTrackedHandleCancelsCaseRequestWithoutCallback)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kLocalEndpoint, 2 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    TestBindingDispatchDelegate delegate;
+    auto handle = std::make_unique<BindingDispatchHandle>();
+    EXPECT_EQ(mHandler.DispatchSimple(*handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_TRUE(handle->IsInProgress());
+
+    handle.reset();
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+}
+
+TEST_F(TestBindingHandlerWithManager, BindingRemovalCompletesOnlyMatchingTrackedTarget)
+{
+    PendingResolver resolver;
+    constexpr NodeId kFirstPeerNodeId  = 0x1234;
+    constexpr NodeId kSecondPeerNodeId = 0x5678;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), kFirstPeerNodeId, kLocalEndpoint, 2 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), kSecondPeerNodeId, kLocalEndpoint, 3 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    uint8_t firstBindingIndex  = UINT8_MAX;
+    uint8_t secondBindingIndex = UINT8_MAX;
+    for (auto iter = mBindingManager.GetBindingTable().begin(); iter != mBindingManager.GetBindingTable().end(); ++iter)
+    {
+        if (iter->nodeId == kFirstPeerNodeId)
+        {
+            firstBindingIndex = iter.GetIndex();
+        }
+        else if (iter->nodeId == kSecondPeerNodeId)
+        {
+            secondBindingIndex = iter.GetIndex();
+        }
+    }
+    ASSERT_NE(firstBindingIndex, UINT8_MAX);
+    ASSERT_NE(secondBindingIndex, UINT8_MAX);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_TRUE(handle.IsInProgress());
+
+    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(firstBindingIndex), CHIP_NO_ERROR);
+    EXPECT_EQ(delegate.results.size(), 1u);
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_TRUE(handle.IsInProgress());
+
+    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(secondBindingIndex), CHIP_NO_ERROR);
+    EXPECT_EQ(delegate.results.size(), 2u);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, DestroyingTrackedHandleInCallbackCancelsRemainingTargets)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x010A, kLocalEndpoint, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  GetBobFabricIndex(), 0x1234, kLocalEndpoint, 2 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    TestBindingDispatchDelegate delegate;
+    auto handle             = std::make_unique<BindingDispatchHandle>();
+    delegate.onTargetResult = [&] { handle.reset(); };
+    EXPECT_EQ(mHandler.DispatchSimple(*handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.results.size(), 1u);
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_EQ(handle, nullptr);
+}
+
 TEST_F(TestBindingHandlerWithManager, SimpleCommandSendsToGroupTarget)
 {
     // No group keys are provisioned, so each send fails and is logged; the calls must still return normally.
@@ -432,6 +740,44 @@ public:
 
     std::optional<uint8_t> firstMessageType;
 };
+
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchReportsSynchronousCaseFailure)
+{
+    constexpr FabricIndex kUnknownFabricIndex = 200;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  kUnknownFabricIndex, 0x1234, kLocalEndpoint, 1 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_NE(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_NO_ERROR);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedHandleCancellationDuringGroupCallbackSuppressesUnicast)
+{
+    constexpr FabricIndex kUnknownFabricIndex = 200;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x010B, kLocalEndpoint, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  kUnknownFabricIndex, 0x1234, kLocalEndpoint, 1 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    delegate.onTargetResult = [&] { handle.Cancel(); };
+    EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+
+    EXPECT_EQ(delegate.results.size(), 1u);
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_FALSE(handle.IsInProgress());
+}
 
 TEST_F(TestBindingHandlerWithManager, TimedSimpleCommandSendsTimedRequestToUnicastTarget)
 {
