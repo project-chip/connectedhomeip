@@ -44,6 +44,9 @@
 #include <protocols/echo/Echo.h>
 #include <protocols/secure_channel/MessageCounterManager.h>
 #include <protocols/secure_channel/PASESession.h>
+#if !CHIP_SYSTEM_CONFIG_POOL_USE_HEAP
+#include <system/RAIIMockClock.h>
+#endif // !CHIP_SYSTEM_CONFIG_POOL_USE_HEAP
 #include <transport/MessageStats.h>
 #include <transport/SessionManager.h>
 #include <transport/TransportMgr.h>
@@ -1485,25 +1488,68 @@ TEST_F(TestSessionManager, UnauthenticatedSessionTableEvictionLifecycle)
 
     Optional<SessionHandle> secondSession = sessionTable.AllocInitiator(kEphNode2, peer, GetDefaultMRPConfig());
     ASSERT_TRUE(secondSession.HasValue());
+    EXPECT_EQ(sessionTable.GetAllocatedSessionCount(), 2u);
 
     // Mark the first session for eviction while two stack SessionHandles still reference it.
+    dispatchHandle.Value()->AsUnauthenticatedSession()->MarkForEviction();
+    // Repeated MarkForEviction() is idempotent.
     dispatchHandle.Value()->AsUnauthenticatedSession()->MarkForEviction();
     EXPECT_FALSE(holder);
     EXPECT_FALSE(dispatchHandle.Value()->IsActiveSession());
     EXPECT_TRUE(dispatchHandle.Value()->AsUnauthenticatedSession()->IsMarkedForEviction());
     EXPECT_FALSE(sessionTable.FindInitiator(kEphNode1, peer).HasValue());
 
+    SessionHolder rejectedHolder;
+    EXPECT_FALSE(rejectedHolder.Grab(dispatchHandle.Value()));
+    EXPECT_FALSE(rejectedHolder);
+
     // Releasing the first stack handle must not destroy the entry while extraStackHandle still holds a reference.
     sessionTable.ReleaseHandleAndEvictIfMarked(dispatchHandle);
     EXPECT_FALSE(dispatchHandle.HasValue());
     EXPECT_EQ(extraStackHandle.Value()->AsUnauthenticatedSession()->GetReferenceCount(), 1u);
+    EXPECT_EQ(sessionTable.GetAllocatedSessionCount(), 2u);
 
     // Releasing the final stack handle reclaims the entry immediately (including on static pools).
     sessionTable.ReleaseHandleAndEvictIfMarked(extraStackHandle);
     EXPECT_FALSE(extraStackHandle.HasValue());
+    EXPECT_EQ(sessionTable.GetAllocatedSessionCount(), 1u);
 
     Optional<SessionHandle> thirdSession = sessionTable.AllocInitiator(kEphNode3, peer, GetDefaultMRPConfig());
     EXPECT_TRUE(thirdSession.HasValue());
+    EXPECT_EQ(sessionTable.GetAllocatedSessionCount(), 2u);
+
+#if !CHIP_SYSTEM_CONFIG_POOL_USE_HEAP
+    // On static pools, if an extra handle is dropped via plain ClearValue() (leaving a refcount-0
+    // marked-for-eviction entry cached), AllocInitiator must still prefer evicting that newer
+    // marked entry over an older unmarked refcount-0 entry.
+    {
+        System::Clock::Internal::RAIIMockClock mockClock;
+        mockClock.SetMonotonic(System::Clock::Milliseconds64(1000));
+
+        Transport::UnauthenticatedSessionTable<2> staticTable;
+        Optional<SessionHandle> olderUnmarked = staticTable.AllocInitiator(kEphNode1, peer, GetDefaultMRPConfig());
+        ASSERT_TRUE(olderUnmarked.HasValue());
+
+        mockClock.SetMonotonic(System::Clock::Milliseconds64(2000));
+        Optional<SessionHandle> newerMarked = staticTable.AllocInitiator(kEphNode2, peer, GetDefaultMRPConfig());
+        ASSERT_TRUE(newerMarked.HasValue());
+        Optional<SessionHandle> newerExtraHandle = staticTable.FindInitiator(kEphNode2, peer);
+        ASSERT_TRUE(newerExtraHandle.HasValue());
+        EXPECT_LT(olderUnmarked.Value()->AsUnauthenticatedSession()->GetLastActivityTime(),
+                  newerMarked.Value()->AsUnauthenticatedSession()->GetLastActivityTime());
+
+        newerMarked.Value()->AsUnauthenticatedSession()->MarkForEviction();
+        olderUnmarked.ClearValue();
+        staticTable.ReleaseHandleAndEvictIfMarked(newerMarked);
+        newerExtraHandle.ClearValue();
+        EXPECT_EQ(staticTable.GetAllocatedSessionCount(), 2u);
+
+        Optional<SessionHandle> replacement = staticTable.AllocInitiator(kEphNode3, peer, GetDefaultMRPConfig());
+        EXPECT_TRUE(replacement.HasValue());
+        EXPECT_EQ(staticTable.GetAllocatedSessionCount(), 2u);
+        EXPECT_TRUE(staticTable.FindInitiator(kEphNode1, peer).HasValue());
+    }
+#endif // !CHIP_SYSTEM_CONFIG_POOL_USE_HEAP
 }
 
 } // namespace

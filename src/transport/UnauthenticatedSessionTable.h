@@ -90,6 +90,10 @@ public:
             return;
         }
         mMarkedForEviction = true;
+#if INET_CONFIG_ENABLE_TCP_ENDPOINT
+        [[maybe_unused]] SessionHandle self(*this);
+        ReleaseTCPConnection();
+#endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
         NotifySessionReleased();
     }
 
@@ -334,6 +338,8 @@ public:
         }
 #endif // CHIP_SYSTEM_CONFIG_POOL_USE_HEAP
     }
+
+    size_t GetAllocatedSessionCount() const { return mEntries.Allocated(); }
 
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
     void MarkSessionOverTCPForEviction(Transport::ActiveTCPConnectionState & conn)

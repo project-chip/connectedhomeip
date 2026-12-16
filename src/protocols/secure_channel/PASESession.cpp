@@ -38,6 +38,7 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/SafeInt.h>
 #include <lib/support/TypeTraits.h>
+#include <messaging/ReliableMessageMgr.h>
 #include <messaging/SessionParameters.h>
 #include <protocols/Protocols.h>
 #include <protocols/secure_channel/Constants.h>
@@ -298,6 +299,13 @@ void PASESession::OnResponseTimeout(ExchangeContext * ec)
     MATTER_TRACE_SCOPE("OnResponseTimeout", "PASESession");
     VerifyOrReturn(ec != nullptr, ChipLogError(SecureChannel, "PASESession::OnResponseTimeout was called by null exchange"));
     VerifyOrReturn(mExchangeCtxt.Get() == ec, ChipLogError(SecureChannel, "PASESession::OnResponseTimeout exchange doesn't match"));
+    // NotifyResponseTimeout clears ResponseExpected before invoking the delegate, so ExchangeHolder::Release() skips Abort().
+    // Clearing mRetransTable prevents a timed-out kFlagClosed exchange from staying alive and answering a late responder message
+    // with a StandaloneAck instead of an orphan failure StatusReport.
+    if (ec->GetExchangeMgr() != nullptr && ec->GetReliableMessageMgr() != nullptr)
+    {
+        ec->GetReliableMessageMgr()->ClearRetransTable(ec);
+    }
     // If we were waiting for something, mNextExpectedMsg had better have a value.
     ChipLogError(SecureChannel, "PASESession timed out while waiting for a response from the peer. Expected message type was %u",
                  to_underlying(mNextExpectedMsg.Value()));
