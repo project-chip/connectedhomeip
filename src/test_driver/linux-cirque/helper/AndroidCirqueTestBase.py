@@ -56,6 +56,7 @@ COMMISSION_LOGCAT_POLL_CMD = (
 )
 ON_OFF_VALUE_RE = re.compile(r'On/Off attribute value:\s*(true|1|false|0)\b', re.IGNORECASE)
 TOGGLE_SUCCESS_RE = re.compile(r'Toggle command success|command 2, Code : 0')
+ONOFF_READ_ERROR_RE = re.compile(r'Error reading onOff attribute|JNI IM Read Error', re.IGNORECASE)
 COMMISSION_ERROR_CODE_RE = re.compile(
     r'\bonCommissioningComplete\b'
     r'(?:[^\r\n]*?\berrorCode\s*[:=]\s*|\s+for\s+nodeId\s+\S+\s*:\s*)'
@@ -1090,7 +1091,12 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             toggle_ok=skip_toggle,
             read_ok=False,
         )
-        for _ in range(5):
+        seen_read_errors = 0
+        read_retries = 0
+        poll_budget = 5
+        poll_idx = 0
+        while poll_idx < poll_budget:
+            poll_idx += 1
             time.sleep(2.0)
             logcat_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
             delta_out = _extract_logcat_delta(before_out, logcat_out)
@@ -1101,6 +1107,22 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             )
             if result.toggle_ok and result.read_ok:
                 return result
+            post_toggle = delta_out
+            if not skip_toggle:
+                toggle_matches = list(TOGGLE_SUCCESS_RE.finditer(delta_out))
+                post_toggle = delta_out[toggle_matches[-1].end():] if toggle_matches else ''
+            cur_read_errors = len(ONOFF_READ_ERROR_RE.findall(post_toggle))
+            if cur_read_errors > seen_read_errors and read_retries < 2:
+                seen_read_errors = cur_read_errors
+                read_retries += 1
+                poll_budget += 1
+                if self.logger is not None:
+                    self.logger.warning(
+                        'Transient CHIPTool On/Off Read error on %s; retrying Read UI tap (%d/2)',
+                        req_device_id,
+                        read_retries,
+                    )
+                self.execute_device_cmd(req_device_id, f'adb shell input tap {read_center[0]} {read_center[1]}')
         return result
 
     def _trigger_ui_toggle_and_read(

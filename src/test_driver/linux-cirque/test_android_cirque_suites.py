@@ -2415,6 +2415,50 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
         # Open cluster (2 sleeps) + 1 toggle poll sleep + 2 read poll sleeps (< full 5 polls).
         self.assertEqual(sleep_mock.call_count, 5)
 
+    def test_ui_toggle_and_read_retries_after_transient_read_network_error(self):
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_ui_retry_read_on_error')
+        harness.ONOFF_LOGCAT_CMD = BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD
+        log_outputs = [
+            'I ChipTool: ready\n',
+            'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n',
+            (
+                'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n'
+                'E CTL: JNI IM Read Error: src/inet/UDPEndPointImplSockets.cpp:481: '
+                'OS Error 0x02000065: Network is unreachable\n'
+                'E OnOffClientFragment: Error reading onOff attribute\n'
+            ),
+            (
+                'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n'
+                'E CTL: JNI IM Read Error: src/inet/UDPEndPointImplSockets.cpp:481: '
+                'OS Error 0x02000065: Network is unreachable\n'
+                'E OnOffClientFragment: Error reading onOff attribute\n'
+                'V OnOffClientFragment: On/Off attribute value: true\n'
+            ),
+        ]
+        tapped_cmds = []
+
+        def fake_exec(_dev, cmd):
+            if 'uiautomator dump' in cmd:
+                return {'output': 'onOffClusterBtn'}
+            if 'adb shell input tap' in cmd:
+                tapped_cmds.append(cmd)
+                return {'return_code': '0', 'output': ''}
+            if 'logcat -d' in cmd:
+                return {'output': log_outputs.pop(0)}
+            return {'return_code': '0', 'output': ''}
+
+        harness.execute_device_cmd = fake_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep'):
+            res = harness._run_ui_toggle_and_read_steps(
+                'emu1', skip_toggle=False, check_state_before_toggle=False
+            )
+        self.assertTrue(res.toggle_ok)
+        self.assertTrue(res.read_ok)
+        self.assertEqual(log_outputs, [])
+        # Open cluster tap + Toggle tap + initial Read tap + 1 retry Read tap.
+        self.assertEqual(len(tapped_cmds), 4)
+
     def test_chiptool_logcat_filter_retains_non_matching_tag_commissioning_failures(self):
         match = re.search(r"grep -E '([^']+)'", BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD)
         self.assertIsNotNone(match)
