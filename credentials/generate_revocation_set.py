@@ -38,6 +38,7 @@ import requests
 from click.testing import CliRunner
 from click_option_group import AllOptionGroup, RequiredMutuallyExclusiveOptionGroup, optgroup
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, x25519
 from cryptography.x509.extensions import ExtensionNotFound
@@ -264,8 +265,8 @@ def validate_crl(crl: x509.CertificateRevocationList, crl_signer: x509.Certifica
 
     try:
         signature_valid = crl.is_signature_valid(crl_signer.public_key())
-    except TypeError:
-        # The signer's key type cannot sign, e.g. X25519.
+    except (TypeError, UnsupportedAlgorithm):
+        # The signer's key type cannot sign or is not supported, e.g. X25519 or an unknown curve.
         signature_valid = False
     if not signature_valid:
         log.warning("CRL signature is not valid for the CRL Signer, continue...")
@@ -1211,6 +1212,13 @@ class TestCrlValidation(unittest.TestCase):
         x25519_signer = self.make_ca_cert('Test PAI', x25519.X25519PrivateKey.generate().public_key(), 'Test PAA',
                                           self.paa_key, path_length=0)
         self.assertFalse(validate_crl(self.make_pai_crl(self.pai_key), x25519_signer))
+
+    def test_signer_with_unsupported_curve_is_rejected(self):
+        prime256v1_oid = bytes.fromhex('2A8648CE3D030107')
+        unknown_curve_oid = bytes.fromhex('2A8648CE3D030109')
+        signer_der = self.pai.public_bytes(serialization.Encoding.DER).replace(prime256v1_oid, unknown_curve_oid)
+        unsupported_curve_signer = x509.load_der_x509_certificate(signer_der)
+        self.assertFalse(validate_crl(self.make_pai_crl(self.pai_key), unsupported_curve_signer))
 
 
 if __name__ == "__main__":
