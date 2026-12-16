@@ -212,11 +212,24 @@ void WebrtcTransport::Start()
     // These run on libdatachannel threads, so they capture copies instead of the transport.
     const uint16_t sessionId = mRequestArgs.sessionId;
     mPeerConnection->SetCallbacks(
-        [sessionId, callback = mOnLocalDescription](const std::string & sdp, SDPType type) { callback(sdp, type, sessionId); },
-        [sessionId, callback = mOnICECandidate](const ICECandidateInfo & candidateInfo) { callback(candidateInfo, sessionId); },
+        [sessionId, callback = mOnLocalDescription](const std::string & sdp, SDPType type) {
+            if (callback)
+            {
+                callback(sdp, type, sessionId);
+            }
+        },
+        [sessionId, callback = mOnICECandidate](const ICECandidateInfo & candidateInfo) {
+            if (callback)
+            {
+                callback(candidateInfo, sessionId);
+            }
+        },
         [sessionId, callback = mOnConnectionState](bool connected) {
             ChipLogProgress(Camera, "Connection state changed for sessionID: %u", sessionId);
-            callback(connected, sessionId);
+            if (callback)
+            {
+                callback(connected, sessionId);
+            }
         },
         [sessionId](std::shared_ptr<WebRTCTrack> track) {
             ChipLogProgress(Camera, "Remote track added for the sessionID: %u, type: %s", sessionId, track->GetType().c_str());
