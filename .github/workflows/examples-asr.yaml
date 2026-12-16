@@ -72,7 +72,6 @@ jobs:
                       asr-asr582x-bridge-factory
                       asr-asr582x-temperature-measurement-rotating_id
                       asr-asr582x-thermostat-rio
-                      asr-asr582x-dishwasher
                       asr-asr582x-refrigerator
                   )
                   for target in "${targets[@]}"; do

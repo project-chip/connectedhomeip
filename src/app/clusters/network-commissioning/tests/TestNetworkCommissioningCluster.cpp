@@ -37,6 +37,7 @@
 #include <lib/core/DataModelTypes.h>
 #include <lib/support/Defer.h>
 #include <lib/support/Span.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <platform/NetworkCommissioning.h>
 #include <system/SystemClock.h>
 
@@ -214,7 +215,7 @@ TEST_F(TestNetworkCommissioningCluster, TestDeinitRemovesEventHandler)
 }
 
 #if CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION &&                                                                           \
-    (CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION || CHIP_DEVICE_CONFIG_ENABLE_WIFI_AP || CHIP_DEVICE_CONFIG_ENABLE_THREAD)
+    (CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION || CHIP_DEVICE_CONFIG_ENABLE_WIFI_AP)
 // ConnectNetwork on a Wi-Fi instance disconnects any lingering connection on every other instance, through that
 // instance's wireless driver, when none of that instance's networks is connected. An Ethernet instance has no wireless
 // driver, so one whose network is not connected (for example, with the cable unplugged) must be skipped rather than
@@ -268,6 +269,7 @@ TEST_F(TestNetworkCommissioningCluster, TestConnectNetworkWithDisconnectedEthern
     // instance's null wireless driver.
     auto result = wifiTester.Invoke(request);
     ASSERT_TRUE(result.IsSuccess());
+    ASSERT_TRUE(result.response.has_value());
     EXPECT_EQ(result.response.value().networkingStatus, NetworkCommissioning::NetworkCommissioningStatusEnum::kSuccess);
 
     // The Ethernet instance is untouched: its one network is still listed, and still not connected.
@@ -281,8 +283,8 @@ TEST_F(TestNetworkCommissioningCluster, TestConnectNetworkWithDisconnectedEthern
         EXPECT_EQ(it.GetStatus(), CHIP_NO_ERROR);
     }
 }
-#endif // CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION &&
-       // (CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION || CHIP_DEVICE_CONFIG_ENABLE_WIFI_AP || CHIP_DEVICE_CONFIG_ENABLE_THREAD)
+#endif // CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION && (CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION ||
+       // CHIP_DEVICE_CONFIG_ENABLE_WIFI_AP)
 
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFI_PDC && (CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION || CHIP_DEVICE_CONFIG_ENABLE_WIFI_AP)
 
@@ -342,6 +344,7 @@ TEST_F(TestNetworkCommissioningCluster, TestAddOrUpdateWiFiNetworkWithPDC)
     EXPECT_TRUE(driver.GetLastNetworkIdentity().data_equal(networkIdentity));
     EXPECT_FALSE(driver.GetLastClientIdentityNetworkIndex().HasValue());
 
+    ASSERT_TRUE(result.response.has_value());
     const auto & response = result.response.value();
     EXPECT_EQ(response.networkingStatus, NetworkCommissioning::NetworkCommissioningStatusEnum::kSuccess);
     ASSERT_TRUE(response.networkIndex.HasValue());

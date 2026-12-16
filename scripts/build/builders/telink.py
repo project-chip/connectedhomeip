@@ -33,11 +33,11 @@ class TelinkLogLevel(Enum):
 
 
 class TelinkApp(Enum):
-    AIR_QUALITY_SENSOR = auto()
     ALL_CLUSTERS = auto()
     ALL_CLUSTERS_MINIMAL = auto()
     ALL_DEVICES = auto()
     BRIDGE = auto()
+    CLOSURE = auto()
     CONTACT_SENSOR = auto()
     LIGHT = auto()
     SWITCH = auto()
@@ -49,11 +49,8 @@ class TelinkApp(Enum):
     SMOKE_CO_ALARM = auto()
     TEMPERATURE_MEASUREMENT = auto()
     THERMOSTAT = auto()
-    WINDOW_COVERING = auto()
 
     def ExampleName(self):
-        if self == TelinkApp.AIR_QUALITY_SENSOR:
-            return 'air-quality-sensor-app'
         if self == TelinkApp.ALL_CLUSTERS:
             return 'all-clusters-app'
         if self == TelinkApp.ALL_CLUSTERS_MINIMAL:
@@ -62,6 +59,8 @@ class TelinkApp(Enum):
             return 'all-devices-app'
         if self == TelinkApp.BRIDGE:
             return 'bridge-app'
+        if self == TelinkApp.CLOSURE:
+            return 'closure-app'
         if self == TelinkApp.CONTACT_SENSOR:
             return 'contact-sensor-app'
         if self == TelinkApp.LIGHT:
@@ -84,13 +83,9 @@ class TelinkApp(Enum):
             return 'temperature-measurement-app'
         if self == TelinkApp.THERMOSTAT:
             return 'thermostat'
-        if self == TelinkApp.WINDOW_COVERING:
-            return 'window-app'
         raise Exception(f'Unknown app type: {self!r}')
 
     def AppNamePrefix(self):
-        if self == TelinkApp.AIR_QUALITY_SENSOR:
-            return 'chip-telink-air-quality-sensor-example'
         if self == TelinkApp.ALL_CLUSTERS:
             return 'chip-telink-all-clusters-example'
         if self == TelinkApp.ALL_CLUSTERS_MINIMAL:
@@ -99,6 +94,8 @@ class TelinkApp(Enum):
             return 'all-devices-app'
         if self == TelinkApp.BRIDGE:
             return 'chip-telink-bridge-example'
+        if self == TelinkApp.CLOSURE:
+            return 'chip-telink-closure-example'
         if self == TelinkApp.CONTACT_SENSOR:
             return 'chip-telink-contact-sensor-example'
         if self == TelinkApp.LIGHT:
@@ -123,8 +120,6 @@ class TelinkApp(Enum):
             return 'chip-telink-temperature-measurement-example'
         if self == TelinkApp.THERMOSTAT:
             return 'chip-telink-thermostat-example'
-        if self == TelinkApp.WINDOW_COVERING:
-            return 'chip-telink-window-example'
         raise Exception(f'Unknown app type: {self!r}')
 
 

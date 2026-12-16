@@ -110,6 +110,8 @@ static_library("nrfconnect") {
         "../OpenThread/DnssdImpl.cpp",
         "../OpenThread/OpenThreadDnssdImpl.cpp",
         "../OpenThread/OpenThreadDnssdImpl.h",
+        "../OpenThread/OpenThreadTxtEntries.h",
+        "../OpenThread/TxtEntries.h",
       ]
       deps += [ "${chip_root}/src/lib/dnssd:platform_header" ]
     }
@@ -127,10 +129,24 @@ static_library("nrfconnect") {
     ]
   }
 
-  if (chip_enable_nfc_onboarding_payload) {
+  if (chip_enable_nfc_onboarding_payload && chip_use_nfc_onboarding_nrf) {
     sources += [
       "NFCOnboardingPayloadManagerImpl.cpp",
       "NFCOnboardingPayloadManagerImpl.h",
+    ]
+  }
+
+  if (chip_enable_nfc_based_commissioning && chip_use_nfc_commissioning_nrf) {
+    sources += [
+      "NFCCommissioningManagerImpl.cpp",
+      "NFCCommissioningManagerImpl.h",
+    ]
+  }
+
+  if (chip_enable_nfc_based_commissioning) {
+    deps += [
+      "${chip_root}/src/setup_payload",
+      "${chip_root}/src/transport/raw:nfc-application-delegate",
     ]
   }
 
