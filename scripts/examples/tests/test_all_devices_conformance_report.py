@@ -31,9 +31,10 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # pylint: disable=wrong-import-position
 from all_devices_conformance_report import (SPEC_VERSION_PATTERN, TEST_COMMAND, add_run_result, build_target,  # noqa: E402
-                                            clear_stale_results, count_invalid_results, csv_to_html_report, discover_devices,
-                                            extract_data_model_versions, find_executable, generate_csv_summaries, parse_test_logs,
-                                            record_missing_results, run_tests)
+                                            clear_stale_results, count_invalid_results, csv_to_html_report,
+                                            devices_by_test_from_logs, discover_devices, extract_data_model_versions,
+                                            find_executable, generate_csv_summaries, parse_test_logs, record_missing_results,
+                                            run_tests)
 
 
 def _write_summary_csv(path: Path, title: str, rows: list[list[object]]) -> None:
@@ -397,6 +398,114 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual(by_dev["switch"][1:3], ["INVALID", 1])
         self.assertIn("SUBPROCESS failure", str(by_dev["switch"][4]))
         self.assertEqual(by_dev["fan"][1:3], ["FAIL", 1])
+
+    def test_abnormal_exit_after_conformance_fail_becomes_invalid(self) -> None:
+        header = (
+            "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+            "run_python_test.py --app all-devices-app --device {}\n"
+            "Problem: ProblemSeverity.ERROR\n"
+            "  problem: Extra cluster\n"
+            "Final result: FAIL !\n"
+        )
+        runner_tail = (
+            "2026-12-14 __main__[1] ERROR SUBPROCESS failure:\n"
+            "2026-12-14 __main__[1] ERROR   TEST SCRIPT: {} (['python3', 'TC_DeviceConformance.py'])\n"
+            "2026-12-14 __main__[1] ERROR   APP:         {} (['all-devices-app'])\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            logs = {
+                "normal": header.format("normal") + runner_tail.format(1, 0) + "RUNNER_EXIT_CODE=1\n",
+                "app-crash": header.format("app-crash") + runner_tail.format(1, -11) + "RUNNER_EXIT_CODE=1\n",
+                "timeout": header.format("timeout") + runner_tail.format(-1, 0) + "RUNNER_EXIT_CODE=255\n",
+                "killed": header.format("killed") + "RUNNER_EXIT_CODE=137\n",
+            }
+            paths = []
+            for device, text in logs.items():
+                path = tmp_path / f"TC_DeviceConformance_{device}.txt"
+                path.write_text(text, encoding="utf-8")
+                paths.append(str(path))
+            results = parse_test_logs(paths)
+
+        by_dev = {row[0]: row for row in results["TC_DeviceConformance"]}
+        self.assertEqual(by_dev["normal"][1:3], ["FAIL", 1])
+        for device, reason in (("app-crash", "app exited with code -11"),
+                               ("timeout", "test script exited with code -1"),
+                               ("killed", "runner exited with code 137")):
+            with self.subTest(device=device):
+                self.assertEqual(by_dev[device][1:3], ["INVALID", 2])
+                self.assertIn("Extra cluster", str(by_dev[device][4]))
+                self.assertIn(f"Test reported FAIL, but {reason}.", str(by_dev[device][4]))
+
+    def test_mobly_test_errors_make_run_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            with_error = tmp_path / "TC_DeviceConformance_fan.txt"
+            with_error.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device fan\n"
+                "Problem: ProblemSeverity.ERROR\n"
+                "  problem: Extra cluster\n"
+                "Test results: Error 1, Executed 6, Failed 1, Passed 4, Requested 6, Skipped 0\n"
+                "Final result: FAIL !\n",
+                encoding="utf-8",
+            )
+            assertion_and_error = tmp_path / "TC_DeviceBasicComposition_fan.txt"
+            assertion_and_error.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceBasicComposition.test_all\n"
+                "run_python_test.py --app all-devices-app --device fan\n"
+                "mobly.signals.TestFailure: Details=Revision is less than 1, Extras=None\n"
+                "Test results: Error 2, Executed 6, Failed 1, Passed 3, Requested 6, Skipped 0\n"
+                "Final result: FAIL !\n",
+                encoding="utf-8",
+            )
+            no_error = tmp_path / "TC_DeviceConformance_light.txt"
+            no_error.write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device light\n"
+                "Problem: ProblemSeverity.ERROR\n"
+                "  problem: Extra cluster\n"
+                "Test results: Error 0, Executed 6, Failed 1, Passed 5, Requested 6, Skipped 0\n"
+                "Final result: FAIL !\n",
+                encoding="utf-8",
+            )
+            results = parse_test_logs([str(with_error), str(assertion_and_error), str(no_error)])
+
+        conformance = {row[0]: row for row in results["TC_DeviceConformance"]}
+        self.assertEqual(conformance["fan"][1:3], ["INVALID", 2])
+        self.assertIn("Extra cluster", str(conformance["fan"][4]))
+        self.assertIn("Test reported FAIL, but mobly reported 1 test error(s).", str(conformance["fan"][4]))
+        self.assertEqual(conformance["light"][1:3], ["FAIL", 1])
+
+        device, status, error_count, _, summary = results["TC_DeviceBasicComposition"][0]
+        self.assertEqual((device, status, error_count), ("fan", "INVALID", 2))
+        self.assertIn("Revision is less than 1", str(summary))
+        self.assertIn("mobly reported 2 test error(s)", str(summary))
+
+    def test_skip_testing_reuse_restores_invalid_rows_for_saved_logs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "TC_DeviceConformance_light.txt").write_text(
+                "01-01 00:00:00 INFO Executing TC_DeviceConformance.test_all\n"
+                "run_python_test.py --app all-devices-app --device light\n"
+                "Final result: PASS !\n",
+                encoding="utf-8",
+            )
+            (tmp_path / "TC_DeviceConformance_crashed.txt").write_text(
+                "run_python_test.py --app app --device crashed\nSegmentation fault\n", encoding="utf-8")
+            (tmp_path / "TC_DeviceConformance_empty.txt").write_text("", encoding="utf-8")
+            (tmp_path / "TC_Other_fan.txt").write_text("", encoding="utf-8")
+            test_logs = [str(p) for p in tmp_path.glob("*.txt")]
+
+            devices_by_test = devices_by_test_from_logs(test_logs, ["TC_DeviceBasicComposition", "TC_DeviceConformance"])
+            results = parse_test_logs(test_logs)
+            for test_name, devices in devices_by_test.items():
+                record_missing_results(results, [test_name], devices, str(tmp_path))
+
+        self.assertEqual(devices_by_test, {"TC_DeviceConformance": ["crashed", "empty", "light"]})
+        by_dev = {row[0]: row[1] for row in results["TC_DeviceConformance"]}
+        self.assertEqual(by_dev, {"crashed": "INVALID", "empty": "INVALID", "light": "PASS"})
+        self.assertNotIn("TC_DeviceBasicComposition", results)
 
     def test_partial_results_after_each_run_omit_pending_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

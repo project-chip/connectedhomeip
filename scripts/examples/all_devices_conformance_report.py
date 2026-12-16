@@ -49,6 +49,10 @@ REPORT_TEMPLATE_NAME = "all_devices_conformance_report.html.jinja"
 REPORT_PAGE_TITLE = "Matter SDK All-Devices-App Conformance Report"
 RUNNER_EXIT_MARKER = "RUNNER_EXIT_CODE="
 SPEC_VERSION_PATTERN = re.compile(r"-- Running tests against Specification version (\S+)")
+MOBLY_RESULTS_PATTERN = re.compile(r"Test results:\s*Error\s+(\d+),\s*Executed\s+(\d+),\s*Failed\s+(\d+),\s*Passed\s+(\d+)")
+# run_python_test.py prints these exit codes after its "SUBPROCESS failure:" line.
+SCRIPT_EXIT_PATTERN = re.compile(r"\bTEST SCRIPT:\s+(-?\d+)")
+APP_EXIT_PATTERN = re.compile(r"\bAPP:\s+(-?\d+)")
 
 
 def find_executable(directory: str) -> str | None:
@@ -136,6 +140,9 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
         assertion_failures: list[str] = []
         subprocess_failed = False
         runner_exit_code: int | None = None
+        script_exit_code: int | None = None
+        app_exit_code: int | None = None
+        mobly_error_count = 0
         test_name_from_log = ""
         test_cmd = ""
 
@@ -156,13 +163,10 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
 
             if "Final result: " in line:
                 test_pass_fail = line.split("Final result: ")[1].split()[0]
-            elif not test_pass_fail and "Test results: " in line:
-                match = re.search(
-                    r"Test results:\s*Error\s+(\d+),\s*Executed\s+(\d+),\s*Failed\s+(\d+),\s*Passed\s+(\d+)",
-                    line,
-                )
-                if match:
-                    errors, _, failed, passed = (int(g) for g in match.groups())
+            elif results_match := MOBLY_RESULTS_PATTERN.search(line):
+                errors, _, failed, passed = (int(g) for g in results_match.groups())
+                mobly_error_count = errors
+                if not test_pass_fail:
                     test_pass_fail = "PASS" if (errors == 0 and failed == 0 and passed > 0) else "FAIL"
 
             if not test_cmd and "run_python_test.py" in line:
@@ -182,6 +186,10 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
 
             if "SUBPROCESS failure:" in line:
                 subprocess_failed = True
+            elif subprocess_failed and (script_match := SCRIPT_EXIT_PATTERN.search(line)):
+                script_exit_code = int(script_match.group(1))
+            elif subprocess_failed and (app_match := APP_EXIT_PATTERN.search(line)):
+                app_exit_code = int(app_match.group(1))
 
             if line.startswith(RUNNER_EXIT_MARKER):
                 exit_val = line[len(RUNNER_EXIT_MARKER):].strip()
@@ -200,11 +208,19 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
                 failures.append("Test didn't complete. Possible timeout or crash. Last log lines:\n" +
                                 "".join(last_log_lines).rstrip())
                 test_pass_fail = "INVALID"
-        elif test_pass_fail == "PASS" and (subprocess_failed or (runner_exit_code is not None and runner_exit_code != 0)):
-            last_log_lines = output_lines[-100:]
-            reason = f"runner exited with code {runner_exit_code}" if runner_exit_code else "runner reported SUBPROCESS failure"
-            failures.append(f"Test reported PASS, but {reason}. Last log lines:\n" + "".join(last_log_lines).rstrip())
-            test_pass_fail = "INVALID"
+
+        if test_pass_fail != "INVALID":
+            reasons = []
+            if mobly_error_count:
+                reasons.append(f"mobly reported {mobly_error_count} test error(s)")
+            exit_reason = _abnormal_exit_reason(test_pass_fail, subprocess_failed, runner_exit_code,
+                                                script_exit_code, app_exit_code)
+            if exit_reason:
+                reasons.append(exit_reason)
+            if reasons:
+                failures.append(f"Test reported {test_pass_fail}, but {' and '.join(reasons)}. Last log lines:\n" +
+                                "".join(output_lines[-100:]).rstrip())
+                test_pass_fail = "INVALID"
 
         print(f"\t{device_type}\t{test_pass_fail}\t{len(failures)} errors.")
         all_tests_results[test_name_from_log].append(
@@ -212,6 +228,43 @@ def parse_test_logs(test_log_paths: list[str]) -> dict[str, list[list[str | int]
         )
 
     return all_tests_results
+
+
+def _abnormal_exit_reason(
+    result: str,
+    subprocess_failed: bool,
+    runner_exit_code: int | None,
+    script_exit_code: int | None,
+    app_exit_code: int | None,
+) -> str | None:
+    """
+    Return why the runner exit is not explained by the test result, or None.
+
+    A conformance FAIL makes the test script exit with 1 while the app exits with 0. Any other
+    combination means the run itself broke: app crash or ASAN report, killed or timed-out script.
+    """
+    if app_exit_code:
+        return f"app exited with code {app_exit_code}"
+    expected_codes = (0,) if result == "PASS" else (0, 1)
+    if script_exit_code is not None and script_exit_code not in expected_codes:
+        return f"test script exited with code {script_exit_code}"
+    if runner_exit_code is not None and runner_exit_code not in expected_codes:
+        return f"runner exited with code {runner_exit_code}"
+    if result == "PASS" and subprocess_failed:
+        return "runner reported SUBPROCESS failure"
+    return None
+
+
+def devices_by_test_from_logs(test_logs: Iterable[str], tests: list[str]) -> dict[str, list[str]]:
+    """Map each requested test to the device types that have a saved log for it."""
+    devices: dict[str, list[str]] = {}
+    for path in sorted(test_logs):
+        basename = os.path.splitext(os.path.basename(path))[0]
+        for test_name in tests:
+            prefix = f"{test_name}_"
+            if basename.startswith(prefix):
+                devices.setdefault(test_name, []).append(basename[len(prefix):])
+    return devices
 
 
 def clear_stale_results(results_dir: str) -> None:
@@ -744,7 +797,10 @@ if __name__ == "__main__":
         test_logs = [os.path.join(TMP_RESULTS_DIR, f"{test_name}_{device_type}.txt")
                      for test_name in tests for device_type in devices]
     aggregated_results_dict = parse_test_logs(test_logs)
-    if not args.skip_testing:
+    if args.skip_testing:
+        for test_name, logged_devices in devices_by_test_from_logs(test_logs, tests).items():
+            record_missing_results(aggregated_results_dict, [test_name], logged_devices, TMP_RESULTS_DIR)
+    else:
         record_missing_results(aggregated_results_dict, tests, devices, TMP_RESULTS_DIR)
     data_model_versions = extract_data_model_versions(test_logs)
     csv_summaries_paths = generate_csv_summaries(
