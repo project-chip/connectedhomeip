@@ -7411,13 +7411,13 @@ endpoint 1 {
   }
 
   server cluster ApplicationBasic {
-    ram      attribute applicationName;
+    callback attribute applicationName;
     callback attribute application;
-    ram      attribute status;
-    ram      attribute applicationVersion;
+    callback attribute status;
+    callback attribute applicationVersion;
     callback attribute allowedVendorList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 
   server cluster AccountLogin {

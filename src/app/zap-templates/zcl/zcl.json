@@ -965,7 +965,17 @@
             "ContentInfo"
         ],
         "Application Launcher": ["CurrentApp"],
-        "Application Basic": ["Application"],
+        "Application Basic": [
+            "VendorName",
+            "VendorID",
+            "ApplicationName",
+            "ProductID",
+            "Application",
+            "Status",
+            "ApplicationVersion",
+            "ClusterRevision",
+            "FeatureMap"
+        ],
         "Time Synchronization": [
             "TrustedTimeSource",
             "DefaultNTP",

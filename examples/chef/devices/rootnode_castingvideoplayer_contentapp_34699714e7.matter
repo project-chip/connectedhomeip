@@ -3205,19 +3205,19 @@ endpoint 2 {
   }
 
   server cluster ApplicationBasic {
-    callback attribute vendorName default = "TEST_VENDOR";
-    callback attribute vendorID default = 65521;
+    callback attribute vendorName;
+    callback attribute vendorID;
     callback attribute applicationName;
-    callback attribute productID default = 32768;
+    callback attribute productID;
     callback attribute application;
-    callback attribute status default = 0x01;
+    callback attribute status;
     callback attribute applicationVersion;
     callback attribute allowedVendorList;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 }
 
