@@ -71,8 +71,8 @@ struct BrowseContext
     void * mCbContext;
 
     dnssd_browser_h mBrowserHandle = 0;
-    // The timeout source used to stop browsing
-    GSource * mTimeoutSource = nullptr;
+    // At most one pending GLib source per context: completion timeout or deferred cancel.
+    GSource * mBrowseSource = nullptr;
 
     std::vector<DnssdService> mServices;
     bool mIsBrowsing = false;
