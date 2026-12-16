@@ -1034,7 +1034,7 @@ TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, RestartsTheD
     System::TimerCompleteCallback timerCallback = nullptr;
     void * timerContext                         = nullptr;
     mSystemLayer.mStartTimerCallback            = [&timerCallback, &timerContext](auto, System::TimerCompleteCallback complete,
-                                                                                  void * context) {
+                                                                       void * context) {
         timerCallback = complete;
         timerContext  = context;
         return CHIP_NO_ERROR;
@@ -1084,7 +1084,7 @@ TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, ArmsTheTimer
     System::Clock::Timeout lastDelay            = System::Clock::Timeout::zero();
     System::TimerCompleteCallback timerCallback = nullptr;
     void * timerContext                         = nullptr;
-    mSystemLayer.mStartTimerCallback = [&lastDelay, &timerCallback, &timerContext](
+    mSystemLayer.mStartTimerCallback            = [&lastDelay, &timerCallback, &timerContext](
                                            System::Clock::Timeout delay, System::TimerCompleteCallback complete, void * context) {
         lastDelay     = delay;
         timerCallback = complete;
