@@ -61,6 +61,8 @@ Create the cluster with a delegate that outlives it and register it:
 
 ```cpp
 #include <app/clusters/application-basic-server/ApplicationBasicCluster.h>
+#include <app/server-cluster/ServerClusterInterfaceRegistry.h>
+#include <data-model-providers/codegen/CodegenDataModelProvider.h>
 
 RegisteredServerCluster<ApplicationBasicCluster> gCluster(endpointId, gDelegate);
 CodegenDataModelProvider::Instance().Registry().Register(gCluster.Registration());
