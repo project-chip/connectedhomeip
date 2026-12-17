@@ -451,8 +451,13 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
 
     // JCM issues NOCs with the CAT versions in GroupList, so the groups take the versions in the anchor's own NOC.
     // ForceAddGroup bypasses the CAT restrictions, because the JFA default groups use the Admin and Anchor CATs.
+    // The anchor's AdminList entry is added last: RestoreJointFabricState only adds these entries while it is missing.
     CATValues nocCats;
-    LogErrorOnFailure(mServer->GetFabricTable().FetchCATs(fabricIndex, nocCats));
+    if (CHIP_ERROR catsErr = mServer->GetFabricTable().FetchCATs(fabricIndex, nocCats); catsErr != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "AddDefaultDatastoreEntries: FetchCATs failed: %" CHIP_ERROR_FORMAT, catsErr.Format());
+        return;
+    }
     auto addCatGroup = [&](GroupId groupId, CharSpan friendlyName, uint16_t catIdentifier) {
         for (CASEAuthTag cat : nocCats.values)
         {
