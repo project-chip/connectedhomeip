@@ -50,6 +50,11 @@
 
 namespace chip {
 
+namespace Testing {
+// Gives unit tests access to OperationalSessionSetup's private state.
+class OperationalSessionSetupTestAccess;
+} // namespace Testing
+
 class OperationalSessionSetup;
 
 /**
@@ -162,6 +167,15 @@ public:
         const ScopedNodeId peerId;
         CHIP_ERROR error;
         SessionEstablishmentStage sessionStage;
+
+        // How many attempts this session setup made, how many BUSY responses it
+        // received across them, and the delay the last BUSY asked for, even
+        // when a later attempt failed differently. attemptCount is 0 when
+        // automatic CASE retries are disabled, and the BUSY fields when neither
+        // those nor BUSY handling are enabled.
+        uint8_t attemptCount                        = 0;
+        uint8_t busyResponseCount                   = 0;
+        System::Clock::Milliseconds16 lastBusyDelay = System::Clock::kZero;
 
         // When the response was BUSY, error will be CHIP_ERROR_BUSY and
         // requestedBusyDelay will be set, if handling of BUSY responses is
@@ -334,6 +348,10 @@ private:
 
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
     System::Clock::Milliseconds16 mRequestedBusyDelay = System::Clock::kZero;
+    // mRequestedBusyDelay is cleared once a retry consumes it; these keep what
+    // the peer asked for, for the failure report.
+    System::Clock::Milliseconds16 mLastBusyDelay = System::Clock::kZero;
+    uint8_t mBusyResponseCount                   = 0;
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
 
     TransportPayloadCapability mTransportPayloadCapability = TransportPayloadCapability::kMRPPayload;
@@ -426,7 +444,10 @@ private:
                                           // CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP,
                                           // and only has a meaningful value
                                           // when the error is CHIP_ERROR_BUSY.
-                                          System::Clock::Milliseconds16 requestedBusyDelay);
+                                          System::Clock::Milliseconds16 requestedBusyDelay, uint8_t attemptCount,
+                                          uint8_t busyResponseCount, System::Clock::Milliseconds16 lastBusyDelay);
+
+    friend class Testing::OperationalSessionSetupTestAccess;
 
     /**
      * Triggers a DNSSD lookup to find a usable peer address.

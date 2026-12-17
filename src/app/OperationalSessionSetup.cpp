@@ -388,6 +388,27 @@ void OperationalSessionSetup::DequeueConnectionCallbacks(CHIP_ERROR error, Sessi
 #else
         System::Clock::kZero;
 #endif // CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
+    uint8_t attemptCount = 0;
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    attemptCount = mAttemptsDone;
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    uint8_t busyResponseCount                   = 0;
+    System::Clock::Milliseconds16 lastBusyDelay = System::Clock::kZero;
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
+    busyResponseCount = mBusyResponseCount;
+    lastBusyDelay     = mLastBusyDelay;
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
+
+    // A cancelled setup was not given up on.
+    if (error != CHIP_NO_ERROR && error != CHIP_ERROR_CANCELLED)
+    {
+        ChipLogError(Discovery,
+                     "Giving up on session setup to " ChipLogFormatScopedNodeId ": %" CHIP_ERROR_FORMAT
+                     " at stage %u after %u attempt(s), %u BUSY response(s), last BUSY delay %u ms",
+                     ChipLogValueScopedNodeId(peerId), error.Format(), static_cast<unsigned>(to_underlying(stage)),
+                     static_cast<unsigned>(attemptCount), static_cast<unsigned>(busyResponseCount),
+                     static_cast<unsigned>(lastBusyDelay.count()));
+    }
 
     if (releaseBehavior == ReleaseBehavior::Release)
     {
@@ -396,14 +417,16 @@ void OperationalSessionSetup::DequeueConnectionCallbacks(CHIP_ERROR error, Sessi
     }
 
     // DO NOT touch any members of this object after this point.  It's dead.
-    NotifyConnectionCallbacks(readyCallbacks, error, stage, peerId, exchangeMgr, optionalSessionHandle, requestedBusyDelay);
+    NotifyConnectionCallbacks(readyCallbacks, error, stage, peerId, exchangeMgr, optionalSessionHandle, requestedBusyDelay,
+                              attemptCount, busyResponseCount, lastBusyDelay);
 }
 
 void OperationalSessionSetup::NotifyConnectionCallbacks(SuccessFailureCallbackList & ready, CHIP_ERROR error,
                                                         SessionEstablishmentStage stage, const ScopedNodeId & peerId,
                                                         Messaging::ExchangeManager * exchangeMgr,
                                                         const Optional<SessionHandle> & optionalSessionHandle,
-                                                        System::Clock::Milliseconds16 requestedBusyDelay)
+                                                        System::Clock::Milliseconds16 requestedBusyDelay, uint8_t attemptCount,
+                                                        uint8_t busyResponseCount, System::Clock::Milliseconds16 lastBusyDelay)
 {
     Callback::Callback<OnDeviceConnected> * onConnected;
     Callback::Callback<OnDeviceConnectionFailure> * onConnectionFailure;
@@ -439,6 +462,9 @@ void OperationalSessionSetup::NotifyConnectionCallbacks(SuccessFailureCallbackLi
             if (onSetupFailure != nullptr)
             {
                 ConnectionFailureInfo failureInfo(peerId, error, stage);
+                failureInfo.attemptCount      = attemptCount;
+                failureInfo.busyResponseCount = busyResponseCount;
+                failureInfo.lastBusyDelay     = lastBusyDelay;
 #if CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
                 if (error == CHIP_ERROR_BUSY)
                 {
@@ -520,6 +546,11 @@ void OperationalSessionSetup::OnResponderBusy(System::Clock::Milliseconds16 requ
     // Store the requested delay, so that we can use it for scheduling our
     // retry or communicate it to our API consumer.
     mRequestedBusyDelay = requestedDelay;
+    mLastBusyDelay      = requestedDelay;
+    if (mBusyResponseCount < UINT8_MAX)
+    {
+        ++mBusyResponseCount;
+    }
 #endif
 }
 
