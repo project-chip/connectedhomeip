@@ -548,6 +548,20 @@ class TestAllDevicesConformanceReport(unittest.TestCase):
         self.assertEqual(titles["TC_B_summary.csv"], "TC_B (0 / 2) devices passed; 2 not run (partial report)")
         self.assertIn("Partial report: 3 of 4 runs not run", html)
 
+    def test_report_before_first_run_lists_every_run_as_not_run(self) -> None:
+        snapshot: dict[str, list[list[str | int]]] = {}
+        self.assertEqual(add_not_run_results(snapshot, ["TC_A"], ["fan", "light"]), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_paths = generate_csv_summaries(snapshot, str(tmp_path))
+            title = Path(csv_paths[0]).read_text(encoding="utf-8").splitlines()[0]
+            csv_to_html_report(csv_paths, "Report", str(tmp_path), "sha", status_note="Partial report: 2 of 2 runs not run")
+            html = (tmp_path / "index.html").read_text(encoding="utf-8")
+
+        self.assertEqual(title, "TC_A (0 / 2) devices passed; 2 not run (partial report)")
+        self.assertIn("Partial report: 2 of 2 runs not run", html)
+
     def test_complete_report_has_no_partial_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

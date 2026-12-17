@@ -844,11 +844,9 @@ if __name__ == "__main__":
     partial_results: dict[str, list[list[str | int]]] = {}
     partial_data_model_versions: set[str] = set()
 
-    # Rewrite the report after every run so that a CI timeout still leaves a partial report.
-    def write_partial_report(test_name: str, device_type: str) -> None:
-        add_run_result(partial_results, test_name, device_type, TMP_RESULTS_DIR)
-        log_path = os.path.join(TMP_RESULTS_DIR, f"{test_name}_{device_type}.txt")
-        partial_data_model_versions.update(extract_data_model_versions([log_path]))
+    # Rewrite the report before the first run and after every run, so that a CI timeout still
+    # leaves a partial report of this run instead of the previous run's report.
+    def write_partial_report() -> None:
         versions = sorted(partial_data_model_versions)
         snapshot = {name: list(rows) for name, rows in partial_results.items()}
         not_run = add_not_run_results(snapshot, tests, devices)
@@ -859,8 +857,16 @@ if __name__ == "__main__":
             csv_to_html_report(csv_paths, REPORT_PAGE_TITLE, args.html_out_dir, sha, data_model_versions=versions,
                                status_note=status_note)
 
+    def on_run_complete(test_name: str, device_type: str) -> None:
+        add_run_result(partial_results, test_name, device_type, TMP_RESULTS_DIR)
+        log_path = os.path.join(TMP_RESULTS_DIR, f"{test_name}_{device_type}.txt")
+        partial_data_model_versions.update(extract_data_model_versions([log_path]))
+        write_partial_report()
+
+    if not args.skip_testing:
+        write_partial_report()
     run_tests(tests, executable_path, devices, TMP_RESULTS_DIR, args.skip_testing, args.python_env,
-              on_run_complete=write_partial_report)
+              on_run_complete=on_run_complete)
 
     print(f"Parsing all test output logs in {TMP_RESULTS_DIR}...")
     if args.skip_testing:
