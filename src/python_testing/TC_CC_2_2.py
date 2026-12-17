@@ -36,6 +36,8 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 2.5 minutes.
+#     tags: [nightly, slow]
 #   run2:
 #     app: ${ALL_DEVICES_APP}
 #     app-args: --device extended-color-light:1 --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
@@ -50,13 +52,15 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 2.5 minutes.
+#     tags: [nightly, slow]
 # === END CI TEST ARGUMENTS ===
 
 import asyncio
 import logging
 
 from mobly import asserts
-from test_plan_support import commission_if_required, read_attribute, verify_success
+from support_modules.test_plan_support import commission_if_required, read_attribute, verify_success
 
 import matter.clusters as Clusters
 from matter.clusters import ClusterObjects as ClusterObjects

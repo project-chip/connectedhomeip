@@ -20,15 +20,17 @@
 
 #include "transport.h"
 #include "webrtc-abstract.h"
+#include <app-common/zap-generated/cluster-enums.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/ScopedNodeId.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
 
-using OnTransportLocalDescriptionCallback = std::function<void(const std::string & sdp, SDPType type, const int16_t sessionId)>;
-using OnTransportConnectionStateCallback  = std::function<void(bool connected, const int16_t sessionId)>;
+using OnTransportLocalDescriptionCallback = std::function<void(const std::string & sdp, SDPType type, uint16_t sessionId)>;
+using OnTransportConnectionStateCallback  = std::function<void(bool connected, uint16_t sessionId)>;
 
 // Derived class for WebRTC transport
 class WebrtcTransport : public Transport
@@ -61,6 +63,7 @@ public:
         chip::FabricIndex fabricIndex;
         chip::EndpointId originatingEndpointId;
         chip::ScopedNodeId peerId;
+        chip::app::Clusters::Globals::StreamUsageEnum streamUsage;
     };
 
     WebrtcTransport();
@@ -73,6 +76,16 @@ public:
     const char * GetStateStr() const;
 
     State GetState() { return mState; }
+
+    // Stops sending media. No frame is sent after this returns.
+    // Privacy calls this before the End is sent, because the End waits on a CASE session that may never be established.
+    void StopMedia();
+
+    // Makes End, with this reason, the last command of the session.
+    // Later state and command changes are ignored, so signaling cannot replace the pending End.
+    void MarkEnding(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason);
+    bool IsEnding() const { return mState == State::SendingEnd; }
+    chip::app::Clusters::Globals::WebRTCEndReasonEnum GetEndReason() const { return mEndReason; }
 
     // Send video data for a given stream ID
     void SendVideo(const chip::ByteSpan & data, int64_t timestamp, uint16_t videoStreamID) override;
@@ -122,6 +135,21 @@ public:
 
     CommandType GetCommandType() { return mCommandType; }
 
+    // Set when the peer sends ICE candidates before the camera's Answer is sent: the camera then sends its own
+    // candidates right after the Answer.
+    void SetSendICECandidatesAfterAnswer(bool send) { mSendICECandidatesAfterAnswer = send; }
+    bool GetSendICECandidatesAfterAnswer() const { return mSendICECandidatesAfterAnswer; }
+
+    // The streams on which the session holds a ReferenceCount. They can differ from the streams in RequestArgs: a session
+    // refused for lack of resources holds none, and a re-offer replaces RequestArgs before its streams are acquired.
+    struct HeldStreams
+    {
+        std::vector<uint16_t> audioStreams;
+        std::vector<uint16_t> videoStreams;
+    };
+    void SetHeldStreams(HeldStreams streams) { mHeldStreams = std::move(streams); }
+    const HeldStreams & GetHeldStreams() const { return mHeldStreams; }
+
     // WebRTC Callbacks
     void OnLocalDescription(const std::string & sdp, SDPType type);
     void OnICECandidate(const ICECandidateInfo & candidateInfo);
@@ -132,8 +160,18 @@ public:
     RequestArgs & GetRequestArgs();
 
 private:
+    // Clears the local tracks so SendVideo and SendAudio stop sending. Close the peer connection only after this returns:
+    // libdatachannel holds its callback lock while calling code that sends media, so closing under mTrackStatusLock can deadlock.
+    void ClearLocalTracks();
+
     CommandType mCommandType = CommandType::kUndefined;
     State mState             = State::Idle;
+    std::atomic<bool> mMediaStopped{ false };
+    chip::app::Clusters::Globals::WebRTCEndReasonEnum mEndReason =
+        chip::app::Clusters::Globals::WebRTCEndReasonEnum::kUnknownEnumValue;
+
+    bool mSendICECandidatesAfterAnswer = false;
+    HeldStreams mHeldStreams;
 
     std::shared_ptr<WebRTCPeerConnection> mPeerConnection;
 

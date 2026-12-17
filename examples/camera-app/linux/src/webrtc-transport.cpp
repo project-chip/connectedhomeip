@@ -18,25 +18,7 @@
 
 #include "webrtc-abstract.h"
 #include <lib/support/logging/CHIPLogging.h>
-#include <rtc/rtc.hpp>
 #include <webrtc-transport.h>
-
-SDPType RtcTypeToSDPType(rtc::Description::Type type)
-{
-    switch (type)
-    {
-    case rtc::Description::Type::Offer:
-        return SDPType::Offer;
-    case rtc::Description::Type::Answer:
-        return SDPType::Answer;
-    case rtc::Description::Type::Pranswer:
-        return SDPType::Pranswer;
-    case rtc::Description::Type::Rollback:
-        return SDPType::Rollback;
-    default:
-        return SDPType::Offer;
-    }
-}
 
 WebrtcTransport::WebrtcTransport()
 {
@@ -75,7 +57,7 @@ WebrtcTransport::RequestArgs & WebrtcTransport::GetRequestArgs()
 void WebrtcTransport::SendVideo(const chip::ByteSpan & data, int64_t timestamp, uint16_t videoStreamID)
 {
     std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mLocalVideoTrack)
+    if (mLocalVideoTrack && !mMediaStopped)
     {
         // TODO: Implement SFrame encryption HERE (per-transport, during RTP packetization)
         // Current state: data contains raw H.264 encoded frames from GStreamer
@@ -110,7 +92,7 @@ void WebrtcTransport::SendVideo(const chip::ByteSpan & data, int64_t timestamp, 
 void WebrtcTransport::SendAudio(const chip::ByteSpan & data, int64_t timestamp, uint16_t audioStreamID)
 {
     std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mLocalAudioTrack)
+    if (mLocalAudioTrack && !mMediaStopped)
     {
         // TODO: Implement SFrame encryption HERE (per-transport, during RTP packetization)
         // Current state: data contains raw Opus encoded frames from GStreamer
@@ -150,13 +132,13 @@ void WebrtcTransport::SendAudioVideo(const chip::ByteSpan & data, uint16_t video
 // Implementation of CanSendVideo method
 bool WebrtcTransport::CanSendVideo()
 {
-    return mLocalVideoTrack != nullptr && mLocalVideoTrack->IsReady();
+    return !mMediaStopped && mLocalVideoTrack != nullptr && mLocalVideoTrack->IsReady();
 }
 
 // Implementation of CanSendAudio method
 bool WebrtcTransport::CanSendAudio()
 {
-    return mLocalAudioTrack != nullptr && mLocalAudioTrack->IsReady();
+    return !mMediaStopped && mLocalAudioTrack != nullptr && mLocalAudioTrack->IsReady();
 }
 
 const char * WebrtcTransport::GetStateStr() const
@@ -181,14 +163,37 @@ const char * WebrtcTransport::GetStateStr() const
     return "N/A";
 }
 
+void WebrtcTransport::StopMedia()
+{
+    std::lock_guard<std::mutex> lock(mTrackStatusLock);
+    mMediaStopped = true;
+}
+
+void WebrtcTransport::MarkEnding(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason)
+{
+    mEndReason   = reason;
+    mCommandType = CommandType::kEnd;
+    MoveToState(State::SendingEnd);
+}
+
 void WebrtcTransport::MoveToState(const State targetState)
 {
+    if (IsEnding() && targetState != State::SendingEnd)
+    {
+        ChipLogProgress(Camera, "WebrtcTransport is sending End; not moving to state %u", static_cast<unsigned>(targetState));
+        return;
+    }
     mState = targetState;
     ChipLogProgress(Camera, "WebrtcTransport moving to [ %s ]", GetStateStr());
 }
 
 void WebrtcTransport::SetCommandType(const CommandType commandtype)
 {
+    if (mCommandType == CommandType::kEnd && commandtype != CommandType::kEnd)
+    {
+        ChipLogProgress(Camera, "WebrtcTransport is sending End; not changing the pending command");
+        return;
+    }
     mCommandType = commandtype;
 }
 
@@ -210,12 +215,16 @@ void WebrtcTransport::Start()
 
 void WebrtcTransport::Stop()
 {
-    std::lock_guard<std::mutex> lock(mTrackStatusLock);
+    ClearLocalTracks();
     if (mPeerConnection != nullptr)
     {
         mPeerConnection->Close();
     }
+}
 
+void WebrtcTransport::ClearLocalTracks()
+{
+    std::lock_guard<std::mutex> lock(mTrackStatusLock);
     mLocalVideoTrack = nullptr;
     mLocalAudioTrack = nullptr;
 }
@@ -264,13 +273,13 @@ void WebrtcTransport::OnLocalDescription(const std::string & sdp, SDPType type)
 
 bool WebrtcTransport::ClosePeerConnection()
 {
-    std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mPeerConnection == nullptr)
+    ClearLocalTracks();
+    std::shared_ptr<WebRTCPeerConnection> peerConnection = std::move(mPeerConnection);
+    if (peerConnection == nullptr)
     {
         return false;
     }
-    mPeerConnection->Close();
-    mPeerConnection.reset();
+    peerConnection->Close();
 
     return true;
 }
