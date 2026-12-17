@@ -1878,6 +1878,8 @@ CHIP_ERROR JointFabricDatastore::UpdateAdmin(NodeId nodeId, Optional<CharSpan> f
 
 CHIP_ERROR JointFabricDatastore::RemoveAdmin(NodeId nodeId)
 {
+    // AdminList entry 0 SHALL be the anchor.
+    VerifyOrReturnError(nodeId != mAnchorNodeId, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     for (auto it = mAdminEntries.begin(); it != mAdminEntries.end(); ++it)
     {
         if (it->nodeID == nodeId)

@@ -680,6 +680,26 @@ TEST(JointFabricDatastoreTest, UpdateKeySetRejectsEpochKeyOfWrongLength)
     EXPECT_EQ(store.GetNodeKeySetList()[0].statusEntry.state, State::kCommitted);
 }
 
+// AdminList entry 0 is the anchor, which other administrators rely on for ICA cross-signing, so it can't be removed.
+TEST(JointFabricDatastoreTest, RemoveAdminRejectsAnchor)
+{
+    StoredDatastore store;
+    ASSERT_EQ(store.SetAnchorNodeId(0xABCD), CHIP_NO_ERROR);
+    for (NodeId nodeId : { NodeId(0xABCD), NodeId(0x1234) })
+    {
+        AdminEntryType admin;
+        admin.nodeID       = nodeId;
+        admin.friendlyName = "admin"_span;
+        admin.vendorID     = VendorId::TestVendor1;
+        ASSERT_EQ(store.AddAdmin(admin), CHIP_NO_ERROR);
+    }
+
+    EXPECT_EQ(store.RemoveAdmin(0xABCD), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(store.RemoveAdmin(0x1234), CHIP_NO_ERROR);
+    ASSERT_EQ(store.GetAdminEntries().size(), 1u);
+    EXPECT_EQ(store.GetAdminEntries()[0].nodeID, 0xABCDu);
+}
+
 TEST(JointFabricDatastoreTest, AddAndUpdateAdminOwnsFriendlyNameAndIcac)
 {
     StoredDatastore store;
