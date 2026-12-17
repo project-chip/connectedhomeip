@@ -228,43 +228,47 @@ JNI_METHOD(void, handleIndicationReceived)
     VerifyOrReturn(value != nullptr, ChipLogError(DeviceLayer, "handleIndicationReceived() called with null value"));
     const jsize valueLength = env->GetArrayLength(value);
     VerifyOrReturn(valueLength >= 0, ChipLogError(DeviceLayer, "handleIndicationReceived() called with negative value length"));
-    const auto valueBegin = env->GetByteArrayElements(value, nullptr);
-    if (valueBegin == nullptr)
-    {
-        env->ExceptionClear();
-        ChipLogError(DeviceLayer, "handleIndicationReceived() failed to read value bytes");
-        return;
-    }
-
     chip::Ble::ChipBleUUID svcUUID;
     chip::Ble::ChipBleUUID charUUID;
-    chip::System::PacketBufferHandle buffer;
 
-    VerifyOrExit(JavaBytesToUUID(env, svcId, svcUUID),
-                 ChipLogError(DeviceLayer, "handleIndicationReceived() called with invalid service ID"));
-    VerifyOrExit(JavaBytesToUUID(env, charId, charUUID),
-                 ChipLogError(DeviceLayer, "handleIndicationReceived() called with invalid characteristic ID"));
+    VerifyOrReturn(JavaBytesToUUID(env, svcId, svcUUID),
+                   ChipLogError(DeviceLayer, "handleIndicationReceived() called with invalid service ID"));
+    VerifyOrReturn(JavaBytesToUUID(env, charId, charUUID),
+                   ChipLogError(DeviceLayer, "handleIndicationReceived() called with invalid characteristic ID"));
 
-    buffer = System::PacketBufferHandle::NewWithData(valueBegin, static_cast<size_t>(valueLength));
-    VerifyOrExit(!buffer.IsNull(), ChipLogError(DeviceLayer, "Failed to allocate packet buffer"));
-
+    const size_t dataLength = static_cast<size_t>(valueLength);
+    uint8_t * data          = nullptr;
+    if (dataLength > 0)
     {
-        DeviceLayer::ChipDeviceEvent event{};
-        event.Type                                       = DeviceLayer::DeviceEventType::kPlatformAndroidBLEIndicationReceived;
-        event.Platform.BLEIndicationReceived.mConnection = connObj;
-        event.Platform.BLEIndicationReceived.mSvcId      = svcUUID;
-        event.Platform.BLEIndicationReceived.mCharId     = charUUID;
-        event.Platform.BLEIndicationReceived.mData       = std::move(buffer).UnsafeRelease();
+        // Copy into raw heap memory so PacketBuffer allocation runs on the event-loop thread and avoids racing on non-atomic
+        // System::Stats.
+        data = static_cast<uint8_t *>(Platform::MemoryAlloc(dataLength));
+        VerifyOrReturn(data != nullptr, ChipLogError(DeviceLayer, "Failed to allocate BLE indication buffer"));
 
-        CHIP_ERROR err = DeviceLayer::PlatformMgr().PostEvent(&event);
-        if (err != CHIP_NO_ERROR)
+        env->GetByteArrayRegion(value, 0, valueLength, reinterpret_cast<jbyte *>(data));
+        if (env->ExceptionCheck())
         {
-            System::PacketBufferHandle::Adopt(event.Platform.BLEIndicationReceived.mData);
-            ChipLogError(DeviceLayer, "Failed to post BLE indication event: %" CHIP_ERROR_FORMAT, err.Format());
+            env->ExceptionClear();
+            Platform::MemoryFree(data);
+            ChipLogError(DeviceLayer, "handleIndicationReceived() failed to read value bytes");
+            return;
         }
     }
-exit:
-    env->ReleaseByteArrayElements(value, valueBegin, JNI_ABORT);
+
+    DeviceLayer::ChipDeviceEvent event{};
+    event.Type                                       = DeviceLayer::DeviceEventType::kPlatformAndroidBLEIndicationReceived;
+    event.Platform.BLEIndicationReceived.mConnection = connObj;
+    event.Platform.BLEIndicationReceived.mSvcId      = svcUUID;
+    event.Platform.BLEIndicationReceived.mCharId     = charUUID;
+    event.Platform.BLEIndicationReceived.mData       = data;
+    event.Platform.BLEIndicationReceived.mDataLength = dataLength;
+
+    CHIP_ERROR err = DeviceLayer::PlatformMgr().PostEvent(&event);
+    if (err != CHIP_NO_ERROR)
+    {
+        Platform::MemoryFree(data);
+        ChipLogError(DeviceLayer, "Failed to post BLE indication event: %" CHIP_ERROR_FORMAT, err.Format());
+    }
 #endif
 }
 

@@ -44,7 +44,9 @@ public interface BleManager {
   // BlePlatformDelegate
   // GATT I/O downcalls (onSubscribeCharacteristic, onUnsubscribeCharacteristic, onGetMTU,
   // onSendWriteRequest) run while holding the CHIP stack lock and must not call back synchronously
-  // into AndroidChipPlatform or ChipDeviceController.
+  // into ChipDeviceController or locking AndroidChipPlatform methods, nor block waiting on a
+  // thread (such as the main looper) that may acquire the CHIP stack lock.
+  // onCloseConnection and onNotifyChipConnectionClosed still release the stack lock.
   boolean onSubscribeCharacteristic(int connId, byte[] svcId, byte[] charId);
 
   boolean onUnsubscribeCharacteristic(int connId, byte[] svcId, byte[] charId);

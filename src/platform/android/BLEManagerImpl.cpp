@@ -25,6 +25,7 @@
 
 #include <ble/Ble.h>
 #include <lib/support/CHIPJNIError.h>
+#include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/JniReferences.h>
 #include <lib/support/SafeInt.h>
@@ -213,11 +214,21 @@ void BLEManagerImpl::_OnPlatformEvent(const ChipDeviceEvent * event)
         HandleWriteConfirmation(event->Platform.BLECharacteristicEvent.mConnection, &event->Platform.BLECharacteristicEvent.mSvcId,
                                 &event->Platform.BLECharacteristicEvent.mCharId);
         break;
-    case DeviceEventType::kPlatformAndroidBLEIndicationReceived:
+    case DeviceEventType::kPlatformAndroidBLEIndicationReceived: {
+        uint8_t * data          = event->Platform.BLEIndicationReceived.mData;
+        const size_t dataLength = event->Platform.BLEIndicationReceived.mDataLength;
+        PacketBufferHandle buffer =
+            (dataLength == 0) ? PacketBufferHandle::New(0) : PacketBufferHandle::NewWithData(data, dataLength);
+        Platform::MemoryFree(data);
+        if (buffer.IsNull())
+        {
+            ChipLogError(DeviceLayer, "Failed to allocate packet buffer for BLE indication");
+            break;
+        }
         HandleIndicationReceived(event->Platform.BLEIndicationReceived.mConnection, &event->Platform.BLEIndicationReceived.mSvcId,
-                                 &event->Platform.BLEIndicationReceived.mCharId,
-                                 PacketBufferHandle::Adopt(event->Platform.BLEIndicationReceived.mData));
+                                 &event->Platform.BLEIndicationReceived.mCharId, std::move(buffer));
         break;
+    }
     case DeviceEventType::kPlatformAndroidBLESubscribeComplete:
         HandleSubscribeComplete(event->Platform.BLECharacteristicEvent.mConnection, &event->Platform.BLECharacteristicEvent.mSvcId,
                                 &event->Platform.BLECharacteristicEvent.mCharId);
@@ -234,6 +245,10 @@ void BLEManagerImpl::_OnPlatformEvent(const ChipDeviceEvent * event)
         {
             BleConnectionDelegate::OnConnectionComplete(event->Platform.BLEConnectSuccess.mAppState,
                                                         event->Platform.BLEConnectSuccess.mConnection);
+        }
+        else
+        {
+            LogErrorOnFailure(CloseConnection(event->Platform.BLEConnectSuccess.mConnection));
         }
         break;
     case DeviceEventType::kPlatformAndroidBLEConnectFailed:
@@ -370,13 +385,13 @@ uint16_t BLEManagerImpl::GetMTU(BLE_CONNECTION_OBJECT conId) const
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturnValue(env != nullptr, 0, ChipLogError(DeviceLayer, "GetMTU: Failed to get JNIEnv"));
     intptr_t tmpConnObj;
     uint16_t mtu = 0;
 
     ChipLogProgress(DeviceLayer, "Received GetMTU");
     VerifyOrExit(mBLEManagerObject.HasValidObjectRef(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mOnGetMTUMethod != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrExit(env != NULL, err = CHIP_JNI_ERROR_NO_ENV);
     ;
 
     env->ExceptionClear();

@@ -29,7 +29,8 @@
 
 #if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 #include <ble/Ble.h>
-#include <system/SystemPacketBuffer.h>
+#include <cstddef>
+#include <cstdint>
 #endif
 
 namespace chip {
@@ -81,7 +82,8 @@ struct ChipDevicePlatformEvent
             BLE_CONNECTION_OBJECT mConnection;
             chip::Ble::ChipBleUUID mSvcId;
             chip::Ble::ChipBleUUID mCharId;
-            chip::System::PacketBuffer * mData;
+            uint8_t * mData;
+            size_t mDataLength;
         } BLEIndicationReceived;
         struct
         {
