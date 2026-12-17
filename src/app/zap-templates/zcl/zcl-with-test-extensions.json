@@ -966,13 +966,31 @@
         ],
         "Application Launcher": ["CurrentApp"],
         "Application Basic": [
-            "VendorName",
-            "VendorID",
-            "ApplicationName",
-            "ProductID",
+            {
+                "name": "VendorName",
+                "keepDefault": true
+            },
+            {
+                "name": "VendorID",
+                "keepDefault": true
+            },
+            {
+                "name": "ApplicationName",
+                "keepDefault": true
+            },
+            {
+                "name": "ProductID",
+                "keepDefault": true
+            },
             "Application",
-            "Status",
-            "ApplicationVersion",
+            {
+                "name": "Status",
+                "keepDefault": true
+            },
+            {
+                "name": "ApplicationVersion",
+                "keepDefault": true
+            },
             "ClusterRevision",
             "FeatureMap"
         ],

@@ -55,6 +55,12 @@ The delegate for an endpoint is resolved on every request, in this order:
 
 The optional attributes are the ones enabled for the endpoint in ZAP.
 
+On an endpoint with no delegate, `VendorName`, `VendorID`, `ApplicationName`,
+`ProductID`, `Status` and `ApplicationVersion` have the default value configured
+in ZAP. Without a configured default, the strings are empty, the IDs are 0 and
+`Status` is `Stopped`. `Application` is an empty struct and `AllowedVendorList`
+is an empty list.
+
 ## Code-driven applications
 
 Create the cluster with a delegate that outlives it and register it:
@@ -71,13 +77,8 @@ CodegenDataModelProvider::Instance().Registry().Register(gCluster.Registration()
 ## Migrating from the Ember implementation
 
 The public API (`SetDefaultDelegate`, `GetDefaultDelegate`, the `Delegate` class
-and the `application-basic-server.h` include path) is unchanged. Two behaviors
-changed:
+and the `application-basic-server.h` include path) is unchanged.
 
--   All attributes are now served by the cluster, so ZAP no longer reserves RAM
-    for them and the ZAP default values are not used. The generated
-    `ApplicationBasic::Attributes::<Name>::Get` and `Set` accessors have been
-    removed.
--   On an endpoint with no delegate, the Ember implementation returned the ZAP
-    default values. The cluster now returns empty strings, an empty
-    `AllowedVendorList`, 0 for the IDs and `Stopped` for `Status`.
+All attributes are now served by the cluster, so ZAP no longer reserves RAM for
+them. The generated `ApplicationBasic::Attributes::<Name>::Get` and `Set`
+accessors have been removed.

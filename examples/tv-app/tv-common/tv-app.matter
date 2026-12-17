@@ -4807,7 +4807,7 @@ endpoint 3 {
     callback attribute vendorName;
     callback attribute vendorID;
     callback attribute applicationName;
-    callback attribute productID;
+    callback attribute productID default = 0x00;
     callback attribute application;
     callback attribute status;
     callback attribute applicationVersion;

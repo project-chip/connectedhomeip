@@ -9854,11 +9854,11 @@ endpoint 0 {
 
   server cluster ApplicationBasic {
     callback attribute vendorName;
-    callback attribute vendorID;
+    callback attribute vendorID default = 0x0;
     callback attribute applicationName;
-    callback attribute productID;
+    callback attribute productID default = 0x0;
     callback attribute application;
-    callback attribute status;
+    callback attribute status default = 0x01;
     callback attribute applicationVersion;
     callback attribute allowedVendorList;
     callback attribute generatedCommandList;

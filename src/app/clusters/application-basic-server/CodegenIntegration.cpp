@@ -16,6 +16,7 @@
 
 #include <app/clusters/application-basic-server/CodegenIntegration.h>
 
+#include <app-common/zap-generated/attributes/Accessors.h>
 #include <app/static-cluster-config/ApplicationBasic.h>
 #include <app/util/attribute-storage.h>
 #include <app/util/config.h>
@@ -59,7 +60,9 @@ ApplicationBasic::Delegate * ResolveDelegate(EndpointId endpoint, ApplicationBas
 /// SetDefaultDelegate value otherwise. Both can be set after the cluster is created,
 /// so the delegate is looked up on every call.
 ///
-/// With no delegate, the strings and the list are empty, the IDs are 0 and Status is Stopped.
+/// With no delegate, each attribute has the default value configured in ZAP. Without a configured
+/// default, the strings are empty, the IDs are 0 and Status is Stopped. Application and
+/// AllowedVendorList have no ZAP default and are always empty.
 class IntegrationDelegateWrapper final : public ApplicationBasic::Delegate
 {
 public:
@@ -85,25 +88,49 @@ public:
     CHIP_ERROR HandleGetVendorName(AttributeValueEncoder & encoder) override
     {
         ApplicationBasic::Delegate * delegate = ResolveDelegateOrLog();
-        return delegate != nullptr ? delegate->HandleGetVendorName(encoder) : encoder.Encode(CharSpan());
+        if (delegate != nullptr)
+        {
+            return delegate->HandleGetVendorName(encoder);
+        }
+        CharSpan vendorName;
+        Attributes::VendorName::GetDefaultOr(mEndpointId, vendorName, CharSpan());
+        return encoder.Encode(vendorName);
     }
 
     uint16_t HandleGetVendorId() override
     {
         ApplicationBasic::Delegate * delegate = ResolveDelegateOrLog();
-        return delegate != nullptr ? delegate->HandleGetVendorId() : 0;
+        if (delegate != nullptr)
+        {
+            return delegate->HandleGetVendorId();
+        }
+        VendorId vendorId;
+        Attributes::VendorID::GetDefaultOr(mEndpointId, vendorId, VendorId::NotSpecified);
+        return to_underlying(vendorId);
     }
 
     CHIP_ERROR HandleGetApplicationName(AttributeValueEncoder & encoder) override
     {
         ApplicationBasic::Delegate * delegate = ResolveDelegateOrLog();
-        return delegate != nullptr ? delegate->HandleGetApplicationName(encoder) : encoder.Encode(CharSpan());
+        if (delegate != nullptr)
+        {
+            return delegate->HandleGetApplicationName(encoder);
+        }
+        CharSpan applicationName;
+        Attributes::ApplicationName::GetDefaultOr(mEndpointId, applicationName, CharSpan());
+        return encoder.Encode(applicationName);
     }
 
     uint16_t HandleGetProductId() override
     {
         ApplicationBasic::Delegate * delegate = ResolveDelegateOrLog();
-        return delegate != nullptr ? delegate->HandleGetProductId() : 0;
+        if (delegate != nullptr)
+        {
+            return delegate->HandleGetProductId();
+        }
+        uint16_t productId;
+        Attributes::ProductID::GetDefaultOr(mEndpointId, productId, 0);
+        return productId;
     }
 
     CHIP_ERROR HandleGetApplication(AttributeValueEncoder & encoder) override
@@ -115,13 +142,25 @@ public:
     ApplicationStatusEnum HandleGetStatus() override
     {
         ApplicationBasic::Delegate * delegate = ResolveDelegateOrLog();
-        return delegate != nullptr ? delegate->HandleGetStatus() : ApplicationStatusEnum::kStopped;
+        if (delegate != nullptr)
+        {
+            return delegate->HandleGetStatus();
+        }
+        ApplicationStatusEnum status;
+        Attributes::Status::GetDefaultOr(mEndpointId, status, ApplicationStatusEnum::kStopped);
+        return status;
     }
 
     CHIP_ERROR HandleGetApplicationVersion(AttributeValueEncoder & encoder) override
     {
         ApplicationBasic::Delegate * delegate = ResolveDelegateOrLog();
-        return delegate != nullptr ? delegate->HandleGetApplicationVersion(encoder) : encoder.Encode(CharSpan());
+        if (delegate != nullptr)
+        {
+            return delegate->HandleGetApplicationVersion(encoder);
+        }
+        CharSpan applicationVersion;
+        Attributes::ApplicationVersion::GetDefaultOr(mEndpointId, applicationVersion, CharSpan());
+        return encoder.Encode(applicationVersion);
     }
 
     CHIP_ERROR HandleGetAllowedVendorList(AttributeValueEncoder & encoder) override
