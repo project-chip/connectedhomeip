@@ -701,14 +701,37 @@ jobs:
               with:
                   name: all-devices-conformance-logs
                   path: /tmp/all_devices_conformance_report/*.txt
-                  retention-days: 14
+                  retention-days: 3
                   if-no-files-found: warn
+
+            - name: Summarize Conformance Results for Slack
+              if: failure()
+              env:
+                  REPORT_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/conformance-report/all-devices/
+              run: |
+                  python3 - > conformance_slack_summary.txt <<'EOF'
+                  import csv
+                  import glob
+                  import os
+
+                  results = {}
+                  for path in glob.glob("/tmp/all_devices_conformance_report/*_summary.csv"):
+                      with open(path, newline="", encoding="utf-8") as f:
+                          for row in list(csv.reader(f))[2:]:
+                              results.setdefault(row[0], set()).add(row[1])
+                  if results:
+                      failed = sum("FAIL" in r for r in results.values())
+                      invalid = sum("INVALID" in r for r in results.values())
+                      print(f"{failed} of {len(results)} device types not conformant, {invalid} with INVALID runs. "
+                            f"<{os.environ['REPORT_URL']}|Conformance report>")
+                  EOF
 
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+                extra-details-file: conformance_slack_summary.txt
 
     nightly_all_devices_conformance_report:
         name: Nightly All-Devices Conformance - Publish Report
