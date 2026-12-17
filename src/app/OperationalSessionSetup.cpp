@@ -559,6 +559,8 @@ void OperationalSessionSetup::CleanupCASEClient()
 
 OperationalSessionSetup::~OperationalSessionSetup()
 {
+    mIsBeingReleased = true;
+
     if (mAddressLookupHandle.IsActive())
     {
         ChipLogDetail(Discovery,
