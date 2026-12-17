@@ -1886,10 +1886,15 @@ TEST(JointFabricDatastoreTest, RefreshKeepsBindingsOnBindingFetchFailure)
     delegate.endpointsToFetch.push_back(endpoint);
     delegate.fetchBindingListResult = CHIP_ERROR_WRONG_TLV_TYPE;
 
+    delegate.syncCalls.clear();
+
     static_cast<void>(store.RefreshNode(123));
     EXPECT_EQ(NodeState(store, 123), State::kPending);
     ASSERT_EQ(store.GetEndpointBindingList().size(), 1u);
     EXPECT_EQ(store.GetEndpointBindingList()[0].statusEntry.state, State::kCommitted);
+    // The Binding write replaces the node's whole list, so it would remove bindings the failed fetch didn't return.
+    EXPECT_TRUE(std::none_of(delegate.syncCalls.begin(), delegate.syncCalls.end(),
+                             [](const auto & call) { return call.second == SyncKind::kBindingList; }));
 }
 
 // An endpoint without a Binding cluster has no bindings to merge, so the node is still committed.

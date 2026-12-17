@@ -950,10 +950,10 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     }
                     else
                     {
-                        // The node's bindings are unknown, so the merge is skipped and the node is not marked Committed.
                         ChipLogError(AppServer, "Failed fetching bindings of endpoint %u during refresh: %" CHIP_ERROR_FORMAT,
                                      currentEndpointId, err.Format());
-                        mRefreshHadFailure = true;
+                        mRefreshHadFailure      = true;
+                        mRefreshBindingsUnknown = true;
                     }
 
                     // Move to the next endpoint
@@ -969,6 +969,12 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
             // Return here - the callback will call ContinueRefresh() again
             return CHIP_NO_ERROR;
+        }
+
+        if (mRefreshBindingsUnknown)
+        {
+            mRefreshState = kFetchingGroupKeySetList;
+            return ContinueRefresh();
         }
 
         for (auto it = mEndpointBindingEntries.begin(); it != mEndpointBindingEntries.end();)
