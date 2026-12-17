@@ -1598,7 +1598,7 @@ TEST_F(TestCommandInteraction, TestCommandHandler_WithOnInvokeReceivedNotExistCo
 
 namespace {
 
-// Fields structures with field 0 set to an invalid character string, pre-encoded because TLVWriter refuses them.
+// Command fields with field 0 set to an invalid character string, pre-encoded because TLVWriter refuses them.
 const uint8_t kInvalidUtf8Fields[] = { 0x15, 0x2C, 0x00, 0x01, 0xFF, 0x18 };       // { 0: "\xFF" }
 const uint8_t kTrailingNulFields[] = { 0x15, 0x2C, 0x00, 0x02, 0x61, 0x00, 0x18 }; // { 0: "a\0" }
 
