@@ -24,7 +24,7 @@ namespace chip::app {
 namespace {
 
 using DemFeature = Clusters::DeviceEnergyManagement::Feature;
-using NS         = Clusters::Globals::SemanticTagNamespaceId;
+using NS         = Clusters::Globals::SemanticTagNamespaceID;
 
 Span<const EndpointComposition::SemanticTag> AcOutputTag()
 {
