@@ -379,6 +379,16 @@ void JointFabricDatastore::RemoveListener(Listener & listener)
     }
 }
 
+CHIP_ERROR JointFabricDatastore::StorageLimitReached(DatastoreList list)
+{
+    ChipLogError(AppServer, "Joint Fabric Datastore list %u is full", to_underlying(list));
+    for (Listener * listener = mListeners; listener != nullptr; listener = listener->mNext)
+    {
+        listener->OnStorageLimitReached(list);
+    }
+    return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
+}
+
 CHIP_ERROR JointFabricDatastore::AddPendingNode(NodeId nodeId, const CharSpan & friendlyName)
 {
     VerifyOrReturnError(nodeId != kUndefinedNodeId, CHIP_IM_GLOBAL_STATUS(ConstraintError));
@@ -395,7 +405,7 @@ CHIP_ERROR JointFabricDatastore::AddPendingNode(NodeId nodeId, const CharSpan & 
         return duplicate ? Loop::Break : Loop::Continue;
     }));
     VerifyOrReturnError(!duplicate, CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(count < kMaxNodes, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(count < kMaxNodes, StorageLimitReached(DatastoreList::kNodes));
 
     NodeEntryRecord record(nodeId);
     record.entry.Set(nodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kPending, MakeOptional(friendlyName));
@@ -690,7 +700,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                 });
             if (it == mEndpointEntries.end())
             {
-                VerifyOrReturnError(mEndpointEntries.size() < kMaxEndpointEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                VerifyOrReturnError(mEndpointEntries.size() < kMaxEndpointEntries, StorageLimitReached(DatastoreList::kEndpoints));
                 Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type newEntry;
                 newEntry.endpointID = endpoint.endpointID;
                 newEntry.nodeID     = mRefreshingNodeId;
@@ -768,7 +778,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 if (mEndpointGroupIDEntries.size() >= kMaxEndpointGroupIDEntries &&
                                     !DropUnrecoverableEntry(mEndpointGroupIDEntries))
                                 {
-                                    FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                                    FinishRefresh(StorageLimitReached(DatastoreList::kEndpointGroupIDs));
                                     return;
                                 }
                                 datastore::EndpointGroupIDEntryStruct newEntry;
@@ -973,7 +983,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 if (mEndpointBindingEntries.size() >= kMaxEndpointBindingEntries &&
                                     !DropUnrecoverableEntry(mEndpointBindingEntries))
                                 {
-                                    FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                                    FinishRefresh(StorageLimitReached(DatastoreList::kEndpointBindings));
                                     return;
                                 }
                                 datastore::EndpointBindingEntryStruct newEntry;
@@ -1180,6 +1190,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                             if (mNodeKeySetEntries.size() >= kMaxNodeKeySetEntries)
                             {
                                 // The tombstone is kept so a later refresh can retry once there is room.
+                                TEMPORARY_RETURN_IGNORED StorageLimitReached(DatastoreList::kNodeKeySets);
                                 mRefreshHadFailure = true;
                                 ++tombstone;
                                 continue;
@@ -1606,7 +1617,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                         // adopted.
                         ChipLogError(AppServer, "ACL list full; %u ACL entries of node 0x" ChipLogFormatX64 " not adopted",
                                      static_cast<unsigned>(notAdoptedCount), ChipLogValueX64(mRefreshingNodeId));
-                        FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                        FinishRefresh(StorageLimitReached(DatastoreList::kACLs));
                         return;
                     }
 
@@ -1806,7 +1817,7 @@ JointFabricDatastore::AddGroupKeySetEntry(
     VerifyOrReturnError(groupKeySet.groupKeySecurityPolicy <
                             Clusters::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::kUnknownEnumValue,
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySet, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySet, StorageLimitReached(DatastoreList::kGroupKeySets));
 
     Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
     ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
@@ -1886,7 +1897,7 @@ JointFabricDatastore::AddAdmin(
     const Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type & adminId)
 {
     VerifyOrReturnError(IsAdminEntryPresent(adminId.nodeID) == false, CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(mAdminEntries.size() < kMaxAdminNodes, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(mAdminEntries.size() < kMaxAdminNodes, StorageLimitReached(DatastoreList::kAdmins));
 
     Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type entryToStore;
     entryToStore.nodeID   = adminId.nodeID;
@@ -2179,10 +2190,10 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
             ++splits;
         }
     }
-    VerifyOrReturnError(splits == 0 || mACLEntries.size() + splits <= kMaxACLEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(splits == 0 || mACLEntries.size() + splits <= kMaxACLEntries, StorageLimitReached(DatastoreList::kACLs));
     VerifyOrReturnError(!keySetChanged || commandData.groupKeySetID.IsNull() ||
                             HasNodeKeySetRoom(updatedGroupId, commandData.groupKeySetID.Value()),
-                        CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                        StorageLimitReached(DatastoreList::kNodeKeySets));
 
     // Checked before any change, so that a BUSY rejection leaves the datastore as it was. Key set changes are counted
     // as an add and a removal on every node in the group, which is at least what they queue. A split entry is synced
@@ -2467,7 +2478,7 @@ CHIP_ERROR JointFabricDatastore::AddGroupIDToEndpointForNode(NodeId nodeId, chip
         return CHIP_NO_ERROR;
     }
     VerifyOrReturnError(existing != mEndpointGroupIDEntries.end() || mEndpointGroupIDEntries.size() < kMaxEndpointGroupIDEntries,
-                        CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                        StorageLimitReached(DatastoreList::kEndpointGroupIDs));
 
     // The node needs the group's key set before the group can be added.
     std::optional<uint16_t> groupKeySetId;
@@ -2483,7 +2494,7 @@ CHIP_ERROR JointFabricDatastore::AddGroupIDToEndpointForNode(NodeId nodeId, chip
         groupKeySetId.has_value() && (existingKeySet == mNodeKeySetEntries.end() || HasRemovalIntent(*existingKeySet));
     VerifyOrReturnError(existingKeySet != mNodeKeySetEntries.end() || !keySetNeeded ||
                             mNodeKeySetEntries.size() < kMaxNodeKeySetEntries,
-                        CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                        StorageLimitReached(DatastoreList::kNodeKeySets));
 
     // Checked before any change, so that a BUSY rejection leaves the datastore as it was.
     VerifyOrReturnError(HasNodeSyncCapacity(nodeId, keySetNeeded ? 2 : 1), CHIP_IM_GLOBAL_STATUS(Busy));
@@ -2730,7 +2741,8 @@ JointFabricDatastore::AddBindingToEndpointForNode(
     }
     else
     {
-        VerifyOrReturnError(mEndpointBindingEntries.size() < kMaxEndpointBindingEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+        VerifyOrReturnError(mEndpointBindingEntries.size() < kMaxEndpointBindingEntries,
+                            StorageLimitReached(DatastoreList::kEndpointBindings));
 
         // Create a new binding entry
         newBindingEntry.nodeID     = nodeId;
@@ -3247,7 +3259,7 @@ JointFabricDatastore::AddACLToNode(
     }
     else
     {
-        VerifyOrReturnError(mACLEntries.size() < kMaxACLEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+        VerifyOrReturnError(mACLEntries.size() < kMaxACLEntries, StorageLimitReached(DatastoreList::kACLs));
         // Create a new ACL entry
         datastore::ACLEntryStruct newACLEntry;
         newACLEntry.nodeID            = nodeId;
@@ -3333,7 +3345,7 @@ bool JointFabricDatastore::HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeyS
 CHIP_ERROR JointFabricDatastore::AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId)
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(HasNodeKeySetRoom(groupId, groupKeySetId), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(HasNodeKeySetRoom(groupId, groupKeySetId), StorageLimitReached(DatastoreList::kNodeKeySets));
 
     std::vector<NodeId> nodesToSync;
     for (const auto nodeId : NodesInGroup(groupId))
@@ -3389,7 +3401,7 @@ CHIP_ERROR JointFabricDatastore::RemoveNodeKeySetEntry(GroupId groupId, uint16_t
 CHIP_ERROR JointFabricDatastore::TestAddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId, NodeId nodeId)
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(mNodeKeySetEntries.size() < kMaxNodeKeySetEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(mNodeKeySetEntries.size() < kMaxNodeKeySetEntries, StorageLimitReached(DatastoreList::kNodeKeySets));
 
     datastore::NodeKeySetEntryStruct newEntry;
     newEntry.nodeID            = nodeId;
@@ -3405,7 +3417,7 @@ CHIP_ERROR JointFabricDatastore::TestAddNodeKeySetEntry(GroupId groupId, uint16_
 
 CHIP_ERROR JointFabricDatastore::TestAddEndpointEntry(EndpointId endpointId, NodeId nodeId, CharSpan friendlyName)
 {
-    VerifyOrReturnError(mEndpointEntries.size() < kMaxEndpointEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(mEndpointEntries.size() < kMaxEndpointEntries, StorageLimitReached(DatastoreList::kEndpoints));
     Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type newEntry;
     newEntry.nodeID     = nodeId;
     newEntry.endpointID = endpointId;
@@ -3418,7 +3430,7 @@ CHIP_ERROR JointFabricDatastore::TestAddEndpointEntry(EndpointId endpointId, Nod
 
 CHIP_ERROR JointFabricDatastore::ForceAddNodeKeySetEntry(uint16_t groupKeySetId, NodeId nodeId)
 {
-    VerifyOrReturnError(mNodeKeySetEntries.size() < kMaxNodeKeySetEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(mNodeKeySetEntries.size() < kMaxNodeKeySetEntries, StorageLimitReached(DatastoreList::kNodeKeySets));
     datastore::NodeKeySetEntryStruct newEntry;
     newEntry.nodeID            = nodeId;
     newEntry.groupKeySetID     = groupKeySetId;

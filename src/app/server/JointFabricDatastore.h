@@ -306,6 +306,19 @@ public:
     static constexpr size_t kMaxStoredNodeListLength = UINT16_MAX;
     static_assert(kMaxNodes <= kMaxStoredNodeListLength, "CHIP_CONFIG_JFDS_MAX_NODES must be at most 65535");
 
+    // The lists that have a limit, as reported to Listener::OnStorageLimitReached.
+    enum class DatastoreList : uint8_t
+    {
+        kNodes,
+        kAdmins,
+        kGroupKeySets,
+        kNodeKeySets,
+        kEndpoints,
+        kEndpointGroupIDs,
+        kEndpointBindings,
+        kACLs,
+    };
+
     static JointFabricDatastore & GetInstance()
     {
         static JointFabricDatastore sInstance;
@@ -632,6 +645,12 @@ public:
          * Notifies of a change in the node list.
          */
         virtual void MarkNodeListChanged() = 0;
+
+        /**
+         * Notifies that `list` is at its limit, so a command failed with RESOURCE_EXHAUSTED or RefreshNode could not add an
+         * entry. The cluster requires the user to be told, so that entries can be freed.
+         */
+        virtual void OnStorageLimitReached(DatastoreList list) {}
 
     private:
         Listener * mNext = nullptr;
@@ -1081,6 +1100,8 @@ private:
     // room in a full list drops one early.
     template <typename Entries>
     bool DropUnrecoverableEntry(Entries & entries);
+    // Logs and notifies the listeners that `list` is full, then returns RESOURCE_EXHAUSTED.
+    CHIP_ERROR StorageLimitReached(DatastoreList list);
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
 
