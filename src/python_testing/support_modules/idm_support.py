@@ -32,6 +32,7 @@ from enum import Enum, StrEnum
 from typing import Any, get_args
 
 from mobly import asserts, signals
+from support_modules.tls_utils import TLSUtils
 
 import matter.clusters as Clusters
 from matter import ChipDeviceCtrl
@@ -549,22 +550,6 @@ FABRIC_WRITE_DENIED_ATTRIBUTES: frozenset[tuple[int, int]] = frozenset({
     (Clusters.ScenesManagement.id, Clusters.ScenesManagement.Attributes.FabricSceneInfo.attribute_id),
 })
 
-# Writable fabric-scoped attributes that the SDK's example apps do not report after a
-# write, because of a known SDK bug. Under PICS_SDK_CI_ONLY the sweep skips their write
-# and report check entirely; the fabric-filtered read is still verified. Any other run
-# writes them and requires the report, so a DUT with the same bug fails.
-FABRIC_REPORT_DENIED_ATTRIBUTES: frozenset[tuple[int, int]] = frozenset({
-    # TODO: Remove once the missing notification in the code-driven Binding cluster is
-    # fixed. src/app/clusters/bindings/BindingCluster.cpp updates the binding table and
-    # notifies the application through NotifyBindingsChanged, but never calls
-    # NotifyAttributeChanged for Binding::Attributes::Binding, so a subscription to the
-    # attribute receives no report after a successful write. DefaultServerCluster
-    # requires each cluster to raise that notification itself (see the contract in
-    # src/app/server-cluster/ServerClusterExtension.h), which comparable code-driven
-    # clusters such as access-control-server do.
-    # Link to issue filed: https://github.com/project-chip/connectedhomeip/issues/73882
-    (Clusters.Binding.id, Clusters.Binding.Attributes.Binding.attribute_id),
-})
 # Largest value certainly encodable in any enum's underlying type: enum8 is the
 # narrowest, and a nullable enum8 reserves 0xFF for null. A violating value above this
 # could not be carried by an enum8 attribute, so none is generated past it.
@@ -2201,16 +2186,6 @@ class IDMBaseTest(BasicCompositionTests):
             return "the spec makes it read-only"
         return None
 
-    def fabric_report_ci_skip_reason(self, info: FabricScopedAttributeInfo) -> str | None:
-        """Why CI must skip this attribute's write and report check, or None if it need not.
-
-        Unlike fabric_write_skip_reason, the check does apply to the attribute; a known
-        SDK bug only stops the example apps passing it, so it is skipped in CI alone.
-        """
-        if (info.cluster_id, info.attribute_id) in FABRIC_REPORT_DENIED_ATTRIBUTES and self.is_pics_sdk_ci_only:
-            return "the SDK's cluster does not report the change (a known bug), so the check is skipped in CI"
-        return None
-
     # ========================================================================
     # Fabric Check Coverage Accounting (TC-IDM-8.1)
     # ========================================================================
@@ -2321,14 +2296,8 @@ class IDMBaseTest(BasicCompositionTests):
                 log.warning("Could not clean up %s: %s", description, e)
         self.fabric_entry_cleanups = []
 
-    def tls_command_helper(self, endpoint_id: int, dev_ctrl: ChipDeviceCtrl):
-        """Build the shared TLS command helper bound to one controller's fabric.
-
-        Imported here rather than at module scope: TC_TLS_Utils sits beside the
-        test modules rather than in support_modules and pulls in the cryptography
-        package, which only the two TLS populators need.
-        """
-        from TC_TLS_Utils import TLSUtils
+    def tls_command_helper(self, endpoint_id: int, dev_ctrl: ChipDeviceCtrl) -> TLSUtils:
+        """Build the shared TLS command helper bound to one controller's fabric."""
         return TLSUtils(self, endpoint=endpoint_id, dev_ctrl=dev_ctrl, node_id=self.dut_node_id)
 
     async def provision_tls_root_certificate(self, endpoint_id: int, dev_ctrl: ChipDeviceCtrl) -> int | None:
