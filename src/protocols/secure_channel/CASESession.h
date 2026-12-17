@@ -181,7 +181,8 @@ public:
         kHandleSigma3Pending = 9,
     };
 
-    State GetState() { return mState; }
+    State GetState() const { return mState; }
+    System::Clock::Timestamp GetStateEnteredTimestamp() const { return mStateEnteredTimestamp; }
 
     // Returns true if the CASE session handshake was stuck due to failing to schedule work on the Matter thread.
     // If this function returns true, the CASE session has been reset and is ready for a new session establishment.
@@ -577,9 +578,20 @@ private:
     void SetStopSigmaHandshakeAt(Optional<State> state) { mStopHandshakeAtState = state; }
 #endif // CONFIG_BUILD_FOR_HOST_UNIT_TEST
 
+    void SetState(State state)
+    {
+        mState = state;
+        mStateEnteredTimestamp =
+            (state == State::kInitialized) ? System::Clock::kZero : System::SystemClock().GetMonotonicTimestamp();
+    }
+
+    void ReleaseEphemeralKeypair();
+
     Crypto::Hash_SHA256_stream mCommissioningHash;
     Crypto::P256PublicKey mRemotePubKey;
+    Crypto::P256PublicKey mLocalEphPubKey;
     Crypto::P256Keypair * mEphemeralKey = nullptr;
+    bool mHasLocalEphPubKey             = false;
     Crypto::P256ECDHDerivedSecret mSharedSecret;
     Credentials::ValidationContext mValidContext;
     Credentials::GroupDataProvider * mGroupDataProvider = nullptr;
@@ -606,8 +618,9 @@ private:
     Platform::SharedPtr<WorkHelper<SendSigma3Data>> mSendSigma3Helper;
     Platform::SharedPtr<WorkHelper<HandleSigma3Data>> mHandleSigma3Helper;
 
-    State mState;
-    bool mDeferSessionRelease = false;
+    State mState                                    = State::kInitialized;
+    System::Clock::Timestamp mStateEnteredTimestamp = System::Clock::kZero;
+    bool mDeferSessionRelease                       = false;
 
 #if CONFIG_BUILD_FOR_HOST_UNIT_TEST
     Optional<State> mStopHandshakeAtState = Optional<State>::Missing();

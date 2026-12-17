@@ -17,6 +17,7 @@
 
 #include <protocols/secure_channel/CASEServer.h>
 
+#include <crypto/RandUtils.h>
 #include <lib/core/CHIPError.h>
 #include <lib/support/CHIPFaultInjection.h>
 #include <lib/support/CodeUtils.h>
@@ -93,33 +94,8 @@ CHIP_ERROR CASEServer::OnMessageReceived(Messaging::ExchangeContext * ec, const 
         if (!watchdogFired)
         {
             // Handshake wasn't stuck, send the busy status report and let the existing handshake continue.
-
-            // A successful CASE handshake can take several seconds and some may time out (30 seconds or more).
-
-            System::Clock::Milliseconds16 delay = System::Clock::kZero;
-            if (GetSession().GetState() == CASESession::State::kSentSigma2)
-            {
-                // The delay should be however long we think it will take for
-                // that to time out.
-                auto sigma2Timeout = CASESession::ComputeSigma2ResponseTimeout(GetSession().GetRemoteMRPConfig());
-                if (sigma2Timeout < System::Clock::Milliseconds16::max())
-                {
-                    delay = std::chrono::duration_cast<System::Clock::Milliseconds16>(sigma2Timeout);
-                }
-                else
-                {
-                    // Avoid overflow issues, just wait for as long as we can to
-                    // get close to our expected Sigma2 timeout.
-                    delay = System::Clock::Milliseconds16::max();
-                }
-            }
-            else
-            {
-                // For now, setting minimum wait time to 5000 milliseconds if we
-                // have no other information.
-                delay = System::Clock::Milliseconds16(5000);
-            }
-            CHIP_ERROR err = SendBusyStatusReport(ec, delay);
+            const System::Clock::Milliseconds16 delay = ComputeBusyDelay();
+            CHIP_ERROR err                            = SendBusyStatusReport(ec, delay);
             if (err != CHIP_NO_ERROR)
             {
                 ChipLogError(Inet, "Failed to send the busy status report, err:%" CHIP_ERROR_FORMAT, err.Format());
@@ -220,6 +196,55 @@ void CASEServer::OnSessionEstablished(const SessionHandle & session)
     ChipLogProgress(Inet, "CASE Session established to peer: " ChipLogFormatScopedNodeId,
                     ChipLogValueScopedNodeId(session->GetPeer()));
     PrepareForSessionEstablishment(session->GetPeer());
+}
+
+System::Clock::Milliseconds16 CASEServer::ComputeBusyDelay() const
+{
+    System::Clock::Timeout baseDelay = kDefaultBusyDelay;
+    const CASESession::State state   = mPairingSession.GetState();
+
+    if (state == CASESession::State::kHandleSigma3Pending)
+    {
+        // Responder is finishing Sigma3 crypto verification and about to complete the handshake.
+        baseDelay = kCryptoInProgressBusyDelay;
+    }
+    else if (state == CASESession::State::kSentSigma2 || state == CASESession::State::kSentSigma2Resume)
+    {
+        // Estimate remaining wait time from when this state was entered, then bound tightly so
+        // contending initiators are not locked out for the full 36-77s Sigma2 response timeout.
+        const System::Clock::Timeout sigma2Timeout =
+            CASESession::ComputeSigma2ResponseTimeout(mPairingSession.GetRemoteMRPConfig());
+        const System::Clock::Timestamp enteredAt = mPairingSession.GetStateEnteredTimestamp();
+        const System::Clock::Timestamp now       = System::SystemClock().GetMonotonicTimestamp();
+
+        System::Clock::Timeout remaining = sigma2Timeout;
+        if (enteredAt != System::Clock::kZero && now >= enteredAt)
+        {
+            const System::Clock::Timeout elapsed = now - enteredAt;
+            remaining                            = (sigma2Timeout > elapsed) ? (sigma2Timeout - elapsed) : System::Clock::kZero;
+        }
+        baseDelay = remaining;
+    }
+
+    if (baseDelay < kMinBusyDelay)
+    {
+        baseDelay = kMinBusyDelay;
+    }
+    else if (baseDelay > kMaxBusyDelay)
+    {
+        baseDelay = kMaxBusyDelay;
+    }
+
+    static_assert(kBusyJitterMaxMs >= kBusyJitterMinMs, "Invalid BUSY jitter range");
+    const uint16_t jitterRange = static_cast<uint16_t>(kBusyJitterMaxMs - kBusyJitterMinMs + 1);
+    const uint16_t jitterMs    = static_cast<uint16_t>(kBusyJitterMinMs + (Crypto::GetRandU16() % jitterRange));
+
+    const System::Clock::Timeout totalDelay = baseDelay + System::Clock::Milliseconds32(jitterMs);
+    if (totalDelay >= System::Clock::Milliseconds16::max())
+    {
+        return System::Clock::Milliseconds16::max();
+    }
+    return std::chrono::duration_cast<System::Clock::Milliseconds16>(totalDelay);
 }
 
 CHIP_ERROR CASEServer::SendBusyStatusReport(Messaging::ExchangeContext * ec, System::Clock::Milliseconds16 minimumWaitTime)

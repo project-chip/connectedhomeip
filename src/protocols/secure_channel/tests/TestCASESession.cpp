@@ -142,6 +142,9 @@ public:
                                           TestCASESecurePairingDelegate & delegateCommissioner);
 
     void SimulateUpdateNOCInvalidatePendingEstablishment();
+    void EphemeralKeypairReleasedAfterECDH();
+    void EarlyAbortReleasesEphemeralKeypairWithoutLeak();
+    void BoundedDynamicBusyDelay();
     void SigmaErrorMapping();
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
     [[nodiscard]] CHIP_ERROR InitCASESessionForTCPConnectionAttempt(SessionManager & sessionManager, CASESession & pairing,
@@ -260,6 +263,8 @@ public:
         mNumPairingComplete++;
     }
 
+    void OnResponderBusy(System::Clock::Milliseconds16 requestedDelay) override { mLastBusyDelay.SetValue(requestedDelay); }
+
     SessionHolder & GetSessionHolder() { return mSession; }
 
     SessionHolder mSession;
@@ -275,6 +280,7 @@ public:
     uint32_t mNumWrongPeerNodeId      = 0;
     uint32_t mNumResumeMicMismatch    = 0;
     CHIP_ERROR mLastError             = CHIP_NO_ERROR;
+    Optional<System::Clock::Milliseconds16> mLastBusyDelay;
 };
 
 class RecordBusyStatusReport : public Testing::LoopbackTransportDelegate
@@ -297,11 +303,13 @@ public:
         VerifyOrReturn(report.IsBusy());
 
         mNumBusySent++;
-        mBusyPayloadHeader = payloadHeader;
+        mBusyPayloadHeader   = payloadHeader;
+        mLastMinimumWaitTime = report.GetMinimumWaitTime();
     }
 
     uint32_t mNumBusySent = 0;
     PayloadHeader mBusyPayloadHeader;
+    std::optional<System::Clock::Milliseconds16> mLastMinimumWaitTime;
 };
 
 class CheckResponderMRPConfigOnSigma2Messages : public Testing::LoopbackTransportDelegate
@@ -2813,6 +2821,284 @@ TEST_F_FROM_FIXTURE(TestCASESession, SimulateUpdateNOCInvalidatePendingEstablish
     EXPECT_EQ(delegateAccessory.mNumPairingComplete, 0u);
     EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 0u);
 }
+
+TEST_F_FROM_FIXTURE(TestCASESession, EphemeralKeypairReleasedAfterECDH)
+{
+    // Part 1: Pause initiator at kSentSigma1 (before processing Sigma2).
+    // Responder has already run PrepareSigma2 (ECDH) and sent Sigma2, so responder's
+    // mEphemeralKey must already be released while initiator still retains its keypair.
+    {
+        TemporarySessionManager sessionManager(*this);
+        TestCASESecurePairingDelegate delegateCommissioner;
+        CASESession pairingCommissioner;
+        pairingCommissioner.SetGroupDataProvider(&gCommissionerGroupDataProvider);
+
+        TestCASESecurePairingDelegate delegateAccessory;
+        CASESession pairingAccessory;
+        pairingAccessory.SetGroupDataProvider(&gDeviceGroupDataProvider);
+
+        EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1,
+                                                                                &pairingAccessory),
+                  CHIP_NO_ERROR);
+        auto unregisterSigma1 = ScopeExit([&]() {
+            EXPECT_EQ(
+                GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1),
+                CHIP_NO_ERROR);
+        });
+
+        pairingCommissioner.SetStopSigmaHandshakeAt(MakeOptional(CASESession::State::kSentSigma1));
+
+        EXPECT_EQ(pairingAccessory.PrepareForSessionEstablishment(sessionManager, &gDeviceFabrics, nullptr, nullptr,
+                                                                  &delegateAccessory, ScopedNodeId(),
+                                                                  Optional<ReliableMessageProtocolConfig>::Missing()),
+                  CHIP_NO_ERROR);
+
+        ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
+        EXPECT_EQ(pairingCommissioner.EstablishSession(sessionManager, &gCommissionerFabrics,
+                                                       ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner,
+                                                       nullptr, nullptr, &delegateCommissioner,
+                                                       Optional<ReliableMessageProtocolConfig>::Missing()),
+                  CHIP_NO_ERROR);
+        ServiceEvents();
+
+        // Responder is waiting for Sigma3: ephemeral keypair must already be freed, cached pubkey retained.
+        EXPECT_EQ(pairingAccessory.GetState(), CASESession::State::kSentSigma2);
+        EXPECT_EQ(pairingAccessory.mEphemeralKey, nullptr);
+        EXPECT_TRUE(pairingAccessory.mHasLocalEphPubKey);
+
+        // Initiator is still waiting for Sigma2: ephemeral keypair must remain allocated for ECDH.
+        EXPECT_EQ(pairingCommissioner.GetState(), CASESession::State::kSentSigma1);
+        EXPECT_NE(pairingCommissioner.mEphemeralKey, nullptr);
+        EXPECT_TRUE(pairingCommissioner.mHasLocalEphPubKey);
+
+        pairingCommissioner.Clear();
+        pairingAccessory.Clear();
+        ServiceEvents();
+    }
+
+    // Part 2: Pause responder at kSentSigma2 (before processing Sigma3).
+    // Initiator has processed Sigma2 (ECDH) and sent Sigma3, so BOTH responder (in kSentSigma2)
+    // and initiator (in kSentSigma3, waiting for SigmaFinished) must have released mEphemeralKey.
+    {
+        TemporarySessionManager sessionManager(*this);
+        TestCASESecurePairingDelegate delegateCommissioner;
+        CASESession pairingCommissioner;
+        pairingCommissioner.SetGroupDataProvider(&gCommissionerGroupDataProvider);
+
+        TestCASESecurePairingDelegate delegateAccessory;
+        CASESession pairingAccessory;
+        pairingAccessory.SetGroupDataProvider(&gDeviceGroupDataProvider);
+
+        EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1,
+                                                                                &pairingAccessory),
+                  CHIP_NO_ERROR);
+        auto unregisterSigma1 = ScopeExit([&]() {
+            EXPECT_EQ(
+                GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1),
+                CHIP_NO_ERROR);
+        });
+
+        pairingAccessory.SetStopSigmaHandshakeAt(MakeOptional(CASESession::State::kSentSigma2));
+
+        EXPECT_EQ(pairingAccessory.PrepareForSessionEstablishment(sessionManager, &gDeviceFabrics, nullptr, nullptr,
+                                                                  &delegateAccessory, ScopedNodeId(),
+                                                                  Optional<ReliableMessageProtocolConfig>::Missing()),
+                  CHIP_NO_ERROR);
+
+        ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
+        EXPECT_EQ(pairingCommissioner.EstablishSession(sessionManager, &gCommissionerFabrics,
+                                                       ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner,
+                                                       nullptr, nullptr, &delegateCommissioner,
+                                                       Optional<ReliableMessageProtocolConfig>::Missing()),
+                  CHIP_NO_ERROR);
+        ServiceEvents();
+
+        EXPECT_EQ(pairingAccessory.GetState(), CASESession::State::kSentSigma2);
+        EXPECT_EQ(pairingAccessory.mEphemeralKey, nullptr);
+        EXPECT_TRUE(pairingAccessory.mHasLocalEphPubKey);
+
+        EXPECT_EQ(pairingCommissioner.GetState(), CASESession::State::kSentSigma3);
+        EXPECT_EQ(pairingCommissioner.mEphemeralKey, nullptr);
+        EXPECT_TRUE(pairingCommissioner.mHasLocalEphPubKey);
+
+        pairingCommissioner.Clear();
+        pairingAccessory.Clear();
+        ServiceEvents();
+    }
+}
+
+TEST_F_FROM_FIXTURE(TestCASESession, EarlyAbortReleasesEphemeralKeypairWithoutLeak)
+{
+    TemporarySessionManager sessionManager(*this);
+    TestCASESecurePairingDelegate delegateCommissioner;
+    CASESession pairingCommissioner;
+    pairingCommissioner.SetGroupDataProvider(&gCommissionerGroupDataProvider);
+
+    TestCASESecurePairingDelegate delegateAccessory;
+    CASESession pairingAccessory;
+    pairingAccessory.SetGroupDataProvider(&gDeviceGroupDataProvider);
+
+    EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1,
+                                                                            &pairingAccessory),
+              CHIP_NO_ERROR);
+    auto unregisterSigma1 = ScopeExit([&]() {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::CASE_Sigma1),
+                  CHIP_NO_ERROR);
+    });
+
+    pairingCommissioner.SetStopSigmaHandshakeAt(MakeOptional(CASESession::State::kSentSigma1));
+
+    EXPECT_EQ(pairingAccessory.PrepareForSessionEstablishment(sessionManager, &gDeviceFabrics, nullptr, nullptr, &delegateAccessory,
+                                                              ScopedNodeId(), Optional<ReliableMessageProtocolConfig>::Missing()),
+              CHIP_NO_ERROR);
+
+    ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
+    EXPECT_EQ(pairingCommissioner.EstablishSession(
+                  sessionManager, &gCommissionerFabrics, ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner,
+                  nullptr, nullptr, &delegateCommissioner, Optional<ReliableMessageProtocolConfig>::Missing()),
+              CHIP_NO_ERROR);
+    ServiceEvents();
+
+    // Initiator holds an allocated keypair in kSentSigma1 before abort.
+    ASSERT_NE(pairingCommissioner.mEphemeralKey, nullptr);
+    ASSERT_TRUE(pairingCommissioner.mHasLocalEphPubKey);
+
+    // Abort and clear before Sigma2 is handled: keypair must be freed without leak and pubkey zeroed.
+    pairingCommissioner.Clear();
+    EXPECT_EQ(pairingCommissioner.mEphemeralKey, nullptr);
+    EXPECT_FALSE(pairingCommissioner.mHasLocalEphPubKey);
+    EXPECT_EQ(pairingCommissioner.GetState(), CASESession::State::kInitialized);
+    EXPECT_EQ(pairingCommissioner.GetStateEnteredTimestamp(), System::Clock::kZero);
+
+    bool allZero = true;
+    for (size_t i = 0; i < pairingCommissioner.mLocalEphPubKey.Length(); ++i)
+    {
+        if (pairingCommissioner.mLocalEphPubKey.ConstBytes()[i] != 0)
+        {
+            allZero = false;
+            break;
+        }
+    }
+    EXPECT_TRUE(allZero);
+
+    // Calling Clear() again must be idempotent and safe.
+    pairingCommissioner.Clear();
+    EXPECT_EQ(pairingCommissioner.mEphemeralKey, nullptr);
+
+    pairingAccessory.Clear();
+    ServiceEvents();
+}
+
+TEST_F_FROM_FIXTURE(TestCASESession, BoundedDynamicBusyDelay)
+{
+    // Part 1: Live contention during kSentSigma2 verifies bounded BUSY delay and zero preemption.
+    {
+        TemporarySessionManager sessionManager(*this);
+        TestCASESecurePairingDelegate delegateCommissioner1, delegateCommissioner2;
+        CASESession pairingCommissioner1, pairingCommissioner2;
+
+        pairingCommissioner1.SetGroupDataProvider(&gCommissionerGroupDataProvider);
+        pairingCommissioner2.SetGroupDataProvider(&gCommissionerGroupDataProvider);
+
+        auto & loopback            = GetLoopback();
+        loopback.mSentMessageCount = 0;
+
+        RecordBusyStatusReport busyRecorder;
+        loopback.SetLoopbackTransportDelegate(&busyRecorder);
+        auto resetLoopback = ScopeExit([&]() { loopback.SetLoopbackTransportDelegate(nullptr); });
+
+        EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
+                                                               nullptr, nullptr, &gDeviceGroupDataProvider),
+                  CHIP_NO_ERROR);
+        auto shutdownServer = ScopeExit([&]() { gPairingServer.Shutdown(); });
+
+        ExchangeContext * contextCommissioner1 = NewUnauthenticatedExchangeToBob(&pairingCommissioner1);
+        ExchangeContext * contextCommissioner2 = NewUnauthenticatedExchangeToBob(&pairingCommissioner2);
+
+        EXPECT_EQ(pairingCommissioner1.EstablishSession(sessionManager, &gCommissionerFabrics,
+                                                        ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner1,
+                                                        nullptr, nullptr, &delegateCommissioner1, NullOptional),
+                  CHIP_NO_ERROR);
+        EXPECT_SUCCESS(pairingCommissioner2.EstablishSession(
+            sessionManager, &gCommissionerFabrics, ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, contextCommissioner2,
+            nullptr, nullptr, &delegateCommissioner2, NullOptional));
+
+        ServiceEvents();
+
+        // Active handshake must succeed without preemption; second initiator receives bounded BUSY.
+        EXPECT_EQ(delegateCommissioner1.mNumPairingComplete, 1u);
+        EXPECT_EQ(delegateCommissioner1.mNumPairingErrors, 0u);
+        EXPECT_EQ(delegateCommissioner2.mNumPairingComplete, 0u);
+        EXPECT_EQ(delegateCommissioner2.mNumBusyResponses, 1u);
+
+        ASSERT_TRUE(busyRecorder.mLastMinimumWaitTime.has_value());
+        ASSERT_TRUE(delegateCommissioner2.mLastBusyDelay.HasValue());
+        EXPECT_EQ(busyRecorder.mLastMinimumWaitTime.value(), delegateCommissioner2.mLastBusyDelay.Value());
+
+        const System::Clock::Milliseconds16 minExpected(
+            static_cast<uint16_t>(CASEServer::kMinBusyDelay.count() + CASEServer::kBusyJitterMinMs));
+        const System::Clock::Milliseconds16 maxExpected(
+            static_cast<uint16_t>(CASEServer::kMaxBusyDelay.count() + CASEServer::kBusyJitterMaxMs));
+        EXPECT_GE(busyRecorder.mLastMinimumWaitTime.value(), minExpected);
+        EXPECT_LE(busyRecorder.mLastMinimumWaitTime.value(), maxExpected);
+    }
+
+    // Part 2: Verify monotonic timestamp tracking, cap, elapsed-time floor, crypto-in-progress
+    // short delay, and fallback delay bounds via ComputeBusyDelay().
+    {
+        EXPECT_EQ(gPairingServer.ListenForSessionEstablishment(&GetExchangeManager(), &GetSecureSessionManager(), &gDeviceFabrics,
+                                                               nullptr, nullptr, &gDeviceGroupDataProvider),
+                  CHIP_NO_ERROR);
+        auto shutdownServer = ScopeExit([&]() { gPairingServer.Shutdown(); });
+
+        System::Clock::ClockBase & realClock = System::SystemClock();
+        System::Clock::Internal::MockClock mockClock;
+        mockClock.SetMonotonic(System::Clock::Milliseconds64(10000));
+        System::Clock::Internal::SetSystemClockForTesting(&mockClock);
+        auto restoreClock = ScopeExit([&]() { System::Clock::Internal::SetSystemClockForTesting(&realClock); });
+
+        CASESession & serverSession = gPairingServer.GetSession();
+
+        // Fallback (kInitialized, e.g. under kFault_CASEServerBusy): kDefaultBusyDelay + [50, 250]ms.
+        EXPECT_EQ(serverSession.GetState(), CASESession::State::kInitialized);
+        EXPECT_EQ(serverSession.GetStateEnteredTimestamp(), System::Clock::kZero);
+        for (int i = 0; i < 20; ++i)
+        {
+            const auto delay = gPairingServer.ComputeBusyDelay();
+            EXPECT_GE(delay.count(), CASEServer::kDefaultBusyDelay.count() + CASEServer::kBusyJitterMinMs);
+            EXPECT_LE(delay.count(), CASEServer::kDefaultBusyDelay.count() + CASEServer::kBusyJitterMaxMs);
+        }
+
+        // Fresh kSentSigma2 (remaining ~36-77s): capped at kMaxBusyDelay (2000ms) + [50, 250]ms.
+        serverSession.SetState(CASESession::State::kSentSigma2);
+        EXPECT_EQ(serverSession.GetStateEnteredTimestamp(), System::Clock::Milliseconds64(10000));
+        for (int i = 0; i < 20; ++i)
+        {
+            const auto delay = gPairingServer.ComputeBusyDelay();
+            EXPECT_GE(delay.count(), CASEServer::kMaxBusyDelay.count() + CASEServer::kBusyJitterMinMs);
+            EXPECT_LE(delay.count(), CASEServer::kMaxBusyDelay.count() + CASEServer::kBusyJitterMaxMs);
+        }
+
+        // Elapsed past Sigma2 response timeout: floored at kMinBusyDelay (250ms) + [50, 250]ms.
+        const auto sigma2Timeout = CASESession::ComputeSigma2ResponseTimeout(serverSession.GetRemoteMRPConfig());
+        mockClock.AdvanceMonotonic(sigma2Timeout + System::Clock::Milliseconds64(1000));
+        for (int i = 0; i < 20; ++i)
+        {
+            const auto delay = gPairingServer.ComputeBusyDelay();
+            EXPECT_GE(delay.count(), CASEServer::kMinBusyDelay.count() + CASEServer::kBusyJitterMinMs);
+            EXPECT_LE(delay.count(), CASEServer::kMinBusyDelay.count() + CASEServer::kBusyJitterMaxMs);
+        }
+
+        // Crypto-in-progress (kHandleSigma3Pending): short delay kCryptoInProgressBusyDelay (250ms) + [50, 250]ms.
+        serverSession.SetState(CASESession::State::kHandleSigma3Pending);
+        for (int i = 0; i < 20; ++i)
+        {
+            const auto delay = gPairingServer.ComputeBusyDelay();
+            EXPECT_GE(delay.count(), CASEServer::kCryptoInProgressBusyDelay.count() + CASEServer::kBusyJitterMinMs);
+            EXPECT_LE(delay.count(), CASEServer::kCryptoInProgressBusyDelay.count() + CASEServer::kBusyJitterMaxMs);
+        }
+    }
+}
 #endif // CONFIG_BUILD_FOR_HOST_UNIT_TEST
 
 class ExpectErrorExchangeDelegate : public ExchangeDelegate
@@ -3408,8 +3694,7 @@ public:
     CloseTCPConnectionOnSend(Testing::LoopbackTransport & loopback, SessionManager & sessionManager,
                              const Transport::ActiveTCPConnectionHandle & conn, CHIP_ERROR sendError,
                              Optional<Protocols::SecureChannel::MsgType> targetMsgType = NullOptional) :
-        mLoopback(loopback),
-        mSessionManager(sessionManager), mConn(conn), mSendError(sendError), mTargetMsgType(targetMsgType)
+        mLoopback(loopback), mSessionManager(sessionManager), mConn(conn), mSendError(sendError), mTargetMsgType(targetMsgType)
     {}
 
     void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
@@ -3494,8 +3779,7 @@ class LoopbackWithSyncTCPConnectTransport : public Transport::Base
 public:
     LoopbackWithSyncTCPConnectTransport(Testing::LoopbackTransport & loopback, const Transport::ActiveTCPConnectionHandle & conn,
                                         CHIP_ERROR connectCompleteErr) :
-        mLoopback(loopback),
-        mConn(conn), mConnectCompleteErr(connectCompleteErr)
+        mLoopback(loopback), mConn(conn), mConnectCompleteErr(connectCompleteErr)
     {}
 
     CHIP_ERROR SendMessage(const Transport::PeerAddress & address, System::PacketBufferHandle && msgBuf) override
@@ -3782,9 +4066,9 @@ TEST_F_FROM_FIXTURE(TestCASESession, TCPSyncConnectAttemptDuringEstablishSession
         // EstablishSession must return the synchronous failure directly and NOT invoke OnSessionEstablishmentError
         // before EstablishSession returns.
         CHIP_ERROR expectedError = (sendError != CHIP_NO_ERROR) ? sendError : CHIP_ERROR_CONNECTION_ABORTED;
-        CHIP_ERROR err           = pairing->EstablishSession(GetSecureSessionManager(), &gCommissionerFabrics,
-                                                             ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, context, nullptr, nullptr,
-                                                             &delegate, Optional<ReliableMessageProtocolConfig>::Missing());
+        CHIP_ERROR err = pairing->EstablishSession(GetSecureSessionManager(), &gCommissionerFabrics,
+                                                   ScopedNodeId{ Node01_01, gCommissionerFabricIndex }, context, nullptr, nullptr,
+                                                   &delegate, Optional<ReliableMessageProtocolConfig>::Missing());
         EXPECT_EQ(err, expectedError);
         EXPECT_TRUE(closeOnSend.WasTriggered());
         EXPECT_NE(pairing, nullptr);

@@ -79,6 +79,18 @@ public:
     }
 
 private:
+    friend class TestCASESession;
+
+    // Tightly bounded dynamic BUSY delay parameters:
+    // Base delay is clamped to [kMinBusyDelay, kMaxBusyDelay], then jittered by
+    // [kBusyJitterMinMs, kBusyJitterMaxMs] to desynchronize contending initiators.
+    static constexpr System::Clock::Milliseconds32 kMinBusyDelay              = System::Clock::Milliseconds32(250);
+    static constexpr System::Clock::Milliseconds32 kMaxBusyDelay              = System::Clock::Milliseconds32(2000);
+    static constexpr System::Clock::Milliseconds32 kCryptoInProgressBusyDelay = System::Clock::Milliseconds32(250);
+    static constexpr System::Clock::Milliseconds32 kDefaultBusyDelay          = System::Clock::Milliseconds32(1000);
+    static constexpr uint16_t kBusyJitterMinMs                                = 50;
+    static constexpr uint16_t kBusyJitterMaxMs                                = 250;
+
     Messaging::ExchangeManager * mExchangeManager                       = nullptr;
     SessionResumptionStorage * mSessionResumptionStorage                = nullptr;
     Credentials::CertificateValidityPolicy * mCertificateValidityPolicy = nullptr;
@@ -114,6 +126,9 @@ private:
      *
      */
     void PrepareForSessionEstablishment(const ScopedNodeId & previouslyEstablishedPeer = ScopedNodeId());
+
+    // Compute a tightly bounded, jittered BUSY minimumWaitTime based on current handshake state.
+    System::Clock::Milliseconds16 ComputeBusyDelay() const;
 
     // If we are in the middle of handshake and receive a Sigma1 then respond with Busy status code.
     // @param[in] ec              Exchange Context
