@@ -17,12 +17,10 @@
  */
 
 #include "AppTask.h"
-#include "BluetoothWidget.h"
 #include "DeviceCallbacks.h"
 #include "Globals.h"
 #include "LEDWidget.h"
 #include "ShellCommands.h"
-#include "WiFiWidget.h"
 #include "esp_flash.h"
 #include "esp_heap_caps_init.h"
 #include "esp_log.h"
@@ -43,10 +41,6 @@
 #include <platform/ESP32/ESP32Utils.h>
 #include <setup_payload/OnboardingCodesUtil.h>
 #include <static-supported-modes-manager.h>
-
-#if CONFIG_HAVE_DISPLAY
-#include "DeviceWithDisplay.h"
-#endif
 
 #if CONFIG_ENABLE_PW_RPC
 #include "Rpc.h"
@@ -77,22 +71,6 @@ static AppDeviceCallbacksDelegate sAppDeviceCallbacksDelegate;
 app::Clusters::ModeSelect::StaticSupportedModesManager sStaticSupportedModesManager;
 namespace {
 
-class AppCallbacks : public AppDelegate
-{
-public:
-    void OnCommissioningSessionEstablishmentStarted() {}
-    void OnCommissioningSessionStarted() override { bluetoothLED.Set(true); }
-    void OnCommissioningSessionStopped() override
-    {
-        bluetoothLED.Set(false);
-        pairingWindowLED.Set(false);
-    }
-    void OnCommissioningWindowOpened() override { pairingWindowLED.Set(true); }
-    void OnCommissioningWindowClosed() override { pairingWindowLED.Set(false); }
-};
-
-AppCallbacks sCallbacks;
-
 constexpr EndpointId kNetworkCommissioningEndpointSecondary = 0xFFFE;
 
 #if CONFIG_ENABLE_ESP32_FACTORY_DATA_PROVIDER
@@ -109,14 +87,11 @@ DeviceLayer::DeviceInfoProviderImpl gExampleDeviceInfoProvider;
 
 static void InitServer(intptr_t context)
 {
-    Esp32AppServer::Init(&sCallbacks); // Init ZCL Data Model and CHIP App Server AND Initialize device attestation config
+    Esp32AppServer::Init(); // Init ZCL Data Model and CHIP App Server AND Initialize device attestation config
 
     // We only have network commissioning on endpoint 0.
     emberAfEndpointEnableDisable(kNetworkCommissioningEndpointSecondary, false);
 
-#if CONFIG_DEVICE_TYPE_M5STACK
-    SetupPretendDevices();
-#endif
     app::Clusters::ModeSelect::setSupportedModesManager(&sStaticSupportedModesManager);
 }
 
