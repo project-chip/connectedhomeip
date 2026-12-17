@@ -99,6 +99,10 @@ echo "selected: $(xcode-select -p)"
 for app in /Applications/Xcode*.app; do
     # Skip symlinks so that each Xcode is tried once.
     [ -L "$app" ] && continue
+    # These hung in run 50052018593; only the newer ones are left to try.
+    case "$app" in
+        *Xcode_16.4.app | *Xcode_26.0.app | *Xcode_26.0.1.app | *Xcode_26.1.app | *Xcode_26.1.1.app) continue ;;
+    esac
     export DEVELOPER_DIR="$app/Contents/Developer"
     name="$(basename "$app" .app)"
     out="out/asan-$name"
