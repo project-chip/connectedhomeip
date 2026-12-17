@@ -152,9 +152,11 @@ class DummyListener : public JointFabricDatastore::Listener
 {
 public:
     void MarkNodeListChanged() override { mNotified = true; }
+    void OnStorageLimitReached(JointFabricDatastore::DatastoreList list) override { mFullLists.push_back(list); }
     void Reset() { mNotified = false; }
 
     bool mNotified = false;
+    std::vector<JointFabricDatastore::DatastoreList> mFullLists;
 };
 
 // The node list is kept only in storage, so node APIs need Init first.
@@ -4996,6 +4998,8 @@ TEST(JointFabricDatastoreTest, AddsAtListLimitsReturnResourceExhausted)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
+    DummyListener listener;
+    store.AddListener(listener);
     ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
     ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
     ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "ep"_span), CHIP_NO_ERROR);
@@ -5038,11 +5042,18 @@ TEST(JointFabricDatastoreTest, AddsAtListLimitsReturnResourceExhausted)
     EXPECT_FALSE(delegate.hasLastBindingSync);
     EXPECT_FALSE(delegate.hasLastEndpointGroupSync);
     EXPECT_FALSE(delegate.hasLastNodeKeySetSync);
+    EXPECT_EQ(listener.mFullLists,
+              (std::vector<JointFabricDatastore::DatastoreList>{ JointFabricDatastore::DatastoreList::kEndpointBindings,
+                                                                 JointFabricDatastore::DatastoreList::kNodeKeySets,
+                                                                 JointFabricDatastore::DatastoreList::kEndpointGroupIDs }));
+    store.RemoveListener(listener);
 }
 
 TEST(JointFabricDatastoreTest, AdminAndGroupKeySetListsStopAtTheirLimits)
 {
     StoredDatastore store;
+    DummyListener listener;
+    store.AddListener(listener);
 
     AdminEntryType admin;
     admin.vendorID     = static_cast<VendorId>(55);
@@ -5067,6 +5078,10 @@ TEST(JointFabricDatastoreTest, AdminAndGroupKeySetListsStopAtTheirLimits)
     keySet.groupKeySetID = static_cast<uint16_t>(JointFabricDatastore::kMaxGroupKeySet + 1);
     EXPECT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
     EXPECT_EQ(store.GetGroupKeySetList().size(), JointFabricDatastore::kMaxGroupKeySet);
+    EXPECT_EQ(listener.mFullLists,
+              (std::vector<JointFabricDatastore::DatastoreList>{ JointFabricDatastore::DatastoreList::kAdmins,
+                                                                 JointFabricDatastore::DatastoreList::kGroupKeySets }));
+    store.RemoveListener(listener);
 }
 
 // The Binding write replaces the node's whole list, so a refresh that cannot adopt the node's bindings must not write.
@@ -5074,6 +5089,8 @@ TEST(JointFabricDatastoreTest, RefreshStopsWhenBindingListIsFull)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
+    DummyListener listener;
+    store.AddListener(listener);
     ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
     ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
     ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "ep"_span), CHIP_NO_ERROR);
@@ -5103,6 +5120,9 @@ TEST(JointFabricDatastoreTest, RefreshStopsWhenBindingListIsFull)
     EXPECT_TRUE(delegate.bindingListSyncs.empty());
     EXPECT_EQ(store.GetEndpointBindingList().size(), JointFabricDatastore::kMaxEndpointBindingEntries);
     EXPECT_EQ(NodeState(store, 123), State::kPending);
+    EXPECT_EQ(listener.mFullLists,
+              std::vector<JointFabricDatastore::DatastoreList>{ JointFabricDatastore::DatastoreList::kEndpointBindings });
+    store.RemoveListener(listener);
 }
 
 // The node's binding whose add failed for good is dropped by the refresh triage, so its room is free for the node's binding.
