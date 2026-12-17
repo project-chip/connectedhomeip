@@ -138,7 +138,8 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
     NSMutableSet<NSString *> * advertisedOn = self->mAdvertisedInstances[instanceName];
     chip::PeerId peerIdForName;
     if (chip::Dnssd::ExtractIdFromInstanceName(aName, &peerIdForName) != CHIP_NO_ERROR) {
-        // Not a Matter operational instance name: nothing to track, but the batch below still ends.
+        // Not a Matter operational instance name: nothing to track, but this doesn't return early 
+        // because if kDNSServiceFlagsMoreComing is not set there's work to be done below.
         MTR_LOG_ERROR("Ignoring invalid Matter operational instance name: '%@'", instanceName);
     } else if (aFlags & kDNSServiceFlagsAdd) {
         MTR_LOG("Matter operational instance advertised: '%@' on %@", instanceName, advertisedWhere);
