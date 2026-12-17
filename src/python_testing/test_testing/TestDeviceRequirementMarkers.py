@@ -89,7 +89,7 @@ _EXPECTED_BY_MARKER: dict[type, list[str]] = {
         # one that opens a commissioning window for a *second* fabric mid-test.
         "TC_EPALM_2_1.py",
         # Temporary removal of AVANLY_2_1 as this is not part of Matter 1.7
-        #"TC_AVANALY_2_1.py",
+        # "TC_AVANALY_2_1.py",
         "TC_PWRTL_2_2.py",
         # Representatives of two shapes that would otherwise read as exceptions: a test that
         # inherits its marker from a uniform support-module base (HSTATBase), and one that opens
