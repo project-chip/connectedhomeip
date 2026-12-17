@@ -327,6 +327,17 @@ public:
         return StorageKeyName::Formatted("g/jfds/k/%04" PRIX16, groupKeySetId);
     }
 
+    // Other JointFabricDatastore lists are stored by position: the count record holds the number of entries, and entry i is
+    // stored under index i. `list` is a short name for the list, unique within the datastore.
+    static StorageKeyName JointFabricDatastoreListCount(const char * list)
+    {
+        return StorageKeyName::Formatted("g/jfds/%s/n", list);
+    }
+    static StorageKeyName JointFabricDatastoreListEntry(const char * list, uint16_t index)
+    {
+        return StorageKeyName::Formatted("g/jfds/%s/%04" PRIX16, list, index);
+    }
+
     // Terms and Conditions Acceptance Key
     // Stores the terms and conditions acceptance including terms and conditions revision, TLV encoded
     static StorageKeyName TermsAndConditionsAcceptance() { return StorageKeyName::FromConst("g/tc"); }
