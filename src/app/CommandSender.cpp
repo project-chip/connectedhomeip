@@ -20,6 +20,8 @@
 #include "StatusResponse.h"
 #include <app/InteractionModelTimeout.h>
 #include <app/TimedRequest.h>
+#include <lib/core/TLVData.h>
+#include <lib/support/TypeTraits.h>
 #include <platform/LockTracker.h>
 #include <protocols/Protocols.h>
 #include <protocols/interaction_model/Constants.h>
@@ -27,6 +29,22 @@
 namespace chip {
 namespace app {
 namespace {
+
+// Used when an InvokeResponse CommandDataIB omits CommandFields, so downstream
+// response decoders receive a valid empty structure reader.
+constexpr uint8_t sNoFields[] = {
+    CHIP_TLV_STRUCTURE(CHIP_TLV_TAG_ANONYMOUS),
+    CHIP_TLV_END_OF_CONTAINER,
+};
+
+bool IsEmptyCommandFields(ByteSpan aEncodedFields)
+{
+    static constexpr uint8_t kEmptyCommandFields[] = {
+        CHIP_TLV_STRUCTURE(CHIP_TLV_TAG_CONTEXT_SPECIFIC(to_underlying(CommandDataIB::Tag::kFields))),
+        CHIP_TLV_END_OF_CONTAINER,
+    };
+    return aEncodedFields.data_equal(ByteSpan(kEmptyCommandFields));
+}
 
 // Gets the CommandRef if available. Error returned if we expected CommandRef and it wasn't
 // provided in the response.
@@ -458,9 +476,14 @@ CHIP_ERROR CommandSender::ProcessInvokeResponseIB(InvokeResponseIB::Parser & aIn
             ReturnErrorOnFailure(commandPath.GetEndpointId(&endpointId));
             ReturnErrorOnFailure(commandPath.GetClusterId(&clusterId));
             ReturnErrorOnFailure(commandPath.GetCommandId(&commandId));
-            TEMPORARY_RETURN_IGNORED commandData.GetFields(&commandDataReader);
+            err = commandData.GetFields(&commandDataReader);
+            if (err == CHIP_END_OF_TLV)
+            {
+                commandDataReader.Init(sNoFields);
+                err = commandDataReader.Next();
+            }
+            ReturnErrorOnFailure(err);
             ReturnErrorOnFailure(GetRef(commandData, commandRef, commandRefRequired));
-            err             = CHIP_NO_ERROR;
             hasDataResponse = true;
         }
 
@@ -589,6 +612,8 @@ CHIP_ERROR CommandSender::PrepareCommand(const CommandPathParams & aCommandPathP
     ReturnErrorOnFailure(invokeRequest.GetError());
     ReturnErrorOnFailure(path.Encode(aCommandPathParams));
 
+    invokeRequest.Checkpoint(mCommandFieldsStart);
+
     if (aPrepareCommandParams.startDataStruct)
     {
         ReturnErrorOnFailure(invokeRequest.GetWriter()->StartContainer(TLV::ContextTag(CommandDataIB::Tag::kFields),
@@ -640,6 +665,14 @@ CHIP_ERROR CommandSender::FinishCommandInternal(FinishCommandParameters & aFinis
     if (aFinishCommandParams.endDataStruct)
     {
         ReturnErrorOnFailure(commandData.GetWriter()->EndContainer(mDataElementContainerType));
+    }
+
+    ByteSpan encodedFields;
+    if (commandData.GetWriter()->GetBytesWrittenSince(mCommandFieldsStart, encodedFields) == CHIP_NO_ERROR &&
+        IsEmptyCommandFields(encodedFields))
+    {
+        // Matter spec (CommandDataIB): CommandFields MAY be omitted when a command has no arguments.
+        *commandData.GetWriter() = mCommandFieldsStart;
     }
 
     if (aFinishCommandParams.commandRef.HasValue())
