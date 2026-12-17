@@ -221,7 +221,7 @@ class TC_TSTAT_2_2(MatterBaseTest):
             MinCoolSetpointLimitValue = AbsMinCoolSetpointLimitValue
         if MaxCoolSetpointLimitValue is None:
             MaxCoolSetpointLimitValue = AbsMaxCoolSetpointLimitValue
-        
+
         self.step("2a")
 
         if self.pics_guard(hasCoolingFeature):
