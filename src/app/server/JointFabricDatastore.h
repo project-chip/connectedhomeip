@@ -303,6 +303,19 @@ public:
     static constexpr size_t kMaxEndpointBindingEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_BINDING_ENTRIES;
     static constexpr size_t kMaxACLEntries             = CHIP_CONFIG_JFDS_MAX_ACL_ENTRIES;
 
+    // The lists that have a limit, as reported to Listener::OnStorageLimitReached.
+    enum class DatastoreList : uint8_t
+    {
+        kNodes,
+        kAdmins,
+        kGroupKeySets,
+        kNodeKeySets,
+        kEndpoints,
+        kEndpointGroupIDs,
+        kEndpointBindings,
+        kACLs,
+    };
+
     static JointFabricDatastore & GetInstance()
     {
         static JointFabricDatastore sInstance;
@@ -633,6 +646,12 @@ public:
          * Notifies of a change in the node list.
          */
         virtual void MarkNodeListChanged() = 0;
+
+        /**
+         * Notifies that a command or RefreshNode failed with RESOURCE_EXHAUSTED because `list` is at its limit. The cluster
+         * requires the user to be told, so that unused nodes can be removed (RemoveNode) to free entries.
+         */
+        virtual void OnStorageLimitReached(DatastoreList list) {}
 
     private:
         Listener * mNext = nullptr;
@@ -1074,6 +1093,8 @@ private:
     std::unordered_set<NodeId> NodesInGroup(GroupId groupId) const;
     // True if NodeKeySetList has room for an entry of `groupKeySetId` for each node in the group that lacks one.
     bool HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeySetId) const;
+    // Logs and notifies the listeners that `list` is full, then returns RESOURCE_EXHAUSTED.
+    CHIP_ERROR StorageLimitReached(DatastoreList list);
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
 
