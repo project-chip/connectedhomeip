@@ -4465,7 +4465,7 @@ endpoint 1 {
     callback attribute channelList;
     callback attribute lineup;
     callback attribute currentChannel;
-    callback attribute featureMap default = 0x0003;
+    callback attribute featureMap default = 0x000F;
     callback attribute clusterRevision;
 
     handle command ChangeChannel;
