@@ -569,8 +569,9 @@ class MatterBaseTest(base_test.BaseTestClass):
     uncommissioned, commissioner, or no-device test. Concrete tests should instead derive
     from one of the device-requirement markers (MatterTestCommissionedDevice,
     MatterTestUncommissionedDevice, MatterTestCommissioner, CertificationUnitTestNoDevice),
-    or from BasicCompositionTests for the intentional dual-state case. Those markers are
-    declarative only and do not change runtime behavior.
+    or from BasicCompositionTests for the intentional dual-state case.
+    MatterTestCommissionedDevice and MatterTestUncommissionedDevice also check the DUT's
+    commissioning state in setup_class.
 
     Wildcard subscription (see setup_test), a SEPARATE concern from device classification:
 
@@ -616,7 +617,8 @@ class MatterBaseTest(base_test.BaseTestClass):
         self._original_acl = None
         # Class-baseline snapshot of the DUT's fabric identities
         self._original_fabrics = None
-        # Evidence that this test commissioned the DUT via a framework helper; used with
+        # Evidence that the DUT is commissioned on this fabric: a framework commissioning
+        # helper succeeded or the commissioned-state check passed. Used with
         # commissioning_method in setup_test to pick the timeout of the CASE session
         # check that gates the ACL baseline capture.
         self._dut_confirmed_available = False
@@ -1557,7 +1559,7 @@ class MatterBaseTest(base_test.BaseTestClass):
         case_timeout_ms = 5000 if dut_evidence else 500
 
         evidence = "" if not dut_evidence else (", commissioning was configured" if commissioning_configured
-                                                else ", commissioned by framework during this run")
+                                                else ", DUT confirmed commissioned during this run")
         LOGGER.info("[CLN] DUT evidence found: %s%s. CASE timeout set to %dms",
                     dut_evidence, evidence, case_timeout_ms)
 
@@ -2000,8 +2002,11 @@ class MatterBaseTest(base_test.BaseTestClass):
         """Hard-fail class setup if the DUT's commissioning state does not match the marker.
 
         Called from the device-state markers' ``setup_class``. Resolves the DUT's state via
-        :meth:`_resolve_dut_commissioned` (DNS-SD, then CASE for a negative).
+        :meth:`_resolve_dut_commissioned` (DNS-SD, then CASE for a negative). Does nothing when
+        ``matter_test_config.skip_commissioning_precondition`` is set.
         """
+        if self.matter_test_config.skip_commissioning_precondition:
+            return
         commissioned = self._is_dut_commissioned_blocking(expect_commissioned)
         if expect_commissioned:
             asserts.assert_true(
@@ -2011,6 +2016,7 @@ class MatterBaseTest(base_test.BaseTestClass):
                 "DNS-SD and no CASE session could be established. Either it is not commissioned "
                 "(commission it first, e.g. via --commissioning-method), or it is commissioned but "
                 "unreachable from this host. See the preceding log lines for which check failed and why.")
+            self._dut_confirmed_available = True
         else:
             asserts.assert_false(
                 commissioned,
@@ -2018,20 +2024,22 @@ class MatterBaseTest(base_test.BaseTestClass):
                 "commissioned on this fabric. This test requires an uncommissioned DUT; factory-reset it "
                 "before running.")
 
-    def assert_dut_commissioned(self) -> None:
+    async def assert_dut_commissioned(self) -> None:
         """Assert the primary DUT is now commissioned on this fabric.
 
-        Opt-in check for :class:`MatterTestCommissioner` tests: call it right after driving
-        commissioning (e.g. after ``self.commission_devices()``) to confirm the DUT the test
+        Opt-in check for :class:`MatterTestCommissioner` tests: await it right after driving
+        commissioning (e.g. after ``await self.commission_devices()``) to confirm the DUT the test
         just commissioned is operational. It is not run automatically from ``setup_class``
         because a commissioner test's target device generally does not exist yet at that point.
-        Delegates to :func:`matter.testing.commissioning.is_commissioned`.
+        Uses the same check as the device-state markers: DNS-SD, then CASE if DNS-SD does not
+        find the DUT.
         """
-        commissioned = self._is_dut_commissioned_blocking(expect_commissioned=True)
+        commissioned = await self._resolve_dut_commissioned(expect_commissioned=True)
         asserts.assert_true(
             commissioned,
             f"Expected DUT node {self.dut_node_id} to be commissioned on this fabric after commissioning, "
             "but it was not detected as operational.")
+        self._dut_confirmed_available = True
 
     @property
     def first_setup_code(self) -> str | None:
@@ -3760,9 +3768,9 @@ class MatterBaseTest(base_test.BaseTestClass):
 #
 # These declare, per test class, what device state a test needs so tooling (the
 # Test Harness, CI selection, structural checks) can reason about it statically.
-# They are near-inert declarations: they add no runtime logic and do not change
-# method resolution order (they override nothing). Update a test's inheritance to
-# the marker that matches its device requirement.
+# MatterTestCommissionedDevice and MatterTestUncommissionedDevice also check that
+# state in setup_class and fail class setup on a mismatch. Update a test's
+# inheritance to the marker that matches its device requirement.
 #
 # IMPORTANT: for the three device-STATE markers (MatterTestCommissionedDevice,
 # MatterTestUncommissionedDevice, MatterTestCommissioner), device classification is
@@ -3786,11 +3794,14 @@ class MatterTestCommissionedDevice(MatterBaseTest):
     commissioned is still MatterTestCommissionedDevice.
 
     Enforces the precondition in setup_class: the DUT must be commissioned on this fabric
-    before the test runs, otherwise class setup hard-fails."""
+    before the test runs, otherwise class setup hard-fails. The check is skipped when the
+    runner commissioned the DUT itself (--commissioning-method), and when the test reaches the
+    DUT over PASE only (user param use_pase_only)."""
 
     def setup_class(self):
         super().setup_class()
-        self._assert_device_commissioning_precondition(expect_commissioned=True)
+        if self.matter_test_config.commissioning_method is None and not self.user_params.get("use_pase_only", False):
+            self._assert_device_commissioning_precondition(expect_commissioned=True)
 
 
 class MatterTestUncommissionedDevice(MatterBaseTest):
@@ -3826,7 +3837,7 @@ class MatterTestCommissioner(MatterBaseTest):
 
     No setup_class precondition is enforced here: the DUT is uncommissioned at class setup, and
     there may be nothing on the fabric to probe -- the target device often does not exist yet.
-    Tests that commission their own DUT may call the opt-in self.assert_dut_commissioned() right
+    Tests that commission their own DUT may await the opt-in self.assert_dut_commissioned() right
     after driving commissioning to confirm the DUT came up operational."""
 
 

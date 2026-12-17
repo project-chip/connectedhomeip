@@ -38,8 +38,10 @@ from mobly import signals
 
 from matter.testing import matter_testing as matter_testing_module
 from matter.testing.basic_composition import BasicCompositionTests
+from matter.testing.matter_test_config import MatterTestConfig
 from matter.testing.matter_testing import (CertificationUnitTestNoDevice, MatterBaseTest, MatterTestCommissionedDevice,
                                            MatterTestCommissioner, MatterTestUncommissionedDevice, device_requirement)
+from matter.testing.runner import MockTestRunner
 
 _MARKERS = (
     MatterTestCommissionedDevice,
@@ -393,7 +395,7 @@ def _make_stub(loop, case_reachable: bool = False):
         event_loop=loop,
         default_controller=controller,
         dut_node_id=1,
-        matter_test_config=SimpleNamespace(commissioning_method=None),
+        matter_test_config=SimpleNamespace(commissioning_method=None, skip_commissioning_precondition=False),
         _dut_confirmed_available=False,
     )
     stub._run_blocking = lambda coro: MatterBaseTest._run_blocking(stub, coro)
@@ -450,12 +452,57 @@ class TestCommissioningPreconditionChecks(unittest.TestCase):
         try:
             stub = _make_stub(loop)
             with mock.patch.object(matter_testing_module, "is_commissioned", new=mock.AsyncMock(return_value=True)):
-                MatterBaseTest.assert_dut_commissioned(stub)
+                loop.run_until_complete(MatterBaseTest.assert_dut_commissioned(stub))
             with mock.patch.object(matter_testing_module, "is_commissioned", new=mock.AsyncMock(return_value=False)), \
                     self.assertRaises(signals.TestFailure):
-                MatterBaseTest.assert_dut_commissioned(stub)
+                loop.run_until_complete(MatterBaseTest.assert_dut_commissioned(stub))
         finally:
             loop.close()
+
+    def test_precondition_skipped_under_mock_runner(self):
+        """MockTestRunner simulates the DUT, so the precondition must neither probe the network nor
+        fail there. Every MockTestRunner path, including MyMock subclasses that pass their own
+        config, goes through set_test_config."""
+        runner = SimpleNamespace(test="test_x", kvs_storage="kvs_admin.json")
+        MockTestRunner.set_test_config(runner, MatterTestConfig())
+        loop = asyncio.new_event_loop()
+        try:
+            stub = _make_stub(loop)
+            stub.matter_test_config = runner.config
+            probe = mock.AsyncMock(return_value=False)
+            with mock.patch.object(matter_testing_module, "is_commissioned", new=probe):
+                for expect_commissioned in (True, False):
+                    MatterBaseTest._assert_device_commissioning_precondition(stub, expect_commissioned=expect_commissioned)
+            probe.assert_not_awaited()
+            stub.default_controller.GetConnectedDevice.assert_not_awaited()
+        finally:
+            loop.close()
+
+    def test_baseline_capture_gets_full_case_budget_once_dut_confirmed(self):
+        """On a TH run (no --commissioning-method) a DNS-SD hit opens no CASE session, so the first
+        pre-test baseline capture has to set one up. A passed commissioned-state check is evidence
+        of a commissioned DUT, so that capture must get the full CASE budget, not the short one."""
+        confirmations = {
+            "marker precondition": lambda stub: MatterBaseTest._assert_device_commissioning_precondition(
+                stub, expect_commissioned=True),
+            "assert_dut_commissioned": lambda stub: stub.event_loop.run_until_complete(
+                MatterBaseTest.assert_dut_commissioned(stub)),
+        }
+        for name, confirm in confirmations.items():
+            with self.subTest(name):
+                loop = asyncio.new_event_loop()
+                try:
+                    stub = _make_stub(loop)
+                    stub.is_commissioning = False
+                    stub.requires_dut = True
+                    stub._original_acl = None
+                    stub._original_fabrics = None
+                    with mock.patch.object(matter_testing_module, "is_commissioned", new=mock.AsyncMock(return_value=True)):
+                        confirm(stub)
+                    MatterBaseTest._capture_dut_baseline(stub)
+                    self.assertEqual(stub.default_controller.GetConnectedDevice.await_args.kwargs["timeoutMs"], 5000)
+                finally:
+                    loop.close()
 
     def test_precondition_works_when_event_loop_already_running(self):
         """Regression: a setup_class override decorated with @async_test_body calls
@@ -591,14 +638,34 @@ class TestCommissioningPreconditionChecks(unittest.TestCase):
         """MatterTestUncommissionedDevice expects CASE to fail, so it keeps the short budget."""
         self.assertEqual(self._case_timeout_ms_for(expect_commissioned=False), 500)
 
-    def test_commissioned_marker_setup_class_enforces_precondition(self):
-        """MatterTestCommissionedDevice.setup_class calls super().setup_class() then asserts the
-        DUT is commissioned."""
+    def _run_commissioned_setup_class(self, commissioning_method: str | None, user_params: dict) -> mock.MagicMock:
+        """Run MatterTestCommissionedDevice.setup_class on a mock self and return the mock."""
         stub = mock.MagicMock(spec=MatterTestCommissionedDevice)
+        stub.matter_test_config.commissioning_method = commissioning_method
+        stub.user_params = user_params
         with mock.patch.object(MatterBaseTest, "setup_class") as super_setup:
             MatterTestCommissionedDevice.setup_class(stub)
         super_setup.assert_called_once()
+        return stub
+
+    def test_commissioned_marker_setup_class_enforces_precondition(self):
+        """MatterTestCommissionedDevice.setup_class calls super().setup_class() then asserts the
+        DUT is commissioned, when the script was started without --commissioning-method (the TH)."""
+        stub = self._run_commissioned_setup_class(commissioning_method=None, user_params={})
         stub._assert_device_commissioning_precondition.assert_called_once_with(expect_commissioned=True)
+
+    def test_commissioned_marker_setup_class_skips_check_after_runner_commissioning(self):
+        """With --commissioning-method the runner has just commissioned the DUT and reports its own
+        failure, so the check would only repeat it."""
+        stub = self._run_commissioned_setup_class(commissioning_method="on-network", user_params={})
+        stub._assert_device_commissioning_precondition.assert_not_called()
+
+    def test_commissioned_marker_setup_class_skips_check_over_pase_only(self):
+        """With use_pase_only the test reaches an uncommissioned DUT over PASE on purpose (e.g.
+        TC_DA_1_7 from post_certification_tests/production_device_checks.py), so the
+        commissioned-state check does not apply."""
+        stub = self._run_commissioned_setup_class(commissioning_method=None, user_params={"use_pase_only": True})
+        stub._assert_device_commissioning_precondition.assert_not_called()
 
     def test_uncommissioned_marker_setup_class_enforces_precondition(self):
         """MatterTestUncommissionedDevice.setup_class calls super().setup_class() then asserts the
