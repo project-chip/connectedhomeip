@@ -189,7 +189,7 @@ struct FactoryInitParams
     // Note: Setting this parameter to a nonzero value is not spec-compliant.
     Optional<uint32_t> minimumLITBackoffInterval;
 
-    // Drop received UDP messages larger than 1232 bytes, as the spec requires.
+    // Drop received UDP messages larger than kMaxUDPMessageSizeBytes, which cannot fit in the IPv6 minimum MTU.
     // Off by default so controllers still accept them from non-compliant in-field devices.
     bool enforceUdpSizeLimit = false;
 };

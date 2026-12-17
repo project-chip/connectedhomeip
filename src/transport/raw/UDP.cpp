@@ -114,12 +114,12 @@ void UDP::OnUdpReceive(Inet::UDPEndPoint * endPoint, System::PacketBufferHandle 
     UDP * udp               = reinterpret_cast<UDP *>(endPoint->mAppState);
     PeerAddress peerAddress = PeerAddress::UDP(pktInfo->SrcAddress, pktInfo->SrcPort, pktInfo->Interface);
 
-    // Spec "Message Size Requirements": a message received over UDP that does not fit in the minimal IPv6 MTU
-    // SHALL NOT be processed
-    if (udp->mEnforceMessageSizeLimit && buffer->TotalLength() > chip::detail::kMaxUDPMessageSizeBytes)
+    // Spec "Message Size Requirements": a UDP message that does not fit in the IPv6 minimum MTU SHALL NOT be processed.
+    // The IP header length is not available here, so only messages that cannot fit with the minimum headers are dropped.
+    if (udp->IsMessageSizeLimitEnforced() && buffer->TotalLength() > kMaxUDPMessageSizeBytes)
     {
         ChipLogError(Inet, "Dropping UDP message of %u bytes: larger than %u bytes", static_cast<unsigned>(buffer->TotalLength()),
-                     static_cast<unsigned>(chip::detail::kMaxUDPMessageSizeBytes));
+                     static_cast<unsigned>(kMaxUDPMessageSizeBytes));
         return;
     }
 

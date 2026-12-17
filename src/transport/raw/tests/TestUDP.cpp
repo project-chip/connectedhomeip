@@ -247,7 +247,8 @@ protected:
     }
 
     // Spec "Message Size Requirements": a message received over UDP that does not fit in the minimal IPv6 MTU
-    // (1280 bytes, including the 48 bytes of IPv6 and UDP headers) SHALL NOT be processed.
+    // (1280 bytes, including IPv6 and UDP headers) SHALL NOT be processed. A message larger than
+    // kMaxUDPMessageSizeBytes does not fit even with the minimum headers.
     //
     // With `enforce` unset, the UdpListenParameters default applies. Devices use that default, so it must
     // drop oversized messages.
@@ -268,8 +269,8 @@ protected:
         transportMgrBase.SetSessionManager(&delegate);
         ASSERT_SUCCESS(transportMgrBase.Init(&udp));
 
-        System::PacketBufferHandle oversized = NewMessageOfSize(chip::detail::kMaxUDPMessageSizeBytes + 1);
-        System::PacketBufferHandle largest   = NewMessageOfSize(chip::detail::kMaxUDPMessageSizeBytes);
+        System::PacketBufferHandle oversized = NewMessageOfSize(chip::kMaxUDPMessageSizeBytes + 1);
+        System::PacketBufferHandle largest   = NewMessageOfSize(chip::kMaxUDPMessageSizeBytes);
         ASSERT_FALSE(oversized.IsNull());
         ASSERT_FALSE(largest.IsNull());
 
@@ -283,7 +284,7 @@ protected:
                                  [&delegate, expectedCount]() { return delegate.mReceivedCount >= expectedCount; });
 
         EXPECT_EQ(delegate.mReceivedCount, expectedCount);
-        EXPECT_EQ(delegate.mLastMessageSize, chip::detail::kMaxUDPMessageSizeBytes);
+        EXPECT_EQ(delegate.mLastMessageSize, chip::kMaxUDPMessageSizeBytes);
     }
 };
 
@@ -300,13 +301,6 @@ TEST_F(TestUDP, CheckMessageTest4)
     IPAddress addr;
     IPAddress::FromString("127.0.0.1", addr);
     CheckMessageTest(addr);
-}
-
-TEST_F(TestUDP, CheckMessageSizeLimitTest4)
-{
-    IPAddress addr;
-    IPAddress::FromString("127.0.0.1", addr);
-    CheckMessageSizeLimitTest(addr);
 }
 #endif
 

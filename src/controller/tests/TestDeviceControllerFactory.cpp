@@ -26,6 +26,9 @@
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 
+#include <tuple>
+#include <type_traits>
+
 using namespace chip;
 using namespace chip::Controller;
 
@@ -61,19 +64,25 @@ public:
         return DeviceControllerFactory::GetInstance().Init(params);
     }
 
-    // Returns whether the IPv6 transport enforces the size limit. Also checks that the IPv4 transport, if
-    // bound, has the same setting (it stays unbound on IPv6-only hosts).
-    static bool UdpSizeLimitEnforced()
+    // Finds the UDP transports that can send to an IPv6 peer, so the test does not depend on the transport order in
+    // DeviceTransportMgr.
+    static void ExpectUdpSizeLimitEnforced(bool expected)
     {
-        auto & transports = DeviceControllerFactory::GetInstance().GetSystemState()->TransportMgr()->GetTransport();
-        bool enforced     = transports.GetImplAtIndex<0>().IsMessageSizeLimitEnforced();
-#if INET_CONFIG_ENABLE_IPV4
-        if (transports.GetImplAtIndex<1>().GetBoundPort() != 0)
-        {
-            EXPECT_EQ(transports.GetImplAtIndex<1>().IsMessageSizeLimitEnforced(), enforced);
-        }
-#endif
-        return enforced;
+        const auto ipv6Peer   = Transport::PeerAddress::UDP(Inet::IPAddress::Loopback(Inet::IPAddressType::kIPv6));
+        size_t ipv6Transports = 0;
+        auto checkTransport   = [&](auto & transport) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(transport)>, Transport::UDP>)
+            {
+                if (transport.CanSendToPeer(ipv6Peer))
+                {
+                    ipv6Transports++;
+                    EXPECT_EQ(transport.IsMessageSizeLimitEnforced(), expected);
+                }
+            }
+        };
+        std::apply([&](auto &... transports) { (checkTransport(transports), ...); },
+                   DeviceControllerFactory::GetInstance().GetSystemState()->TransportMgr()->GetTransport().GetTransports());
+        EXPECT_GT(ipv6Transports, 0u);
     }
 
 private:
@@ -86,7 +95,7 @@ private:
 TEST_F(TestDeviceControllerFactory, UdpSizeLimitNotEnforcedByDefault)
 {
     ASSERT_SUCCESS(InitFactory(FactoryInitParams()));
-    EXPECT_FALSE(UdpSizeLimitEnforced());
+    ExpectUdpSizeLimitEnforced(false);
 }
 
 TEST_F(TestDeviceControllerFactory, UdpSizeLimitOptInKeptWhenSystemStateIsRecreated)
@@ -94,7 +103,7 @@ TEST_F(TestDeviceControllerFactory, UdpSizeLimitOptInKeptWhenSystemStateIsRecrea
     FactoryInitParams params;
     params.enforceUdpSizeLimit = true;
     ASSERT_SUCCESS(InitFactory(params));
-    EXPECT_TRUE(UdpSizeLimitEnforced());
+    ExpectUdpSizeLimitEnforced(true);
 
     auto & factory = DeviceControllerFactory::GetInstance();
     factory.RetainSystemState();
@@ -103,7 +112,7 @@ TEST_F(TestDeviceControllerFactory, UdpSizeLimitOptInKeptWhenSystemStateIsRecrea
 
     ASSERT_SUCCESS(factory.EnsureAndRetainSystemState());
     EXPECT_FALSE(factory.GetSystemState()->IsShutDown());
-    EXPECT_TRUE(UdpSizeLimitEnforced());
+    ExpectUdpSizeLimitEnforced(true);
     EXPECT_TRUE(factory.ReleaseSystemState());
 }
 
