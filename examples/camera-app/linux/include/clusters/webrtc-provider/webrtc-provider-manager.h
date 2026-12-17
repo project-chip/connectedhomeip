@@ -43,9 +43,7 @@ using WebRTCEndReasonEnum      = chip::app::Clusters::Globals::WebRTCEndReasonEn
 class WebRTCProviderManager : public Delegate
 {
 public:
-    WebRTCProviderManager() :
-        mOnConnectedCallback(OnDeviceConnected, this), mOnConnectionFailureCallback(OnDeviceConnectionFailure, this)
-    {}
+    WebRTCProviderManager() = default;
 
     ~WebRTCProviderManager() { CloseConnection(); };
 
@@ -97,7 +95,9 @@ public:
 
     CHIP_ERROR IsUTCTimeNull(bool & isNull) override;
 
-    void LiveStreamPrivacyModeChanged(bool privacyModeEnabled);
+    // Called after a privacy mode attribute changes. Ends, with reason PrivacyMode, every session whose StreamUsage the
+    // privacy modes now pause.
+    void PrivacyModesChanged();
 
 private:
     std::string ExtractMidFromSdp(const std::string & sdp, const std::string & mediaType);
@@ -108,7 +108,8 @@ private:
 
     void ScheduleAnswerSend(uint16_t sessionId);
 
-    void ScheduleEndSend(uint16_t sessionId);
+    // On error the End is not queued and the caller must clean up the session.
+    CHIP_ERROR ScheduleEndSend(uint16_t sessionId);
 
     void RegisterWebrtcTransport(uint16_t sessionId);
 
@@ -139,6 +140,8 @@ private:
     void OnLocalDescription(const std::string & sdp, SDPType type, const uint16_t sessionId);
     void OnConnectionStateChanged(bool connected, const uint16_t sessionId);
 
+    // Releases the session's streams, destroys its transport and removes it from CurrentSessions. Must be called on the Matter
+    // thread.
     void CleanupSession(uint16_t sessionId);
 
     void StartConnectionTimer(uint16_t sessionId);
@@ -151,12 +154,27 @@ private:
 
     WebrtcTransport * GetTransport(uint16_t sessionId);
 
-    chip::Callback::Callback<chip::OnDeviceConnected> mOnConnectedCallback;
-    chip::Callback::Callback<chip::OnDeviceConnectionFailure> mOnConnectionFailureCallback;
+    // The CASE callbacks of one session, with the session as their context.
+    // - Each session needs its own: CASE setups can overlap, and queuing a Callback cancels its earlier registration.
+    // - A later command of the same session replaces one still waiting for CASE; the transport's pending command is sent.
+    struct SessionCaseCallbacks
+    {
+        SessionCaseCallbacks(WebRTCProviderManager & aManager, uint16_t aSessionId) :
+            manager(aManager), sessionId(aSessionId), onConnected(OnDeviceConnected, this),
+            onConnectionFailure(OnDeviceConnectionFailure, this)
+        {}
+
+        WebRTCProviderManager & manager;
+        const uint16_t sessionId;
+        chip::Callback::Callback<chip::OnDeviceConnected> onConnected;
+        chip::Callback::Callback<chip::OnDeviceConnectionFailure> onConnectionFailure;
+    };
+
+    // Finds or establishes a CASE session to the requestor, then sends the session's pending command.
+    void EstablishCaseSession(uint16_t sessionId, const chip::ScopedNodeId & peerId);
 
     std::unordered_map<uint16_t, std::unique_ptr<WebrtcTransport>> mWebrtcTransportMap;
-    // This is to retrieve the sessionIds for a given ScopedNodeId (NodeId + FabricIndex)
-    std::map<ScopedNodeId, uint16_t> mSessionIdMap;
+    std::unordered_map<uint16_t, std::unique_ptr<SessionCaseCallbacks>> mSessionCaseCallbacks;
 
     MediaController * mMediaController = nullptr;
 
@@ -165,8 +183,6 @@ private:
     // Handle to the Camera Device interface. For accessing other
     // clusters, if required.
     CameraDeviceInterface * mCameraDevice = nullptr;
-
-    bool mSoftLiveStreamPrivacyEnabled = false;
 
     struct ConnectionTimeoutContext
     {

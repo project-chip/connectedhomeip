@@ -1,4 +1,5 @@
 /*
+ *
  *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,13 +17,19 @@
 
 #pragma once
 
-#include <device/types/robotic-vacuum-cleaner/RoboticVacuumCleaner.h>
-#include <device/types/robotic-vacuum-cleaner/impl/SimulatedRoboticVacuumCleaner.h>
-#include <oob-accessors/OOBAccessorRegistry.h>
+#include <controller/CommissionerDiscoveryController.h>
 
-namespace chip::app {
+#if CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONER_DISCOVERY
 
-void RegisterOOBAccessors(RoboticVacuumCleaner & device, OOBAccessorRegistry & registry);
-void RegisterOOBAccessors(SimulatedRoboticVacuumCleaner & device, OOBAccessorRegistry & registry);
+class KvsFixedPasscodeCommissioningStorage : public FixedPasscodeCommissioningStorageDelegate
+{
+public:
+    CHIP_ERROR GetPasscode(uint32_t & passcode) override;
+    CHIP_ERROR SetPasscode(uint32_t passcode) override;
+    CHIP_ERROR GetEnabled(bool & enabled) override;
+    CHIP_ERROR SetEnabled(bool enabled) override;
+    CHIP_ERROR GetAuthenticationFailureCount(uint8_t & failureCount) override;
+    CHIP_ERROR SetAuthenticationFailureCount(uint8_t failureCount) override;
+};
 
-} // namespace chip::app
+#endif // CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONER_DISCOVERY

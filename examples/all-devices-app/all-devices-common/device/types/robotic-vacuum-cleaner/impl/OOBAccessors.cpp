@@ -1,7 +1,5 @@
 /*
- *
- *    Copyright (c) 2020 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,19 +14,17 @@
  *    limitations under the License.
  */
 
-#pragma once
+#include "OOBAccessors.h"
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include <lib/support/CodeUtils.h>
+#include <memory>
+#include <oob-accessors/clusters/RvcOOBAccessor.h>
 
-class WiFiWidget
+namespace chip::app {
+
+void RegisterOOBAccessors(SimulatedRoboticVacuumCleaner & device, OOBAccessorRegistry & registry)
 {
-public:
-    void Init();
-    void Set(bool state);
-    void SetVLED(int id);
+    LogErrorOnFailure(registry.Register(std::make_unique<RvcOOBAccessor>(device, device.GetEndpointId())));
+}
 
-private:
-    int mVLED;
-    bool mState;
-};
+} // namespace chip::app
