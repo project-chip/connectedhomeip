@@ -20,7 +20,7 @@
 
 SOURCE=${BASH_SOURCE[0]}
 SOURCE_DIR=$(cd "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)
-REPO_DIR=$SOURCE_DIR/../../
+REPO_DIR=$(cd "$SOURCE_DIR/../.." >/dev/null 2>&1 && pwd)
 TEST_DIR=$REPO_DIR/src/test_driver/linux-cirque
 export PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}"
 
@@ -297,6 +297,109 @@ function cirquetest_cachekeyhash() {
     cirquetest_cachekey | shasum | awk '{ print $1 }'
 }
 
+function __cirquetest_abspath() {
+    python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$1"
+}
+
+function __cirquetest_generate_coverage_report() {
+    local out_dir
+    local cov_dir
+    out_dir="$(__cirquetest_abspath "$1")"
+    cov_dir="$(__cirquetest_abspath "$2")"
+    local extra_args=()
+    local cov_timeout="${CIRQUE_COVERAGE_TIMEOUT:-1800}"
+    if [[ "${CIRQUE_SKIP_GENHTML:-0}" = "1" ]]; then
+        extra_args+=("--skip-genhtml")
+    fi
+    mkdir -p "$cov_dir"
+    cd "$REPO_DIR"
+    local rc=0
+    if ! grep -q 'docker\|containerd' /proc/1/cgroup 2>/dev/null && ! test -f /.dockerenv && [[ -x "$REPO_DIR/integrations/docker/images/stage-2/chip-build-cirque/run.sh" ]] && command -v docker >/dev/null 2>&1; then
+        local -a docker_extra=()
+        docker_extra+=(--env "CIRQUE_COVERAGE_TIMEOUT=$cov_timeout")
+        if [[ -n "${CIRQUE_COVERAGE_JOBS:-}" ]]; then
+            docker_extra+=(--env "CIRQUE_COVERAGE_JOBS=$CIRQUE_COVERAGE_JOBS")
+        fi
+        if [[ -n "${CIRQUE_GCOV_TOOL:-}" ]]; then
+            docker_extra+=(--env "CIRQUE_GCOV_TOOL=$CIRQUE_GCOV_TOOL")
+        fi
+        local cov_mount
+        for cov_mount in "$out_dir" "$cov_dir"; do
+            case "$cov_mount" in
+                "$REPO_DIR" | "$REPO_DIR"/* | /tmp | /tmp/*) ;;
+                *)
+                    docker_extra+=(--volume "$cov_mount:$cov_mount")
+                    ;;
+            esac
+        done
+        local container_name="cirque-coverage-$$-${RANDOM}"
+        local prev_int prev_term
+        prev_int=$(trap -p INT)
+        prev_term=$(trap -p TERM)
+        trap 'docker rm -f "'"$container_name"'" >/dev/null 2>&1 || true; exit 130' INT
+        trap 'docker rm -f "'"$container_name"'" >/dev/null 2>&1 || true; exit 143' TERM
+        DOCKER_RUN_DIR="$REPO_DIR" \
+            timeout --kill-after=30s "${cov_timeout}s" \
+            "$REPO_DIR/integrations/docker/images/stage-2/chip-build-cirque/run.sh" \
+            --name "$container_name" \
+            --volume /tmp:/tmp \
+            "${docker_extra[@]}" \
+            -- python3 "$TEST_DIR/helper/coverage_report.py" \
+            --out-dir "$out_dir" \
+            --output-dir "$cov_dir" \
+            --chip-root "$REPO_DIR" \
+            "${extra_args[@]}" || rc=$?
+        if ((rc != 0)); then
+            docker rm -f "$container_name" >/dev/null 2>&1 || true
+        fi
+        if [[ -n "$prev_int" ]]; then
+            eval "$prev_int"
+        else
+            trap - INT
+        fi
+        if [[ -n "$prev_term" ]]; then
+            eval "$prev_term"
+        else
+            trap - TERM
+        fi
+        sudo chown -R "$(id -u):$(id -g)" "$cov_dir" 2>/dev/null || true
+    else
+        CIRQUE_COVERAGE_TIMEOUT="$cov_timeout" \
+            timeout --kill-after=30s "${cov_timeout}s" \
+            python3 "$TEST_DIR/helper/coverage_report.py" \
+            --out-dir "$out_dir" \
+            --output-dir "$cov_dir" \
+            --chip-root "$REPO_DIR" \
+            "${extra_args[@]}" || rc=$?
+    fi
+    if ((rc != 0)); then
+        echo "Warning: Coverage report generation failed (exit code $rc)" >&2
+    fi
+    return "$rc"
+}
+
+function __cirquetest_run_coverage_report() {
+    local out_dir
+    local cov_dir
+    out_dir="$(__cirquetest_abspath "$1")"
+    cov_dir="$(__cirquetest_abspath "$2")"
+    find "$out_dir" -name "*.gcda" -exec chown "$(id -u):$(id -g)" {} + 2>/dev/null || true
+    chmod -R a+rX "$out_dir" 2>/dev/null || true
+    local rc=0
+    __cirquetest_generate_coverage_report "$out_dir" "$cov_dir" || rc=$?
+    if [[ -f "$cov_dir/coverage_summary.md" ]]; then
+        cat "$cov_dir/coverage_summary.md"
+    fi
+    return "$rc"
+}
+
+function cirquetest_coverage_report() {
+    local out_dir="${1:-"$REPO_DIR/out/debug"}"
+    local cov_dir="${2:-"$REPO_DIR/out/coverage"}"
+    echo "Generating coverage report from $out_dir to $cov_dir..."
+    __cirquetest_run_coverage_report "$out_dir" "$cov_dir"
+}
+
 function cirquetest_bootstrap() {
     set -ex
 
@@ -388,6 +491,9 @@ function cirquetest_run_test() {
     mkdir -p "$DEVICE_LOG_DIR"
     FLASK_PID=""
     FLASK_CLEANED=0
+    if [[ "${CIRQUE_COVERAGE:-0}" = "1" && "${CIRQUE_IN_RUN_ALL_TESTS:-0}" != "1" ]]; then
+        find "$REPO_DIR/out/debug" -name "*.gcda" -delete 2>/dev/null || true
+    fi
     trap '__cirquetest_on_interrupt INT' INT
     trap '__cirquetest_on_interrupt TERM' TERM
     trap '__cirquetest_clean_flask 0' EXIT
@@ -413,6 +519,7 @@ function cirquetest_run_test() {
     fi
     trap - EXIT INT TERM
     __cirquetest_clean_flask "$timed_out"
+    chmod -R a+rX "$LOG_DIR/$CURRENT_TEST" 2>/dev/null || true
 
     # After test finished, the container is preserved and networks will not be deleted
     # when running locally, which aids debugging, while CI sets CLEANUP_DOCKER_FOR_CI=1.
@@ -422,6 +529,14 @@ function cirquetest_run_test() {
         # apply CIRQUE_DOCKER_LABELS to Docker networks, so prune any remaining
         # unattached networks in CI after __cirquetest_clean_flask removes containers.
         docker network prune -f >/dev/null 2>&1
+    fi
+
+    # When CIRQUE_IN_RUN_ALL_TESTS is set, coverage capture is deferred to the end of the suite
+    if [[ "${CIRQUE_COVERAGE:-0}" = "1" && "${CIRQUE_IN_RUN_ALL_TESTS:-0}" != "1" ]]; then
+        local out_dir="$REPO_DIR/out/debug"
+        local cov_dir="$LOG_DIR/$CURRENT_TEST/coverage"
+        echo "Generating coverage report for $CURRENT_TEST at $cov_dir..."
+        __cirquetest_run_coverage_report "$out_dir" "$cov_dir" || true
     fi
     echo "Test log can be found at $DEVICE_LOG_DIR"
     return "$exitcode"
@@ -433,6 +548,12 @@ function __cirquetest_run_tests() {
     echo "Logs will be stored at $LOG_DIR"
     test_pass=1
     mkdir -p "$LOG_DIR"
+    if [[ "${CIRQUE_COVERAGE:-0}" = "1" ]]; then
+        echo "Zeroing coverage counters for aggregated test suite..."
+        find "$REPO_DIR/out/debug" -name "*.gcda" -delete 2>/dev/null || true
+        chmod -R a+rX "$REPO_DIR/out/debug" 2>/dev/null || true
+    fi
+    export CIRQUE_IN_RUN_ALL_TESTS=1
     local test_log
     for test_name in "$@"; do
         echo "[ RUN] $test_name"
@@ -449,9 +570,18 @@ function __cirquetest_run_tests() {
             test_pass=0
         fi
     done
+    unset CIRQUE_IN_RUN_ALL_TESTS
 
-    if [[ "$GITHUB_ACTION_RUN" = "1" ]]; then
-        echo -e "[$BOLD_YELLOW_TEXT""INFO""$RESET_COLOR] Logs will be uploaded to artifacts."
+    if [[ "${CIRQUE_COVERAGE:-0}" = "1" ]]; then
+        echo -e "[$BOLD_YELLOW_TEXT""INFO""$RESET_COLOR] Generating aggregated Cirque coverage report..."
+        __cirquetest_run_coverage_report "$REPO_DIR/out/debug" "$LOG_DIR/aggregated_coverage" || true
+        if [[ -d "$LOG_DIR/aggregated_coverage" ]]; then
+            mkdir -p "$LOG_DIR/coverage_report"
+            cp -f "$LOG_DIR/aggregated_coverage/coverage_summary."* "$LOG_DIR/coverage_report/" 2>/dev/null || true
+            if [[ "${GITHUB_ACTION_RUN:-0}" != "1" ]]; then
+                cp -rf "$LOG_DIR/aggregated_coverage/"* "$LOG_DIR/coverage_report/" 2>/dev/null || true
+            fi
+        fi
     fi
 
     if ((test_pass)); then
