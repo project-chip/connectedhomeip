@@ -231,6 +231,11 @@ CHIP_ERROR ServerBase::Listen(chip::Inet::EndPointManager<chip::Inet::UDPEndPoin
         if (existing != nullptr)
         {
             existing->mMarked = true;
+            if (existing->mBroadcastFailed && delegate != nullptr)
+            {
+                existing->mBroadcastFailed = false;
+                delegate->OnEndpointKeptAfterBroadcastFailure(interfaceId, addressType);
+            }
             continue;
         }
         if (full)
@@ -471,6 +476,7 @@ CHIP_ERROR ServerBase::BroadcastImpl(chip::System::PacketBufferHandle && data, u
             }
             else
             {
+                info->mBroadcastFailed = true;
                 failures++;
                 lastError = err;
 #if CHIP_DETAIL_LOGGING

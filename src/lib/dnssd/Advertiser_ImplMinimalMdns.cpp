@@ -157,7 +157,7 @@ enum BroadcastAdvertiseType
 class AdvertiserMinMdns : public ServiceAdvertiser,
                           public MdnsPacketDelegate,                       // receive query packets
                           public ParserDelegate,                           // parses queries
-                          public mdns::Minimal::ServerBase::ListenDelegate // announces on interfaces added later
+                          public mdns::Minimal::ServerBase::ListenDelegate // announces on interfaces added later or usable again
 {
 public:
     AdvertiserMinMdns() : mResponseSender(&GlobalMinimalMdnsServer::Server())
@@ -201,6 +201,7 @@ public:
 
     // ListenDelegate
     void OnEndpointAdded(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType) override;
+    void OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType) override;
 
 private:
     /// Advertise available records configured within the server.
@@ -211,10 +212,13 @@ private:
     void AdvertiseRecords(BroadcastAdvertiseType type);
 
     /// Advertises them on one interface and address type.
-    void AdvertiseRecordsOn(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType,
-                            BroadcastAdvertiseType type);
+    CHIP_ERROR AdvertiseRecordsOn(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType,
+                                  BroadcastAdvertiseType type);
 
     void ClearBroadcastThrottles();
+
+    /// Announces on one interface and address type, if the advertiser is running.
+    CHIP_ERROR AnnounceOn(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType);
 
     FullQName GetCommissioningTxtEntries(const CommissionAdvertisingParameters & params);
     FullQName GetOperationalTxtEntries(OperationalQueryAllocator::Allocator * allocator,
@@ -939,15 +943,19 @@ void AdvertiserMinMdns::AdvertiseRecords(BroadcastAdvertiseType type)
 
     while (allInterfaces->Next(&interfaceId, &addressType))
     {
-        AdvertiseRecordsOn(interfaceId, addressType, type);
+        CHIP_ERROR err = AdvertiseRecordsOn(interfaceId, addressType, type);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Discovery, "Failed to advertise records: %" CHIP_ERROR_FORMAT, err.Format());
+        }
     }
 
     // Once all automatic broadcasts are done, allow immediate replies once.
     ClearBroadcastThrottles();
 }
 
-void AdvertiserMinMdns::AdvertiseRecordsOn(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType,
-                                           BroadcastAdvertiseType type)
+CHIP_ERROR AdvertiserMinMdns::AdvertiseRecordsOn(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType,
+                                                 BroadcastAdvertiseType type)
 {
     ResponseConfiguration responseConfiguration;
     if (type == BroadcastAdvertiseType::kRemovingAll)
@@ -997,12 +1005,7 @@ void AdvertiserMinMdns::AdvertiseRecordsOn(chip::Inet::InterfaceId interfaceId, 
 
     ClearBroadcastThrottles();
 
-    CHIP_ERROR err = mResponseSender.Respond(0, queryData, &packetInfo, responseConfiguration);
-
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Discovery, "Failed to advertise records: %" CHIP_ERROR_FORMAT, err.Format());
-    }
+    return mResponseSender.Respond(0, queryData, &packetInfo, responseConfiguration);
 }
 
 void AdvertiserMinMdns::ClearBroadcastThrottles()
@@ -1017,11 +1020,32 @@ void AdvertiserMinMdns::ClearBroadcastThrottles()
 
 void AdvertiserMinMdns::OnEndpointAdded(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType)
 {
-    // Only a running advertiser announces; Init() announces on every interface itself.
-    VerifyOrReturn(mIsInitialized);
+    CHIP_ERROR err = AnnounceOn(interfaceId, addressType);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Discovery, "Failed to advertise records: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+}
 
-    AdvertiseRecordsOn(interfaceId, addressType, BroadcastAdvertiseType::kStarted);
+void AdvertiserMinMdns::OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId,
+                                                            chip::Inet::IPAddressType addressType)
+{
+    // Listen() reports a failed endpoint again each time, so log below error level.
+    CHIP_ERROR err = AnnounceOn(interfaceId, addressType);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogDetail(Discovery, "Failed to advertise records again: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+}
+
+CHIP_ERROR AdvertiserMinMdns::AnnounceOn(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType)
+{
+    // Only a running advertiser announces; Init() announces on every interface itself.
+    VerifyOrReturnError(mIsInitialized, CHIP_NO_ERROR);
+
+    CHIP_ERROR err = AdvertiseRecordsOn(interfaceId, addressType, BroadcastAdvertiseType::kStarted);
     ClearBroadcastThrottles();
+    return err;
 }
 
 AdvertiserMinMdns gAdvertiser;

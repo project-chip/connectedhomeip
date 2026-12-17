@@ -27,6 +27,7 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Pool.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <system/SystemPacketBuffer.h>
 
 namespace {
 
@@ -146,7 +147,7 @@ private:
     size_t mNext           = 0;
 };
 
-/// Records the endpoints a Listen() call opens.
+/// Records the endpoints a Listen() call opens, and counts those it keeps after a failed broadcast.
 class AddedEndpoints : public ServerBase::ListenDelegate
 {
 public:
@@ -159,7 +160,10 @@ public:
         mCount++;
     }
 
+    void OnEndpointKeptAfterBroadcastFailure(InterfaceId, IPAddressType) override { mKeptAfterFailureCount++; }
+
     size_t Count() const { return mCount; }
+    size_t KeptAfterFailureCount() const { return mKeptAfterFailureCount; }
     bool Has(InterfaceId id, IPAddressType type) const
     {
         for (size_t i = 0; i < mCount && i < MATTER_ARRAY_SIZE(mAdded); i++)
@@ -171,11 +175,16 @@ public:
         }
         return false;
     }
-    void Clear() { mCount = 0; }
+    void Clear()
+    {
+        mCount                 = 0;
+        mKeptAfterFailureCount = 0;
+    }
 
 private:
     Listed mAdded[4];
-    size_t mCount = 0;
+    size_t mCount                 = 0;
+    size_t mKeptAfterFailureCount = 0;
 };
 
 class TestMinimalMdnsServer : public ::testing::Test
@@ -290,7 +299,61 @@ TEST_F(TestMinimalMdnsServer, KeepsTheEndpointsOfInterfacesStillListed)
     TheseInterfaces again(listed);
     EXPECT_EQ(server.Listen(EndPoints(), &again, 0, &added), CHIP_NO_ERROR);
     EXPECT_EQ(added.Count(), 0u);
+    EXPECT_EQ(added.KeptAfterFailureCount(), 0u);
     EXPECT_TRUE(server.IsListening());
+    server.Shutdown();
+}
+
+TEST_F(TestMinimalMdnsServer, ReportsAKeptEndpointOnceAfterEachFailedBroadcast)
+{
+    const InterfaceId usable = UsableInterface();
+    if (!usable.IsPresent())
+    {
+        GTEST_SKIP() << "no usable interface on this host";
+    }
+
+    Server<10> server;
+    AddedEndpoints added;
+    const Listed listed[] = { { usable, IPAddressType::kIPv6 } };
+
+    TheseInterfaces first(listed);
+    ASSERT_EQ(server.Listen(EndPoints(), &first, 0, &added), CHIP_NO_ERROR);
+
+    // The socket layer refuses destination port 0, so this broadcast fails.
+    const uint8_t payload[] = { 0 };
+    auto failABroadcast     = [&]() {
+        return server.BroadcastSend(System::PacketBufferHandle::NewWithData(payload, sizeof(payload)), 0, usable,
+                                        IPAddressType::kIPv6);
+    };
+    const CHIP_ERROR sendResult = failABroadcast();
+#if defined(__linux__)
+    ASSERT_NE(sendResult, CHIP_NO_ERROR);
+#else
+    if (sendResult == CHIP_NO_ERROR)
+    {
+        server.Shutdown();
+        GTEST_SKIP() << "this platform sends to port 0";
+    }
+#endif
+
+    added.Clear();
+    TheseInterfaces again(listed);
+    EXPECT_EQ(server.Listen(EndPoints(), &again, 0, &added), CHIP_NO_ERROR);
+    EXPECT_EQ(added.Count(), 0u);
+    EXPECT_EQ(added.KeptAfterFailureCount(), 1u);
+
+    // Reported once: a pass with no failure since says nothing.
+    added.Clear();
+    TheseInterfaces third(listed);
+    EXPECT_EQ(server.Listen(EndPoints(), &third, 0, &added), CHIP_NO_ERROR);
+    EXPECT_EQ(added.KeptAfterFailureCount(), 0u);
+
+    // A new failure is reported on the next pass.
+    EXPECT_NE(failABroadcast(), CHIP_NO_ERROR);
+    added.Clear();
+    TheseInterfaces fourth(listed);
+    EXPECT_EQ(server.Listen(EndPoints(), &fourth, 0, &added), CHIP_NO_ERROR);
+    EXPECT_EQ(added.KeptAfterFailureCount(), 1u);
     server.Shutdown();
 }
 
