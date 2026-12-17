@@ -24,20 +24,12 @@ enabled in `ApplicationBasicCluster::Config::optionalAttributes`.
 -   The delegate owns the attribute values, so the delegate (or the application)
     reports changes to subscribers. `Status` is the only attribute that is not
     fixed. After `SetApplicationStatus` changes the value, call
-    `NotifyAttributeChanged` on the cluster:
+    `NotifyAttributeChanged(ApplicationBasic::Attributes::Status::Id)` on the
+    cluster. The sections below show how to get the cluster instance.
 
-    ```cpp
-    delegate->SetApplicationStatus(status);
-    if (auto * cluster = ApplicationBasic::FindClusterOnEndpoint(endpoint))
-    {
-        cluster->NotifyAttributeChanged(ApplicationBasic::Attributes::Status::Id);
-    }
-    ```
-
-    `FindClusterOnEndpoint` is declared in `CodegenIntegration.h`. Do not use
-    `MatterReportingAttributeChangeCallback` for this: it does not increase the
-    cluster data version, so a read with a data version filter can miss the new
-    value.
+    Do not use `MatterReportingAttributeChangeCallback` for this: it does not
+    increase the cluster data version, so a read with a data version filter can
+    miss the new value.
 
 ## ZAP applications
 
@@ -74,6 +66,18 @@ in ZAP. Without a configured default, the strings are empty, the IDs are 0 and
 `Status` is `Stopped`. `Application` is an empty struct and `AllowedVendorList`
 is an empty list.
 
+To report a `Status` change, look up the cluster with `FindClusterOnEndpoint()`
+from `CodegenIntegration.h`. The lookup only finds clusters created from the ZAP
+configuration:
+
+```cpp
+delegate->SetApplicationStatus(status);
+if (auto * cluster = ApplicationBasic::FindClusterOnEndpoint(endpoint))
+{
+    cluster->NotifyAttributeChanged(ApplicationBasic::Attributes::Status::Id);
+}
+```
+
 ## Code-driven applications
 
 Create the cluster with a delegate that outlives it and register it:
@@ -85,6 +89,14 @@ Create the cluster with a delegate that outlives it and register it:
 
 RegisteredServerCluster<ApplicationBasicCluster> gCluster(endpointId, gDelegate);
 CodegenDataModelProvider::Instance().Registry().Register(gCluster.Registration());
+```
+
+`FindClusterOnEndpoint()` does not find a cluster registered this way. Report a
+`Status` change on the instance the application keeps:
+
+```cpp
+gDelegate.SetApplicationStatus(status);
+gCluster.Cluster().NotifyAttributeChanged(ApplicationBasic::Attributes::Status::Id);
 ```
 
 ## Migrating from the Ember implementation
