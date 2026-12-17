@@ -504,10 +504,21 @@ jobs:
     build_darwin:
         name: Build on Darwin (clang, simulated)
         runs-on: namespace-profile-macos-26
-        timeout-minutes: 20
+        timeout-minutes: 60
         if: github.actor != 'restyled-io[bot]'  && inputs.run-codeql != true
+        env:
+            # The ASan runtime of Xcode 26.3 and older does not finish start-up on macOS 26.7,
+            # so the job selects its Xcode instead of using the runner image default.
+            DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
         steps:
+            - name: Check that the selected Xcode is installed
+              run: |
+                  if [[ ! -d "$DEVELOPER_DIR" ]]; then
+                      echo "::error::$DEVELOPER_DIR is not installed on this runner image"
+                      exit 1
+                  fi
+                  xcodebuild -version
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -527,8 +538,51 @@ jobs:
             #   with:
             #       languages: "cpp"
 
-            - name: Run one unit test with a time limit and print stacks if it does not finish
-              run: scripts/tests/darwin_unit_test_hang_diagnostic.sh
+            - name: Setup and Build Simulated Device
+              run: |
+                  BUILD_TYPE=simulated
+                  GN_ARGS='chip_tests_zap_config="app1" chip_project_config_include_dirs=["../../examples/placeholder/linux/apps/app1/include", "../../config/standalone"] chip_config_network_layer_ble=false'
+                  CHIP_ROOT_PATH=examples/placeholder/linux
+                  CHIP_ROOT_PATH="$CHIP_ROOT_PATH" BUILD_TYPE="$BUILD_TYPE" scripts/build/gn_gen.sh --args="$GN_ARGS"
+                  scripts/run_in_build_env.sh "ninja -C ./out/$BUILD_TYPE"
+            - name: Setup Build, Run Build and Run Tests (asan + target_os=all)
+              # We can't enable leak checking here in LSAN_OPTIONS, because on
+              # Darwin that's only supported with a new enough clang, and we're
+              # not building with the pigweed clang here.
+              env:
+                  BUILD_TYPE: default
+              run: |
+                  # We want to build various standalone example apps (similar to what examples-linux-standalone.yaml
+                  # does), so use target_os="all" to get those picked up as part of the "unified" build.  But then
+                  # to save CI resources we want to exclude the "host clang" build, which uses the pigweed clang.
+                  scripts/build/gn_gen.sh --args='target_os="all" is_asan=true enable_host_clang_build=false' --add-export-compile-commands=*
+                  scripts/run_in_build_env.sh "ninja -C ./out/$BUILD_TYPE"
+                  scripts/tests/gn_tests.sh
+            - name: Ensure codegen is done for default
+              run: |
+                  ./scripts/run_in_build_env.sh "./scripts/run_codegen_targets.sh out/default"
+            - name: Find changed files
+              id: changed-files
+              uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+            - name: Clang-tidy validation
+              # NOTE: clang-tidy crashes on CodegenDataModel_Write due to Nullable/std::optional check.
+              #       See https://github.com/llvm/llvm-project/issues/97426
+              env:
+                  ALL_CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
+              run: |
+                  touch out/changed_files.txt
+                  for file in ${ALL_CHANGED_FILES}; do
+                      echo "$file changed and will be considered for tidy"
+                      echo "$file" >>out/changed_files.txt
+                  done
+
+                  ./scripts/run_in_build_env.sh \
+                    "./scripts/run-clang-tidy-on-compile-commands.py \
+                       --compile-database out/default/compile_commands.json \
+                       --file-exclude-regex '/(repo|zzz_generated|lwip/standalone)/|CodegenDataModel_Write|QuieterReporting|TestPascalString' \
+                       --file-list-file out/changed_files.txt \
+                       check \
+                    "
             - name: Uploading diagnostic logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ failure() && !env.ACT }}

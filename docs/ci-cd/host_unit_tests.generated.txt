@@ -42,6 +42,12 @@ build.yaml / Build on Linux (python_lib) / Setup Build, Run Build and Run Tests
   if:     -
   gn: enable_rtti=true chip_config_memory_debug_checks=false chip_config_memory_debug_dmalloc=false chip_generate_link_map_file=false
 
+build.yaml / Build on Darwin (clang, simulated) / Setup Build, Run Build and Run Tests (asan + target_os=all)
+  on:     push{"branches": ["master", "v*-branch"]}, pull_request, merge_group, workflow_dispatch, workflow_call
+  job-if: github.actor != 'restyled-io[bot]' && inputs.run-codeql != true
+  if:     -
+  gn: target_os="all" is_asan=true enable_host_clang_build=false
+
 build.yaml / Build on Linux (coverage) / Run Build Coverage
   on:     push{"branches": ["master", "v*-branch"]}, pull_request, merge_group, workflow_dispatch, workflow_call
   job-if: github.actor != 'restyled-io[bot]' && github.actor != 'dependabot[bot]' && inputs.run-codeql != true
