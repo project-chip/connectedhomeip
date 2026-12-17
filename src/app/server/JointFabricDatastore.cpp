@@ -402,7 +402,7 @@ CHIP_ERROR JointFabricDatastore::UpdateNode(NodeId nodeId, const CharSpan & frie
 {
     NodeEntryRecord record;
     CHIP_ERROR err = FindNodeEntry(nodeId, record);
-    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(NotFound));
     ReturnErrorOnFailure(err);
 
     record.entry.Set(MakeOptional(friendlyName));
@@ -420,7 +420,7 @@ CHIP_ERROR JointFabricDatastore::RemoveNode(NodeId nodeId)
     NodeEntryRecord record;
     NodeId prevId  = kUndefinedNodeId;
     CHIP_ERROR err = FindNodeEntry(list, nodeId, record, prevId);
-    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(NotFound));
     ReturnErrorOnFailure(err);
 
     if (prevId == kUndefinedNodeId)
@@ -546,8 +546,9 @@ void JointFabricDatastore::MarkRefreshWriteFailed(std::vector<Entry> & entries, 
 CHIP_ERROR JointFabricDatastore::RefreshNode(NodeId nodeId)
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(mRefreshingNodeId == kUndefinedNodeId, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(mRefreshState == kIdle, CHIP_ERROR_INCORRECT_STATE);
+    ReturnErrorOnFailure(IsNodeIdInNodeInformationEntries(nodeId));
+    // One refresh runs at a time; the caller retries a BUSY refresh later.
+    VerifyOrReturnError(mRefreshingNodeId == kUndefinedNodeId && mRefreshState == kIdle, CHIP_IM_GLOBAL_STATUS(Busy));
     VerifyOrReturnError(IsNodeSyncIdle(nodeId), CHIP_IM_GLOBAL_STATUS(Busy));
 
     mNodeSyncQueues[nodeId].inFlight = true;
@@ -1873,7 +1874,7 @@ CHIP_ERROR JointFabricDatastore::UpdateAdmin(NodeId nodeId, Optional<CharSpan> f
         }
     }
 
-    return CHIP_ERROR_NOT_FOUND;
+    return CHIP_IM_GLOBAL_STATUS(NotFound);
 }
 
 CHIP_ERROR JointFabricDatastore::RemoveAdmin(NodeId nodeId)
@@ -1888,7 +1889,7 @@ CHIP_ERROR JointFabricDatastore::RemoveAdmin(NodeId nodeId)
         }
     }
 
-    return CHIP_ERROR_NOT_FOUND;
+    return CHIP_IM_GLOBAL_STATUS(NotFound);
 }
 
 CHIP_ERROR JointFabricDatastore::UpdateNodeKeySetList(uint16_t groupKeySetId)
@@ -1993,8 +1994,7 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     size_t index = 0;
-    // Check if the group ID exists in the datastore
-    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(NotFound));
 
     auto & group = mGroupInformationEntries[index];
     if (group.groupCAT.ValueOr(0) == kAdminCATIdentifier || group.groupCAT.ValueOr(0) == kAnchorCATIdentifier)
@@ -2296,8 +2296,7 @@ CHIP_ERROR
 JointFabricDatastore::RemoveGroup(const Clusters::JointFabricDatastore::Commands::RemoveGroup::DecodableType & commandData)
 {
     size_t index = 0;
-    // Check if the group ID exists in the datastore
-    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(NotFound));
 
     // Remove the group entry from the datastore
     auto it = mGroupInformationEntries.begin();
@@ -2334,7 +2333,7 @@ CHIP_ERROR JointFabricDatastore::IsNodeIdInNodeInformationEntries(NodeId nodeId)
 {
     NodeEntryRecord record;
     CHIP_ERROR err = FindNodeEntry(nodeId, record);
-    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(NotFound));
     return err;
 }
 
@@ -2349,7 +2348,7 @@ CHIP_ERROR JointFabricDatastore::UpdateEndpointForNode(NodeId nodeId, chip::Endp
         }
     }
 
-    return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    return CHIP_IM_GLOBAL_STATUS(NotFound);
 }
 
 CHIP_ERROR JointFabricDatastore::IsNodeIdAndEndpointInEndpointInformationEntries(NodeId nodeId, EndpointId endpointId,
@@ -2364,7 +2363,7 @@ CHIP_ERROR JointFabricDatastore::IsNodeIdAndEndpointInEndpointInformationEntries
         }
     }
 
-    return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    return CHIP_IM_GLOBAL_STATUS(NotFound);
 }
 
 CHIP_ERROR JointFabricDatastore::AddGroupIDToEndpointForNode(NodeId nodeId, chip::EndpointId endpointId, chip::GroupId groupId)
@@ -2688,7 +2687,7 @@ JointFabricDatastore::RemoveBindingFromEndpointForNode(uint16_t listId, NodeId n
         }
     }
 
-    return CHIP_ERROR_NOT_FOUND;
+    return CHIP_IM_GLOBAL_STATUS(NotFound);
 }
 
 namespace detail {
@@ -3202,7 +3201,7 @@ CHIP_ERROR JointFabricDatastore::RemoveACLFromNode(uint16_t listId, NodeId nodeI
         }
     }
 
-    return CHIP_ERROR_NOT_FOUND;
+    return CHIP_IM_GLOBAL_STATUS(NotFound);
 }
 
 CHIP_ERROR JointFabricDatastore::QueueNodeKeySetSyncs(const std::vector<NodeId> & nodeIds, uint16_t groupKeySetId)
