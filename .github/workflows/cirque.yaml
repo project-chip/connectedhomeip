@@ -19,6 +19,15 @@ on:
         branches:
             - master
             - 'v*-branch'
+    pull_request:
+        paths:
+            - 'third_party/cirque/**'
+            - '.github/workflows/cirque.yaml'
+            - 'src/test_driver/linux-cirque/**'
+            - 'scripts/tests/cirque_tests.sh'
+            - 'scripts/build/gn_gen_cirque.sh'
+            - 'integrations/docker/images/stage-2/chip-build-cirque/**'
+            - 'integrations/docker/images/stage-2/chip-cirque-device-base/**'
     workflow_dispatch:
 
 concurrency:
@@ -648,7 +657,16 @@ jobs:
                   AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
                   if [[ ! -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" || ! -x "$ANDROID_HOME/emulator/emulator" || ! -x "$ANDROID_HOME/platform-tools/adb" ]]; then
                     yes | "$SDKMANAGER" --licenses > /dev/null || true
-                    "$SDKMANAGER" --install emulator platform-tools "system-images;android-34;google_apis;x86_64"
+                    for attempt in 1 2 3; do
+                      if "$SDKMANAGER" --install emulator platform-tools "system-images;android-34;google_apis;x86_64"; then
+                        break
+                      fi
+                      if [[ $attempt -eq 3 ]]; then
+                        echo "Failed to install Android SDK packages after 3 attempts" >&2
+                        exit 1
+                      fi
+                      sleep $((attempt * 30))
+                    done
                   fi
                   mkdir -p "$HOME/.android/avd"
                   echo no | ANDROID_AVD_HOME="$HOME/.android/avd" "$AVDMANAGER" create avd --force \
