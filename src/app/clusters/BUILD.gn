@@ -34,6 +34,7 @@ source_set("clusters") {
     "bridged-device-basic-information-server",
     "camera-av-settings-user-level-management-server",
     "camera-av-stream-management-server",
+    "channel-server",
     "chime-server",
     "closure-control-server",
     "closure-dimension-server",

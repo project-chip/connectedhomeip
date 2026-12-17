@@ -63,6 +63,40 @@ enum class PhysicalDockState : uint8_t
     kOnDockCharging,
 };
 
+class SimulatedRoboticVacuumCleaner;
+
+// ModeBase::AppDelegate can only be implemented once per class, but RunMode and CleanMode each
+// need their own instance. This adapter holds no state of its own; it just forwards into the
+// mode-specific method below, which shares the rest of the simulation's state directly.
+class RunModeDelegateAdapter : public Clusters::ModeBase::AppDelegate
+{
+public:
+    explicit RunModeDelegateAdapter(SimulatedRoboticVacuumCleaner & owner) : mOwner(owner) {}
+    CHIP_ERROR Init() override { return CHIP_NO_ERROR; }
+    CHIP_ERROR GetModeLabelByIndex(uint8_t modeIndex, MutableCharSpan & label) override;
+    CHIP_ERROR GetModeValueByIndex(uint8_t modeIndex, uint8_t & value) override;
+    CHIP_ERROR GetModeTagsByIndex(uint8_t modeIndex,
+                                  DataModel::List<Clusters::detail::Structs::ModeTagStruct::Type> & modeTags) override;
+    void HandleChangeToMode(uint8_t newMode, Clusters::ModeBase::Commands::ChangeToModeResponse::Type & response) override;
+
+private:
+    SimulatedRoboticVacuumCleaner & mOwner;
+};
+
+/// Holds the Run Mode AppDelegate adapter. A base class of SimulatedRoboticVacuumCleaner so the
+/// member is constructed before RoboticVacuumCleaner stores the reference, and so
+/// ModeBase::AppDelegate stays off the simulation's public base list (ModeBaseCluster never calls
+/// Init(), so inheriting the adapter directly would silently override the ServiceArea Init()).
+/// The member is named mRunModeAppDelegate because RoboticVacuumCleaner has its own private
+/// mRunModeDelegate; an unqualified lookup of that name here would be ambiguous.
+class SimulatedRoboticVacuumCleanerRunModeParts
+{
+protected:
+    explicit SimulatedRoboticVacuumCleanerRunModeParts(SimulatedRoboticVacuumCleaner & owner) : mRunModeAppDelegate(owner) {}
+
+    RunModeDelegateAdapter mRunModeAppDelegate;
+};
+
 // Single "fake robot vacuum" that implements every mandatory RVC delegate interface itself, so
 // the simulation logic shares state directly as methods on one class instead of coordinating
 // several delegate objects through setters and callbacks.
@@ -71,8 +105,9 @@ enum class PhysicalDockState : uint8_t
 // on its own after kActivitySimulationDurationSec; once charging starts, it completes on its own
 // after kChargingSimulationDurationSec. The named-pipe entry points below remain available so
 // tests can still drive (or pre-empt) these transitions manually.
-class SimulatedRoboticVacuumCleaner : public RoboticVacuumCleaner,
+class SimulatedRoboticVacuumCleaner : private SimulatedRoboticVacuumCleanerRunModeParts,
                                       public Clusters::OperationalState::OperationalStateCluster::Delegate,
+                                      public RoboticVacuumCleaner,
                                       public Clusters::ServiceArea::Delegate,
                                       public RvcSimulationDelegate,
                                       public TimerContext
@@ -81,6 +116,7 @@ public:
     struct Context
     {
         TimerDelegate & timerDelegate;
+        Clusters::IdentifyDelegate & identifyDelegate;
         DeviceLayer::DiagnosticDataProvider & diagnosticDataProvider;
     };
 
@@ -147,27 +183,9 @@ protected:
     void UnregisterOptionalClusters(CodeDrivenDataModelProvider & provider) override;
 
 private:
-    // ModeBase::AppDelegate can only be implemented once per class, but RunMode and CleanMode each
-    // need their own instance. These adapters hold no state of their own; they just forward into
-    // the mode-specific methods below, which share the rest of the simulation's state directly.
-    class RunModeAppDelegate : public Clusters::ModeBase::AppDelegate
-    {
-    public:
-        explicit RunModeAppDelegate(SimulatedRoboticVacuumCleaner & owner) : mOwner(owner) {}
-        CHIP_ERROR Init() override { return CHIP_NO_ERROR; }
-        CHIP_ERROR GetModeLabelByIndex(uint8_t modeIndex, MutableCharSpan & label) override;
-        CHIP_ERROR GetModeValueByIndex(uint8_t modeIndex, uint8_t & value) override;
-        CHIP_ERROR GetModeTagsByIndex(uint8_t modeIndex,
-                                      DataModel::List<Clusters::detail::Structs::ModeTagStruct::Type> & modeTags) override;
-        void HandleChangeToMode(uint8_t newMode, Clusters::ModeBase::Commands::ChangeToModeResponse::Type & response) override
-        {
-            mOwner.HandleRunModeChangeToMode(newMode, response);
-        }
+    friend class RunModeDelegateAdapter;
 
-    private:
-        SimulatedRoboticVacuumCleaner & mOwner;
-    };
-
+    // CleanMode adapter, forwarding into the mode-specific methods below.
     class CleanModeAppDelegate : public Clusters::ModeBase::AppDelegate
     {
     public:
@@ -209,7 +227,6 @@ private:
     TimerDelegate & mTimerDelegate;
     Clusters::ServiceArea::LoggingServiceAreaStorageDelegate mServiceAreaStorageDelegate;
     LazyRegisteredServerCluster<Clusters::ServiceArea::ServiceAreaCluster> mServiceAreaCluster;
-    RunModeAppDelegate mRunModeAppDelegate{ *this };
     CleanModeAppDelegate mCleanModeAppDelegate{ *this };
     LazyRegisteredServerCluster<Clusters::ModeBaseCluster> mCleanModeCluster;
 
