@@ -20,6 +20,11 @@ Source: src/device_types/AVAnalysisNode.adoc src/device_types/Aggregator.adoc sr
 Parameters: zap sdk-root connectedhomeip spec-root connectedhomeip-spec provisional-policy=loose -a ambientsensorfusion,ambientsensingunion,camera-av-analytics,cameras-remote-zones,deprecate-im-revision-field,device-location,predictive-occupancy,q-phase-3,encrypted-advertising-data,resource-medium,uwb-ranging,obsolete 
 Git: 1.7-35-g0b040eb6ee
 Alchemy: v1.7.19
+
+NOTE:
+  - MANUAL edit matter-devices.xml
+    - switch revision to 1.0 (since 2.0 is not certifiable)
+    - see https://github.com/project-chip/connectedhomeip/issues/75701
 -->
 <configurator>
     <deviceType>
