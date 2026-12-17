@@ -18,15 +18,22 @@
 
 /**
  *    @file
- *      Unit tests for the attempt and BUSY counts OperationalSessionSetup reports when it gives up.
+ *      Unit tests for the CASE attempt and BUSY counts OperationalSessionSetup reports when it gives up or succeeds.
  */
 
 #include <pw_unit_test/framework.h>
+
+#include <cstdarg>
+#include <cstdio>
+#include <string>
+#include <vector>
 
 #include <app/OperationalSessionSetup.h>
 #include <app/tests/AppTestContext.h>
 #include <lib/core/CHIPCore.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/EnforceFormat.h>
+#include <lib/support/logging/CHIPLogging.h>
 
 namespace chip {
 namespace Testing {
@@ -37,6 +44,8 @@ public:
     explicit OperationalSessionSetupTestAccess(OperationalSessionSetup & setup) : mSetup(setup) {}
 
     void ReceiveBusy(System::Clock::Milliseconds16 requestedDelay) { mSetup.OnResponderBusy(requestedDelay); }
+
+    void StartCaseAttempt() { mSetup.NoteCaseAttemptStarted(); }
 
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     void SetAttemptsDone(uint8_t attemptsDone) { mSetup.mAttemptsDone = attemptsDone; }
@@ -50,6 +59,12 @@ public:
     void GiveUp(CHIP_ERROR error, SessionEstablishmentStage stage)
     {
         mSetup.DequeueConnectionCallbacks(error, stage, OperationalSessionSetup::ReleaseBehavior::DoNotRelease);
+    }
+
+    void Succeed()
+    {
+        mSetup.DequeueConnectionCallbacks(CHIP_NO_ERROR, SessionEstablishmentStage::kNotInKeyExchange,
+                                          OperationalSessionSetup::ReleaseBehavior::DoNotRelease);
     }
 
 private:
@@ -135,22 +150,20 @@ TEST_F(TestOperationalSessionSetupFailureInfo, GiveUpAfterBusyAndTimeoutReportsT
     RecordedFailure recorded;
     Callback::Callback<OperationalSessionSetup::OnSetupFailure> onSetupFailure(RecordFailure, &recorded);
     access.AddSetupFailureCallback(&onSetupFailure);
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-    access.SetAttemptsDone(3);
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
     // Two attempts answered BUSY, the last one timed out.
+    access.StartCaseAttempt();
     access.ReceiveBusy(System::Clock::Milliseconds16(500));
+    access.StartCaseAttempt();
     access.ReceiveBusy(System::Clock::Milliseconds16(65535));
+    access.StartCaseAttempt();
     access.GiveUp(CHIP_ERROR_TIMEOUT, SessionEstablishmentStage::kSentSigma1);
 
     EXPECT_EQ(recorded.calls, 1);
     EXPECT_EQ(recorded.error, CHIP_ERROR_TIMEOUT);
     EXPECT_EQ(recorded.busyResponseCount, 2u);
     EXPECT_EQ(recorded.lastBusyDelay.count(), 65535u);
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     EXPECT_EQ(recorded.attemptCount, 3u);
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     EXPECT_FALSE(recorded.hasRequestedBusyDelay);
 }
 
@@ -192,5 +205,100 @@ TEST_F(TestOperationalSessionSetupFailureInfo, BusyCountSaturates)
     EXPECT_EQ(recorded.busyResponseCount, UINT8_MAX);
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
+
+TEST_F(TestOperationalSessionSetupFailureInfo, GiveUpCountsEveryAddressTried)
+{
+    OperationalSessionSetup setup(InitParams(), nullptr, ScopedNodeId(kTestNodeId, kFabricIndex), &mReleaseDelegate);
+    chip::Testing::OperationalSessionSetupTestAccess access(setup);
+    RecordedFailure recorded;
+    Callback::Callback<OperationalSessionSetup::OnSetupFailure> onSetupFailure(RecordFailure, &recorded);
+    access.AddSetupFailureCallback(&onSetupFailure);
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    // One address lookup, whose two results were both tried.
+    access.SetAttemptsDone(1);
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+
+    access.StartCaseAttempt();
+    access.StartCaseAttempt();
+    access.GiveUp(CHIP_ERROR_TIMEOUT, SessionEstablishmentStage::kSentSigma1);
+
+    EXPECT_EQ(recorded.calls, 1);
+    EXPECT_EQ(recorded.attemptCount, 2u);
+}
+
+#if CHIP_PROGRESS_LOGGING
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
+std::vector<std::string> gLogLines;
+
+ENFORCE_FORMAT(3, 0) void CaptureLogLine(const char * module, uint8_t category, const char * msg, va_list args)
+{
+    char line[256] = {};
+    vsnprintf(line, sizeof(line), msg, args);
+    gLogLines.emplace_back(line);
+}
+
+bool LoggedLineContaining(const char * text)
+{
+    for (const auto & line : gLogLines)
+    {
+        if (line.find(text) != std::string::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+class CapturedLogs
+{
+public:
+    CapturedLogs() : mFilter(Logging::GetLogFilter())
+    {
+        gLogLines.clear();
+        Logging::SetLogFilter(Logging::kLogCategory_Max);
+        Logging::SetLogRedirectCallback(&CaptureLogLine);
+    }
+    ~CapturedLogs()
+    {
+        Logging::SetLogRedirectCallback(nullptr);
+        Logging::SetLogFilter(mFilter);
+    }
+
+private:
+    uint8_t mFilter;
+};
+
+TEST_F(TestOperationalSessionSetupFailureInfo, SuccessAfterBusyLogsTheCounts)
+{
+    OperationalSessionSetup setup(InitParams(), nullptr, ScopedNodeId(kTestNodeId, kFabricIndex), &mReleaseDelegate);
+    chip::Testing::OperationalSessionSetupTestAccess access(setup);
+
+    // The first address answered BUSY and the second one established the session.
+    access.StartCaseAttempt();
+    access.ReceiveBusy(System::Clock::Milliseconds16(500));
+    access.StartCaseAttempt();
+    {
+        CapturedLogs logs;
+        access.Succeed();
+    }
+
+    EXPECT_TRUE(LoggedLineContaining("succeeded after 2 CASE attempt(s), 1 BUSY response(s), last BUSY delay 500 ms"));
+}
+
+TEST_F(TestOperationalSessionSetupFailureInfo, FirstTrySuccessLogsNothing)
+{
+    OperationalSessionSetup setup(InitParams(), nullptr, ScopedNodeId(kTestNodeId, kFabricIndex), &mReleaseDelegate);
+    chip::Testing::OperationalSessionSetupTestAccess access(setup);
+
+    access.StartCaseAttempt();
+    {
+        CapturedLogs logs;
+        access.Succeed();
+    }
+
+    EXPECT_FALSE(LoggedLineContaining("succeeded after"));
+}
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
+#endif // CHIP_PROGRESS_LOGGING
 
 } // namespace

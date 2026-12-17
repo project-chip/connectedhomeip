@@ -168,11 +168,11 @@ public:
         CHIP_ERROR error;
         SessionEstablishmentStage sessionStage;
 
-        // How many attempts this session setup made, how many BUSY responses it
-        // received across them, and the delay the last BUSY asked for, even
-        // when a later attempt failed differently. attemptCount is 0 when
-        // automatic CASE retries are disabled, and the BUSY fields when neither
-        // those nor BUSY handling are enabled.
+        // How many CASE handshakes this session setup started, counting each
+        // address of a lookup it tried, how many BUSY responses it received
+        // across them, and the delay the last BUSY asked for, even when a later
+        // attempt failed differently. The BUSY fields are 0 when neither
+        // automatic CASE retries nor BUSY handling are enabled.
         uint8_t attemptCount                        = 0;
         uint8_t busyResponseCount                   = 0;
         System::Clock::Milliseconds16 lastBusyDelay = System::Clock::kZero;
@@ -346,6 +346,11 @@ private:
     bool mIsBeingReleased         = false;
     bool mPerformingAddressUpdate = false;
 
+    // CASE handshakes started, for the setup's report. Unlike mAttemptsDone,
+    // which counts address lookups for retry scheduling, it counts every
+    // address tried.
+    uint8_t mCaseAttemptCount = 0;
+
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
     System::Clock::Milliseconds16 mRequestedBusyDelay = System::Clock::kZero;
     // mRequestedBusyDelay is cleared once a retry consumes it; these keep what
@@ -382,6 +387,8 @@ private:
     void MoveToState(State aTargetState);
 
     CHIP_ERROR EstablishConnection(const AddressResolve::ResolveResult & result);
+
+    void NoteCaseAttemptStarted();
 
     /*
      * This checks to see if an existing CASE session exists to the peer within the SessionManager

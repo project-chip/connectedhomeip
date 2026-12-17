@@ -344,6 +344,7 @@ CHIP_ERROR OperationalSessionSetup::EstablishConnection(const ResolveResult & re
     VerifyOrReturnError(mCASEClient != nullptr, CHIP_ERROR_NO_MEMORY);
 
     MATTER_LOG_METRIC_BEGIN(kMetricDeviceCASESession);
+    NoteCaseAttemptStarted();
     CHIP_ERROR err = mCASEClient->EstablishSession(mInitParams, mPeerId, mDeviceAddress, config, this);
     if (err != CHIP_NO_ERROR)
     {
@@ -355,6 +356,14 @@ CHIP_ERROR OperationalSessionSetup::EstablishConnection(const ResolveResult & re
     MoveToState(State::Connecting);
 
     return CHIP_NO_ERROR;
+}
+
+void OperationalSessionSetup::NoteCaseAttemptStarted()
+{
+    if (mCaseAttemptCount < UINT8_MAX)
+    {
+        ++mCaseAttemptCount;
+    }
 }
 
 void OperationalSessionSetup::EnqueueConnectionCallbacks(Callback::Callback<OnDeviceConnected> * onConnection,
@@ -388,10 +397,7 @@ void OperationalSessionSetup::DequeueConnectionCallbacks(CHIP_ERROR error, Sessi
 #else
         System::Clock::kZero;
 #endif // CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
-    uint8_t attemptCount = 0;
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-    attemptCount = mAttemptsDone;
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    uint8_t attemptCount                        = mCaseAttemptCount;
     uint8_t busyResponseCount                   = 0;
     System::Clock::Milliseconds16 lastBusyDelay = System::Clock::kZero;
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
@@ -404,10 +410,20 @@ void OperationalSessionSetup::DequeueConnectionCallbacks(CHIP_ERROR error, Sessi
     {
         ChipLogError(Discovery,
                      "Giving up on session setup to " ChipLogFormatScopedNodeId ": %" CHIP_ERROR_FORMAT
-                     " at stage %u after %u attempt(s), %u BUSY response(s), last BUSY delay %u ms",
+                     " at stage %u after %u CASE attempt(s), %u BUSY response(s), last BUSY delay %u ms",
                      ChipLogValueScopedNodeId(peerId), error.Format(), static_cast<unsigned>(to_underlying(stage)),
                      static_cast<unsigned>(attemptCount), static_cast<unsigned>(busyResponseCount),
                      static_cast<unsigned>(lastBusyDelay.count()));
+    }
+    // The success callback carries only the session, so a setup that met BUSY
+    // or a failed address before succeeding reports that here.
+    else if (error == CHIP_NO_ERROR && (busyResponseCount > 0 || attemptCount > 1))
+    {
+        ChipLogProgress(Discovery,
+                        "Session setup to " ChipLogFormatScopedNodeId
+                        " succeeded after %u CASE attempt(s), %u BUSY response(s), last BUSY delay %u ms",
+                        ChipLogValueScopedNodeId(peerId), static_cast<unsigned>(attemptCount),
+                        static_cast<unsigned>(busyResponseCount), static_cast<unsigned>(lastBusyDelay.count()));
     }
 
     if (releaseBehavior == ReleaseBehavior::Release)
