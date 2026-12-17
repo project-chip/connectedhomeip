@@ -46,6 +46,9 @@ public:
 
     CHIP_ERROR Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder) override;
 
+    /// The delegate owns Status, so the delegate (or the application) calls this when Status changes.
+    using DefaultServerCluster::NotifyAttributeChanged;
+
 private:
     ApplicationBasic::Delegate & mDelegate;
     const OptionalAttributeSet mOptionalAttributes;

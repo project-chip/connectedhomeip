@@ -211,6 +211,19 @@ TEST_F(TestApplicationBasicCluster, ReadEmptyAllowedVendorList)
     EXPECT_EQ(count, 0u);
 }
 
+TEST_F(TestApplicationBasicCluster, NotifyAttributeChangedReportsStatus)
+{
+    const ConcreteClusterPath path(kTestEndpointId, ApplicationBasic::Id);
+    const DataVersion initialVersion = mCluster.GetDataVersion(path);
+    EXPECT_FALSE(mClusterTester.IsAttributeDirty(Attributes::Status::Id));
+
+    mDelegate.SetApplicationStatus(ApplicationStatusEnum::kActiveHidden);
+    mCluster.NotifyAttributeChanged(Attributes::Status::Id);
+
+    EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::Status::Id));
+    EXPECT_NE(mCluster.GetDataVersion(path), initialVersion);
+}
+
 TEST_F(TestApplicationBasicCluster, DelegateMatchesCatalogVendorApp)
 {
     ApplicationBasicApplicationType application;

@@ -70,7 +70,11 @@ public:
  *    Defines methods for implementing application-specific logic for the Application Basic Cluster.
  *
  * Each attribute read calls the matching `HandleGet*` method. The methods that take an encoder must
- * encode a value. The cluster does not report value changes.
+ * encode a value.
+ *
+ * The delegate owns the attribute values, so the delegate (or the application) reports changes.
+ * Status is the only attribute that is not fixed: after `SetApplicationStatus` changes the value,
+ * call `ApplicationBasicCluster::NotifyAttributeChanged` with the Status attribute ID.
  */
 class Delegate
 {

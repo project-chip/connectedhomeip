@@ -21,10 +21,23 @@ enabled in `ApplicationBasicCluster::Config::optionalAttributes`.
 -   `HandleGetApplication` and `HandleGetStatus` have default implementations
     that return the `CatalogVendorApp` given to the `Delegate` constructor and
     the value given to `SetApplicationStatus`.
--   The cluster does not report attribute changes to subscribers. `Status` is
-    the only attribute that is not fixed; call
-    `MatterReportingAttributeChangeCallback` after `SetApplicationStatus`
-    changes the value.
+-   The delegate owns the attribute values, so the delegate (or the application)
+    reports changes to subscribers. `Status` is the only attribute that is not
+    fixed. After `SetApplicationStatus` changes the value, call
+    `NotifyAttributeChanged` on the cluster:
+
+    ```cpp
+    delegate->SetApplicationStatus(status);
+    if (auto * cluster = ApplicationBasic::FindClusterOnEndpoint(endpoint))
+    {
+        cluster->NotifyAttributeChanged(ApplicationBasic::Attributes::Status::Id);
+    }
+    ```
+
+    `FindClusterOnEndpoint` is declared in `CodegenIntegration.h`. Do not use
+    `MatterReportingAttributeChangeCallback` for this: it does not increase the
+    cluster data version, so a read with a data version filter can miss the new
+    value.
 
 ## ZAP applications
 
