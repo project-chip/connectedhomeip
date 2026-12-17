@@ -1901,14 +1901,17 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         _lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
         secondsToWait = _lastSubscriptionAttemptWait;
     } else if (retryDelay != nil) {
-        // The device responded but is currently busy. Reset our backoff
-        // counter, so that we don't end up waiting for a long time if the next
-        // attempt fails for some reason, and retry after whatever time period
-        // the device told us to use.
-        [self _setLastSubscriptionAttemptWait:0];
-        secondsToWait = retryDelay.doubleValue;
-        MTR_LOG("%@ resetting resubscribe attempt counter, and delaying by the server-provided delay: %f",
-            self, secondsToWait);
+        // The device responded but is currently busy. Keep backing off, so a
+        // device that stays busy or fails next is not retried at the minimum
+        // wait, and wait at least as long as the device told us to.
+        auto lastSubscriptionAttemptWait = _lastSubscriptionAttemptWait * 2;
+        if (lastSubscriptionAttemptWait > MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS) {
+            lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS;
+        }
+        [self _setLastSubscriptionAttemptWait:lastSubscriptionAttemptWait];
+        secondsToWait = std::max(retryDelay.doubleValue, static_cast<NSTimeInterval>(lastSubscriptionAttemptWait));
+        MTR_LOG("%@ delaying by the larger of the server-provided delay %f and the backoff wait %u: %f",
+            self, retryDelay.doubleValue, lastSubscriptionAttemptWait, secondsToWait);
     } else {
         auto lastSubscriptionAttemptWait = _lastSubscriptionAttemptWait * 2;
         if (lastSubscriptionAttemptWait > MTRDEVICE_SUBSCRIPTION_ATTEMPT_MAX_WAIT_SECONDS) {
