@@ -84,17 +84,9 @@ class TC_PROXR_2_1(MatterTestCommissionedDevice, ProximityRangingTestBase):
         ]
 
     def _assert_max_concurrent_sessions(self, cap):
-        # MaxConcurrentSessions is treated as MANDATORY here: the field is planned to
-        # change from optional to mandatory in the spec, so this test holds devices to
-        # that now. NOTE the deliberate divergence from the current SDK data model,
-        # which still declares `optional int8u maxConcurrentSessions = 6` in
-        # RangingCapabilitiesStruct - do not relax this assertion back to a
-        # present-only check; it is ahead of the data model on purpose.
         # The bound is the plan's own wording for steps 2a/2b/2c ("Verify the
         # MaxConcurrentSessions field is greater than 0"), so a device supporting
         # exactly one concurrent session is conformant.
-        asserts.assert_is_not_none(cap.maxConcurrentSessions,
-                                   "MaxConcurrentSessions must be present (mandatory)")
         matter_asserts.assert_valid_uint8(cap.maxConcurrentSessions, "MaxConcurrentSessions")
         asserts.assert_greater(cap.maxConcurrentSessions, 0, "MaxConcurrentSessions must be greater than 0")
 
@@ -184,9 +176,13 @@ class TC_PROXR_2_1(MatterTestCommissionedDevice, ProximityRangingTestBase):
                     matter_asserts.assert_valid_enum(c.technology, "RangingConstraint.Technology", RangingTechEnum)
                     matter_asserts.assert_valid_enum(c.role, "RangingConstraint.Role",
                                                      _PROXR.Enums.RangingRoleEnum)
-                    # The plan asks to verify a BLTCSMode field on BluetoothChannelSounding
-                    # constraint elements, but RangingConstraintStruct has no BLTCSMode field
-                    # in the cluster definition (see DECISIONS.md), so that sub-check is omitted.
+                    # BLTCSMode is optional and only allowed for BluetoothChannelSounding elements.
+                    if c.technology == RangingTechEnum.kBluetoothChannelSounding:
+                        if c.BLTCSMode is not None:
+                            matter_asserts.assert_valid_enum(c.BLTCSMode, "RangingConstraint.BLTCSMode", BLTCSModeEnum)
+                    else:
+                        asserts.assert_is_none(c.BLTCSMode,
+                                               "Non-BluetoothChannelSounding RangingConstraint must not include BLTCSMode")
                     if c.enabled is False:
                         asserts.assert_is_none(c.minRangingInterval,
                                                "Disabled RangingConstraint must not include MinRangingInterval")

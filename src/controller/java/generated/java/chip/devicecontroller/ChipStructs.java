@@ -14390,7 +14390,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
   public Integer supportedRangingRoles;
   public Integer RDRCapability;
   public Boolean periodicRangingSupport;
-  public Optional<Integer> maxConcurrentSessions;
+  public Integer maxConcurrentSessions;
   private static final long TECHNOLOGY_ID = 0L;
   private static final long FREQUENCY_BAND_ID = 1L;
   private static final long BANDWIDTH_ID = 2L;
@@ -14406,7 +14406,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     Integer supportedRangingRoles,
     Integer RDRCapability,
     Boolean periodicRangingSupport,
-    Optional<Integer> maxConcurrentSessions
+    Integer maxConcurrentSessions
   ) {
     this.technology = technology;
     this.frequencyBand = frequencyBand;
@@ -14425,7 +14425,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     values.add(new StructElement(SUPPORTED_RANGING_ROLES_ID, new UIntType(supportedRangingRoles)));
     values.add(new StructElement(RDR_CAPABILITY_ID, new UIntType(RDRCapability)));
     values.add(new StructElement(PERIODIC_RANGING_SUPPORT_ID, new BooleanType(periodicRangingSupport)));
-    values.add(new StructElement(MAX_CONCURRENT_SESSIONS_ID, maxConcurrentSessions.<BaseTLVType>map((nonOptionalmaxConcurrentSessions) -> new UIntType(nonOptionalmaxConcurrentSessions)).orElse(new EmptyType())));
+    values.add(new StructElement(MAX_CONCURRENT_SESSIONS_ID, new UIntType(maxConcurrentSessions)));
 
     return new StructType(values);
   }
@@ -14440,7 +14440,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     Integer supportedRangingRoles = null;
     Integer RDRCapability = null;
     Boolean periodicRangingSupport = null;
-    Optional<Integer> maxConcurrentSessions = Optional.empty();
+    Integer maxConcurrentSessions = null;
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == TECHNOLOGY_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -14475,7 +14475,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
       } else if (element.contextTagNum() == MAX_CONCURRENT_SESSIONS_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
-          maxConcurrentSessions = Optional.of(castingValue.value(Integer.class));
+          maxConcurrentSessions = castingValue.value(Integer.class);
         }
       }
     }
@@ -14522,12 +14522,14 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
 public static class ProximityRangingClusterRangingConstraintStruct {
   public Integer technology;
   public Integer role;
+  public Optional<Integer> BLTCSMode;
   public Optional<Boolean> enabled;
   public Optional<Long> minRangingInterval;
   public Optional<Long> maxSessionDuration;
   public Optional<Integer> maxRangingInstances;
   private static final long TECHNOLOGY_ID = 0L;
   private static final long ROLE_ID = 1L;
+  private static final long BLTCS_MODE_ID = 2L;
   private static final long ENABLED_ID = 3L;
   private static final long MIN_RANGING_INTERVAL_ID = 4L;
   private static final long MAX_SESSION_DURATION_ID = 5L;
@@ -14536,6 +14538,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
   public ProximityRangingClusterRangingConstraintStruct(
     Integer technology,
     Integer role,
+    Optional<Integer> BLTCSMode,
     Optional<Boolean> enabled,
     Optional<Long> minRangingInterval,
     Optional<Long> maxSessionDuration,
@@ -14543,6 +14546,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
   ) {
     this.technology = technology;
     this.role = role;
+    this.BLTCSMode = BLTCSMode;
     this.enabled = enabled;
     this.minRangingInterval = minRangingInterval;
     this.maxSessionDuration = maxSessionDuration;
@@ -14553,6 +14557,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     ArrayList<StructElement> values = new ArrayList<>();
     values.add(new StructElement(TECHNOLOGY_ID, new UIntType(technology)));
     values.add(new StructElement(ROLE_ID, new UIntType(role)));
+    values.add(new StructElement(BLTCS_MODE_ID, BLTCSMode.<BaseTLVType>map((nonOptionalBLTCSMode) -> new UIntType(nonOptionalBLTCSMode)).orElse(new EmptyType())));
     values.add(new StructElement(ENABLED_ID, enabled.<BaseTLVType>map((nonOptionalenabled) -> new BooleanType(nonOptionalenabled)).orElse(new EmptyType())));
     values.add(new StructElement(MIN_RANGING_INTERVAL_ID, minRangingInterval.<BaseTLVType>map((nonOptionalminRangingInterval) -> new UIntType(nonOptionalminRangingInterval)).orElse(new EmptyType())));
     values.add(new StructElement(MAX_SESSION_DURATION_ID, maxSessionDuration.<BaseTLVType>map((nonOptionalmaxSessionDuration) -> new UIntType(nonOptionalmaxSessionDuration)).orElse(new EmptyType())));
@@ -14567,6 +14572,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     }
     Integer technology = null;
     Integer role = null;
+    Optional<Integer> BLTCSMode = Optional.empty();
     Optional<Boolean> enabled = Optional.empty();
     Optional<Long> minRangingInterval = Optional.empty();
     Optional<Long> maxSessionDuration = Optional.empty();
@@ -14581,6 +14587,11 @@ public static class ProximityRangingClusterRangingConstraintStruct {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
           role = castingValue.value(Integer.class);
+        }
+      } else if (element.contextTagNum() == BLTCS_MODE_ID) {
+        if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
+          UIntType castingValue = element.value(UIntType.class);
+          BLTCSMode = Optional.of(castingValue.value(Integer.class));
         }
       } else if (element.contextTagNum() == ENABLED_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Boolean) {
@@ -14607,6 +14618,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     return new ProximityRangingClusterRangingConstraintStruct(
       technology,
       role,
+      BLTCSMode,
       enabled,
       minRangingInterval,
       maxSessionDuration,
@@ -14623,6 +14635,9 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     output.append("\n");
     output.append("\trole: ");
     output.append(role);
+    output.append("\n");
+    output.append("\tBLTCSMode: ");
+    output.append(BLTCSMode);
     output.append("\n");
     output.append("\tenabled: ");
     output.append(enabled);

@@ -9878,7 +9878,7 @@ NS_ASSUME_NONNULL_BEGIN
 
         _periodicRangingSupport = @(0);
 
-        _maxConcurrentSessions = nil;
+        _maxConcurrentSessions = @(0);
     }
     return self;
 }
@@ -9915,6 +9915,8 @@ NS_ASSUME_NONNULL_BEGIN
 
         _role = @(0);
 
+        _bltcsMode = nil;
+
         _enabled = nil;
 
         _minRangingInterval = nil;
@@ -9932,6 +9934,7 @@ NS_ASSUME_NONNULL_BEGIN
 
     other.technology = self.technology;
     other.role = self.role;
+    other.bltcsMode = self.bltcsMode;
     other.enabled = self.enabled;
     other.minRangingInterval = self.minRangingInterval;
     other.maxSessionDuration = self.maxSessionDuration;
@@ -9942,7 +9945,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: technology:%@; role:%@; enabled:%@; minRangingInterval:%@; maxSessionDuration:%@; maxRangingInstances:%@; >", NSStringFromClass([self class]), _technology, _role, _enabled, _minRangingInterval, _maxSessionDuration, _maxRangingInstances];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: technology:%@; role:%@; bltcsMode:%@; enabled:%@; minRangingInterval:%@; maxSessionDuration:%@; maxRangingInstances:%@; >", NSStringFromClass([self class]), _technology, _role, _bltcsMode, _enabled, _minRangingInterval, _maxSessionDuration, _maxRangingInstances];
     return descriptionString;
 }
 

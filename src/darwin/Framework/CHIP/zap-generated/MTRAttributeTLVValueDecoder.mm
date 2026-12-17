@@ -18746,11 +18746,7 @@ static id _Nullable DecodeAttributeValueForProximityRangingCluster(AttributeId a
                 newElement_0.periodicRangingSupport = [NSNumber numberWithBool:entry_0.periodicRangingSupport];
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
-                if (entry_0.maxConcurrentSessions.HasValue()) {
-                    newElement_0.maxConcurrentSessions = [NSNumber numberWithUnsignedChar:entry_0.maxConcurrentSessions.Value()];
-                } else {
-                    newElement_0.maxConcurrentSessions = nil;
-                }
+                newElement_0.maxConcurrentSessions = [NSNumber numberWithUnsignedChar:entry_0.maxConcurrentSessions];
 #endif // MTR_ENABLE_PROVISIONAL
                 [array_0 addObject:newElement_0];
             }
@@ -18864,6 +18860,13 @@ static id _Nullable DecodeAttributeValueForProximityRangingCluster(AttributeId a
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
                 newElement_0.role = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.role)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                if (entry_0.BLTCSMode.HasValue()) {
+                    newElement_0.bltcsMode = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.BLTCSMode.Value())];
+                } else {
+                    newElement_0.bltcsMode = nil;
+                }
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
                 if (entry_0.enabled.HasValue()) {

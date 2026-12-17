@@ -45800,7 +45800,7 @@ class ProximityRanging(Cluster):
                         ClusterObjectFieldDescriptor(Label="supportedRangingRoles", Tag=3, Type=uint),
                         ClusterObjectFieldDescriptor(Label="RDRCapability", Tag=4, Type=ProximityRanging.Enums.RDRCapabilityEnum),
                         ClusterObjectFieldDescriptor(Label="periodicRangingSupport", Tag=5, Type=bool),
-                        ClusterObjectFieldDescriptor(Label="maxConcurrentSessions", Tag=6, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="maxConcurrentSessions", Tag=6, Type=uint),
                     ])
 
             technology: 'ProximityRanging.Enums.RangingTechEnum' = 0
@@ -45809,7 +45809,7 @@ class ProximityRanging(Cluster):
             supportedRangingRoles: 'uint' = 0
             RDRCapability: 'ProximityRanging.Enums.RDRCapabilityEnum' = 0
             periodicRangingSupport: 'bool' = False
-            maxConcurrentSessions: 'typing.Optional[uint]' = None
+            maxConcurrentSessions: 'uint' = 0
 
         @dataclass
         class RangingConstraintStruct(ClusterObject):
@@ -45819,6 +45819,7 @@ class ProximityRanging(Cluster):
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="technology", Tag=0, Type=ProximityRanging.Enums.RangingTechEnum),
                         ClusterObjectFieldDescriptor(Label="role", Tag=1, Type=ProximityRanging.Enums.RangingRoleEnum),
+                        ClusterObjectFieldDescriptor(Label="BLTCSMode", Tag=2, Type=typing.Optional[ProximityRanging.Enums.BLTCSModeEnum]),
                         ClusterObjectFieldDescriptor(Label="enabled", Tag=3, Type=typing.Optional[bool]),
                         ClusterObjectFieldDescriptor(Label="minRangingInterval", Tag=4, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="maxSessionDuration", Tag=5, Type=typing.Optional[uint]),
@@ -45827,6 +45828,7 @@ class ProximityRanging(Cluster):
 
             technology: 'ProximityRanging.Enums.RangingTechEnum' = 0
             role: 'ProximityRanging.Enums.RangingRoleEnum' = 0
+            BLTCSMode: 'typing.Optional[ProximityRanging.Enums.BLTCSModeEnum]' = None
             enabled: 'typing.Optional[bool]' = None
             minRangingInterval: 'typing.Optional[uint]' = None
             maxSessionDuration: 'typing.Optional[uint]' = None

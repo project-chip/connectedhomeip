@@ -6097,6 +6097,14 @@ DataModelLogger::LogValue(const char * label, size_t indent,
         }
     }
     {
+        CHIP_ERROR err = LogValue("BLTCSMode", indent + 1, value.BLTCSMode);
+        if (err != CHIP_NO_ERROR)
+        {
+            DataModelLogger::LogString(indent + 1, "Struct truncated due to invalid value for 'BLTCSMode'");
+            return err;
+        }
+    }
+    {
         CHIP_ERROR err = LogValue("Enabled", indent + 1, value.enabled);
         if (err != CHIP_NO_ERROR)
         {
