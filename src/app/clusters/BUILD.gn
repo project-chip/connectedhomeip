@@ -40,6 +40,7 @@ source_set("clusters") {
     "closure-dimension-server",
     "color-control-server",
     "commissioner-control-server",
+    "commodity-metering-server",
     "commodity-price-server",
     "concentration-measurement-server",
     "content-launch-server",
