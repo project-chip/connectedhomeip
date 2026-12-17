@@ -1,7 +1,5 @@
 /*
- *
- *    Copyright (c) 2022 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,31 +14,15 @@
  *    limitations under the License.
  */
 
-/**
- * @file StatusScreen.h
- *
- * Screen which displays a QR code.
- *
- */
-
 #pragma once
 
-#include <sdkconfig.h>
+#include <device/types/thermostat-controller/ThermostatController.h>
+#include <posix/named_pipe/Dispatcher.h>
 
-#if CONFIG_HAVE_DISPLAY
-#include "ListScreen.h"
-#include "ScreenManager.h"
+namespace chip::app {
 
-#include <cstdint>
-#include <vector>
+class ThermostatController;
 
-class StatusScreen : public ListScreen
-{
+void RegisterNamedPipeTranslators(ThermostatController & device, NamedPipe::Dispatcher & dispatcher);
 
-public:
-    StatusScreen();
-
-    virtual ~StatusScreen() {}
-};
-
-#endif // CONFIG_HAVE_DISPLAY
+} // namespace chip::app
