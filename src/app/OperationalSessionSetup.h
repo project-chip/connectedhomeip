@@ -242,6 +242,12 @@ public:
     bool IsForAddressUpdate() const { return mPerformingAddressUpdate; }
     bool IsBeingReleased() const { return mIsBeingReleased; }
 
+    /**
+     * Returns true if anyone is still waiting for this session setup to complete, i.e. the callbacks
+     * passed to some Connect() call have been neither called nor cancelled.
+     */
+    bool HasConnectionCallbacks() { return !mCallbacks.IsEmpty(); }
+
     //////////// SessionEstablishmentDelegate Implementation ///////////////
     void OnSessionEstablished(const SessionHandle & session) override;
     void OnSessionEstablishmentError(CHIP_ERROR error, SessionEstablishmentStage stage) override;
