@@ -286,8 +286,8 @@ not_automated:
           certifiable or executable
     - name: TC_PAVST_2_15.py
       reason:
-          The UpdateMotionZoneOptions command is provisional in Matter 1.7 and not
-          certifiable or executable
+          The UpdateMotionZoneOptions command is provisional in Matter 1.7 and
+          not certifiable or executable
 
 # Tests requiring specific builds or runtime environments. CI configures
 # these separately; `local.py python-tests` skips them.
