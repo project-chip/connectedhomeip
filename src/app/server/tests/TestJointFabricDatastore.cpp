@@ -1,5 +1,6 @@
 #include "app/server/JointFabricDatastore.h"
 
+#include <access/SubjectDescriptor.h>
 #include <lib/core/CASEAuthTag.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
@@ -4948,6 +4949,50 @@ TEST(JointFabricDatastorePersistenceTest, ForEachNodeEntryStopsOnCallbackError)
     }),
               CHIP_ERROR_BUFFER_TOO_SMALL);
     EXPECT_EQ(calls, 1u);
+}
+
+Access::SubjectDescriptor AnchorAdminSubject(FabricIndex fabricIndex, uint16_t adminCatVersion)
+{
+    Access::SubjectDescriptor subject;
+    subject.fabricIndex    = fabricIndex;
+    subject.authMode       = Access::AuthMode::kCase;
+    subject.subject        = 0x1234;
+    subject.cats.values[0] = GetAdminCATWithVersion(adminCatVersion);
+    return subject;
+}
+
+// Only a CASE session on the anchor fabric whose NOC has the Administrator CAT at or above the Administrator group's
+// GroupCATVersion may access the cluster. Raising that version revokes NOCs at lower versions.
+TEST(JointFabricDatastoreTest, IsAdministratorSubjectRequiresAnchorFabricCaseAndCurrentAdminCat)
+{
+    constexpr FabricIndex kAnchorFabric = 2;
+    StoredDatastore store;
+
+    EXPECT_FALSE(store.IsAdministratorSubject(AnchorAdminSubject(kAnchorFabric, 1)));
+
+    store.SetAnchorFabricIndex(kAnchorFabric);
+    EXPECT_FALSE(store.IsAdministratorSubject(AnchorAdminSubject(kAnchorFabric, 1)));
+
+    SetUpCatGroup(store);
+    auto & adminGroup = const_cast<GroupInfoEntryType &>(store.GetGroupEntries()[0]);
+    adminGroup.groupCAT.SetNonNull(kAdminCATIdentifier);
+    adminGroup.groupCATVersion.SetNonNull(static_cast<uint16_t>(2));
+
+    EXPECT_TRUE(store.IsAdministratorSubject(AnchorAdminSubject(kAnchorFabric, 2)));
+    EXPECT_TRUE(store.IsAdministratorSubject(AnchorAdminSubject(kAnchorFabric, 3)));
+    EXPECT_FALSE(store.IsAdministratorSubject(AnchorAdminSubject(kAnchorFabric, 1)));
+    EXPECT_FALSE(store.IsAdministratorSubject(AnchorAdminSubject(kAnchorFabric + 1, 2)));
+
+    auto pase     = AnchorAdminSubject(kAnchorFabric, 2);
+    pase.authMode = Access::AuthMode::kPase;
+    EXPECT_FALSE(store.IsAdministratorSubject(pase));
+
+    auto otherCat           = AnchorAdminSubject(kAnchorFabric, 2);
+    otherCat.cats.values[0] = GetAnchorCATWithVersion(2);
+    EXPECT_FALSE(store.IsAdministratorSubject(otherCat));
+
+    adminGroup.groupCATVersion.SetNull();
+    EXPECT_FALSE(store.IsAdministratorSubject(AnchorAdminSubject(kAnchorFabric, 2)));
 }
 
 } // namespace
