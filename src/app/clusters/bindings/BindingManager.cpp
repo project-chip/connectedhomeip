@@ -145,7 +145,7 @@ CHIP_ERROR Manager::UnicastBindingRemoved(uint8_t bindingEntryId)
 {
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     ScopedChange removing(mRemovingBindings, true);
-    CancelSessionRequests(bindingEntryId, std::nullopt, CHIP_ERROR_CANCELLED);
+    CancelSessionRequests(bindingEntryId, std::nullopt, CHIP_ERROR_NOT_FOUND);
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     mPendingNotificationMap.RemoveEntry(bindingEntryId);
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
@@ -328,7 +328,7 @@ void Manager::OnFabricRemoved(const chip::FabricTable &, chip::FabricIndex fabri
 
     SessionRequestList requests;
     DetachSessionRequests(requests, std::nullopt, fabricIndex);
-    auto failRequests = MakeDefer([this, &requests] { FailSessionRequests(requests, CHIP_ERROR_CANCELLED); });
+    auto failRequests = MakeDefer([this, &requests] { FailSessionRequests(requests, CHIP_ERROR_NOT_FOUND); });
 
     // Release callbacks must not interrupt persistent binding deletion.
     PendingNotificationContext * contexts[PendingNotificationMap::kMaxPendingNotifications];

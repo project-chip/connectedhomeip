@@ -569,6 +569,7 @@ public:
     void TestCommandSender_CancelIgnoresLaterResponse();
     void TestCommandSender_CancelFromOnErrorCallsOnDoneOnce();
     void TestCommandSender_CancelFromOnNoResponseStopsDelivery();
+    void TestCommandSender_FinalizeCommandRequestBeforeSend();
     void TestCommandSender_WithSendCommand();
     void TestCommandSender_LargePayloadBufferFitsLargeMessage();
     void TestCommandSender_WithProcessReceivedMsg();
@@ -1198,6 +1199,37 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_CancelIgnoresLater
     EXPECT_EQ(mockCommandSenderDelegate.onErrorCalledTimes, 0);
     EXPECT_EQ(mockCommandSenderDelegate.onFinalCalledTimes, 1);
     EXPECT_TRUE(commandSender.Cancel());
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_FinalizeCommandRequestBeforeSend)
+{
+    mockCommandSenderExtendedDelegate.ResetCounter();
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+    CommandSender::ConfigParameters config;
+    config.SetRemoteMaxPathsPerInvoke(2);
+    EXPECT_EQ(commandSender.SetCommandSenderConfig(config), CHIP_NO_ERROR);
+
+    EXPECT_EQ(commandSender.FinalizeCommandRequest(), CHIP_ERROR_INCORRECT_STATE);
+
+    auto commandPathParams = MakeTestCommandPath();
+    SimpleTLVPayload payloadWriter;
+    app::CommandSender::AddRequestDataParameters addRequestDataParams;
+    addRequestDataParams.SetCommandRef(1);
+    EXPECT_EQ(commandSender.AddRequestData(commandPathParams, payloadWriter, addRequestDataParams), CHIP_NO_ERROR);
+    EXPECT_EQ(commandSender.FinalizeCommandRequest(), CHIP_NO_ERROR);
+    EXPECT_EQ(commandSender.FinalizeCommandRequest(), CHIP_ERROR_INCORRECT_STATE);
+
+    addRequestDataParams.SetCommandRef(2);
+    EXPECT_EQ(commandSender.AddRequestData(commandPathParams, payloadWriter, addRequestDataParams), CHIP_ERROR_INCORRECT_STATE);
+
+    EXPECT_EQ(commandSender.SendCommandRequest(GetSessionBobToAlice()), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    EXPECT_EQ(mockCommandSenderExtendedDelegate.onResponseCalledTimes, 1);
+    EXPECT_EQ(mockCommandSenderExtendedDelegate.onFinalCalledTimes, 1);
+    EXPECT_EQ(mockCommandSenderExtendedDelegate.onErrorCalledTimes, 0);
 }
 
 TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_CancelFromOnErrorCallsOnDoneOnce)

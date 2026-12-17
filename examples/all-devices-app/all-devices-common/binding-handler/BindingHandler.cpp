@@ -26,6 +26,19 @@
 
 namespace chip {
 namespace app {
+namespace {
+
+// Command values that each unicast target needs, read once before the binding table is iterated.
+struct UnicastRequestParams
+{
+    ClusterId clusterId;
+    std::optional<CommandId> requestCommandId;
+    BindingResponseDecoder responseDecoder;
+    bool timedInvoke;
+    System::Clock::Timeout responseTimeout;
+};
+
+} // namespace
 
 class BindingDispatchHandle::CallbackScope
 {
@@ -70,12 +83,12 @@ class BindingDispatchHandle::TargetOp : public IntrusiveListNodeBase<>,
 {
 public:
     TargetOp(BindingDispatchHandle & handle, const Clusters::Binding::TableEntry & binding, uint8_t bindingEntryId,
-             Messaging::ExchangeManager & exchangeManager, const BindingCommand & command, const BindingDispatchOptions & options) :
+             Messaging::ExchangeManager & exchangeManager, const UnicastRequestParams & params) :
         mOwner(&handle),
         mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
-        mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, command.IsTimedInvoke()),
-        mCommandClusterId(command.GetClusterId()), mRequestCommandId(command.GetRequestCommandId()),
-        mResponseDecoder(command.GetResponseDecoder()), mResponseTimeout(options.invokeResponseTimeout)
+        mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, params.timedInvoke),
+        mCommandClusterId(params.clusterId), mRequestCommandId(params.requestCommandId),
+        mResponseDecoder(params.responseDecoder), mResponseTimeout(params.responseTimeout)
     {}
 
     ~TargetOp() override { mSessionRequest.Cancel(); }
@@ -87,7 +100,8 @@ public:
     CHIP_ERROR AddRequestData(const BindingCommand & command)
     {
         mRequestEncoded = true;
-        return command.AddUnicastRequestData(mCommandSender, mBinding.remote);
+        ReturnErrorOnFailure(command.AddUnicastRequestData(mCommandSender, mBinding.remote));
+        return mCommandSender.FinalizeCommandRequest();
     }
 
     CHIP_ERROR Connect(Clusters::Binding::Manager & manager)
@@ -445,14 +459,19 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
     Clusters::Binding::Manager & bindingManager  = *mBindingManager;
     Messaging::ExchangeManager & exchangeManager = *mExchangeManager;
 
-    const ClusterId clusterId = command->GetClusterId();
+    const UnicastRequestParams requestParams{ .clusterId        = command->GetClusterId(),
+                                              .requestCommandId = command->GetRequestCommandId(),
+                                              .responseDecoder  = command->GetResponseDecoder(),
+                                              .timedInvoke      = command->IsTimedInvoke(),
+                                              .responseTimeout  = options.invokeResponseTimeout };
+    const ClusterId clusterId = requestParams.clusterId;
     auto & bindingTable       = bindingManager.GetBindingTable();
     auto matches              = [=](const Clusters::Binding::TableEntry & binding) {
         return binding.local == localEndpointId && binding.clusterId.value_or(clusterId) == clusterId;
     };
 
-    // Build every target before running command hooks, so a hook that changes the binding table cannot
-    // change the number of targets that report a result.
+    // Build every target without calling the command, so a command method that changes the binding table
+    // cannot change the number of targets that report a result.
     BindingDispatchHandle::CallbackScope dispatchScope(handle);
     size_t targetCount = 0;
     for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
@@ -465,7 +484,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         if (iter->type == Clusters::Binding::MATTER_UNICAST_BINDING)
         {
             auto * operation =
-                Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), exchangeManager, *command, options);
+                Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), exchangeManager, requestParams);
             VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
             handle.mActiveOps.PushBack(operation);
         }

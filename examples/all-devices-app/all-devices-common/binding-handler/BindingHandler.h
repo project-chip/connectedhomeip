@@ -189,8 +189,8 @@ public:
      * Dispatch cancels any work already owned by @p handle before starting. Completion callbacks may run
      * synchronously, including before this method returns.
      *
-     * On error, the handle remains inactive and no callbacks run. A command that cannot provide the tracked
-     * unicast encoding interface fails before any target is sent.
+     * On error, the handle remains inactive and no callbacks run. A unicast request that cannot be encoded
+     * and finalized fails the dispatch before any target is sent.
      *
      * The targets are the matching bindings when Dispatch is called. A target whose binding is removed
      * before it is sent reports CHIP_ERROR_NOT_FOUND.

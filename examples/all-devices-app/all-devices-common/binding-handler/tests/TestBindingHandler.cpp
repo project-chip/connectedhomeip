@@ -136,6 +136,22 @@ private:
     DispatchRecord * mRecord = nullptr;
 };
 
+CHIP_ERROR AddToggleRequest(CommandSender & sender, EndpointId endpoint)
+{
+    const CommandPathParams path = { endpoint, 0, Clusters::OnOff::Id, Clusters::OnOff::Commands::Toggle::Type::GetCommandId(),
+                                     CommandPathFlags::kEndpointIdValid };
+    return sender.AddRequestData(path, Clusters::OnOff::Commands::Toggle::Type{});
+}
+
+// Returns success from AddUnicastRequestData without adding a command to the sender.
+class UnencodedRequestCommand : public TestCustomCommand
+{
+public:
+    using TestCustomCommand::TestCustomCommand;
+
+    CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const override { return CHIP_NO_ERROR; }
+};
+
 class MovingTrackedHandleCommand : public BindingCommand
 {
 public:
@@ -145,10 +161,10 @@ public:
 
     ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
     void Dispatch(const BindingTarget &) override {}
-    CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const override
+    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
     {
         mDestination = std::move(mSource);
-        return CHIP_NO_ERROR;
+        return AddToggleRequest(sender, endpoint);
     }
 
 private:
@@ -163,10 +179,31 @@ public:
 
     ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
     void Dispatch(const BindingTarget &) override {}
-    CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const override
+    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
     {
         mHook();
-        return CHIP_NO_ERROR;
+        return AddToggleRequest(sender, endpoint);
+    }
+
+private:
+    std::function<void()> mHook;
+};
+
+class ResponseDecoderGetterHookCommand : public BindingCommand
+{
+public:
+    explicit ResponseDecoderGetterHookCommand(std::function<void()> hook) : mHook(std::move(hook)) {}
+
+    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
+    void Dispatch(const BindingTarget &) override {}
+    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
+    {
+        return AddToggleRequest(sender, endpoint);
+    }
+    BindingResponseDecoder GetResponseDecoder() const override
+    {
+        mHook();
+        return BindingCommand::GetResponseDecoder();
     }
 
 private:
@@ -195,10 +232,7 @@ public:
     void Dispatch(const BindingTarget &) override {}
     CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
     {
-        const Clusters::OnOff::Commands::Toggle::Type command;
-        const CommandPathParams path = { endpoint, 0, Clusters::OnOff::Id, Clusters::OnOff::Commands::Toggle::Type::GetCommandId(),
-                                         CommandPathFlags::kEndpointIdValid };
-        return sender.AddRequestData(path, command);
+        return AddToggleRequest(sender, endpoint);
     }
     BindingResponseDecoder GetResponseDecoder() const override { return CancelDispatchFromResponseDecoder; }
 };
@@ -206,8 +240,9 @@ public:
 class TestBindingDispatchDelegate : public BindingDispatchDelegate
 {
 public:
-    void OnTargetResult(const Clusters::Binding::TableEntry &, const BindingTargetResult & result) override
+    void OnTargetResult(const Clusters::Binding::TableEntry & binding, const BindingTargetResult & result) override
     {
+        nodeIds.push_back(binding.nodeId);
         results.push_back(result);
         if (onTargetResult)
         {
@@ -217,6 +252,7 @@ public:
 
     void OnAllComplete() override { allCompleteCount++; }
 
+    std::vector<NodeId> nodeIds;
     std::vector<BindingTargetResult> results;
     std::function<void()> onTargetResult;
     int allCompleteCount = 0;
@@ -583,6 +619,63 @@ TEST_F(TestBindingHandlerWithManager, TrackedDispatchPreflightsUnicastBeforeSend
     EXPECT_EQ(destructorCount, 1);
 }
 
+TEST_F(TestBindingHandlerWithManager, ResponseDecoderGetterRemovingBindingDoesNotSkipLaterTarget)
+{
+    constexpr FabricIndex kUnknownFabricIndex = 200;
+    constexpr NodeId kFirstPeerNodeId         = 0x1234;
+    constexpr NodeId kSecondPeerNodeId        = 0x1235;
+    auto & bindingTable                       = mBindingManager.GetBindingTable();
+    ASSERT_EQ(bindingTable.Add(Clusters::Binding::TableEntry::ForNode(kUnknownFabricIndex, kFirstPeerNodeId, kLocalEndpoint,
+                                                                      1 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(bindingTable.Add(Clusters::Binding::TableEntry::ForNode(kUnknownFabricIndex, kSecondPeerNodeId, kLocalEndpoint,
+                                                                      1 /* remote */, Clusters::OnOff::Id)),
+              CHIP_NO_ERROR);
+
+    bool removed = false;
+    Platform::UniquePtr<BindingCommand> command(Platform::New<ResponseDecoderGetterHookCommand>([&] {
+        VerifyOrReturn(!removed);
+        removed   = true;
+        auto iter = bindingTable.begin();
+        EXPECT_EQ(bindingTable.RemoveAt(iter), CHIP_NO_ERROR);
+    }));
+    ASSERT_NE(command, nullptr);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, std::move(command), delegate), CHIP_NO_ERROR);
+
+    ASSERT_EQ(delegate.nodeIds.size(), 1u);
+    EXPECT_EQ(delegate.nodeIds[0], kSecondPeerNodeId);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, UnencodedUnicastRequestFailsBeforeSendingGroups)
+{
+    constexpr FabricIndex kUnknownFabricIndex = 200;
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(
+                  Clusters::Binding::TableEntry::ForGroup(GetAliceFabricIndex(), 0x0108, kLocalEndpoint, kTestClusterId)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(mBindingManager.GetBindingTable().Add(Clusters::Binding::TableEntry::ForNode(
+                  kUnknownFabricIndex, 0x1234, kLocalEndpoint, 2 /* remote */, kTestClusterId)),
+              CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    int destructorCount = 0;
+    DispatchRecord record;
+    Platform::UniquePtr<BindingCommand> command(Platform::New<UnencodedRequestCommand>(destructorCount, &record));
+    ASSERT_NE(command, nullptr);
+
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, std::move(command), delegate), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(record.count, 0);
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_FALSE(handle.IsInProgress());
+    EXPECT_EQ(destructorCount, 1);
+}
+
 TEST_F(TestBindingHandlerWithManager, TrackedDispatchDoesNotConnectToBindingReplacedByGroupCallback)
 {
     PendingResolver resolver;
@@ -914,7 +1007,9 @@ TEST_F(TestBindingHandlerWithManager, BindingRemovalCompletesOnlyMatchingTracked
     ASSERT_TRUE(handle.IsInProgress());
 
     EXPECT_EQ(mBindingManager.UnicastBindingRemoved(firstBindingIndex), CHIP_NO_ERROR);
-    EXPECT_EQ(delegate.results.size(), 1u);
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_NOT_FOUND);
     EXPECT_EQ(delegate.allCompleteCount, 0);
     EXPECT_TRUE(handle.IsInProgress());
 

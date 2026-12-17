@@ -547,6 +547,16 @@ public:
      */
     bool Cancel();
 
+    /**
+     * Ends the request message before a session is available, so that encoding errors are reported before
+     * sending. After a successful call no command can be added, and SendCommandRequest or SendGroupCommandRequest
+     * sends the finalized message.
+     *
+     * @retval CHIP_ERROR_INCORRECT_STATE if no command was added, the message is already finalized, or the timed
+     *         request state is inconsistent.
+     */
+    CHIP_ERROR FinalizeCommandRequest();
+
     // Sends a queued up group command request to the target encapsulated by the secureSession handle.
     // Timed invokes are rejected with CHIP_ERROR_INVALID_ARGUMENT.
     //

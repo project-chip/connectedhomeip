@@ -139,7 +139,10 @@ CHIP_ERROR CommandSender::SendCommandRequestInternal(const SessionHandle & sessi
     VerifyOrReturnError(mState == State::AddedCommand, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(!session->IsGroupSession(), CHIP_ERROR_INVALID_MESSAGE_TYPE);
 
-    ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    if (mPendingInvokeData.IsNull())
+    {
+        ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    }
 
     // Create a new exchange context.
     auto exchange = mpExchangeMgr->NewContext(session, this);
@@ -210,7 +213,10 @@ CHIP_ERROR CommandSender::SendGroupCommandRequest(const SessionHandle & session)
     VerifyOrReturnError(session->GetSessionType() == Transport::Session::SessionType::kGroupOutgoing, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!mTimedRequest && !mTimedInvokeTimeoutMs.HasValue(), CHIP_ERROR_INVALID_ARGUMENT);
 
-    ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    if (mPendingInvokeData.IsNull())
+    {
+        ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    }
 
     // Create a new exchange context.
     auto exchange = mpExchangeMgr->NewContext(session, this);
@@ -223,6 +229,13 @@ CHIP_ERROR CommandSender::SendGroupCommandRequest(const SessionHandle & session)
 
     Close();
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR CommandSender::FinalizeCommandRequest()
+{
+    VerifyOrReturnError(mPendingInvokeData.IsNull(), CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mTimedRequest == mTimedInvokeTimeoutMs.HasValue(), CHIP_ERROR_INCORRECT_STATE);
+    return Finalize(mPendingInvokeData);
 }
 
 CHIP_ERROR CommandSender::SendInvokeRequest()
@@ -614,6 +627,7 @@ CHIP_ERROR CommandSender::SetFallbackPeerInteractionModelRevision(std::optional<
 CHIP_ERROR CommandSender::PrepareCommand(const CommandPathParams & aCommandPathParams,
                                          PrepareCommandParameters & aPrepareCommandParams)
 {
+    VerifyOrReturnError(mPendingInvokeData.IsNull(), CHIP_ERROR_INCORRECT_STATE);
     ReturnErrorOnFailure(AllocateBuffer());
 
     //

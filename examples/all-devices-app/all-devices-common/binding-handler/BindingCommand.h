@@ -97,7 +97,8 @@ public:
     virtual void Dispatch(const BindingTarget & target) = 0;
 
     /**
-     * Adds the unicast request to a sender before a CASE session is available.
+     * Adds the unicast request to a sender before a CASE session is available. The handler finalizes the
+     * request after this returns, so the sender must hold a complete command.
      * Tracked dispatch is unsupported unless an implementation overrides this method.
      */
     virtual CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const { return CHIP_ERROR_NOT_IMPLEMENTED; }
