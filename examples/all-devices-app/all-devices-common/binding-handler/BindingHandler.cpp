@@ -86,9 +86,9 @@ public:
              Messaging::ExchangeManager & exchangeManager, const UnicastRequestParams & params) :
         mOwner(&handle),
         mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
-        mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, params.timedInvoke),
-        mCommandClusterId(params.clusterId), mRequestCommandId(params.requestCommandId),
-        mResponseDecoder(params.responseDecoder), mResponseTimeout(params.responseTimeout)
+        mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, params.timedInvoke), mCommandClusterId(params.clusterId),
+        mRequestCommandId(params.requestCommandId), mResponseDecoder(params.responseDecoder),
+        mResponseTimeout(params.responseTimeout)
     {}
 
     ~TargetOp() override { mSessionRequest.Cancel(); }
