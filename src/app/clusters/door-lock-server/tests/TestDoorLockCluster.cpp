@@ -2780,8 +2780,7 @@ constexpr size_t kAliroReaderVerificationKeySize = 65;
 constexpr size_t kAliroReaderGroupIdentifierSize = 16;
 constexpr size_t kAliroGroupResolvingKeySize     = 16;
 
-
-    TEST_F(TestDoorLockClusterAliro, SetAliroReaderConfigStoresConfigAndMarksAttributesDirty)
+TEST_F(TestDoorLockClusterAliro, SetAliroReaderConfigStoresConfigAndMarksAttributesDirty)
 {
     static uint8_t signingKeyData[kAliroSigningKeySize]               = { 0 };
     static uint8_t groupResolvingKeyData[kAliroGroupResolvingKeySize] = { 0 };
@@ -2865,7 +2864,7 @@ TEST_F(TestDoorLockClusterAliro, ClearAliroReaderConfigRemovesAStoredConfig)
 {
     // Configure the reader (through the command), then clear it: the clear
     // marks the attributes dirty and the reader reads as null afterwards.
-    static uint8_t signingKeyData[kAliroSigningKeySize]          = { 0 };
+    static uint8_t signingKeyData[kAliroSigningKeySize]                 = { 0 };
     static uint8_t groupIdentifierData[kAliroReaderGroupIdentifierSize] = { 0 };
     static uint8_t groupResolvingKeyData[kAliroGroupResolvingKeySize]   = { 0 };
     const Commands::SetAliroReaderConfig::Type request{
