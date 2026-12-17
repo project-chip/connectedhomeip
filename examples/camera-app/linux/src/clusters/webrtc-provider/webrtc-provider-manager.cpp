@@ -138,6 +138,24 @@ CHIP_ERROR ConvertICEServers(const T & matterIceServers, std::vector<ICEServerIn
     return CHIP_NO_ERROR;
 }
 
+// Runs work on the Matter thread from any thread. ScheduleLambda copies its lambda with memcpy, so work that captures strings
+// is passed through a heap copy that the scheduled lambda deletes.
+CHIP_ERROR ScheduleOnMatterThread(std::function<void()> work)
+{
+    auto * heapWork = Platform::New<std::function<void()>>(std::move(work));
+    VerifyOrReturnError(heapWork != nullptr, CHIP_ERROR_NO_MEMORY);
+
+    CHIP_ERROR err = DeviceLayer::SystemLayer().ScheduleLambda([heapWork]() {
+        (*heapWork)();
+        Platform::Delete(heapWork);
+    });
+    if (err != CHIP_NO_ERROR)
+    {
+        Platform::Delete(heapWork);
+    }
+    return err;
+}
+
 } // namespace
 
 void WebRTCProviderManager::SetCameraDevice(CameraDeviceInterface * aCameraDevice)
@@ -237,6 +255,9 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
         transport->SetCallbacks(
             [this](const std::string & sdp, SDPType type, const uint16_t sessionId) {
                 this->OnLocalDescription(sdp, type, sessionId);
+            },
+            [this](const ICECandidateInfo & candidateInfo, const uint16_t sessionId) {
+                this->OnICECandidate(candidateInfo, sessionId);
             },
             [this](bool connected, const uint16_t sessionId) { this->OnConnectionStateChanged(connected, sessionId); });
     }
@@ -481,6 +502,9 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
         transport->SetCallbacks(
             [this](const std::string & sdp, SDPType type, const uint16_t sessionId) {
                 this->OnLocalDescription(sdp, type, sessionId);
+            },
+            [this](const ICECandidateInfo & candidateInfo, const uint16_t sessionId) {
+                this->OnICECandidate(candidateInfo, sessionId);
             },
             [this](bool connected, const uint16_t sessionId) { this->OnConnectionStateChanged(connected, sessionId); });
     }
@@ -1198,6 +1222,34 @@ CHIP_ERROR WebRTCProviderManager::SendOfferCommand(Messaging::ExchangeManager & 
 
 void WebRTCProviderManager::OnLocalDescription(const std::string & sdp, SDPType type, const uint16_t sessionId)
 {
+    CHIP_ERROR err = ScheduleOnMatterThread([this, sdp, type, sessionId]() { HandleLocalDescription(sdp, type, sessionId); });
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to schedule the local description of session %u: %" CHIP_ERROR_FORMAT, sessionId,
+                     err.Format());
+    }
+}
+
+void WebRTCProviderManager::OnICECandidate(const ICECandidateInfo & candidateInfo, const uint16_t sessionId)
+{
+    CHIP_ERROR err = ScheduleOnMatterThread([this, candidateInfo, sessionId]() {
+        WebrtcTransport * transport = GetTransport(sessionId);
+        if (transport == nullptr)
+        {
+            ChipLogError(Camera, "OnICECandidate: WebTransport not found for sessionId: %u", sessionId);
+            return;
+        }
+        transport->AddLocalCandidate(candidateInfo);
+    });
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to schedule a local ICE candidate of session %u: %" CHIP_ERROR_FORMAT, sessionId,
+                     err.Format());
+    }
+}
+
+void WebRTCProviderManager::HandleLocalDescription(const std::string & sdp, SDPType type, uint16_t sessionId)
+{
     WebrtcTransport * transport = GetTransport(sessionId);
     if (transport == nullptr)
     {
@@ -1205,11 +1257,12 @@ void WebRTCProviderManager::OnLocalDescription(const std::string & sdp, SDPType 
         return;
     }
 
-    WebrtcTransport::State state = transport->GetState();
-    if (state == WebrtcTransport::State::SendingAnswer && type != SDPType::Answer)
+    if (!transport->SetLocalDescription(sdp, type))
     {
         return;
     }
+
+    WebrtcTransport::State state = transport->GetState();
 
     const char * typeStr = (type == SDPType::Offer) ? "offer" : "answer";
     std::string localSdp = sdp;
