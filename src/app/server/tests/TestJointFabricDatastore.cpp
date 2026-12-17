@@ -640,11 +640,6 @@ TEST(JointFabricDatastoreTest, AddKeySetRejectsUnknownSecurityPolicy)
     ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
     EXPECT_EQ(store.GetGroupKeySetList()[0].groupKeySecurityPolicy,
               JointFabricCluster::DatastoreGroupKeySecurityPolicyEnum::kTrustFirst);
-
-    // As JFAManager adds a placeholder for the IPK: key set 0, with the default policy and no epoch keys.
-    GroupKeySetType ipkPlaceholder{ 0 };
-    EXPECT_EQ(store.AddGroupKeySetEntry(ipkPlaceholder), CHIP_NO_ERROR);
-    EXPECT_EQ(store.GetGroupKeySetList().size(), 2u);
 }
 
 TEST(JointFabricDatastoreTest, UpdateKeySetRejectsEpochKeyOfWrongLength)
@@ -5139,6 +5134,38 @@ TEST(JointFabricDatastorePersistenceTest, InitRejectsMissingAdminEntry)
 
     JointFabricDatastore reloaded;
     EXPECT_EQ(reloaded.Init(&storage), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+}
+
+// Key set 0 holds the IPK, so it must have an EpochKey0.
+TEST(JointFabricDatastoreTest, KeySetZeroRequiresEpochKey0)
+{
+    StoredDatastore store;
+    auto keySet = MakeKeySet(0, kEpochKeyA, 0);
+    keySet.epochKey0.SetNull();
+    EXPECT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_TRUE(store.GetGroupKeySetList().empty());
+
+    ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(0, kEpochKeyA, 0)), CHIP_NO_ERROR);
+    EXPECT_EQ(store.UpdateGroupKeySetEntry(keySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    ExpectNullableByteSpanEquals(store.GetGroupKeySetList()[0].epochKey0, ByteSpan(kEpochKeyA));
+}
+
+// Group Key Management doesn't let KeySetWrite set the IPK, so an update of key set 0 isn't sent to nodes.
+TEST(JointFabricDatastoreTest, UpdateKeySetZeroIsNotSyncedToNodes)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(0, kEpochKeyA, 0)), CHIP_NO_ERROR);
+    ASSERT_EQ(store.ForceAddNodeKeySetEntry(0, 123), CHIP_NO_ERROR);
+
+    auto updated = MakeKeySet(0, kEpochKeyB, 0);
+    ASSERT_EQ(store.UpdateGroupKeySetEntry(updated), CHIP_NO_ERROR);
+
+    ExpectNullableByteSpanEquals(store.GetGroupKeySetList()[0].epochKey0, ByteSpan(kEpochKeyB));
+    EXPECT_TRUE(delegate.nodeKeySetSyncs.empty());
+    EXPECT_EQ(store.GetNodeKeySetList()[0].statusEntry.state, State::kCommitted);
 }
 
 } // namespace

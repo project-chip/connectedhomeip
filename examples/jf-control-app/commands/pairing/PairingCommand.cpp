@@ -19,11 +19,13 @@
 #include "PairingCommand.h"
 #include "platform/PlatformManager.h"
 
+#include "../example/ExampleCredentialIssuerCommands.h"
 #include "RpcClientProcessor.h"
 #include "joint_fabric_service/joint_fabric_service.rpc.pb.h"
 
 #include <app/CommandSender.h>
 #include <commands/common/DeviceScanner.h>
+#include <controller/CHIPCluster.h>
 #include <controller/ExampleOperationalCredentialsIssuer.h>
 #include <controller/InvokeInteraction.h>
 #include <credentials/CHIPCert.h>
@@ -1052,24 +1054,14 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
         }
         else if (!mSkipCommissioningComplete.ValueOr(false))
         {
-            ChipLogProgress(JointFabric, "Anchor Administrator (nodeId=%ld) commissioned with success", nodeId);
-            TEMPORARY_RETURN_IGNORED SetAnchorNodeId(nodeId);
-
-            _pw_protobuf_Empty request;
-
-            ::pw::rpc::NanopbClientReader<::RequestOptions> localStream =
-                rpcClient.GetStream(request, OnGetStreamOnNext, OnGetStreamOnDone);
-            if (!localStream.active())
+            err =
+                CurrentCommissioner().GetConnectedDevice(nodeId, &mOnAnchorConnectedCallback, &mOnAnchorConnectionFailureCallback);
+            if (err == CHIP_NO_ERROR)
             {
-                ChipLogError(JointFabric, "RPC: Opening GetStream Error");
-                SetCommandExitStatus(CHIP_ERROR_SHUT_DOWN);
+                // The anchor callbacks set the exit status.
                 return;
             }
-            else
-            {
-                rpcGetStream                = std::move(localStream);
-                pkiProviderCredentialIssuer = mCredIssuerCmds;
-            }
+            ChipLogError(JointFabric, "Failed to connect to the Anchor Administrator: %" CHIP_ERROR_FORMAT, err.Format());
         }
         else
         {
@@ -1179,6 +1171,79 @@ void PairingCommand::OnCommissioningComplete(NodeId nodeId, CHIP_ERROR err)
     }
 
     SetCommandExitStatus(err);
+}
+
+CHIP_ERROR PairingCommand::FinishAnchorCommissioning(NodeId nodeId)
+{
+    ChipLogProgress(JointFabric, "Anchor Administrator (nodeId=%ld) commissioned with success", nodeId);
+    TEMPORARY_RETURN_IGNORED SetAnchorNodeId(nodeId);
+
+    _pw_protobuf_Empty request;
+
+    ::pw::rpc::NanopbClientReader<::RequestOptions> localStream =
+        rpcClient.GetStream(request, OnGetStreamOnNext, OnGetStreamOnDone);
+    if (!localStream.active())
+    {
+        ChipLogError(JointFabric, "RPC: Opening GetStream Error");
+        return CHIP_ERROR_SHUT_DOWN;
+    }
+    rpcGetStream                = std::move(localStream);
+    pkiProviderCredentialIssuer = mCredIssuerCmds;
+    return CHIP_NO_ERROR;
+}
+
+void PairingCommand::OnAnchorConnected(void * context, Messaging::ExchangeManager & exchangeMgr,
+                                       const SessionHandle & sessionHandle)
+{
+    // jf-admin-app serves the Joint Fabric Datastore cluster on endpoint 1.
+    constexpr EndpointId kAnchorDatastoreEndpointId = 1;
+
+    auto * command = static_cast<PairingCommand *>(context);
+
+    uint8_t ipk[Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES];
+    MutableByteSpan ipkSpan(ipk);
+    CHIP_ERROR err = static_cast<ExampleCredentialIssuerCommands *>(command->mCredIssuerCmds)->GetIpkEpochKey(ipkSpan);
+    if (err == CHIP_NO_ERROR)
+    {
+        app::Clusters::JointFabricDatastore::Commands::AddKeySet::Type request;
+        auto & keySet                 = request.groupKeySet;
+        keySet.groupKeySetID          = 0;
+        keySet.groupKeySecurityPolicy = app::Clusters::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::kTrustFirst;
+        keySet.epochKey0.SetNonNull(ipkSpan);
+        keySet.epochStartTime0.SetNonNull(static_cast<uint64_t>(0));
+        keySet.epochKey1.SetNull();
+        keySet.epochStartTime1.SetNull();
+        keySet.epochKey2.SetNull();
+        keySet.epochStartTime2.SetNull();
+
+        Controller::ClusterBase cluster(exchangeMgr, sessionHandle, kAnchorDatastoreEndpointId);
+        err = cluster.InvokeCommand(request, command, OnAnchorIpkWritten, OnAnchorIpkWriteFailed);
+    }
+    Crypto::ClearSecretData(ipk, sizeof(ipk));
+
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "Failed to write the IPK to the Anchor Administrator: %" CHIP_ERROR_FORMAT, err.Format());
+        command->SetCommandExitStatus(err);
+    }
+}
+
+void PairingCommand::OnAnchorConnectionFailure(void * context, const ScopedNodeId & peerId, CHIP_ERROR error)
+{
+    ChipLogError(JointFabric, "Failed to connect to the Anchor Administrator: %" CHIP_ERROR_FORMAT, error.Format());
+    static_cast<PairingCommand *>(context)->SetCommandExitStatus(error);
+}
+
+void PairingCommand::OnAnchorIpkWritten(void * context, const app::DataModel::NullObjectType &)
+{
+    auto * command = static_cast<PairingCommand *>(context);
+    command->SetCommandExitStatus(command->FinishAnchorCommissioning(command->mNodeId));
+}
+
+void PairingCommand::OnAnchorIpkWriteFailed(void * context, CHIP_ERROR error)
+{
+    ChipLogError(JointFabric, "The Anchor Administrator rejected the IPK: %" CHIP_ERROR_FORMAT, error.Format());
+    static_cast<PairingCommand *>(context)->SetCommandExitStatus(error);
 }
 
 void PairingCommand::OnReadCommissioningInfo(const Controller::ReadCommissioningInfo & info)

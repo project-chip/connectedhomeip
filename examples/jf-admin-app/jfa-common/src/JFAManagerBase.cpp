@@ -26,7 +26,6 @@
 #include <app/server/Server.h>
 #include <credentials/CHIPCert.h>
 #include <credentials/DeviceAttestationConstructor.h>
-#include <credentials/GroupDataProvider.h>
 
 #include "JFACaseSessionProvider.h"
 
@@ -404,10 +403,9 @@ void JFAManagerBase::HandleCommissioningCompleteEvent(FabricIndex fabricIndex)
 
 void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
 {
-    auto & datastore        = Server::GetInstance().GetJointFabricDatastore();
-    NodeId nodeId           = fabricInfo.GetNodeId();
-    VendorId vendorId       = fabricInfo.GetVendorId();
-    FabricIndex fabricIndex = fabricInfo.GetFabricIndex();
+    auto & datastore  = Server::GetInstance().GetJointFabricDatastore();
+    NodeId nodeId     = fabricInfo.GetNodeId();
+    VendorId vendorId = fabricInfo.GetVendorId();
 
     if (!datastore.IsAdminEntryPresent(nodeId))
     {
@@ -415,40 +413,8 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
                                               static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0));
     }
 
-    // Add the GroupKeySet entry (GroupKeySetID=0 is the IPK per spec 11.24.6.5).
-    Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type defaultGroupKeySetEntry{ 0 };
-
-    // Fetch the real Fabric-A IPK from the GroupDataProvider and store it in epochKey0 so the
-    // datastore entry carries the actual key material.
-    Credentials::GroupDataProvider * gdp = Server::GetInstance().GetGroupDataProvider();
-    if (gdp != nullptr && !datastore.IsGroupKeySetEntryPresent(0))
-    {
-        Credentials::GroupDataProvider::KeySet ipkKeyset;
-        CHIP_ERROR ipkErr = gdp->GetIpkKeySet(fabricIndex, ipkKeyset);
-        if (ipkErr == CHIP_NO_ERROR && ipkKeyset.num_keys_used > 0)
-        {
-            static_assert(sizeof(ipkKeyset.epoch_keys[0].key) == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES,
-                          "IPK epoch key size mismatch");
-            memcpy(mIPKBuf, ipkKeyset.epoch_keys[0].key, CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
-            mIPKLen = CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES;
-
-            defaultGroupKeySetEntry.epochKey0.SetNonNull(ByteSpan(mIPKBuf, mIPKLen));
-            defaultGroupKeySetEntry.epochStartTime0.SetNonNull(ipkKeyset.epoch_keys[0].start_time);
-
-            ChipLogProgress(JointFabric, "AddDefaultDatastoreEntries: fetched IPK (%u bytes) for GroupKeySet 0",
-                            static_cast<unsigned>(mIPKLen));
-        }
-        else
-        {
-            ChipLogError(JointFabric, "AddDefaultDatastoreEntries: GetIpkKeySet failed: %" CHIP_ERROR_FORMAT, ipkErr.Format());
-        }
-    }
-
-    if (!datastore.IsGroupKeySetEntryPresent(0))
-    {
-        LogErrorOnFailure(datastore.AddGroupKeySetEntry(defaultGroupKeySetEntry));
-    }
-
+    // Key set 0 holds the raw epoch IPK (spec 11.24.6.5). The commissioner that formed the joint fabric writes it, because
+    // the fabric table keeps only the derived operational key.
     const auto & nodeKeySets = datastore.GetNodeKeySetList();
     if (std::none_of(nodeKeySets.begin(), nodeKeySets.end(),
                      [nodeId](const auto & entry) { return entry.nodeID == nodeId && entry.groupKeySetID == 0; }))
