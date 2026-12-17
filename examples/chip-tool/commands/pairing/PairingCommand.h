@@ -263,7 +263,7 @@ public:
                         "Country code to use to set the Basic Information cluster's Location attribute");
 
             AddArgument("fabric-label", &mFabricLabel,
-                        "Label (at most 32 characters) to set on the new fabric with UpdateFabricLabel right after AddNOC");
+                        "Label (at most 32 bytes) to set on the new fabric with UpdateFabricLabel right after AddNOC");
 
             // mTimeZoneList is an optional argument managed by TypedComplexArgument mComplex_TimeZones.
             // Since optional Complex arguments are not currently supported via the <chip::Optional> class,
