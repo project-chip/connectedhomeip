@@ -539,6 +539,9 @@ jobs:
               # not building with the pigweed clang here.
               env:
                   BUILD_TYPE: default
+                  # The sanitizers reserve the memory range macOS's nano malloc zone needs, so start
+                  # every test binary with the regular zone instead (as darwin-tests.yaml does).
+                  MallocNanoZone: "0"
               run: |
                   # We want to build various standalone example apps (similar to what examples-linux-standalone.yaml
                   # does), so use target_os="all" to get those picked up as part of the "unified" build.  But then

@@ -51,7 +51,8 @@ if [[ "$OSTYPE" == "darwin"* ]] && [[ "$GITHUB_ACTIONS" == "true" ]]; then
     # aren't great options in CI.
     # Processes run as root are exempt from these restrictions.
     # For details, see https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy#macOS-considerations
-    sudo ninja -v -C "$CHIP_ROOT/out/$BUILD_TYPE" -k 0 check
+    # --preserve-env: sudo resets the environment, and the sanitizer runs need MallocNanoZone (see build.yaml).
+    sudo --preserve-env=MallocNanoZone ninja -v -C "$CHIP_ROOT/out/$BUILD_TYPE" -k 0 check
 else
     ninja -v -C "$CHIP_ROOT/out/$BUILD_TYPE" -k 0 check
 fi
