@@ -262,6 +262,9 @@ public:
             AddArgument("country-code", &mCountryCode,
                         "Country code to use to set the Basic Information cluster's Location attribute");
 
+            AddArgument("fabric-label", &mFabricLabel,
+                        "Label (at most 32 characters) to set on the new fabric with UpdateFabricLabel right after AddNOC");
+
             // mTimeZoneList is an optional argument managed by TypedComplexArgument mComplex_TimeZones.
             // Since optional Complex arguments are not currently supported via the <chip::Optional> class,
             // we explicitly set the kOptional flag.
@@ -363,6 +366,7 @@ private:
     chip::Optional<bool> mBypassAttestationVerifier;
     chip::Optional<std::vector<uint32_t>> mCASEAuthTags;
     chip::Optional<char *> mCountryCode;
+    chip::Optional<char *> mFabricLabel;
     chip::Optional<bool> mICDRegistration;
     chip::Optional<NodeId> mICDCheckInNodeId;
     chip::Optional<chip::ByteSpan> mICDSymmetricKey;

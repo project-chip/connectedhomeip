@@ -108,6 +108,7 @@ enum CommissioningStage : uint8_t
     kRequestThreadCredentials,        ///< Thread credentials are needed; ask for those.
     kPDCGetNetworkIdentity,           ///< Retrieve PDC Network Identity from the NetworkIdentityRegistrar
     kUnpoweredPhaseComplete,          ///< Commissioning completed until connect network for unpowered commissioning (NFC)
+    kUpdateFabricLabel,               ///< Send UpdateFabricLabel (0x3E:9) command to the device
 
     // NOTE: kCleanup must remain the highest-numbered stage; per-stage arrays are sized as kCleanup + 1.
     kCleanup, ///< Call delegates with status, free memory, clear timers and state.
@@ -264,6 +265,10 @@ public:
 
     // The country code to be used for the node, if set.
     Optional<CharSpan> GetCountryCode() const { return mCountryCode; }
+
+    // The label to set on the new fabric with UpdateFabricLabel right after AddNOC. Commissioning skips that
+    // step when no label is set, and does not fail if the device rejects the label (e.g. LabelConflict).
+    std::optional<CharSpan> GetFabricLabel() const { return mFabricLabel; }
 
     Optional<TermsAndConditionsAcknowledgement> GetTermsAndConditionsAcknowledgement() const
     {
@@ -496,6 +501,14 @@ public:
     CommissioningParameters & SetCountryCode(CharSpan countryCode)
     {
         mCountryCode.SetValue(countryCode);
+        return *this;
+    }
+
+    // The lifetime of the buffer fabricLabel is pointing to should exceed the
+    // lifetime of CommissioningParameters object.
+    CommissioningParameters & SetFabricLabel(CharSpan fabricLabel)
+    {
+        mFabricLabel = fabricLabel;
         return *this;
     }
 
@@ -820,6 +833,7 @@ public:
         mPDCClientIdentity.ClearValue();
         mPDCPossessionSignature.ClearValue();
         mCountryCode.ClearValue();
+        mFabricLabel.reset();
         mThreadOperationalDataset.ClearValue();
         mNOCChainGenerationParameters.ClearValue();
         mRootCert.ClearValue();
@@ -856,6 +870,7 @@ private:
     Optional<ByteSpan> mPDCPossessionSignature;
     bool mManagePDCClientIdentityRollback = true;
     Optional<CharSpan> mCountryCode;
+    std::optional<CharSpan> mFabricLabel;
     Optional<TermsAndConditionsAcknowledgement> mTermsAndConditionsAcknowledgement;
     Optional<ByteSpan> mThreadOperationalDataset;
     Optional<NOCChainGenerationParameters> mNOCChainGenerationParameters;
