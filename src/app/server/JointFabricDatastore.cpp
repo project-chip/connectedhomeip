@@ -2007,6 +2007,10 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
                             CHIP_IM_GLOBAL_STATUS(ConstraintError));
         VerifyOrReturnError(commandData.groupPermission.IsNull() || commandData.groupPermission.Value() == group.groupPermission,
                             CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        // A NOC CAT matches an ACL CAT of the same or a lower version, so lowering the version would undo a revocation.
+        VerifyOrReturnError(commandData.groupCATVersion.IsNull() || group.groupCATVersion.IsNull() ||
+                                commandData.groupCATVersion.Value() >= group.groupCATVersion.Value(),
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
     }
     else
     {

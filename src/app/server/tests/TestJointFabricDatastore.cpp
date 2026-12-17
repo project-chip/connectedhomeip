@@ -4104,7 +4104,8 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsReservedCatAndChangesNothing)
 }
 
 // Administrator revocation raises the GroupCATVersion of the Administrator and Anchor CAT groups, which rewrites the
-// CAT subject of their ACL entries. Their GroupCAT, permission and key set can't change.
+// CAT subject of their ACL entries. Their GroupCAT, permission and key set can't change, and their version can't go
+// down: a NOC CAT matches an ACL CAT of the same or a lower version, so a lower version would undo the revocation.
 TEST(JointFabricDatastoreTest, UpdateGroupChangesOnlyVersionOfAdminAndAnchorCatGroups)
 {
     for (const uint16_t cat : { kAdminCATIdentifier, kAnchorCATIdentifier })
@@ -4125,19 +4126,27 @@ TEST(JointFabricDatastoreTest, UpdateGroupChangesOnlyVersionOfAdminAndAnchorCatG
         keySetUpdate.groupID = 0x000A;
         keySetUpdate.groupKeySetID.SetNonNull(static_cast<uint16_t>(5));
         EXPECT_EQ(store.UpdateGroup(keySetUpdate), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-        EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 1u);
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(1));
         EXPECT_TRUE(delegate.syncCalls.empty());
 
         // A command that repeats the group's CAT and permission is a version-only update.
         EXPECT_EQ(UpdateCatGroup(store, cat, 2, Privilege::kAdminister), CHIP_NO_ERROR);
 
-        EXPECT_EQ(store.GetGroupEntries()[0].groupCAT.Value(), cat);
-        EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 2u);
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCAT == cat);
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(2));
         const auto * entry = FindAcl(store, 123, 5);
         ASSERT_NE(entry, nullptr);
         const uint32_t catV2 = (static_cast<uint32_t>(cat) << 16) | 2;
         EXPECT_TRUE(entry->ACLEntry.subjects == std::vector<uint64_t>{ NodeIdFromCASEAuthTag(catV2) });
         EXPECT_EQ(entry->ACLEntry.privilege, Privilege::kAdminister);
+
+        delegate.syncCalls.clear();
+        EXPECT_EQ(UpdateCatGroup(store, std::nullopt, 1, std::nullopt), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(2));
+        entry = FindAcl(store, 123, 5);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_TRUE(entry->ACLEntry.subjects == std::vector<uint64_t>{ NodeIdFromCASEAuthTag(catV2) });
+        EXPECT_TRUE(delegate.syncCalls.empty());
     }
 }
 
