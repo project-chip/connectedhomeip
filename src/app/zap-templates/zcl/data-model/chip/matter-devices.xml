@@ -1416,7 +1416,7 @@ Alchemy: v1.7.19
         <typeName>Ambient Context Sensor</typeName>
         <profileId editable="false">0x0103</profileId>
         <deviceId editable="false">0x0150</deviceId>
-        <revision editable="false">2</revision>
+        <revision editable="false">1</revision>
         <class>Simple</class>
         <scope>Endpoint</scope>
         <clusters>
