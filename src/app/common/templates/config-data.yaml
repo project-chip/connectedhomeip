@@ -99,6 +99,7 @@ CodeDrivenClusters:
     - Boolean State Configuration
     - Bridged Device Basic Information
     - Camera AV Stream Management
+    - Channel
     - Chime
     - Closure Control
     - Closure Dimension

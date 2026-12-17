@@ -930,7 +930,15 @@
             },
             "ClusterRevision"
         ],
-        "Channel": ["Lineup", "CurrentChannel"],
+        "Channel": [
+            "Lineup",
+            "CurrentChannel",
+            "ClusterRevision",
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            }
+        ],
         "Media Playback": [
             "ClusterRevision",
             {
