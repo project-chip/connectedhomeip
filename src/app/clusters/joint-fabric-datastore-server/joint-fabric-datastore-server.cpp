@@ -67,9 +67,37 @@ private:
 
 JointFabricDatastoreAttrAccess gJointFabricDatastoreAttrAccess;
 
+namespace {
+
+/// True if this node is the Anchor Administrator (its NOC on the anchor fabric has the Anchor CAT) and `subject` is a Joint
+/// Fabric Administrator. The cluster is only accessible on the Anchor Administrator.
+bool IsAccessAllowed(const Access::SubjectDescriptor & subject)
+{
+    auto & datastore = Server::GetInstance().GetJointFabricDatastore();
+    VerifyOrReturnValue(datastore.IsAdministratorSubject(subject), false);
+
+    CATValues ownCats;
+    return Server::GetInstance().GetFabricTable().FetchCATs(datastore.GetAnchorFabricIndex(), ownCats) == CHIP_NO_ERROR &&
+        ownCats.ContainsIdentifier(kAnchorCATIdentifier);
+}
+
+/// Adds UNSUPPORTED_ACCESS to the response and returns false unless IsAccessAllowed passes for the invoker.
+bool VerifyAdministrator(CommandHandler * commandObj, const ConcreteCommandPath & commandPath)
+{
+    if (IsAccessAllowed(commandObj->GetSubjectDescriptor()))
+    {
+        return true;
+    }
+    commandObj->AddStatus(commandPath, Status::UnsupportedAccess);
+    return false;
+}
+
+} // namespace
+
 CHIP_ERROR JointFabricDatastoreAttrAccess::Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder)
 {
     VerifyOrDie(aPath.mClusterId == JointFabricDatastoreCluster::Id);
+    VerifyOrReturnError(IsAccessAllowed(aEncoder.GetSubjectDescriptor()), CHIP_IM_GLOBAL_STATUS(UnsupportedAccess));
 
     switch (aPath.mAttributeId)
     {
@@ -295,6 +323,8 @@ bool emberAfJointFabricDatastoreClusterAddKeySetCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddKeySet::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
@@ -318,6 +348,8 @@ bool emberAfJointFabricDatastoreClusterUpdateKeySetCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::UpdateKeySet::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                                                              = CHIP_NO_ERROR;
     JointFabricDatastoreCluster::Structs::DatastoreGroupKeySetStruct::DecodableType groupKeySet = commandData.groupKeySet;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
@@ -343,6 +375,8 @@ bool emberAfJointFabricDatastoreClusterRemoveKeySetCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RemoveKeySet::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     uint16_t groupKeySetId                           = commandData.groupKeySetID;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
@@ -368,6 +402,8 @@ bool emberAfJointFabricDatastoreClusterAddGroupCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddGroup::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
@@ -391,6 +427,8 @@ bool emberAfJointFabricDatastoreClusterUpdateGroupCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::UpdateGroup::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
@@ -414,6 +452,8 @@ bool emberAfJointFabricDatastoreClusterRemoveGroupCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RemoveGroup::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
@@ -437,6 +477,8 @@ bool emberAfJointFabricDatastoreClusterAddAdminCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddAdmin::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
 
@@ -469,6 +511,8 @@ bool emberAfJointFabricDatastoreClusterUpdateAdminCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::UpdateAdmin::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     auto nodeId                                      = commandData.nodeID;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
@@ -493,6 +537,8 @@ bool emberAfJointFabricDatastoreClusterRemoveAdminCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RemoveAdmin::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                                   = CHIP_NO_ERROR;
     auto nodeId                                      = commandData.nodeID;
     app::JointFabricDatastore & jointFabricDatastore = Server::GetInstance().GetJointFabricDatastore();
@@ -517,6 +563,8 @@ bool emberAfJointFabricDatastoreClusterAddPendingNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddPendingNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                = CHIP_NO_ERROR;
     NodeId nodeId                 = commandData.nodeID;
     const CharSpan & friendlyName = commandData.friendlyName;
@@ -541,6 +589,8 @@ bool emberAfJointFabricDatastoreClusterRefreshNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RefreshNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err = CHIP_NO_ERROR;
     NodeId nodeId  = commandData.nodeID;
 
@@ -566,6 +616,8 @@ bool emberAfJointFabricDatastoreClusterUpdateNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::UpdateNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     NodeId nodeId                 = commandData.nodeID;
     const CharSpan & friendlyName = commandData.friendlyName;
 
@@ -588,6 +640,8 @@ bool emberAfJointFabricDatastoreClusterRemoveNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RemoveNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     NodeId nodeId = commandData.nodeID;
 
     CHIP_ERROR err = Server::GetInstance().GetJointFabricDatastore().RemoveNode(nodeId);
@@ -609,6 +663,8 @@ bool emberAfJointFabricDatastoreClusterUpdateEndpointForNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::UpdateEndpointForNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err                = CHIP_NO_ERROR;
     NodeId nodeId                 = commandData.nodeID;
     EndpointId endpointId         = commandData.endpointID;
@@ -635,6 +691,8 @@ bool emberAfJointFabricDatastoreClusterAddGroupIDToEndpointForNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddGroupIDToEndpointForNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err        = CHIP_NO_ERROR;
     NodeId nodeId         = commandData.nodeID;
     EndpointId endpointId = commandData.endpointID;
@@ -661,6 +719,8 @@ bool emberAfJointFabricDatastoreClusterRemoveGroupIDFromEndpointForNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RemoveGroupIDFromEndpointForNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err        = CHIP_NO_ERROR;
     NodeId nodeId         = commandData.nodeID;
     EndpointId endpointId = commandData.endpointID;
@@ -687,6 +747,8 @@ bool emberAfJointFabricDatastoreClusterAddBindingToEndpointForNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddBindingToEndpointForNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err        = CHIP_NO_ERROR;
     NodeId nodeId         = commandData.nodeID;
     EndpointId endpointId = commandData.endpointID;
@@ -713,6 +775,8 @@ bool emberAfJointFabricDatastoreClusterRemoveBindingFromEndpointForNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RemoveBindingFromEndpointForNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err        = CHIP_NO_ERROR;
     uint16_t listId       = commandData.listID;
     NodeId nodeId         = commandData.nodeID;
@@ -739,6 +803,8 @@ bool emberAfJointFabricDatastoreClusterAddACLToNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::AddACLToNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err  = CHIP_NO_ERROR;
     NodeId nodeId   = commandData.nodeID;
     auto & aclEntry = commandData.ACLEntry;
@@ -764,6 +830,8 @@ bool emberAfJointFabricDatastoreClusterRemoveACLFromNodeCallback(
     CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
     const JointFabricDatastoreCluster::Commands::RemoveACLFromNode::DecodableType & commandData)
 {
+    VerifyOrReturnValue(VerifyAdministrator(commandObj, commandPath), true);
+
     CHIP_ERROR err  = CHIP_NO_ERROR;
     uint16_t listId = commandData.listID;
     NodeId nodeId   = commandData.nodeID;
