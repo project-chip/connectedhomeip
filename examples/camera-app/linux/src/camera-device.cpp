@@ -82,6 +82,122 @@ struct EncoderPrivacyProbeContext
     std::atomic<uint64_t> prevSeenGen{ 0 };
 };
 
+// The steady-clock time, in nanoseconds, at which a buffer that has reached element was captured, or 0 if it cannot be
+// determined. The sources timestamp each buffer with its capture running time, so the pipeline clock gives how long ago
+// that was, which covers the time the media spent in queues and encoders. The steady clock is read first, so a delay
+// before the pipeline clock is read makes the result earlier, never later.
+int64_t CaptureSteadyTimeNs(GstElement * element, const GstSegment * segment, GstClockTime pts)
+{
+    const int64_t steadyNow =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (element == nullptr || segment == nullptr || !GST_CLOCK_TIME_IS_VALID(pts))
+    {
+        return 0;
+    }
+    const guint64 runningTime = gst_segment_to_running_time(segment, GST_FORMAT_TIME, pts);
+    GstClock * clock          = gst_element_get_clock(element);
+    if (runningTime == GST_CLOCK_TIME_NONE || clock == nullptr)
+    {
+        if (clock != nullptr)
+        {
+            gst_object_unref(clock);
+        }
+        return 0;
+    }
+    const GstClockTime now      = gst_clock_get_time(clock);
+    const GstClockTime captured = gst_element_get_base_time(element) + runningTime;
+    gst_object_unref(clock);
+
+    return steadyNow - ((now > captured) ? static_cast<int64_t>(now - captured) : 0);
+}
+
+// Identifies the GstReferenceTimestampMeta that carries a video frame's capture time (CaptureSteadyTimeNs) past videorate.
+// videorate can send a frame it holds again with a later PTS, so after it the PTS no longer gives the capture time. The
+// meta is copied with the buffer, including onto those repeats and through the encoders.
+GstCaps * CaptureTimeMetaCaps()
+{
+    static GstCaps * const kCaps = [] {
+        GstCaps * caps = gst_caps_new_empty_simple("timestamp/x-chip-capture-steady-time");
+        GST_MINI_OBJECT_FLAG_SET(caps, GST_MINI_OBJECT_FLAG_MAY_BE_LEAKED);
+        return caps;
+    }();
+    return kCaps;
+}
+
+std::optional<int64_t> StampedCaptureSteadyTimeNs(GstBuffer * buffer)
+{
+    GstReferenceTimestampMeta * meta = gst_buffer_get_reference_timestamp_meta(buffer, CaptureTimeMetaCaps());
+    if (meta == nullptr)
+    {
+        return std::nullopt;
+    }
+    return static_cast<int64_t>(meta->timestamp);
+}
+
+int64_t SampleCaptureSteadyTimeNs(GstAppSink * appsink, GstSample * sample)
+{
+    GstBuffer * buffer = gst_sample_get_buffer(sample);
+    if (buffer != nullptr)
+    {
+        std::optional<int64_t> stamped = StampedCaptureSteadyTimeNs(buffer);
+        if (stamped.has_value())
+        {
+            return *stamped;
+        }
+    }
+    return CaptureSteadyTimeNs(GST_ELEMENT(appsink), gst_sample_get_segment(sample),
+                               (buffer != nullptr) ? GST_BUFFER_PTS(buffer) : GST_CLOCK_TIME_NONE);
+}
+
+// The capture time of a raw buffer arriving on pad: the stamped capture time if it has one, otherwise from its PTS and the
+// pad's current segment.
+int64_t PadBufferCaptureSteadyTimeNs(GstPad * pad, GstBuffer * buffer)
+{
+    std::optional<int64_t> stamped = StampedCaptureSteadyTimeNs(buffer);
+    if (stamped.has_value())
+    {
+        return *stamped;
+    }
+    GstEvent * segmentEvent    = gst_pad_get_sticky_event(pad, GST_EVENT_SEGMENT, 0);
+    const GstSegment * segment = nullptr;
+    if (segmentEvent != nullptr)
+    {
+        gst_event_parse_segment(segmentEvent, &segment);
+    }
+    const int64_t captured = CaptureSteadyTimeNs(GST_ELEMENT(GST_PAD_PARENT(pad)), segment, GST_BUFFER_PTS(buffer));
+    if (segmentEvent != nullptr)
+    {
+        gst_event_unref(segmentEvent);
+    }
+    return captured;
+}
+
+GstPadProbeReturn OnStampCaptureTimeProbe(GstPad * pad, GstPadProbeInfo * info, gpointer)
+{
+    GstBuffer * buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (buffer == nullptr)
+    {
+        return GST_PAD_PROBE_OK;
+    }
+    const int64_t captured        = PadBufferCaptureSteadyTimeNs(pad, buffer);
+    buffer                        = gst_buffer_make_writable(buffer);
+    GST_PAD_PROBE_INFO_DATA(info) = buffer;
+    gst_buffer_add_reference_timestamp_meta(buffer, CaptureTimeMetaCaps(), static_cast<GstClockTime>(captured),
+                                            GST_CLOCK_TIME_NONE);
+    return GST_PAD_PROBE_OK;
+}
+
+// Stamps each frame entering videorate with its capture time, while its PTS still gives it.
+void AttachCaptureTimeStampProbe(GstElement * videorate)
+{
+    GstPad * sinkPad = gst_element_get_static_pad(videorate, "sink");
+    if (sinkPad != nullptr)
+    {
+        gst_pad_add_probe(sinkPad, GST_PAD_PROBE_TYPE_BUFFER, OnStampCaptureTimeProbe, nullptr, nullptr);
+        gst_object_unref(sinkPad);
+    }
+}
+
 GQuark GetPrivacyGenQuark()
 {
     static const GQuark kQuark = g_quark_from_static_string("chip-privacy-zone-gen");
@@ -116,15 +232,23 @@ GstPadProbeReturn OnEncoderPrivacySinkProbe(GstPad * pad, GstPadProbeInfo * info
         return GST_PAD_PROBE_OK;
     }
 
-    buffer                        = gst_buffer_make_writable(buffer);
-    GST_PAD_PROBE_INFO_DATA(info) = buffer;
+    const int64_t captureSteadyTimeNs = PadBufferCaptureSteadyTimeNs(pad, buffer);
+    buffer                            = gst_buffer_make_writable(buffer);
+    GST_PAD_PROBE_INFO_DATA(info)     = buffer;
 
-    uint64_t appliedGen = 0;
-    if (!(*holder)->device->ApplyPrivacyMaskToI420Buffer(pad, buffer, &appliedGen))
+    std::optional<uint64_t> maskedGen;
+    if (!(*holder)->device->ApplyPrivacyMaskToI420Buffer(pad, buffer, captureSteadyTimeNs, maskedGen))
     {
         LogPrivacyMaskFailureOnce();
         return GST_PAD_PROBE_DROP;
     }
+    // A frame captured during privacy is dropped before it is encoded, so the keyframe forced when privacy ends is encoded
+    // from a frame that is delivered.
+    if (!maskedGen.has_value())
+    {
+        return GST_PAD_PROBE_DROP;
+    }
+    const uint64_t appliedGen = *maskedGen;
 
     const uint64_t prevGen = (*holder)->prevSeenGen.exchange(appliedGen, std::memory_order_acq_rel);
     (*holder)->lastAppliedGen.store(appliedGen, std::memory_order_release);
@@ -514,7 +638,7 @@ GstFlowReturn OnNewVideoSampleFromAppSink(GstAppSink * appsink, gpointer user_da
         // Forward raw H.264 encoded frames to media controller with timestamp,
         // serialized with privacy zone generation updates and pre-roll buffer clearing.
         self->DistributeVideoIfCurrentGeneration(reinterpret_cast<const uint8_t *>(map.data), map.size, videoStreamID, ts,
-                                                 *bufferGen);
+                                                 *bufferGen, SampleCaptureSteadyTimeNs(appsink, sample));
         gst_buffer_unmap(buffer, &map);
     }
 
@@ -568,7 +692,8 @@ static GstFlowReturn OnNewAudioSampleFromAppSink(GstAppSink * appsink, gpointer 
         // Forward raw Opus encoded frames to media controller with timestamp
         // The PreRollBuffer will distribute to ALL transports registered for this audioStreamID
         // Each transport will handle its own SFrame encryption (if configured) during RTP packetization
-        self->GetMediaController().DistributeAudio(reinterpret_cast<const uint8_t *>(map.data), map.size, audioStreamID, ts);
+        self->DistributeAudioIfCapturedAfterPrivacy(reinterpret_cast<const uint8_t *>(map.data), map.size, audioStreamID, ts,
+                                                    SampleCaptureSteadyTimeNs(appsink, sample));
         gst_buffer_unmap(buffer, &map);
     }
 
@@ -1069,6 +1194,7 @@ GstElement * CameraDevice::CreateSnapshotBranchBin(uint16_t streamID, int width,
         return nullptr;
     }
 
+    AttachCaptureTimeStampProbe(videorate);
     AttachEncoderPrivacyMaskProbes(jpegenc, this, /* forceKeyframeOnChange = */ false);
 
     GstPad * queueSinkPad = gst_element_get_static_pad(queue, "sink");
@@ -1149,6 +1275,7 @@ GstElement * CameraDevice::CreateVideoBranchBin(uint16_t streamID, int width, in
         return nullptr;
     }
 
+    AttachCaptureTimeStampProbe(videorate);
     AttachEncoderPrivacyMaskProbes(x264enc, this, /* forceKeyframeOnChange = */ true);
 
     GstPad * queueSinkPad = gst_element_get_static_pad(queue, "sink");
@@ -2442,7 +2569,14 @@ CameraError CameraDevice::SetHDRMode(bool hdrMode)
 CameraError CameraDevice::SetHardPrivacyMode(bool hardPrivacyMode)
 {
     ChipLogProgress(Camera, "SetHardPrivacyMode: Setting hard privacy mode to %s", hardPrivacyMode ? "true" : "false");
+    if (mHardPrivacyModeOn && !hardPrivacyMode)
+    {
+        DropMediaCapturedDuringPrivacy();
+    }
     mHardPrivacyModeOn = hardPrivacyMode;
+
+    mWebRTCProviderManager.PrivacyModesChanged();
+    mPushAVTransportManager.PrivacyModesChanged();
 
     return CameraError::SUCCESS;
 }
@@ -2479,20 +2613,28 @@ CameraError CameraDevice::SetViewport(VideoStream & stream,
 
 CameraError CameraDevice::SetSoftRecordingPrivacyModeEnabled(bool softRecordingPrivacyMode)
 {
+    if (mSoftRecordingPrivacyModeEnabled && !softRecordingPrivacyMode)
+    {
+        DropMediaCapturedDuringPrivacy();
+    }
     mSoftRecordingPrivacyModeEnabled = softRecordingPrivacyMode;
 
-    // Notify the PushAVManager about change
-    mPushAVTransportManager.RecordingStreamPrivacyModeChanged(softRecordingPrivacyMode);
+    mWebRTCProviderManager.PrivacyModesChanged();
+    mPushAVTransportManager.PrivacyModesChanged();
 
     return CameraError::SUCCESS;
 }
 
 CameraError CameraDevice::SetSoftLivestreamPrivacyModeEnabled(bool softLivestreamPrivacyMode)
 {
+    if (mSoftLivestreamPrivacyModeEnabled && !softLivestreamPrivacyMode)
+    {
+        DropMediaCapturedDuringPrivacy();
+    }
     mSoftLivestreamPrivacyModeEnabled = softLivestreamPrivacyMode;
 
-    // Notify WebRTCProviderManager about change
-    mWebRTCProviderManager.LiveStreamPrivacyModeChanged(softLivestreamPrivacyMode);
+    mWebRTCProviderManager.PrivacyModesChanged();
+    mPushAVTransportManager.PrivacyModesChanged();
 
     return CameraError::SUCCESS;
 }
@@ -2702,25 +2844,70 @@ uint64_t CameraDevice::GetPrivacyZoneGeneration() const
 }
 
 void CameraDevice::DistributeVideoIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t videoStreamID, int64_t timestamp,
-                                                      uint64_t bufferGen)
+                                                      uint64_t bufferGen, int64_t captureSteadyTimeNs)
 {
     std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
-    if (bufferGen < mPrivacyZoneGeneration)
+    if (bufferGen < mPrivacyZoneGeneration || CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs))
     {
         return;
     }
     mMediaController.DistributeVideo(data, size, videoStreamID, timestamp);
 }
 
-bool CameraDevice::ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration)
+void CameraDevice::DistributeAudioIfCapturedAfterPrivacy(const uint8_t * data, size_t size, uint16_t audioStreamID,
+                                                         int64_t timestamp, int64_t captureSteadyTimeNs)
+{
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    if (CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs))
+    {
+        return;
+    }
+    mMediaController.DistributeAudio(data, size, audioStreamID, timestamp);
+}
+
+bool CameraDevice::CapturedBeforePrivacyEndedLocked(int64_t captureSteadyTimeNs) const
+{
+    if (mPrivacyEndedSteadyTimeNs == 0)
+    {
+        return false;
+    }
+    if (captureSteadyTimeNs == 0)
+    {
+        static std::atomic<bool> loggedUnknown{ false };
+        if (!loggedUnknown.exchange(true))
+        {
+            ChipLogError(Camera, "Media without a capture time is dropped, since it may have been captured during privacy");
+        }
+        return true;
+    }
+    return captureSteadyTimeNs < mPrivacyEndedSteadyTimeNs;
+}
+
+void CameraDevice::DropMediaCapturedDuringPrivacy()
+{
+    std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
+    mPrivacyEndedSteadyTimeNs =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    // A new generation makes the video encoders start with a keyframe, so a stream that was not paused recovers from the
+    // frames dropped here.
+    ++mPrivacyZoneGeneration;
+    // Media reaches the media controller only under mPrivacyZonesMutex, so a transport registered later receives only media
+    // captured after the cutoff.
+    mMediaController.DropBufferedFramesForNewTransports();
+}
+
+bool CameraDevice::ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, int64_t captureSteadyTimeNs,
+                                                std::optional<uint64_t> & outGeneration)
 {
     std::vector<std::vector<TwoDCartesianVertexStruct>> activePolygons;
     {
         std::lock_guard<std::mutex> lock(mPrivacyZonesMutex);
-        if (outGeneration != nullptr)
+        if (CapturedBeforePrivacyEndedLocked(captureSteadyTimeNs))
         {
-            *outGeneration = mPrivacyZoneGeneration;
+            outGeneration.reset();
+            return true;
         }
+        outGeneration = mPrivacyZoneGeneration;
         if (mPrivacyZones.empty())
         {
             return true;

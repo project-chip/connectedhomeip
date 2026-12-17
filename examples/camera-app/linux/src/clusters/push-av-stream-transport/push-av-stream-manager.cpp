@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <lib/support/logging/CHIPLogging.h>
+#include <platform/CHIPDeviceLayer.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -158,6 +159,7 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
     mTransportMap[connectionID]->SetTransportManager(this);
     mTransportMap[connectionID]->SetPushAvStreamTransportServer(mPushAvStreamTransportServer);
     mTransportMap[connectionID]->SetFabricIndex(accessingFabricIndex);
+    mTransportMap[connectionID]->SetPausedForPrivacy(IsStreamUsagePausedByPrivacy(transportOptions.streamUsage));
 
     std::vector<uint16_t> videoStreams;
     std::vector<uint16_t> audioStreams;
@@ -178,6 +180,7 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
                     connectionID, static_cast<unsigned>(videoStreams.size()), static_cast<unsigned>(audioStreams.size()));
     mMediaController->RegisterTransport(mTransportMap[connectionID].get(), videoStreams, audioStreams);
     mMediaController->SetPreRollLength(mTransportMap[connectionID].get(), mTransportMap[connectionID].get()->GetPreRollLength());
+    AcquireStreams(connectionID, GetReferencedStreams(transportOptions));
 
     uint32_t newTransportBandwidthbps = 0;
     GetBandwidthForStreams(transportOptions.videoStreamID, transportOptions.audioStreamID, newTransportBandwidthbps);
@@ -235,10 +238,64 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
     mTotalUsedBandwidthbps -= mTransportMap[connectionID].get()->GetCurrentlyUsedBandwidthbps();
     mMediaController->UnregisterTransport(mTransportMap[connectionID].get());
     TEMPORARY_RETURN_IGNORED mTransportMap[connectionID]->ClearPersistedSessionNumber();
+    ReleaseStreams(connectionID);
     mTransportMap.erase(connectionID);
     mTransportOptionsMap.erase(connectionID);
 
     return Status::Success;
+}
+
+PushAvStreamTransportManager::ReferencedStreams
+PushAvStreamTransportManager::GetReferencedStreams(const TransportOptionsStruct & transportOptions)
+{
+    ReferencedStreams streams;
+
+    // Clients send either the VideoStreams/AudioStreams lists or the VideoStreamID/AudioStreamID fields. The server copies a
+    // single ID into its list, and on allocation the first list ID into the single-ID field, so reading both would double-count.
+    if (transportOptions.videoStreams.HasValue())
+    {
+        for (const auto & videoStream : transportOptions.videoStreams.Value())
+        {
+            streams.video.push_back(videoStream.videoStreamID);
+        }
+    }
+    else if (transportOptions.videoStreamID.HasValue() && !transportOptions.videoStreamID.Value().IsNull())
+    {
+        streams.video.push_back(transportOptions.videoStreamID.Value().Value());
+    }
+
+    if (transportOptions.audioStreams.HasValue())
+    {
+        for (const auto & audioStream : transportOptions.audioStreams.Value())
+        {
+            streams.audio.push_back(audioStream.audioStreamID);
+        }
+    }
+    else if (transportOptions.audioStreamID.HasValue() && !transportOptions.audioStreamID.Value().IsNull())
+    {
+        streams.audio.push_back(transportOptions.audioStreamID.Value().Value());
+    }
+
+    return streams;
+}
+
+void PushAvStreamTransportManager::AcquireStreams(uint16_t connectionID, ReferencedStreams streams)
+{
+    ReturnAndLogOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(streams.audio, streams.video), Camera,
+        "Failed to acquire the streams of Connection :[%u]", connectionID);
+    ReleaseStreams(connectionID);
+    mReferencedStreams[connectionID] = std::move(streams);
+}
+
+void PushAvStreamTransportManager::ReleaseStreams(uint16_t connectionID)
+{
+    auto it = mReferencedStreams.find(connectionID);
+    VerifyOrReturn(it != mReferencedStreams.end());
+
+    LogErrorOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportReleaseAudioVideoStreams(it->second.audio, it->second.video));
+    mReferencedStreams.erase(it);
 }
 
 Protocols::InteractionModel::Status
@@ -280,6 +337,24 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
                   connectionID, newTransportBandwidthbps, mTotalUsedBandwidthbps);
 
     mTransportOptionsMap[connectionID] = transportOptions;
+    // The modification can change the transport's StreamUsage, and with it whether a privacy mode applies. A transport is
+    // paused at once but resumed only after the command completes, because the server calls ModifyPushTransport() again with
+    // the previous options when it cannot store the modification.
+    if (IsStreamUsagePausedByPrivacy(transportOptions.streamUsage))
+    {
+        mTransportMap[connectionID]->SetPausedForPrivacy(true);
+    }
+    else if (DeviceLayer::SystemLayer().ScheduleLambda([this]() { PrivacyModesChanged(); }) != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "PushAvStreamTransportManager, failed to schedule resuming Connection :[%u]", connectionID);
+    }
+
+    ReferencedStreams streams = GetReferencedStreams(transportOptions);
+    auto previous             = mReferencedStreams.find(connectionID);
+    if (previous == mReferencedStreams.end() || !(previous->second == streams))
+    {
+        AcquireStreams(connectionID, std::move(streams));
+    }
 
     ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
 
@@ -832,11 +907,24 @@ void PushAvStreamTransportManager::SetTLSCerts(Tls::CertificateTable::BufferedCl
     mBufferClientCertKey.assign(keypairDer.data(), keypairDer.data() + keypairDer.size());
 }
 
-void PushAvStreamTransportManager::RecordingStreamPrivacyModeChanged(bool privacyModeEnabled)
+void PushAvStreamTransportManager::PrivacyModesChanged()
 {
-    // To Do:
-    // Depending on the change delegate should set transport status for each known connection to either active or inactive, plus
-    // any other needed work.
+    for (auto & [connectionID, transport] : mTransportMap)
+    {
+        bool paused = IsStreamUsagePausedByPrivacy(mTransportOptionsMap[connectionID].streamUsage);
+        if (!paused && transport->IsPausedForPrivacy() && mMediaController != nullptr)
+        {
+            // Frames captured while the transport was paused must not reach it as pre-roll.
+            mMediaController->DropBufferedFrames(transport.get());
+        }
+        transport->SetPausedForPrivacy(paused);
+    }
+}
+
+bool PushAvStreamTransportManager::IsStreamUsagePausedByPrivacy(StreamUsageEnum streamUsage)
+{
+    VerifyOrReturnValue(mCameraDevice != nullptr, false, ChipLogError(Camera, "CameraDeviceInterface not initialized"));
+    return mCameraDevice->GetCameraAVStreamMgmtController().IsStreamUsagePausedByPrivacy(streamUsage);
 }
 
 CHIP_ERROR PushAvStreamTransportManager::IsHardPrivacyModeActive(bool & isActive)
