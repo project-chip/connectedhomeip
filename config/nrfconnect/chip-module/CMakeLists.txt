@@ -95,6 +95,11 @@ function(nrfconnect_generate_gn_args args_file chip_app_zap_dir)
         matter_add_flags("${CHIP_CFLAGS}")
     endif()
 
+    if (CONFIG_ARCH_POSIX)
+        matter_add_cflags(-DIPV6_MULTICAST_IMPLEMENTED)
+        matter_add_cxxflags(-DIPV6_MULTICAST_IMPLEMENTED)
+    endif()
+
     if (CONFIG_NRF_SECURITY)
         zephyr_include_directories($<TARGET_PROPERTY:mbedtls_external,INTERFACE_INCLUDE_DIRECTORIES>)
 
@@ -145,11 +150,16 @@ function(nrfconnect_generate_gn_args args_file chip_app_zap_dir)
 
     get_property(CHIP_COMPILER_LAUNCHER GLOBAL PROPERTY RULE_LAUNCH_COMPILE)
 
+    set(CHIP_PROJECT_CONFIG "")
+    if (CONFIG_CHIP_PROJECT_CONFIG)
+        string(CONFIGURE "${CONFIG_CHIP_PROJECT_CONFIG}" CHIP_PROJECT_CONFIG)
+    endif()
+
     matter_common_gn_args(
         DEBUG           CONFIG_DEBUG
         LIB_SHELL       CONFIG_CHIP_LIB_SHELL
         LIB_TESTS       CONFIG_CHIP_BUILD_TESTS
-        PROJECT_CONFIG  ${CONFIG_CHIP_PROJECT_CONFIG}
+        PROJECT_CONFIG  ${CHIP_PROJECT_CONFIG}
         DEVICE_INFO_EXAMPLE_PROVIDER CONFIG_CHIP_EXAMPLE_DEVICE_INFO_PROVIDER
     )
     matter_add_gn_arg_string("zephyr_ar"                              ${CMAKE_AR})
@@ -179,7 +189,7 @@ function(nrfconnect_generate_gn_args args_file chip_app_zap_dir)
     matter_add_gn_arg_bool  ("chip_enable_icd_server"                 CONFIG_CHIP_ENABLE_ICD_SUPPORT)
     matter_add_gn_arg_bool  ("chip_enable_factory_data"               CONFIG_CHIP_FACTORY_DATA_NRFCONNECT_BACKEND)
     matter_add_gn_arg_bool  ("chip_enable_read_client"                CONFIG_CHIP_ENABLE_READ_CLIENT)
-    matter_add_gn_arg_bool  ("chip_mdns_minimal"                      CONFIG_WIFI_NRF70)
+    matter_add_gn_arg_bool  ("chip_mdns_minimal"                      CONFIG_WIFI_NRF70 OR CONFIG_ARCH_POSIX)
     matter_add_gn_arg_bool  ("chip_config_enable_groupcast"           CONFIG_CHIP_ENABLE_GROUPCAST)
     matter_add_gn_arg_bool  ("chip_mdns_platform"                     CONFIG_OPENTHREAD)
     matter_add_gn_arg_bool  ("enable_im_pretty_print"                 CONFIG_CHIP_IM_PRETTY_PRINT)
@@ -205,7 +215,7 @@ function(nrfconnect_generate_gn_args args_file chip_app_zap_dir)
         matter_add_gn_arg_bool("chip_enable_additional_data_advertising" TRUE)
     endif()
 
-    if(CONFIG_WIFI_NRF70)
+    if(CONFIG_WIFI_NRF70 OR CONFIG_ARCH_POSIX)
         matter_add_gn_arg_string("chip_mdns" "minimal")
     elseif (CONFIG_OPENTHREAD)
         matter_add_gn_arg_string("chip_mdns" "platform")
@@ -222,6 +232,13 @@ function(nrfconnect_generate_gn_args args_file chip_app_zap_dir)
 
     if(CONFIG_CHIP_CRYPTO_PSA AND CONFIG_PSA_WANT_ALG_SPAKE2P_MATTER)
         matter_add_gn_arg_string("chip_crypto_spake2p" "psa")
+    elseif(CONFIG_CHIP_CRYPTO_SPAKE2P_MBEDTLS)
+        matter_add_gn_arg_string("chip_crypto_spake2p" "mbedtls")
+    endif()
+
+    if (CONFIG_ARCH_POSIX)
+        matter_add_gn_arg_bool("treat_warnings_as_errors" false)
+        matter_add_gn_arg_bool("chip_use_zephyr_ota_image_processor" true)
     endif()
 
     if (BOARD STREQUAL "native_sim")

@@ -85,4 +85,10 @@ target_link_libraries(app PUBLIC
 )
 target_compile_definitions(app PUBLIC CHIP_HAVE_CONFIG_H)
 
-add_test(AllChipTests zephyr/zephyr.exe)
+if(CONFIG_CHIP_EVENT_LOOP_YIELD)
+    # The periodic event loop wake-ups break tests that expect an idle event loop to sleep
+    # until its next timer, so only the tests that need the wake-ups run in this configuration.
+    add_test(NativeSimEventLoopYield zephyr/zephyr.exe -testargs TestNativeSimEventLoop)
+else()
+    add_test(AllChipTests zephyr/zephyr.exe)
+endif()

@@ -465,6 +465,9 @@ def BuildNrfNativeTarget():
                    board=NrfBoard.NATIVE_SIM, app=NrfApp.UNIT_TESTS),
     ])
 
+    # Runs only the tests that need the periodic event loop wake-ups, which break other tests.
+    target.AppendModifier('event-loop-yield', event_loop_yield=True)
+
     return target
 
 

@@ -42,6 +42,13 @@
 #include <psa/crypto.h>
 #endif
 
+#ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
+#include <atomic>
+
+#include <pthread.h>
+#include <unistd.h>
+#endif
+
 #define DEFAULT_MIN_SLEEP_PERIOD (60 * 60 * 24 * 30) // Month [sec]
 
 namespace chip {
@@ -56,6 +63,40 @@ System::LayerSelectLoop & SystemLayerSelectLoop()
 }
 
 K_WORK_DEFINE(sSignalWork, [](k_work *) { SystemLayerSelectLoop().Signal(); });
+
+#ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
+// Blocking in host select() does not advance Zephyr time, so with an idle network this thread
+// can starve others until the next CHIP timeout. A host pthread periodically calls Signal()
+// (safe from any thread) while the event loop runs to break out.
+constexpr uint32_t kPeriodicWakeInterval = 5000; // 5ms
+constexpr uint32_t kYieldInterval        = 15;   // 15ms
+
+std::atomic<bool> sEventLoopRunning{ false };
+
+void * PeriodicWakeThreadFn(void *)
+{
+    while (true)
+    {
+        usleep(kPeriodicWakeInterval);
+        if (sEventLoopRunning)
+        {
+            SystemLayerSelectLoop().Signal();
+        }
+    }
+    return nullptr;
+}
+
+void StartPeriodicWakeThreadOnce()
+{
+    static pthread_t sThread;
+    static bool sStarted = false;
+    if (!sStarted)
+    {
+        sStarted = true;
+        pthread_create(&sThread, nullptr, PeriodicWakeThreadFn, nullptr);
+    }
+}
+#endif // CONFIG_CHIP_EVENT_LOOP_YIELD
 
 } // anonymous namespace
 
@@ -181,18 +222,31 @@ void GenericPlatformManagerImpl_Zephyr<ImplClass>::_RunEventLoop(void)
     mShouldRunEventLoop = true;
 
     SystemLayerSelectLoop().EventLoopBegins();
+
+#ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
+    StartPeriodicWakeThreadOnce();
+    sEventLoopRunning = true;
+#endif
+
     while (mShouldRunEventLoop)
     {
         SystemLayerSelectLoop().PrepareEvents();
 
         Impl()->UnlockChipStack();
         SystemLayerSelectLoop().WaitForEvents();
+#ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
+        // Yield to other threads.
+        k_sleep(K_MSEC(kYieldInterval));
+#endif
         Impl()->LockChipStack();
 
         SystemLayerSelectLoop().HandleEvents();
 
         ProcessDeviceEvents();
     }
+#ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
+    sEventLoopRunning = false;
+#endif
     SystemLayerSelectLoop().EventLoopEnds();
 
     Impl()->UnlockChipStack();
