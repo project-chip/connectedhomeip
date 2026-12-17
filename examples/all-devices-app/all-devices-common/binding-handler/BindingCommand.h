@@ -34,7 +34,14 @@
 namespace chip {
 namespace app {
 
-using BindingResponseDecoder = CHIP_ERROR (*)(const ConcreteCommandPath &, const StatusIB &, TLV::TLVReader *);
+/**
+ * Checks one Invoke response for a tracked unicast target.
+ *
+ * @p data is null when the peer answered with a CommandStatusIB (a status with no response fields), and
+ * otherwise points to the response command's fields. Returns CHIP_NO_ERROR to report @p status as the
+ * target's result, or an error to report instead.
+ */
+using BindingResponseDecoder = CHIP_ERROR (*)(const ConcreteCommandPath & path, const StatusIB & status, TLV::TLVReader * data);
 
 /**
  * Destination of a unicast binding, resolved once the CASE session to the peer is established.
@@ -87,33 +94,42 @@ public:
     virtual ClusterId GetClusterId() const = 0;
 
     /**
-     * Returns the command ID in the InvokeRequest path, when the implementation can provide it.
+     * Command ID of the Invoke request. A status-only response must carry this command ID in its path.
      */
-    virtual std::optional<CommandId> GetRequestCommandId() const { return std::nullopt; }
+    virtual CommandId GetCommandId() const = 0;
 
     /**
-     * Sends the command to @p target. Called once per matching binding, on the Matter event loop.
+     * Sends the command to @p target on the Matter event loop and returns the local send result. The
+     * implementation handles any unicast Invoke response.
+     *
+     * Untracked dispatch calls this once per matching binding and logs a returned error. Tracked dispatch calls
+     * it only for group targets and reports the returned error as the target's result.
      */
-    virtual void Dispatch(const BindingTarget & target) = 0;
+    virtual CHIP_ERROR Dispatch(const BindingTarget & target) = 0;
 
     /**
-     * Adds the unicast request to a sender before a CASE session is available. The handler finalizes the
-     * request after this returns, so the sender must hold a complete command.
+     * Encodes the Invoke request (its path on @p endpoint and its fields) into @p sender, typically with
+     * CommandSender::AddRequestData. Tracked dispatch calls this before the CASE session to the peer exists,
+     * then finalizes the request, so the sender must hold one complete command when this returns.
+     *
      * Tracked dispatch is unsupported unless an implementation overrides this method.
      */
-    virtual CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const { return CHIP_ERROR_NOT_IMPLEMENTED; }
+    virtual CHIP_ERROR AddUnicastRequestData(CommandSender & /* sender */, EndpointId /* endpoint */) const
+    {
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
 
+    /**
+     * Returns true when the command must be sent as a timed invoke. Tracked dispatch uses it to create the
+     * CommandSender; the timeout itself is set by AddUnicastRequestData.
+     */
     virtual bool IsTimedInvoke() const { return false; }
 
     /**
-     * Returns the decoder used to validate an Invoke response. A null reader represents a StatusIB response.
+     * Returns the decoder that checks each Invoke response for tracked unicast targets. The default accepts
+     * only status responses.
      */
     virtual BindingResponseDecoder GetResponseDecoder() const { return DecodeStatusOnlyResponse; }
-
-    /**
-     * Sends a tracked group target and returns the local send result.
-     */
-    virtual CHIP_ERROR DispatchGroup(const GroupBindingTarget &) { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
 private:
     static CHIP_ERROR DecodeStatusOnlyResponse(const ConcreteCommandPath &, const StatusIB &, TLV::TLVReader * data)

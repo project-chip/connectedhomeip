@@ -32,7 +32,7 @@ namespace {
 struct UnicastRequestParams
 {
     ClusterId clusterId;
-    std::optional<CommandId> requestCommandId;
+    CommandId commandId;
     BindingResponseDecoder responseDecoder;
     bool timedInvoke;
     System::Clock::Timeout responseTimeout;
@@ -40,6 +40,11 @@ struct UnicastRequestParams
 
 } // namespace
 
+/**
+ * Marks a stack frame that runs code which may cancel or move the handle (command hooks and delegate
+ * callbacks). The handle keeps a chain of active scopes: Cancel marks them cancelled and a move points them
+ * at the new handle, so the frame can tell whether it may still use the handle after the call returns.
+ */
 class BindingDispatchHandle::CallbackScope
 {
 public:
@@ -77,6 +82,11 @@ private:
     bool mWasCancelled = false;
 };
 
+/**
+ * One tracked unicast target: encodes the Invoke before any target is sent, requests a CASE session for the
+ * binding, sends the Invoke and reports one result to the owning handle. Deletes itself when it finishes,
+ * or when it is cancelled and the CommandSender has no request in flight.
+ */
 class BindingDispatchHandle::TargetOp : public IntrusiveListNodeBase<>,
                                         public Clusters::Binding::SessionRequest::Delegate,
                                         public CommandSender::ExtendableCallback
@@ -87,26 +97,25 @@ public:
         mOwner(&handle),
         mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
         mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, params.timedInvoke), mCommandClusterId(params.clusterId),
-        mRequestCommandId(params.requestCommandId), mResponseDecoder(params.responseDecoder),
-        mResponseTimeout(params.responseTimeout)
+        mCommandId(params.commandId), mResponseDecoder(params.responseDecoder), mResponseTimeout(params.responseTimeout)
     {}
 
     ~TargetOp() override { mSessionRequest.Cancel(); }
 
     void SetOwner(BindingDispatchHandle & owner) { mOwner = &owner; }
-    bool IsRequestEncoded() const { return mRequestEncoded; }
-    bool IsConnectionStarted() const { return mConnectionStarted; }
+    bool IsRequestEncoded() const { return mPhase != Phase::kPendingEncode; }
+    bool IsConnectionStarted() const { return mPhase == Phase::kConnecting; }
 
     CHIP_ERROR AddRequestData(const BindingCommand & command)
     {
-        mRequestEncoded = true;
+        mPhase = Phase::kEncoded;
         ReturnErrorOnFailure(command.AddUnicastRequestData(mCommandSender, mBinding.remote));
         return mCommandSender.FinalizeCommandRequest();
     }
 
     CHIP_ERROR Connect(Clusters::Binding::Manager & manager)
     {
-        mConnectionStarted  = true;
+        mPhase              = Phase::kConnecting;
         auto & bindingTable = manager.GetBindingTable();
         for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
         {
@@ -129,11 +138,7 @@ public:
         }
     }
 
-    void Fail(CHIP_ERROR error)
-    {
-        mResult = BindingTargetResult(error);
-        Finish();
-    }
+    void Fail(CHIP_ERROR error) { Finish(BindingTargetResult(error)); }
 
     void OnSessionReady(const Clusters::Binding::TableEntry & binding, Messaging::ExchangeManager &,
                         const SessionHandle & sessionHandle) override
@@ -142,46 +147,28 @@ public:
         CHIP_ERROR error = mCommandSender.SendCommandRequest(sessionHandle, MakeOptional(mResponseTimeout));
         if (error != CHIP_NO_ERROR)
         {
-            mResult = BindingTargetResult(error);
-            Finish();
+            Finish(BindingTargetResult(error));
         }
     }
 
     void OnSessionFailure(const Clusters::Binding::TableEntry & binding, CHIP_ERROR error) override
     {
         mBinding = binding;
-        mResult  = BindingTargetResult(error);
-        Finish();
+        Finish(BindingTargetResult(error));
     }
 
     void OnResponse(CommandSender *, const CommandSender::ResponseData & response) override
     {
-        if (mHasResponse)
+        if (mResult.has_value())
         {
-            mMultipleResponses = true;
-            return;
-        }
-        mHasResponse = true;
-
-        if (response.path.mEndpointId != mBinding.remote || response.path.mClusterId != mCommandClusterId ||
-            (response.data == nullptr && mRequestCommandId.has_value() && response.path.mCommandId != *mRequestCommandId))
-        {
-            mResult = BindingTargetResult(CHIP_ERROR_SCHEMA_MISMATCH);
+            mResult = BindingTargetResult(CHIP_ERROR_INVALID_TLV_ELEMENT);
             return;
         }
 
-        CHIP_ERROR error = mResponseDecoder(response.path, response.statusIB, response.data);
-        if (mOwner == nullptr)
+        const BindingTargetResult result = DecodeResponse(response);
+        if (mOwner != nullptr)
         {
-            return;
-        }
-        if (error != CHIP_NO_ERROR)
-        {
-            mResult = BindingTargetResult(error);
-        }
-        else
-        {
-            mResult = BindingTargetResult(response.statusIB);
+            mResult = result;
         }
     }
 
@@ -202,31 +189,40 @@ public:
         }
     }
 
-    void OnDone(CommandSender *) override
-    {
-        if (mMultipleResponses)
-        {
-            mResult = BindingTargetResult(CHIP_ERROR_INVALID_TLV_ELEMENT);
-        }
-        else if (!mResult.has_value())
-        {
-            mResult = BindingTargetResult(CHIP_ERROR_TIMEOUT);
-        }
-        Finish();
-    }
+    void OnDone(CommandSender *) override { Finish(mResult.value_or(BindingTargetResult(CHIP_ERROR_TIMEOUT))); }
 
 private:
-    void Finish()
+    enum class Phase : uint8_t
     {
-        BindingDispatchHandle * owner               = mOwner;
-        const Clusters::Binding::TableEntry binding = mBinding;
-        const BindingTargetResult result            = mResult.value_or(BindingTargetResult(CHIP_ERROR_TIMEOUT));
+        kPendingEncode,
+        kEncoded,
+        kConnecting,
+    };
+
+    // The response decoder may cancel the handle; OnResponse checks mOwner after this returns.
+    BindingTargetResult DecodeResponse(const CommandSender::ResponseData & response)
+    {
+        VerifyOrReturnValue(response.path.mEndpointId == mBinding.remote && response.path.mClusterId == mCommandClusterId,
+                            BindingTargetResult(CHIP_ERROR_SCHEMA_MISMATCH));
+        VerifyOrReturnValue(response.data != nullptr || response.path.mCommandId == mCommandId,
+                            BindingTargetResult(CHIP_ERROR_SCHEMA_MISMATCH));
+
+        CHIP_ERROR error = mResponseDecoder(response.path, response.statusIB, response.data);
+        VerifyOrReturnValue(error == CHIP_NO_ERROR, BindingTargetResult(error));
+        return BindingTargetResult(response.statusIB);
+    }
+
+    // Takes the result by value because it deletes this object before reporting the result.
+    void Finish(BindingTargetResult result)
+    {
+        BindingDispatchHandle * owner = mOwner;
         if (owner == nullptr)
         {
             Platform::Delete(this);
             return;
         }
 
+        const Clusters::Binding::TableEntry binding              = mBinding;
         const BindingDispatchHandle::TargetCompletion completion = owner->DetachTarget(this);
         mOwner                                                   = nullptr;
         Platform::Delete(this);
@@ -239,13 +235,10 @@ private:
     Clusters::Binding::SessionRequest mSessionRequest;
     CommandSender mCommandSender;
     ClusterId mCommandClusterId;
-    std::optional<CommandId> mRequestCommandId;
+    CommandId mCommandId;
     BindingResponseDecoder mResponseDecoder;
     System::Clock::Timeout mResponseTimeout;
-    bool mRequestEncoded    = false;
-    bool mConnectionStarted = false;
-    bool mHasResponse       = false;
-    bool mMultipleResponses = false;
+    Phase mPhase = Phase::kPendingEncode;
     std::optional<BindingTargetResult> mResult;
 };
 
@@ -459,11 +452,11 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
     Clusters::Binding::Manager & bindingManager  = *mBindingManager;
     Messaging::ExchangeManager & exchangeManager = *mExchangeManager;
 
-    const UnicastRequestParams requestParams{ .clusterId        = command->GetClusterId(),
-                                              .requestCommandId = command->GetRequestCommandId(),
-                                              .responseDecoder  = command->GetResponseDecoder(),
-                                              .timedInvoke      = command->IsTimedInvoke(),
-                                              .responseTimeout  = options.invokeResponseTimeout };
+    const UnicastRequestParams requestParams{ .clusterId       = command->GetClusterId(),
+                                              .commandId       = command->GetCommandId(),
+                                              .responseDecoder = command->GetResponseDecoder(),
+                                              .timedInvoke     = command->IsTimedInvoke(),
+                                              .responseTimeout = options.invokeResponseTimeout };
     const ClusterId clusterId = requestParams.clusterId;
     auto & bindingTable       = bindingManager.GetBindingTable();
     auto matches              = [=](const Clusters::Binding::TableEntry & binding) {
@@ -567,7 +560,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
                     const GroupBindingTarget target{ .exchangeManager = exchangeManager,
                                                      .fabricIndex     = binding.fabricIndex,
                                                      .groupId         = binding.groupId };
-                    error = command->DispatchGroup(target);
+                    error = command->Dispatch(target);
                     break;
                 }
             }
@@ -613,6 +606,7 @@ void BindingHandler::HandleBoundDeviceChanged(const Clusters::Binding::TableEntr
     VerifyOrReturn(context != nullptr, ChipLogDetail(AppServer, "BindingHandler: Null binding context, skipping dispatch"));
     auto & bindingContext = *static_cast<BindingContext *>(context);
 
+    CHIP_ERROR err = CHIP_NO_ERROR;
     switch (binding.type)
     {
     case Clusters::Binding::MATTER_UNICAST_BINDING: {
@@ -621,7 +615,7 @@ void BindingHandler::HandleBoundDeviceChanged(const Clusters::Binding::TableEntr
         auto session = peer_device->GetSecureSession();
         VerifyOrReturn(session.HasValue(), ChipLogError(AppServer, "BindingHandler: Peer device has no secure session"));
 
-        bindingContext.command->Dispatch(UnicastBindingTarget{
+        err = bindingContext.command->Dispatch(UnicastBindingTarget{
             .exchangeManager = *peer_device->GetExchangeManager(),
             .session         = session.Value(),
             .endpoint        = binding.remote,
@@ -629,7 +623,7 @@ void BindingHandler::HandleBoundDeviceChanged(const Clusters::Binding::TableEntr
         break;
     }
     case Clusters::Binding::MATTER_MULTICAST_BINDING:
-        bindingContext.command->Dispatch(GroupBindingTarget{
+        err = bindingContext.command->Dispatch(GroupBindingTarget{
             .exchangeManager = bindingContext.groupExchangeManager,
             .fabricIndex     = binding.fabricIndex,
             .groupId         = binding.groupId,
@@ -638,6 +632,12 @@ void BindingHandler::HandleBoundDeviceChanged(const Clusters::Binding::TableEntr
     default:
         ChipLogError(AppServer, "BindingHandler: Unsupported binding type %u", static_cast<unsigned>(binding.type));
         break;
+    }
+
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(AppServer, "BindingHandler: Binding command (cluster 0x%" PRIx32 ") send failed: %" CHIP_ERROR_FORMAT,
+                     bindingContext.command->GetClusterId(), err.Format());
     }
 }
 

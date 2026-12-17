@@ -137,9 +137,11 @@ public:
      * @param bindingManager  Manager to initialize (usually Clusters::Binding::Manager::GetInstance()).
      *                        Must outlive this handler, or Shutdown must be called first.
      * @param params          Init parameters forwarded to Clusters::Binding::Manager::Init.
-     * @param exchangeManager Exchange manager used for group targets (GroupBindingTarget::exchangeManager).
-     *                        Must outlive every command dispatched through this handler, including commands
-     *                        still pending in @p bindingManager after Shutdown.
+     * @param exchangeManager Exchange manager used for group targets (GroupBindingTarget::exchangeManager)
+     *                        and for the Invokes of tracked unicast targets. Must be the exchange manager of
+     *                        params.mCASESessionManager, because tracked Invokes use the sessions it
+     *                        establishes. Must outlive every command dispatched through this handler,
+     *                        including commands still pending in @p bindingManager after Shutdown.
      *
      * @retval CHIP_ERROR_INCORRECT_STATE if this handler is already initialized, or if Shutdown was called.
      *         Re-initialization is not supported because Clusters::Binding::Manager::Init is not idempotent.

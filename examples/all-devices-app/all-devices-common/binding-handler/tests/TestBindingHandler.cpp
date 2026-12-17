@@ -106,10 +106,11 @@ public:
     ~TestCustomCommand() override { mDestructorCount++; }
 
     ClusterId GetClusterId() const override { return 0xFFFF; }
+    CommandId GetCommandId() const override { return 0x0000; }
 
-    void Dispatch(const BindingTarget & target) override
+    CHIP_ERROR Dispatch(const BindingTarget & target) override
     {
-        VerifyOrReturn(mRecord != nullptr);
+        VerifyOrReturnError(mRecord != nullptr, CHIP_NO_ERROR);
         mRecord->count++;
         if (const auto * group = std::get_if<GroupBindingTarget>(&target))
         {
@@ -123,11 +124,6 @@ public:
             mRecord->lastWasGroup    = false;
             mRecord->exchangeManager = &unicast->exchangeManager;
         }
-    }
-
-    CHIP_ERROR DispatchGroup(const GroupBindingTarget & target) override
-    {
-        Dispatch(BindingTarget(target));
         return CHIP_NO_ERROR;
     }
 
@@ -152,15 +148,26 @@ public:
     CHIP_ERROR AddUnicastRequestData(CommandSender &, EndpointId) const override { return CHIP_NO_ERROR; }
 };
 
-class MovingTrackedHandleCommand : public BindingCommand
+// OnOff Toggle command for tracked unicast tests that do not send group targets.
+class ToggleTestCommand : public BindingCommand
+{
+public:
+    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
+    CommandId GetCommandId() const override { return Clusters::OnOff::Commands::Toggle::Type::GetCommandId(); }
+    CHIP_ERROR Dispatch(const BindingTarget &) override { return CHIP_NO_ERROR; }
+    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
+    {
+        return AddToggleRequest(sender, endpoint);
+    }
+};
+
+class MovingTrackedHandleCommand : public ToggleTestCommand
 {
 public:
     MovingTrackedHandleCommand(BindingDispatchHandle & source, BindingDispatchHandle & destination) :
         mSource(source), mDestination(destination)
     {}
 
-    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
-    void Dispatch(const BindingTarget &) override {}
     CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
     {
         mDestination = std::move(mSource);
@@ -172,13 +179,11 @@ private:
     BindingDispatchHandle & mDestination;
 };
 
-class PreflightHookCommand : public BindingCommand
+class PreflightHookCommand : public ToggleTestCommand
 {
 public:
     explicit PreflightHookCommand(std::function<void()> hook) : mHook(std::move(hook)) {}
 
-    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
-    void Dispatch(const BindingTarget &) override {}
     CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
     {
         mHook();
@@ -189,17 +194,11 @@ private:
     std::function<void()> mHook;
 };
 
-class ResponseDecoderGetterHookCommand : public BindingCommand
+class ResponseDecoderGetterHookCommand : public ToggleTestCommand
 {
 public:
     explicit ResponseDecoderGetterHookCommand(std::function<void()> hook) : mHook(std::move(hook)) {}
 
-    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
-    void Dispatch(const BindingTarget &) override {}
-    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
-    {
-        return AddToggleRequest(sender, endpoint);
-    }
     BindingResponseDecoder GetResponseDecoder() const override
     {
         mHook();
@@ -221,19 +220,9 @@ CHIP_ERROR CancelDispatchFromResponseDecoder(const ConcreteCommandPath &, const 
     return CHIP_NO_ERROR;
 }
 
-class CancelFromResponseDecoderCommand : public BindingCommand
+class CancelFromResponseDecoderCommand : public ToggleTestCommand
 {
 public:
-    ClusterId GetClusterId() const override { return Clusters::OnOff::Id; }
-    std::optional<CommandId> GetRequestCommandId() const override
-    {
-        return Clusters::OnOff::Commands::Toggle::Type::GetCommandId();
-    }
-    void Dispatch(const BindingTarget &) override {}
-    CHIP_ERROR AddUnicastRequestData(CommandSender & sender, EndpointId endpoint) const override
-    {
-        return AddToggleRequest(sender, endpoint);
-    }
     BindingResponseDecoder GetResponseDecoder() const override { return CancelDispatchFromResponseDecoder; }
 };
 
@@ -1040,7 +1029,7 @@ TEST_F(TestBindingHandlerWithManager, DestroyingTrackedHandleInCallbackCancelsRe
 
 TEST_F(TestBindingHandlerWithManager, SimpleCommandSendsToGroupTarget)
 {
-    // No group keys are provisioned, so each send fails and is logged; the calls must still return normally.
+    // No group keys are provisioned, so each send fails.
     const GroupBindingTarget target{
         .exchangeManager = GetExchangeManager(),
         .fabricIndex     = GetAliceFabricIndex(),
@@ -1049,19 +1038,19 @@ TEST_F(TestBindingHandlerWithManager, SimpleCommandSendsToGroupTarget)
 
     SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> onOffCmd(Clusters::OnOff::Commands::Toggle::Type{});
     EXPECT_EQ(onOffCmd.GetClusterId(), Clusters::OnOff::Id);
-    onOffCmd.Dispatch(target);
+    EXPECT_NE(onOffCmd.Dispatch(target), CHIP_NO_ERROR);
 
     Clusters::Identify::Commands::Identify::Type identifyCmd;
     identifyCmd.identifyTime = 5;
     SimpleBindingCommand<Clusters::Identify::Commands::Identify::Type> identifyBindingCmd(std::move(identifyCmd));
     EXPECT_EQ(identifyBindingCmd.GetClusterId(), Clusters::Identify::Id);
-    identifyBindingCmd.Dispatch(target);
+    EXPECT_NE(identifyBindingCmd.Dispatch(target), CHIP_NO_ERROR);
 
     Clusters::Chime::Commands::PlayChimeSound::Type chimeCmd;
     chimeCmd.chimeID.SetValue(1);
     SimpleBindingCommand<Clusters::Chime::Commands::PlayChimeSound::Type> chimeBindingCmd(chimeCmd);
     EXPECT_EQ(chimeBindingCmd.GetClusterId(), Clusters::Chime::Id);
-    chimeBindingCmd.Dispatch(target);
+    EXPECT_NE(chimeBindingCmd.Dispatch(target), CHIP_NO_ERROR);
 }
 
 /** Records Invoke requests and sends the configured Invoke response. */
@@ -2003,7 +1992,7 @@ TEST_F(TestBindingHandlerWithManager, TimedSimpleCommandSendsTimedRequestToUnica
 
     SimpleBindingCommand<Clusters::ClosureControl::Commands::Calibrate::Type> command(
         Clusters::ClosureControl::Commands::Calibrate::Type{});
-    command.Dispatch(target);
+    EXPECT_SUCCESS(command.Dispatch(target));
     DrainAndServiceIO();
 
     EXPECT_EQ(recorder.firstMessageType, to_underlying(Protocols::InteractionModel::MsgType::TimedRequest));
@@ -2039,13 +2028,13 @@ TEST_F(TestBindingHandlerWithManager, TimedSimpleCommandSkipsGroupTarget)
 
     SimpleBindingCommand<Clusters::OnOff::Commands::Toggle::Type> untimedCommand(Clusters::OnOff::Commands::Toggle::Type{});
     const uint32_t sentBeforeUntimed = loopback.mSentMessageCount;
-    untimedCommand.Dispatch(target);
+    EXPECT_SUCCESS(untimedCommand.Dispatch(target));
     ASSERT_GT(loopback.mSentMessageCount, sentBeforeUntimed);
 
     SimpleBindingCommand<Clusters::ClosureControl::Commands::Calibrate::Type> timedCommand(
         Clusters::ClosureControl::Commands::Calibrate::Type{});
     const uint32_t sentBeforeTimed = loopback.mSentMessageCount;
-    timedCommand.Dispatch(target);
+    EXPECT_EQ(timedCommand.Dispatch(target), CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(loopback.mSentMessageCount, sentBeforeTimed);
 
     DrainAndServiceIO();
