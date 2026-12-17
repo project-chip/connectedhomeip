@@ -29,7 +29,7 @@ const ClusterId kThermostatClientClusters[] = { Clusters::Thermostat::Id };
 
 const EndpointComposition::SemanticTag kThermostatTag[] = {
     { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kLocation),
+      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kLocation),
       .tag         = to_underlying(Clusters::Globals::LocationTag::kIndoor) },
 };
 

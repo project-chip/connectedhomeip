@@ -91,6 +91,14 @@ public:
     // Set Transport status
     void SetTransportStatus(chip::app::Clusters::PushAvStreamTransport::TransportStatusEnum status);
 
+    /**
+     * While paused for privacy, the transport delivers no media and starts no recording, whatever its TransportStatus.
+     * Pausing ends the clip being recorded, which generates PushTransportEnd. Resuming restarts a continuous recording if the
+     * transport is Active; other trigger types wait for their next trigger. TransportStatus does not change.
+     */
+    void SetPausedForPrivacy(bool paused);
+    bool IsPausedForPrivacy() const { return mPausedForPrivacy; }
+
     void TriggerTransport(chip::app::Clusters::PushAvStreamTransport::TriggerActivationReasonEnum activationReason,
                           const std::vector<int> & zoneIds = { kInvalidZoneId }, int sensitivity = kDefaultSensitivity);
     // Get Transport status
@@ -169,6 +177,7 @@ private:
 
     bool mHasAugmented = false;
     std::atomic<bool> mStreaming{ false };
+    std::atomic<bool> mPausedForPrivacy{ false };
     std::unique_ptr<PushAVClipRecorder> mRecorder                                   = nullptr;
     std::unique_ptr<PushAVUploader> mUploader                                       = nullptr;
     chip::FabricIndex mFabricIndex                                                  = 0;
