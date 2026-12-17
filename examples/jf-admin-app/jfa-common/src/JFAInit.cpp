@@ -76,7 +76,7 @@ void JFAEventHandler(const ChipDeviceEvent * event, intptr_t arg)
     (void) arg;
     if (event->Type == DeviceEventType::kCommissioningComplete)
     {
-        JFAMgr().HandleCommissioningCompleteEvent();
+        JFAMgr().HandleCommissioningCompleteEvent(event->CommissioningComplete.fabricIndex);
     }
     else if (event->Type == DeviceEventType::kDnssdInitialized)
     {
