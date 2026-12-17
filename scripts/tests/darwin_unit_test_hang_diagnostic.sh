@@ -17,9 +17,9 @@
 #
 
 # Temporary CI diagnostic, not for merge. Builds one unit test the way the
-# "Build on Darwin (clang, simulated)" job does and runs it in several ways,
-# each with a time limit. A run that does not finish gets its process tree and
-# call stacks printed, then is killed.
+# "Build on Darwin (clang, simulated)" job does, once with each installed
+# Xcode, and runs it with a time limit. A run that does not finish gets its
+# process tree and call stacks printed, then is killed.
 
 CHIP_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$CHIP_ROOT" || exit 1
@@ -91,29 +91,36 @@ python3 -c 'import sys; print("base:", sys.base_prefix)'
 sudo -V | head -n 1
 sudo sh -c 'echo "PATH under sudo: $PATH"; command -v ninja python3'
 
-section "build (asan)"
-gn --root="$CHIP_ROOT" gen --check --fail-on-unused-args out/asan --args="$COMMON_ARGS is_asan=true" || exit 1
-ASAN_BIN="$(test_binary out/asan)"
-RUN_STAMP="$(ninja -C out/asan -t targets all | grep -o "^[^ ]*/$TEST_NAME._run.pw_pystamp" | head -n 1)"
-echo "asan test binary: $ASAN_BIN, test-run step: $RUN_STAMP"
-# Build everything the test-run step needs, so the timed run below only runs the test.
-RUN_INPUTS="$(ninja -C out/asan -t query "$RUN_STAMP" | sed -n '/input:/,/outputs:/p' | grep -v -E 'input:|outputs:' | sed -E 's/^ *(\|\|? )?//')"
-# shellcheck disable=SC2086
-ninja -C out/asan "$ASAN_BIN" $RUN_INPUTS || exit 1
+section "installed Xcodes"
+ls -d /Applications/Xcode*.app
+echo "selected: $(xcode-select -p)"
 
-section "build (no sanitizer)"
-gn --root="$CHIP_ROOT" gen --check --fail-on-unused-args out/plain --args="$COMMON_ARGS" || exit 1
-PLAIN_BIN="$(test_binary out/plain)"
-echo "plain test binary: $PLAIN_BIN"
-ninja -C out/plain "$PLAIN_BIN" || exit 1
+# Builds the ASan test with each installed Xcode and runs it directly.
+for app in /Applications/Xcode*.app; do
+    # Skip symlinks so that each Xcode is tried once.
+    [ -L "$app" ] && continue
+    export DEVELOPER_DIR="$app/Contents/Developer"
+    name="$(basename "$app" .app)"
+    out="out/asan-$name"
 
-run_variant "asan binary, direct, no sudo" 30 "out/asan/$ASAN_BIN"
-run_variant "asan binary, direct, sudo" 30 sudo "out/asan/$ASAN_BIN"
-run_variant "asan binary, direct, sudo, MallocNanoZone=0" 30 sudo env MallocNanoZone=0 "out/asan/$ASAN_BIN"
-run_variant "plain binary, direct, sudo" 30 sudo "out/plain/$PLAIN_BIN"
-run_variant "asan, ninja test-run step, no sudo" 90 ninja -v -C out/asan "$RUN_STAMP"
-rm -f "out/asan/$RUN_STAMP"
-run_variant "asan, ninja test-run step, sudo (as gn_tests.sh)" 90 sudo ninja -v -C out/asan "$RUN_STAMP"
+    section "build with $name"
+    xcodebuild -version
+    xcrun clang --version | head -n 1
+    xcrun --show-sdk-path
+    if ! gn --root="$CHIP_ROOT" gen --check --fail-on-unused-args "$out" --args="$COMMON_ARGS is_asan=true"; then
+        RESULTS+=("gn gen failed  $name")
+        continue
+    fi
+    bin="$(test_binary "$out")"
+    if ! ninja -C "$out" "$bin" >"/tmp/build.$name.log" 2>&1; then
+        tail -n 40 "/tmp/build.$name.log"
+        RESULTS+=("build failed  $name")
+        continue
+    fi
+    otool -L "$out/$bin" | grep -i asan
+    otool -l "$out/$bin" | grep -A2 LC_RPATH | grep path
+    run_variant "asan test built with $name" 30 "$out/$bin"
+done
 
 section "summary"
 printf '%s\n' "${RESULTS[@]}"
