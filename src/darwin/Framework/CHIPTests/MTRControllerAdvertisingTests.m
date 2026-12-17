@@ -476,6 +476,21 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
 
     [controller shutdown];
 }
+
+- (void)test010_InvalidInstanceNameIsIgnoredButEndsTheBatch
+{
+    // A name that is not <fabric>-<node> is not tracked, and a batch ending with one still delivers its adds.
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+
+    [self _injectBatch:@[
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @1, kInjectedInstanceName, @"local." ],
+        @[ @(kDNSServiceFlagsAdd), @1, @"not-a-matter-instance", @"local." ],
+    ]];
+    XCTAssertEqual([self _notificationCount], baseline + 1, @"the add was not reported at the end of a batch ending in an invalid name");
+
+    [controller shutdown];
+}
 #endif
 
 @end

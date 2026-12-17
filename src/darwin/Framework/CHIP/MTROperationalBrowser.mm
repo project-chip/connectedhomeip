@@ -136,7 +136,11 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
     auto * instanceName = [NSString stringWithUTF8String:aName];
     auto * advertisedWhere = [NSString stringWithFormat:@"%" PRIu32 "/%s", aInterfaceId, StringOrNullMarker(aDomain)];
     NSMutableSet<NSString *> * advertisedOn = self->mAdvertisedInstances[instanceName];
-    if (aFlags & kDNSServiceFlagsAdd) {
+    chip::PeerId peerIdForName;
+    if (chip::Dnssd::ExtractIdFromInstanceName(aName, &peerIdForName) != CHIP_NO_ERROR) {
+        // Not a Matter operational instance name: nothing to track, but the batch below still ends.
+        MTR_LOG_ERROR("Ignoring invalid Matter operational instance name: '%@'", instanceName);
+    } else if (aFlags & kDNSServiceFlagsAdd) {
         MTR_LOG("Matter operational instance advertised: '%@' on %@", instanceName, advertisedWhere);
         // One advertisement is reported once per interface and domain we browse. Only an Add with no earlier
         // Add, or with a removal since the last notification, means the node may be back.
