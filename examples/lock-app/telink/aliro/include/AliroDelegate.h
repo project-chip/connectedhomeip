@@ -46,41 +46,54 @@ public:
                                     const chip::Optional<chip::ByteSpan> & groupResolvingKey) override;
     CHIP_ERROR ClearAliroReaderConfig() override;
 
-    // Aliro credential storage — called from LockManager
+    CHIP_ERROR RestoreAliroState();
+    CHIP_ERROR StartAliroTransports();
+
+    // Aliro credential storage - called from LockManager
     static bool IsAliroCredentialType(CredentialTypeEnum type);
-    bool GetAliroCredential(uint16_t index, CredentialTypeEnum type, EmberAfPluginDoorLockCredentialInfo & out);
-    bool SetAliroCredential(uint16_t index, chip::FabricIndex creator, chip::FabricIndex modifier, DlCredentialStatus status,
-                            CredentialTypeEnum type, const chip::ByteSpan & data);
+    bool GetCredential(uint16_t index, CredentialTypeEnum type, EmberAfPluginDoorLockCredentialInfo & out);
+    bool SetCredential(uint16_t index, chip::FabricIndex creator, chip::FabricIndex modifier, DlCredentialStatus status,
+                       CredentialTypeEnum type, const chip::ByteSpan & data);
+    bool FindEndpointKey(const chip::ByteSpan & key, CredentialTypeEnum & type, uint16_t & index) const;
+    bool HasEndpointKey(CredentialTypeEnum type, uint16_t index) const;
 
 private:
-    AliroDelegate();
+    AliroDelegate() = default;
 
     CHIP_ERROR CopyProtocolVersionIntoSpan(uint16_t protocolVersionValue, chip::MutableByteSpan & protocolVersion);
 
     // Aliro provisioning state
     uint8_t mAliroReaderVerificationKey[chip::app::Clusters::DoorLock::kAliroReaderVerificationKeySize];
     uint8_t mAliroReaderGroupIdentifier[chip::app::Clusters::DoorLock::kAliroReaderGroupIdentifierSize];
-    uint8_t mAliroReaderGroupSubIdentifier[chip::app::Clusters::DoorLock::kAliroReaderGroupSubIdentifierSize];
     uint8_t mAliroGroupResolvingKey[chip::app::Clusters::DoorLock::kAliroGroupResolvingKeySize];
     bool mAliroStateInitialized = false;
+    bool mAliroHasGroupResolvingKey = false;
+    bool mAliroStorageRestored = false;
+    bool mAliroNfcStarted = false;
+    bool mAliroBleStarted = false;
 
-    // Aliro credential storage (in-memory; Aliro keys are not persisted to NVM)
+    // Aliro credential cache, backed by persistent storage
     static constexpr size_t kAliroCredentialMaxSize = 65;
 
     struct CredentialSlot
     {
         DlCredentialStatus status             = DlCredentialStatus::kAvailable;
+        CredentialTypeEnum type               = CredentialTypeEnum::kUnknownEnumValue;
+        uint16_t index                        = 0;
         chip::FabricIndex createdBy           = 0;
         chip::FabricIndex lastModifiedBy      = 0;
         size_t dataSize                       = 0;
         uint8_t data[kAliroCredentialMaxSize] = { 0 };
     };
 
-    CredentialSlot * SlotArrayForType(CredentialTypeEnum type);
+    static bool IsEndpointCredentialType(CredentialTypeEnum type);
+    CredentialSlot * FindSlot(uint16_t index, CredentialTypeEnum type);
+    const CredentialSlot * FindSlot(uint16_t index, CredentialTypeEnum type) const;
+    CredentialSlot * FindAvailableEndpointSlot();
+    size_t SlotCountForType(CredentialTypeEnum type) const;
 
-    CredentialSlot mIssuerKeys[APP_MAX_CREDENTIAL];
-    CredentialSlot mEvictableEndpointKeys[APP_MAX_CREDENTIAL];
-    CredentialSlot mNonEvictableEndpointKeys[APP_MAX_CREDENTIAL];
+    CredentialSlot mIssuerKeys[APP_MAX_ALIRO_ISSUER_KEYS];
+    CredentialSlot mEndpointKeys[APP_MAX_ALIRO_ENDPOINT_KEYS];
 
     static AliroDelegate sInstance;
 };
