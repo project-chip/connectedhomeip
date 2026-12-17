@@ -249,6 +249,15 @@ if isinstance(data, (dict, list)):
         cat "$LOG_DIR/$CURRENT_TEST"/flask.log.old | sed 's/\\n/\n/g' | sed 's/\\t/ /g' >"$LOG_DIR/$CURRENT_TEST"/flask.log
         rm "$LOG_DIR/$CURRENT_TEST"/flask.log.old
     fi
+    __cirquetest_ensure_logs_readable
+}
+
+function __cirquetest_ensure_logs_readable() {
+    # Container runs as root while host CI steps (e.g. actions/upload-artifact)
+    # run non-root; ensure root-created logs and .pcap files are readable.
+    if [[ -n "${LOG_DIR:-}" && -d "$LOG_DIR" ]]; then
+        chmod -R a+rX "$LOG_DIR" 2>/dev/null || true
+    fi
 }
 
 function __cirquetest_on_interrupt() {
@@ -449,6 +458,8 @@ function __cirquetest_run_tests() {
             test_pass=0
         fi
     done
+
+    __cirquetest_ensure_logs_readable
 
     if [[ "$GITHUB_ACTION_RUN" = "1" ]]; then
         echo -e "[$BOLD_YELLOW_TEXT""INFO""$RESET_COLOR] Logs will be uploaded to artifacts."
