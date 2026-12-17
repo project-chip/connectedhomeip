@@ -422,6 +422,7 @@ CHIP_ERROR JointFabricDatastore::RemoveNode(NodeId nodeId)
     CHIP_ERROR err = FindNodeEntry(list, nodeId, record, prevId);
     VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     ReturnErrorOnFailure(err);
+    VerifyOrReturnError(mRefreshingNodeId != nodeId, CHIP_IM_GLOBAL_STATUS(Busy));
 
     if (prevId == kUndefinedNodeId)
     {
@@ -436,6 +437,7 @@ CHIP_ERROR JointFabricDatastore::RemoveNode(NodeId nodeId)
         ReturnErrorOnFailure(prev.Save(mStorageDelegate));
     }
 
+    RemoveNodeEntries(nodeId);
     NotifyNodeListChanged();
 
     // The node is no longer linked, so a failed delete leaves only an unreachable entry.
@@ -446,6 +448,34 @@ CHIP_ERROR JointFabricDatastore::RemoveNode(NodeId nodeId)
                      ChipLogValueX64(nodeId), err.Format());
     }
     return CHIP_NO_ERROR;
+}
+
+void JointFabricDatastore::RemoveNodeEntries(NodeId nodeId)
+{
+    auto ofNode = [nodeId](const auto & entry) { return entry.nodeID == nodeId; };
+    for (const auto & endpoint : mEndpointEntries)
+    {
+        if (ofNode(endpoint))
+        {
+            RemoveEndpointFriendlyNameStorage(nodeId, endpoint.endpointID);
+        }
+    }
+    mEndpointEntries.erase(std::remove_if(mEndpointEntries.begin(), mEndpointEntries.end(), ofNode), mEndpointEntries.end());
+    mEndpointBindingEntries.erase(std::remove_if(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(), ofNode),
+                                  mEndpointBindingEntries.end());
+    mACLEntries.erase(std::remove_if(mACLEntries.begin(), mACLEntries.end(), ofNode), mACLEntries.end());
+    mBindingTombstones.erase(std::remove_if(mBindingTombstones.begin(), mBindingTombstones.end(), ofNode),
+                             mBindingTombstones.end());
+    mAclTombstones.erase(std::remove_if(mAclTombstones.begin(), mAclTombstones.end(),
+                                        [nodeId](const AclTombstone & tombstone) { return tombstone.nodeId == nodeId; }),
+                         mAclTombstones.end());
+
+    // A sync in flight completes, finds no entry, and ends the queue. The queued ones never start.
+    auto queue = mNodeSyncQueues.find(nodeId);
+    if (queue != mNodeSyncQueues.end())
+    {
+        queue->second.waiting.clear();
+    }
 }
 
 bool JointFabricDatastore::AclTombstoneMatches(
