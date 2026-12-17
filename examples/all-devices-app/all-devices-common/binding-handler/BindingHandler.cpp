@@ -50,10 +50,15 @@ public:
         VerifyOrDie(mHandle != nullptr);
         return *mHandle;
     }
+    CallbackScope * GetPrevious() const { return mPrevious; }
+    void SetHandle(BindingDispatchHandle & handle) { mHandle = &handle; }
+    void MarkCancelled()
+    {
+        mWasCancelled = true;
+        mHandle       = nullptr;
+    }
 
 private:
-    friend class BindingDispatchHandle;
-
     BindingDispatchHandle * mHandle;
     CallbackScope * mPrevious;
     bool mWasCancelled = false;
@@ -75,13 +80,19 @@ public:
 
     ~TargetOp() override { mSessionRequest.Cancel(); }
 
+    void SetOwner(BindingDispatchHandle & owner) { mOwner = &owner; }
+    bool IsRequestEncoded() const { return mRequestEncoded; }
+    bool IsConnectionStarted() const { return mConnectionStarted; }
+
     CHIP_ERROR AddRequestData(const BindingCommand & command)
     {
+        mRequestEncoded = true;
         return command.AddUnicastRequestData(mCommandSender, mBinding.remote);
     }
 
     CHIP_ERROR Connect(Clusters::Binding::Manager & manager)
     {
+        mConnectionStarted  = true;
         auto & bindingTable = manager.GetBindingTable();
         for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
         {
@@ -191,9 +202,6 @@ public:
     }
 
 private:
-    friend class BindingDispatchHandle;
-    friend class BindingHandler;
-
     void Finish()
     {
         BindingDispatchHandle * owner               = mOwner;
@@ -234,9 +242,10 @@ public:
         mBinding(binding), mBindingEntryId(bindingEntryId)
     {}
 
-private:
-    friend class BindingHandler;
+    const Clusters::Binding::TableEntry & GetBinding() const { return mBinding; }
+    uint8_t GetBindingEntryId() const { return mBindingEntryId; }
 
+private:
     Clusters::Binding::TableEntry mBinding;
     uint8_t mBindingEntryId;
 };
@@ -267,10 +276,9 @@ void BindingDispatchHandle::CancelCallbackScopes()
     mCallbackScopes       = nullptr;
     while (scope != nullptr)
     {
-        CallbackScope * previous = scope->mPrevious;
-        scope->mWasCancelled     = true;
-        scope->mHandle           = nullptr;
-        scope                    = previous;
+        CallbackScope * previous = scope->GetPrevious();
+        scope->MarkCancelled();
+        scope = previous;
     }
 }
 
@@ -309,13 +317,13 @@ void BindingDispatchHandle::MoveFrom(BindingDispatchHandle & other)
     other.mDelegate       = nullptr;
     other.mPendingCount   = 0;
     other.mCallbackScopes = nullptr;
-    for (CallbackScope * scope = mCallbackScopes; scope != nullptr; scope = scope->mPrevious)
+    for (CallbackScope * scope = mCallbackScopes; scope != nullptr; scope = scope->GetPrevious())
     {
-        scope->mHandle = this;
+        scope->SetHandle(*this);
     }
     for (IntrusiveListNodeBase<> & node : mActiveOps)
     {
-        static_cast<TargetOp &>(node).mOwner = this;
+        static_cast<TargetOp &>(node).SetOwner(*this);
     }
 }
 
@@ -326,7 +334,6 @@ BindingDispatchHandle::TargetCompletion BindingDispatchHandle::DetachTarget(Targ
     {
         VerifyOrDie(mActiveOps.Contains(operation));
         mActiveOps.Remove(operation);
-        operation->mOwner = nullptr;
     }
     --mPendingCount;
 
@@ -490,7 +497,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         for (IntrusiveListNodeBase<> & node : activeHandle.mActiveOps)
         {
             auto & candidate = static_cast<BindingDispatchHandle::TargetOp &>(node);
-            if (!candidate.mRequestEncoded)
+            if (!candidate.IsRequestEncoded())
             {
                 operation = &candidate;
                 break;
@@ -502,8 +509,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         }
 
         activeHandle.mActiveOps.Remove(operation);
-        operation->mRequestEncoded = true;
-        CHIP_ERROR error           = operation->AddRequestData(*command);
+        CHIP_ERROR error = operation->AddRequestData(*command);
         if (dispatchScope.WasCancelled())
         {
             Platform::Delete(operation);
@@ -516,7 +522,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
             return error;
         }
         BindingDispatchHandle & currentHandle = dispatchScope.GetHandle();
-        operation->mOwner                     = &currentHandle;
+        operation->SetOwner(currentHandle);
         currentHandle.mActiveOps.PushBack(operation);
     }
 
@@ -530,14 +536,14 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
 
         auto * operation = static_cast<BindingDispatchHandle::GroupOp *>(&*activeHandle.mGroupOps.begin());
         activeHandle.mGroupOps.Remove(operation);
-        const Clusters::Binding::TableEntry binding = operation->mBinding;
+        const Clusters::Binding::TableEntry binding = operation->GetBinding();
         CHIP_ERROR error                            = CHIP_ERROR_INCORRECT_STATE;
         if (IsInitialized())
         {
             error = CHIP_ERROR_NOT_FOUND;
             for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
             {
-                if (iter.GetIndex() == operation->mBindingEntryId && *iter == binding)
+                if (iter.GetIndex() == operation->GetBindingEntryId() && *iter == binding)
                 {
                     const GroupBindingTarget target{ .exchangeManager = exchangeManager,
                                                      .fabricIndex     = binding.fabricIndex,
@@ -562,10 +568,9 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         for (IntrusiveListNodeBase<> & node : activeHandle.mActiveOps)
         {
             auto & candidate = static_cast<BindingDispatchHandle::TargetOp &>(node);
-            if (!candidate.mConnectionStarted)
+            if (!candidate.IsConnectionStarted())
             {
-                candidate.mConnectionStarted = true;
-                operation                    = &candidate;
+                operation = &candidate;
                 break;
             }
         }

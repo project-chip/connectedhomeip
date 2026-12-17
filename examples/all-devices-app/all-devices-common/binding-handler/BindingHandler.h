@@ -61,8 +61,6 @@ struct BindingDispatchOptions
     System::Clock::Timeout invokeResponseTimeout = System::Clock::Seconds32(30);
 };
 
-class BindingHandler;
-
 /**
  * RAII owner for a tracked dispatch. Moving the handle transfers pending work. Cancel or destruction suppresses
  * callbacks and cancels outstanding CASE requests and Invokes.
@@ -83,6 +81,8 @@ public:
     size_t PendingCount() const { return mPendingCount; }
 
 private:
+    // Only BindingHandler starts and completes a dispatch. These members are not public because calling
+    // them outside a dispatch breaks the pending count that OnAllComplete depends on.
     friend class BindingHandler;
 
     class TargetOp;

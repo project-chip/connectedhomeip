@@ -18,9 +18,13 @@
 
 #pragma once
 
+#include <app/CommandSender.h>
+#include <app/ConcreteCommandPath.h>
+#include <app/MessageDef/StatusIB.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/GroupId.h>
+#include <lib/core/TLVReader.h>
 #include <messaging/ExchangeMgr.h>
 #include <transport/Session.h>
 
@@ -28,17 +32,9 @@
 #include <variant>
 
 namespace chip {
-namespace TLV {
-class TLVReader;
-}
-
 namespace app {
 
-class CommandSender;
-struct ConcreteCommandPath;
-struct StatusIB;
-
-using BindingResponseDecoder = CHIP_ERROR (*)(const ConcreteCommandPath &, const StatusIB &, ::chip::TLV::TLVReader *);
+using BindingResponseDecoder = CHIP_ERROR (*)(const ConcreteCommandPath &, const StatusIB &, TLV::TLVReader *);
 
 /**
  * Destination of a unicast binding, resolved once the CASE session to the peer is established.
@@ -119,7 +115,7 @@ public:
     virtual CHIP_ERROR DispatchGroup(const GroupBindingTarget &) { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
 private:
-    static CHIP_ERROR DecodeStatusOnlyResponse(const ConcreteCommandPath &, const StatusIB &, ::chip::TLV::TLVReader * data)
+    static CHIP_ERROR DecodeStatusOnlyResponse(const ConcreteCommandPath &, const StatusIB &, TLV::TLVReader * data)
     {
         return data == nullptr ? CHIP_NO_ERROR : CHIP_ERROR_NOT_IMPLEMENTED;
     }
