@@ -38,7 +38,7 @@
 #include <device/types/on-off-plug-in-unit/impl/NamedPipeTranslators.h>
 #include <device/types/on-off-sensor/NamedPipeTranslators.h>
 #include <device/types/proximity-ranger/NamedPipeTranslators.h>
-#include <device/types/robotic-vacuum-cleaner/NamedPipeTranslators.h>
+#include <device/types/robotic-vacuum-cleaner/impl/NamedPipeTranslators.h>
 #include <device/types/root-node/NamedPipeTranslators.h>
 #include <device/types/window-covering-controller/NamedPipeTranslators.h>
 

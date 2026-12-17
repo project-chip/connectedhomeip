@@ -22,12 +22,12 @@ namespace {
 
 const EndpointComposition::SemanticTag kIndoorTag = {
     .mfgCode     = DataModel::NullNullable,
-    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kLocation),
+    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kLocation),
     .tag         = static_cast<uint8_t>(Clusters::Globals::LocationTag::kIndoor),
 };
 const EndpointComposition::SemanticTag kOutdoorTag = {
     .mfgCode     = DataModel::NullNullable,
-    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kLocation),
+    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kLocation),
     .tag         = static_cast<uint8_t>(Clusters::Globals::LocationTag::kOutdoor),
 };
 

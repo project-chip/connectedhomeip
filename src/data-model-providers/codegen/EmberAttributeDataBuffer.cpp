@@ -229,6 +229,14 @@ CHIP_ERROR EmberAttributeDataBuffer::DecodeAsString(chip::TLV::TLVReader & reade
     VerifyOrReturnError(reader.GetType() == tlvType, CHIP_ERROR_WRONG_TLV_TYPE);
     VerifyOrReturnError(stringLength <= MaxLength(stringType), CHIP_ERROR_INVALID_ARGUMENT);
 
+    if (tlvType == TLV::kTLVType_UTF8String)
+    {
+        // The value is copied below without Get(CharSpan &); call it to apply the reader's
+        // character string validation.
+        CharSpan unused;
+        ReturnErrorOnFailure(reader.Get(unused));
+    }
+
     // Size is a prefix, where 0xFF/0xFFFF is the null marker (if applicable)
     switch (stringType)
     {
