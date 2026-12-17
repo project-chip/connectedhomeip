@@ -311,6 +311,22 @@ public:
                                          static_cast<uint32_t>(nodeId));
     }
 
+    // Anchor information, Status and the next ListID of the JointFabricDatastore.
+    static StorageKeyName JointFabricDatastoreAnchor() { return StorageKeyName::FromConst("g/jfds/an"); }
+    // The admin list holds the node IDs of the AdminList entries in order. Each entry is stored under its node ID.
+    static StorageKeyName JointFabricDatastoreAdminList() { return StorageKeyName::FromConst("g/jfds/al"); }
+    static StorageKeyName JointFabricDatastoreAdminEntry(NodeId nodeId)
+    {
+        return StorageKeyName::Formatted("g/jfds/a/%08" PRIX32 "%08" PRIX32, static_cast<uint32_t>(nodeId >> 32),
+                                         static_cast<uint32_t>(nodeId));
+    }
+    // The key set list holds the GroupKeySetIDs of the GroupKeySetList entries in order. Each entry is stored under its ID.
+    static StorageKeyName JointFabricDatastoreKeySetList() { return StorageKeyName::FromConst("g/jfds/kl"); }
+    static StorageKeyName JointFabricDatastoreKeySetEntry(uint16_t groupKeySetId)
+    {
+        return StorageKeyName::Formatted("g/jfds/k/%04" PRIX16, groupKeySetId);
+    }
+
     // Terms and Conditions Acceptance Key
     // Stores the terms and conditions acceptance including terms and conditions revision, TLV encoded
     static StorageKeyName TermsAndConditionsAcceptance() { return StorageKeyName::FromConst("g/tc"); }
