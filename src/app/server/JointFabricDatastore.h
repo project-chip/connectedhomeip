@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/data-model-provider/MetadataTypes.h>
+#include <array>
 #include <credentials/CHIPCert.h>
 #include <crypto/CHIPCryptoPAL.h>
 #include <deque>
@@ -690,6 +691,60 @@ private:
     SaveAdminEntry(const Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type & entry);
     CHIP_ERROR SaveGroupKeySet(const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet);
 
+    /**
+     * The lists that PersistLists stores. Their entries change in many places, including sync completions, so instead of
+     * saving each change, PersistLists writes every entry whose stored encoding differs from its current one. Public
+     * methods that change these lists, sync completions and refresh completions call it. A failed write is logged and
+     * retried by the next call.
+     */
+    enum class StoredList : uint8_t
+    {
+        kAcl,
+        kBinding,
+        kEndpoint,
+        kAclTombstone,
+        kBindingTombstone,
+        kCount,
+    };
+    static constexpr const char * kStoredListNames[] = { "ac", "bd", "ep", "at", "bt" };
+    static_assert(sizeof(kStoredListNames) / sizeof(kStoredListNames[0]) == static_cast<size_t>(StoredList::kCount));
+    // Largest stored encoding of one entry. An entry that doesn't fit isn't stored.
+    static constexpr size_t kMaxStoredListValueSize = 1024;
+
+    struct StoredListState
+    {
+        // The number of entries in storage.
+        size_t count = 0;
+        // A hash of the stored encoding of each entry of the in-memory list, by position. 0 means not stored.
+        std::vector<uint64_t> hashes;
+    };
+    std::array<StoredListState, static_cast<size_t>(StoredList::kCount)> mStoredLists;
+
+    // Calls PersistLists when the outermost instance is destroyed.
+    class PersistListsOnExit
+    {
+    public:
+        explicit PersistListsOnExit(JointFabricDatastore & datastore) : mDatastore(datastore) { ++mDatastore.mPersistListsDepth; }
+        ~PersistListsOnExit()
+        {
+            if (--mDatastore.mPersistListsDepth == 0)
+            {
+                mDatastore.PersistLists();
+            }
+        }
+
+    private:
+        JointFabricDatastore & mDatastore;
+    };
+    unsigned mPersistListsDepth = 0;
+
+    void PersistLists();
+    CHIP_ERROR LoadLists();
+    template <typename Entry, typename Encode>
+    CHIP_ERROR FlushList(StoredList list, const std::vector<Entry> & entries, Encode && encode);
+    template <typename Entry, typename Decode, typename Encode>
+    CHIP_ERROR LoadList(StoredList list, std::vector<Entry> & entries, Decode && decode, Encode && encode);
+
     static constexpr size_t kNodeListTlvSize = TLV::EstimateStructOverhead(sizeof(NodeId));
 
     static constexpr size_t kMaxNodeEntryTlvSize = TLV::EstimateStructOverhead(
@@ -851,6 +906,16 @@ private:
         {
             DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(entry.groupKeySetID));
         }
+        for (size_t list = 0; list < mStoredLists.size(); ++list)
+        {
+            DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreListCount(kStoredListNames[list]));
+            for (size_t i = 0; i < mStoredLists[list].count; ++i)
+            {
+                DeleteStoredKey(
+                    DefaultStorageKeyAllocator::JointFabricDatastoreListEntry(kStoredListNames[list], static_cast<uint16_t>(i)));
+            }
+            mStoredLists[list] = StoredListState{};
+        }
     }
 
     void DeleteStoredKey(const StorageKeyName & key)
@@ -909,7 +974,7 @@ private:
         DeleteStoredNodeList();
     }
 
-    // Persisted: mGroupKeySetList and mAdminEntries. TODO: persist the other lists.
+    // Not persisted yet: mGroupInformationEntries, mEndpointGroupIDEntries, mNodeKeySetEntries and their tombstones.
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type> mGroupKeySetList;
     std::unordered_map<uint16_t, GroupKeySetStorage> mGroupKeySetStorage;
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type> mAdminEntries;
