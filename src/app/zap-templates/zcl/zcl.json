@@ -2023,7 +2023,13 @@
             },
             "ClusterRevision"
         ],
-        "Push AV Stream Transport": ["ClusterRevision"],
+        "Push AV Stream Transport": [
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            },
+            "ClusterRevision"
+        ],
         "Groups": [
             "ClusterRevision",
             {
