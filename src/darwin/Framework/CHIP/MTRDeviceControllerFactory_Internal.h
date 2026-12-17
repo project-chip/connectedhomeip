@@ -80,6 +80,13 @@ MTR_DIRECT_MEMBERS
 - (void)operationalInstanceAdded:(chip::PeerId &)operationalID;
 
 /**
+ * Notify the controller factory that an operational instance it was already
+ * told about through operationalInstanceAdded: has been observed at another
+ * interface or domain as well.
+ */
+- (void)operationalInstanceAdvertisedAtNewLocation:(chip::PeerId &)operationalID;
+
+/**
  * Download log of the desired type from the device.
  */
 - (void)downloadLogFromNodeWithID:(NSNumber *)nodeID

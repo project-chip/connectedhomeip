@@ -1517,6 +1517,13 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
     _unitTestConnectivityMonitorWaitSeconds = seconds;
 }
 
+- (void)unitTestExpireSessionsForNodeID:(NSNumber *)nodeID
+{
+    dispatch_sync(_chipWorkQueue, ^{
+        self->_cppCommissioner->SessionMgr()->ExpireAllSessions(self->_cppCommissioner->GetPeerScopedId(nodeID.unsignedLongLongValue));
+    });
+}
+
 - (NSUInteger)unitTestSessionRequestsWaitingOnConnectivityMonitorCount
 {
     __block NSUInteger count = 0;
@@ -2079,28 +2086,51 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
     [self syncRunOnWorkQueue:block error:nil];
 }
 
-- (void)operationalInstanceAdded:(NSNumber *)nodeID
+- (nullable MTRDevice_Concrete *)_existingConcreteDeviceForAdvertisedNodeID:(NSNumber *)nodeID
 {
-    MTR_LOG("%@ at fabric index %u notified about new operational node 0x%016llx (%llu)", self, self.fabricIndex,
-        nodeID.unsignedLongLongValue, nodeID.unsignedLongLongValue);
-
     // If we don't have an existing MTRDevice for this node ID, that's fine;
     // nothing to do.
     MTRDevice * device = [self _deviceForNodeID:nodeID createIfNeeded:NO];
     if (device == nil) {
-        return;
+        return nil;
     }
 
     // TODO: Can we not just assume this isKindOfClass test is true?  Would be
     // really nice if we had compile-time checking for this somehow...
     if (![device isKindOfClass:MTRDevice_Concrete.class]) {
         MTR_LOG_ERROR("%@ somehow has %@ instead of MTRDevice_Concrete for node ID 0x%016llX (%llu)", self, device, nodeID.unsignedLongLongValue, nodeID.unsignedLongLongValue);
+        return nil;
+    }
+
+    return static_cast<MTRDevice_Concrete *>(device);
+}
+
+- (void)operationalInstanceAdded:(NSNumber *)nodeID
+{
+    MTR_LOG("%@ at fabric index %u notified about new operational node 0x%016llx (%llu)", self, self.fabricIndex,
+        nodeID.unsignedLongLongValue, nodeID.unsignedLongLongValue);
+
+    MTRDevice_Concrete * concreteDevice = [self _existingConcreteDeviceForAdvertisedNodeID:nodeID];
+    if (concreteDevice == nil) {
         return;
     }
 
-    MTR_LOG("%@ Notifying %@ about its node advertising", self, device);
-    auto * concreteDevice = static_cast<MTRDevice_Concrete *>(device);
+    MTR_LOG("%@ Notifying %@ about its node advertising", self, concreteDevice);
     [concreteDevice nodeMayBeAdvertisingOperational];
+}
+
+- (void)operationalInstanceAdvertisedAtNewLocation:(NSNumber *)nodeID
+{
+    MTR_LOG("%@ at fabric index %u notified about operational node 0x%016llx (%llu) advertising at a new location", self, self.fabricIndex,
+        nodeID.unsignedLongLongValue, nodeID.unsignedLongLongValue);
+
+    MTRDevice_Concrete * concreteDevice = [self _existingConcreteDeviceForAdvertisedNodeID:nodeID];
+    if (concreteDevice == nil) {
+        return;
+    }
+
+    MTR_LOG("%@ Notifying %@ about its node advertising at a new location", self, concreteDevice);
+    [concreteDevice nodeAdvertisingOperationalAtNewLocation];
 }
 
 - (void)downloadLogFromNodeWithID:(NSNumber *)nodeID

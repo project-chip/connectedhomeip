@@ -184,6 +184,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)operationalInstanceAdded:(NSNumber *)nodeID;
 
 /**
+ * Notify the controller that an operational instance it was already told about
+ * through operationalInstanceAdded: has been observed at another interface or
+ * domain as well.
+ */
+- (void)operationalInstanceAdvertisedAtNewLocation:(NSNumber *)nodeID;
+
+/**
  * Get the access grants that apply for the given cluster path.
  */
 - (NSArray<MTRAccessGrant *> *)accessGrantsForClusterPath:(MTRClusterPath *)clusterPath;

@@ -108,6 +108,8 @@ MTR_DIRECT_MEMBERS
 #ifdef DEBUG
 // Node IDs passed to operationalInstanceAdded:, counted.  Only touched on the Matter queue.
 static NSCountedSet<NSNumber *> * sUnitTestOperationalInstanceAddedNodeIDs;
+// Node IDs passed to operationalInstanceAdvertisedAtNewLocation:, counted.  Only touched on the Matter queue.
+static NSCountedSet<NSNumber *> * sUnitTestOperationalInstanceNewLocationNodeIDs;
 #endif
 
 MTR_DIRECT_MEMBERS
@@ -1155,12 +1157,35 @@ MTR_DIRECT_MEMBERS
     [sUnitTestOperationalInstanceAddedNodeIDs addObject:@(operationalID.GetNodeId())];
 #endif
 
+    [self _forEachRunningControllerMatchingPeerId:operationalID do:^(MTRDeviceController_Concrete * controller) {
+        [controller operationalInstanceAdded:@(operationalID.GetNodeId())];
+    }];
+}
+
+- (void)operationalInstanceAdvertisedAtNewLocation:(chip::PeerId &)operationalID
+{
+    assertChipStackLockedByCurrentThread();
+
+#ifdef DEBUG
+    if (sUnitTestOperationalInstanceNewLocationNodeIDs == nil) {
+        sUnitTestOperationalInstanceNewLocationNodeIDs = [[NSCountedSet alloc] init];
+    }
+    [sUnitTestOperationalInstanceNewLocationNodeIDs addObject:@(operationalID.GetNodeId())];
+#endif
+
+    [self _forEachRunningControllerMatchingPeerId:operationalID do:^(MTRDeviceController_Concrete * controller) {
+        [controller operationalInstanceAdvertisedAtNewLocation:@(operationalID.GetNodeId())];
+    }];
+}
+
+- (void)_forEachRunningControllerMatchingPeerId:(const chip::PeerId &)operationalID do:(void (^)(MTRDeviceController_Concrete * controller))block
+{
     auto * controllersCopy = [self getRunningControllers];
 
     for (MTRDeviceController_Concrete * controller in controllersCopy) {
         auto * compressedFabricId = controller.compressedFabricID;
         if (compressedFabricId != nil && compressedFabricId.unsignedLongLongValue == operationalID.GetCompressedFabricId()) {
-            [controller operationalInstanceAdded:@(operationalID.GetNodeId())];
+            block(controller);
         }
 
         // Keep going: more than one controller might match a given compressed
@@ -1465,6 +1490,7 @@ void MTRSetMessageReliabilityParameters(NSNumber * _Nullable idleRetransmitMs,
 @interface MTRDeviceControllerFactory (TestDebug)
 - (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
 - (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID;
+- (NSUInteger)unitTestOperationalInstanceNewLocationCountForNodeID:(NSNumber *)nodeID;
 - (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results;
 @end
 
@@ -1491,6 +1517,15 @@ void MTRSetMessageReliabilityParameters(NSNumber * _Nullable idleRetransmitMs,
     __block NSUInteger count = 0;
     dispatch_sync(DeviceLayer::PlatformMgrImpl().GetWorkQueue(), ^{
         count = [sUnitTestOperationalInstanceAddedNodeIDs countForObject:nodeID];
+    });
+    return count;
+}
+
+- (NSUInteger)unitTestOperationalInstanceNewLocationCountForNodeID:(NSNumber *)nodeID
+{
+    __block NSUInteger count = 0;
+    dispatch_sync(DeviceLayer::PlatformMgrImpl().GetWorkQueue(), ^{
+        count = [sUnitTestOperationalInstanceNewLocationNodeIDs countForObject:nodeID];
     });
     return count;
 }

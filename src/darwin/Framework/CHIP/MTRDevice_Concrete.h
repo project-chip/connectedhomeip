@@ -36,6 +36,12 @@ NS_ASSUME_NONNULL_BEGIN
 // false-positives, for example due to compressed fabric id collisions.
 - (void)nodeMayBeAdvertisingOperational;
 
+// Called by controller when a node it was already told about through
+// nodeMayBeAdvertisingOperational is advertised at another interface or domain
+// as well.  Starts a subscription attempt that is waiting for its turn, but
+// never interrupts one in progress.
+- (void)nodeAdvertisingOperationalAtNewLocation;
+
 // Method to insert persisted cluster data
 //   Contains data version information and attribute values.
 - (void)setPersistedClusterData:(NSDictionary<MTRClusterPath *, MTRDeviceClusterData *> *)clusterData;

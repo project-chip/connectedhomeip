@@ -1257,7 +1257,26 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 // Trigger a resubscribe as needed.  nodeLikelyReachable should be YES if we
 // have reason to suspect the node is now reachable, NO if we have no idea
 // whether it might be.
+- (void)nodeAdvertisingOperationalAtNewLocation
+{
+    assertChipStackLockedByCurrentThread();
+
+    MTR_LOG("%@ saw operational advertisement at a new location", self);
+
+    // The node may be reachable at the new location, but an attempt already under way may be using
+    // another one that also works, so leave it alone.
+    [self _triggerResubscribeWithReason:@"operational advertisement at a new location"
+                    nodeLikelyReachable:YES
+              releaseStalledCASESession:NO
+                     poolWorkCompletion:nil];
+}
+
 - (void)_triggerResubscribeWithReason:(NSString *)reason nodeLikelyReachable:(BOOL)nodeLikelyReachable poolWorkCompletion:(MTRAsyncWorkCompletionBlock _Nullable)poolWorkCompletion
+{
+    [self _triggerResubscribeWithReason:reason nodeLikelyReachable:nodeLikelyReachable releaseStalledCASESession:YES poolWorkCompletion:poolWorkCompletion];
+}
+
+- (void)_triggerResubscribeWithReason:(NSString *)reason nodeLikelyReachable:(BOOL)nodeLikelyReachable releaseStalledCASESession:(BOOL)releaseStalledCASESession poolWorkCompletion:(MTRAsyncWorkCompletionBlock _Nullable)poolWorkCompletion
 {
     MTR_LOG("%@ _triggerResubscribeWithReason called with reason %@, nodeLikelyReachable: %@", self, reason, MTR_YES_NO(nodeLikelyReachable));
     assertChipStackLockedByCurrentThread();
@@ -1301,7 +1320,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             std::lock_guard lock(_lock);
             [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
         }
-    } else if (((_internalDeviceState == MTRInternalDeviceStateSubscribing && !self.doingCASEAttemptForDeviceMayBeReachable) || shouldReattemptSubscription) && nodeLikelyReachable) {
+    } else if (releaseStalledCASESession && ((_internalDeviceState == MTRInternalDeviceStateSubscribing && !self.doingCASEAttemptForDeviceMayBeReachable) || shouldReattemptSubscription) && nodeLikelyReachable) {
         // If we have reason to suspect that the node is now reachable and we haven't established a
         // CASE session yet, let's consider it to be stalled and invalidate the pairing session.
 

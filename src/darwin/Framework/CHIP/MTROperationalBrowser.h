@@ -74,4 +74,7 @@ private:
 
     // Instances that lost a location since they were last notified about, while another location still lists them.
     NSMutableSet<NSString *> * mInstancesRemovedSinceNotified = nil;
+
+    // Instances that were already advertised and got a new location in the current batch.
+    NSMutableSet<NSString *> * mInstancesAtNewLocation = nil;
 };

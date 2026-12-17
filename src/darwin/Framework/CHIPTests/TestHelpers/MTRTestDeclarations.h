@@ -74,6 +74,7 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
 // How many times the operational browser has reported an instance for nodeID.  Call off the Matter queue.
 - (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID;
+- (NSUInteger)unitTestOperationalInstanceNewLocationCountForNodeID:(NSNumber *)nodeID;
 // Like the single-result call, but delivers every result in one Matter-queue turn, so no real browse
 // result can land in the middle. Each result has "flags", "interface", "instance" and "domain".
 - (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results;
@@ -89,6 +90,8 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)_handleResubscriptionNeededWithDelay:(NSNumber *)resubscriptionDelayMs;
 // Must be called on the Matter queue.
 - (void)nodeMayBeAdvertisingOperational;
+// Must be called on the Matter queue.
+- (void)nodeAdvertisingOperationalAtNewLocation;
 - (void)_handleReportBegin;
 - (void)_handleAttributeReport:(NSArray<NSDictionary<NSString *, id> *> *)attributeReport fromSubscription:(BOOL)isFromSubscription;
 - (void)_handleReportEnd;
@@ -113,6 +116,8 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestSetConnectivityMonitorWaitSeconds:(NSTimeInterval)seconds;
 // Syncs onto the Matter queue: call off that queue, while the controller is running.
 - (NSUInteger)unitTestSessionRequestsWaitingOnConnectivityMonitorCount;
+// Syncs onto the Matter queue: call off that queue, while the controller is running.
+- (void)unitTestExpireSessionsForNodeID:(NSNumber *)nodeID;
 @end
 
 @interface MTRBaseDevice (TestDebug)

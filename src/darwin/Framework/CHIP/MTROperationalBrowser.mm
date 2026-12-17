@@ -88,6 +88,7 @@ void MTROperationalBrowser::EnsureBrowse()
     mAdvertisedInstances = [[NSMutableDictionary alloc] init];
     mInstancesToNotify = [[NSMutableSet alloc] init];
     mInstancesRemovedSinceNotified = [[NSMutableSet alloc] init];
+    mInstancesAtNewLocation = [[NSMutableSet alloc] init];
 
     mInitialized = true;
 
@@ -107,6 +108,7 @@ void MTROperationalBrowser::StopBrowse()
         mAdvertisedInstances = nil;
         mInstancesToNotify = nil;
         mInstancesRemovedSinceNotified = nil;
+        mInstancesAtNewLocation = nil;
         DNSServiceRefDeallocate(mBrowseRef);
         mInitialized = false;
     }
@@ -150,6 +152,9 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
             [self->mInstancesToNotify addObject:instanceName];
         } else if ([self->mInstancesRemovedSinceNotified containsObject:instanceName]) {
             [self->mInstancesToNotify addObject:instanceName];
+        } else if (![advertisedOn containsObject:advertisedWhere]) {
+            // Not a sign the node is back, but it may be reachable here when an older location is stale.
+            [self->mInstancesAtNewLocation addObject:instanceName];
         }
         [self->mInstancesRemovedSinceNotified removeObject:instanceName];
         [advertisedOn addObject:advertisedWhere];
@@ -162,6 +167,7 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
                 [self->mAdvertisedInstances removeObjectForKey:instanceName];
                 // Make sure that we don't notify about things that appear and then disappear.
                 [self->mInstancesToNotify removeObject:instanceName];
+                [self->mInstancesAtNewLocation removeObject:instanceName];
                 // A later Add finds no entry and is reported anyway, so no removal record is needed.
                 [self->mInstancesRemovedSinceNotified removeObject:instanceName];
             } else {
@@ -189,7 +195,23 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
         ChipLogProgress(Controller, "Notifying controller factory about new operational instance: '%@'", instanceToNotify);
         [self->mDeviceControllerFactory operationalInstanceAdded:peerId];
     }
+
+    for (NSString * instanceAtNewLocation in self->mInstancesAtNewLocation) {
+        // The notification above already covers an instance that is in both sets.
+        if ([self->mInstancesToNotify containsObject:instanceAtNewLocation]) {
+            continue;
+        }
+
+        chip::PeerId peerId;
+        if (chip::Dnssd::ExtractIdFromInstanceName(instanceAtNewLocation.UTF8String, &peerId) != CHIP_NO_ERROR) {
+            continue;
+        }
+
+        ChipLogProgress(Controller, "Notifying controller factory about operational instance at a new location: '%@'", instanceAtNewLocation);
+        [self->mDeviceControllerFactory operationalInstanceAdvertisedAtNewLocation:peerId];
+    }
     [self->mInstancesToNotify removeAllObjects];
+    [self->mInstancesAtNewLocation removeAllObjects];
 }
 
 #ifdef DEBUG

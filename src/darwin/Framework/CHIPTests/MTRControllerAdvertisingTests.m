@@ -349,6 +349,11 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
     return [[MTRDeviceControllerFactory sharedInstance] unitTestOperationalInstanceAddedCountForNodeID:@(kInjectedNodeID)];
 }
 
+- (NSUInteger)_newLocationNotificationCount
+{
+    return [[MTRDeviceControllerFactory sharedInstance] unitTestOperationalInstanceNewLocationCountForNodeID:@(kInjectedNodeID)];
+}
+
 - (void)test002_RepeatedAddsForOneAdvertisementNotifyOnce
 {
     // One advertisement is reported once per interface and per domain, in separate batches.
@@ -488,6 +493,63 @@ static const uint64_t kInjectedNodeID = 0x5566778899AABBCCULL;
         @[ @(kDNSServiceFlagsAdd), @1, @"not-a-matter-instance", @"local." ],
     ]];
     XCTAssertEqual([self _notificationCount], baseline + 1, @"the add was not reported at the end of a batch ending in an invalid name");
+
+    [controller shutdown];
+}
+
+- (void)test011_AddAtANewLocationOfAnAdvertisedInstanceIsReportedSeparately
+{
+    // An instance advertised on interface 1 is advertised on interface 2 as well, e.g. because the record on 1 is stale.
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+    NSUInteger newLocationBaseline = [self _newLocationNotificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+    XCTAssertEqual([self _newLocationNotificationCount], newLocationBaseline);
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+    XCTAssertEqual([self _newLocationNotificationCount], newLocationBaseline + 1, @"an add at a new location was not reported");
+
+    // The same location again, and the stale location going away, are not new locations.
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+    XCTAssertEqual([self _newLocationNotificationCount], newLocationBaseline + 1);
+
+    [controller shutdown];
+}
+
+- (void)test012_NewInstanceAtSeveralLocationsInOneBatchIsReportedOnlyAsNew
+{
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+    NSUInteger newLocationBaseline = [self _newLocationNotificationCount];
+
+    [self _injectBatch:@[
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @1, kInjectedInstanceName, @"local." ],
+        @[ @(kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing), @2, kInjectedInstanceName, @"local." ],
+        @[ @(kDNSServiceFlagsAdd), @1, kInjectedInstanceName, @"default.service.arpa." ],
+    ]];
+    XCTAssertEqual([self _notificationCount], baseline + 1);
+    XCTAssertEqual([self _newLocationNotificationCount], newLocationBaseline);
+
+    [controller shutdown];
+}
+
+- (void)test013_AddAfterARemovalIsReportedAsBackNotAsANewLocation
+{
+    MTRDeviceController * controller = [self _startControllerForBrowseInjection];
+    NSUInteger baseline = [self _notificationCount];
+    NSUInteger newLocationBaseline = [self _newLocationNotificationCount];
+
+    [self _injectFlags:kDNSServiceFlagsAdd interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:2 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:0 interface:1 instance:kInjectedInstanceName domain:@"local."];
+    [self _injectFlags:kDNSServiceFlagsAdd interface:3 instance:kInjectedInstanceName domain:@"local."];
+    XCTAssertEqual([self _notificationCount], baseline + 2);
+    XCTAssertEqual([self _newLocationNotificationCount], newLocationBaseline + 1, @"only the add on interface 2 is a new location");
 
     [controller shutdown];
 }

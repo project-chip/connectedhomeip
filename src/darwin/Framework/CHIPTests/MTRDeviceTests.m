@@ -7928,6 +7928,44 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 }
 
+- (void)test048zk_MTRDeviceAdvertisementAtNewLocationLeavesSubscriptionSetupAlone
+{
+    // The node is advertised at another location while the device sets its subscription up.
+    // The setup must run to completion, not be torn down and retried.
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+
+    // Drop any subscription and CASE session an earlier test left, so this one starts from a CASE attempt.
+    [device unitTestResetSubscription];
+    [sController syncRunOnWorkQueue:^{
+    } error:nil];
+    [sController unitTestExpireSessionsForNodeID:@(kDeviceId1)];
+
+    __block NSUInteger subscriptionSetupCount = 0;
+    __block NSUInteger reattemptCount = 0;
+    delegate.onSubscriptionSetupStarted = ^{
+        if (subscriptionSetupCount++ == 0) {
+            // Runs on the Matter queue right after the setup has started its CASE attempt.
+            [sController asyncDispatchToMatterQueue:^{
+                [device nodeAdvertisingOperationalAtNewLocation];
+            } errorHandler:nil];
+        }
+    };
+    delegate.onSubscriptionReattemptDispatched = ^{
+        reattemptCount++;
+    };
+    XCTestExpectation * subscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Subscribed through the first setup" onEstablished:nil];
+
+    [device setDelegate:delegate queue:queue];
+    [self waitForExpectations:@[ subscribedExpectation ] timeout:60];
+
+    XCTAssertEqual(subscriptionSetupCount, 1, @"the advertisement interrupted the subscription setup");
+    XCTAssertEqual(reattemptCount, 0, @"the advertisement interrupted the subscription setup");
+
+    [device removeDelegate:delegate];
+}
+
 - (void)test049_CorrectTimeOnDevice
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
