@@ -38,8 +38,8 @@ public:
         Clusters::Binding::Manager & bindingManager;
         DeviceLayer::PlatformManager & platformManager;
         BindingHandler & bindingHandler;
-        bool withIdentifyClient = false;
-        bool withGroupsClient = false;
+        bool withIdentifyClient         = false;
+        bool withGroupsClient           = false;
         bool withScenesManagementClient = false;
     };
 
@@ -59,10 +59,10 @@ public:
     CHIP_ERROR Dispatch(Platform::UniquePtr<BindingCommand> command);
 
     Clusters::BindingCluster & BindingCluster()
-{
-    VerifyOrDie(mBindingCluster.IsConstructed());
-    return mBindingCluster.Cluster();
-}
+    {
+        VerifyOrDie(mBindingCluster.IsConstructed());
+        return mBindingCluster.Cluster();
+    }
 
 protected:
     bool IsEnabledClientCluster(ClusterId clusterId) const;

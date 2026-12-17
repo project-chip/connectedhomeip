@@ -35,13 +35,13 @@ ThermostatController::ThermostatController(const Config & config) :
     SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kThermostatController, 1)), mConfig(config)
 {}
 
-CHIP_ERROR ThermostatController::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition)
+CHIP_ERROR ThermostatController::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvider & provider,
+                                          EndpointComposition composition)
 {
     VerifyOrReturnError(mEndpointId == kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
     DeviceRegistrationTransaction transaction(*this, provider);
 
     ReturnErrorOnFailure(RegisterDescriptor(endpoint, provider, composition));
-
 
     mBindingCluster.Create(
         BindingCluster::Context{
@@ -68,7 +68,6 @@ void ThermostatController::Unregister(CodeDrivenDataModelProvider & provider)
     }
 }
 
-
 CHIP_ERROR ThermostatController::ClientClusters(ReadOnlyBufferBuilder<ClusterId> & out) const
 {
     ReturnErrorOnFailure(out.EnsureAppendCapacity(4));
@@ -81,7 +80,7 @@ CHIP_ERROR ThermostatController::ClientClusters(ReadOnlyBufferBuilder<ClusterId>
     {
         ReturnErrorOnFailure(out.Append(Groups::Id));
     }
-      if (mConfig.withScenesManagementClient)
+    if (mConfig.withScenesManagementClient)
     {
         ReturnErrorOnFailure(out.Append(ScenesManagement::Id));
     }

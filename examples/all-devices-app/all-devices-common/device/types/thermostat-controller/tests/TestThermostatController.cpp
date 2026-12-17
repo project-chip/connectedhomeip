@@ -62,8 +62,7 @@ using SetpointRaiseLower = Thermostat::Commands::SetpointRaiseLower::Type;
 class ActionPayload
 {
 public:
-    explicit ActionPayload(std::optional<EndpointId> endpointId = kControllerEndpoint,
-                           const SetpointRaiseLower * fields  = nullptr)
+    explicit ActionPayload(std::optional<EndpointId> endpointId = kControllerEndpoint, const SetpointRaiseLower * fields = nullptr)
     {
         TLV::TLVWriter writer;
         writer.Init(mBuffer);
@@ -262,8 +261,8 @@ TEST_F(TestThermostatController, OOBAccessorQueuesUnicastCommands)
     // The binding refers to a fabric the device does not know, so session setup cannot start and the
     // command stays queued, holding its own copy of the action's fields.
     constexpr FabricIndex kUnknownFabricIndex = 200;
-    ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(Binding::TableEntry::ForNode(
-        kUnknownFabricIndex, 0x1234 /* node */, kControllerEndpoint, 1 /* remote */, Thermostat::Id)));
+    ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(
+        Binding::TableEntry::ForNode(kUnknownFabricIndex, 0x1234 /* node */, kControllerEndpoint, 1 /* remote */, Thermostat::Id)));
 
     ThermostatController controller(MakeConfig(mBindingHandler));
     ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));

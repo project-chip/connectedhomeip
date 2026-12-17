@@ -78,7 +78,7 @@ constexpr Field kSetWeeklySchedule[]  = {
     { "ModeForSequence", 2, Type::kUInt },
     StructList("Transitions", 3, kTransitionFields),
 };
-constexpr Field kGetWeeklySchedule[]       = { { "DaysToReturn", 0, Type::kUInt }, { "ModeToReturn", 1, Type::kUInt } };
+constexpr Field kGetWeeklySchedule[]        = { { "DaysToReturn", 0, Type::kUInt }, { "ModeToReturn", 1, Type::kUInt } };
 constexpr Field kSetActiveScheduleRequest[] = { { "ScheduleHandle", 0, Type::kHexBytes } };
 constexpr Field kSetActivePresetRequest[]   = { { "PresetHandle", 0, Type::kHexBytes } };
 constexpr Field kAddThermostatSuggestion[]  = {
@@ -105,7 +105,9 @@ constexpr Field kAddScene[]      = {
     { "SceneName", 3, Type::kString },
     StructList("ExtensionFieldSetStructs", 4, kExtensionFieldSetFields),
 };
-constexpr Field kRecallScene[] = { { "GroupID", 0, Type::kUInt }, { "SceneID", 1, Type::kUInt }, { "TransitionTime", 2, Type::kUInt } };
+constexpr Field kRecallScene[] = { { "GroupID", 0, Type::kUInt },
+                                   { "SceneID", 1, Type::kUInt },
+                                   { "TransitionTime", 2, Type::kUInt } };
 constexpr Field kCopyScene[]   = {
     { "Mode", 0, Type::kUInt },
     { "GroupIdentifierFrom", 1, Type::kUInt },
@@ -192,8 +194,8 @@ CHIP_ERROR WriteValue(TLV::TLVWriter & writer, TLV::Tag tag, const Json::Value &
             }
             else
             {
-                ReturnErrorOnFailure(WriteStruct(writer, TLV::AnonymousTag(), item,
-                                                 Span<const Field>(field.structFields, field.structFieldCount)));
+                ReturnErrorOnFailure(
+                    WriteStruct(writer, TLV::AnonymousTag(), item, Span<const Field>(field.structFields, field.structFieldCount)));
             }
         }
         return writer.EndContainer(outerType);
