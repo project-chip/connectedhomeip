@@ -672,7 +672,7 @@ CHIP_ERROR CommandSender::FinishCommandInternal(FinishCommandParameters & aFinis
         IsEmptyCommandFields(encodedFields))
     {
         // Matter spec (CommandDataIB): CommandFields MAY be omitted when a command has no arguments.
-        *commandData.GetWriter() = mCommandFieldsStart;
+        commandData.Rollback(mCommandFieldsStart);
     }
 
     if (aFinishCommandParams.commandRef.HasValue())
