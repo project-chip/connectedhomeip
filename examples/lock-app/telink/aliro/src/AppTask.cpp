@@ -514,10 +514,29 @@ void AppTask::LockStateChanged(LockManager::State_t state)
     }
 }
 
+void AppTask::LockJammedEventHandler(void)
+{
+    AppEvent event;
+
+    event.Type               = AppEvent::kEventType_Button;
+    event.ButtonEvent.Action = kButtonPushEvent;
+    event.Handler            = LockJammedActionHandler;
+    GetAppTask().PostEvent(&event);
+}
+
+void AppTask::LockJammedActionHandler(AppEvent * aEvent)
+{
+    LOG_INF("Sending a lock jammed event");
+
+    /* Generating Door Lock Jammed event */
+    DoorLockServer::Instance().SendLockAlarmEvent(kExampleEndpointId, AlarmCodeEnum::kLockJammed);
+}
+
 void AppTask::LinkButtons(ButtonManager & buttonManager)
 {
     buttonManager.addCallback(FactoryResetButtonEventHandler, 0, true);
     buttonManager.addCallback(ExampleActionButtonEventHandler, 1, true);
+    buttonManager.addCallback(LockJammedEventHandler, 2, true);
 }
 
 void AppTask::LinkLeds(LedManager & ledManager)

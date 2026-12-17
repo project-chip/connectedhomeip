@@ -43,6 +43,8 @@ private:
     void LinkLeds(LedManager & ledManager);
 
     static void LockActionEventHandler(AppEvent * event);
+    static void LockJammedEventHandler(void);
+    static void LockJammedActionHandler(AppEvent * event);
     static void AliroLockActionEventHandler(AppEvent * event);
     static int GetAliroLockState(enum telink_aliro_lock_state * state, void * context);
     static int RequestAliroLockState(enum telink_aliro_lock_state state, void * context);
