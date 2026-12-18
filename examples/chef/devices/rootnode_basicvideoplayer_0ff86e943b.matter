@@ -239,7 +239,7 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
-enum SemanticTagNamespaceId : enum8 {
+enum SemanticTagNamespaceID : enum8 {
   kCompassDirection = 2;
   kCompassLocation = 3;
   kDirection = 4;
@@ -249,7 +249,7 @@ enum SemanticTagNamespaceId : enum8 {
   kPosition = 8;
   kElectricalMeasurement = 10;
   kCommodityTariffChronology = 11;
-  kCommodityTariffDirection = 13;
+  kCommodityTariffCommodity = 13;
   kLaundry = 14;
   kPowerSource = 15;
   kCommonArea = 16;
@@ -2771,12 +2771,12 @@ endpoint 1 {
   server cluster TargetNavigator {
     emits event TargetUpdated;
     callback attribute targetList;
-    persist  attribute currentTarget default = 0;
+    callback attribute currentTarget default = 0;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }

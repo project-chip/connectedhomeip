@@ -17,14 +17,8 @@ import("//build_overrides/chip.gni")
 
 source_set("robotic-vacuum-cleaner") {
   sources = [
-    "OOBAccessors.cpp",
-    "OOBAccessors.h",
     "RoboticVacuumCleaner.cpp",
     "RoboticVacuumCleaner.h",
-    "impl/RvcSimulationLogic.h",
-    "impl/RvcSimulationTopology.h",
-    "impl/SimulatedRoboticVacuumCleaner.cpp",
-    "impl/SimulatedRoboticVacuumCleaner.h",
   ]
 
   public_configs = [
@@ -33,11 +27,9 @@ source_set("robotic-vacuum-cleaner") {
 
   public_deps = [
     "${chip_root}/examples/all-devices-app/all-devices-common/device/api:single-endpoint-device",
-    "${chip_root}/examples/all-devices-app/all-devices-common/device/capabilities/service-area:logging",
-    "${chip_root}/examples/all-devices-app/all-devices-common/oob-accessors/clusters:rvc",
+    "${chip_root}/src/app/clusters/identify-server",
     "${chip_root}/src/app/clusters/mode-base-server",
     "${chip_root}/src/app/clusters/operational-state-server",
-    "${chip_root}/src/app/clusters/service-area-server",
     "${chip_root}/src/data-model-providers/codedriven",
     "${chip_root}/src/lib/core:error",
     "${chip_root}/src/lib/support",
@@ -45,14 +37,32 @@ source_set("robotic-vacuum-cleaner") {
   ]
 }
 
-source_set("posix") {
+source_set("simulated") {
   sources = [
-    "NamedPipeTranslators.cpp",
-    "NamedPipeTranslators.h",
+    "impl/OOBAccessors.cpp",
+    "impl/OOBAccessors.h",
+    "impl/RvcSimulationLogic.h",
+    "impl/RvcSimulationTopology.h",
+    "impl/SimulatedRoboticVacuumCleaner.cpp",
+    "impl/SimulatedRoboticVacuumCleaner.h",
   ]
 
   public_deps = [
     ":robotic-vacuum-cleaner",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/capabilities/service-area:logging",
+    "${chip_root}/examples/all-devices-app/all-devices-common/oob-accessors/clusters:rvc",
+    "${chip_root}/src/app/clusters/service-area-server",
+  ]
+}
+
+source_set("simulated-posix") {
+  sources = [
+    "impl/NamedPipeTranslators.cpp",
+    "impl/NamedPipeTranslators.h",
+  ]
+
+  public_deps = [
+    ":simulated",
     "${chip_root}/examples/all-devices-app/posix/named_pipe",
   ]
 }
