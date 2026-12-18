@@ -56,7 +56,13 @@ logs).
 ### Android emulator tests
 
 The Android emulator tests (`AndroidBleWiFiMobileDeviceTest`,
-`AndroidBleThreadMobileDeviceTest`, `AndroidTvCastingTest`) need:
+`AndroidBleThreadMobileDeviceTest`, `AndroidTvCastingTest`, plus the ARM32
+Silabs suites `AndroidBleWiFiSilabsLightingTest`,
+`AndroidBleThreadSilabsLitIcdTest`,
+`AndroidBleThreadSilabsLitIcdSupervisionRestartTest`,
+`AndroidBleThreadSilabsLitIcdNoSupervisionRestartTest`,
+`AndroidBleThreadSilabsLockRfRssiTest`, `AndroidBleThreadSilabsLockBusyTest`,
+and `AndroidBleThreadSilabsLockPersistSubTest`) need:
 
 -   KVM hardware acceleration (`/dev/kvm`)
 -   an Android SDK with a `Pixel_6_API_34` AVD (`ANDROID_HOME`,
@@ -75,6 +81,9 @@ The Android emulator tests (`AndroidBleWiFiMobileDeviceTest`,
 -   the APKs built by `scripts/build/build_examples.py` for the
     `android-x64-chip-tool`, `android-x64-tv-server` and
     `android-x64-tv-casting-app` targets
+-   for the Silabs suites: ARM32 Silabs binaries and `pty_bridge_linux` built
+    via `scripts/build/gn_gen_cirque_silabs_arm32.sh`, a static `qemu-arm`
+    binary at `out/host_libs/qemu-arm`, and `tshark` in `PATH`
 
 They are not part of `run_all_tests`. Run them with:
 
@@ -82,11 +91,18 @@ They are not part of `run_all_tests`. Run them with:
 scripts/tests/cirque_tests.sh run_android_tests
 ```
 
-or one at a time:
+or split into shards across CI workers / one at a time:
 
 ```bash
+scripts/tests/cirque_tests.sh run_android_tests --shard 1/3
 scripts/tests/cirque_tests.sh run_test AndroidBleWiFiMobileDeviceTest
 ```
+
+`AndroidBleThreadSilabsLockRfRssiTest` commissions the Silabs lock app over BLE
+and Thread from Android CHIPTool and checks the SINR, LQI, and drop statistics
+reported by the Cirque RF simulator under `ideal` and
+`regime_c_cochannel_interference` (zero drops under `ideal`, lower SINR and LQI
+and more drops under `regime_c`).
 
 ## Run specific test
 
