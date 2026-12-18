@@ -382,7 +382,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
             try:
                 raw = self.query_api(
                     'device_cmd',
-                    [self.home_id, dev_id, f'sh -c "{cmd} 2>&1"'],
+                    [self.home_id, dev_id, f'sh -c {shlex.quote(f"{cmd} 2>&1")}'],
                     binary=True,
                     timeout=per_cmd_timeout,
                     deadline=deadline,

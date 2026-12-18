@@ -291,6 +291,10 @@ _available_devices = [
     "THERMOSTAT",
   ],
   [
+    "thermostat-controller",
+    "THERMOSTAT_CONTROLLER",
+  ],
+  [
     "thread-border-router",
     "THREAD_BORDER_ROUTER",
   ],
