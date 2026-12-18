@@ -221,7 +221,7 @@ class TC_DEM_2_1(MatterTestCommissionedDevice, DEMTestBase):
             log.info("OptOutState is %s:%s", opt_out_state.name, opt_out_state)
             asserts.assert_is_instance(opt_out_state, Clusters.DeviceEnergyManagement.Enums.OptOutStateEnum)
             asserts.assert_not_equal(opt_out_state, Clusters.DeviceEnergyManagement.Enums.OptOutStateEnum.kUnknownEnumValue,
-                                     "OptOutState has an unknown Cause value.")
+                                     "OptOutState has an unknown value.")
 
         self.step("11")
         if Clusters.DeviceEnergyManagement.Bitmaps.Feature.kPowerRangeAdjustment & feature_map:
