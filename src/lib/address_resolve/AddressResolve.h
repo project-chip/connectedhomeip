@@ -105,6 +105,7 @@ public:
     const PeerId & GetPeerId() const { return mPeerId; }
     System::Clock::Milliseconds32 GetMinLookupTime() const { return mMinLookupTimeMs; }
     System::Clock::Milliseconds32 GetMaxLookupTime() const { return mMaxLookupTimeMs; }
+    System::Clock::Milliseconds32 GetRestartLookupTime() const { return mRestartLookupTimeMs; }
 
     /// The minimum lookup time is how much to wait for additional DNSSD
     /// queries even if a reply has already been received or to allow for
@@ -142,6 +143,19 @@ public:
         return *this;
     }
 
+    /// The restart lookup time is how long to wait for a first address before
+    /// the DNSSD resolution is started again, once. A DNSSD resolve can stall
+    /// without reporting a failure, so this gives the lookup a second chance
+    /// before the maximum lookup time.
+    ///
+    /// A value of 0, or one at or above the maximum lookup time, disables the
+    /// restart.
+    NodeLookupRequest & SetRestartLookupTime(System::Clock::Milliseconds32 value)
+    {
+        mRestartLookupTimeMs = value;
+        return *this;
+    }
+
 private:
     static_assert((CHIP_CONFIG_ADDRESS_RESOLVE_MIN_LOOKUP_TIME_MS) <= (CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS),
                   "AddressResolveMinLookupTime must be equal or less than AddressResolveMaxLookupTime");
@@ -149,12 +163,14 @@ private:
                   "AddressResolveMinLookupTime must be equal or greater than 0");
     static_assert((CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS) < UINT32_MAX,
                   "AddressResolveMaxLookupTime must be less than UINT32_MAX");
-    static constexpr uint32_t kMinLookupTimeMsDefault = CHIP_CONFIG_ADDRESS_RESOLVE_MIN_LOOKUP_TIME_MS;
-    static constexpr uint32_t kMaxLookupTimeMsDefault = CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS;
+    static constexpr uint32_t kMinLookupTimeMsDefault     = CHIP_CONFIG_ADDRESS_RESOLVE_MIN_LOOKUP_TIME_MS;
+    static constexpr uint32_t kMaxLookupTimeMsDefault     = CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS;
+    static constexpr uint32_t kRestartLookupTimeMsDefault = CHIP_CONFIG_ADDRESS_RESOLVE_RESTART_LOOKUP_TIME_MS;
 
     PeerId mPeerId;
     System::Clock::Milliseconds32 mMinLookupTimeMs{ kMinLookupTimeMsDefault };
     System::Clock::Milliseconds32 mMaxLookupTimeMs{ kMaxLookupTimeMsDefault };
+    System::Clock::Milliseconds32 mRestartLookupTimeMs{ kRestartLookupTimeMsDefault };
 };
 
 /// These things are expected to be defined by the implementation header.

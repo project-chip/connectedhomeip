@@ -165,10 +165,28 @@ public:
     /// be triggered for this lookup handle
     System::Clock::Timeout NextEventTimeout(System::Clock::Timestamp now);
 
+    /// Whether the DNSSD resolution for this lookup is due to be started again:
+    /// the restart lookup time has passed with no address found, and it has not
+    /// been restarted yet.
+    bool ShouldRestartResolve(System::Clock::Timestamp now) const;
+
+    /// Records that the DNSSD resolution for this lookup has been started again.
+    void MarkResolveRestarted() { mResolveRestarted = true; }
+
+    /// Whether this lookup holds a DNSSD resolution that it must release (with
+    /// NodeIdResolutionNoLongerNeeded) when it ends.
+    bool HoldsResolve() const { return mHoldsResolve; }
+    void SetHoldsResolve(bool holdsResolve) { mHoldsResolve = holdsResolve; }
+
 private:
+    /// Whether this lookup still has its one restart of the DNSSD resolution ahead of it.
+    bool HasPendingResolveRestart() const;
+
     NodeLookupResults mResults;
     NodeLookupRequest mRequest; // active request to process
     System::Clock::Timestamp mRequestStartTime;
+    bool mResolveRestarted = false;
+    bool mHoldsResolve     = false;
 };
 
 class Resolver : public ::chip::AddressResolve::Resolver, public Dnssd::OperationalResolveDelegate
@@ -194,6 +212,13 @@ private:
 
     /// Timer on lookup node events: min and max search times.
     void HandleTimer();
+
+    /// Starts the DNSSD resolution for the given lookup again if it is due (see
+    /// NodeLookupHandle::ShouldRestartResolve).
+    void RestartResolveIfDue(NodeLookupHandle & handle);
+
+    /// Releases the DNSSD resolution the given lookup holds, if it holds one.
+    void ReleaseResolve(NodeLookupHandle & handle);
 
     /// Sets up a system timer to the next closest timeout on one of the active
     /// lookup operations.

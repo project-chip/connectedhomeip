@@ -1505,6 +1505,21 @@ extern const char CHIP_NON_PRODUCTION_MARKER[];
 #define CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS 45000
 #endif // CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS
 
+/**
+ * @def CHIP_CONFIG_ADDRESS_RESOLVE_RESTART_LOOKUP_TIME_MS
+ *
+ * @brief Time after which an address resolve that has found no address yet
+ *        restarts its DNSSD resolution once, in milliseconds. A DNSSD resolve
+ *        can stall without reporting a failure (for example, after its SRV
+ *        record resolves but no address record follows), and restarting it
+ *        gives the lookup a second chance before the maximum lookup time.
+ *        0, or a value at or above the maximum lookup time, disables the
+ *        restart.
+ */
+#ifndef CHIP_CONFIG_ADDRESS_RESOLVE_RESTART_LOOKUP_TIME_MS
+#define CHIP_CONFIG_ADDRESS_RESOLVE_RESTART_LOOKUP_TIME_MS 15000
+#endif // CHIP_CONFIG_ADDRESS_RESOLVE_RESTART_LOOKUP_TIME_MS
+
 /*
  * @def CHIP_CONFIG_NETWORK_COMMISSIONING_DEBUG_TEXT_BUFFER_SIZE
  *
