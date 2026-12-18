@@ -75,14 +75,14 @@ public:
 
     /**
      * @brief Get the source to report in SetpointChangeSource for the setpoint change currently being applied.
-     *        Called whenever one of the operational setpoints (Occupied/UnoccupiedHeating/CoolingSetpoint) changes.
-     *        The default implementation always reports Manual, since the cluster itself has no autonomous
-     *        mechanism (e.g. schedule application) that changes setpoints on its own; a delegate driving setpoints
-     *        from such a mechanism should override this to report the appropriate source.
+     *        Called whenever OccupiedHeatingSetpoint or OccupiedCoolingSetpoint changes through an attribute write
+     *        or a SetpointRaiseLower command.
+     *        The default implementation reports External, because both are initiated by a remote client. A delegate
+     *        that applies changes from its local UI (Manual) or a schedule (Schedule) should override this.
      *
      * @return The SetpointChangeSourceEnum value to report.
      */
-    virtual SetpointChangeSourceEnum GetSetpointChangeSource() { return SetpointChangeSourceEnum::kManual; }
+    virtual SetpointChangeSourceEnum GetSetpointChangeSource() { return SetpointChangeSourceEnum::kExternal; }
 };
 
 } // namespace Thermostat

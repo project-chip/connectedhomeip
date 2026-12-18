@@ -85,6 +85,8 @@ void ThermostatSetpointsBase::GenerateSetpointEvent(AttributeId attributeId, tem
     case UnoccupiedCoolingSetpoint::Id:
         mCluster.GenerateSetpointChangeEvent(SystemModeEnum::kCool, BitMask<OccupancyBitmap>(), MakeOptional(oldTemp), newTemp);
         break;
+    default:
+        break;
     }
 }
 
@@ -118,10 +120,6 @@ void ThermostatSetpointsBase::UpdateSetpointChangeAttributes(const Setpoints & o
                                                              bool initiatedByOperationalSetpointWrite,
                                                              std::optional<AttributeId> initiatingAttributeId)
 {
-    // A setpoint *limit* write (or a deadband adjustment) can indirectly clamp an operational setpoint via
-    // Setpoints::Fix(), which would otherwise show up in `changedAttributes` exactly like a direct write. Only a
-    // direct write to (or SetpointRaiseLower command targeting) an operational setpoint counts as a setpoint
-    // change for tracking purposes.
     if (!initiatedByOperationalSetpointWrite)
     {
         return;
@@ -134,46 +132,26 @@ void ThermostatSetpointsBase::UpdateSetpointChangeAttributes(const Setpoints & o
         return;
     }
 
-    const Setpoint * oldOperationalSetpoints[] = { &oldSetpoints.occupiedRange.heating, &oldSetpoints.occupiedRange.cooling,
-                                                   &oldSetpoints.unoccupiedRange.heating, &oldSetpoints.unoccupiedRange.cooling };
-    const Setpoint * newOperationalSetpoints[] = { &newSetpoints.occupiedRange.heating, &newSetpoints.occupiedRange.cooling,
-                                                   &newSetpoints.unoccupiedRange.heating, &newSetpoints.unoccupiedRange.cooling };
+    // The spec defines the SetpointChange* attributes against the occupied setpoints only.
+    const Setpoint * oldTrackedSetpoints[] = { &oldSetpoints.occupiedRange.heating, &oldSetpoints.occupiedRange.cooling };
+    const Setpoint * newTrackedSetpoints[] = { &newSetpoints.occupiedRange.heating, &newSetpoints.occupiedRange.cooling };
 
     const Setpoint * changedOldSetpoint = nullptr;
     const Setpoint * changedNewSetpoint = nullptr;
-    if (initiatingAttributeId.has_value())
+    for (size_t i = 0; i < MATTER_ARRAY_SIZE(newTrackedSetpoints); ++i)
     {
-        // A single operational setpoint was directly targeted by this operation. `changedAttributes` may also
-        // contain a second operational setpoint that was merely cascaded into by Setpoints::Fix() (e.g. an
-        // auto-mode deadband adjustment triggered by this write) - that cascade must not shadow the setpoint the
-        // caller actually asked to change.
-        for (size_t i = 0; i < MATTER_ARRAY_SIZE(newOperationalSetpoints); ++i)
+        AttributeId id = newTrackedSetpoints[i]->AttributeId();
+        // Without an initiating attribute (SetpointRaiseLower kBoth), report the first changed setpoint rather than
+        // a sum of deltas, which could cancel out or double-count.
+        if (initiatingAttributeId.has_value() && *initiatingAttributeId != id)
         {
-            if (newOperationalSetpoints[i]->AttributeId() == *initiatingAttributeId)
-            {
-                if (changedAttributes.Has(*initiatingAttributeId))
-                {
-                    changedOldSetpoint = oldOperationalSetpoints[i];
-                    changedNewSetpoint = newOperationalSetpoints[i];
-                }
-                break;
-            }
+            continue;
         }
-    }
-    else
-    {
-        // More than one operational setpoint was intentionally targeted by the same operation (a SetpointRaiseLower
-        // command with mode kBoth). Report the delta of the first one, in a fixed order. Summing signed deltas
-        // across multiple setpoints could cancel out (opposite-direction changes) or double-count (same-direction
-        // changes), either of which would misrepresent how much the setpoint actually moved.
-        for (size_t i = 0; i < MATTER_ARRAY_SIZE(newOperationalSetpoints); ++i)
+        if (changedAttributes.Has(id) && oldTrackedSetpoints[i]->Temperature() != newTrackedSetpoints[i]->Temperature())
         {
-            if (changedAttributes.Has(newOperationalSetpoints[i]->AttributeId()))
-            {
-                changedOldSetpoint = oldOperationalSetpoints[i];
-                changedNewSetpoint = newOperationalSetpoints[i];
-                break;
-            }
+            changedOldSetpoint = oldTrackedSetpoints[i];
+            changedNewSetpoint = newTrackedSetpoints[i];
+            break;
         }
     }
 
@@ -199,15 +177,19 @@ void ThermostatSetpointsBase::UpdateSetpointChangeAttributes(const Setpoints & o
 
     if (optionalAttributes.SetpointChangeSourceTimestamp)
     {
-        uint32_t matterEpochS;
-        if (System::Clock::GetClock_MatterEpochS(matterEpochS) == CHIP_NO_ERROR)
+        // Without a valid time, report 0 (unknown) so the timestamp never describes an earlier change than
+        // SetpointChangeSource and SetpointChangeAmount.
+        uint32_t matterEpochS = 0;
+        CHIP_ERROR err        = System::Clock::GetClock_MatterEpochS(matterEpochS);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Zcl, "No current time for SetpointChangeSourceTimestamp, reporting 0: %" CHIP_ERROR_FORMAT, err.Format());
+            matterEpochS = 0;
+        }
+        if (mSetpointChangeSourceTimestamp != matterEpochS)
         {
             mSetpointChangeSourceTimestamp = matterEpochS;
             mCluster.NotifyAttributeChanged(Attributes::SetpointChangeSourceTimestamp::Id);
-        }
-        else
-        {
-            ChipLogError(Zcl, "Failed to read the current time while updating SetpointChangeSourceTimestamp; leaving it stale");
         }
     }
 }

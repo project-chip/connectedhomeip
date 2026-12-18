@@ -205,12 +205,12 @@ chip-tool-x86-64 thermostat read active-preset-handle <nodeID> 1 | grep TOO
 ### SetpointChange Tracking
 
 `SetpointChangeSource`, `SetpointChangeAmount` and
-`SetpointChangeSourceTimestamp` are updated whenever one of the operational
-setpoints (`OccupiedCoolingSetpoint`, `OccupiedHeatingSetpoint`,
-`UnoccupiedCoolingSetpoint`, `UnoccupiedHeatingSetpoint`) changes value. Writes
-to the absolute/user setpoint limits do not update these attributes. This
-example app's delegate doesn't override `GetSetpointChangeSource()`, so
-`SetpointChangeSource` always reads back `Manual` (0).
+`SetpointChangeSourceTimestamp` are updated whenever `OccupiedCoolingSetpoint`
+or `OccupiedHeatingSetpoint` changes value through an attribute write or a
+`SetpointRaiseLower` command. Changes to the unoccupied setpoints and writes to
+the absolute/user setpoint limits do not update these attributes. This example
+app's delegate doesn't override `GetSetpointChangeSource()`, so
+`SetpointChangeSource` reads back `External` (2) after a change.
 
 #### Write a setpoint to trigger a tracked change
 
@@ -232,7 +232,7 @@ chip-tool-x86-64 thermostat read setpoint-change-source <nodeID> 1 | grep TOO
 [1758995390.511] [4662:4664] [TOO] Sending ReadAttribute to:
 [1758995390.511] [4662:4664] [TOO]      cluster 0x0000_0201, attribute: 0x0000_0030, endpoint 1
 [1758995390.519] [4662:4664] [TOO] Endpoint: 1 Cluster: 0x0000_0201 Attribute 0x0000_0030 DataVersion: 1113257474
-[1758995390.519] [4662:4664] [TOO]   SetpointChangeSource: 0
+[1758995390.519] [4662:4664] [TOO]   SetpointChangeSource: 2
 ```
 
 #### Read SetpointChangeAmount
@@ -250,8 +250,8 @@ chip-tool-x86-64 thermostat read setpoint-change-amount <nodeID> 1 | grep TOO
 
 #### Read SetpointChangeSourceTimestamp
 
-`epoch_s` timestamp of the write; requires Matter time to be synchronized, or
-this attribute won't have been updated:
+`epoch_s` timestamp of the write. If Matter time is not synchronized, the
+attribute is set to 0:
 
 ```shell
 chip-tool-x86-64 thermostat read setpoint-change-source-timestamp <nodeID> 1 | grep TOO

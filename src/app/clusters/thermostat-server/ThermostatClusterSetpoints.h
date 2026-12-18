@@ -307,6 +307,11 @@ public:
             if (auto status = mHeating.SaveSetpoints(currentSetpoints, setpoints, changedAttributes);
                 status != Protocols::InteractionModel::Status::Success)
             {
+                // The cooling setpoints are already saved at this point, so their change is still reported.
+                SetpointAttributes savedAttributes = changedAttributes;
+                savedAttributes.Clear(Attributes::OccupiedHeatingSetpoint::Id);
+                UpdateSetpointChangeAttributes(currentSetpoints, setpoints, savedAttributes, initiatedByOperationalSetpointWrite,
+                                               initiatingAttributeId);
                 return status.GetStatusCode().GetStatus();
             }
         }

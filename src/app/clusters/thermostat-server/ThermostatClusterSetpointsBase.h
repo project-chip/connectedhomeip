@@ -75,8 +75,9 @@ protected:
 
     /**
      * @brief Updates the SetpointChangeSource, SetpointChangeAmount and SetpointChangeSourceTimestamp attributes
-     *        whenever one of the operational setpoints (Occupied/UnoccupiedHeating/CoolingSetpoint) changes value.
-     *        Each attribute is only computed and reported if its corresponding OptionalAttributes flag is set.
+     *        whenever OccupiedHeatingSetpoint or OccupiedCoolingSetpoint changes value. Each attribute is only
+     *        computed and reported if its corresponding OptionalAttributes flag is set.
+     *        SetpointChangeSourceTimestamp is set to 0 when the current time is unknown.
      *
      * @param[in] oldSetpoints The setpoints prior to the change being applied.
      * @param[in] newSetpoints The setpoints after the change has been applied.

@@ -94,7 +94,7 @@ TEST_F(ThermostatTestFixture, TestOperationalSetpointWriteUpdatesTrackingAttribu
 
     // Mock the clock to a known synced real time. Some platforms (e.g. Zephyr's native_sim) start with an
     // unsynced clock by default, which would otherwise make GetClock_MatterEpochS() fail and this test flaky
-    // across platforms; see TestUnsyncedClockLeavesTimestampStaleButStillUpdatesSourceAndAmount for that case.
+    // across platforms; see TestUnsyncedClockResetsTimestampToZero for that case.
     System::Clock::Internal::RAIIMockClock mockClock;
     ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kMockUnixTimeMicroseconds)), CHIP_NO_ERROR);
 
@@ -111,9 +111,10 @@ TEST_F(ThermostatTestFixture, TestOperationalSetpointWriteUpdatesTrackingAttribu
     EXPECT_TRUE(tester.IsAttributeDirty(SetpointChangeAmount::Id));
     EXPECT_TRUE(tester.IsAttributeDirty(SetpointChangeSourceTimestamp::Id));
 
-    SetpointChangeSourceEnum source = SetpointChangeSourceEnum::kExternal;
+    // An attribute write comes from a remote client, so the default delegate reports External.
+    SetpointChangeSourceEnum source = SetpointChangeSourceEnum::kManual;
     EXPECT_EQ(tester.ReadAttribute(SetpointChangeSource::Id, source), Status::Success);
-    EXPECT_EQ(source, SetpointChangeSourceEnum::kManual);
+    EXPECT_EQ(source, SetpointChangeSourceEnum::kExternal);
 
     DataModel::Nullable<int16_t> amount;
     EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
@@ -354,13 +355,12 @@ TEST_F(ThermostatTestFixture, TestSetpointChangeSourceTimestampMatchesCurrentTim
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
-TEST_F(ThermostatTestFixture, TestUnsyncedClockLeavesTimestampStaleButStillUpdatesSourceAndAmount)
+TEST_F(ThermostatTestFixture, TestUnsyncedClockResetsTimestampToZero)
 {
     EnableAllSetpointChangeAttributes(mOptionalAttributes);
 
-    // A mock clock that is never given a real time simulates a device that hasn't completed time sync yet
-    // (GetClock_MatterEpochS() fails in that state).
     System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kMockUnixTimeMicroseconds)), CHIP_NO_ERROR);
 
     BitFlags<Feature> features(Feature::kHeating, Feature::kCooling);
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate);
@@ -369,16 +369,77 @@ TEST_F(ThermostatTestFixture, TestUnsyncedClockLeavesTimestampStaleButStillUpdat
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
 
     EXPECT_EQ(tester.WriteAttribute(OccupiedHeatingSetpoint::Id, static_cast<temperature>(2100)), Status::Success);
+    uint32_t timestamp = 0;
+    EXPECT_EQ(tester.ReadAttribute(SetpointChangeSourceTimestamp::Id, timestamp), Status::Success);
+    EXPECT_NE(timestamp, 0u);
 
-    // Source and Amount are independent of the clock and still update...
+    // A real time of 0 cannot be converted to a Matter epoch time, so GetClock_MatterEpochS() fails, as it does
+    // on a device that has not completed time sync. The timestamp of the previous change must not be kept.
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(0)), CHIP_NO_ERROR);
+    tester.GetDirtyList().clear();
+
+    EXPECT_EQ(tester.WriteAttribute(OccupiedHeatingSetpoint::Id, static_cast<temperature>(2200)), Status::Success);
+
     EXPECT_TRUE(tester.IsAttributeDirty(SetpointChangeSource::Id));
     EXPECT_TRUE(tester.IsAttributeDirty(SetpointChangeAmount::Id));
-    // ...but the timestamp is left at its default/stale value and is not reported as changed.
-    EXPECT_FALSE(tester.IsAttributeDirty(SetpointChangeSourceTimestamp::Id));
+    EXPECT_TRUE(tester.IsAttributeDirty(SetpointChangeSourceTimestamp::Id));
 
-    uint32_t timestamp = 1;
+    timestamp = 1;
     EXPECT_EQ(tester.ReadAttribute(SetpointChangeSourceTimestamp::Id, timestamp), Status::Success);
     EXPECT_EQ(timestamp, 0u);
+
+    DataModel::Nullable<int16_t> amount;
+    EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
+    ASSERT_FALSE(amount.IsNull());
+    EXPECT_EQ(amount.Value(), 100);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestUnoccupiedSetpointWriteDoesNotUpdateTrackingAttributes)
+{
+    EnableAllSetpointChangeAttributes(mOptionalAttributes);
+
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kOccupancy);
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    // The spec defines SetpointChangeSource and SetpointChangeAmount against OccupiedHeatingSetpoint and
+    // OccupiedCoolingSetpoint only, so a change to an unoccupied setpoint is not tracked.
+    EXPECT_EQ(tester.WriteAttribute(UnoccupiedHeatingSetpoint::Id, static_cast<temperature>(1700)), Status::Success);
+    EXPECT_EQ(mHeatingDelegate.mUnoccupiedHeatingSetpoint, 1700);
+
+    EXPECT_FALSE(tester.IsAttributeDirty(SetpointChangeSource::Id));
+    EXPECT_FALSE(tester.IsAttributeDirty(SetpointChangeAmount::Id));
+    EXPECT_FALSE(tester.IsAttributeDirty(SetpointChangeSourceTimestamp::Id));
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestHeatingSaveFailureStillReportsSavedCoolingChange)
+{
+    EnableAllSetpointChangeAttributes(mOptionalAttributes);
+    mHeatingDelegate.mSetOccupiedHeatingStatus = Status::Failure;
+
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kAutoMode);
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mAutoDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    // As in TestDirectWriteCascadeReportsInitiatingSetpointDelta, this write also moves OccupiedHeatingSetpoint to
+    // keep the deadband. Cooling is saved before heating, so the cooling change is applied even though saving
+    // heating fails, and it must still be reported.
+    EXPECT_NE(tester.WriteAttribute(OccupiedCoolingSetpoint::Id, static_cast<temperature>(2050)), Status::Success);
+    EXPECT_EQ(mCoolingDelegate.mOccupiedCoolingSetpoint, 2050);
+
+    DataModel::Nullable<int16_t> amount;
+    EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
+    ASSERT_FALSE(amount.IsNull());
+    EXPECT_EQ(amount.Value(), -550);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
