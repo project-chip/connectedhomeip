@@ -894,7 +894,7 @@ TEST_F(TestBindingHandlerWithManager, MovingTrackedHandleTransfersPendingCaseReq
     ASSERT_TRUE(source.IsInProgress());
 
     destination = std::move(source);
-    EXPECT_FALSE(source.IsInProgress());
+    EXPECT_FALSE(source.IsInProgress()); // NOLINT(bugprone-use-after-move)
     ASSERT_TRUE(destination.IsInProgress());
 
     EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
