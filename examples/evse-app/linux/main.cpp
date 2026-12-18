@@ -94,7 +94,7 @@ static uint32_t ParseNumber(const char * pString)
 void ApplicationInit()
 {
     ChipLogDetail(AppServer, "EVSE App: ApplicationInit()");
-    SuccessOrDie(IdentifyInit());
+    SuccessOrDie(IdentifyInit(true));
     EvseApplicationInit();
 }
 

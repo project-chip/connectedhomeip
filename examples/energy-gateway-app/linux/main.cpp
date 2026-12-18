@@ -18,6 +18,7 @@
 
 #include <AppMain.h>
 #include <EnergyGatewayAppCommonMain.h>
+#include <Identify.h>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/util/endpoint-config-api.h>
 #include <lib/support/BitMask.h>
@@ -38,9 +39,15 @@ static chip::ArgParser::OptionSet sCmdLineOptions = { EnergyGatewayAppOptionHand
                                                       "PROGRAM OPTIONS",             // help group
                                                       "\n" };
 
+EndpointId GetIdentifyEndpointId()
+{
+    return 1;
+}
+
 void ApplicationInit()
 {
     ChipLogDetail(AppServer, "Energy Gateway App: ApplicationInit()");
+    SuccessOrDie(IdentifyInit(true));
 
     // If we are emulating Electrical Energy Tariff device type then call this
     // TODO consider how other clusters / endpoints should be used in this example app
