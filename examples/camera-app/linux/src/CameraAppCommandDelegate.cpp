@@ -157,9 +157,9 @@ void CameraAppCommandHandler::OnAmbientContextTriggeredHandler(uint8_t namespace
     mCameraDevice->HandleSimulatedAmbientContextTriggeredEvent(namespaceId, tagId, zoneIds, identifiedContextId);
 }
 
-static AvAnalysis::Structs::TrackedContext::Type ParseTrackedContext(const Json::Value & ctxVal)
+static AvAnalysis::Structs::TrackedContextStruct::Type ParseTrackedContext(const Json::Value & ctxVal)
 {
-    AvAnalysis::Structs::TrackedContext::Type tc;
+    AvAnalysis::Structs::TrackedContextStruct::Type tc;
     if (ctxVal.isMember("NamespaceId") || ctxVal.isMember("namespaceID"))
     {
         const auto & ns = ctxVal.isMember("NamespaceId") ? ctxVal["NamespaceId"] : ctxVal["namespaceID"];
@@ -315,8 +315,8 @@ void CameraAppCommandHandler::OnAvAnalysisPerceivedContextHandler()
 {
     VerifyOrReturn(mCameraDevice != nullptr);
 
-    std::vector<AvAnalysis::Structs::TrackedContext::Type> newContexts;
-    std::vector<AvAnalysis::Structs::TrackedContext::Type> expiredContexts;
+    std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> newContexts;
+    std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> expiredContexts;
 
     if (mJsonValue.isMember("NewContexts") && mJsonValue["NewContexts"].isArray())
     {
