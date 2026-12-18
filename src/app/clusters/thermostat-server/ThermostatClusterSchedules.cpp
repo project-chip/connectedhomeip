@@ -65,6 +65,15 @@ bool IsValidScheduleEntry(const ScheduleStructWithOwnedMembers & schedule)
     }
 }
 
+bool NullableHandlesMatch(const DataModel::Nullable<ByteSpan> & handle, const DataModel::Nullable<ByteSpan> & handleToMatch)
+{
+    if (handle.IsNull() || handleToMatch.IsNull())
+    {
+        return handle.IsNull() && handleToMatch.IsNull();
+    }
+    return handle.Value().data_equal(handleToMatch.Value());
+}
+
 /**
  * @brief Checks if the schedule is built-in
  *
@@ -784,6 +793,11 @@ Status ThermostatSchedules::SetActiveSchedule(DataModel::Nullable<ByteSpan> sche
     {
         ChipLogError(Zcl, "Failed to set ActiveScheduleHandle with error %" CHIP_ERROR_FORMAT, err.Format());
         return StatusIB(err).mStatus;
+    }
+
+    if (NullableHandlesMatch(oldScheduleHandle.Value(), scheduleHandle))
+    {
+        return Status::Success;
     }
 
     mCluster.NotifyAttributeChanged(ActiveScheduleHandle::Id);
