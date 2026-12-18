@@ -166,6 +166,7 @@ TEST(TestAttributeValueEncoder, TestEncodeErrorReportsFailedEncode)
         CHIP_ERROR err = test.encoder.Encode(Clusters::OnOff::StartUpOnOffEnum::kUnknownEnumValue);
         EXPECT_EQ(err, CHIP_IM_GLOBAL_STATUS(ConstraintError));
         EXPECT_EQ(test.encoder.EncodeError(), err);
+        EXPECT_TRUE(test.encoder.TriedEncode());
     }
 #endif // !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
     {

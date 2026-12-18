@@ -169,6 +169,7 @@ public:
         using UnderlyingType = std::remove_cv_t<std::remove_reference_t<decltype(to_underlying(aArg))>>;
         static_assert(!std::is_same_v<UnderlyingType, T>, "Encode will call itself recursively");
 
+        mTriedEncode   = true;
         CHIP_ERROR err = CheckEnumValueEncodable(aArg);
         VerifyOrReturnError(err == CHIP_NO_ERROR, RecordEncodeResult(err));
 
