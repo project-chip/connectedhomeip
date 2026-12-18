@@ -31,6 +31,7 @@
 
 #include <cassert>
 
+#include <openthread/child_supervision.h>
 #include <openthread/dataset.h>
 #include <openthread/joiner.h>
 #include <openthread/link.h>
@@ -883,6 +884,13 @@ CHIP_ERROR GenericThreadStackManagerImpl_OpenThread<ImplClass>::ConfigureThreadS
         VerifyOrExit(otErr == OT_ERROR_NONE, err = MapOpenThreadError(otErr));
     }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_THREAD_MDNS
+
+#if !CHIP_DEVICE_CONFIG_THREAD_FTD
+    otChildSupervisionSetCheckTimeout(otInst, CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_CHECK_TIMEOUT_S);
+#if OPENTHREAD_API_VERSION >= 308
+    otChildSupervisionSetInterval(otInst, CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_INTERVAL_S);
+#endif // OPENTHREAD_API_VERSION >= 308
+#endif // !CHIP_DEVICE_CONFIG_THREAD_FTD
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD_AUTOSTART
     // If the Thread stack has been provisioned, but is not currently enabled, enable it now.

@@ -711,6 +711,10 @@ template("efr32_sdk") {
         "SL_TRANSPORT_ACTIVE_INTERVAL=${sl_transport_active_interval_ms}",
       ]
 
+      if (chip_enable_icd_lit) {
+        defines += [ "SL_ICD_LIT_ENABLED=1" ]
+      }
+
       if (defined(invoker.chip_enable_thread) && invoker.chip_enable_thread) {
         if (enable_synchronized_sed) {
           defines += [
