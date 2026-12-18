@@ -15,8 +15,8 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-#include "AppConfig.h"
 #include "uart.h"
+#include "AppConfig.h"
 #ifdef ENABLE_CHIP_SHELL
 #include "shell/MatterShell.h" // nogncheck
 #endif
@@ -175,7 +175,7 @@ static osThreadId_t sUartTaskHandle;
 // formatAndSendLog keeps a ~BUF-sized scratch buffer on the UART task stack.
 constexpr uint32_t kUartTaskSize = 768 + SL_MATTER_UART_TX_BUF_SIZE;
 #else
-constexpr uint32_t kUartTaskSize = 768;
+constexpr uint32_t kUartTaskSize              = 768;
 #endif
 static uint8_t uartStack[kUartTaskSize];
 static osThread_t sUartTaskControlBlock;
@@ -189,9 +189,9 @@ constexpr osThreadAttr_t kUartTaskAttr = {
 #if defined(SLI_SI91X_MCU_INTERFACE) && SLI_SI91X_MCU_INTERFACE
     .priority = osPriorityBelowNormal, // for SOC, must be below Matter Task priority
 #else
-    .priority = osPriorityRealtime6, // Must be above Matter Task priority
-#endif // SLI_SI91X_MCU_INTERFACE
-};     // Must be above Matter Task priority
+                 .priority = osPriorityRealtime6, // Must be above Matter Task priority
+#endif                               // SLI_SI91X_MCU_INTERFACE
+};                                   // Must be above Matter Task priority
 static uint32_t sMissedLogCount = 0; // Count of logs that were not sent to the UART due to queue full
 
 namespace SilabsCoreLogs = chip::Logging::Platform;
