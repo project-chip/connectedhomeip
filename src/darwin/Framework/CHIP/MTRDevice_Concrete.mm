@@ -1570,6 +1570,76 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _changeState:MTRDeviceStateUnreachable];
 }
 
+// Returns @YES if the cached Networks attributes of this device's NetworkCommissioning clusters
+// show a connected network only on Thread interfaces, @NO if only on other interfaces, and nil if
+// they show neither or both, or if the device does not have both a Thread and a non-Thread
+// NetworkCommissioning cluster.
+- (nullable NSNumber *)_connectedNetworkInterfaceUsesThread
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    NSMutableArray<NSNumber *> * threadEndpoints = [NSMutableArray array];
+    NSMutableArray<NSNumber *> * otherEndpoints = [NSMutableArray array];
+    for (NSNumber * endpoint in [self _endpointList]) {
+        MTRClusterPath * clusterPath = [MTRClusterPath clusterPathWithEndpointID:endpoint clusterID:@(MTRClusterIDTypeNetworkCommissioningID)];
+        NSNumber * featureMap = [self _clusterDataForPath:clusterPath].attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey];
+        if (![featureMap isKindOfClass:NSNumber.class]) {
+            continue;
+        }
+        if ((featureMap.unsignedLongLongValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0) {
+            [threadEndpoints addObject:endpoint];
+        } else {
+            [otherEndpoints addObject:endpoint];
+        }
+    }
+
+    // A device with only one kind of interface: the root endpoint's FeatureMap already decides.
+    if (threadEndpoints.count == 0 || otherEndpoints.count == 0) {
+        return nil;
+    }
+
+    BOOL threadConnected = [self _hasConnectedNetworkOnNetworkCommissioningEndpoints:threadEndpoints];
+    BOOL otherConnected = [self _hasConnectedNetworkOnNetworkCommissioningEndpoints:otherEndpoints];
+    if (threadConnected == otherConnected) {
+        return nil;
+    }
+    return @(threadConnected);
+}
+
+// Whether the cached Networks attribute of the NetworkCommissioning cluster on any of these
+// endpoints lists a connected network.
+- (BOOL)_hasConnectedNetworkOnNetworkCommissioningEndpoints:(NSArray<NSNumber *> *)endpoints
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    for (NSNumber * endpoint in endpoints) {
+        auto * networksPath = [MTRAttributePath attributePathWithEndpointID:endpoint
+                                                                  clusterID:@(MTRClusterIDTypeNetworkCommissioningID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterNetworkCommissioningAttributeNetworksID)];
+        MTRDeviceDataValueDictionary networksValue = [self _cachedAttributeValueForPath:networksPath];
+        if (networksValue == nil) {
+            continue;
+        }
+
+        auto * networksReport = [[MTRAttributeReport alloc] initWithResponseValue:@{
+            MTRAttributePathKey : networksPath,
+            MTRDataKey : networksValue,
+        }
+                                                                            error:nil];
+        if (![networksReport.value isKindOfClass:NSArray.class]) {
+            continue;
+        }
+
+        for (id network in networksReport.value) {
+            if ([network isKindOfClass:MTRNetworkCommissioningClusterNetworkInfoStruct.class]
+                && [static_cast<MTRNetworkCommissioningClusterNetworkInfoStruct *>(network).connected boolValue]) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
 - (BOOL)deviceUsesThread
 {
     std::lock_guard lock(_lock);
@@ -1578,8 +1648,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
 // This method is used for signaling whether to use the subscription pool. This functions as
 // a heuristic for whether to throttle subscriptions to the device via a pool of subscriptions.
-// If products appear that have both Thread and Wifi enabled but are primarily on wifi, this
-// method will need to be updated to reflect that.
+// For a device with both Thread and Wi-Fi interfaces, the cached Networks attributes say which one
+// is in use.
 - (BOOL)_deviceUsesThread
 {
     os_unfair_lock_assert_owner(&self->_lock);
@@ -1609,6 +1679,14 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     }
 
     uint32_t networkCommissioningClusterFeatureMapValue = static_cast<uint32_t>(networkCommissioningClusterFeatureMapValueNumber.unsignedLongValue);
+
+    // A device with more than one network interface has a NetworkCommissioning cluster for each,
+    // and the root endpoint's one only says which interface is primary. When the cached Networks
+    // attributes say which interface is connected, that decides.
+    NSNumber * connectedInterfaceUsesThread = [self _connectedNetworkInterfaceUsesThread];
+    if (connectedInterfaceUsesThread != nil) {
+        return connectedInterfaceUsesThread.boolValue;
+    }
 
     return (networkCommissioningClusterFeatureMapValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0 ? YES : NO;
 }
