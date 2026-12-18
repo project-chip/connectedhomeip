@@ -40,6 +40,9 @@ import("${silabs_common_plat_dir}/args.gni")
 assert(!(chip_enable_wifi && chip_enable_thread))
 assert(!(use_SiWx917 && chip_enable_thread))
 
+enable_uart = chip_enable_pw_rpc || chip_build_libshell ||
+              enable_openthread_cli || sl_uart_log_output
+
 config("chip_examples_project_config") {
   include_dirs = [ "project_include" ]
 
@@ -105,6 +108,10 @@ config("efr32-common-config") {
     defines += [ "SL_MATTER_USE_CODE_DRIVEN_DATA_MODEL=0" ]
   }
 
+  if (enable_uart) {
+    defines += [ "SL_MATTER_UART_TX_BUF_SIZE=${sl_matter_uart_tx_buf_size}" ]
+  }
+
   ldflags = [ "-fno-lto" ]
   if (!is_clang) {
     ldflags += [ "-Wl,--no-warn-rwx-segment" ]
@@ -156,8 +163,7 @@ source_set("efr32-common") {
     "${silabs_common_plat_dir}/syscalls_stubs.cpp",
   ]
 
-  if (chip_enable_pw_rpc || chip_build_libshell || enable_openthread_cli ||
-      sl_uart_log_output) {
+  if (enable_uart) {
     sources += [ "${silabs_common_plat_dir}/uart.cpp" ]
   }
 
