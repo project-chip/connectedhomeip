@@ -42,13 +42,17 @@ case "$CIRQUE_CONTAINER_RUNTIME" in
         exit 2
         ;;
 esac
+_cirquetest_trimmed_docker_host="${DOCKER_HOST:-}"
+_cirquetest_trimmed_docker_host="${_cirquetest_trimmed_docker_host#"${_cirquetest_trimmed_docker_host%%[![:space:]]*}"}"
+_cirquetest_trimmed_docker_host="${_cirquetest_trimmed_docker_host%"${_cirquetest_trimmed_docker_host##*[![:space:]]}"}"
 if [[ -z "${CONTAINER_CLI:-}" ]]; then
     if [[ "$CIRQUE_CONTAINER_RUNTIME" = "podman" ]]; then
         CONTAINER_CLI="podman"
     elif [[ "$CIRQUE_CONTAINER_RUNTIME" = "docker" ]]; then
         CONTAINER_CLI="docker"
-    elif [[ "${DOCKER_HOST:-}" == *podman* ]] || { command -v podman >/dev/null 2>&1 && { ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; }; }; then
+    elif [[ "$_cirquetest_trimmed_docker_host" == *[Pp][Oo][Dd][Mm][Aa][Nn]* ]] || { command -v podman >/dev/null 2>&1 && { ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; }; }; then
         CONTAINER_CLI="podman"
+        CIRQUE_CONTAINER_RUNTIME="podman"
     else
         CONTAINER_CLI="docker"
     fi
@@ -57,29 +61,45 @@ elif [[ "$CIRQUE_CONTAINER_RUNTIME" = "auto" && "$(basename "$CONTAINER_CLI")" =
 fi
 export CIRQUE_CONTAINER_RUNTIME CONTAINER_CLI
 
-# Resolve DOCKER_HOST for Podman when unset so docker-py and Flask children
-# connect to the rootless Podman socket without requiring manual exports.
+# Resolve DOCKER_HOST for Podman using the same precedence as Cirque's
+# create_container_client() so CLI commands and docker-py/Flask children
+# always target the same endpoint.
 if [[ "$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman" ]]; then
-    _cirquetest_default_xdg="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    _cirquetest_default_podman_socket="unix://${_cirquetest_default_xdg%/}/podman/podman.sock"
-    if [[ -z "${DOCKER_HOST:-}" ]]; then
-        if [[ -n "${CIRQUE_PODMAN_SOCKET:-}" ]]; then
-            if [[ "$CIRQUE_PODMAN_SOCKET" == *"://"* ]]; then
-                DOCKER_HOST="$CIRQUE_PODMAN_SOCKET"
-            else
-                DOCKER_HOST="unix://$CIRQUE_PODMAN_SOCKET"
-            fi
-        else
-            DOCKER_HOST="$_cirquetest_default_podman_socket"
-        fi
-        export DOCKER_HOST
+    _cirquetest_default_xdg="${XDG_RUNTIME_DIR:-}"
+    _cirquetest_default_xdg="${_cirquetest_default_xdg#"${_cirquetest_default_xdg%%[![:space:]]*}"}"
+    _cirquetest_default_xdg="${_cirquetest_default_xdg%"${_cirquetest_default_xdg##*[![:space:]]}"}"
+    if [[ -z "$_cirquetest_default_xdg" ]]; then
+        _cirquetest_default_xdg="/run/user/$(id -u)"
     fi
+    while [[ "$_cirquetest_default_xdg" != "/" && "$_cirquetest_default_xdg" == */ ]]; do
+        _cirquetest_default_xdg="${_cirquetest_default_xdg%/}"
+    done
+    _cirquetest_default_podman_socket="unix://${_cirquetest_default_xdg%/}/podman/podman.sock"
+
+    _cirquetest_podman_socket="${CIRQUE_PODMAN_SOCKET:-}"
+    _cirquetest_podman_socket="${_cirquetest_podman_socket#"${_cirquetest_podman_socket%%[![:space:]]*}"}"
+    _cirquetest_podman_socket="${_cirquetest_podman_socket%"${_cirquetest_podman_socket##*[![:space:]]}"}"
+
+    if [[ -n "$_cirquetest_podman_socket" ]]; then
+        if [[ "$_cirquetest_podman_socket" == *"://"* ]]; then
+            DOCKER_HOST="$_cirquetest_podman_socket"
+        else
+            DOCKER_HOST="unix://$_cirquetest_podman_socket"
+        fi
+    elif [[ "$_cirquetest_trimmed_docker_host" == *[Pp][Oo][Dd][Mm][Aa][Nn]* ]]; then
+        DOCKER_HOST="$_cirquetest_trimmed_docker_host"
+    else
+        DOCKER_HOST="$_cirquetest_default_podman_socket"
+    fi
+    export DOCKER_HOST
+
     if [[ -z "${CONTAINER_HOST:-}" && "$DOCKER_HOST" != "$_cirquetest_default_podman_socket" ]]; then
         CONTAINER_HOST="$DOCKER_HOST"
         export CONTAINER_HOST
     fi
-    unset _cirquetest_default_xdg _cirquetest_default_podman_socket
+    unset _cirquetest_default_xdg _cirquetest_default_podman_socket _cirquetest_podman_socket
 fi
+unset _cirquetest_trimmed_docker_host
 
 function __cirquetest_subuid_span() {
     local subuid_file="${CIRQUE_SUBUID_FILE:-/etc/subuid}"
