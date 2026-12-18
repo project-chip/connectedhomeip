@@ -803,12 +803,22 @@ CHIP_ERROR ConnectivityManagerImpl::_WiFiPAFPublish(ConnectivityManager::WiFiPAF
     g_variant_builder_add(&builder, "{sv}", "freq_list", freq_array_variant);
     args = g_variant_builder_end(&builder);
     std::lock_guard<std::mutex> lock(mWpaSupplicantMutex);
-    wpa_supplicant_1_interface_call_nanpublish_sync(mWpaSupplicant.iface.get(), args, &publish_id, nullptr, &err.GetReceiver());
+    gboolean published =
+        wpa_supplicant_1_interface_call_nanpublish_sync(mWpaSupplicant.iface.get(), args, &publish_id, nullptr, &err.GetReceiver());
+    VerifyOrReturnError(
+        published, CHIP_ERROR_INTERNAL,
+        ChipLogError(DeviceLayer, "WiFi-PAF: Failed to Publish with Error: %s", err ? err->message : "unknown error"));
 
     ChipLogProgress(DeviceLayer, "WiFi-PAF: publish_id: %u ! ", publish_id);
     WiFiPAFSession sessionInfo  = { .role = WiFiPafRole::kWiFiPafRole_Publisher, .id = publish_id };
     WiFiPAFLayer & WiFiPafLayer = WiFiPAFLayer::GetWiFiPAFLayer();
-    ReturnErrorOnFailure(WiFiPafLayer.AddPafSession(PafInfoAccess::kAccSessionId, sessionInfo));
+    CHIP_ERROR addErr           = WiFiPafLayer.AddPafSession(PafInfoAccess::kAccSessionId, sessionInfo);
+    if (addErr != CHIP_NO_ERROR)
+    {
+        // The caller gets no id for this publish, so nothing else could cancel it before its TTL.
+        LogErrorOnFailure(CancelPublishLocked(publish_id));
+        return addErr;
+    }
     InArgs.publish_id = publish_id;
 
     g_signal_connect(mWpaSupplicant.iface.get(), "nanreplied",
@@ -833,10 +843,15 @@ CHIP_ERROR ConnectivityManagerImpl::_WiFiPAFPublish(ConnectivityManager::WiFiPAF
 
 CHIP_ERROR ConnectivityManagerImpl::_WiFiPAFCancelPublish(uint32_t PublishId)
 {
+    std::lock_guard<std::mutex> lock(mWpaSupplicantMutex);
+    return CancelPublishLocked(PublishId);
+}
+
+CHIP_ERROR ConnectivityManagerImpl::CancelPublishLocked(uint32_t PublishId)
+{
     GAutoPtr<GError> err;
 
     ChipLogProgress(DeviceLayer, "WiFi-PAF: cancel publish_id: %d ! ", PublishId);
-    std::lock_guard<std::mutex> lock(mWpaSupplicantMutex);
 
     VerifyOrReturnError(mWpaSupplicant.iface, CHIP_ERROR_INTERNAL,
                         ChipLogError(DeviceLayer, "WiFi-PAF: Skip D-Bus 'cancel publish' call since wpa_supplicant is not ready"));

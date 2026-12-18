@@ -190,8 +190,7 @@ private:
 
     // aKeepPAFPublish: leave the WiFi-PAF publisher running.  Used by
     // OnSessionEstablished so the PAFTP session that just established PASE
-    // stays alive for post-PASE commissioning traffic.  The publisher is
-    // cancelled instead when the commissioning window closes, or on shutdown.
+    // stays alive for post-PASE commissioning traffic.
     CHIP_ERROR StopAdvertisement(bool aShuttingDown, bool aKeepPAFPublish = false);
 
     // Start a timer that will call HandleCommissioningWindowTimeout, and then
