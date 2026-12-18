@@ -138,6 +138,18 @@ TEST(TestInFlightWiFiJoin, ConnectAfterTheJoinFinishedIsNotAdopted)
     EXPECT_EQ(join.CheckJoinRequest(Bytes(kSsid), Bytes(kCredentials), /* stationJoining = */ true), CHIP_ERROR_BUSY);
 }
 
+// While the station is joining, a request the in-flight join does not match is refused as busy and
+// starts no join.
+TEST(TestInFlightWiFiJoin, RequestWhileJoiningAnotherNetworkIsBusy)
+{
+    InFlightWiFiJoin join;
+    join.OnJoinStarted(Bytes(kSsid), Bytes(kCredentials));
+
+    EXPECT_EQ(join.CheckJoinRequest(Bytes(kOtherSsid), Bytes(kCredentials), /* stationJoining = */ true), CHIP_ERROR_BUSY);
+    EXPECT_EQ(join.CheckJoinRequest(Bytes(kSsid), Bytes(kOldCredentials), /* stationJoining = */ true), CHIP_ERROR_BUSY);
+    EXPECT_FALSE(join.HasPendingConnect());
+}
+
 // With no join in flight, ConnectNetwork starts one and is answered when it starts, as before.
 TEST(TestInFlightWiFiJoin, ConnectWithNoJoinInFlightStartsOne)
 {
