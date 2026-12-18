@@ -42,9 +42,7 @@
         "Test_TC_BDX_1_6",
         "Test_TC_BDX_2_1",
         "Test_TC_BDX_2_2",
-        "Test_TC_BDX_2_3",
-        "Test_TC_BDX_2_4",
-        "Test_TC_BDX_2_5"
+        "Test_TC_BDX_2_3"
     ],
     "bridge": ["Test_TC_BR_1", "Test_TC_BR_2", "Test_TC_BR_3", "Test_TC_BR_4"],
     "DeviceAttestation": [
