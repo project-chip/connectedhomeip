@@ -30,6 +30,70 @@ namespace app {
 namespace Clusters {
 namespace Binding {
 
+SessionRequest::SessionRequest(Delegate & delegate) :
+    mDelegate(delegate), mOnConnected(HandleDeviceConnected, this), mOnFailure(HandleDeviceConnectionFailure, this)
+{}
+
+SessionRequest::~SessionRequest()
+{
+    Cancel();
+}
+
+void SessionRequest::Cancel()
+{
+    if (IsInList())
+    {
+        Remove();
+    }
+    CancelCallbacks();
+}
+
+void SessionRequest::Start(uint8_t bindingEntryId, const TableEntry & binding)
+{
+    VerifyOrDie(!IsInList());
+    mBindingEntryId = bindingEntryId;
+    mBinding        = binding;
+}
+
+void SessionRequest::CancelCallbacks()
+{
+    mOnConnected.Cancel();
+    mOnFailure.Cancel();
+}
+
+void SessionRequest::NotifyReady(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle)
+{
+    VerifyOrReturn(IsInList());
+
+    const TableEntry binding = mBinding;
+    Delegate & delegate      = mDelegate;
+    Cancel();
+    delegate.OnSessionReady(binding, exchangeMgr, sessionHandle);
+}
+
+void SessionRequest::NotifyFailure(CHIP_ERROR error)
+{
+    VerifyOrReturn(IsInList());
+
+    const TableEntry binding = mBinding;
+    Delegate & delegate      = mDelegate;
+    Cancel();
+    delegate.OnSessionFailure(binding, error);
+}
+
+void SessionRequest::HandleDeviceConnected(void * context, Messaging::ExchangeManager & exchangeMgr,
+                                           const SessionHandle & sessionHandle)
+{
+    auto & request = *static_cast<SessionRequest *>(context);
+    request.NotifyReady(exchangeMgr, sessionHandle);
+}
+
+void SessionRequest::HandleDeviceConnectionFailure(void * context, const ScopedNodeId &, CHIP_ERROR error)
+{
+    auto & request = *static_cast<SessionRequest *>(context);
+    request.NotifyFailure(error);
+}
+
 Manager & Manager::GetInstance()
 {
     // The singleton may outlive its dependencies; cleanup requires an explicit Shutdown before they are destroyed.
@@ -47,6 +111,7 @@ void Manager::Shutdown()
 {
     VerifyOrReturn(!mIsShuttingDown);
     mIsShuttingDown = true;
+    CancelSessionRequests(std::nullopt, std::nullopt, CHIP_ERROR_CANCELLED);
     if (mInitParams.mFabricTable != nullptr)
     {
         mInitParams.mFabricTable->RemoveFabricDelegate(this);
@@ -73,9 +138,73 @@ CHIP_ERROR Manager::UnicastBindingRemoved(uint8_t bindingEntryId)
 {
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     ScopedChange removing(mRemovingBindings, true);
+    CancelSessionRequests(bindingEntryId, std::nullopt, CHIP_ERROR_CANCELLED);
+    VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     mPendingNotificationMap.RemoveEntry(bindingEntryId);
     VerifyOrReturnError(!mIsShuttingDown, CHIP_ERROR_INCORRECT_STATE);
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR Manager::ConnectBinding(uint8_t bindingEntryId, SessionRequest & request)
+{
+    VerifyOrReturnError(mInitParams.mFabricTable != nullptr && mInitParams.mCASESessionManager != nullptr && !mIsShuttingDown &&
+                            !mRemovingBindings,
+                        CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(!request.IsPending(), CHIP_ERROR_INCORRECT_STATE);
+
+    const TableEntry * binding = nullptr;
+    for (auto iter = mBindingTable.begin(); iter != mBindingTable.end(); ++iter)
+    {
+        if (iter.GetIndex() == bindingEntryId)
+        {
+            binding = &*iter;
+            break;
+        }
+    }
+    VerifyOrReturnError(binding != nullptr, CHIP_ERROR_NOT_FOUND);
+    VerifyOrReturnError(binding->type == MATTER_UNICAST_BINDING, CHIP_ERROR_INVALID_ARGUMENT);
+
+    request.Start(bindingEntryId, *binding);
+    mSessionRequests.PushBack(&request);
+
+    mInitParams.mCASESessionManager->FindOrEstablishSession(ScopedNodeId(binding->nodeId, binding->fabricIndex),
+                                                            &request.mOnConnected, &request.mOnFailure);
+    return CHIP_NO_ERROR;
+}
+
+void Manager::DetachSessionRequests(SessionRequestList & requests, std::optional<uint8_t> bindingEntryId,
+                                    std::optional<FabricIndex> fabricIndex)
+{
+    VerifyOrDie(requests.Empty());
+    for (auto iter = mSessionRequests.begin(); iter != mSessionRequests.end();)
+    {
+        SessionRequest & request = *iter++;
+        if ((bindingEntryId.has_value() && request.GetBindingEntryId() != bindingEntryId.value()) ||
+            (fabricIndex.has_value() && request.GetBinding().fabricIndex != fabricIndex.value()))
+        {
+            continue;
+        }
+
+        mSessionRequests.Remove(&request);
+        requests.PushBack(&request);
+        request.CancelCallbacks();
+    }
+}
+
+void Manager::FailSessionRequests(SessionRequestList & requests, CHIP_ERROR error)
+{
+    while (!requests.Empty())
+    {
+        SessionRequest * request = &*requests.begin();
+        request->NotifyFailure(error);
+    }
+}
+
+void Manager::CancelSessionRequests(std::optional<uint8_t> bindingEntryId, std::optional<FabricIndex> fabricIndex, CHIP_ERROR error)
+{
+    SessionRequestList requests;
+    DetachSessionRequests(requests, bindingEntryId, fabricIndex);
+    FailSessionRequests(requests, error);
 }
 
 CHIP_ERROR Manager::Init(const ManagerInitParams & params)
@@ -190,6 +319,10 @@ void Manager::OnFabricRemoved(const chip::FabricTable &, chip::FabricIndex fabri
     VerifyOrDie(mInitParams.mCASESessionManager != nullptr);
     ScopedChange removing(mRemovingBindings, true);
 
+    SessionRequestList requests;
+    DetachSessionRequests(requests, std::nullopt, fabricIndex);
+    auto failRequests = MakeDefer([this, &requests] { FailSessionRequests(requests, CHIP_ERROR_CANCELLED); });
+
     // Release callbacks must not interrupt persistent binding deletion.
     PendingNotificationContext * contexts[PendingNotificationMap::kMaxPendingNotifications];
     uint8_t count = 0;
@@ -233,6 +366,8 @@ void Manager::FabricRemoved(FabricIndex fabricIndex)
     VerifyOrDie(mInitParams.mCASESessionManager != nullptr);
 
     ScopedChange removing(mRemovingBindings, true);
+    CancelSessionRequests(std::nullopt, fabricIndex, CHIP_ERROR_CANCELLED);
+    VerifyOrReturn(!mIsShuttingDown);
     mPendingNotificationMap.RemoveAllEntriesForFabric(fabricIndex);
     VerifyOrReturn(!mIsShuttingDown);
 

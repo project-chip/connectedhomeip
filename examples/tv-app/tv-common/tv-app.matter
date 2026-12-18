@@ -239,7 +239,7 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
-enum SemanticTagNamespaceId : enum8 {
+enum SemanticTagNamespaceID : enum8 {
   kCompassDirection = 2;
   kCompassLocation = 3;
   kDirection = 4;
@@ -249,7 +249,7 @@ enum SemanticTagNamespaceId : enum8 {
   kPosition = 8;
   kElectricalMeasurement = 10;
   kCommodityTariffChronology = 11;
-  kCommodityTariffDirection = 13;
+  kCommodityTariffCommodity = 13;
   kLaundry = 14;
   kPowerSource = 15;
   kCommonArea = 16;
@@ -4465,7 +4465,7 @@ endpoint 1 {
     callback attribute channelList;
     callback attribute lineup;
     callback attribute currentChannel;
-    callback attribute featureMap default = 0x0003;
+    callback attribute featureMap default = 0x000F;
     callback attribute clusterRevision;
 
     handle command ChangeChannel;

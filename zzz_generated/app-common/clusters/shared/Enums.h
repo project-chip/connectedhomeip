@@ -472,8 +472,8 @@ enum class RelativePositionTag : uint8_t
     kUnknownEnumValue = 7,
 };
 
-// Enum for SemanticTagNamespaceId
-enum class SemanticTagNamespaceId : uint8_t
+// Enum for SemanticTagNamespaceID
+enum class SemanticTagNamespaceID : uint8_t
 {
     kCompassDirection          = 0x02,
     kCompassLocation           = 0x03,
@@ -484,7 +484,7 @@ enum class SemanticTagNamespaceId : uint8_t
     kPosition                  = 0x08,
     kElectricalMeasurement     = 0x0A,
     kCommodityTariffChronology = 0x0B,
-    kCommodityTariffDirection  = 0x0D,
+    kCommodityTariffCommodity  = 0x0D,
     kLaundry                   = 0x0E,
     kPowerSource               = 0x0F,
     kCommonArea                = 0x10,

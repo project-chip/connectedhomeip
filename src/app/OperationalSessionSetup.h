@@ -240,6 +240,7 @@ public:
                  TransportPayloadCapability transportPayloadCapability = TransportPayloadCapability::kMRPPayload);
 
     bool IsForAddressUpdate() const { return mPerformingAddressUpdate; }
+    bool IsBeingReleased() const { return mIsBeingReleased; }
 
     // Where a session setup is, for callers deciding whether to release it.  Other values may be added in the future.
     enum class SetupPhase : uint8_t
@@ -341,6 +342,7 @@ private:
 
     State mState = State::Uninitialized;
 
+    bool mIsBeingReleased         = false;
     bool mPerformingAddressUpdate = false;
 
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES || CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP

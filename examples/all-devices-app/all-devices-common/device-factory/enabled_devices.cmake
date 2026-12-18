@@ -153,6 +153,7 @@ set(ALL_DEVICES_DEVICE_SOURCES
     "${ALL_DEVICES_COMMON_DIR}/device/types/temperature-sensor/impl/IncreasingTemperatureSensor.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/thermostat/Thermostat.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/thermostat/impl/LoggingThermostat.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/thermostat-controller/ThermostatController.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/thread-border-router/ThreadBorderRouter.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/thread-border-router/impl/SimulatedThreadBorderRouter.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/water-heater/WaterHeater.cpp"
@@ -273,6 +274,7 @@ foreach(_key
         speaker
         temperature-sensor
         thermostat
+        thermostat-controller
         thread-border-router
         water-freeze-detector
         water-heater
