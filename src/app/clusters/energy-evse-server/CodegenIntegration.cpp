@@ -14,7 +14,9 @@
  *    limitations under the License.
  */
 
+#include <app/SafeAttributePersistenceProvider.h>
 #include <app/clusters/energy-evse-server/CodegenIntegration.h>
+#include <app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.h>
 
 #include <app/util/generic-callbacks.h>
 #include <clusters/EnergyEvse/Metadata.h>
@@ -25,6 +27,19 @@ namespace chip {
 namespace app {
 namespace Clusters {
 namespace EnergyEvse {
+
+CHIP_ERROR CodegenEnergyEvseCluster::Startup(ServerClusterContext & context)
+{
+    mUserMaximumChargeCurrentMigrationPending      = false;
+    SafeAttributePersistenceProvider * srcProvider = GetSafeAttributePersistenceProvider();
+    if (srcProvider != nullptr)
+    {
+        LogErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *srcProvider, context.attributeStorage,
+                                                         &mUserMaximumChargeCurrentMigrationPending));
+    }
+
+    return EnergyEvseCluster::Startup(context);
+}
 
 Instance::Instance(EndpointId aEndpointId, Delegate & aDelegate, Feature aFeature, OptionalAttributes aOptionalAttrs,
                    EnergyEvseCluster::OptionalCommandSet aOptionalCmds) :
@@ -67,6 +82,11 @@ bool Instance::SupportsOptAttr(OptionalAttributes aOptionalAttrs) const
 bool Instance::SupportsStartDiagnostics() const
 {
     return mCluster.Cluster().SupportsStartDiagnostics();
+}
+
+bool Instance::UserMaximumChargeCurrentMigrationPending() const
+{
+    return mCluster.Cluster().UserMaximumChargeCurrentMigrationPending();
 }
 
 StateEnum Instance::GetState() const

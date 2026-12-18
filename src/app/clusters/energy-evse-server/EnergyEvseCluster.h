@@ -22,6 +22,7 @@
 #include <app/MessageDef/StatusIB.h>
 #include <app/clusters/energy-evse-server/Constants.h>
 #include <app/clusters/energy-evse-server/EnergyEvseDelegate.h>
+#include <app/persistence/AttributePersistenceProvider.h>
 #include <app/server-cluster/DefaultServerCluster.h>
 #include <app/server-cluster/OptionalAttributeSet.h>
 #include <clusters/EnergyEvse/Attributes.h>
@@ -166,6 +167,11 @@ public:
 
     CHIP_ERROR Startup(ServerClusterContext & context) override;
 
+    AttributePersistenceProvider * GetAttributePersistenceProvider() const
+    {
+        return mContext != nullptr ? &mContext->attributeStorage : nullptr;
+    }
+
     DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                 AttributeValueEncoder & encoder) override;
     DataModel::ActionReturnStatus WriteAttribute(const DataModel::WriteAttributeRequest & request,
@@ -198,6 +204,8 @@ private:
     ValidateTargets(const DataModel::DecodableList<Structs::ChargingTargetScheduleStruct::DecodableType> & chargingTargetSchedules);
 
     std::optional<Protocols::InteractionModel::Status> RejectIfFaultOrDiagnosticsActive() const;
+
+    void LoadPersistentAttributes();
 
     EnergyEvse::Delegate & mDelegate;
     const BitFlags<EnergyEvse::Feature> mFeatureFlags;
