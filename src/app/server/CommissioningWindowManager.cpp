@@ -76,7 +76,7 @@ void CommissioningWindowManager::OnPlatformEvent(const DeviceLayer::ChipDeviceEv
         ChipLogProgress(AppServer, "Commissioning completed successfully");
 
         // Commissioning is completed, ensure subtype _IC is removed
-        app::DnssdServer::Instance().SetIncompleteCommissioning(false);
+        context.dnssdServer.SetIncompleteCommissioning(false);
 
         DeviceLayer::SystemLayer().CancelTimer(HandleCommissioningWindowTimeout, this);
         mCommissioningTimeoutTimerArmed = false;
