@@ -36,7 +36,9 @@
 #include <messaging/tests/MessagingContext.h>
 #include <protocols/secure_channel/PASESession.h>
 #include <protocols/secure_channel/SessionEstablishmentExchangeDispatch.h>
+#include <protocols/secure_channel/StatusReport.h>
 #include <stdarg.h>
+#include <system/RAIIMockClock.h>
 
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
 #include <app/icd/server/ICDConfigurationData.h> // nogncheck
@@ -101,6 +103,8 @@ public:
                                           Optional<ReliableMessageProtocolConfig> mrpCommissionerConfig,
                                           Optional<ReliableMessageProtocolConfig> mrpAccessoryConfig,
                                           TestSecurePairingDelegate & delegateCommissioner);
+
+    void OrphanResponderMessageAbortsAccessoryTestCommon(Protocols::SecureChannel::MsgType typeToDrop, bool retainInitiatorSession);
 };
 
 class PASETestLoopbackTransportDelegate : public Testing::LoopbackTransportDelegate
@@ -975,6 +979,337 @@ TEST_F(TestPASESession, SecurePairingFailedHandshake)
     EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 1u);
     EXPECT_EQ(delegateAccessory.mLastPairingError, CHIP_ERROR_INVALID_PASE_PARAMETER);
     EXPECT_EQ(delegateCommissioner.mLastPairingError, CHIP_ERROR_PASE_AUTHENTICATION_FAILED);
+}
+
+// Drops the first message of a given type, and counts how many messages of that type and how many
+// StatusReports reach the transport.
+class PASEMessageDropperLoopbackDelegate : public Testing::LoopbackTransportDelegate
+{
+public:
+    PASEMessageDropperLoopbackDelegate(Testing::LoopbackTransport & loopback, Protocols::SecureChannel::MsgType typeToDrop) :
+        mLoopback(loopback), mTypeToDrop(typeToDrop)
+    {}
+
+    void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
+    {
+        PayloadHeader payloadHeader;
+        VerifyOrReturn(DecodeUnsecuredPayloadHeader(message, payloadHeader));
+
+        if (payloadHeader.HasMessageType(mTypeToDrop))
+        {
+            ++mDroppedTypeCount;
+            if (mDroppedTypeCount == 1)
+            {
+                // WillSendMessage() runs before LoopbackTransport::SendMessage() consults its drop
+                // counters, so this makes it drop precisely this message.
+                mLoopback.mNumMessagesToAllowBeforeDropping = 0;
+                mLoopback.mNumMessagesToDrop                = 1;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
+        {
+            ++mStatusReportCount;
+        }
+    }
+
+    uint32_t mDroppedTypeCount  = 0;
+    uint32_t mStatusReportCount = 0;
+
+private:
+    static bool DecodeUnsecuredPayloadHeader(const System::PacketBufferHandle & message, PayloadHeader & payloadHeader)
+    {
+        System::PacketBufferHandle buf = message.CloneData();
+        VerifyOrReturnValue(!buf.IsNull(), false);
+
+        PacketHeader packetHeader;
+        VerifyOrReturnValue(packetHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR, false);
+        // Only unencrypted messages expose a readable payload header.
+        VerifyOrReturnValue(!packetHeader.IsEncrypted(), false);
+
+        return payloadHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR;
+    }
+
+    Testing::LoopbackTransport & mLoopback;
+    Protocols::SecureChannel::MsgType mTypeToDrop;
+};
+
+// The accessory's first message of type typeToDrop is lost, then the commissioner abandons the
+// handshake. The accessory's MRP retransmission of that message is therefore an orphan, and must be
+// answered with exactly one failure StatusReport, which makes the accessory abort instead of waiting
+// for its handshake to time out.
+void TestPASESession::OrphanResponderMessageAbortsAccessoryTestCommon(Protocols::SecureChannel::MsgType typeToDrop,
+                                                                      bool retainInitiatorSession)
+{
+    TemporarySessionManager sessionManager(*this);
+
+    TestSecurePairingDelegate delegateCommissioner;
+    auto pairingCommissioner = Platform::MakeUnique<PASESession>();
+    ASSERT_NE(pairingCommissioner, nullptr);
+
+    TestSecurePairingDelegate delegateAccessory;
+    PASESession pairingAccessory;
+
+    auto & loopback = GetLoopback();
+    loopback.Reset();
+    PASEMessageDropperLoopbackDelegate loopbackDelegate(loopback, typeToDrop);
+    auto unregisterUmh         = ScopeExit([&] {
+        TEMPORARY_RETURN_IGNORED GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(
+            Protocols::SecureChannel::MsgType::PBKDFParamRequest);
+    });
+    auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
+    loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
+
+    ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(pairingCommissioner.get());
+    ASSERT_NE(contextCommissioner, nullptr);
+
+    // When retained, the SessionHolder guarantees the commissioner's unauthenticated session
+    // outlives its exchange on both pool modes (exercising ExchangeManager). Otherwise, heap pools
+    // free the entry immediately (exercising SessionManager), while static pools leave it cached at
+    // refcount 0 until reused or evicted after orphan rejection (still exercising ExchangeManager).
+    SessionHolder retainedInitiatorSession;
+    if (retainInitiatorSession)
+    {
+        retainedInitiatorSession.Grab(contextCommissioner->GetSessionHandle());
+    }
+
+    EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Protocols::SecureChannel::MsgType::PBKDFParamRequest,
+                                                                            &pairingAccessory),
+              CHIP_NO_ERROR);
+
+    EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
+                                              ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
+                                              &delegateAccessory),
+              CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    EXPECT_EQ(pairingCommissioner->Pair(sessionManager, sTestSpake2p01_PinCode, Optional<ReliableMessageProtocolConfig>::Missing(),
+                                        contextCommissioner, &delegateCommissioner),
+              CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    // The accessory sent the message, which was dropped, and is waiting for the commissioner.
+    EXPECT_EQ(loopbackDelegate.mDroppedTypeCount, 1u);
+    EXPECT_EQ(loopbackDelegate.mStatusReportCount, 0u);
+    EXPECT_EQ(delegateAccessory.mNumPairingErrors, 0u);
+
+    // The commissioner abandons the handshake, which aborts its exchange.
+    pairingCommissioner.reset();
+
+    // Run until the accessory retransmits and receives the failure StatusReport.
+    GetIOContext().DriveIOUntil(5000_ms32, [&] { return delegateAccessory.mNumPairingErrors >= 1; });
+    DrainAndServiceIO();
+
+    // Every retransmission that reached the wire is answered by exactly one StatusReport, and the
+    // accessory aborts its half-open handshake.
+    EXPECT_GE(loopbackDelegate.mDroppedTypeCount, 2u);
+    EXPECT_EQ(loopbackDelegate.mStatusReportCount, loopbackDelegate.mDroppedTypeCount - 1);
+    EXPECT_EQ(delegateAccessory.mNumPairingErrors, 1u);
+    EXPECT_EQ(delegateAccessory.mNumPairingComplete, 0u);
+    EXPECT_EQ(delegateCommissioner.mNumPairingComplete, 0u);
+}
+
+class PASETimeoutRetransLoopbackDelegate : public Testing::LoopbackTransportDelegate
+{
+public:
+    PASETimeoutRetransLoopbackDelegate(Testing::LoopbackTransport & loopback, Transport::UnauthenticatedSession * initiatorSession,
+                                       System::Clock::Milliseconds32 longMrpInterval) :
+        mLoopback(loopback),
+        mInitiatorSession(initiatorSession), mLongMrpInterval(longMrpInterval)
+    {}
+
+    void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) override
+    {
+        System::PacketBufferHandle buf = message.CloneData();
+        VerifyOrReturn(!buf.IsNull());
+
+        PacketHeader packetHeader;
+        VerifyOrReturn(packetHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR);
+        VerifyOrReturn(!packetHeader.IsEncrypted());
+
+        PayloadHeader payloadHeader;
+        VerifyOrReturn(payloadHeader.DecodeAndConsume(buf) == CHIP_NO_ERROR);
+        VerifyOrReturn(payloadHeader.HasProtocol(Protocols::SecureChannel::Id));
+
+        if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::PBKDFParamRequest))
+        {
+            ++mRequestCount;
+            if (mInitiatorSession != nullptr)
+            {
+                // ExchangeContext already armed the short response timer before dispatching the request;
+                // lengthen the remote MRP backoff before StartRetransmision() runs so PBKDFParamRequest
+                // remains in mRetransTable when NotifyResponseTimeout fires.
+                mInitiatorSession->SetRemoteSessionParameters(
+                    SessionParameters(ReliableMessageProtocolConfig(mLongMrpInterval, mLongMrpInterval)));
+                mInitiatorSession = nullptr;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::PBKDFParamResponse))
+        {
+            ++mResponseCount;
+            if (mFirstResponse.IsNull())
+            {
+                mFirstResponse = message.CloneData();
+                mPeerAddress   = Testing::LoopbackTransport::LoopbackPeer(peer);
+            }
+            if (mDropResponses)
+            {
+                mLoopback.mNumMessagesToAllowBeforeDropping = 0;
+                mLoopback.mNumMessagesToDrop                = 1;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport))
+        {
+            ++mStatusReportCount;
+            Protocols::SecureChannel::StatusReport report;
+            if (report.Parse(std::move(buf)) == CHIP_NO_ERROR &&
+                report.GetGeneralCode() == Protocols::SecureChannel::GeneralStatusCode::kFailure &&
+                report.GetProtocolId() == Protocols::SecureChannel::Id &&
+                report.GetProtocolCode() == Protocols::SecureChannel::kProtocolCodeInvalidParam)
+            {
+                ++mValidFailureStatusReportCount;
+            }
+        }
+        else if (payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StandaloneAck))
+        {
+            if (mDropResponses)
+            {
+                // Drop any standalone ACK emitted by the accessory before PBKDFParamResponse so
+                // PBKDFParamRequest remains unacknowledged in mRetransTable until response timeout.
+                mLoopback.mNumMessagesToAllowBeforeDropping = 0;
+                mLoopback.mNumMessagesToDrop                = 1;
+            }
+            if (mCountStandaloneAcks)
+            {
+                ++mPostTimeoutStandaloneAckCount;
+            }
+        }
+    }
+
+    System::PacketBufferHandle mFirstResponse;
+    Transport::PeerAddress mPeerAddress;
+    bool mDropResponses                     = true;
+    bool mCountStandaloneAcks               = false;
+    uint32_t mRequestCount                  = 0;
+    uint32_t mResponseCount                 = 0;
+    uint32_t mStatusReportCount             = 0;
+    uint32_t mValidFailureStatusReportCount = 0;
+    uint32_t mPostTimeoutStandaloneAckCount = 0;
+
+private:
+    Testing::LoopbackTransport & mLoopback;
+    Transport::UnauthenticatedSession * mInitiatorSession;
+    System::Clock::Milliseconds32 mLongMrpInterval;
+};
+
+TEST_F(TestPASESession, OnResponseTimeoutClearsRetransTableSoLateResponseTriggersStatusReport)
+{
+    constexpr System::Clock::Milliseconds32 kShortMrpInterval(50);
+
+    for (bool retainInitiatorSession : { false, true })
+    {
+        const System::Clock::Timestamp startTime = System::SystemClock().GetMonotonicTimestamp();
+        System::Clock::Internal::RAIIMockClock mockClock;
+        mockClock.SetMonotonic(startTime);
+
+        OverrideLocalMRPConfig(kShortMrpInterval, kShortMrpInterval);
+        auto clearMrpOverride = ScopeExit([] { ClearLocalMRPConfigOverride(); });
+
+        TemporarySessionManager sessionManager(*this);
+        const size_t initialActiveExchanges = GetExchangeManager().GetNumActiveExchanges();
+
+        TestSecurePairingDelegate delegateCommissioner;
+        PASESession pairingCommissioner;
+
+        TestSecurePairingDelegate delegateAccessory;
+        PASESession pairingAccessory;
+
+        ExchangeContext * contextCommissioner = NewUnauthenticatedExchangeToBob(&pairingCommissioner);
+        ASSERT_NE(contextCommissioner, nullptr);
+        auto * initiatorUnauth = contextCommissioner->GetSessionHandle()->AsUnauthenticatedSession();
+        initiatorUnauth->SetRemoteSessionParameters(
+            SessionParameters(ReliableMessageProtocolConfig(kShortMrpInterval, kShortMrpInterval)));
+        const System::Clock::Timeout expectedTimeout = contextCommissioner->GetSessionHandle()->ComputeRoundTripTimeout(
+            System::Clock::Seconds16(2), /* isFirstMessageOnExchange = */ true);
+        const System::Clock::Milliseconds32 longMrpInterval =
+            std::chrono::duration_cast<System::Clock::Milliseconds32>(expectedTimeout) + System::Clock::Seconds16(60);
+
+        SessionHolder retainedSession;
+        if (retainInitiatorSession)
+        {
+            retainedSession.Grab(contextCommissioner->GetSessionHandle());
+        }
+
+        auto & loopback = GetLoopback();
+        loopback.Reset();
+        PASETimeoutRetransLoopbackDelegate loopbackDelegate(loopback, initiatorUnauth, longMrpInterval);
+        auto unregisterUmh         = ScopeExit([&] {
+            TEMPORARY_RETURN_IGNORED GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(
+                Protocols::SecureChannel::MsgType::PBKDFParamRequest);
+        });
+        auto clearLoopbackDelegate = ScopeExit([&] { loopback.SetLoopbackTransportDelegate(nullptr); });
+        loopback.SetLoopbackTransportDelegate(&loopbackDelegate);
+
+        EXPECT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(
+                      Protocols::SecureChannel::MsgType::PBKDFParamRequest, &pairingAccessory),
+                  CHIP_NO_ERROR);
+
+        EXPECT_EQ(pairingAccessory.WaitForPairing(sessionManager, sTestSpake2p01_PASEVerifier, sTestSpake2p01_IterationCount,
+                                                  ByteSpan(sTestSpake2p01_Salt), Optional<ReliableMessageProtocolConfig>::Missing(),
+                                                  &delegateAccessory),
+                  CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        EXPECT_EQ(pairingCommissioner.Pair(sessionManager, sTestSpake2p01_PinCode,
+                                           MakeOptional(ReliableMessageProtocolConfig(kShortMrpInterval, kShortMrpInterval)),
+                                           contextCommissioner, &delegateCommissioner),
+                  CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        ASSERT_EQ(loopbackDelegate.mRequestCount, 1u);
+        ASSERT_EQ(loopbackDelegate.mResponseCount, 1u);
+        ASSERT_FALSE(loopbackDelegate.mFirstResponse.IsNull());
+        ASSERT_TRUE(contextCommissioner->IsWaitingForAck());
+        EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), initialActiveExchanges + 2u);
+        EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 0u);
+        EXPECT_EQ(delegateAccessory.mNumPairingErrors, 0u);
+
+        // Trigger the genuine response timeout while PBKDFParamRequest is still waiting for an ACK in mRetransTable.
+        mockClock.AdvanceMonotonic(expectedTimeout + System::Clock::Milliseconds32(100));
+        DrainAndServiceIO();
+
+        EXPECT_EQ(delegateCommissioner.mNumPairingErrors, 1u);
+        EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), initialActiveExchanges + 1u);
+        EXPECT_EQ(loopbackDelegate.mStatusReportCount, 0u);
+        EXPECT_EQ(delegateAccessory.mNumPairingErrors, 0u);
+
+        // Delivering the late PBKDFParamResponse must trigger a failure StatusReport (not a
+        // StandaloneAck-only drop) and immediately abort the accessory.
+        loopbackDelegate.mDropResponses         = false;
+        loopbackDelegate.mCountStandaloneAcks   = true;
+        System::PacketBufferHandle lateResponse = loopbackDelegate.mFirstResponse.CloneData();
+        ASSERT_FALSE(lateResponse.IsNull());
+        GetSecureSessionManager().OnMessageReceived(loopbackDelegate.mPeerAddress, std::move(lateResponse));
+        DrainAndServiceIO();
+
+        EXPECT_EQ(loopbackDelegate.mStatusReportCount, 1u);
+        EXPECT_EQ(loopbackDelegate.mValidFailureStatusReportCount, 1u);
+        EXPECT_EQ(loopbackDelegate.mPostTimeoutStandaloneAckCount, 0u);
+        EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), initialActiveExchanges);
+        EXPECT_EQ(delegateAccessory.mNumPairingErrors, 1u);
+        EXPECT_EQ(delegateAccessory.mNumPairingComplete, 0u);
+    }
+}
+
+TEST_F(TestPASESession, OrphanPBKDFParamResponseAbortsAccessory)
+{
+    OrphanResponderMessageAbortsAccessoryTestCommon(Protocols::SecureChannel::MsgType::PBKDFParamResponse,
+                                                    /* retainInitiatorSession = */ false);
+}
+
+TEST_F(TestPASESession, OrphanPake2WithRetainedUnauthSessionAbortsAccessory)
+{
+    OrphanResponderMessageAbortsAccessoryTestCommon(Protocols::SecureChannel::MsgType::PASE_Pake2,
+                                                    /* retainInitiatorSession = */ true);
 }
 
 TEST_F(TestPASESession, PASEVerifierSerializeTest)

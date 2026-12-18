@@ -207,6 +207,42 @@ CHIP_ERROR ExchangeManager::UnregisterUMH(Protocols::Id protocolId, int16_t msgT
     return CHIP_ERROR_NO_UNSOLICITED_MESSAGE_HANDLER;
 }
 
+// Returns true if an unmatched message on an unauthenticated initiator session is an unencrypted,
+// non-duplicate, non-initiator Secure Channel message other than StatusReport or StandaloneAck
+// carrying a Destination Node ID, which should be answered with a failure StatusReport so that the
+// peer aborts its half-open handshake instead of waiting for a response timeout.
+static bool ShouldRejectOrphanSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
+                                                           const SessionHandle & session, MessageFlags msgFlags)
+{
+    if (!session->IsUnauthenticatedSession() || packetHeader.IsEncrypted() ||
+        session->AsUnauthenticatedSession()->GetSessionRole() != Transport::UnauthenticatedSession::SessionRole::kInitiator)
+    {
+        return false;
+    }
+
+    // Duplicates keep the behavior of Matter spec section "Unsolicited Message Processing": they
+    // are only acknowledged. When an unauthenticated session remains in the
+    // table (for example on static pools after a completed handshake, or while another exchange or
+    // SessionHolder keeps it alive), a late retransmission of a message that was already processed
+    // before its exchange closed falls through to SendStandaloneAckIfNeeded and never gets a report.
+    //
+    // Conversely, when a non-duplicate orphan response is rejected below and its unauthenticated
+    // session has no open exchanges, OnMessageReceived marks that session for eviction so that a
+    // lost StatusReport does not cause the peer's retransmission to be treated as a duplicate.
+    if (msgFlags.Has(MessageFlagValues::kDuplicateMessage))
+    {
+        return false;
+    }
+
+    if (!SessionManager::ShouldSendErrorStatusReportIfOrphaned(payloadHeader))
+    {
+        return false;
+    }
+
+    // The initiator's ephemeral node id is echoed back as the source of the StatusReport.
+    return packetHeader.GetDestinationNodeId().HasValue();
+}
+
 void ExchangeManager::OnMessageReceived(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
                                         const SessionHandle & session, DuplicateMessage isDuplicate,
                                         System::PacketBufferHandle && msgBuf)
@@ -309,6 +345,45 @@ void ExchangeManager::OnMessageReceived(const PacketHeader & packetHeader, const
 
         if (found)
         {
+            return;
+        }
+
+        if (mSessionManager != nullptr &&
+            ShouldRejectOrphanSessionEstablishmentResponse(packetHeader, payloadHeader, session, msgFlags))
+        {
+            auto * unauthSession = session->AsUnauthenticatedSession();
+            CHIP_ERROR err =
+                mSessionManager->SendUnauthenticatedErrorStatusReport(packetHeader, payloadHeader, unauthSession->GetPeerAddress());
+            if (err != CHIP_NO_ERROR)
+            {
+                LogErrorOnFailure(err);
+                // Per Matter spec "Unsolicited Message Processing", if sending the StatusReport
+                // fails, fall back to sending a StandaloneAck if requested. Run this before
+                // MarkForEviction() while session->IsActiveSession() holds, because the ephemeral
+                // exchange grabs the session handle and completes synchronously via ScopeExit.
+                if (session->IsActiveSession())
+                {
+                    SendStandaloneAckIfNeeded(packetHeader, payloadHeader, session, msgFlags, std::move(msgBuf));
+                }
+            }
+
+            // Per "Orphaned Session Establishment Responses", remove the unsecured session context if
+            // it now has no open exchanges. Keep this unconditional even when sending fails, so that
+            // if both sends fail (e.g. under OOM or transient error), the committed peer message
+            // counter does not turn the peer's retransmission into an ack-only duplicate.
+            bool hasOpenExchange = false;
+            mContextPool.ForEachActiveObject([&](const auto * ec) {
+                if (ec->mSession.Contains(session))
+                {
+                    hasOpenExchange = true;
+                    return Loop::Break;
+                }
+                return Loop::Continue;
+            });
+            if (!hasOpenExchange)
+            {
+                unauthSession->MarkForEviction();
+            }
             return;
         }
     }
