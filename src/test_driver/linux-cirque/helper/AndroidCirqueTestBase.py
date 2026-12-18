@@ -39,6 +39,7 @@ DEFAULT_BOOT_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_BOOT_TIMEOUT', '
 DEFAULT_COMMISSION_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_COMMISSION_TIMEOUT', '180'))
 ANDROID_COMMISSION_TIMEOUT_SEC = DEFAULT_COMMISSION_TIMEOUT_SEC
 REST_COMMISSION_LOGCAT_PROBE_TIMEOUT_SEC = 20.0
+EMULATOR_DIAG_CMD_TIMEOUT_SEC = 15.0
 
 CHIPTOOL_LOGCAT_FILTER_CMD = (
     'timeout 15 adb shell "logcat -d | grep -E \'CTL|ChipTool|CHIP|DeviceProvisioningFragment|OnOffClientFragment|'
@@ -130,10 +131,10 @@ GMS_BLE_SCAN_SERVICES = (
     f'{GMS_PACKAGE_NAME}/.nearby.sharing.ReceiveSurfaceService',
 )
 EMULATOR_DIAG_CMDS = (
-    'adb devices -l',
-    'sh -c "ls -l /dev/kvm; nproc; free -m"',
-    'sh -c "cat /proc/loadavg; uptime"',
-    'sh -c "tail -n 200 /tmp/emulator.log 2>/dev/null"',
+    'timeout 10 adb devices -l',
+    'timeout 10 sh -c "ls -l /dev/kvm; nproc; free -m"',
+    'timeout 10 sh -c "cat /proc/loadavg; uptime"',
+    'timeout 10 sh -c "tail -n 200 /tmp/emulator.log 2>/dev/null"',
 )
 UI_DUMP_CMD = (
     'timeout 20 adb shell "uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1'
@@ -554,7 +555,16 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
 
     def _dump_emulator_diagnostics(self, req_device_id: str) -> None:
         for cmd in EMULATOR_DIAG_CMDS:
-            self.execute_device_cmd(req_device_id, cmd)
+            try:
+                self.execute_device_cmd(req_device_id, cmd, timeout=EMULATOR_DIAG_CMD_TIMEOUT_SEC)
+            except Exception as exc:
+                if getattr(self, 'logger', None) is not None:
+                    self.logger.warning(
+                        'Emulator diagnostic command %r failed on %s: %s',
+                        cmd,
+                        req_device_id,
+                        exc,
+                    )
 
     def _configure_emulator_logcat_buffer(self, req_device_id: str) -> None:
         try:

@@ -248,6 +248,12 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
     requestArgs.streamUsage           = args.streamUsage;
 
+    std::vector<ICEServerInfo> iceServers;
+    if (args.iceServers.HasValue())
+    {
+        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
+    }
+
     if (transport == nullptr)
     {
         mWebrtcTransportMap[args.sessionId] = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
@@ -288,8 +294,6 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
 
     if (args.iceServers.HasValue())
     {
-        std::vector<ICEServerInfo> iceServers;
-        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
         transport->SetICEServers(iceServers);
     }
     else
@@ -306,7 +310,13 @@ CHIP_ERROR WebRTCProviderManager::HandleSolicitOffer(const OfferRequestArgs & ar
         // The resource exhaustion happens internally in the DUT, but it still creates a session
         // and then sends an End command with OutOfResources reason.
         transport->MarkEnding(WebRTCEndReasonEnum::kOutOfResources);
-        ReturnErrorOnFailure(ScheduleEndSend(args.sessionId));
+        CHIP_ERROR err = ScheduleEndSend(args.sessionId);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Camera, "End for session %u could not be scheduled; cleaning up the session", args.sessionId);
+            CleanupSession(args.sessionId);
+            return err;
+        }
 
         return CHIP_NO_ERROR;
     }
@@ -495,8 +505,21 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
     requestArgs.peerId                = ScopedNodeId(args.peerNodeId, args.fabricIndex);
     requestArgs.streamUsage           = args.streamUsage;
 
+    std::vector<ICEServerInfo> iceServers;
+    if (args.iceServers.HasValue())
+    {
+        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
+    }
+
     if (transport == nullptr)
     {
+        if (mWebrtcTransportMap.size() >= kMaxConcurrentWebRTCSessions)
+        {
+            ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
+                            kMaxConcurrentWebRTCSessions);
+            return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
+        }
+
         mWebrtcTransportMap[args.sessionId] = std::unique_ptr<WebrtcTransport>(new WebrtcTransport());
         transport                           = mWebrtcTransportMap[args.sessionId].get();
         transport->SetCallbacks(
@@ -507,15 +530,6 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
                 this->OnICECandidate(candidateInfo, sessionId);
             },
             [this](bool connected, const uint16_t sessionId) { this->OnConnectionStateChanged(connected, sessionId); });
-    }
-
-    // Check resource availability before proceeding
-    // If we cannot allocate resources, respond with a response status of RESOURCE_EXHAUSTED
-    if (mWebrtcTransportMap.size() > kMaxConcurrentWebRTCSessions)
-    {
-        ChipLogProgress(Camera, "Resource exhaustion detected in ProvideOffer: maximum WebRTC sessions (%u)",
-                        kMaxConcurrentWebRTCSessions);
-        return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
     }
 
     transport->SetRequestArgs(requestArgs);
@@ -551,8 +565,6 @@ CHIP_ERROR WebRTCProviderManager::HandleProvideOffer(const ProvideOfferRequestAr
 
     if (args.iceServers.HasValue())
     {
-        std::vector<ICEServerInfo> iceServers;
-        ReturnErrorOnFailure(ConvertICEServers(args.iceServers.Value(), iceServers));
         transport->SetICEServers(iceServers);
     }
     else
@@ -1050,6 +1062,10 @@ void WebRTCProviderManager::OnDeviceConnected(void * context, Messaging::Exchang
     if (sessionHandle->GetPeer() != transport->GetRequestArgs().peerId)
     {
         ChipLogError(Camera, "OnDeviceConnected:: CASE session peer is not the requestor of session %u", sessionId);
+        if (transport->IsEnding())
+        {
+            self.CleanupSession(sessionId);
+        }
         return;
     }
 
