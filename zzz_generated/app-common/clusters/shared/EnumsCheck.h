@@ -462,9 +462,9 @@ static auto __attribute__((unused)) EnsureKnownEnumValue(Globals::RelativePositi
         return EnumType::kUnknownEnumValue;
     }
 }
-static auto __attribute__((unused)) EnsureKnownEnumValue(Globals::SemanticTagNamespaceId val)
+static auto __attribute__((unused)) EnsureKnownEnumValue(Globals::SemanticTagNamespaceID val)
 {
-    using EnumType = Globals::SemanticTagNamespaceId;
+    using EnumType = Globals::SemanticTagNamespaceID;
     switch (val)
     {
     case EnumType::kCompassDirection:
@@ -476,7 +476,7 @@ static auto __attribute__((unused)) EnsureKnownEnumValue(Globals::SemanticTagNam
     case EnumType::kPosition:
     case EnumType::kElectricalMeasurement:
     case EnumType::kCommodityTariffChronology:
-    case EnumType::kCommodityTariffDirection:
+    case EnumType::kCommodityTariffCommodity:
     case EnumType::kLaundry:
     case EnumType::kPowerSource:
     case EnumType::kCommonArea:

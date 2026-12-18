@@ -5099,6 +5099,54 @@ CHIP_ERROR ReadUtf8TlvBytes(const uint8_t * payload, uint8_t payloadLen)
 #endif
 } // namespace
 
+TEST_F(TestTLV, CheckCharStringValidationIsPerReader)
+{
+    // Structure { 1: "\xFFabc", 2: "abc\0" }
+    const uint8_t kEncoded[] = { 0x15, 0x2C, 0x01, 0x04, 0xFF, 'a', 'b', 'c', 0x2C, 0x02, 0x04, 'a', 'b', 'c', 0x00, 0x18 };
+
+    TLVReader reader;
+    reader.Init(kEncoded, sizeof(kEncoded));
+    ASSERT_SUCCESS(reader.Next());
+    reader.SetCharStringValidation(true);
+
+    TLVReader containerReader;
+    ASSERT_SUCCESS(reader.OpenContainer(containerReader));
+
+    CharSpan value;
+    ASSERT_SUCCESS(containerReader.Next()); // field 1: "\xFFabc"
+    EXPECT_EQ(containerReader.Get(value), CHIP_ERROR_INVALID_UTF8);
+
+    TLVReader copiedReader(containerReader);
+    EXPECT_EQ(copiedReader.Get(value), CHIP_ERROR_INVALID_UTF8);
+
+    TLVReader initializedReader;
+    initializedReader.Init(containerReader);
+    EXPECT_EQ(initializedReader.Get(value), CHIP_ERROR_INVALID_UTF8);
+
+    containerReader.SetCharStringValidation(false);
+    EXPECT_EQ(containerReader.Get(value), EXPECTED_INVALID_UTF8_ON_READ);
+
+    containerReader.SetCharStringValidation(true);
+    ASSERT_SUCCESS(containerReader.Next()); // field 2: "abc\0"
+    EXPECT_EQ(containerReader.Get(value), CHIP_ERROR_INVALID_TLV_CHAR_STRING);
+
+    // Initializing on a new buffer turns validation off.
+    reader.Init(kEncoded, sizeof(kEncoded));
+    ASSERT_SUCCESS(reader.Next());
+    ASSERT_SUCCESS(reader.OpenContainer(containerReader));
+    ASSERT_SUCCESS(containerReader.Next()); // field 1: "\xFFabc"
+    EXPECT_EQ(containerReader.Get(value), EXPECTED_INVALID_UTF8_ON_READ);
+
+    // "\xFF" IS1 "7"
+    const uint8_t kEncodedWithLsid[] = { 0x0C, 0x03, 0xFF, 0x1F, '7' };
+    TLVReader lsidReader;
+    lsidReader.Init(kEncodedWithLsid, sizeof(kEncodedWithLsid));
+    ASSERT_SUCCESS(lsidReader.Next());
+    lsidReader.SetCharStringValidation(true);
+    Optional<LocalizedStringIdentifier> lsid;
+    EXPECT_EQ(lsidReader.Get(lsid), CHIP_ERROR_INVALID_UTF8);
+}
+
 // ---------------------------------------------------------------------------
 // Direct tests of the shared conformance predicate (ValidateCharString in
 // TLVReader.cpp, reached through the CHIP_CONFIG_TEST-gated ValidateCharStringForTest
@@ -5127,28 +5175,28 @@ TEST_F(TestTLV, CheckValidateCharStringRejectsMalformedUtf8)
               CHIP_ERROR_INVALID_UTF8);
 }
 
-TEST_F(TestTLV, CheckValidateCharStringRejectsNulBytes)
+TEST_F(TestTLV, CheckValidateCharStringRejectsTrailingNul)
 {
-    // Spec §A.11.2 forbids a terminating NUL marker; the predicate additionally rejects
-    // ANY interior NUL because Matter has no field for which an embedded 0x00 makes sense
-    // and a C++ string handler would mis-terminate. Both branches map to
-    // CHIP_ERROR_INVALID_TLV_CHAR_STRING — distinct from CHIP_ERROR_INVALID_UTF8 because
-    // 0x00 is, taken alone, a valid UTF-8 byte sequence.
+    // A '\0' at the end of the value, or at the end of the text before the first IS1, is rejected with
+    // CHIP_ERROR_INVALID_TLV_CHAR_STRING. A '\0' anywhere else is accepted, as it is by TLVWriter.
 
     // Trailing NUL.
     const uint8_t trailingNul[] = { 'a', 'b', 'c', 0x00 };
     EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(trailingNul), sizeof(trailingNul))),
               CHIP_ERROR_INVALID_TLV_CHAR_STRING);
 
+    // NUL at the end of the text before IS1.
+    const uint8_t nulBeforeIs1[] = { 'a', 0x00, 0x1F, '7' };
+    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(nulBeforeIs1), sizeof(nulBeforeIs1))),
+              CHIP_ERROR_INVALID_TLV_CHAR_STRING);
+
     // Interior NUL.
     const uint8_t interiorNul[] = { 'a', 0x00, 'b' };
-    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(interiorNul), sizeof(interiorNul))),
-              CHIP_ERROR_INVALID_TLV_CHAR_STRING);
+    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(interiorNul), sizeof(interiorNul))), CHIP_NO_ERROR);
 
     // Leading NUL.
     const uint8_t leadingNul[] = { 0x00, 'a', 'b' };
-    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(leadingNul), sizeof(leadingNul))),
-              CHIP_ERROR_INVALID_TLV_CHAR_STRING);
+    EXPECT_EQ(ValidateCharStringForTest(CharSpan(reinterpret_cast<const char *>(leadingNul), sizeof(leadingNul))), CHIP_NO_ERROR);
 
     // BOM (U+FEFF) is valid UTF-8 and U+0000 is valid UTF-8, so IsValid() accepts this;
     // the NUL check must still fire. Guards against tying the NUL check to UTF-8 invalidity.

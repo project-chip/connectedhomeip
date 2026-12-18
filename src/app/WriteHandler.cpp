@@ -606,8 +606,7 @@ Status WriteHandler::ProcessWriteRequest(System::PacketBufferHandle && aPayload,
     //
     // TODO: That's not technically InvalidAction, and we should probably make
     // our callees hand out Status as well.
-    Status status = Status::InvalidAction;
-
+    Status status                = Status::InvalidAction;
     mLastSuccessfullyWrittenPath = std::nullopt;
 
     reader.Init(std::move(aPayload));
@@ -622,16 +621,12 @@ Status WriteHandler::ProcessWriteRequest(System::PacketBufferHandle && aPayload,
 
     // SuppressResponse may be omitted when false, so do not inherit its value from a previous message.
     boolValue = false;
-    err       = writeRequestParser.GetSuppressResponse(&boolValue);
-    if (err == CHIP_END_OF_TLV)
-    {
-        err = CHIP_NO_ERROR;
-    }
+    err       = writeRequestParser.GetSuppressResponse(&boolValue).NoErrorIf(CHIP_END_OF_TLV);
     SuccessOrExit(err);
     mStateFlags.Set(StateBits::kSuppressResponse, boolValue);
 
     boolValue = false;
-    err       = writeRequestParser.GetTimedRequest(&boolValue);
+    err       = writeRequestParser.GetTimedRequest(&boolValue).NoErrorIf(CHIP_END_OF_TLV);
     SuccessOrExit(err);
     mStateFlags.Set(StateBits::kIsTimedRequest, boolValue);
 
@@ -898,8 +893,17 @@ CHIP_ERROR WriteHandler::WriteClusterData(const Access::SubjectDescriptor & aSub
 
         request.writeFlags.Set(DataModel::WriteFlags::kTimed, IsTimedWrite());
 
+        // Reject character strings that are not valid UTF-8 or that end with '\0', as the spec requires;
+        // TLVWriter refuses to encode them, so a stored one would make every later read fail.
+        aData.SetCharStringValidation(true);
         AttributeValueDecoder decoder(aData, aSubject);
         status = mDataModelProvider->WriteAttribute(request, decoder);
+
+        CHIP_ERROR err = status.GetUnderlyingError();
+        if (err == CHIP_ERROR_INVALID_UTF8 || err == CHIP_ERROR_INVALID_TLV_CHAR_STRING)
+        {
+            status = Status::ConstraintError;
+        }
     }
 
     mLastSuccessfullyWrittenPath = status.IsSuccess() ? std::make_optional(aPath) : std::nullopt;

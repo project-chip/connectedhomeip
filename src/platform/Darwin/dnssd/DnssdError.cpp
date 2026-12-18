@@ -106,6 +106,10 @@ CHIP_ERROR ToChipError(DNSServiceErrorType errorCode)
         return CHIP_ERROR_NO_MEMORY;
     case kDNSServiceErr_NoAuth:
         return CHIP_ERROR_DNS_SD_UNAUTHORIZED;
+    case kDNSServiceErr_ServiceNotRunning:
+        return CHIP_ERROR_DNS_SD_SERVICE_NOT_RUNNING;
+    case kDNSServiceErr_Timeout:
+        return CHIP_ERROR_TIMEOUT;
     default:
         return CHIP_ERROR_INTERNAL;
     }
