@@ -35,6 +35,7 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
 #include <lib/support/odd-sized-integers.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 #include <limits>
 #include <optional>
@@ -1042,6 +1043,39 @@ TEST(TestEmberAttributeBuffer, TestDecodeUnsignedTypes)
     {
         EncodeTester tester(CreateFakeMeta(ZCL_INT56U_ATTRIBUTE_TYPE, true /* nullable */));
         EXPECT_TRUE(tester.TryDecode<uint64_t>(0x1234, { 0x34, 0x12, 0, 0, 0, 0, 0 }).IsSuccess());
+    }
+}
+
+TEST(TestEmberAttributeBuffer, TestDecodeRejectsNonConformantCharStrings)
+{
+    // Anonymous-tag UTF-8 strings that TLVWriter refuses to encode.
+    const uint8_t kInvalidUtf8[] = { 0x0C, 0x04, 0xFF, 'a', 'b', 'c' };
+    const uint8_t kTrailingNul[] = { 0x0C, 0x04, 'a', 'b', 'c', 0x00 };
+
+    struct Case
+    {
+        ByteSpan encoded;
+        CHIP_ERROR expected;
+    };
+    const Case cases[] = {
+        { ByteSpan(kInvalidUtf8), CHIP_ERROR_INVALID_UTF8 },
+        { ByteSpan(kTrailingNul), CHIP_ERROR_INVALID_TLV_CHAR_STRING },
+    };
+
+    for (EmberAfAttributeType type : { ZCL_CHAR_STRING_ATTRIBUTE_TYPE, ZCL_LONG_CHAR_STRING_ATTRIBUTE_TYPE })
+    {
+        for (const Case & testCase : cases)
+        {
+            uint8_t storage[16];
+            MutableByteSpan storageSpan(storage);
+            Ember::EmberAttributeDataBuffer buffer(CreateFakeMeta(type, false /* nullable */), storageSpan);
+
+            TLV::TLVReader reader;
+            reader.Init(testCase.encoded.data(), testCase.encoded.size());
+            ASSERT_SUCCESS(reader.Next());
+            reader.SetCharStringValidation(true);
+            EXPECT_EQ(buffer.Decode(reader), testCase.expected);
+        }
     }
 }
 
