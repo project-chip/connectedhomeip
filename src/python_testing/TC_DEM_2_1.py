@@ -233,6 +233,10 @@ class TC_DEM_2_1(MatterTestCommissionedDevice, DEMTestBase):
                 asserts.assert_true(power_range_adjustment.minPower is not NullValue or power_range_adjustment.maxPower is not NullValue,
                                     "PowerRangeAdjustment must contain a MinPower, a MaxPower or both.")
 
+                if power_range_adjustment.minPower is not NullValue and power_range_adjustment.maxPower is not NullValue:
+                    asserts.assert_less_equal(power_range_adjustment.minPower, power_range_adjustment.maxPower,
+                                              "PowerRangeAdjustment MinPower must not exceed MaxPower.")
+
                 asserts.assert_is_instance(power_range_adjustment.cause,
                                            Clusters.DeviceEnergyManagement.Enums.PowerAdjustReasonEnum)
 
