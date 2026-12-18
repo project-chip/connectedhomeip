@@ -2117,7 +2117,7 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
                     os.environ,
                     dict(base_env, CONTAINER_CLI='  ', CIRQUE_CONTAINER_RUNTIME='podman'),
                     clear=True,
-                ), \
+        ), \
                 mock.patch.object(BASE_MOD.sys, 'stderr', stderr_buf):
             ok = BASE_MOD.check_android_preconditions(runner_image=image, run_fn=_not_found_runner)
         self.assertFalse(ok)
