@@ -965,7 +965,35 @@
             "ContentInfo"
         ],
         "Application Launcher": ["CurrentApp"],
-        "Application Basic": ["Application"],
+        "Application Basic": [
+            {
+                "name": "VendorName",
+                "keepDefault": true
+            },
+            {
+                "name": "VendorID",
+                "keepDefault": true
+            },
+            {
+                "name": "ApplicationName",
+                "keepDefault": true
+            },
+            {
+                "name": "ProductID",
+                "keepDefault": true
+            },
+            "Application",
+            {
+                "name": "Status",
+                "keepDefault": true
+            },
+            {
+                "name": "ApplicationVersion",
+                "keepDefault": true
+            },
+            "ClusterRevision",
+            "FeatureMap"
+        ],
         "Time Synchronization": [
             "TrustedTimeSource",
             "DefaultNTP",
