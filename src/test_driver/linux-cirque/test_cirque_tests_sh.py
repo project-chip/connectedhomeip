@@ -560,6 +560,34 @@ exit 0
             self.assertTrue(build_lines[1].startswith("docker|build "))
             self.assertIn("--cache-from ghcr.io/project-chip/test-img:2", build_lines[1])
 
+    def test_cirque_workflow_triggers_and_podman_gating(self):
+        workflow_path = REPO_ROOT / ".github" / "workflows" / "cirque.yaml"
+        content = workflow_path.read_text(encoding="utf-8")
+        try:
+            import yaml
+        except ImportError:
+            yaml = None
+
+        if yaml is not None:
+            workflow = yaml.safe_load(content)
+            triggers = workflow.get("on", workflow.get(True))
+            self.assertIsInstance(triggers, dict)
+            self.assertNotIn("pull_request", triggers)
+            self.assertIn("workflow_dispatch", triggers)
+            branches = triggers.get("push", {}).get("branches", [])
+            self.assertIn("master", branches)
+            self.assertIn("v*-branch", branches)
+
+            podman_job = workflow["jobs"]["cirque_podman"]
+            podman_if = podman_job.get("if", "")
+            self.assertIn("github.event_name == 'workflow_dispatch'", podman_if)
+            self.assertIn("github.event_name == 'push'", podman_if)
+            self.assertIn("github.ref == 'refs/heads/master'", podman_if)
+        else:
+            self.assertNotIn("\n    pull_request:\n", content)
+            self.assertIn("\n    workflow_dispatch:\n", content)
+            self.assertIn("github.ref == 'refs/heads/master'", content)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
