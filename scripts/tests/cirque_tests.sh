@@ -54,6 +54,7 @@ CIRQUE_TESTS=(
     "FailsafeTest"
     "MobileDeviceTest"
     "CommissioningTest"
+    "CaseServerBusyDelayTest"
     "IcdDeviceTest"
     "SplitCommissioningTest"
     "CommissioningFailureTest"

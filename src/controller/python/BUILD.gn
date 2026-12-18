@@ -516,3 +516,7 @@ pw_python_wheels("matter-controller-wheels") {
     ":matter-repl",
   ]
 }
+
+group("cirque_test_scripts") {
+  data = [ "tests/scripts/case_busy_delay_test.py" ]
+}

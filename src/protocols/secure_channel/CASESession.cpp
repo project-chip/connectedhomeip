@@ -402,6 +402,15 @@ CHIP_ERROR CASESession::SendStatusReport(const Messaging::ExchangeHolder & excha
     return CHIP_NO_ERROR;
 }
 
+void CASESession::ReleaseEphemeralKeypair()
+{
+    if (mEphemeralKey != nullptr && mFabricsTable != nullptr)
+    {
+        mFabricsTable->ReleaseEphemeralKeypair(mEphemeralKey);
+        mEphemeralKey = nullptr;
+    }
+}
+
 void CASESession::Clear()
 {
     MATTER_TRACE_SCOPE("Clear", "CASESession");
@@ -423,15 +432,16 @@ void CASESession::Clear()
     mCommissioningHash.Clear();
     PairingSession::Clear();
 
-    mState = State::kInitialized;
+    SetState(State::kInitialized);
     Crypto::ClearSecretData(mIPK);
+    Crypto::ClearSecretData(mLocalEphPubKey.Bytes(), mLocalEphPubKey.Length());
+    mHasLocalEphPubKey = false;
 
     if (mFabricsTable != nullptr)
     {
         mFabricsTable->RemoveFabricDelegate(this);
 
-        mFabricsTable->ReleaseEphemeralKeypair(mEphemeralKey);
-        mEphemeralKey = nullptr;
+        ReleaseEphemeralKeypair();
     }
 
     mLocalNodeId  = kUndefinedNodeId;
@@ -790,10 +800,13 @@ CHIP_ERROR CASESession::SendSigma1()
     encodeSigma1Inputs.initiatorSessionId = GetLocalSessionId().Value();
 
     // Generate an ephemeral keypair
+    ReleaseEphemeralKeypair();
     mEphemeralKey = mFabricsTable->AllocateEphemeralKeypairForCASE();
     VerifyOrReturnError(mEphemeralKey != nullptr, CHIP_ERROR_NO_MEMORY);
     ReturnErrorOnFailure(mEphemeralKey->Initialize(ECPKeyTarget::ECDH));
-    encodeSigma1Inputs.initiatorEphPubKey = &mEphemeralKey->Pubkey();
+    mLocalEphPubKey                       = mEphemeralKey->Pubkey();
+    mHasLocalEphPubKey                    = true;
+    encodeSigma1Inputs.initiatorEphPubKey = &mLocalEphPubKey;
 
     // Fill in the random value
     ReturnErrorOnFailure(DRBG_get_bytes(mInitiatorRandom, sizeof(mInitiatorRandom)));
@@ -852,14 +865,14 @@ CHIP_ERROR CASESession::SendSigma1()
 
     if (encodeSigma1Inputs.sessionResumptionRequested)
     {
-        mState = State::kSentSigma1Resume;
+        SetState(State::kSentSigma1Resume);
 
         // Flags that Resume is being attempted
         MATTER_LOG_METRIC(kMetricDeviceCASESessionSigma1Resume);
     }
     else
     {
-        mState = State::kSentSigma1;
+        SetState(State::kSentSigma1);
     }
 
 #if CHIP_PROGRESS_LOGGING
@@ -981,12 +994,12 @@ exit:
     if (err == CHIP_ERROR_KEY_NOT_FOUND)
     {
         RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeNoSharedRoot);
-        mState = State::kInitialized;
+        SetState(State::kInitialized);
     }
     else if (err != CHIP_NO_ERROR)
     {
         RETURN_SAFELY_IGNORED SendStatusReport(mExchangeCtxt, kProtocolCodeInvalidParam);
-        mState = State::kInitialized;
+        SetState(State::kInitialized);
     }
     return err;
 }
@@ -1213,7 +1226,7 @@ CHIP_ERROR CASESession::SendSigma2Resume(System::PacketBufferHandle && msgR2Resu
     // Call delegate to send the msg to peer
     ReturnErrorOnFailure(SendSigmaMessage(Protocols::SecureChannel::MsgType::CASE_Sigma2Resume, std::move(msgR2Resume)));
 
-    mState = State::kSentSigma2Resume;
+    SetState(State::kSentSigma2Resume);
 
     ChipLogProgress(SecureChannel, "Sent Sigma2Resume msg");
 
@@ -1246,19 +1259,25 @@ CHIP_ERROR CASESession::PrepareSigma2(EncodeSigma2Inputs & outSigma2Data)
     ReturnErrorOnFailure(DRBG_get_bytes(&outSigma2Data.responderRandom[0], sizeof(outSigma2Data.responderRandom)));
 
     // Generate an ephemeral keypair
+    ReleaseEphemeralKeypair();
     mEphemeralKey = mFabricsTable->AllocateEphemeralKeypairForCASE();
     VerifyOrReturnError(mEphemeralKey != nullptr, CHIP_ERROR_NO_MEMORY);
     ReturnErrorOnFailure(mEphemeralKey->Initialize(ECPKeyTarget::ECDH));
-    outSigma2Data.responderEphPubKey = &mEphemeralKey->Pubkey();
+    mLocalEphPubKey                  = mEphemeralKey->Pubkey();
+    mHasLocalEphPubKey               = true;
+    outSigma2Data.responderEphPubKey = &mLocalEphPubKey;
 
     // Generate a Shared Secret
-    ReturnErrorOnFailure(mEphemeralKey->ECDH_derive_secret(mRemotePubKey, mSharedSecret));
+    CHIP_ERROR ecdhErr = mEphemeralKey->ECDH_derive_secret(mRemotePubKey, mSharedSecret);
+    // Ephemeral private key is no longer needed after ECDH; release it immediately to save RAM
+    // during handshake wait and improve forward secrecy.
+    ReleaseEphemeralKeypair();
+    ReturnErrorOnFailure(ecdhErr);
 
     SensitiveDataFixedBuffer<kIPKSize + kSigmaParamRandomNumberSize + kP256_PublicKey_Length + kSHA256_Hash_Length> msgSalt;
 
     MutableByteSpan saltSpan(msgSalt.Bytes(), msgSalt.Capacity());
-    ReturnErrorOnFailure(
-        ConstructSaltSigma2(ByteSpan(outSigma2Data.responderRandom), mEphemeralKey->Pubkey(), ByteSpan(mIPK), saltSpan));
+    ReturnErrorOnFailure(ConstructSaltSigma2(ByteSpan(outSigma2Data.responderRandom), mLocalEphPubKey, ByteSpan(mIPK), saltSpan));
 
     AutoReleaseSessionKey sr2k(*mSessionManager->GetSessionKeystore());
     ReturnErrorOnFailure(DeriveSigmaKey(saltSpan, ByteSpan(kKDFSR2Info), sr2k));
@@ -1276,7 +1295,7 @@ CHIP_ERROR CASESession::PrepareSigma2(EncodeSigma2Inputs & outSigma2Data)
         VerifyOrReturnError(msgR2Signed.Alloc(msgR2SignedLen), CHIP_ERROR_NO_MEMORY);
         MutableByteSpan msgR2SignedSpan{ msgR2Signed.Get(), msgR2SignedLen };
 
-        ReturnErrorOnFailure(ConstructTBSData(nocCert, icaCert, ByteSpan(mEphemeralKey->Pubkey(), mEphemeralKey->Pubkey().Length()),
+        ReturnErrorOnFailure(ConstructTBSData(nocCert, icaCert, ByteSpan(mLocalEphPubKey, mLocalEphPubKey.Length()),
                                               ByteSpan(mRemotePubKey, mRemotePubKey.Length()), msgR2SignedSpan));
 
         // Generate a Signature
@@ -1398,7 +1417,7 @@ CHIP_ERROR CASESession::SendSigma2(System::PacketBufferHandle && msgR2)
     // Call delegate to send the msg to peer
     ReturnErrorOnFailure(SendSigmaMessage(Protocols::SecureChannel::MsgType::CASE_Sigma2, std::move(msgR2)));
 
-    mState = State::kSentSigma2;
+    SetState(State::kSentSigma2);
 
     ChipLogProgress(SecureChannel, "Sent Sigma2 msg");
     MATTER_TRACE_COUNTER("Sigma2");
@@ -1453,7 +1472,8 @@ CHIP_ERROR CASESession::HandleSigma2Resume(System::PacketBufferHandle && msg)
             ChipLogError(SecureChannel, "Unable to save session resumption state: %" CHIP_ERROR_FORMAT, err2.Format());
     }
 
-    mState = State::kFinishedViaResume;
+    ReleaseEphemeralKeypair();
+    SetState(State::kFinishedViaResume);
     Finish();
 
 exit:
@@ -1511,7 +1531,7 @@ CHIP_ERROR CASESession::HandleSigma2_and_SendSigma3(System::PacketBufferHandle &
     MATTER_LOG_METRIC_END(kMetricDeviceCASESessionSigma1, err);
     SuccessOrExit(err);
 
-    mState = State::kSendSigma3Pending;
+    SetState(State::kSendSigma3Pending);
 
     MATTER_LOG_METRIC_BEGIN(kMetricDeviceCASESessionSigma3);
     err = SendSigma3a();
@@ -1547,7 +1567,7 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
     MATTER_TRACE_SCOPE("HandleSigma2", "CASESession");
     ChipLogProgress(SecureChannel, "Received Sigma2 msg");
 
-    VerifyOrReturnError(mEphemeralKey != nullptr, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(mEphemeralKey != nullptr && mHasLocalEphPubKey, CHIP_ERROR_INTERNAL);
 
     const uint8_t * buf = msg->Start();
     size_t buflen       = msg->DataLength();
@@ -1571,7 +1591,11 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
     memcpy(mRemotePubKey.Bytes(), parsedSigma2.responderEphPubKey.data(), mRemotePubKey.Length());
 
     // Generate a Shared Secret
-    ReturnErrorOnFailure(mEphemeralKey->ECDH_derive_secret(mRemotePubKey, mSharedSecret));
+    CHIP_ERROR ecdhErr = mEphemeralKey->ECDH_derive_secret(mRemotePubKey, mSharedSecret);
+    // Ephemeral private key is no longer needed after ECDH; release it immediately to save RAM
+    // during handshake wait and improve forward secrecy.
+    ReleaseEphemeralKeypair();
+    ReturnErrorOnFailure(ecdhErr);
 
     // Generate the S2K key
     AutoReleaseSessionKey sr2k(*mSessionManager->GetSessionKeystore());
@@ -1651,7 +1675,7 @@ CHIP_ERROR CASESession::HandleSigma2(System::PacketBufferHandle && msg)
 
     ReturnErrorOnFailure(ConstructTBSData(parsedSigma2TBEData.responderNOC, parsedSigma2TBEData.responderICAC,
                                           ByteSpan(mRemotePubKey, mRemotePubKey.Length()),
-                                          ByteSpan(mEphemeralKey->Pubkey(), mEphemeralKey->Pubkey().Length()), msgR2SignedSpan));
+                                          ByteSpan(mLocalEphPubKey, mLocalEphPubKey.Length()), msgR2SignedSpan));
 
     // Validate signature
     {
@@ -1823,7 +1847,7 @@ CHIP_ERROR CASESession::SendSigma3a()
             }
         }
 
-        VerifyOrReturnError(mEphemeralKey != nullptr, CHIP_ERROR_INTERNAL);
+        VerifyOrReturnError(mHasLocalEphPubKey, CHIP_ERROR_INTERNAL);
 
         VerifyOrReturnError(data.icacBuf.Alloc(kMaxCHIPCertLength), CHIP_ERROR_NO_MEMORY);
         data.icaCert = MutableByteSpan{ data.icacBuf.Get(), kMaxCHIPCertLength };
@@ -1837,8 +1861,7 @@ CHIP_ERROR CASESession::SendSigma3a()
         CHIP_FAULT_INJECT(FaultInjection::kFault_CASECorruptSigma3NOC, *data.nocCert.data() ^= 0xFF);
         CHIP_FAULT_INJECT(FaultInjection::kFault_CASECorruptSigma3ICAC, *data.icaCert.data() ^= 0xFF);
 
-        CHIP_FAULT_INJECT(FaultInjection::kFault_CASECorruptSigma3InitiatorEphPubKey,
-                          *(mEphemeralKey->TestOnlyMutablePubkey().Bytes()) ^= 0xFF);
+        CHIP_FAULT_INJECT(FaultInjection::kFault_CASECorruptSigma3InitiatorEphPubKey, *(mLocalEphPubKey.Bytes()) ^= 0xFF);
 
         CHIP_FAULT_INJECT(FaultInjection::kFault_CASECorruptSigma3ResponderEphPubKey, *mRemotePubKey ^= 0xFF);
 
@@ -1852,8 +1875,7 @@ CHIP_ERROR CASESession::SendSigma3a()
         VerifyOrReturnError(data.msgR3Signed.Alloc(msgR3SignedLen), CHIP_ERROR_NO_MEMORY);
         data.msgR3SignedSpan = MutableByteSpan{ data.msgR3Signed.Get(), msgR3SignedLen };
 
-        ReturnErrorOnFailure(ConstructTBSData(data.nocCert, data.icaCert,
-                                              ByteSpan(mEphemeralKey->Pubkey(), mEphemeralKey->Pubkey().Length()),
+        ReturnErrorOnFailure(ConstructTBSData(data.nocCert, data.icaCert, ByteSpan(mLocalEphPubKey, mLocalEphPubKey.Length()),
                                               ByteSpan(mRemotePubKey, mRemotePubKey.Length()), data.msgR3SignedSpan));
 
         if (data.keystore != nullptr)
@@ -1990,7 +2012,7 @@ CHIP_ERROR CASESession::SendSigma3c(SendSigma3Data & data, CHIP_ERROR status)
         SuccessOrExit(err = mCommissioningHash.Finish(messageDigestSpan));
     }
 
-    mState = State::kSentSigma3;
+    SetState(State::kSentSigma3);
 
 exit:
     mSendSigma3Helper.reset();
@@ -2037,7 +2059,7 @@ CHIP_ERROR CASESession::HandleSigma3a(System::PacketBufferHandle && msg)
             data.fabricId = fabricInfo->GetFabricId();
         }
 
-        VerifyOrExit(mEphemeralKey != nullptr, err = CHIP_ERROR_INTERNAL);
+        VerifyOrExit(mHasLocalEphPubKey, err = CHIP_ERROR_INTERNAL);
 
         // Step 1
         // msgR3Encrypted will be allocated and initialised within ParseSigma3()
@@ -2083,8 +2105,7 @@ CHIP_ERROR CASESession::HandleSigma3a(System::PacketBufferHandle && msg)
         data.msgR3SignedSpan = MutableByteSpan{ data.msgR3Signed.Get(), msgR3SignedLen };
 
         SuccessOrExit(err = ConstructTBSData(data.initiatorNOC, data.initiatorICAC, ByteSpan(mRemotePubKey, mRemotePubKey.Length()),
-                                             ByteSpan(mEphemeralKey->Pubkey(), mEphemeralKey->Pubkey().Length()),
-                                             data.msgR3SignedSpan));
+                                             ByteSpan(mLocalEphPubKey, mLocalEphPubKey.Length()), data.msgR3SignedSpan));
 
         // Prepare for Step 4/5
         {
@@ -2122,7 +2143,7 @@ CHIP_ERROR CASESession::HandleSigma3a(System::PacketBufferHandle && msg)
         SuccessOrExit(err = helper->ScheduleWork());
         mHandleSigma3Helper = helper;
         mExchangeCtxt->WillSendMessage();
-        mState = State::kHandleSigma3Pending;
+        SetState(State::kHandleSigma3Pending);
     }
 
 exit:
@@ -2270,7 +2291,7 @@ CHIP_ERROR CASESession::HandleSigma3c(HandleSigma3Data & data, CHIP_ERROR status
         }
     }
 
-    mState = State::kFinished;
+    SetState(State::kFinished);
     Finish();
 
 exit:
@@ -2460,10 +2481,10 @@ void CASESession::OnSuccessStatusReport()
     switch (mState)
     {
     case State::kSentSigma3:
-        mState = State::kFinished;
+        SetState(State::kFinished);
         break;
     case State::kSentSigma2Resume:
-        mState = State::kFinishedViaResume;
+        SetState(State::kFinishedViaResume);
         break;
     default:
         VerifyOrDie(false && "Reached invalid internal state keeping in CASE session");
@@ -2499,7 +2520,7 @@ CHIP_ERROR CASESession::OnFailureStatusReport(Protocols::SecureChannel::GeneralS
         err = CHIP_ERROR_INTERNAL;
         break;
     };
-    mState = State::kInitialized;
+    SetState(State::kInitialized);
     ChipLogError(SecureChannel, "Received error (protocol code %d) during pairing process: %" CHIP_ERROR_FORMAT, protocolCode,
                  err.Format());
     return err;
