@@ -35,6 +35,7 @@
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 
+#include <functional>
 #include <memory>
 
 using namespace chip;
@@ -378,6 +379,101 @@ TEST_F(TestStopPairingDuringCASE, StopPairingFromARetryCallbackKeepsTheSessionSe
     EXPECT_FALSE(stopper.releasedDuringCallback);
     EXPECT_EQ(resolver.lookupsStarted, 2);
     EXPECT_EQ(resolver.lookupsAbandoned, 1); // only the lookup that timed out
+}
+
+// Wants to hear about one retry only: its retry callback unregisters itself, then does `action`.
+struct OneShotRetryWatcher
+{
+    static void OnRetry(void * context, const ScopedNodeId &, CHIP_ERROR, System::Clock::Seconds16)
+    {
+        auto * self = static_cast<OneShotRetryWatcher *>(context);
+        self->retries++;
+        self->onRetry.Cancel();
+        const int abandonedBefore = self->resolver.lookupsAbandoned;
+        self->action();
+        self->releasedDuringCallback = self->resolver.lookupsAbandoned != abandonedBefore;
+    }
+
+    OneShotRetryWatcher(PendingResolver & aResolver, std::function<void()> aAction) : resolver(aResolver), action(aAction) {}
+
+    PendingResolver & resolver;
+    std::function<void()> action;
+    int retries                 = 0;
+    bool releasedDuringCallback = false;
+    Callback::Callback<OnDeviceConnectionRetry> onRetry{ OnRetry, this };
+};
+
+TEST_F(TestStopPairingDuringCASE, StopPairingFromAOneShotRetryCallbackReleasesTheSessionSetupOnceNotified)
+{
+    // See StopPairingFromARetryCallbackKeepsTheSessionSetupItIsNotifiedBy.
+    state->delegate.mParams.SetSupportsConcurrentConnection(false);
+    ReachCASEStage();
+
+    OneShotRetryWatcher stopper(resolver, [this] { EXPECT_SUCCESS(state->commissioner.StopPairing(kDeviceNodeId)); });
+    state->commissioner.CASESessionMgr()->FindOrEstablishSession(state->commissioner.GetPeerScopedId(kDeviceNodeId), nullptr,
+                                                                 nullptr, /* attemptCount = */ 1, &stopper.onRetry);
+
+    resolver.TimeOutDeviceLookup();
+    ASSERT_EQ(stopper.retries, 1);
+    EXPECT_EQ(state->delegate.mLastError, CHIP_ERROR_CANCELLED);
+
+    // Not while the setup was still notifying its retry handlers...
+    EXPECT_FALSE(stopper.releasedDuringCallback);
+    // ...but once it was done, nobody was left waiting for it, so it should be gone, along with
+    // the lookup it had started for the retry.
+    EXPECT_EQ(resolver.lookupsStarted, 2);
+    EXPECT_EQ(resolver.lookupsAbandoned, 2);
+
+    // And so asking for a session afresh starts a new setup, rather than joining a leftover one.
+    OtherConsumer later;
+    EXPECT_SUCCESS(state->commissioner.GetConnectedDevice(kDeviceNodeId, &later.onConnected, &later.onFailure));
+    EXPECT_EQ(resolver.lookupsStarted, 3);
+    EXPECT_EQ(later.failures, 0);
+}
+
+// Registered after a OneShotRetryWatcher, so notified after it; tells whether that happened even
+// though the OneShotRetryWatcher had got the setup destroyed.
+struct LaterRetryWatcher
+{
+    static void OnRetry(void * context, const ScopedNodeId &, CHIP_ERROR, System::Clock::Seconds16)
+    {
+        auto * self = static_cast<LaterRetryWatcher *>(context);
+        if (self->earlier.releasedDuringCallback)
+        {
+            self->retriesAfterRelease++;
+            // Unregister, so that the setup that is gone does not get touched on our account once we
+            // return, and the test fails on its expectations rather than on freed memory.
+            self->onRetry.Cancel();
+        }
+    }
+
+    LaterRetryWatcher(OneShotRetryWatcher & aEarlier) : earlier(aEarlier) {}
+
+    OneShotRetryWatcher & earlier;
+    int retriesAfterRelease = 0;
+    Callback::Callback<OnDeviceConnectionRetry> onRetry{ OnRetry, this };
+};
+
+TEST_F(TestStopPairingDuringCASE, ShutdownFromARetryCallbackStopsTheRetryNotification)
+{
+    // See StopPairingFromARetryCallbackKeepsTheSessionSetupItIsNotifiedBy.
+    state->delegate.mParams.SetSupportsConcurrentConnection(false);
+    ReachCASEStage();
+    const auto peerId     = state->commissioner.GetPeerScopedId(kDeviceNodeId);
+    auto * sessionManager = state->commissioner.CASESessionMgr();
+
+    OneShotRetryWatcher stopper(resolver, [this] { state->commissioner.Shutdown(); });
+    sessionManager->FindOrEstablishSession(peerId, nullptr, nullptr, /* attemptCount = */ 1, &stopper.onRetry);
+    LaterRetryWatcher later(stopper);
+    sessionManager->FindOrEstablishSession(peerId, nullptr, nullptr, /* attemptCount = */ 1, &later.onRetry);
+
+    resolver.TimeOutDeviceLookup();
+    ASSERT_EQ(stopper.retries, 1);
+
+    // Shutting down the commissioner destroys the setup, whoever is still registered with it...
+    EXPECT_TRUE(stopper.releasedDuringCallback);
+    // ...so the setup must not go on notifying retry handlers, or touch itself in any other way.
+    EXPECT_EQ(later.retriesAfterRelease, 0);
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 

@@ -181,7 +181,8 @@ public:
      * Unlike ReleaseSession, this never fails a FindOrEstablishSession call that is still pending.
      *
      * If called while the session setup is notifying its retry callbacks (e.g. from within one of
-     * them), the setup is left alone, since it is still in use.
+     * them), the release is deferred until the setup is done notifying them, and only happens if
+     * nobody is waiting for it by then.
      */
     void ReleaseSessionSetupIfUnused(const ScopedNodeId & peerId);
 

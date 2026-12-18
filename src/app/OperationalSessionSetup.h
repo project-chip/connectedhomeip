@@ -249,20 +249,17 @@ public:
     bool HasConnectionCallbacks() { return !mCallbacks.IsEmpty(); }
 
     /**
-     * Returns true if anyone still depends on this session setup: someone is waiting for it to
-     * complete (see HasConnectionCallbacks), has a retry handler registered with it, or is being
-     * notified of a retry by it right now.
+     * Releases this session setup through its release delegate if nobody depends on it anymore:
+     * nobody is waiting for it to complete (see HasConnectionCallbacks) and nobody has a retry
+     * handler registered with it.
+     *
+     * If the setup is notifying its retry handlers (e.g. this is called from within one of them),
+     * the release is deferred until it is done notifying them, and only happens if nobody depends on
+     * the setup by then.
+     *
+     * Callers must not touch the setup after this returns.
      */
-    bool IsInUse()
-    {
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-        if (!mConnectionRetry.IsEmpty() || mNotifyingRetryHandlers)
-        {
-            return true;
-        }
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-        return HasConnectionCallbacks();
-    }
+    void ReleaseIfUnused();
 
     //////////// SessionEstablishmentDelegate Implementation ///////////////
     void OnSessionEstablished(const SessionHandle & session) override;
@@ -376,8 +373,12 @@ private:
 
     Callback::TypedCallbackDeque<OnDeviceConnectionRetry> mConnectionRetry;
 
-    // True while NotifyRetryHandlers runs, when the handlers being notified are not in mConnectionRetry.
-    bool mNotifyingRetryHandlers = false;
+    // While NotifyRetryHandlers runs, holds a guard of it, which our destruction unregisters, so that
+    // it can tell whether a retry handler it called got us destroyed.
+    Callback::TypedCallbackDeque<Callback::CallFn> mRetryNotificationGuards;
+
+    // Set when ReleaseIfUnused is called while we are notifying retry handlers.
+    bool mReleaseAfterNotifyingRetryHandlers = false;
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 #if CHIP_CONFIG_ENABLE_ADDRESS_RESOLVE_FALLBACK
@@ -484,6 +485,9 @@ private:
     /**
      * Helper to notify our retry callbacks that a setup error occurred and we
      * will retry.
+     *
+     * The retry callbacks might get us released, so callers must not touch
+     * `this` after this returns.
      */
     void NotifyRetryHandlers(CHIP_ERROR error, const ReliableMessageProtocolConfig & remoteMrpConfig,
                              System::Clock::Seconds16 retryDelay);
