@@ -273,21 +273,24 @@ CHIP_ERROR CopyTxtRecord(TxtFieldKey key, char * buffer, size_t bufferLen, const
         // by the AddTxtRecord without erroring out the action.
         VerifyOrReturnError(params.GetICDModeToAdvertise() != ICDModeAdvertise::kNone, CHIP_ERROR_UNINITIALIZED);
         return CopyTextRecordValue(buffer, bufferLen, (params.GetICDModeToAdvertise() == ICDModeAdvertise::kLIT));
-    case TxtFieldKey::kIncompleteCommissioning:
-    {
+    case TxtFieldKey::kIncompleteCommissioning: {
         CHIP_ERROR ret = CHIP_ERROR_UNINITIALIZED;
         // Only meaningful for OperationalAdvertisingParameters
-        if constexpr (std::is_same_v<T, OperationalAdvertisingParameters>) {
-            if (params.GetIncompleteCommissioning()) {
+        if constexpr (std::is_same_v<T, OperationalAdvertisingParameters>)
+        {
+            if (params.GetIncompleteCommissioning())
+            {
                 // IC=1
                 ret = CopyTextRecordValue(buffer, bufferLen, static_cast<uint16_t>(1));
             }
-            else {
+            else
+            {
                 // IC is false: don't add this TXT
                 ret = CHIP_ERROR_UNINITIALIZED;
             }
         }
-        else {
+        else
+        {
             // For commissionable/commissioner, IC is not used
             ret = CHIP_ERROR_UNINITIALIZED;
         }
@@ -640,8 +643,8 @@ CHIP_ERROR DiscoveryImplPlatform::Advertise(const OperationalAdvertisingParamete
     ADD_TXT_RECORD(SessionActiveInterval);
     ADD_TXT_RECORD(SessionActiveThreshold);
     ADD_TXT_RECORD(TcpSupported);
-    ADD_TXT_RECORD(LongIdleTimeICD); // Optional, will not be added if related 'params' doesn't have a value
-    ADD_TXT_RECORD(IncompleteCommissioning);  // IC=1 when flag is true, IC=0 otherwise
+    ADD_TXT_RECORD(LongIdleTimeICD);         // Optional, will not be added if related 'params' doesn't have a value
+    ADD_TXT_RECORD(IncompleteCommissioning); // IC=1 when flag is true, IC=0 otherwise
 
     ADD_PTR_RECORD(CompressedFabricId);
 
