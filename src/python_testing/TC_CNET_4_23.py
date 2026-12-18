@@ -62,7 +62,7 @@ SCAN_RETRY_DELAY = 3                    # Delay between scan retries (3s)
 MAX_ATTEMPTS = 3                        # Maximum discovery/retry attempts
 # ConnectMaxTimeSeconds is 1..255 and this test waits it out three times.
 # Leave room for commissioning, scans, mDNS, and the transport slack on each ConnectNetwork.
-TIMEOUT = 180 + 3 * (255 + 30)          # Overall test timeout 1035s
+DEFAULT_TEST_TIMEOUT_S = 180 + 3 * (255 + 30)  # Overall test timeout 1035s
 
 # Cluster references
 cnet = Clusters.NetworkCommissioning
@@ -249,7 +249,7 @@ class TC_CNET_4_23(MatterTestCommissioner):
 
     @property
     def default_timeout(self) -> int:
-        return TIMEOUT
+        return DEFAULT_TEST_TIMEOUT_S
 
     def steps_TC_CNET_4_23(self):
         return [
@@ -347,6 +347,7 @@ class TC_CNET_4_23(MatterTestCommissioner):
         await self.send_single_cmd(
             dev_ctrl=self.default_controller,
             node_id=self.dut_node_id,
+            endpoint=endpoint,
             cmd=cgen.Commands.ArmFailSafe(expiryLengthSeconds=900, breadcrumb=0)
         )
         logger.info(" --- Extended fail-safe timer to 900 seconds")
@@ -384,7 +385,10 @@ class TC_CNET_4_23(MatterTestCommissioner):
         # Step 3: ConnectNetwork with incorrect SSID — expect failure
         self.step(3)
         logger.info(" --- Sending ConnectNetwork with incorrect SSID...")
-        connect_max_time_s = await self.read_single_attribute_check_success(cluster=cnet, attribute=cnet.Attributes.ConnectMaxTimeSeconds)
+        connect_max_time_s = await self.read_single_attribute_check_success(
+            endpoint=endpoint,
+            cluster=cnet,
+            attribute=cnet.Attributes.ConnectMaxTimeSeconds)
         connect_interaction_timeout_ms = self.default_controller.ComputeRoundTripTimeout(
             self.dut_node_id, upperLayerProcessingTimeoutMs=connect_max_time_s * 1000)
         response = await self.send_single_cmd(
