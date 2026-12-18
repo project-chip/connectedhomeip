@@ -170,6 +170,10 @@ public:
                                 TransportPayloadCapability transportPayloadCapability);
 
     void ReleaseSession(const ScopedNodeId & peerId);
+    /**
+     * Releases a pending setup for @p peerId if no callers remain subscribed to its result.
+     */
+    void CancelSessionSetupIfUnused(const ScopedNodeId & peerId);
     void ReleaseSessionsForFabric(FabricIndex fabricIndex);
 
     void ReleaseAllSessions();

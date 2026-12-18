@@ -20,12 +20,16 @@
 #include <app/MessageDef/StatusResponseMessage.h>
 #include <app/StatusResponse.h>
 
+#include <optional>
+
 namespace chip {
 namespace app {
-CHIP_ERROR StatusResponse::Send(Protocols::InteractionModel::Status aStatus, Messaging::ExchangeContext * apExchangeContext,
-                                bool aExpectResponse)
+namespace {
+
+CHIP_ERROR SendStatusResponse(Protocols::InteractionModel::Status status, Messaging::ExchangeContext * exchangeContext,
+                              bool expectResponse, std::optional<System::Clock::Timeout> responseTimeout)
 {
-    VerifyOrReturnError(apExchangeContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(exchangeContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
     System::PacketBufferHandle msgBuf = System::PacketBufferHandle::New(kMaxSecureSduLengthBytes);
     VerifyOrReturnError(!msgBuf.IsNull(), CHIP_ERROR_NO_MEMORY);
 
@@ -34,14 +38,36 @@ CHIP_ERROR StatusResponse::Send(Protocols::InteractionModel::Status aStatus, Mes
 
     StatusResponseMessage::Builder response;
     ReturnErrorOnFailure(response.Init(&writer));
-    response.Status(aStatus);
+    response.Status(status);
     ReturnErrorOnFailure(response.GetError());
     ReturnErrorOnFailure(writer.Finalize(&msgBuf));
-    ReturnErrorOnFailure(apExchangeContext->UseSuggestedResponseTimeout(app::kExpectedIMProcessingTime));
-    ReturnErrorOnFailure(apExchangeContext->SendMessage(Protocols::InteractionModel::MsgType::StatusResponse, std::move(msgBuf),
-                                                        aExpectResponse ? Messaging::SendMessageFlags::kExpectResponse
-                                                                        : Messaging::SendMessageFlags::kNone));
+    if (responseTimeout.has_value())
+    {
+        exchangeContext->SetResponseTimeout(*responseTimeout);
+    }
+    else
+    {
+        ReturnErrorOnFailure(exchangeContext->UseSuggestedResponseTimeout(app::kExpectedIMProcessingTime));
+    }
+    ReturnErrorOnFailure(exchangeContext->SendMessage(Protocols::InteractionModel::MsgType::StatusResponse, std::move(msgBuf),
+                                                      expectResponse ? Messaging::SendMessageFlags::kExpectResponse
+                                                                     : Messaging::SendMessageFlags::kNone));
     return CHIP_NO_ERROR;
+}
+
+} // namespace
+
+CHIP_ERROR StatusResponse::Send(Protocols::InteractionModel::Status aStatus, Messaging::ExchangeContext * apExchangeContext,
+                                bool aExpectResponse)
+{
+    return SendStatusResponse(aStatus, apExchangeContext, aExpectResponse, std::nullopt);
+}
+
+CHIP_ERROR StatusResponse::Send(Protocols::InteractionModel::Status aStatus, Messaging::ExchangeContext * apExchangeContext,
+                                bool aExpectResponse, System::Clock::Timeout aResponseTimeout)
+{
+    VerifyOrReturnError(aResponseTimeout > System::Clock::kZero, CHIP_ERROR_INVALID_ARGUMENT);
+    return SendStatusResponse(aStatus, apExchangeContext, aExpectResponse, aResponseTimeout);
 }
 
 CHIP_ERROR StatusResponse::ProcessStatusResponse(System::PacketBufferHandle && aPayload, CHIP_ERROR & aStatusError)

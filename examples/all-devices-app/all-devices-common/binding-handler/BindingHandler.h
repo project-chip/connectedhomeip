@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <app/MessageDef/StatusIB.h>
 #include <app/clusters/bindings/BindingManager.h>
 #include <binding-handler/BindingCommand.h>
 #include <binding-handler/SimpleBindingCommand.h>
@@ -25,12 +26,90 @@
 #include <lib/core/DataModelTypes.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CodeUtils.h>
+#include <lib/support/IntrusiveList.h>
 #include <messaging/ExchangeMgr.h>
+#include <system/SystemClock.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <utility>
+#include <variant>
 
 namespace chip {
 namespace app {
+
+using BindingTargetResult = std::variant<CHIP_ERROR, StatusIB>;
+
+/**
+ * Receives one completion per binding target, then one completion for the whole dispatch unless cancelled.
+ */
+class BindingDispatchDelegate
+{
+public:
+    virtual ~BindingDispatchDelegate() = default;
+
+    /** The result is a local error or a peer's Invoke status. */
+    virtual void OnTargetResult(const Clusters::Binding::TableEntry &, const BindingTargetResult &) {}
+
+    /** Called after all targets have reported, including when the dispatch matched no bindings. Cancellation suppresses it. */
+    virtual void OnAllComplete() {}
+};
+
+/** Invoke response timeout for each unicast target. */
+struct BindingDispatchOptions
+{
+    System::Clock::Timeout invokeResponseTimeout = System::Clock::Seconds32(30);
+};
+
+/**
+ * RAII owner for a tracked dispatch. Moving the handle transfers pending work. Cancel or destruction suppresses
+ * callbacks and cancels outstanding CASE requests and Invokes.
+ */
+class BindingDispatchHandle
+{
+public:
+    BindingDispatchHandle() = default;
+    ~BindingDispatchHandle();
+
+    BindingDispatchHandle(const BindingDispatchHandle &)             = delete;
+    BindingDispatchHandle & operator=(const BindingDispatchHandle &) = delete;
+    BindingDispatchHandle(BindingDispatchHandle && other) noexcept;
+    BindingDispatchHandle & operator=(BindingDispatchHandle && other) noexcept;
+
+    void Cancel();
+    bool IsInProgress() const { return mPendingCount > 0; }
+    size_t PendingCount() const { return mPendingCount; }
+
+private:
+    // Only BindingHandler starts and completes a dispatch. These members are not public because calling
+    // them outside a dispatch breaks the pending count that OnAllComplete depends on.
+    friend class BindingHandler;
+
+    class TargetOp;
+    class GroupOp;
+    class CallbackScope;
+
+    struct TargetCompletion
+    {
+        BindingDispatchDelegate * delegate;
+        bool allComplete;
+    };
+
+    void Begin(BindingDispatchDelegate & delegate, size_t pendingCount);
+    TargetCompletion DetachTarget(TargetOp * operation);
+    void NotifyTargetCompletion(const TargetCompletion & completion, const Clusters::Binding::TableEntry & binding,
+                                const BindingTargetResult & result);
+    void CompleteSynchronousTarget(const Clusters::Binding::TableEntry & binding, const BindingTargetResult & result);
+    void CompleteEmptyDispatch();
+    void MoveFrom(BindingDispatchHandle & other);
+    void CancelCallbackScopes();
+
+    IntrusiveList<IntrusiveListNodeBase<>> mActiveOps;
+    IntrusiveList<IntrusiveListNodeBase<>> mGroupOps;
+    BindingDispatchDelegate * mDelegate = nullptr;
+    CallbackScope * mCallbackScopes     = nullptr;
+    size_t mPendingCount                = 0;
+};
 
 /**
  * Sends commands to the peers bound to a local endpoint, through a Clusters::Binding::Manager.
@@ -58,9 +137,11 @@ public:
      * @param bindingManager  Manager to initialize (usually Clusters::Binding::Manager::GetInstance()).
      *                        Must outlive this handler, or Shutdown must be called first.
      * @param params          Init parameters forwarded to Clusters::Binding::Manager::Init.
-     * @param exchangeManager Exchange manager used for group targets (GroupBindingTarget::exchangeManager).
-     *                        Must outlive every command dispatched through this handler, including commands
-     *                        still pending in @p bindingManager after Shutdown.
+     * @param exchangeManager Exchange manager used for group targets (GroupBindingTarget::exchangeManager)
+     *                        and for the Invokes of tracked unicast targets. Must be the exchange manager of
+     *                        params.mCASESessionManager, because tracked Invokes use the sessions it
+     *                        establishes. Must outlive every command dispatched through this handler,
+     *                        including commands still pending in @p bindingManager after Shutdown.
      *
      * @retval CHIP_ERROR_INCORRECT_STATE if this handler is already initialized, or if Shutdown was called.
      *         Re-initialization is not supported because Clusters::Binding::Manager::Init is not idempotent.
@@ -72,6 +153,10 @@ public:
      * Shutdown is final: subsequent Dispatch and Init calls fail with CHIP_ERROR_INCORRECT_STATE. Unicast
      * commands already queued in the manager are still sent if the session to the peer is established
      * later, and are released as usual. Safe to call when not initialized.
+     *
+     * Tracked targets that already started keep running until they complete or their handle is cancelled.
+     * When Shutdown is called from a tracked callback, the targets of that dispatch that have not started
+     * report CHIP_ERROR_INCORRECT_STATE, and OnAllComplete still runs.
      */
     void Shutdown();
 
@@ -101,6 +186,21 @@ public:
     CHIP_ERROR Dispatch(EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command);
 
     /**
+     * Dispatches a command while reporting each target's result through @p delegate.
+     * The caller owns @p handle and must keep @p delegate alive until OnAllComplete() returns or the handle is cancelled.
+     * Dispatch cancels any work already owned by @p handle before starting. Completion callbacks may run
+     * synchronously, including before this method returns.
+     *
+     * On error, the handle remains inactive and no callbacks run. A unicast request that cannot be encoded
+     * and finalized fails the dispatch before any target is sent.
+     *
+     * The targets are the matching bindings when Dispatch is called. A target whose binding is removed
+     * before it is sent reports CHIP_ERROR_NOT_FOUND.
+     */
+    CHIP_ERROR Dispatch(BindingDispatchHandle & handle, EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command,
+                        BindingDispatchDelegate & delegate, const BindingDispatchOptions & options = {});
+
+    /**
      * Wraps a standard cluster command struct in a SimpleBindingCommand and calls Dispatch.
      * Same contract as Dispatch.
      */
@@ -110,6 +210,16 @@ public:
         Platform::UniquePtr<BindingCommand> command(Platform::New<SimpleBindingCommand<CommandType>>(commandPayload));
         VerifyOrReturnError(command != nullptr, CHIP_ERROR_NO_MEMORY);
         return Dispatch(localEndpointId, std::move(command));
+    }
+
+    template <typename CommandType>
+    CHIP_ERROR DispatchSimple(BindingDispatchHandle & handle, EndpointId localEndpointId, const CommandType & commandPayload,
+                              BindingDispatchDelegate & delegate, const BindingDispatchOptions & options = {})
+    {
+        handle.Cancel();
+        Platform::UniquePtr<BindingCommand> command(Platform::New<SimpleBindingCommand<CommandType>>(commandPayload));
+        VerifyOrReturnError(command != nullptr, CHIP_ERROR_NO_MEMORY);
+        return Dispatch(handle, localEndpointId, std::move(command), delegate, options);
     }
 
 private:
