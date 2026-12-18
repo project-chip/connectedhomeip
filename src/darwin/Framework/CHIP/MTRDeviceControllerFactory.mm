@@ -100,6 +100,11 @@ MTR_DIRECT_MEMBERS
 - (void)preWarmCommissioningSessionDone;
 @end
 
+#ifdef DEBUG
+// Node IDs passed to operationalInstanceAdded:, counted.  Only touched on the Matter queue.
+static NSCountedSet<NSNumber *> * sUnitTestOperationalInstanceAddedNodeIDs;
+#endif
+
 MTR_DIRECT_MEMBERS
 @implementation MTRDeviceControllerFactory {
     dispatch_queue_t _chipWorkQueue;
@@ -1134,6 +1139,13 @@ MTR_DIRECT_MEMBERS
 {
     assertChipStackLockedByCurrentThread();
 
+#ifdef DEBUG
+    if (sUnitTestOperationalInstanceAddedNodeIDs == nil) {
+        sUnitTestOperationalInstanceAddedNodeIDs = [[NSCountedSet alloc] init];
+    }
+    [sUnitTestOperationalInstanceAddedNodeIDs addObject:@(operationalID.GetNodeId())];
+#endif
+
     auto * controllersCopy = [self getRunningControllers];
 
     for (MTRDeviceController_Concrete * controller in controllersCopy) {
@@ -1438,3 +1450,34 @@ void MTRSetMessageReliabilityParameters(NSNumber * _Nullable idleRetransmitMs,
                                                                            activeThresholdMs:activeThresholdMs
                                                                  additionalRetransmitDelayMs:additionalRetransmitDelayMs];
 }
+
+#ifdef DEBUG
+// Declared in MTRDeviceControllerFactory_Test.h.
+@implementation MTRDeviceControllerFactory (TestDebug)
+- (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain
+{
+    dispatch_sync(DeviceLayer::PlatformMgrImpl().GetWorkQueue(), ^{
+        self.operationalBrowser->UnitTestInjectBrowseResult(flags, interfaceIndex, instanceName.UTF8String, domain.UTF8String);
+    });
+}
+
+- (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results
+{
+    dispatch_sync(DeviceLayer::PlatformMgrImpl().GetWorkQueue(), ^{
+        for (NSDictionary<NSString *, id> * result in results) {
+            self.operationalBrowser->UnitTestInjectBrowseResult([result[@"flags"] unsignedIntValue], [result[@"interface"] unsignedIntValue],
+                [result[@"instance"] UTF8String], [result[@"domain"] UTF8String]);
+        }
+    });
+}
+
+- (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID
+{
+    __block NSUInteger count = 0;
+    dispatch_sync(DeviceLayer::PlatformMgrImpl().GetWorkQueue(), ^{
+        count = [sUnitTestOperationalInstanceAddedNodeIDs countForObject:nodeID];
+    });
+    return count;
+}
+@end
+#endif

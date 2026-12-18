@@ -99,15 +99,13 @@ public:
 
     void TearDown() override
     {
-        // Destroy the sender first (its destructor only resets the transfer and never
-        // touches its raw mExchangeCtx), then abort the exchanges it referenced, then
-        // the sessions, all before the messaging context that owns them.
-        mSender.reset();
+        // The exchanges use the sender as their delegate, so abort them before destroying it.
         for (auto * exchange : mExchanges)
         {
             exchange->Abort();
         }
         mExchanges.clear();
+        mSender.reset();
         mArmedSession.Release();
         mOtherSession.Release();
         mCrossFabricSession.Release();
