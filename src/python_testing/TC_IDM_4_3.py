@@ -187,16 +187,18 @@ class TC_IDM_4_3(IDMBaseTest):
 
         # Step 1: Empty report verification
         self.step(1)
-        # Track empty report arrival time using an async event to avoid busy-wait
+        # The callback runs on the CHIP thread for every report after the priming report; keep the first one.
+        loop = asyncio.get_running_loop()
         empty_report_event = asyncio.Event()
-        empty_report_received = False
         empty_report_time = None
 
         def on_empty_report():
-            nonlocal empty_report_received, empty_report_time
+            nonlocal empty_report_time
+            if empty_report_time is not None:
+                return
             empty_report_time = time.time()
-            empty_report_event.set()
             log.debug("Empty report callback triggered at %s", empty_report_time)
+            loop.call_soon_threadsafe(empty_report_event.set)
 
         # Use AttributeSubscriptionHandler for cleaner subscription management
         attr_handler_step1 = AttributeSubscriptionHandler(
@@ -219,6 +221,7 @@ class TC_IDM_4_3(IDMBaseTest):
 
         sub_time = time.time()
         sub_timeout_sec = sub_step1.GetSubscriptionTimeoutMs() / 1000
+        _, max_interval_sec = sub_step1.GetReportingIntervalsSeconds()
 
         # Flush the priming report
         attr_handler_step1.flush_reports()
@@ -234,9 +237,9 @@ class TC_IDM_4_3(IDMBaseTest):
         asserts.assert_is_not_none(empty_report_time, "Empty report timing not captured")
         sub_report_elapsed = empty_report_time - sub_time
 
-        max_expected_time = self.max_interval_ceiling_sec + mrp_timeout_sec
+        max_expected_time = max_interval_sec + mrp_timeout_sec
         log.info("Empty report received after %ss (MinInterval: %ss, MaxInterval: %ss, MRP timeout: %.2fs, Max expected: %.2fs)",
-                 sub_report_elapsed, self.min_interval_floor_sec, self.max_interval_ceiling_sec, mrp_timeout_sec, max_expected_time)
+                 sub_report_elapsed, self.min_interval_floor_sec, max_interval_sec, mrp_timeout_sec, max_expected_time)
 
         asserts.assert_greater_equal(
             sub_report_elapsed, self.min_interval_floor_sec,
@@ -257,7 +260,7 @@ class TC_IDM_4_3(IDMBaseTest):
             expected_attribute=node_label_attr
         )
 
-        await attr_handler_step2.start(
+        sub_step2 = await attr_handler_step2.start(
             dev_ctrl=TH,
             node_id=self.dut_node_id,
             endpoint=self.root_node_endpoint,
@@ -266,6 +269,7 @@ class TC_IDM_4_3(IDMBaseTest):
             max_interval_sec=self.max_interval_ceiling_sec,
             keepSubscriptions=False
         )
+        _, max_interval_sec = sub_step2.GetReportingIntervalsSeconds()
 
         # Flush priming report
         attr_handler_step2.flush_reports()
@@ -281,7 +285,7 @@ class TC_IDM_4_3(IDMBaseTest):
         )
 
         # Wait for change report
-        timeout = self.max_interval_ceiling_sec + mrp_timeout_sec
+        timeout = max_interval_sec + mrp_timeout_sec
         wait_start = time.time()
         report_received = False
 
@@ -302,8 +306,8 @@ class TC_IDM_4_3(IDMBaseTest):
             f"Report came too early ({report_delay}s < MinInterval {self.min_interval_floor_sec}s)"
         )
         asserts.assert_less(
-            report_delay, self.max_interval_ceiling_sec + mrp_timeout_sec,
-            f"Report came too late ({report_delay}s > MaxInterval {self.max_interval_ceiling_sec}s + MRP retransmission {mrp_timeout_sec}s)"
+            report_delay, max_interval_sec + mrp_timeout_sec,
+            f"Report came too late ({report_delay}s > MaxInterval {max_interval_sec}s + MRP retransmission {mrp_timeout_sec}s)"
         )
 
         attr_handler_step2.cancel()
