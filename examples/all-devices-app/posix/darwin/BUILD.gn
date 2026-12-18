@@ -64,9 +64,9 @@ source_set("commissioning-proxy-override") {
   ]
 
   public_deps = [
-    "..:device-instances",
     "${chip_root}/src/credentials",
     "${chip_root}/src/lib/support",
+    "..:device-instances",
   ]
 
   public_configs = [ ":includes" ]

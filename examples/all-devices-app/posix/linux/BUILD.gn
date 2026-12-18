@@ -66,9 +66,9 @@ source_set("commissioning-proxy-override") {
   sources = [ "../include/PlatformCommissioningProxyOverride.h" ]
 
   public_deps = [
-    "..:device-instances",
     "${chip_root}/src/credentials",
     "${chip_root}/src/lib/support",
+    "..:device-instances",
   ]
 
   deps = []
