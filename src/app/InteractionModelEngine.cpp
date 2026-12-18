@@ -1814,6 +1814,12 @@ void InteractionModelEngine::DispatchCommand(CommandHandlerImpl & apCommandObj, 
     // includes CHIP_NO_ERROR: in this case CHIP_NO_ERROR would mean set a `status success on the command`
     if (status.has_value())
     {
+        const CHIP_ERROR err = status->GetUnderlyingError();
+        // The spec requires INVALID_COMMAND for command fields that cannot be decoded, such as an invalid character string.
+        if (err == CHIP_ERROR_INVALID_UTF8 || err == CHIP_ERROR_INVALID_TLV_CHAR_STRING)
+        {
+            status = Status::InvalidCommand;
+        }
         apCommandObj.AddStatus(aCommandPath, status->GetStatusCode());
     }
 }

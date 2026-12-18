@@ -1596,6 +1596,154 @@ TEST_F(TestCommandInteraction, TestCommandHandler_WithOnInvokeReceivedNotExistCo
     EXPECT_FALSE(chip::isCommandDispatched);
 }
 
+namespace {
+
+// Command fields with field 0 set to an invalid character string, pre-encoded because TLVWriter refuses them.
+const uint8_t kInvalidUtf8Fields[] = { 0x15, 0x2C, 0x00, 0x01, 0xFF, 0x18 };       // { 0: "\xFF" }
+const uint8_t kTrailingNulFields[] = { 0x15, 0x2C, 0x00, 0x02, 0x61, 0x00, 0x18 }; // { 0: "a\0" }
+
+// Strict-read builds validate every reader, so exempt clusters only stay lenient when the flag is off.
+#if CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
+#define EXPECTED_EXEMPT_DECODE CHIP_ERROR_INVALID_UTF8
+#else
+#define EXPECTED_EXEMPT_DECODE CHIP_NO_ERROR
+#endif
+
+CHIP_ERROR DecodeCharStringField(TLV::TLVReader & payload)
+{
+    TLV::TLVType outer;
+    CharSpan value;
+    ReturnErrorOnFailure(payload.EnterContainer(outer));
+    ReturnErrorOnFailure(payload.Next());
+    return payload.Get(value);
+}
+
+// Reads field 0 of the command as a character string, as a cluster would.
+class CharStringDecodingCallback : public CommandHandlerImpl::Callback
+{
+public:
+    void OnDone(CommandHandlerImpl &) final {}
+    void DispatchCommand(CommandHandlerImpl &, const ConcreteCommandPath &, TLV::TLVReader & payload) final
+    {
+        mDecodeError = DecodeCharStringField(payload);
+    }
+    Protocols::InteractionModel::Status ValidateCommandCanBeDispatched(const DataModel::InvokeRequest &) override
+    {
+        return Protocols::InteractionModel::Status::Success;
+    }
+
+    CHIP_ERROR mDecodeError = CHIP_ERROR_INTERNAL;
+};
+
+class CharStringInvokeModel : public TestCommandInteractionModel
+{
+public:
+    std::optional<DataModel::ActionReturnStatus> InvokeCommand(const DataModel::InvokeRequest &, TLV::TLVReader & input_arguments,
+                                                               CommandHandler *) override
+    {
+        ReturnErrorOnFailure(DecodeCharStringField(input_arguments));
+        return Protocols::InteractionModel::Status::Success;
+    }
+};
+
+System::PacketBufferHandle MakeInvokeRequest(ClusterId cluster, ByteSpan fields, bool isGroup)
+{
+    System::PacketBufferHandle buffer = System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize);
+    System::PacketBufferTLVWriter writer;
+    writer.Init(std::move(buffer));
+
+    InvokeRequestMessage::Builder requestBuilder;
+    EXPECT_SUCCESS(requestBuilder.Init(&writer));
+    requestBuilder.SuppressResponse(false).TimedRequest(false);
+    InvokeRequests::Builder & invokeRequests = requestBuilder.CreateInvokeRequests();
+    CommandDataIB::Builder & commandData     = invokeRequests.CreateCommandData();
+    CommandPathIB::Builder & path            = commandData.CreatePath();
+    if (!isGroup)
+    {
+        path.EndpointId(kTestEndpointId);
+    }
+    EXPECT_SUCCESS(path.ClusterId(cluster).CommandId(kTestCommandIdWithData).EndOfCommandPathIB());
+
+    TLV::TLVReader reader;
+    reader.Init(fields);
+    EXPECT_SUCCESS(reader.Next());
+    EXPECT_SUCCESS(commandData.GetWriter()->CopyElement(TLV::ContextTag(to_underlying(CommandDataIB::Tag::kFields)), reader));
+    EXPECT_SUCCESS(commandData.EndOfCommandDataIB());
+    EXPECT_SUCCESS(invokeRequests.EndOfInvokeRequests());
+    EXPECT_SUCCESS(requestBuilder.EndOfInvokeRequestMessage());
+    EXPECT_SUCCESS(writer.Finalize(&buffer));
+    return buffer;
+}
+
+} // namespace
+
+TEST_F(TestCommandInteraction, TestCommandHandler_ValidatesCharStringFields)
+{
+    constexpr GroupId kTestGroupId = 0x0101; // Group 1 in GroupTesting::InitData maps to endpoint 1
+
+    struct Case
+    {
+        ClusterId cluster;
+        ByteSpan fields;
+        bool isGroup;
+        CHIP_ERROR expected;
+    };
+    const Case cases[] = {
+        { kTestClusterId, ByteSpan(kInvalidUtf8Fields), false, CHIP_ERROR_INVALID_UTF8 },
+        { kTestClusterId, ByteSpan(kTrailingNulFields), false, CHIP_ERROR_INVALID_TLV_CHAR_STRING },
+        { kTestClusterId, ByteSpan(kInvalidUtf8Fields), true, CHIP_ERROR_INVALID_UTF8 },
+        { Clusters::OtaSoftwareUpdateProvider::Id, ByteSpan(kInvalidUtf8Fields), false, EXPECTED_EXEMPT_DECODE },
+        { Clusters::WebRTCTransportRequestor::Id, ByteSpan(kInvalidUtf8Fields), false, EXPECTED_EXEMPT_DECODE },
+        { Clusters::ContentAppObserver::Id, ByteSpan(kInvalidUtf8Fields), false, EXPECTED_EXEMPT_DECODE },
+        { Clusters::OtaSoftwareUpdateProvider::Id, ByteSpan(kInvalidUtf8Fields), true, EXPECTED_EXEMPT_DECODE },
+    };
+
+    for (const Case & testCase : cases)
+    {
+        CharStringDecodingCallback callback;
+        CommandHandlerImpl commandHandler(&callback);
+        MockCommandResponder unicastResponder;
+        MockGroupCommandResponder groupResponder(kTestGroupId, GetBobFabricIndex());
+        CommandHandlerExchangeInterface & responder =
+            testCase.isGroup ? static_cast<CommandHandlerExchangeInterface &>(groupResponder) : unicastResponder;
+
+        commandHandler.OnInvokeCommandRequest(responder, MakeInvokeRequest(testCase.cluster, testCase.fields, testCase.isGroup),
+                                              /* isTimedInvoke = */ false);
+
+        EXPECT_EQ(callback.mDecodeError, testCase.expected);
+    }
+}
+
+TEST_F(TestCommandInteraction, TestCommandSender_InvalidCharStringFieldGetsInvalidCommand)
+{
+    CharStringInvokeModel model;
+    auto * engine                     = InteractionModelEngine::GetInstance();
+    DataModel::Provider * oldProvider = engine->SetDataModelProvider(&model);
+
+    for (ByteSpan fields : { ByteSpan(kInvalidUtf8Fields), ByteSpan(kTrailingNulFields) })
+    {
+        mockCommandSenderDelegate.ResetCounter();
+        app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+
+        app::CommandSender::PrepareCommandParameters prepareParams;
+        ASSERT_SUCCESS(commandSender.PrepareCommand(MakeTestCommandPath(), prepareParams));
+        TLV::TLVReader reader;
+        reader.Init(fields);
+        ASSERT_SUCCESS(reader.Next());
+        ASSERT_SUCCESS(commandSender.GetCommandDataIBTLVWriter()->CopyElement(
+            TLV::ContextTag(to_underlying(CommandDataIB::Tag::kFields)), reader));
+        app::CommandSender::FinishCommandParameters finishParams;
+        ASSERT_SUCCESS(commandSender.FinishCommand(finishParams));
+        ASSERT_SUCCESS(commandSender.SendCommandRequest(GetSessionBobToAlice()));
+        DrainAndServiceIO();
+
+        EXPECT_EQ(mockCommandSenderDelegate.onErrorCalledTimes, 1);
+        EXPECT_EQ(mockCommandSenderDelegate.mError, CHIP_IM_GLOBAL_STATUS(InvalidCommand));
+    }
+
+    engine->SetDataModelProvider(oldProvider);
+}
+
 TEST_F(TestCommandInteraction, TestCommandHandler_WithOnInvokeReceivedEmptyDataMsg)
 {
     bool allBooleans[] = { true, false };

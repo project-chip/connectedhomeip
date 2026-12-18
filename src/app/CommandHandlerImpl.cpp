@@ -607,6 +607,27 @@ CHIP_ERROR CommandHandlerImpl::PopulateGroupTargetedEndpoints(InvokeRequests::Pa
     return CHIP_NO_ERROR;
 }
 
+namespace {
+
+// Controllers must keep accepting what deployed devices send, and these are the server clusters a controller can host whose
+// commands carry strings (QueryImage from OTA Requestors, SDP and ICE candidates from cameras, ContentAppMessage from content
+// apps). This check cannot tell a controller from a device, so devices hosting these clusters are not validated either.
+// CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ validates them in all nodes.
+bool ValidatesCharStrings(ClusterId clusterId)
+{
+    switch (clusterId)
+    {
+    case Clusters::OtaSoftwareUpdateProvider::Id:
+    case Clusters::WebRTCTransportRequestor::Id:
+    case Clusters::ContentAppObserver::Id:
+        return false;
+    default:
+        return true;
+    }
+}
+
+} // namespace
+
 Status CommandHandlerImpl::ProcessCommandDataIB(CommandDataIB::Parser & aCommandElement)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
@@ -635,6 +656,7 @@ Status CommandHandlerImpl::ProcessCommandDataIB(CommandDataIB::Parser & aCommand
                       concretePath.mEndpointId, ChipLogValueMEI(concretePath.mClusterId), ChipLogValueMEI(concretePath.mCommandId));
         SuccessOrExit(err = DataModelCallbacks::GetInstance()->PreCommandReceived(concretePath, GetSubjectDescriptor()));
 
+        commandDataReader.SetCharStringValidation(ValidatesCharStrings(concretePath.mClusterId));
         mpCallback->DispatchCommand(*this, concretePath, commandDataReader);
         DataModelCallbacks::GetInstance()->PostCommandReceived(concretePath, GetSubjectDescriptor());
     }
@@ -688,6 +710,7 @@ Status CommandHandlerImpl::ProcessGroupCommandDataIB(CommandDataIB::Parser & aCo
         VerifyOrReturnError(err == CHIP_NO_ERROR, Status::InvalidAction);
     }
     VerifyOrReturnError(err == CHIP_NO_ERROR, Status::Failure);
+    commandDataReader.SetCharStringValidation(ValidatesCharStrings(clusterId));
 
     // No check for `CommandIsFabricScoped` unlike in `ProcessCommandDataIB()` since group commands
     // always have an accessing fabric, by definition.
