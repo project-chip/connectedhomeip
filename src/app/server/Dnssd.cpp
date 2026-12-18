@@ -227,6 +227,8 @@ CHIP_ERROR DnssdServer::AdvertiseOperational()
                                        .SetLocalMRPConfig(GetLocalMRPConfig().std_optional())
                                        .EnableIpV4(SecuredIPv4PortMatchesIPv6Port());
 
+        advertiseParameters.SetIncompleteCommissioning(mIncompleteCommissioning);
+
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
         AddICDKeyToAdvertisement(advertiseParameters);
 #endif

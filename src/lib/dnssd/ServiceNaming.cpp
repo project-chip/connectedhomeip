@@ -148,6 +148,10 @@ CHIP_ERROR MakeServiceSubtype(char * buffer, size_t bufferLen, DiscoveryFilter s
     case DiscoveryFilterType::kInstanceName:
         requiredSize = snprintf(buffer, bufferLen, "%s", subtype.instanceName);
         break;
+    case DiscoveryFilterType::kIncompleteCommissioning:
+        // No parameter, just "_IC"
+        requiredSize = snprintf(buffer, bufferLen, "_IC");
+        break;
     case DiscoveryFilterType::kNone:
         requiredSize = 0;
         buffer[0]    = '\0';
