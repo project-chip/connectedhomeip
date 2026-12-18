@@ -7346,8 +7346,8 @@ endpoint 1 {
 
   server cluster TargetNavigator {
     callback attribute targetList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }
