@@ -446,6 +446,8 @@ void ConnectivityManagerImpl::ProcessWlanEvent(enum wlan_event_reason wlanEvent)
     case WLAN_REASON_CONNECT_FAILED:
         ChipLogError(DeviceLayer, "WLAN (re)connect failed");
         sInstance._SetWiFiStationState(kWiFiStationState_NotConnected);
+        NetworkCommissioning::NXPWiFiDriver::GetInstance().OnConnectWiFiNetwork(
+            NetworkCommissioning::Status::kOtherConnectionFailure, CharSpan(), wlanEvent);
         associationFailureCause =
             chip::to_underlying(chip::app::Clusters::WiFiNetworkDiagnostics::AssociationFailureCauseEnum::kAssociationFailed);
         if (delegate)
@@ -507,6 +509,12 @@ void ConnectivityManagerImpl::ProcessWlanEvent(enum wlan_event_reason wlanEvent)
         {
             TEMPORARY_RETURN_IGNORED NetworkCommissioning::NXPWiFiDriver::GetInstance().RevertConfiguration();
             mWifiIsProvisioned = false;
+        }
+        /* A disconnect while a join is in flight ends that join. */
+        if ((mWiFiStationState == kWiFiStationState_Connecting) || (mWiFiStationState == kWiFiStationState_Connecting_Failed))
+        {
+            NetworkCommissioning::NXPWiFiDriver::GetInstance().OnConnectWiFiNetwork(
+                NetworkCommissioning::Status::kOtherConnectionFailure, CharSpan(), wlanEvent);
         }
         sInstance._SetWiFiStationState(kWiFiStationState_NotConnected);
         sInstance.OnStationDisconnected();
@@ -770,6 +778,10 @@ CHIP_ERROR ConnectivityManagerImpl::ProvisionWiFiNetwork(const char * ssid, uint
     ConnectNetworkTimerHandler(NULL, (void *) pNetworkData);
 
 exit:
+    if ((ret != CHIP_NO_ERROR) && (pNetworkData != NULL))
+    {
+        free(pNetworkData);
+    }
     return ret;
 #else
     return CHIP_ERROR_NOT_IMPLEMENTED;

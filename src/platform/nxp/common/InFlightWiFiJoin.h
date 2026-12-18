@@ -62,24 +62,37 @@ public:
      *
      * @param stationJoining whether the station is joining a network now.
      *
-     * @retval CHIP_NO_ERROR   no join is in flight; the caller starts one.
-     * @retval CHIP_ERROR_BUSY another join is in flight.
+     * @retval CHIP_NO_ERROR          no join is in flight; the caller starts one.
+     * @retval CHIP_ERROR_IN_PROGRESS the join in flight is for this network and these credentials;
+     *                                the request waits for its outcome.
+     * @retval CHIP_ERROR_BUSY        another join is in flight, or the one in flight is not known.
      */
     CHIP_ERROR CheckJoinRequest(ByteSpan ssid, ByteSpan credentials, bool stationJoining) const
     {
-        IgnoreUnusedVariable(ssid);
-        IgnoreUnusedVariable(credentials);
-        return stationJoining ? CHIP_ERROR_BUSY : CHIP_NO_ERROR;
+        VerifyOrReturnError(stationJoining, CHIP_NO_ERROR);
+        VerifyOrReturnError(mJoinRecorded, CHIP_ERROR_BUSY);
+        VerifyOrReturnError(ssid.data_equal(ByteSpan(mSsid, mSsidLen)), CHIP_ERROR_BUSY);
+        VerifyOrReturnError(credentials.data_equal(ByteSpan(mCredentials, mCredentialsLen)), CHIP_ERROR_BUSY);
+        return CHIP_ERROR_IN_PROGRESS;
     }
 
     /**
-     * Records how starting the join for a ConnectNetwork went and answers @a callback.
+     * Records how starting the join for a ConnectNetwork went and answers @a callback, unless it
+     * waits for the join in flight.
      *
-     * @param startError what the join request returned: CHIP_NO_ERROR when a join started, an
+     * @param startError what the join request returned: CHIP_NO_ERROR when a join started,
+     *                   CHIP_ERROR_IN_PROGRESS when the request waits for the join in flight, an
      *                   error otherwise.
      */
     void OnConnectRequested(ConnectCallback * callback, CHIP_ERROR startError)
     {
+        if (startError == CHIP_ERROR_IN_PROGRESS)
+        {
+            // OnJoinFinished answers with the outcome of the join in flight.
+            mpConnectCallback = callback;
+            return;
+        }
+
         Status status = Status::kSuccess;
         if (startError == CHIP_NO_ERROR)
         {

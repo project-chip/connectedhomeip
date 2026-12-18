@@ -18,6 +18,7 @@
 #pragma once
 
 #include <platform/NetworkCommissioning.h>
+#include <system/SystemLayer.h>
 
 #include "InFlightWiFiJoin.h"
 
@@ -109,6 +110,7 @@ private:
     bool NetworkMatch(const WiFiNetwork & network, ByteSpan networkId);
     CHIP_ERROR StartScanWiFiNetworks(ByteSpan ssid);
     CHIP_ERROR GetConnectedNetwork(Network & network);
+    static void OnInFlightJoinTimeout(System::Layer * aLayer, void * aAppState);
 
     WiFiNetworkIterator mWiFiIterator = WiFiNetworkIterator(this);
     WiFiNetwork mSavedNetwork;

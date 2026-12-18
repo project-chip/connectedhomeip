@@ -230,8 +230,17 @@ CHIP_ERROR NXPWiFiDriver::ConnectWiFiNetwork(const char * ssid, uint8_t ssidLen,
     return ConnectivityMgrImpl().ProvisionWiFiNetwork(ssid, ssidLen, key, keyLen);
 }
 
+void NXPWiFiDriver::OnInFlightJoinTimeout(System::Layer * aLayer, void * aAppState)
+{
+    ChipLogError(NetworkProvisioning, "WiFi join in flight reported no outcome within %u s",
+                 static_cast<unsigned>(kWiFiConnectNetworkTimeoutSeconds));
+    GetInstance().OnConnectWiFiNetwork(Status::kOtherConnectionFailure, CharSpan(), 0);
+}
+
 void NXPWiFiDriver::OnConnectWiFiNetwork(Status commissioningError, CharSpan debugText, int32_t connectStatus)
 {
+    DeviceLayer::SystemLayer().CancelTimer(OnInFlightJoinTimeout, nullptr);
+
     /* Commit wifi network credentials in flash only if the connection succeeded */
     if (commissioningError == NetworkCommissioning::Status::kSuccess)
     {
@@ -279,7 +288,22 @@ void NXPWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * callbac
 
     err = ConnectWiFiNetwork(reinterpret_cast<const char *>(mStagingNetwork.ssid), mStagingNetwork.ssidLen,
                              reinterpret_cast<const char *>(mStagingNetwork.credentials), mStagingNetwork.credentialsLen);
-    if (err != CHIP_NO_ERROR)
+    if (err == CHIP_ERROR_IN_PROGRESS)
+    {
+        /* The station is already joining this network with these credentials, for instance after they were
+         * delivered out of band. The command waits for that join's outcome. Not every WLAN outcome reports
+         * one, so a timer bounds the wait; without the timer, the command is answered now.
+         */
+        err = DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(kWiFiConnectNetworkTimeoutSeconds),
+                                                    OnInFlightJoinTimeout, nullptr);
+        if (err == CHIP_NO_ERROR)
+        {
+            ChipLogProgress(NetworkProvisioning, "Waiting for the WiFi join in flight: SSID: %s",
+                            NullTerminated(networkId).c_str());
+            err = CHIP_ERROR_IN_PROGRESS;
+        }
+    }
+    if ((err != CHIP_NO_ERROR) && (err != CHIP_ERROR_IN_PROGRESS))
     {
         ChipLogError(NetworkProvisioning, "Failed to start connecting to WiFi network: %" CHIP_ERROR_FORMAT, err.Format());
     }
