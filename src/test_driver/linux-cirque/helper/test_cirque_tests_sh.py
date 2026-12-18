@@ -71,7 +71,7 @@ class TestCirqueTestsSh(unittest.TestCase):
                 )
             os.chmod(fake_test, os.stat(fake_test).st_mode | stat.S_IXUSR)
 
-            with open(CIRQUE_TESTS_SH, "r", encoding="utf-8") as fh:
+            with open(CIRQUE_TESTS_SH, encoding="utf-8") as fh:
                 script_src = fh.read()
             marker = "\nsubcommand=$1\n"
             self.assertIn(marker, script_src)
@@ -112,7 +112,7 @@ class TestCirqueTestsSh(unittest.TestCase):
             files = sorted(os.listdir(device_log_dir)) if os.path.isdir(device_log_dir) else []
             invocations = []
             if os.path.isfile(args_log):
-                with open(args_log, "r", encoding="utf-8") as fh:
+                with open(args_log, encoding="utf-8") as fh:
                     invocations = [line.strip() for line in fh if line.strip()]
             return proc.returncode, files, invocations
 
