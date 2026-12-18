@@ -1263,4 +1263,78 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
                               }];
 }
 
+// Commissions a new node that already has an MTRDevice, and calls trigger with
+// that device on the Matter queue while the commissioner is setting up its CASE
+// session in the FindOperational stage.  Commissioning must still succeed.
+- (void)doCommissioningWithTriggerDuringFindOperational:(void (^)(MTRDevice * device))trigger
+{
+    [self startServerApp];
+
+    ++sDeviceId;
+    NSNumber * nodeID = @(sDeviceId);
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:nodeID controller:sController];
+    XCTAssertNotNil(device);
+
+    // The log callback runs on the Matter queue, in the turn in which the
+    // commissioner starts its CASE session setup.  The block queued here, and
+    // the session release it queues in turn, both run before the setup can
+    // complete, since that needs at least two more messages from the node.
+    __block BOOL triggerQueued = NO;
+    XCTestExpectation * triggerExpectation = [self expectationWithDescription:@"Trigger called during FindOperational"];
+    MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
+        if (triggerQueued || ![message containsString:@"Performing next commissioning step 'FindOperational"]) {
+            return;
+        }
+        triggerQueued = YES;
+        [sController asyncDispatchToMatterQueue:^{
+            trigger(device);
+            [triggerExpectation fulfill];
+        } errorHandler:nil];
+    });
+
+    XCTestExpectation * expectation = [self expectationWithDescription:@"Commissioning Complete"];
+    __auto_type * controllerDelegate = [[MTRPairingTestControllerDelegate alloc] initWithExpectation:expectation
+                                                                                 attestationDelegate:nil
+                                                                                   failSafeExtension:nil];
+    dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
+    [sController setDeviceControllerDelegate:controllerDelegate queue:callbackQueue];
+    self.controllerDelegate = controllerDelegate;
+
+    NSError * error;
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:&error];
+    XCTAssertNotNil(payload);
+    XCTAssertNil(error);
+
+    XCTAssertTrue([sController setupCommissioningSessionWithPayload:payload newNodeID:nodeID error:&error]);
+    XCTAssertNil(error);
+
+    [self waitForExpectations:@[ triggerExpectation, expectation ] timeout:kPairingTimeoutInSeconds enforceOrder:YES];
+    MTRSetLogCallback(0, nil);
+
+    [sController removeDevice:device];
+
+    // The commissioner's session setup must not have been cancelled.
+    NSError * commissioningError = controllerDelegate.commissioningCompleteError;
+    XCTAssertNil(commissioningError, @"Commissioning failed: %@", commissioningError);
+}
+
+- (void)test023_OperationalAdvertisementDuringFindOperationalDoesNotCancelCommissioning
+{
+    // A device waiting to reattempt its subscription releases the CASE session
+    // setup for its node when it sees an operational advertisement.
+    [self doCommissioningWithTriggerDuringFindOperational:^(MTRDevice * device) {
+        device.reattemptingSubscription = YES;
+        [device nodeMayBeAdvertisingOperational];
+    }];
+}
+
+- (void)test024_DeviceMayBeReachableDuringFindOperationalDoesNotCancelCommissioning
+{
+    // _deviceMayBeReachable releases the CASE session setup for the node.
+    [self doCommissioningWithTriggerDuringFindOperational:^(MTRDevice * device) {
+        [device _deviceMayBeReachable];
+    }];
+}
+
 @end
