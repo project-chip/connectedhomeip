@@ -218,6 +218,13 @@ NS_ASSUME_NONNULL_BEGIN
                              errorHandler:(nullable MTRDeviceErrorHandler)errorHandler;
 
 /**
+ * Returns the DeviceCommissioner, or nullptr if the controller is not running.
+ * Must be called on the Matter queue; the pointer is only valid for the current
+ * Matter queue turn.
+ */
+- (chip::Controller::DeviceCommissioner * _Nullable)commissionerOnMatterQueue;
+
+/**
  * Runs the block on the Matter queue with this controller's operational credentials delegate and commissioner, if the
  * controller is still running when the block would run; otherwise does nothing. Both are torn down on the Matter queue
  * at shutdown, so they are valid only for the synchronous duration of the block.
