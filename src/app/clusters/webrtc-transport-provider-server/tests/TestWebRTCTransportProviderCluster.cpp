@@ -589,12 +589,10 @@ TEST_F(TestWebRTCTransportProviderCluster, TestWebRTCSessionStorageMoveOps)
     EXPECT_EQ(moveConstructed.id, 42u);
     EXPECT_EQ(moveConstructed.videoStreams.Value().data(), originalVideoData);
     EXPECT_EQ(moveConstructed.audioStreams.Value().data(), originalAudioData);
-    EXPECT_EQ(
-        std::vector<uint16_t>(moveConstructed.videoStreams.Value().begin(), moveConstructed.videoStreams.Value().end()),
-        (std::vector<uint16_t>{ 10, 20 }));
-    EXPECT_EQ(
-        std::vector<uint16_t>(moveConstructed.audioStreams.Value().begin(), moveConstructed.audioStreams.Value().end()),
-        (std::vector<uint16_t>{ 30 }));
+    EXPECT_EQ(std::vector<uint16_t>(moveConstructed.videoStreams.Value().begin(), moveConstructed.videoStreams.Value().end()),
+              (std::vector<uint16_t>{ 10, 20 }));
+    EXPECT_EQ(std::vector<uint16_t>(moveConstructed.audioStreams.Value().begin(), moveConstructed.audioStreams.Value().end()),
+              (std::vector<uint16_t>{ 30 }));
 
     WebRTCSessionStruct otherRaw;
     otherRaw.id = 99;
