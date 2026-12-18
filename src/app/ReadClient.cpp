@@ -22,6 +22,7 @@
  *
  */
 
+#include <algorithm>
 #include <app/AppConfig.h>
 #include <app/InteractionModelEngine.h>
 #include <app/InteractionModelHelper.h>
@@ -1186,6 +1187,7 @@ CHIP_ERROR ReadClient::ProcessSubscribeResponse(System::PacketBufferHandle && aP
 
     mpCallback.OnSubscriptionEstablished(subscriptionId);
 
+    NoteSubscriptionEstablished();
     mNumRetries = 0;
 
     ReturnErrorOnFailure(RefreshLivenessCheckTimer());
@@ -1361,6 +1363,40 @@ CHIP_ERROR ReadClient::SendSubscribeRequestImpl(const ReadPrepareParams & aReadP
     return CHIP_NO_ERROR;
 }
 
+void ReadClient::NoteCaseFailure(const OperationalSessionSetup::ConnectionFailureInfo & failureInfo)
+{
+#if CHIP_PROGRESS_LOGGING
+    if (mCaseFailuresSinceEstablished < UINT16_MAX)
+    {
+        ++mCaseFailuresSinceEstablished;
+    }
+    mBusyResponsesSinceEstablished = static_cast<uint16_t>(
+        std::min<uint32_t>(UINT16_MAX, static_cast<uint32_t>(mBusyResponsesSinceEstablished) + failureInfo.busyResponseCount));
+    if (failureInfo.busyResponseCount > 0)
+    {
+        mLastBusyDelaySinceEstablished = failureInfo.lastBusyDelay;
+    }
+#endif // CHIP_PROGRESS_LOGGING
+}
+
+void ReadClient::NoteSubscriptionEstablished()
+{
+#if CHIP_PROGRESS_LOGGING
+    if (mCaseFailuresSinceEstablished > 0 || mBusyResponsesSinceEstablished > 0)
+    {
+        ChipLogProgress(DataManagement,
+                        "Subscription to %02x:" ChipLogFormatX64
+                        " established after %u CASE failure(s) and %u BUSY response(s), last BUSY delay %u ms",
+                        GetFabricIndex(), ChipLogValueX64(GetPeerNodeId()), mCaseFailuresSinceEstablished,
+                        mBusyResponsesSinceEstablished, static_cast<unsigned>(mLastBusyDelaySinceEstablished.count()));
+    }
+    mSubscriptionEstablishedTime   = System::SystemClock().GetMonotonicTimestamp();
+    mCaseFailuresSinceEstablished  = 0;
+    mBusyResponsesSinceEstablished = 0;
+    mLastBusyDelaySinceEstablished = System::Clock::kZero;
+#endif // CHIP_PROGRESS_LOGGING
+}
+
 CHIP_ERROR ReadClient::DefaultResubscribePolicy(CHIP_ERROR aTerminationCause)
 {
     if (aTerminationCause == CHIP_ERROR_LIT_SUBSCRIBE_INACTIVE_TIMEOUT)
@@ -1372,11 +1408,30 @@ CHIP_ERROR ReadClient::DefaultResubscribePolicy(CHIP_ERROR aTerminationCause)
     VerifyOrReturnError(IsIdle(), CHIP_ERROR_INCORRECT_STATE);
 
     auto timeTillNextResubscription = ComputeTimeTillNextSubscription();
-    ChipLogProgress(DataManagement,
-                    "Will try to resubscribe to %02x:" ChipLogFormatX64 " at retry index %" PRIu32 " after %" PRIu32
-                    "ms due to error %" CHIP_ERROR_FORMAT,
-                    GetFabricIndex(), ChipLogValueX64(GetPeerNodeId()), mNumRetries, timeTillNextResubscription,
-                    aTerminationCause.Format());
+#if CHIP_PROGRESS_LOGGING
+    if (mSubscriptionEstablishedTime == System::Clock::kZero)
+    {
+        ChipLogProgress(DataManagement,
+                        "Will try to resubscribe to %02x:" ChipLogFormatX64 " at retry index %" PRIu32 " after %" PRIu32
+                        "ms due to error %" CHIP_ERROR_FORMAT "; never established: %u CASE failure(s), %u BUSY response(s), "
+                        "last BUSY delay %u ms",
+                        GetFabricIndex(), ChipLogValueX64(GetPeerNodeId()), mNumRetries, timeTillNextResubscription,
+                        aTerminationCause.Format(), mCaseFailuresSinceEstablished, mBusyResponsesSinceEstablished,
+                        static_cast<unsigned>(mLastBusyDelaySinceEstablished.count()));
+    }
+    else
+    {
+        auto sinceEstablished = std::chrono::duration_cast<System::Clock::Seconds32>(System::SystemClock().GetMonotonicTimestamp() -
+                                                                                     mSubscriptionEstablishedTime);
+        ChipLogProgress(DataManagement,
+                        "Will try to resubscribe to %02x:" ChipLogFormatX64 " at retry index %" PRIu32 " after %" PRIu32
+                        "ms due to error %" CHIP_ERROR_FORMAT "; established %" PRIu32
+                        "s ago, since then %u CASE failure(s), %u BUSY response(s), last BUSY delay %u ms",
+                        GetFabricIndex(), ChipLogValueX64(GetPeerNodeId()), mNumRetries, timeTillNextResubscription,
+                        aTerminationCause.Format(), sinceEstablished.count(), mCaseFailuresSinceEstablished,
+                        mBusyResponsesSinceEstablished, static_cast<unsigned>(mLastBusyDelaySinceEstablished.count()));
+    }
+#endif // CHIP_PROGRESS_LOGGING
     return ScheduleResubscription(timeTillNextResubscription, NullOptional, aTerminationCause == CHIP_ERROR_TIMEOUT);
 }
 
@@ -1406,6 +1461,7 @@ void ReadClient::HandleDeviceConnectionFailure(void * context, const Operational
 
     ChipLogError(DataManagement, "Failed to establish CASE for re-subscription with error '%" CHIP_ERROR_FORMAT "'",
                  failureInfo.error.Format());
+    _this->NoteCaseFailure(failureInfo);
 
 #if CHIP_CONFIG_ENABLE_BUSY_HANDLING_FOR_OPERATIONAL_SESSION_SETUP
 #if CHIP_DETAIL_LOGGING
