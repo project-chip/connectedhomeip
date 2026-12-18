@@ -2230,20 +2230,34 @@ Protocols::InteractionModel::Status DoorLockCluster::HandleClearWeekDaySchedule(
         return Status::Failure;
     }
 
+    const bool clearAll  = kDoorLockAllSchedulesIndex == weekDayIndex.OneBased();
     DlStatus clearStatus = DlStatus::kSuccess;
-    if (kDoorLockAllSchedulesIndex == weekDayIndex.OneBased())
+    if (clearAll)
     {
         ChipLogProgress(Zcl, "[ClearWeekDaySchedule] Clearing all schedules for a single user [endpointId=%d,userIndex=%d]",
                         mPath.mEndpointId, userIndex.OneBased());
         clearStatus = ClearWeekDaySchedules(userIndex);
-        if (DlStatus::kSuccess == clearStatus)
-        {
-            // A completed clear-all event reports the all-indices marker.
-            SendRemoteLockUserChange(LockDataTypeEnum::kWeekDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
-                                     userIndex.OneBased(), kDoorLockAllSchedulesEventIndex);
-        }
-        return Status::Success;
     }
+    else
+    {
+        ChipLogProgress(Zcl, "[ClearWeekDaySchedule] Clearing a single schedule [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        clearStatus = ClearWeekDaySchedule(userIndex, weekDayIndex);
+    }
+
+    if (DlStatus::kSuccess != clearStatus)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearWeekDaySchedule] Unable to clear the user schedules - app error "
+                        "[endpointId=%d,userIndex=%d,status=%u]",
+                        mPath.mEndpointId, userIndex.OneBased(), to_underlying(clearStatus));
+        return Status::Failure;
+    }
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kWeekDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), clearAll ? kDoorLockAllSchedulesEventIndex : weekDayIndex.OneBased());
+
+    return Status::Success;
     ChipLogProgress(Zcl, "[ClearWeekDaySchedule] Clearing a single schedule [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
                     mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
     clearStatus = ClearWeekDaySchedule(userIndex, weekDayIndex);
@@ -2437,20 +2451,34 @@ Protocols::InteractionModel::Status DoorLockCluster::HandleClearYearDaySchedule(
         return Status::Failure;
     }
 
+    const bool clearAll  = kDoorLockAllSchedulesIndex == yearDayIndex.OneBased();
     DlStatus clearStatus = DlStatus::kSuccess;
-    if (kDoorLockAllSchedulesIndex == yearDayIndex.OneBased())
+    if (clearAll)
     {
         ChipLogProgress(Zcl, "[ClearYearDaySchedule] Clearing all schedules for a single user [endpointId=%d,userIndex=%d]",
                         mPath.mEndpointId, userIndex.OneBased());
         clearStatus = ClearYearDaySchedules(userIndex);
-        if (DlStatus::kSuccess == clearStatus)
-        {
-            // A completed clear-all event reports the all-indices marker.
-            SendRemoteLockUserChange(LockDataTypeEnum::kYearDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
-                                     userIndex.OneBased(), kDoorLockAllSchedulesEventIndex);
-        }
-        return Status::Success;
     }
+    else
+    {
+        ChipLogProgress(Zcl, "[ClearYearDaySchedule] Clearing a single schedule [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        clearStatus = ClearYearDaySchedule(userIndex, yearDayIndex);
+    }
+
+    if (DlStatus::kSuccess != clearStatus)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearYearDaySchedule] Unable to clear the user schedules - app error "
+                        "[endpointId=%d,userIndex=%d,status=%u]",
+                        mPath.mEndpointId, userIndex.OneBased(), to_underlying(clearStatus));
+        return Status::Failure;
+    }
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kYearDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), clearAll ? kDoorLockAllSchedulesEventIndex : yearDayIndex.OneBased());
+
+    return Status::Success;
 
     ChipLogProgress(Zcl, "[ClearYearDaySchedule] Clearing a single schedule [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
                     mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
@@ -2560,6 +2588,15 @@ DoorLockCluster::HandleGetHolidaySchedule(ScheduleIndex holidayIndex, CommandHan
 
 Protocols::InteractionModel::Status DoorLockCluster::HandleClearHolidaySchedule(ScheduleIndex holidayIndex)
 {
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    if (!HolidayIndexValid(holidayIndex) && kDoorLockAllSchedulesIndex != holidayIndex.OneBased())
+    {
+        ChipLogProgress(Zcl, "[ClearHolidaySchedule] Holiday index is out of range [endpointId=%d,scheduleIndex=%d]",
+                        mPath.mEndpointId, holidayIndex.OneBased());
+        return Status::InvalidCommand;
+    }
+
     DlStatus clearStatus = DlStatus::kSuccess;
     if (kDoorLockAllSchedulesIndex == holidayIndex.OneBased())
     {
