@@ -82,16 +82,28 @@ System::Clock::Timeout BDXDownloader::GetTimeout()
 
 void BDXDownloader::Reset()
 {
-    mPrevBlockCounter = 0;
-    mFinalizeState    = FinalizeState::kNone;
+    mPrevBlockCounter        = 0;
+    mBlockReceivedSinceCheck = false;
+    mFinalizeState           = FinalizeState::kNone;
     DeviceLayer::SystemLayer().CancelTimer(TransferTimeoutCheckHandler, this);
 }
 
 bool BDXDownloader::HasTransferTimedOut()
 {
+    // While the image processor finalizes the image asynchronously, there is no BDX traffic by design, and the finalization
+    // duration is not bounded by the transfer timeout.
+    if (mFinalizeState != FinalizeState::kNone)
+    {
+        return false;
+    }
+
+    // A received block is progress too, so that the provider's response and the image processor's handling of the block each
+    // get the whole timeout, instead of sharing it until the next block query.
+    const bool blockReceived = mBlockReceivedSinceCheck;
+    mBlockReceivedSinceCheck = false;
     uint32_t curBlockCounter = mBdxTransfer.GetNextQueryNum();
 
-    if (curBlockCounter > mPrevBlockCounter)
+    if (curBlockCounter > mPrevBlockCounter || blockReceived)
     {
         mPrevBlockCounter = curBlockCounter;
         return false;
@@ -209,7 +221,8 @@ CHIP_ERROR BDXDownloader::BeginPrepareDownload()
     VerifyOrReturnError(mState == State::kIdle, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(mImageProcessor != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
-    mPrevBlockCounter = 0;
+    mPrevBlockCounter        = 0;
+    mBlockReceivedSinceCheck = false;
 
     // The processor keeps its partial image only when told to continue it from the offset requested from the provider, so the
     // two cannot disagree even when an earlier SuspendDownload() or Abort() has not completed yet.
@@ -472,6 +485,7 @@ CHIP_ERROR BDXDownloader::HandleBdxEvent(const chip::bdx::TransferSession::Outpu
         break;
     }
     case TransferSession::OutputEventType::kBlockReceived: {
+        mBlockReceivedSinceCheck = true;
         chip::ByteSpan blockData(outEvent.blockdata.Data, outEvent.blockdata.Length);
         if (mCheckFirstBlock && StartsWithImageHeader(blockData))
         {

@@ -36,6 +36,7 @@ TARGET_SOURCES(
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
+    "${CLUSTER_DIR}/BDXDownloadTimeout.h"
     "${CLUSTER_DIR}/BDXDownloader.cpp"
     "${CLUSTER_DIR}/BDXDownloader.h"
     "${CLUSTER_DIR}/DefaultOTARequestorEventGenerator.h"

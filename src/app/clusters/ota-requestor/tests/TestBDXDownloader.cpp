@@ -36,6 +36,11 @@ using namespace chip::bdx;
 using chip::app::Clusters::OtaSoftwareUpdateRequestor::OTAChangeReasonEnum;
 using chip::app::DataModel::Nullable;
 
+namespace chip {
+// Defined in BDXDownloader.cpp, used here to inspect the stall watchdog timer.
+void TransferTimeoutCheckHandler(System::Layer * systemLayer, void * appState);
+} // namespace chip
+
 namespace {
 
 constexpr uint16_t kMaxBlockSize                  = 64;
@@ -270,21 +275,26 @@ protected:
         ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kQueryReceived);
     }
 
-    // Drives ReceiveInit -> ReceiveAccept -> BlockQuery -> BlockEOF.
-    void DriveTransferToBlockEof()
+    // Answers the last BlockQuery with a Block, or with a BlockEOF if isEof is true.
+    void DeliverBlockToDownloader(bool isEof)
     {
-        DriveTransferToFirstBlockQuery();
-
         TransferSession::BlockData blockData;
         blockData.Data   = kSampleBlockData;
         blockData.Length = sizeof(kSampleBlockData);
-        blockData.IsEof  = true;
+        blockData.IsEof  = isEof;
         ASSERT_SUCCESS(mSender.PrepareBlock(blockData));
 
         TransferSession::OutputEvent senderEvent;
         mSender.PollOutput(senderEvent, kNoAdvanceTime);
         ASSERT_EQ(senderEvent.EventType, TransferSession::OutputEventType::kMsgToSend);
         DeliverToDownloader(senderEvent);
+    }
+
+    // Drives ReceiveInit -> ReceiveAccept -> BlockQuery -> BlockEOF.
+    void DriveTransferToBlockEof()
+    {
+        DriveTransferToFirstBlockQuery();
+        DeliverBlockToDownloader(/* isEof = */ true);
     }
 
     BDXDownloader mDownloader;
@@ -513,6 +523,70 @@ TEST_F(TestBDXDownloader, AsyncFinalizeWithSyncOnFinalizedErrorSendsSingleStatus
     EXPECT_EQ(mStateDelegate.transitions[2].state, OTADownloader::State::kIdle);
     EXPECT_EQ(mStateDelegate.transitions[2].reason, OTAChangeReasonEnum::kFailure);
     EXPECT_EQ(mDownloader.OnFinalized(CHIP_NO_ERROR), CHIP_ERROR_INCORRECT_STATE);
+}
+
+TEST_F(TestBDXDownloader, StallWatchdogStartsOnlyWhenTransferBegins)
+{
+    TransferSession::TransferInitData initData;
+    initData.TransferCtlFlags = TransferControlFlags::kReceiverDrive;
+    initData.MaxBlockSize     = kMaxBlockSize;
+    initData.FileDesLength    = static_cast<uint16_t>(sizeof(kFileDesignator) - 1);
+    initData.FileDesignator   = reinterpret_cast<const uint8_t *>(kFileDesignator);
+
+    ASSERT_SUCCESS(mDownloader.SetBDXParams(initData, kTransferTimeout));
+    ASSERT_SUCCESS(mDownloader.BeginPrepareDownload());
+    ASSERT_EQ(mDownloader.GetState(), OTADownloader::State::kPreparing);
+
+    // The preparation duration must not consume the transfer timeout.
+    EXPECT_FALSE(DeviceLayer::SystemLayer().IsTimerActive(TransferTimeoutCheckHandler, &mDownloader));
+
+    ASSERT_SUCCESS(mDownloader.OnPreparedForDownload(CHIP_NO_ERROR));
+    ASSERT_EQ(mDownloader.GetState(), OTADownloader::State::kInProgress);
+    EXPECT_TRUE(DeviceLayer::SystemLayer().IsTimerActive(TransferTimeoutCheckHandler, &mDownloader));
+
+    mDownloader.OnDownloadTimeout();
+    EXPECT_FALSE(DeviceLayer::SystemLayer().IsTimerActive(TransferTimeoutCheckHandler, &mDownloader));
+}
+
+TEST_F(TestBDXDownloader, StalledTransferIsDetectedAsTimedOut)
+{
+    DriveTransferToFirstBlockQuery();
+
+    // The first check may account for the block query as progress, the next one has none.
+    TEMPORARY_RETURN_IGNORED mDownloader.HasTransferTimedOut();
+    EXPECT_TRUE(mDownloader.HasTransferTimedOut());
+}
+
+TEST_F(TestBDXDownloader, BlockReceivedAfterProgressCheckCountsAsProgress)
+{
+    DriveTransferToFirstBlockQuery();
+    EXPECT_FALSE(mDownloader.HasTransferTimedOut());
+
+    // The block arrives after the check that accounted for its query, and the image processor has not requested the next block
+    // by the following check.
+    DeliverBlockToDownloader(/* isEof = */ false);
+    ASSERT_EQ(mImageProcessor.processBlockCount, 1);
+    EXPECT_FALSE(mDownloader.HasTransferTimedOut());
+
+    // No block query follows the block.
+    EXPECT_TRUE(mDownloader.HasTransferTimedOut());
+}
+
+TEST_F(TestBDXDownloader, TransferDoesNotTimeOutWhileWaitingForAsyncFinalize)
+{
+    mImageProcessor.asyncFinalize = true;
+    DriveTransferToBlockEof();
+    ASSERT_EQ(mImageProcessor.finalizeCount, 1);
+    ASSERT_FALSE(mMsgDelegate.HasMessageType(kBdxProtocolId, kBlockAckEofMsgType));
+
+    // No BDX progress is expected until OnFinalized() is called, however long the finalization takes.
+    EXPECT_FALSE(mDownloader.HasTransferTimedOut());
+    EXPECT_FALSE(mDownloader.HasTransferTimedOut());
+    EXPECT_FALSE(mDownloader.HasTransferTimedOut());
+
+    ASSERT_SUCCESS(mDownloader.OnFinalized(CHIP_NO_ERROR));
+    EXPECT_TRUE(mMsgDelegate.HasMessageType(kBdxProtocolId, kBlockAckEofMsgType));
+    EXPECT_EQ(mDownloader.GetState(), OTADownloader::State::kComplete);
 }
 
 } // namespace
