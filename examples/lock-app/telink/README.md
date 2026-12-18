@@ -229,13 +229,12 @@ Matter persistence. The Aliro SDK is linked as a library and uses the same
 Zephyr Bluetooth host as Matter; it does not initialize or own a second BLE
 stack.
 
-### Tercel/TL7218X UWB flash layout
+### Tercel/TL7218X flash layout
 
-The app-local `aliro/boards/tl7218x.overlay` uses a single application image in
-2 MiB flash, with no bootloader or OTA slot. The embedded SR150 firmware makes
-the application too large for the former layout, whose settings region started
-at `0x101000`. Flashing that image overwrote settings and prevented Matter from
-starting.
+The default Aliro configuration uses the app-local
+`aliro/boards/tl7218x_2m_flash.overlay` with a single application image in
+2 MiB flash, without a bootloader or OTA slot. This layout accommodates the
+embedded SR150 firmware while preserving the settings and factory-data regions.
 
 | Partition | Flash offset | Size |
 | --- | --- | --- |
@@ -244,9 +243,12 @@ starting.
 | Matter settings | `0x1F2000` | `0xC000` |
 | Vendor data | `0x1FE000` | `0x2000` |
 
-The linker uses the application partition boundary, so an oversized image fails
-the build instead of overwriting settings. Bootloader and OTA configurations
-are rejected for this layout. TL3238X keeps its existing layout.
+The linker uses the application partition boundary to prevent oversized images
+from overwriting settings. OTA and LZMA compression are optional.
+
+The 2 MiB LZMA layout can be built with MCUboot, but the secondary slot is
+currently too small for the compressed Aliro firmware image. Use 4 MiB flash
+for OTA-enabled builds intended for OTA testing.
 
 When switching to this layout, the old settings and factory-data locations are
 not migrated. Use a clean lab flash, regenerate/reflash factory data if used,
@@ -359,9 +361,24 @@ You just need to checkout specific branch of Zephyr using current Matter revisio
     west build -p always -b tl7218x -d build-tl7218x-ble examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=ON
     ```
 
-   Both commands download the configured `latest` SDK archive. If the published
-   SDK is not compatible with the current application, developers with access
-   to the Aliro source repository can add
+   To enable Matter OTA, LZMA compression, and factory data on TL7218X with
+   4 MiB flash:
+
+    ```bash
+    west build -p always -b tl7218x -d build-tl7218x-aliro-ota \
+        examples/lock-app/telink -- \
+        -DTELINK_ENABLE_ALIRO=ON \
+        -DFLASH_SIZE=4m \
+        -DCONFIG_CHIP_OTA_REQUESTOR=y \
+        -DCONFIG_COMPRESS_LZMA=y \
+        -DCONFIG_CHIP_FACTORY_DATA=y \
+        -DCONFIG_CHIP_FACTORY_DATA_BUILD=y \
+        -DCONFIG_CHIP_FACTORY_DATA_MERGE_WITH_FIRMWARE=y
+    ```
+
+   The build is configured to download the `latest` SDK archive by default.
+   If the published SDK is not compatible with the current application,
+   developers with access to the Aliro source repository can add
    `-DFETCHCONTENT_SOURCE_DIR_TELINK_ALIRO=/absolute/path/to/aliro` after `--`.
    To select a different published SDK archive, use
    `-DTELINK_ALIRO_SDK_URL=<sdk_archive_url>`. CSA Test Tool credentials are
@@ -441,16 +458,15 @@ After provisioning, present the matching NFC credential to the CLRC663 reader.
 The application accepts the requested lock action only when the transaction is
 authenticated and its endpoint key belongs to an occupied Matter user.
 
-#### Aliro BLE-only transaction
+#### Aliro BLE transaction
 
-From the connectedhomeip root, build the TL7218X BLE transport configuration
-against the BLE-capable Aliro source checkout:
+The following steps describe the previously validated BLE-only transaction
+with the CSA Aliro Test Tool. The current default TL7218X build also enables
+BLE + UWB and requires the external SR150 module. The steps are retained as a
+reference for BLE-only testing; that configuration has not been revalidated
+with the current application.
 
-```bash
-west build -p always -b tl7218x -d build-tl7218x-ble examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=ON -DFETCHCONTENT_SOURCE_DIR_TELINK_ALIRO=/absolute/path/to/aliro
-```
-
-Flash `build-tl7218x-ble/zephyr/merged.bin`, then:
+With a BLE-only test configuration flashed:
 
 1. Commission the lock with CHIP Tool and wait for the Matter commissioning
    window to close.
@@ -489,16 +505,18 @@ The previously tested concurrent platform revisions are Zephyr
 - Aliro transaction-control persistence is disabled because the standalone SDK
   NVS backend targets the same flash storage used by Matter. A Matter-owned
   storage adapter is still required.
-- Power management and Matter OTA Requestor support are disabled.
+- Power management is disabled.
+- Matter OTA Requestor and LZMA compression are disabled by default and can be
+  enabled at build time.
 - The lock actuator is simulated; no physical bolt or door-position sensor is
   controlled by this application.
-- Factory data is disabled and development commissioning credentials are used.
-  This is not a certification or production configuration.
+- Factory data is disabled by default and can be enabled at build time. The
+  default configuration uses development commissioning credentials and is not
+  a certification or production configuration.
 
-The TL3238X application overlay exposes 128 KiB of retained RAM and 32 KiB of
-non-retained instruction RAM as separate linker regions. The Aliro NFC thread
-currently uses a provisional 4 KiB stack; runtime stack and heap high-water
-measurements are still required.
+The TL3238X application uses the default board RAM layout. The Aliro NFC
+thread currently uses a provisional 4 KiB stack; runtime stack and heap
+high-water measurements are still required.
 
 The default SDK URL uses a rolling `latest` archive. For a reproducible build,
 select an immutable versioned SDK URL using `TELINK_ALIRO_SDK_URL`.
