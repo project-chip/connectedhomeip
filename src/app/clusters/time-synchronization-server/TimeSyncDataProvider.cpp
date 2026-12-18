@@ -117,16 +117,17 @@ CHIP_ERROR TimeSyncDataProvider::LoadTimeZone(TimeZoneObj & timeZoneObj)
 
     TLV::TLVReader reader;
     TLV::TLVType outerType;
-    size_t count, i = 0;
+    size_t count = 0, i = 0;
 
     reader.Init(bufferSpan);
     ReturnErrorOnFailure(reader.Next(TLV::TLVType::kTLVType_Array, TLV::AnonymousTag()));
     ReturnErrorOnFailure(reader.EnterContainer(outerType));
-    TEMPORARY_RETURN_IGNORED reader.CountRemainingInContainer(&count);
+    ReturnErrorOnFailure(reader.CountRemainingInContainer(&count));
     VerifyOrReturnError(count <= tzStoreList.size(), CHIP_ERROR_BUFFER_TOO_SMALL);
 
     while ((err = reader.Next()) == CHIP_NO_ERROR)
     {
+        VerifyOrReturnError(i < tzStoreList.size(), CHIP_ERROR_BUFFER_TOO_SMALL);
         auto & tzStore = tzStoreList[i];
         app::Clusters::TimeSynchronization::Structs::TimeZoneStruct::Type tz;
         ReturnErrorOnFailure(tz.Decode(reader));
@@ -190,17 +191,18 @@ CHIP_ERROR TimeSyncDataProvider::LoadDSTOffset(DSTOffsetObj & dstOffsetObj)
 
     TLV::TLVReader reader;
     TLV::TLVType outerType;
-    size_t count, i = 0;
+    size_t count = 0, i = 0;
 
     reader.Init(bufferSpan);
     ReturnErrorOnFailure(reader.Next(TLV::TLVType::kTLVType_Array, TLV::AnonymousTag()));
     ReturnErrorOnFailure(reader.EnterContainer(outerType));
-    TEMPORARY_RETURN_IGNORED reader.CountRemainingInContainer(&count);
+    ReturnErrorOnFailure(reader.CountRemainingInContainer(&count));
     VerifyOrReturnError(count <= dstOffsetObj.dstOffsetList.size(), CHIP_ERROR_BUFFER_TOO_SMALL);
     auto dst = dstOffsetObj.dstOffsetList.begin();
 
     while ((err = reader.Next()) == CHIP_NO_ERROR)
     {
+        VerifyOrReturnError(i < dstOffsetObj.dstOffsetList.size(), CHIP_ERROR_BUFFER_TOO_SMALL);
         ReturnErrorOnFailure(dst[i].Decode(reader));
         i++;
     }
