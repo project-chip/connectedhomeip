@@ -37,8 +37,11 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <system/SystemClock.h>
+#include <system/SystemError.h>
 #include <system/SystemLayer.h>
 #include <tracing/metric_event.h>
+
+#include <errno.h>
 
 using namespace chip::Callback;
 using chip::AddressResolve::NodeLookupRequest;
@@ -47,6 +50,19 @@ using chip::AddressResolve::ResolveResult;
 using namespace chip::Tracing;
 
 namespace chip {
+
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+namespace {
+
+// On a platform with neither sockets nor LwIP the macro is a constant false; behind a call it does not make the
+// retry branch unreachable code.
+bool IsNonCriticalSendError([[maybe_unused]] CHIP_ERROR err)
+{
+    return CHIP_CONFIG_IsPlatformErrorNonCritical(err);
+}
+
+} // namespace
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 void OperationalSessionSetup::MoveToState(State aTargetState)
 {
@@ -286,6 +302,23 @@ void OperationalSessionSetup::UpdateDeviceData(const ResolveResult & result)
         // deleted by OnNodeAddressResolved.
         return;
     }
+
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    // A route to the peer that is not up yet can come up before the next attempt.
+    if (IsNonCriticalSendError(err) && mRemainingAttempts > 0)
+    {
+        mTryingNextResultDueToSessionEstablishmentError = false;
+        MoveToState(State::NeedsAddress);
+
+        System::Clock::Seconds16 reattemptDelay;
+        if (ScheduleSessionSetupReattempt(reattemptDelay) == CHIP_NO_ERROR)
+        {
+            MoveToState(State::WaitingForRetry);
+            NotifyRetryHandlers(err, config, reattemptDelay);
+            return;
+        }
+    }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
     // No need to reset mTryingNextResultDueToSessionEstablishmentError here,
     // because we're about to delete ourselves.
