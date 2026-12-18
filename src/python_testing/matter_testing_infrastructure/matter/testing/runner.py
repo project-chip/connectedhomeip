@@ -608,6 +608,7 @@ class MockTestRunner:
         self.config = test_config
         self.config.tests = [self.test]
         self.config.storage_path = Path(self.kvs_storage)
+        self.config.skip_commissioning_precondition = True
         if not self.config.dut_node_ids:
             self.config.dut_node_ids = [1]
 
