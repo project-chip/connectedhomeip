@@ -42,21 +42,6 @@ using namespace chip::app::CommodityTariffAttrsDataMgmt;
 //      Unit tests
 // =================================
 
-// In TestCommodityTariffBaseDataClass.cpp or a test helper header
-namespace chip {
-namespace Platform {
-namespace Internal {
-
-void AssertChipStackLockedByCurrentThread(const char * file, int line)
-{
-    // Empty implementation for tests - or add test-specific logic
-    // You could use gtest assertions here if you're using Google Test
-}
-
-} // namespace Internal
-} // namespace Platform
-} // namespace chip
-
 namespace chip {
 namespace app {
 
