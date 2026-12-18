@@ -21,14 +21,14 @@
 #include <lib/support/logging/CHIPLogging.h>
 
 #if CONFIG_NETWORK_LAYER_BLE
-#include <CommissioningProxyBleAdapter.h>
-#include <app/clusters/commissioning-proxy-server/CommissioningProxyBleTransport.h>
+#include <CommissioningProxyBleAdapter.h>                                           // nogncheck
+#include <app/clusters/commissioning-proxy-server/CommissioningProxyBleTransport.h> // nogncheck
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 #include <CommissioningProxyPafAdapter.h>                                           // nogncheck
 #include <app/clusters/commissioning-proxy-server/CommissioningProxyPafTransport.h> // nogncheck
 #include <app/server/Server.h>
-#include <app_options/AppOptions.h>
+#include <app_options/AppOptions.h> // nogncheck
 #include <platform/CHIPDeviceLayer.h>
 #endif
 

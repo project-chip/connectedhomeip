@@ -13,9 +13,15 @@
 # limitations under the License.
 
 import("//build_overrides/chip.gni")
+import(
+    "${chip_root}/examples/all-devices-app/all-devices-common/device-factory/enabled_devices.gni")
 import("${chip_root}/src/app/common_flags.gni")
 import("${chip_root}/src/ble/ble.gni")
 import("${chip_root}/src/platform/device.gni")
+
+_enable_commissioning_proxy =
+    all_devices_enabled_devices == [] ||
+    filter_include(all_devices_enabled_devices, [ "commissioning-proxy" ]) != []
 
 config("includes") {
   include_dirs = [
@@ -56,37 +62,38 @@ source_set("linux") {
   public_configs = [ ":includes" ]
 }
 
-source_set("commissioning-proxy-override") {
-  sources = [ "CommissioningProxyOverride.cpp" ]
+if (_enable_commissioning_proxy &&
+    (chip_config_network_layer_ble || chip_device_config_enable_wifipaf)) {
+  source_set("commissioning-proxy-override") {
+    sources = [ "CommissioningProxyOverride.cpp" ]
 
-  public_deps = [
-    "${chip_root}/src/credentials",
-    "${chip_root}/src/lib/support",
-    "..:device-instances",
-  ]
-
-  deps = [ "${chip_root}/examples/all-devices-app/all-devices-common/device/types/commissioning-proxy" ]
-
-  if (chip_config_network_layer_ble) {
-    sources += [
-      "CommissioningProxyBleAdapter.cpp",
-      "CommissioningProxyBleAdapter.h",
+    public_deps = [
+      "${chip_root}/src/credentials",
+      "${chip_root}/src/lib/support",
+      "..:device-instances",
     ]
-    deps += [
-      "${chip_root}/src/app/clusters/commissioning-proxy-server:ble-transport",
-    ]
+
+    deps = [ "${chip_root}/examples/all-devices-app/all-devices-common/device/types/commissioning-proxy" ]
+
+    if (chip_config_network_layer_ble) {
+      sources += [
+        "CommissioningProxyBleAdapter.cpp",
+        "CommissioningProxyBleAdapter.h",
+      ]
+      deps += [ "${chip_root}/src/app/clusters/commissioning-proxy-server:ble-transport" ]
+    }
+
+    if (chip_device_config_enable_wifipaf) {
+      sources += [
+        "CommissioningProxyPafAdapter.cpp",
+        "CommissioningProxyPafAdapter.h",
+      ]
+      deps += [
+        "${chip_root}/examples/all-devices-app/posix/app_options:app-options",
+        "${chip_root}/src/app/clusters/commissioning-proxy-server:paf-transport",
+      ]
+    }
+
+    public_configs = [ ":includes" ]
   }
-
-  if (chip_device_config_enable_wifipaf) {
-    sources += [
-      "CommissioningProxyPafAdapter.cpp",
-      "CommissioningProxyPafAdapter.h",
-    ]
-    deps += [
-      "${chip_root}/examples/all-devices-app/posix/app_options:app-options",
-      "${chip_root}/src/app/clusters/commissioning-proxy-server:paf-transport",
-    ]
-  }
-
-  public_configs = [ ":includes" ]
 }
