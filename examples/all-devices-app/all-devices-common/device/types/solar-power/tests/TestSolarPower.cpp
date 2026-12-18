@@ -59,7 +59,7 @@ using namespace chip::app;
 
 namespace {
 
-using NS = Clusters::Globals::SemanticTagNamespaceId;
+using NS = Clusters::Globals::SemanticTagNamespaceID;
 
 constexpr uint8_t kTagAcPhase1 = 0x02;
 constexpr uint8_t kTagAcPhase2 = 0x03;
