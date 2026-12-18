@@ -698,27 +698,29 @@ ExampleOperationalCredentialsIssuer::GenerateNOCChain(const ByteSpan & csrElemen
     // The below static assert validates a key assumption in types used (needed for public API conformance)
     static_assert(CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES == kAES_CCM128_Key_Length, "IPK span sizing must match");
 
-    // Use the Fabric-A IPK received from JFA-A if available; otherwise fall back to the default test IPK.
     uint8_t ipkValue[CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES];
+    MutableByteSpan ipkBuffer(ipkValue);
+    ReturnErrorOnFailure(GetIpkEpochKey(ipkBuffer));
     Crypto::IdentityProtectionKeySpan ipkSpan(ipkValue);
-
-    if (mHasJFMaterials && mJFMaterialsIPKLen == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES)
-    {
-        memcpy(ipkValue, mJFMaterialsIPK, CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
-        ChipLogProgress(Controller, "GenerateNOCChain: using Fabric-A IPK from JF materials");
-    }
-    else
-    {
-        ByteSpan defaultIpkSpan = chip::GroupTesting::DefaultIpkValue::GetDefaultIpk();
-        VerifyOrReturnError(defaultIpkSpan.size() == sizeof(ipkValue), CHIP_ERROR_INTERNAL);
-        memcpy(ipkValue, defaultIpkSpan.data(), defaultIpkSpan.size());
-    }
 
     // Callback onto commissioner.
     ChipLogProgress(Controller, "Providing certificate chain to the commissioner");
     onCompletion->mCall(onCompletion->mContext, CHIP_NO_ERROR, nocSpan, icacSpan, rcacSpan, MakeOptional(ipkSpan),
                         mNextCaseAdminSubject == kUndefinedNodeId ? Optional<NodeId>() : MakeOptional(mNextCaseAdminSubject));
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR ExampleOperationalCredentialsIssuer::GetIpkEpochKey(MutableByteSpan & ipk) const
+{
+    // Use the Fabric-A IPK received from JFA-A if available; otherwise fall back to the default test IPK.
+    ByteSpan source = chip::GroupTesting::DefaultIpkValue::GetDefaultIpk();
+    if (mHasJFMaterials && mJFMaterialsIPKLen == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES)
+    {
+        source = ByteSpan(mJFMaterialsIPK, mJFMaterialsIPKLen);
+        ChipLogProgress(Controller, "Using Fabric-A IPK from JF materials");
+    }
+    VerifyOrReturnError(source.size() == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES, CHIP_ERROR_INTERNAL);
+    return CopySpanToMutableSpan(source, ipk);
 }
 
 CHIP_ERROR ExampleOperationalCredentialsIssuer::SignICAC(const ByteSpan & icaCsr, FabricId anchorFabricId, MutableByteSpan & icac)
