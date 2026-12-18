@@ -19,7 +19,11 @@
 
 #include <app/clusters/identify-server/IdentifyCluster.h>
 #include <device/types/battery-storage/BatteryStorage.h>
+#include <device/types/device-energy-management/EnergyManagement.h>
+#include <device/types/electrical-sensor/ElectricalSensor.h>
 #include <device/types/electrical-sensor/impl/SimulatedElectricalSensor.h>
+#include <device/types/power-source/BatteryPowerSource.h>
+#include <device/types/power-source/WiredPowerSource.h>
 
 namespace chip::app {
 
@@ -35,7 +39,9 @@ protected:
     SimulatedElectricalSensorDelegate mBatterySensorDelegate;
 };
 
-/// Simulated Battery Storage with optional Identify on the parent endpoint.
+// The impl owns the Device Energy Management, Electrical Sensor and Power Source parts. Declared
+// before the getters' return types need them and initialized after the delegate base, whose
+// configs the sensor references.
 class SimulatedBatteryStorage : private SimulatedBatteryStorageDelegates, public BatteryStorage
 {
 public:
@@ -54,12 +60,28 @@ public:
 
     Clusters::IdentifyCluster & IdentifyCluster() { return mIdentifyCluster.Cluster(); }
 
+    EnergyManagement & GetEnergyManagement() { return mEnergyManagement; }
+    ElectricalSensor & GetGridElectricalSensor() { return mGridElectricalSensor; }
+    ElectricalSensor & GetBatteryElectricalSensor() { return mBatteryElectricalSensor; }
+    WiredPowerSource & GetGridPowerSource() { return mGridPowerSource; }
+    BatteryPowerSource & GetBatteryPowerSource() { return mBatteryPowerSource; }
+
 protected:
+    CHIP_ERROR RegisterParts(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider) override;
+    void UnregisterParts(CodeDrivenDataModelProvider & provider) override;
+
     CHIP_ERROR RegisterOptionalClusters(EndpointId endpoint, CodeDrivenDataModelProvider & provider) override;
     void UnregisterOptionalClusters(CodeDrivenDataModelProvider & provider) override;
 
 private:
     TimerDelegate & mTimerDelegate;
+
+    EnergyManagement mEnergyManagement;
+    ElectricalSensor mGridElectricalSensor;
+    ElectricalSensor mBatteryElectricalSensor;
+    WiredPowerSource mGridPowerSource;
+    BatteryPowerSource mBatteryPowerSource;
+
     LazyRegisteredServerCluster<Clusters::IdentifyCluster> mIdentifyCluster;
 };
 
