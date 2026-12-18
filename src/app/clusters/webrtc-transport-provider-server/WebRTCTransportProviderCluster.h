@@ -51,7 +51,7 @@ public:
         WebRTCSessionStruct(static_cast<const WebRTCSessionStruct &>(other)), mVideoStreams(std::move(other.mVideoStreams)),
         mAudioStreams(std::move(other.mAudioStreams))
     {
-        RebindStreamLists();
+        RebindStreamListsToOurStorage();
         other.videoStreams.ClearValue();
         other.audioStreams.ClearValue();
     }
@@ -69,7 +69,7 @@ public:
             static_cast<WebRTCSessionStruct &>(*this) = static_cast<const WebRTCSessionStruct &>(other);
             mVideoStreams                             = std::move(other.mVideoStreams);
             mAudioStreams                             = std::move(other.mAudioStreams);
-            RebindStreamLists();
+            RebindStreamListsToOurStorage();
             other.videoStreams.ClearValue();
             other.audioStreams.ClearValue();
         }
@@ -84,7 +84,7 @@ public:
 
 private:
     void Assign(const WebRTCSessionStruct & session);
-    void RebindStreamLists() noexcept;
+    void RebindStreamListsToOurStorage() noexcept;
 
     std::vector<uint16_t> mVideoStreams;
     std::vector<uint16_t> mAudioStreams;

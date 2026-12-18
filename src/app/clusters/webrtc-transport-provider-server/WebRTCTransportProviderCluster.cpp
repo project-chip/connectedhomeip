@@ -232,10 +232,10 @@ void WebRTCSessionStorage::Assign(const WebRTCSessionStruct & session)
     mVideoStreams                             = std::move(videoStreamsCopy);
     mAudioStreams                             = std::move(audioStreamsCopy);
 
-    RebindStreamLists();
+    RebindStreamListsToOurStorage();
 }
 
-void WebRTCSessionStorage::RebindStreamLists() noexcept
+void WebRTCSessionStorage::RebindStreamListsToOurStorage() noexcept
 {
     if (videoStreams.HasValue())
     {
