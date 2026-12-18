@@ -181,6 +181,18 @@ DataModel::ActionReturnStatus RetrieveClusterData(DataModel::Provider * dataMode
         status = dataModel->ReadAttribute(readRequest, attributeValueEncoder);
     }
 
+    if (status.IsSuccess() && attributeValueEncoder.EncodeError() != CHIP_NO_ERROR)
+    {
+        // The read ignored a failed encode, which may have left an incomplete AttributeReportIB in the report. Handle it
+        // as if the read had returned that error, so that the report is rolled back, and chunked or given a status for this path.
+        ChipLogError(DataManagement,
+                     "Read of clusterId: " ChipLogFormatMEI ", attributeId: " ChipLogFormatMEI
+                     " ignored an encoding error: %" CHIP_ERROR_FORMAT,
+                     ChipLogValueMEI(path.mClusterId), ChipLogValueMEI(path.mAttributeId),
+                     attributeValueEncoder.EncodeError().Format());
+        status = attributeValueEncoder.EncodeError();
+    }
+
     if (status.IsSuccess())
     {
         // TODO: this callback being only executed on success is awkward. The Write callback is always done
@@ -739,6 +751,7 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
     uint16_t reservedSize                = 0;
     bool hasMoreChunks                   = false;
     bool needCloseReadHandler            = false;
+    bool messageSendAttempted            = false;
     size_t reportBufferMaxSize           = 0;
 
     // Reserved size for the MoreChunks boolean flag, which takes up 1 byte for the control tag and 1 byte for the context tag.
@@ -819,7 +832,8 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
         {
             ChipLogError(DataManagement,
                          "No data actually encoded but hasMoreChunks flag is set, close read handler! (attribute too big?)");
-            err = apReadHandler->SendStatusReport(Protocols::InteractionModel::Status::ResourceExhausted);
+            messageSendAttempted = true;
+            err                  = apReadHandler->SendStatusReport(Protocols::InteractionModel::Status::ResourceExhausted);
             if (err == CHIP_NO_ERROR)
             {
                 needCloseReadHandler = true;
@@ -850,7 +864,8 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
     SuccessOrExit(err);
 
     ChipLogDetail(DataManagement, "<RE> Sending report (payload has %" PRIu32 " bytes)...", reportDataWriter.GetLengthWritten());
-    err = SendReport(apReadHandler, std::move(bufHandle), hasMoreChunks);
+    messageSendAttempted = true;
+    err                  = SendReport(apReadHandler, std::move(bufHandle), hasMoreChunks);
     SuccessOrExitAction(
         err, ChipLogError(DataManagement, "<RE> Error sending out report data with %" CHIP_ERROR_FORMAT "!", err.Format()));
 
@@ -858,6 +873,17 @@ CHIP_ERROR Engine::BuildAndSendSingleReportData(ReadHandler * apReadHandler)
                   mCurReadHandlerIdx, hasMoreChunks ? "more messages" : "no more messages");
 
 exit:
+    if (err != CHIP_NO_ERROR && !messageSendAttempted && (apReadHandler->IsPriming() || apReadHandler->IsChunkedReport()))
+    {
+        // The peer is waiting on this exchange for a ReportData or a StatusResponse, so answer with a status. The unsent
+        // report is freed first, so that the StatusResponse does not need a second packet buffer.
+        ChipLogError(DataManagement, "<RE> Failed to build report data: %" CHIP_ERROR_FORMAT, err.Format());
+        reportDataWriter.Reset();
+        bufHandle = nullptr;
+        LogErrorOnFailure(apReadHandler->SendStatusReport(
+            IsOutOfWriterSpaceError(err) ? Protocols::InteractionModel::Status::ResourceExhausted : StatusIB(err).mStatus));
+    }
+
     if (err != CHIP_NO_ERROR || (apReadHandler->IsType(ReadHandler::InteractionType::Read) && !hasMoreChunks) ||
         needCloseReadHandler)
     {
