@@ -1,0 +1,1 @@
+{"reportName":"Nightly CI Tests","testRuns":[],"statistic":{"failed":3,"broken":0,"skipped":0,"passed":31,"unknown":0,"total":34},"time":{"start":1797555460000,"stop":1797557072597,"duration":1612597,"minDuration":3557,"maxDuration":1573597,"sumDuration":3813390}}
