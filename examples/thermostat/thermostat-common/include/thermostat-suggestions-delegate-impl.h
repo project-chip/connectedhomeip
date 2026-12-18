@@ -76,6 +76,12 @@ private:
      */
     void RemoveExpiredSuggestions(System::Clock::Seconds32 currentMatterEpochTimestamp);
 
+    /**
+     * @brief Same as ReEvaluateCurrentSuggestion(), but uses currentMatterEpochTimestamp instead of reading the clock. The caller
+     * must have removed the suggestions that expired at or before currentMatterEpochTimestamp.
+     */
+    void ReEvaluateCurrentSuggestion(System::Clock::Seconds32 currentMatterEpochTimestamp);
+
     CHIP_ERROR StartExpirationTimer(System::Clock::Seconds32 timeout);
     static void TimerExpiredCallback(System::Layer * systemLayer, void * appState);
     void CancelExpirationTimer();

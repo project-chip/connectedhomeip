@@ -228,9 +228,9 @@ void ThermostatSuggestionsDelegate::TimerExpiredCallback(System::Layer * systemL
         return;
     }
 
-    // ReEvaluateCurrentSuggestion() requires its caller to remove expired suggestions first.
-    ctx->RemoveExpiredSuggestions(Seconds32(currentMatterEpochTimestampInSeconds));
-    TEMPORARY_RETURN_IGNORED ctx->ReEvaluateCurrentSuggestion();
+    Seconds32 currentMatterEpochTimestamp = Seconds32(currentMatterEpochTimestampInSeconds);
+    ctx->RemoveExpiredSuggestions(currentMatterEpochTimestamp);
+    ctx->ReEvaluateCurrentSuggestion(currentMatterEpochTimestamp);
 }
 
 void ThermostatSuggestionsDelegate::RemoveExpiredSuggestions(Seconds32 currentMatterEpochTimestamp)
@@ -265,8 +265,6 @@ void ThermostatSuggestionsDelegate::CancelExpirationTimer()
 
 CHIP_ERROR ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion()
 {
-    CancelExpirationTimer();
-
     uint32_t currentMatterEpochTimestampInSeconds = 0;
     CHIP_ERROR err                                = System::Clock::GetClock_MatterEpochS(currentMatterEpochTimestampInSeconds);
     if (err != CHIP_NO_ERROR)
@@ -275,7 +273,13 @@ CHIP_ERROR ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion()
         return err;
     }
 
-    Seconds32 currentMatterEpochTimestamp = Seconds32(currentMatterEpochTimestampInSeconds);
+    ReEvaluateCurrentSuggestion(Seconds32(currentMatterEpochTimestampInSeconds));
+    return CHIP_NO_ERROR;
+}
+
+void ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion(Seconds32 currentMatterEpochTimestamp)
+{
+    CancelExpirationTimer();
 
     // For the reference thermostat app, we will always choose a suggestion with the earliest effective time.
     SetCurrentThermostatSuggestion(GetThermostatSuggestionIndexWithEarliestEffectiveTime(currentMatterEpochTimestamp));
@@ -300,8 +304,6 @@ CHIP_ERROR ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion()
                                                           currentMatterEpochTimestamp);
         }
     }
-
-    return CHIP_NO_ERROR;
 }
 
 size_t ThermostatSuggestionsDelegate::GetThermostatSuggestionIndexWithEarliestEffectiveTime(Seconds32 currentMatterEpochTimestamp)
