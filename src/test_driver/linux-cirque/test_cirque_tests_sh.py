@@ -304,7 +304,8 @@ class TestCirqueTestsSh(unittest.TestCase):
                 res = self._run_sourced(probe, env=env_existing_podman)
                 self.assertEqual(res.stdout, f"{custom_podman_host}|{custom_podman_host}")
 
-            # 6. Preserves existing CONTAINER_HOST when already set in env (both custom and default sockets).
+            # 6. Preserves existing CONTAINER_HOST when already set in env (both custom and default sockets),
+            # warning on stderr only when it differs from the resolved DOCKER_HOST.
             env_existing_container_host = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
@@ -314,6 +315,9 @@ class TestCirqueTestsSh(unittest.TestCase):
             }
             res = self._run_sourced(probe, env=env_existing_container_host)
             self.assertEqual(res.stdout, "unix:///tmp/custom-podman.sock|unix:///tmp/explicit-container-host.sock")
+            self.assertIn("WARNING: CONTAINER_HOST", res.stderr)
+            self.assertIn("unix:///tmp/explicit-container-host.sock", res.stderr)
+            self.assertIn("unix:///tmp/custom-podman.sock", res.stderr)
 
             env_default_with_explicit_container_host = {
                 "PATH": str(bin_dir),
@@ -327,8 +331,37 @@ class TestCirqueTestsSh(unittest.TestCase):
                 res.stdout,
                 "unix:///tmp/xdg-test/podman/podman.sock|unix:///tmp/explicit-container-host.sock",
             )
+            self.assertIn("WARNING: CONTAINER_HOST", res.stderr)
+            self.assertIn("unix:///tmp/explicit-container-host.sock", res.stderr)
+            self.assertIn("unix:///tmp/xdg-test/podman/podman.sock", res.stderr)
 
-            # 6b. Handles whitespace-only CIRQUE_PODMAN_SOCKET / XDG_RUNTIME_DIR and trailing slashes cleanly.
+            env_matching_custom_container_host = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CIRQUE_PODMAN_SOCKET": "/tmp/custom-podman.sock",
+                "CONTAINER_HOST": "unix:///tmp/custom-podman.sock",
+            }
+            res = self._run_sourced(probe, env=env_matching_custom_container_host)
+            self.assertEqual(res.stdout, "unix:///tmp/custom-podman.sock|unix:///tmp/custom-podman.sock")
+            self.assertEqual(res.stderr, "")
+
+            env_matching_default_container_host = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "XDG_RUNTIME_DIR": "/tmp/xdg-test",
+                "CONTAINER_HOST": "unix:///tmp/xdg-test/podman/podman.sock",
+            }
+            res = self._run_sourced(probe, env=env_matching_default_container_host)
+            self.assertEqual(
+                res.stdout,
+                "unix:///tmp/xdg-test/podman/podman.sock|unix:///tmp/xdg-test/podman/podman.sock",
+            )
+            self.assertEqual(res.stderr, "")
+
+            # 6b. Handles whitespace-only CIRQUE_PODMAN_SOCKET / XDG_RUNTIME_DIR / CONTAINER_HOST
+            # and trailing slashes cleanly.
             env_whitespace = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
@@ -338,6 +371,17 @@ class TestCirqueTestsSh(unittest.TestCase):
             }
             res = self._run_sourced(probe, env=env_whitespace)
             self.assertEqual(res.stdout, f"{default_uid_sock}|")
+
+            env_whitespace_container_host = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CIRQUE_PODMAN_SOCKET": "/tmp/custom-podman.sock",
+                "CONTAINER_HOST": "   \t  ",
+            }
+            res = self._run_sourced(probe, env=env_whitespace_container_host)
+            self.assertEqual(res.stdout, "unix:///tmp/custom-podman.sock|unix:///tmp/custom-podman.sock")
+            self.assertEqual(res.stderr, "")
 
             env_trailing_slashes = {
                 "PATH": str(bin_dir),
@@ -368,15 +412,16 @@ class TestCirqueTestsSh(unittest.TestCase):
             self.assertEqual(res.stdout, "unix:///tmp/already-set.sock|")
 
             scratch_probe = (
-                'printf "%s|%s|%s|%s" '
+                'printf "%s|%s|%s|%s|%s" '
                 '"${_cirquetest_trimmed_docker_host+SET}" '
                 '"${_cirquetest_default_xdg+SET}" '
                 '"${_cirquetest_default_podman_socket+SET}" '
-                '"${_cirquetest_podman_socket+SET}"'
+                '"${_cirquetest_podman_socket+SET}" '
+                '"${_cirquetest_trimmed_container_host+SET}"'
             )
-            for check_env in (env, env_docker):
+            for check_env in (env, env_existing_container_host, env_docker):
                 res = self._run_sourced(scratch_probe, env=check_env)
-                self.assertEqual(res.stdout, "|||")
+                self.assertEqual(res.stdout, "||||")
 
     def test_cirque_venv_bin_prepended_to_path(self):
         with tempfile.TemporaryDirectory() as tmp:

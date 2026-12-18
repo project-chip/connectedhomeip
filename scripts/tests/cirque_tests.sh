@@ -93,11 +93,18 @@ if [[ "$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" =
     fi
     export DOCKER_HOST
 
-    if [[ -z "${CONTAINER_HOST:-}" && "$DOCKER_HOST" != "$_cirquetest_default_podman_socket" ]]; then
-        CONTAINER_HOST="$DOCKER_HOST"
-        export CONTAINER_HOST
+    _cirquetest_trimmed_container_host="${CONTAINER_HOST:-}"
+    _cirquetest_trimmed_container_host="${_cirquetest_trimmed_container_host#"${_cirquetest_trimmed_container_host%%[![:space:]]*}"}"
+    _cirquetest_trimmed_container_host="${_cirquetest_trimmed_container_host%"${_cirquetest_trimmed_container_host##*[![:space:]]}"}"
+    if [[ -z "$_cirquetest_trimmed_container_host" ]]; then
+        if [[ "$DOCKER_HOST" != "$_cirquetest_default_podman_socket" ]]; then
+            CONTAINER_HOST="$DOCKER_HOST"
+            export CONTAINER_HOST
+        fi
+    elif [[ "$_cirquetest_trimmed_container_host" != "$DOCKER_HOST" ]]; then
+        echo "WARNING: CONTAINER_HOST ($CONTAINER_HOST) differs from DOCKER_HOST ($DOCKER_HOST); Podman CLI calls and the Cirque client may use different engines." >&2
     fi
-    unset _cirquetest_default_xdg _cirquetest_default_podman_socket _cirquetest_podman_socket
+    unset _cirquetest_default_xdg _cirquetest_default_podman_socket _cirquetest_podman_socket _cirquetest_trimmed_container_host
 fi
 unset _cirquetest_trimmed_docker_host
 
