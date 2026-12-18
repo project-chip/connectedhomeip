@@ -467,6 +467,34 @@ void ExchangeContext::HandleResponseTimeout(System::Layer * aSystemLayer, void *
     ec->NotifyResponseTimeout(/* aCloseIfNeeded = */ true);
 }
 
+void ExchangeContext::OnRetransmissionsExhausted()
+{
+    VerifyOrReturn(mFlags.Has(Flags::kFlagTimeOutWhenRetransmissionsExhausted));
+    VerifyOrReturn(IsResponseExpected() && WaitingForResponseOrAck());
+    VerifyOrReturn(mResponseTimeout != System::Clock::kZero);
+
+    System::Layer * lSystemLayer = mExchangeMgr->GetSessionManager()->SystemLayer();
+    VerifyOrReturn(lSystemLayer != nullptr);
+
+    // Move the response timer up to now rather than notifying the delegate here: the reliable messaging layer calls
+    // this while it walks its retransmission table.
+    CHIP_ERROR err = lSystemLayer->StartTimer(System::Clock::kZero, HandleResponseTimeout, this);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(ExchangeManager, "Failed to time out exchange " ChipLogFormatExchange " early: %" CHIP_ERROR_FORMAT,
+                     ChipLogValueExchange(this), err.Format());
+        // StartTimer cancels the running response timer before it fails, so start the response timer again to keep
+        // the exchange from waiting for its response with no deadline.
+        err = StartResponseTimer();
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(ExchangeManager,
+                         "Failed to restart the response timer for exchange " ChipLogFormatExchange ": %" CHIP_ERROR_FORMAT,
+                         ChipLogValueExchange(this), err.Format());
+        }
+    }
+}
+
 void ExchangeContext::NotifyResponseTimeout(bool aCloseIfNeeded)
 {
     // Grab the value of WaitingForResponseOrAck() before we mess with our state.
