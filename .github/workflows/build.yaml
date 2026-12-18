@@ -456,6 +456,9 @@ jobs:
               run: |
                   scripts/run_in_build_env.sh 'python3 -m unittest -v credentials/generate_revocation_set.py'
                   scripts/run_in_build_env.sh 'python3 -m unittest -v credentials/development/tests/test_gen_development_paa_certs.py'
+            - name: Run all-devices-app conformance report script tests
+              run: |
+                  scripts/run_in_build_env.sh 'python3 -m unittest -v scripts/examples/tests/test_all_devices_conformance_report.py'
 
             - name: Notify Slack on Failure
               if: failure()

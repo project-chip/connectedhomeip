@@ -1,0 +1,1192 @@
+{#
+  Copyright (c) 2026 Project CHIP Authors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-#}
+{% macro suite_card(tab_id, name, metric_sub, summary, is_active=false) %}
+      <button type="button" class="suite-card{% if is_active %} is-active{% endif %}" data-suite-tab="{{ tab_id }}">
+        <div class="suite-card__top">
+          <span class="suite-card__name">{{ name }}</span>
+          <span class="suite-pill {% if summary.failed + summary.invalid == 0 %}suite-pill--ok{% else %}suite-pill--warn{% endif %}">{{ "%.1f"|format(summary.pass_pct) }}% pass</span>
+        </div>
+        <div class="suite-card__metrics">
+          <span class="metric-main">{{ summary.passed }} / {{ summary.total }}</span>
+          <span class="metric-sub">{{ metric_sub }}</span>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <span class="progress-seg progress-seg--pass" style="width: {{ "%.2f"|format(summary.pass_pct) }}%"></span>
+          <span class="progress-seg progress-seg--fail" style="width: {{ "%.2f"|format(summary.fail_pct) }}%"></span>
+          <span class="progress-seg progress-seg--invalid" style="width: {{ "%.2f"|format(summary.invalid_pct) }}%"></span>
+        </div>
+        <div class="suite-card__foot">
+          <span class="dot-stat"><i class="dot dot--pass"></i>{{ summary.passed }} Pass</span>
+          <span class="dot-stat"><i class="dot dot--fail"></i>{{ summary.failed }} Fail</span>
+          {% if summary.invalid %}
+          <span class="dot-stat"><i class="dot dot--invalid"></i>{{ summary.invalid }} Invalid</span>
+          {% endif %}
+          <span class="dot-stat dot-stat--right">{{ summary.errors }} errors</span>
+        </div>
+      </button>
+{% endmacro %}
+{% macro render_error_details(details) %}
+{% if not details %}
+<span class="muted-label">No issues detected</span>
+{%- else %}
+<details class="error-details"{% if details.is_open %} open{% endif %}>
+  <summary class="error-summary">
+    <span class="chevron" aria-hidden="true"></span>
+    <span class="error-preview">
+      {%- if details.preview_kind == "structured" -%}
+        <strong>{{ details.preview_test_name }}</strong>
+        {%- if details.preview_tag_hint %} · <code>{{ details.preview_tag_hint }}</code>{% endif %} — {{ details.preview_text }}
+      {%- else -%}
+        {{ details.preview_text }}
+      {%- endif -%}
+    </span>
+    {% if details.blocks|length > 1 %}
+    <span class="more-badge">+{{ details.blocks|length - 1 }} more</span>
+    {% endif %}
+  </summary>
+  <div class="error-cards">
+    {% for block in details.blocks %}
+    {% if block.kind == "raw" %}
+    <div class="error-card error-card--raw"><pre class="raw-log">{{ block.text }}</pre></div>
+    {% else %}
+    <div class="error-card">
+      <div class="error-card__head">
+        <span class="error-index">#{{ loop.index }}</span>
+        <span class="error-rule">{{ block.test_name }}</span>
+        <div class="error-tags">{% for tag in block.tags %}<span class="meta-tag">{{ tag }}</span>{% endfor %}</div>
+      </div>
+      <div class="error-card__body">{{ block.problem }}</div>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+</details>
+{%- endif %}
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page_title }}</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --surface-hover: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --pass-text: #047857;
+      --pass-bg: #ecfdf5;
+      --pass-border: #a7f3d0;
+      --pass-bar: #10b981;
+      --fail-text: #be123c;
+      --fail-bg: #fff1f2;
+      --fail-border: #fecdd3;
+      --fail-bar: #f43f5e;
+      --invalid-text: #b45309;
+      --invalid-bg: #fffbeb;
+      --invalid-border: #fde68a;
+      --invalid-bar: #f59e0b;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.08);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-subtle: #161f32;
+      --surface-hover: #1e293b;
+      --border: #1f2937;
+      --border-strong: #334155;
+      --text: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --pass-text: #34d399;
+      --pass-bg: rgba(16, 185, 129, 0.12);
+      --pass-border: rgba(16, 185, 129, 0.30);
+      --pass-bar: #10b981;
+      --fail-text: #fb7185;
+      --fail-bg: rgba(244, 63, 94, 0.12);
+      --fail-border: rgba(244, 63, 94, 0.30);
+      --fail-bar: #f43f5e;
+      --invalid-text: #fbbf24;
+      --invalid-bg: rgba(245, 158, 11, 0.12);
+      --invalid-border: rgba(245, 158, 11, 0.30);
+      --invalid-bar: #f59e0b;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 10px 28px -6px rgba(0, 0, 0, 0.55);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 28px 24px 56px;
+    }
+
+    /* Header */
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .hero__eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .meta-chip--partial {
+      color: var(--invalid-text);
+      background: var(--invalid-bg);
+      border-color: var(--invalid-text);
+    }
+
+    .meta-chip code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .hero__actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--surface);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 8px 13px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm);
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-ghost:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    /* Overview KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .kpi-card__label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+    }
+
+    .kpi-card__value {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    .kpi-card__sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .kpi-card--pass .kpi-card__value { color: var(--pass-text); }
+    .kpi-card--fail .kpi-card__value { color: var(--fail-text); }
+
+    /* Suite Cards */
+    .suites-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+
+    .suite-card {
+      text-align: left;
+      width: 100%;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      cursor: pointer;
+      color: inherit;
+      font-family: inherit;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    }
+
+    .suite-card:hover {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-md);
+      transform: translateY(-1px);
+    }
+
+    .suite-card.is-active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-sm);
+    }
+
+    .suite-card__top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .suite-card__name {
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .suite-pill {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+
+    .suite-pill--ok {
+      background: var(--pass-bg);
+      color: var(--pass-text);
+      border: 1px solid var(--pass-border);
+    }
+
+    .suite-pill--warn {
+      background: var(--fail-bg);
+      color: var(--fail-text);
+      border: 1px solid var(--fail-border);
+    }
+
+    .suite-card__metrics {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .metric-main {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .metric-sub {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .progress-track {
+      display: flex;
+      height: 7px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--surface-hover);
+      margin-bottom: 10px;
+    }
+
+    .progress-seg--pass { background: var(--pass-bar); }
+    .progress-seg--fail { background: var(--fail-bar); }
+    .progress-seg--invalid { background: var(--invalid-bar); }
+
+    .suite-card__foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .dot-stat {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .dot-stat--right {
+      margin-left: auto;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .dot--pass { background: var(--pass-bar); }
+    .dot--fail { background: var(--fail-bar); }
+    .dot--invalid { background: var(--invalid-bar); }
+
+    /* Filter Toolbar */
+    .toolbar {
+      position: sticky;
+      top: 10px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .toolbar__left, .toolbar__right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--text);
+    }
+
+    .seg-btn.is-active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .seg-count {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--surface-hover);
+      color: var(--text-muted);
+    }
+
+    .search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 11px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 260px;
+      max-width: 100%;
+      padding: 7px 12px 7px 34px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .search-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+      background: var(--surface);
+    }
+
+    .select-sort {
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .select-sort:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .visible-counter {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      padding-left: 4px;
+    }
+
+    /* Table Card */
+    .table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    thead th {
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody tr {
+      transition: background 0.12s ease;
+    }
+
+    tbody tr:hover {
+      background: var(--surface-hover);
+    }
+
+    tbody tr.row--fail {
+      box-shadow: inset 3px 0 0 var(--fail-bar);
+    }
+
+    tbody tr.row--invalid {
+      box-shadow: inset 3px 0 0 var(--invalid-bar);
+    }
+
+    .col-device { min-width: 210px; }
+    .col-status { width: 110px; white-space: nowrap; }
+    .col-errors { width: 85px; text-align: center; white-space: nowrap; }
+    .col-details { min-width: 360px; }
+    .col-cmd { width: 135px; white-space: nowrap; }
+
+    .device-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .device-name {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--text);
+    }
+
+    .suite-tag {
+      display: inline-block;
+      width: fit-content;
+      font-size: 11px;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 6px;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .status-badge--pass {
+      color: var(--pass-text);
+      background: var(--pass-bg);
+      border: 1px solid var(--pass-border);
+    }
+
+    .status-badge--fail {
+      color: var(--fail-text);
+      background: var(--fail-bg);
+      border: 1px solid var(--fail-border);
+    }
+
+    .status-badge--invalid {
+      color: var(--invalid-text);
+      background: var(--invalid-bg);
+      border: 1px solid var(--invalid-border);
+    }
+
+    .err-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .err-count--nonzero {
+      color: var(--fail-text);
+      background: var(--fail-bg);
+      border-color: var(--fail-border);
+    }
+
+    .muted-label {
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    /* Error Cards */
+    .error-details summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      user-select: none;
+    }
+
+    .error-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .chevron {
+      flex-shrink: 0;
+      margin-top: 5px;
+      width: 7px;
+      height: 7px;
+      border-right: 1.8px solid var(--text-muted);
+      border-bottom: 1.8px solid var(--text-muted);
+      transform: rotate(-45deg);
+      transition: transform 0.15s ease;
+    }
+
+    .error-details[open] .chevron {
+      transform: rotate(45deg);
+      margin-top: 3px;
+    }
+
+    .error-preview {
+      flex: 1;
+      min-width: 0;
+      line-height: 1.45;
+    }
+
+    .error-preview code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .more-badge {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--fail-bg);
+      color: var(--fail-text);
+      border: 1px solid var(--fail-border);
+    }
+
+    .error-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .error-card {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--fail-bar);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+    }
+
+    .error-card__head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+
+    .error-index {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .error-rule {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--fail-bg);
+      color: var(--fail-text);
+      border: 1px solid var(--fail-border);
+    }
+
+    .error-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .meta-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .error-card__body {
+      font-size: 13px;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .raw-log {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text-secondary);
+    }
+
+    /* Command Column */
+    .cmd-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .btn-copy {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-copy:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    .btn-copy.is-copied {
+      color: var(--pass-text);
+      background: var(--pass-bg);
+      border-color: var(--pass-border);
+    }
+
+    .cmd-details summary {
+      font-size: 12px;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .cmd-pre {
+      margin: 6px 0 0;
+      padding: 8px 10px;
+      max-width: 340px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+    }
+
+    .empty-state {
+      display: none;
+      text-align: center;
+      padding: 42px 16px;
+      color: var(--text-muted);
+      font-size: 14px;
+    }
+
+    .is-hidden {
+      display: none !important;
+    }
+
+    @media (max-width: 768px) {
+      .container { padding: 16px 12px 40px; }
+      .hero h1 { font-size: 22px; }
+      .search-input { width: 100%; }
+      .toolbar { position: static; }
+    }
+  </style>
+  <script>
+    (function() {
+      try {
+        var saved = localStorage.getItem("conformance-report-theme");
+        var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        if (saved === "dark" || (!saved && prefersDark)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div class="container">
+    <header class="hero">
+      <div>
+        <div class="hero__eyebrow">Matter SDK · all-devices-app</div>
+        <h1>{{ page_title }}</h1>
+        <div class="meta-bar">
+          <span class="meta-chip">Generated: <strong>{{ generated_at }}</strong></span>
+          <span class="meta-chip">SHA: <code title="{{ sha }}">{{ short_sha }}</code></span>
+          <span class="meta-chip">Device types: <strong>{{ unique_device_count }}</strong></span>
+          {% if data_model_versions %}
+          <span class="meta-chip">Data model: <strong>{{ data_model_versions | join(", ") }}</strong></span>
+          {% endif %}
+          {% if status_note %}
+          <span class="meta-chip meta-chip--partial"><strong>{{ status_note }}</strong></span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="hero__actions">
+        <button type="button" class="btn-ghost" id="toggle-all-errors">Collapse errors</button>
+        <button type="button" class="btn-ghost" id="theme-toggle" title="Toggle light/dark theme">Theme</button>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="Overall summary">
+      <div class="kpi-card">
+        <div class="kpi-card__label">Device Configurations</div>
+        <div class="kpi-card__value">{{ unique_device_count }}</div>
+        <div class="kpi-card__sub">{{ suites|length }} test suites executed ({{ overall.total }} runs)</div>
+      </div>
+      <div class="kpi-card kpi-card--pass">
+        <div class="kpi-card__label">Overall Pass Rate</div>
+        <div class="kpi-card__value">{{ "%.1f"|format(overall.pass_pct) }}%</div>
+        <div class="kpi-card__sub">{{ overall.passed }} passed of {{ overall.total }} runs</div>
+      </div>
+      <div class="kpi-card kpi-card--fail">
+        <div class="kpi-card__label">Failing / Invalid Runs</div>
+        <div class="kpi-card__value">{{ overall.failed + overall.invalid }}</div>
+        <div class="kpi-card__sub">{{ overall.failed }} fail · {{ overall.invalid }} invalid</div>
+      </div>
+      <div class="kpi-card kpi-card--fail">
+        <div class="kpi-card__label">Total Logged Errors</div>
+        <div class="kpi-card__value">{{ overall.errors }}</div>
+        <div class="kpi-card__sub">Across all conformance checks</div>
+      </div>
+    </section>
+
+    <section class="suites-grid" aria-label="Test suites">
+      {% for suite in suites %}
+      {{ suite_card(suite.name, suite.name, "devices passed", suite, is_active=loop.first) }}
+      {% endfor %}
+      {{ suite_card("ALL", overall.name, "total runs passed", overall) }}
+    </section>
+
+    <section class="toolbar" aria-label="Filters">
+      <div class="toolbar__left">
+        <div class="seg-group" role="group" aria-label="Status filter">
+          <button type="button" class="seg-btn is-active" data-status-filter="ALL">All <span class="seg-count" id="cnt-all">0</span></button>
+          <button type="button" class="seg-btn" data-status-filter="FAIL">Fail <span class="seg-count" id="cnt-fail">0</span></button>
+          <button type="button" class="seg-btn" data-status-filter="PASS">Pass <span class="seg-count" id="cnt-pass">0</span></button>
+          <button type="button" class="seg-btn" data-status-filter="INVALID">Invalid <span class="seg-count" id="cnt-invalid">0</span></button>
+        </div>
+      </div>
+      <div class="toolbar__right">
+        <div class="search-wrap">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="search-input" class="search-input" placeholder="Search device, cluster, error..." aria-label="Search report">
+        </div>
+        <select id="sort-select" class="select-sort" aria-label="Sort rows">
+          <option value="fail-first">Sort: Failures first</option>
+          <option value="device-asc">Sort: Device A → Z</option>
+          <option value="device-desc">Sort: Device Z → A</option>
+          <option value="errors-desc">Sort: Most errors</option>
+        </select>
+      </div>
+    </section>
+
+    <div class="visible-counter" id="visible-counter"></div>
+
+    <div class="table-card">
+      <table>
+        <thead>
+          <tr>
+            <th>Device Type</th>
+            <th>Result</th>
+            <th style="text-align: center;">Errors</th>
+            <th>Error Summary</th>
+            <th>Command</th>
+          </tr>
+        </thead>
+        <tbody id="report-tbody">
+          {% for row in rows %}
+          <tr class="report-row row--{{ row.result_lower }}" data-suite="{{ row.suite_name }}" data-status="{{ row.result }}" data-status-rank="{{ row.status_rank }}" data-device="{{ row.device_type.lower() }}" data-errors="{{ row.errors }}" data-index="{{ row.index }}" data-search="{{ row.search_blob }}">
+            <td class="col-device">
+              <div class="device-cell">
+                <span class="device-name">{{ row.device_type }}</span>
+                <span class="suite-tag">{{ row.suite_name }}</span>
+              </div>
+            </td>
+            <td class="col-status">
+              <span class="status-badge status-badge--{{ row.result_lower }}">
+                <span class="status-dot"></span>{{ row.result }}
+              </span>
+            </td>
+            <td class="col-errors">
+              <span class="err-count{% if row.errors > 0 %} err-count--nonzero{% endif %}">{{ row.errors }}</span>
+            </td>
+            <td class="col-details">{{ render_error_details(row.error_details) }}</td>
+            <td class="col-cmd">
+              <div class="cmd-actions">
+                <button type="button" class="btn-copy" data-copy="{{ row.test_cmd }}" title="Copy test command">Copy</button>
+                <details class="cmd-details">
+                  <summary>Cmd</summary>
+                  <pre class="cmd-pre">{{ row.test_cmd }}</pre>
+                </details>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="empty-state" id="empty-state">No matching test results found for the selected filters.</div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      const tbody = document.getElementById("report-tbody");
+      const rows = Array.from(tbody.querySelectorAll("tr.report-row"));
+      const suiteButtons = Array.from(document.querySelectorAll("[data-suite-tab]"));
+      const statusButtons = Array.from(document.querySelectorAll("[data-status-filter]"));
+      const searchInput = document.getElementById("search-input");
+      const sortSelect = document.getElementById("sort-select");
+      const emptyState = document.getElementById("empty-state");
+      const visibleCounter = document.getElementById("visible-counter");
+      const toggleErrorsBtn = document.getElementById("toggle-all-errors");
+      const themeToggleBtn = document.getElementById("theme-toggle");
+
+      let activeSuite = {{ default_suite | tojson }};
+      let activeStatus = "ALL";
+      let errorsExpanded = true;
+
+      function updateThemeLabel() {
+        const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+        themeToggleBtn.textContent = isDark ? "☀ Light" : "☾ Dark";
+      }
+      updateThemeLabel();
+
+      themeToggleBtn.addEventListener("click", function() {
+        const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+        const next = isDark ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        try { localStorage.setItem("conformance-report-theme", next); } catch (e) {}
+        updateThemeLabel();
+      });
+
+      function applySort() {
+        const mode = sortSelect.value;
+        rows.sort(function(a, b) {
+          if (mode === "fail-first") {
+            const ra = Number(a.dataset.statusRank);
+            const rb = Number(b.dataset.statusRank);
+            if (ra !== rb) return ra - rb;
+            const ea = Number(a.dataset.errors);
+            const eb = Number(b.dataset.errors);
+            if (ea !== eb) return eb - ea;
+            return a.dataset.device.localeCompare(b.dataset.device);
+          }
+          if (mode === "device-asc") {
+            return a.dataset.device.localeCompare(b.dataset.device);
+          }
+          if (mode === "device-desc") {
+            return b.dataset.device.localeCompare(a.dataset.device);
+          }
+          if (mode === "errors-desc") {
+            const ea = Number(a.dataset.errors);
+            const eb = Number(b.dataset.errors);
+            if (ea !== eb) return eb - ea;
+            return a.dataset.device.localeCompare(b.dataset.device);
+          }
+          return Number(a.dataset.index) - Number(b.dataset.index);
+        });
+        rows.forEach(function(r) { tbody.appendChild(r); });
+      }
+
+      function applyFilters() {
+        const query = searchInput.value.trim().toLowerCase();
+        let cntAll = 0, cntFail = 0, cntPass = 0, cntInvalid = 0, visible = 0;
+
+        rows.forEach(function(row) {
+          const matchSuite = activeSuite === "ALL" || row.dataset.suite === activeSuite;
+          const matchSearch = !query || row.dataset.search.includes(query);
+          if (matchSuite && matchSearch) {
+            cntAll++;
+            if (row.dataset.status === "FAIL") cntFail++;
+            else if (row.dataset.status === "PASS") cntPass++;
+            else if (row.dataset.status === "INVALID") cntInvalid++;
+          }
+
+          const matchStatus = activeStatus === "ALL" || row.dataset.status === activeStatus;
+          const show = matchSuite && matchSearch && matchStatus;
+          row.classList.toggle("is-hidden", !show);
+          if (show) visible++;
+        });
+
+        document.getElementById("cnt-all").textContent = cntAll;
+        document.getElementById("cnt-fail").textContent = cntFail;
+        document.getElementById("cnt-pass").textContent = cntPass;
+        document.getElementById("cnt-invalid").textContent = cntInvalid;
+
+        emptyState.style.display = visible === 0 ? "block" : "none";
+        visibleCounter.textContent = "Showing " + visible + " of " + cntAll + " entries" +
+          (activeSuite === "ALL" ? " across all suites" : " in " + activeSuite);
+      }
+
+      suiteButtons.forEach(function(btn) {
+        btn.addEventListener("click", function() {
+          activeSuite = btn.dataset.suiteTab;
+          suiteButtons.forEach(function(b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          applyFilters();
+        });
+      });
+
+      statusButtons.forEach(function(btn) {
+        btn.addEventListener("click", function() {
+          activeStatus = btn.dataset.statusFilter;
+          statusButtons.forEach(function(b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          applyFilters();
+        });
+      });
+
+      searchInput.addEventListener("input", applyFilters);
+      sortSelect.addEventListener("change", function() {
+        applySort();
+        applyFilters();
+      });
+
+      toggleErrorsBtn.addEventListener("click", function() {
+        errorsExpanded = !errorsExpanded;
+        document.querySelectorAll("details.error-details").forEach(function(d) {
+          d.open = errorsExpanded;
+        });
+        toggleErrorsBtn.textContent = errorsExpanded ? "Collapse errors" : "Expand errors";
+      });
+
+      document.addEventListener("click", function(ev) {
+        const btn = ev.target.closest(".btn-copy");
+        if (!btn) return;
+        const text = btn.getAttribute("data-copy") || "";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function() {
+            btn.textContent = "Copied!";
+            btn.classList.add("is-copied");
+            setTimeout(function() {
+              btn.textContent = "Copy";
+              btn.classList.remove("is-copied");
+            }, 1400);
+          });
+        }
+      });
+
+      applySort();
+      applyFilters();
+    })();
+  </script>
+</body>
+</html>

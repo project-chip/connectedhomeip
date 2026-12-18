@@ -452,6 +452,7 @@ jobs:
         concurrency:
           group: gh-pages-deploy
           cancel-in-progress: false
+          queue: max
         permissions:
             contents: write
             checks: write
@@ -615,3 +616,209 @@ jobs:
         if: github.actor != 'restyled-io[bot]'
         uses: ./.github/workflows/network-manager-openwrt.yaml
         secrets: inherit
+
+    nightly_all_devices_conformance_run:
+        name: Nightly All-Devices Conformance Tests - Linux (RUN)
+        needs: nightly_repl_tests_linux_build
+        if: github.actor != 'restyled-io[bot]'
+        timeout-minutes: 120
+        env:
+            BUILD_VARIANT: ipv6only-no-ble-no-wifi-asan
+
+        runs-on: namespace-profile-1x2
+
+        container:
+            image: ghcr.io/project-chip/chip-build:215
+            volumes:
+                - /var/run/nsc/:/var/run/nsc/
+            env:
+                NSC_TOKEN_FILE: ${{ env.NSC_TOKEN_FILE }}
+                NAMESPACE_ACTIONS_RESULTS_URL: ${{ env.NAMESPACE_ACTIONS_RESULTS_URL }}
+                NAMESPACE_ACTIONS_RESULTS_SERVICE: ${{ env.NAMESPACE_ACTIONS_RESULTS_SERVICE }}
+                NAMESPACE_ACTIONS_DIRECT_ZIP_UPLOAD: ${{ env.NAMESPACE_ACTIONS_DIRECT_ZIP_UPLOAD }}
+            options: >-
+                --privileged
+                --sysctl net.ipv6.conf.all.disable_ipv6=0
+                --sysctl net.ipv4.conf.all.forwarding=0
+                --sysctl net.ipv6.conf.all.forwarding=0
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7.0.1
+
+            - name: Checkout submodules & Bootstrap
+              uses: ./.github/actions/checkout-submodules-and-bootstrap
+              with:
+                  platform: linux
+                  bootstrap-log-name: bootstrap-logs-linux-${{ env.BUILD_VARIANT }}-all-devices-conformance
+
+            - name: Set ASAN symbolizer path
+              run: scripts/run_in_build_env.sh 'echo "ASAN_SYMBOLIZER_PATH=$(which llvm-symbolizer)" >> $GITHUB_ENV'
+
+            - name: Set up a IPV6 known environment
+              uses: ./.github/actions/add-ipv6
+
+            - name: Set up Namespace CLI
+              uses: namespacelabs/nscloud-setup@v0
+              env:
+                NSC_DOCKER_LOGIN: "1"
+
+            - name: Download artifacts for running
+              uses: namespace-actions/download-artifact@v3
+              with:
+                  name: repl-build-data
+
+            - uses: Wandalen/wretry.action@e68c23e6309f2871ca8ae4763e7629b9c258e1ea # v3.8.0
+              name: Unpack artifacts
+              with:
+                  command: tar xfJ repl-build-data.tar.xz
+                  attempt_limit: 3
+                  attempt_delay: 2000
+
+            # The step timeout is below the job timeout so that the steps below still
+            # publish the partial report that the script writes after each test run.
+            - name: Run All-Devices Conformance Report
+              timeout-minutes: 100
+              run: |
+                  scripts/run_in_build_env.sh "python3 scripts/examples/all_devices_conformance_report.py \
+                      --skip-building \
+                      --python-env out/venv \
+                      --app-path objdir-clone/linux-x64-all-devices-${BUILD_VARIANT}-clang-test/all-devices-app \
+                      --html-out-dir /tmp/all_devices_conformance_report/publish"
+
+            - name: Upload Conformance HTML & CSV Report
+              if: always()
+              uses: actions/upload-artifact@v7
+              with:
+                  name: all-devices-conformance-report
+                  path: /tmp/all_devices_conformance_report/publish
+                  retention-days: 30
+                  if-no-files-found: error
+
+            - name: Upload Conformance Raw Logs
+              if: always()
+              uses: actions/upload-artifact@v7
+              with:
+                  name: all-devices-conformance-logs
+                  path: /tmp/all_devices_conformance_report/*.txt
+                  retention-days: 3
+                  if-no-files-found: warn
+
+            - name: Summarize Conformance Results for Slack
+              if: failure()
+              env:
+                  REPORT_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/conformance-report/all-devices/
+              run: |
+                  python3 - > conformance_slack_summary.txt <<'EOF'
+                  import csv
+                  import glob
+                  import os
+
+                  results = {}
+                  for path in glob.glob("/tmp/all_devices_conformance_report/*_summary.csv"):
+                      with open(path, newline="", encoding="utf-8") as f:
+                          for row in list(csv.reader(f))[2:]:
+                              results.setdefault(row[0], set()).add(row[1])
+                  if results:
+                      failed = sum("FAIL" in r for r in results.values())
+                      invalid = sum("INVALID" in r for r in results.values())
+                      print(f"{failed} of {len(results)} device types not conformant, {invalid} with INVALID runs. "
+                            f"<{os.environ['REPORT_URL']}|Conformance report>")
+                  EOF
+
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+                extra-details-file: conformance_slack_summary.txt
+
+    nightly_all_devices_conformance_report:
+        name: Nightly All-Devices Conformance - Publish Report
+        needs: nightly_all_devices_conformance_run
+        if: ${{ !cancelled() && github.actor != 'restyled-io[bot]' }}
+
+        runs-on: ubuntu-latest
+        # Only master runs deploy. Other runs use their own group so they cannot
+        # make GitHub cancel a pending master deploy in the shared gh-pages-deploy group.
+        concurrency:
+            group: ${{ github.ref != 'refs/heads/master' && format('gh-pages-report-{0}', github.run_id) || 'gh-pages-deploy' }}
+            cancel-in-progress: false
+            queue: max
+        permissions:
+            contents: write
+            pages: read
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7.0.1
+              with:
+                  sparse-checkout: .github/actions
+
+            - name: Download Conformance Report Artifact
+              uses: actions/download-artifact@v8
+              with:
+                  name: all-devices-conformance-report
+                  path: conformance-report-publish
+
+            - name: Deploy Conformance Report to GitHub Pages
+              id: deploy
+              if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/master'
+              uses: peaceiris/actions-gh-pages@v4
+              with:
+                  github_token: ${{ secrets.GITHUB_TOKEN }}
+                  publish_dir: conformance-report-publish
+                  destination_dir: conformance-report/all-devices
+                  keep_files: false
+
+            # A push to gh-pages only queues a Pages build; report the build result for the pushed commit.
+            # The gh-pages-deploy group keeps other deploys from moving gh-pages while this step waits.
+            - name: Wait for GitHub Pages build
+              id: pages
+              if: steps.deploy.outcome == 'success'
+              timeout-minutes: 12
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  head=$(gh api "repos/${GITHUB_REPOSITORY}/branches/gh-pages" -q .commit.sha || true)
+                  status=unknown
+                  for _ in $(seq 1 30); do
+                    build=$(gh api "repos/${GITHUB_REPOSITORY}/pages/builds/latest" -q '"\(.commit) \(.status)"' || true)
+                    if [ "${build% *}" = "$head" ]; then
+                      status=${build#* }
+                      if [ "$status" = built ] || [ "$status" = errored ]; then
+                        break
+                      fi
+                    fi
+                    sleep 20
+                  done
+                  echo "status=$status" >> "$GITHUB_OUTPUT"
+
+            - name: Write GitHub Step Summary
+              env:
+                  REPORT_PUBLISHED: ${{ steps.deploy.outcome == 'success' }}
+                  PAGES_STATUS: ${{ steps.pages.outputs.status }}
+              run: |
+                  {
+                    echo "### All-Devices Conformance Report"
+                    for f in conformance-report-publish/*_summary.csv; do
+                      if [ -f "$f" ]; then
+                        echo "- **$(head -n 1 "$f")**"
+                      fi
+                    done
+                    echo ""
+                    url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/conformance-report/all-devices/"
+                    if [ "$REPORT_PUBLISHED" != "true" ]; then
+                      echo "Report not published (only master runs deploy to GitHub Pages). Download the \`all-devices-conformance-report\` artifact from this run."
+                    elif [ "$PAGES_STATUS" = "built" ]; then
+                      echo "Published URL: \`$url\`"
+                    else
+                      echo "Report pushed to gh-pages, but the GitHub Pages build is \`${PAGES_STATUS:-unknown}\`; \`$url\` may still show the previous report. Download the \`all-devices-conformance-report\` artifact from this run."
+                    fi
+                  } >> "$GITHUB_STEP_SUMMARY"
+
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
