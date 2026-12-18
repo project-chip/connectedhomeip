@@ -3424,6 +3424,64 @@ TEST(JointFabricDatastoreTest, AclSyncsOnDifferentNodesRunConcurrently)
     EXPECT_TRUE(store.GetNodeACLList().empty());
 }
 
+// Commands that name a node, endpoint, group, admin or list entry the Datastore doesn't have fail with NOT_FOUND.
+TEST(JointFabricDatastoreTest, CommandsOnMissingEntriesReturnNotFound)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "endpoint-a"_span), CHIP_NO_ERROR);
+    const CHIP_ERROR notFound = CHIP_IM_GLOBAL_STATUS(NotFound);
+
+    EXPECT_EQ(store.RefreshNode(0x99), notFound);
+    EXPECT_EQ(store.UpdateEndpointForNode(0x99, 1, "x"_span), notFound);
+    EXPECT_EQ(store.UpdateEndpointForNode(123, 7, "x"_span), notFound);
+
+    JointFabricCluster::Commands::UpdateGroup::DecodableType updateGroup;
+    updateGroup.groupID = 0x0042;
+    EXPECT_EQ(store.UpdateGroup(updateGroup), notFound);
+    JointFabricCluster::Commands::RemoveGroup::DecodableType removeGroup;
+    removeGroup.groupID = 0x0042;
+    EXPECT_EQ(store.RemoveGroup(removeGroup), notFound);
+
+    EXPECT_EQ(store.UpdateAdmin(0x99, MakeOptional("x"_span), NullOptional), notFound);
+    EXPECT_EQ(store.RemoveAdmin(0x99), notFound);
+
+    JointFabricCluster::Structs::DatastoreBindingTargetStruct::Type binding;
+    binding.node.SetValue(0x1111);
+    binding.endpoint.SetValue(2);
+    EXPECT_EQ(store.AddBindingToEndpointForNode(0x99, 1, binding), notFound);
+    EXPECT_EQ(store.AddBindingToEndpointForNode(123, 7, binding), notFound);
+    EXPECT_EQ(store.RemoveBindingFromEndpointForNode(1, 0x99, 1), notFound);
+    EXPECT_EQ(store.RemoveBindingFromEndpointForNode(1, 123, 7), notFound);
+    EXPECT_EQ(store.RemoveBindingFromEndpointForNode(1, 123, 1), notFound);
+
+    JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType aclEntry;
+    EXPECT_EQ(store.AddACLToNode(0x99, aclEntry), notFound);
+    EXPECT_EQ(store.RemoveACLFromNode(1, 0x99), notFound);
+    EXPECT_EQ(store.RemoveACLFromNode(1, 123), notFound);
+}
+
+// Only one refresh runs at a time. A refresh requested while another is running gets BUSY, so the caller retries.
+TEST(JointFabricDatastoreTest, RefreshNodeIsBusyWhileAnotherRefreshRuns)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    SeedAcl(store, 123, 5, Privilege::kView, AuthMode::kCase, { 0x1111 }, State::kPending);
+
+    delegate.deferKind = SyncKind::kAclList;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.deferred.size(), 1u);
+    EXPECT_EQ(store.RefreshNode(456), CHIP_IM_GLOBAL_STATUS(Busy));
+
+    delegate.RunDeferred();
+    EXPECT_EQ(store.RefreshNode(456), CHIP_NO_ERROR);
+}
+
 TEST(JointFabricDatastoreTest, RefreshNodeIsBusyWhileSyncQueued)
 {
     StoredDatastore store;
@@ -4836,8 +4894,8 @@ TEST(JointFabricDatastorePersistenceTest, UpdateAndRemoveOfUnknownNodeFail)
     StoredDatastore store;
     ASSERT_EQ(store.AddPendingNode(0x10, "a"_span), CHIP_NO_ERROR);
 
-    EXPECT_EQ(store.UpdateNode(0x99, "x"_span), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    EXPECT_EQ(store.RemoveNode(0x99), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(store.UpdateNode(0x99, "x"_span), CHIP_IM_GLOBAL_STATUS(NotFound));
+    EXPECT_EQ(store.RemoveNode(0x99), CHIP_IM_GLOBAL_STATUS(NotFound));
     EXPECT_EQ(NodeIds(store), (std::vector<NodeId>{ 0x10 }));
 
     GenericDatastoreNodeInformationEntry entry;
