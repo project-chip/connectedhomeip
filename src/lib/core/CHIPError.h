@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2020-2025 Project CHIP Authors
+ *    Copyright (c) 2020-2026 Project CHIP Authors
  *    Copyright (c) 2013-2017 Nest Labs, Inc.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -1036,7 +1036,15 @@ using CHIP_ERROR = ::chip::ChipError;
  */
 #define CHIP_ERROR_INVALID_PASE_PARAMETER                      CHIP_CORE_ERROR(0x38)
 
-// AVAILABLE: 0x39
+/**
+ *  @def CHIP_ERROR_PASE_AUTHENTICATION_FAILED
+ *
+ *  @brief
+ *    PASE key confirmation failed.
+ *
+ */
+#define CHIP_ERROR_PASE_AUTHENTICATION_FAILED                  CHIP_CORE_ERROR(0x39)
+
 // AVAILABLE: 0x3a
 
 /**

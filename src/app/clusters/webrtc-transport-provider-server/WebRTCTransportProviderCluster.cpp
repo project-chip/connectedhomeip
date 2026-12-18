@@ -1013,6 +1013,35 @@ WebRTCTransportProviderCluster::HandleProvideOffer(CommandHandler & commandHandl
             }
             audioStreams.SetValue(std::move(streams));
         }
+
+        // A re-offer can also name its streams through the VideoStreams and AudioStreams lists. For a stream type it does not
+        // name, the session keeps its current streams, so the delegate keeps using, and counting, the same streams.
+        if (!videoStreams.HasValue())
+        {
+            Status status = ValidateStreams("HandleProvideOffer", req.videoStreams, videoStreams, StreamType::kVideo);
+            if (status != Status::Success)
+            {
+                return status;
+            }
+        }
+        if (!audioStreams.HasValue())
+        {
+            Status status = ValidateStreams("HandleProvideOffer", req.audioStreams, audioStreams, StreamType::kAudio);
+            if (status != Status::Success)
+            {
+                return status;
+            }
+        }
+        if (!videoStreams.HasValue() && existingSession->videoStreams.HasValue())
+        {
+            const auto & current = existingSession->videoStreams.Value();
+            videoStreams.SetValue(std::vector<uint16_t>(current.begin(), current.end()));
+        }
+        if (!audioStreams.HasValue() && existingSession->audioStreams.HasValue())
+        {
+            const auto & current = existingSession->audioStreams.Value();
+            audioStreams.SetValue(std::vector<uint16_t>(current.begin(), current.end()));
+        }
     }
     else
     {
