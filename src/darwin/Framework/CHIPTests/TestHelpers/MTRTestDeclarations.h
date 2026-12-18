@@ -136,6 +136,7 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestInjectAttributeReport:(NSArray<NSDictionary<NSString *, id> *> *)attributeReport fromSubscription:(BOOL)isFromSubscription;
 - (void)unitTestNoteTimeSynchronizationRepairScheduledAt:(NSDate *)date;
 - (BOOL)unitTestShouldDetectTimeSynchronizationLoss;
+- (BOOL)unitTestTimeSynchronizationLossDetected;
 - (NSUInteger)unitTestInterestedPathsChangedCount;
 - (NSUInteger)unitTestAttributesReportedSinceLastCheck;
 - (NSUInteger)unitTestEventsReportedSinceLastCheck;

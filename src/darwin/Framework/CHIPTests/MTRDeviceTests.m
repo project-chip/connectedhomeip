@@ -8268,6 +8268,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         [device unitTestSyncRunOnDeviceQueue:^{
             [device _handleAttributeReport:nullTimeSyncReport fromSubscription:YES];
         }];
+        // The second report begins after the first report's loss was detected but before
+        // either report ends, so the first report end must still see that loss. Both
+        // reports then end, in order, the way an interleaved pair does.
         [device _handleReportBegin];
         [device unitTestSyncRunOnDeviceQueue:^{
             [device _handleReportEnd];
@@ -8276,6 +8279,68 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     } error:nil];
 
     [self waitForExpectations:@[ repaired ] timeout:60];
+}
+
+- (void)test049h_TimeSynchronizationLossClearedOnSubscriptionReset
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+
+    MTRTestCaseServerApp * app = [self startCommissionedAppWithName:@"all-clusters"
+                                                          arguments:@[ @"--use_mock_clock", @"0" ]
+                                                         controller:controller
+                                                            payload:kOnboardingPayload2
+                                                             nodeID:@(kDeviceId2)];
+    XCTAssertNotNil(app);
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId2) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+
+    XCTestExpectation * subscribed = [self expectationWithDescription:@"Subscription established"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onReportEnd = ^{
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onReportEnd = nil;
+        [subscribed fulfill];
+    };
+
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    [self waitForExpectations:@[ subscribed ] timeout:60];
+
+    NSArray * nullTimeSyncReport = @[ @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(0)
+                                                                  clusterID:@(MTRClusterIDTypeTimeSynchronizationID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterTimeSynchronizationAttributeUTCTimeID)],
+        MTRDataKey : @ {
+            MTRTypeKey : MTRNullValueType,
+        }
+    } ];
+
+    // A report detects a time synchronization loss, and the subscription resets before that report ends.
+    [controller syncRunOnWorkQueue:^{
+        [device unitTestSyncRunOnDeviceQueue:^ {}];
+        [device _handleReportBegin];
+        [device unitTestSyncRunOnDeviceQueue:^{
+            [device _handleAttributeReport:nullTimeSyncReport fromSubscription:YES];
+        }];
+    } error:nil];
+    XCTAssertTrue([device unitTestTimeSynchronizationLossDetected]);
+
+    XCTestExpectation * subscriptionReset = [self expectationWithDescription:@"Subscription reset"];
+    delegate.onSubscriptionReset = ^{
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onSubscriptionReset = nil;
+        [subscriptionReset fulfill];
+    };
+    [device unitTestResetSubscription];
+    [self waitForExpectations:@[ subscriptionReset ] timeout:kTimeoutInSeconds];
+    [controller syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+
+    // That report will never end, so its loss must not carry over to whichever report ends next.
+    XCTAssertFalse([device unitTestTimeSynchronizationLossDetected]);
 }
 
 - (NSArray<NSDictionary<NSString *, id> *> *)_unitTestingClusterReportWithAttributeCount:(NSUInteger)count dataVersion:(unsigned int)dataVersion changedAttributeIndex:(NSUInteger)changedIndex
