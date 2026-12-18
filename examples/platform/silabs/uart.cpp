@@ -16,20 +16,15 @@
  *    limitations under the License.
  */
 #include "AppConfig.h"
+#include "uart.h"
 #ifdef ENABLE_CHIP_SHELL
 #include "shell/MatterShell.h" // nogncheck
 #endif
 #include <cmsis_os2.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <platform/silabs/Logging.h>
 #include <sl_cmsis_os2_common.h>
 
-#include <platform/silabs/Logging.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#include "uart.h"
 #include <cinttypes>
 #include <stddef.h>
 #include <string.h>
@@ -164,14 +159,21 @@ static constexpr uint32_t kUartTxCompleteFlag = 1;
 #endif
 #endif
 
-#define UART_TX_MAX_BUF_LEN 100 // Just enough for the QR code
+#ifndef SL_MATTER_UART_TX_BUF_SIZE
+#define SL_MATTER_UART_TX_BUF_SIZE 100 // Just large enough for a QR code
+#endif
+
+// Stack-allocated TX buffer for force-transmit logs (avoids the full queued size).
+constexpr size_t kUartTxImmediateSize = 100;
+
+static_assert(SL_MATTER_UART_TX_BUF_SIZE >= kUartTxImmediateSize, "UART TX buffer must hold at least a QR code");
 
 #define SILABS_TRUNCATED_TERMINATOR "....."
 
 static osThreadId_t sUartTaskHandle;
 #if defined(SILABS_LOG_ENABLED) && SILABS_LOG_ENABLED
 // formatAndSendLog keeps a ~BUF-sized scratch buffer on the UART task stack.
-constexpr uint32_t kUartTaskSize = 768 + UART_TX_MAX_BUF_LEN;
+constexpr uint32_t kUartTaskSize = 768 + SL_MATTER_UART_TX_BUF_SIZE;
 #else
 constexpr uint32_t kUartTaskSize = 768;
 #endif
@@ -194,19 +196,23 @@ static uint32_t sMissedLogCount = 0; // Count of logs that were not sent to the 
 
 namespace SilabsCoreLogs = chip::Logging::Platform;
 
+template <size_t N>
 struct UartTx
 {
-    uint8_t data[UART_TX_MAX_BUF_LEN];
+    uint8_t data[N];
     uint64_t timestamp = 0;
     size_t length      = 0;
     uint8_t category   = 0;
     bool isLog         = false;
 };
 
+using UartTxQueued    = UartTx<SL_MATTER_UART_TX_BUF_SIZE>;
+using UartTxImmediate = UartTx<kUartTxImmediateSize>;
+
 static struct UartTxPool
 {
-    UartTx items[UART_MAX_QUEUE_SIZE];
-    UartTx * freeList[UART_MAX_QUEUE_SIZE];
+    UartTxQueued items[UART_MAX_QUEUE_SIZE];
+    UartTxQueued * freeList[UART_MAX_QUEUE_SIZE];
     size_t freeCount    = 0;
     osSemaphoreId_t sem = nullptr;
     osSemaphore_t semCb = {};
@@ -230,7 +236,7 @@ static void initWorkPool()
     VerifyOrDie(sUartTxPool.sem != nullptr);
 }
 
-static UartTx * getworkBuffer(uint32_t timeout)
+static UartTxQueued * getworkBuffer(uint32_t timeout)
 {
     if (osSemaphoreAcquire(sUartTxPool.sem, timeout) != osOK)
     {
@@ -239,7 +245,7 @@ static UartTx * getworkBuffer(uint32_t timeout)
 
     taskENTER_CRITICAL();
     VerifyOrDie(sUartTxPool.freeCount > 0);
-    UartTx * item = sUartTxPool.freeList[--sUartTxPool.freeCount];
+    UartTxQueued * item = sUartTxPool.freeList[--sUartTxPool.freeCount];
     taskEXIT_CRITICAL();
 
     // Avoid zeroing the buffer, since it's about to get overwritten anyway.
@@ -251,7 +257,7 @@ static UartTx * getworkBuffer(uint32_t timeout)
     return item;
 }
 
-static void releaseworkBuffer(UartTx * item)
+static void releaseworkBuffer(UartTxQueued * item)
 {
     VerifyOrDie(item != nullptr);
 
@@ -265,7 +271,7 @@ static void releaseworkBuffer(UartTx * item)
 
 static osMessageQueueId_t sUartTxQueue;
 static osMessageQueue_t sUartTxQueueStruct;
-uint8_t sUartTxQueueBuffer[UART_MAX_QUEUE_SIZE * sizeof(UartTx *)];
+uint8_t sUartTxQueueBuffer[UART_MAX_QUEUE_SIZE * sizeof(UartTxQueued *)];
 constexpr osMessageQueueAttr_t kUartTxQueueAttr = { .cb_mem  = &sUartTxQueueStruct,
                                                     .cb_size = osMessageQueueCbSize,
                                                     .mq_mem  = sUartTxQueueBuffer,
@@ -285,7 +291,8 @@ void sendLogImmediately(bool force)
     taskEXIT_CRITICAL();
 }
 
-static int16_t formatAndSendLog(UartTx & logStruct, bool forceTransmit);
+template <size_t N>
+static int16_t formatAndSendLog(UartTx<N> & logStruct, bool forceTransmit);
 
 #if defined(SLI_SI91X_MCU_INTERFACE) && SLI_SI91X_MCU_INTERFACE == 0
 static void UART_rx_callback(UARTDRV_Handle_t handle, Ecode_t transferStatus, uint8_t * data, UARTDRV_Count_t transferCount);
@@ -293,16 +300,16 @@ static void UART_rx_callback(UARTDRV_Handle_t handle, Ecode_t transferStatus, ui
 static void uartSendBytes(uint8_t * data, size_t length);
 
 #if defined(SLI_SI91X_MCU_INTERFACE) && SLI_SI91X_MCU_INTERFACE
-static void ensureNullTermination(UartTx & bufferStruct)
+template <size_t N>
+static void ensureNullTermination(UartTx<N> & bufferStruct)
 {
-    if (bufferStruct.length > 0 && bufferStruct.length < MATTER_ARRAY_SIZE(bufferStruct.data) &&
-        bufferStruct.data[bufferStruct.length - 1] != '\0')
+    if (bufferStruct.length > 0 && bufferStruct.length < N && bufferStruct.data[bufferStruct.length - 1] != '\0')
     {
         bufferStruct.data[bufferStruct.length] = '\0';
     }
     else
     {
-        uint16_t nullPos           = (bufferStruct.length == 0) ? 0 : MATTER_ARRAY_SIZE(bufferStruct.data) - 1;
+        uint16_t nullPos           = (bufferStruct.length == 0) ? 0 : N - 1;
         bufferStruct.data[nullPos] = '\0';
     }
 }
@@ -425,7 +432,7 @@ void uartConsoleInit(void)
     }
 
     initWorkPool();
-    sUartTxQueue    = osMessageQueueNew(UART_MAX_QUEUE_SIZE, sizeof(UartTx *), &kUartTxQueueAttr);
+    sUartTxQueue    = osMessageQueueNew(UART_MAX_QUEUE_SIZE, sizeof(UartTxQueued *), &kUartTxQueueAttr);
     sUartTaskHandle = osThreadNew(uartMainLoop, nullptr, &kUartTaskAttr);
 
     // Init a fifo for the data received on the uart
@@ -544,7 +551,7 @@ static void UART_rx_callback(UARTDRV_Handle_t handle, Ecode_t transferStatus, ui
  */
 int16_t uartConsoleWrite(const char * Buf, size_t BufLength)
 {
-    if (Buf == NULL || BufLength < 1 || BufLength > UART_TX_MAX_BUF_LEN)
+    if (Buf == NULL || BufLength < 1 || BufLength > SL_MATTER_UART_TX_BUF_SIZE)
     {
         return UART_CONSOLE_ERR;
     }
@@ -561,7 +568,7 @@ int16_t uartConsoleWrite(const char * Buf, size_t BufLength)
     return BufLength;
 #else
 
-    UartTx * workBuffer = getworkBuffer(osWaitForever);
+    UartTxQueued * workBuffer = getworkBuffer(osWaitForever);
     if (workBuffer == nullptr)
     {
         return UART_CONSOLE_ERR;
@@ -594,16 +601,17 @@ int16_t uartLogWrite(const char * log, size_t length, uint8_t category, uint64_t
     {
         return UART_CONSOLE_ERR;
     }
-    bool truncated = false;
-    if (length > UART_TX_MAX_BUF_LEN)
-    {
-        length    = UART_TX_MAX_BUF_LEN - sizeof(SILABS_TRUNCATED_TERMINATOR); // Reserve space for headers and ...
-        truncated = true;
-    }
 
     if (sSendLogImmediately)
     {
-        UartTx workBuffer;
+        bool truncated = false;
+        if (length > kUartTxImmediateSize)
+        {
+            length    = kUartTxImmediateSize - sizeof(SILABS_TRUNCATED_TERMINATOR); // Reserve space for ...
+            truncated = true;
+        }
+
+        UartTxImmediate workBuffer;
         memcpy(workBuffer.data, log, length);
         if (truncated)
         {
@@ -617,7 +625,14 @@ int16_t uartLogWrite(const char * log, size_t length, uint8_t category, uint64_t
         return formatAndSendLog(workBuffer, true);
     }
 
-    UartTx * workBuffer = getworkBuffer(0);
+    bool truncated = false;
+    if (length > SL_MATTER_UART_TX_BUF_SIZE)
+    {
+        length    = SL_MATTER_UART_TX_BUF_SIZE - sizeof(SILABS_TRUNCATED_TERMINATOR); // Reserve space for ...
+        truncated = true;
+    }
+
+    UartTxQueued * workBuffer = getworkBuffer(0);
     if (workBuffer == nullptr)
     {
         sMissedLogCount++;
@@ -678,17 +693,18 @@ int16_t uartConsoleRead(char * Buf, uint16_t NbBytesToRead)
     return (int16_t) RetrieveFromFifo(&sReceiveFifo, (uint8_t *) Buf, NbBytesToRead);
 }
 
-static int16_t formatAndSendLog(UartTx & logStruct, bool forceTransmit)
+template <size_t N>
+static int16_t formatAndSendLog(UartTx<N> & logStruct, bool forceTransmit)
 {
 #if defined(SILABS_LOG_ENABLED) && SILABS_LOG_ENABLED
     uint8_t timeStampString[SilabsCoreLogs::kTimeStampStringSize];
-    uint8_t logWorkBuffer[kHeaderSize + SilabsCoreLogs::kTimeStampStringSize + SilabsCoreLogs::kMaxCategoryStrLen +
-                          UART_TX_MAX_BUF_LEN + kEndOfLineSize +
-                          kFooterSize]; // Header + Timestamp + Category + Data + \r\n + Footer
+    // Sized to the caller's UartTx payload so immediate TX keeps a smaller stack frame.
+    uint8_t logWorkBuffer[kHeaderSize + SilabsCoreLogs::kTimeStampStringSize + SilabsCoreLogs::kMaxCategoryStrLen + N +
+                          kEndOfLineSize + kFooterSize]; // Header + Timestamp + Category + Data + \r\n + Footer
     SilabsCoreLogs::FormatTimestamp(reinterpret_cast<char *>(timeStampString), sizeof(timeStampString), logStruct.timestamp);
     int32_t len = snprintf(reinterpret_cast<char *>(logWorkBuffer), sizeof(logWorkBuffer), "%c%s%s%.*s\r\n%c", kLogHeader,
                            timeStampString, SilabsCoreLogs::GetCategoryString(SilabsCoreLogs::LogCategory(logStruct.category)),
-                           logStruct.length, logStruct.data, kLogFooter);
+                           static_cast<int>(logStruct.length), logStruct.data, kLogFooter);
     if (len > 0)
     {
         if (forceTransmit)
@@ -712,7 +728,7 @@ static int16_t formatAndSendLog(UartTx & logStruct, bool forceTransmit)
 
 void uartMainLoop(void * args)
 {
-    UartTx * workBuffer = nullptr;
+    UartTxQueued * workBuffer = nullptr;
     while (1)
     {
         osStatus_t eventReceived = osMessageQueueGet(sUartTxQueue, &workBuffer, nullptr, osWaitForever);
@@ -789,7 +805,7 @@ void uartSendBytes(uint8_t * data, size_t length)
  */
 void uartFlushTxQueue(void)
 {
-    UartTx * workBuffer = nullptr;
+    UartTxQueued * workBuffer = nullptr;
 
     while (osMessageQueueGet(sUartTxQueue, &workBuffer, nullptr, 0) == osOK)
     {
@@ -854,7 +870,3 @@ void uartForceTransmit(const char * data, size_t length)
     UARTDRV_ForceTransmit(vcom_handle, reinterpret_cast<uint8_t *>(const_cast<char *>(data)), length);
 #endif
 }
-
-#ifdef __cplusplus
-}
-#endif

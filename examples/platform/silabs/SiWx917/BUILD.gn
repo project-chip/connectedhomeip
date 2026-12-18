@@ -42,6 +42,8 @@ assert(chip_enable_wifi)
 silabs_plat_dir = "${chip_root}/src/platform/silabs"
 silabs_plat_si91x_wifi_dir = "${chip_root}/src/platform/silabs/wifi"
 
+enable_uart = chip_enable_pw_rpc || chip_build_libshell || sl_uart_log_output
+
 config("chip_examples_project_config") {
   # Link options that provide a replacement for dynamic memory operations in standard
   # library with the sl_memory_manager in platform code.
@@ -80,6 +82,10 @@ config("siwx917-common-config") {
     defines += [ "SL_MATTER_USE_CODE_DRIVEN_DATA_MODEL=1" ]
   } else {
     defines += [ "SL_MATTER_USE_CODE_DRIVEN_DATA_MODEL=0" ]
+  }
+
+  if (enable_uart) {
+    defines += [ "SL_MATTER_UART_TX_BUF_SIZE=${sl_matter_uart_tx_buf_size}" ]
   }
 
   ldflags = []
@@ -139,7 +145,7 @@ source_set("siwx917-common") {
     include_dirs += [ "${silabs_common_plat_dir}/rgb_led" ]
   }
 
-  if (chip_enable_pw_rpc || chip_build_libshell || sl_uart_log_output) {
+  if (enable_uart) {
     sources += [ "${silabs_common_plat_dir}/uart.cpp" ]
   }
 

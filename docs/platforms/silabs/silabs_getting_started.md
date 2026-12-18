@@ -157,7 +157,7 @@ Here is a list of some the supported macros and their GN argument equivalent.
 |       --use_ot_coap_lib       | Builds the sample app with the Silabs certified OpenThread COAP libraries                              | use_silabs_thread_lib=true chip_openthread_target=\$SILABS_THREAD_TARGET openthread_external_platform=\"""\" use_thread_coap_lib=true                      |
 |           --release           | Remove all logs and debugs features (including the LCD). <br />Yields the smallest image size possible | is_debug=false disable_lcd=true chip_build_libshell=false enable_openthread_cli=false use_external_flash=false chip_logging=false silabs_log_enabled=false |
 |         --bootloader          | Adds a bootloader to the built image                                                                   | NA                                                                                                                                                         |
-|          --uart_log           | Forwards logs to uart instead of RTT                                                                   | sl_uart_log_output=true                                                                                                                                    |
+|          --uart_log           | Forwards logs to uart instead of RTT. TX buffer size can be set with `sl_matter_uart_tx_buf_size`.     | sl_uart_log_output=true                                                                                                                                    |
 
 Here is a list of some of the GN arguments that can be added to the build
 command.
