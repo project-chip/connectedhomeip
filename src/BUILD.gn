@@ -324,6 +324,12 @@ if (chip_build_tests) {
       tests += [ "${chip_root}/src/platform/Darwin/tests" ]
     }
 
+    # The NXP Wi-Fi join decisions hold no platform state, so they are tested
+    # on the host platforms.
+    if (chip_device_platform == "darwin" || chip_device_platform == "linux") {
+      tests += [ "${chip_root}/src/platform/nxp/common/tests" ]
+    }
+
     if (chip_device_platform == "darwin" || chip_device_platform == "linux") {
       tests += [ "${chip_root}/src/tracing/json/tests" ]
     }

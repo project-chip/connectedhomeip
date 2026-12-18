@@ -19,6 +19,8 @@
 
 #include <platform/NetworkCommissioning.h>
 
+#include "InFlightWiFiJoin.h"
+
 namespace chip {
 namespace DeviceLayer {
 namespace NetworkCommissioning {
@@ -94,6 +96,7 @@ public:
 
     CHIP_ERROR ConnectWiFiNetwork(const char * ssid, uint8_t ssidLen, const char * key, uint8_t keyLen);
     void OnConnectWiFiNetwork(Status commissioningError, CharSpan debugText, int32_t connectStatus);
+    InFlightWiFiJoin & GetInFlightJoin() { return mInFlightJoin; }
     int ScanWiFINetworkDoneFromMatterTaskContext(unsigned int count);
     static int _OnScanWiFiNetworkDoneCallBack(unsigned int count);
     static NXPWiFiDriver & GetInstance()
@@ -111,7 +114,7 @@ private:
     WiFiNetwork mSavedNetwork;
     WiFiNetwork mStagingNetwork;
     ScanCallback * mpScanCallback;
-    ConnectCallback * mpConnectCallback;
+    InFlightWiFiJoin mInFlightJoin;
     NetworkStatusChangeCallback * mpStatusChangeCallback = nullptr;
 };
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WPA
