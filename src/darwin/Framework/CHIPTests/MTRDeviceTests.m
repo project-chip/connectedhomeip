@@ -7928,6 +7928,84 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 }
 
+- (void)test048r_MTRDeviceWithUnknownNetworkInterfaceSubscribesThroughSubscriptionPool
+{
+    // No device has this node ID, so the controller holds no attributes for it and cannot tell
+    // whether it is on Thread.
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344399) controller:sController];
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = NO;
+
+    XCTestExpectation * poolDequeueExpectation = [self expectationWithDescription:@"First subscription waited for a subscription pool slot"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onSubscriptionPoolDequeue = ^{
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onSubscriptionPoolDequeue = nil;
+        [poolDequeueExpectation fulfill];
+    };
+
+    [device setDelegate:delegate queue:queue];
+
+    [self waitForExpectations:@[ poolDequeueExpectation ] timeout:kTimeoutInSeconds];
+
+    [sController removeDevice:device];
+}
+
+- (void)test048s_MTRDeviceWithoutRootNetworkCommissioningSubscribesWithoutSubscriptionPool
+{
+    // No device has this node ID. Its root endpoint's server list is injected without
+    // NetworkCommissioning, so no FeatureMap will ever say the device is on Thread.
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x1234439A) controller:sController];
+    [device unitTestInjectAttributeReport:@[ @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(0) clusterID:@(MTRClusterIDTypeDescriptorID) attributeID:@(MTRAttributeIDTypeClusterDescriptorAttributeServerListID)],
+        MTRDataKey : @ {
+            MTRDataVersionKey : @(1),
+            MTRTypeKey : MTRArrayValueType,
+            MTRValueKey : @[
+                @{ MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRClusterIDTypeDescriptorID) } },
+                @{ MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(MTRClusterIDTypeBasicInformationID) } },
+            ],
+        }
+    } ]
+                         fromSubscription:YES];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    [device unitTestSyncRunOnDeviceQueue:^{
+        ;
+    }];
+
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = NO;
+
+    __block NSUInteger poolDequeueCount = 0;
+    delegate.onSubscriptionPoolDequeue = ^{
+        poolDequeueCount++;
+    };
+    XCTestExpectation * subscriptionSetupStartedExpectation = [self expectationWithDescription:@"First subscription set up"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onSubscriptionSetupStarted = ^{
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onSubscriptionSetupStarted = nil;
+        [subscriptionSetupStartedExpectation fulfill];
+    };
+
+    [device setDelegate:delegate queue:queue];
+
+    [self waitForExpectations:@[ subscriptionSetupStartedExpectation ] timeout:kTimeoutInSeconds];
+
+    __block NSUInteger finalPoolDequeueCount = 0;
+    dispatch_sync(queue, ^{
+        finalPoolDequeueCount = poolDequeueCount;
+    });
+    XCTAssertEqual(finalPoolDequeueCount, 0);
+
+    [sController removeDevice:device];
+}
+
 - (void)test049_CorrectTimeOnDevice
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
