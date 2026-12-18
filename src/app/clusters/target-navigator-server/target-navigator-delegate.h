@@ -32,7 +32,8 @@ namespace TargetNavigator {
 /** @brief
  *    Defines methods for implementing application-specific logic for the Target Navigator Cluster.
  *
- * `HandleGetTargetList` must encode a list. The cluster does not report value changes.
+ * `HandleGetTargetList` must encode a list. The delegate owns the attribute values: when one
+ * changes, call `TargetNavigatorCluster::NotifyAttributeChanged` with the attribute ID.
  * `HandleNavigateTarget` must answer through `helper`; if it doesn't, the cluster returns `Failure`.
  */
 class Delegate

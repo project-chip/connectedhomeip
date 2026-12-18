@@ -51,7 +51,7 @@ protected:
     std::list<std::string> mTargets;
     uint8_t mCurrentTarget;
 
-    EndpointId mEndpointId;
+    EndpointId mEndpointId = chip::kInvalidEndpointId;
 
     ContentAppAttributeDelegate * mAttributeDelegate;
 };

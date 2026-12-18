@@ -17,7 +17,6 @@
 
 #include "TargetNavigatorManager.h"
 
-#include <app-common/zap-generated/attributes/Accessors.h>
 #include <app/util/config.h>
 #include <lib/support/Span.h>
 
@@ -66,7 +65,15 @@ void TargetNavigatorManager::HandleNavigateTarget(CommandResponseHelper<Navigate
         TEMPORARY_RETURN_IGNORED helper.Success(response);
         return;
     }
-    mCurrentTarget = static_cast<uint8_t>(target);
+    bool targetChanged = (mCurrentTarget != static_cast<uint8_t>(target));
+    mCurrentTarget     = static_cast<uint8_t>(target);
+    if (targetChanged)
+    {
+        if (auto * cluster = FindClusterOnEndpoint(mEndpoint))
+        {
+            cluster->NotifyAttributeChanged(Attributes::CurrentTarget::Id);
+        }
+    }
 
     response.data   = chip::MakeOptional("data response"_span);
     response.status = StatusEnum::kSuccess;

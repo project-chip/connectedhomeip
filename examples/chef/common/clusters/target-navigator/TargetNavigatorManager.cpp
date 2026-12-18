@@ -18,8 +18,6 @@
 #include <app/util/config.h>
 #ifdef MATTER_DM_PLUGIN_TARGET_NAVIGATOR_SERVER
 #include "TargetNavigatorManager.h"
-#include <app-common/zap-generated/attributes/Accessors.h>
-#include <app/reporting/reporting.h>
 #include <lib/support/Span.h>
 
 #include <list>
@@ -74,10 +72,12 @@ void TargetNavigatorManager::HandleNavigateTarget(CommandResponseHelper<Navigate
     }
     bool targetChanged = (mCurrentTarget != static_cast<uint8_t>(target));
     mCurrentTarget     = static_cast<uint8_t>(target);
-    if (targetChanged && mEndpoint != chip::kInvalidEndpointId)
+    if (targetChanged)
     {
-        MatterReportingAttributeChangeCallback(mEndpoint, chip::app::Clusters::TargetNavigator::Id,
-                                               chip::app::Clusters::TargetNavigator::Attributes::CurrentTarget::Id);
+        if (auto * cluster = FindClusterOnEndpoint(mEndpoint))
+        {
+            cluster->NotifyAttributeChanged(Attributes::CurrentTarget::Id);
+        }
     }
 
     response.data   = chip::MakeOptional("data response"_span);

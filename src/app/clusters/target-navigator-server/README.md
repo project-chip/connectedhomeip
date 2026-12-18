@@ -23,9 +23,11 @@ is present only if enabled in
     delegate returns without answering, the cluster replies with a `Failure`
     status.
 -   The delegate owns the attribute values, so the delegate (or the application)
-    reports changes to subscribers. Call `NotifyAttributeChanged` on the cluster
-    (or `MatterReportingAttributeChangeCallback`) when `TargetList` or
-    `CurrentTarget` changes.
+    reports changes. Call `NotifyAttributeChanged` on the cluster when
+    `TargetList` or `CurrentTarget` changes. Do not use
+    `MatterReportingAttributeChangeCallback` instead: it does not increase the
+    cluster data version, so a read with a data version filter can miss the new
+    value.
 -   The cluster does not generate the `TargetUpdated` event.
 
 ## ZAP applications
