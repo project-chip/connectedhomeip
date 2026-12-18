@@ -58,8 +58,52 @@ SUBSCRIPTION_PROBE_TIMEOUT_MS = 5000
 class SoftwareUpdateBaseTest(MatterBaseTest):
     """This is the base test class for SoftwareUpdate Test Cases"""
     current_provider_app_proc: OTAProviderSubprocess | None = None
+    current_provider_queryimage_request_count: int | None = 0
     provider_app_path: str | None = None
     _test_budget_deadline: float | None = None
+    provider_app_pipe: str | None = None
+    provider_app_pipe_out: str | None = None
+
+    async def set_query_image_request_count(self, test_step):
+        """Polls the named pipe from read_query_image_request_count for a period of time.
+        Set the current value for the QueryImage Request count
+        Args:
+            test_step (str): Test Step where the method is executed.
+        """
+        pipe_poll_interval_sec = 1
+        pipe_poll_timeout_sec = 15
+        pipe_deadline = time.time() + pipe_poll_timeout_sec
+        while True:
+            try:
+                self.current_provider_queryimage_request_count = self.read_query_image_request_count(test_step)
+                log.info("%s Setting QueryImageRequestorCount to: %d", test_step, self.current_provider_queryimage_request_count)
+                # The test was able to retrieve the value then break
+                break
+            except (FileNotFoundError, TimeoutError) as e:
+                log.warning("%s - %s", test_step, e)
+                remaining = pipe_deadline - time.time()
+                if remaining <= 0:
+                    asserts.fail(f"{test_step} - Unable to retrieve the data after {pipe_poll_timeout_sec} seconds")
+                    break
+                await asyncio.sleep(min(pipe_poll_interval_sec, remaining))
+
+    def read_query_image_request_count(self, test_step):
+        """Reads the provider named pipe QueryImageSnapshot and obtains the value for QueryImageRequestCount.
+        Polls the named pipe during a period of time before
+
+        Args:
+            test_step (str): Test Stepo where the method is executed.
+
+        Returns:
+            _type_: The value for QueryImageRequestCount in the named pipe Payload
+        """
+        command = {"Name": "QueryImageSnapshot", "Cluster": "OtaSoftwareUpdateProvider", "Endpoint": self.get_endpoint()}
+        self.write_to_app_pipe(command, self.provider_app_pipe)
+        response_data = self.read_from_app_pipe(self.provider_app_pipe_out)
+        query_image_request_count = response_data["Payload"]["QueryImageRequestCount"]
+        log.info("%s Response from provider named pipe obtained. Current QueryImageRequestCount is: %d",
+                 test_step, query_image_request_count)
+        return query_image_request_count
 
     def start_test_budget_clock(self, safety_margin_sec: float = 30.0) -> None:
         """Record the overall time budget of the running test body.
@@ -170,7 +214,6 @@ class SoftwareUpdateBaseTest(MatterBaseTest):
         timing guard that follows: any announce it sends is either dropped by a busy DUT or
         answered by the query that ends the loop.
         """
-        proc = self.current_provider_app_proc
         t_start = time.time()
         attempt = 0
 
@@ -183,17 +226,26 @@ class SoftwareUpdateBaseTest(MatterBaseTest):
             try:
                 await self.announce_ota_provider(
                     controller, provider_node_id=provider_node_id, requestor_node_id=requestor_node_id)
-                log.info('%s: AnnounceOTAProvider sent (attempt %d).', step_name, attempt)
+                log.info(
+                    '%s: AnnounceOTAProvider sent (attempt %d). Waiting for QueryImage response and QueryImageRequestCount increase.', step_name, attempt)
             except (TimeoutError, ChipDeviceCtrl.ChipStackError) as e:
                 # Expected while the DUT is recovering from an aborted transfer: its session to
                 # the controller can drop (e.g. under Wi-Fi power-save). Retry on the next pass.
                 log.info('%s: AnnounceOTAProvider failed (DUT transiently unreachable): %s; will retry.',
                          step_name, e)
 
-            if proc.wait_for_output(timeout=min(retry_interval_sec, remaining)):
-                log.info('%s: provider received a QueryImage %.0fs after the first announce.',
-                         step_name, time.time() - t_start)
-                return
+            # Read the QueryImageShapShot every 3 seconds during the retry_interval_sec.
+            # If the condition is not satisfied it reads the named pipe to obtain a new Snapshot
+            query_image_snapshot_start_time = time.time()
+            poll_window_sec = min(retry_interval_sec, timeout_sec - (time.time() - t_start))
+            while time.time() - query_image_snapshot_start_time < poll_window_sec:
+                query_image_request_count = self.read_query_image_request_count(step_name)
+                # If the counter increases this mean the QueryImage command was received
+                if query_image_request_count > self.current_provider_queryimage_request_count:
+                    log.info('%s: provider received a QueryImage %.0fs after the first announce.',
+                             step_name, time.time() - t_start)
+                    return
+                await asyncio.sleep(3)
 
             log.info('%s: no QueryImage reached the provider in %.0fs (elapsed %.0fs / %.0fs); re-announcing.',
                      step_name, retry_interval_sec, time.time() - t_start, timeout_sec)
