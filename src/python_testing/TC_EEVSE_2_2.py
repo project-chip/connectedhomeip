@@ -294,7 +294,7 @@ class TC_EEVSE_2_2(MatterTestCommissionedDevice, EEVSEBaseTestHelper):
             self.step("9")
             log.info("UserMaximumChargeCurrent is supported...")
             user_max_charge_current = 6000
-            await self.write_user_max_charge(1, user_max_charge_current)
+            await self.write_user_max_charge(self.get_endpoint(), user_max_charge_current)
 
             self.step("9a")
             await asyncio.sleep(3)

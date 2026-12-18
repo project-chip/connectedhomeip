@@ -99,11 +99,13 @@ CodeDrivenClusters:
     - Boolean State Configuration
     - Bridged Device Basic Information
     - Camera AV Stream Management
+    - Channel
     - Chime
     - Closure Control
     - Closure Dimension
     - Commissioner Control
     - Commissioning Proxy
+    - Commodity Metering
     - Commodity Price
     - Descriptor
     - Device Energy Management

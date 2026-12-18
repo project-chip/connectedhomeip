@@ -47,6 +47,8 @@ public:
         }
     }
 
+    PushAvStreamTransportDelegate * GetDelegate() const { return mDelegate; }
+
     void SetTLSClientManagementDelegate(TLSClientManagementDelegate * delegate)
     {
         mTLSClientManagementDelegate = delegate;
@@ -110,7 +112,8 @@ public:
     std::vector<PushAvStreamTransport::TransportConfigurationStorage> mCurrentConnections;
 
     /**
-     * Loads the persisted CurrentConnections from `attributeStorage` and notifies the delegate.
+     * Loads the persisted CurrentConnections from `attributeStorage` and notifies the delegate
+     * if one is set.
      *
      * Connections whose fabric no longer exists in `fabricTable` are dropped before the
      * delegate is notified, so the delegate does not re-allocate transports for removed
@@ -135,6 +138,24 @@ public:
     ValidateStreamParameters(CommandHandler & handler, const ConcreteCommandPath & commandPath,
                              const PushAvStreamTransport::Structs::TransportOptionsStruct::DecodableType & transportOptions,
                              const std::shared_ptr<PushAvStreamTransport::TransportOptionsStorage> transportOptionsPtr);
+
+    /**
+     * Checks that TLS endpoint `tlsEndpointID` on `fabricIndex` can be used by a push transport, and passes its client
+     * certificate, key and root certificate to PushAvStreamTransportDelegate::SetTLSCerts().
+     *
+     * The delegate keeps one set of certificates, so call this immediately before the delegate allocates or modifies the
+     * transport that uses the endpoint. Delegates that re-allocate persisted transports from
+     * PersistentAttributesLoadedCallback() must call this for each of them, because certificates passed to the
+     * delegate by an earlier AllocatePushTransport command are not available after a restart.
+     *
+     * Requires the delegate and the TLS Client Management delegate to be set. Without a TLS Certificate Management
+     * delegate the certificates passed on are empty.
+     *
+     * @return CHIP_ERROR_INCORRECT_STATE if a delegate is missing, CHIP_ERROR_INVALID_ARGUMENT if the endpoint has no
+     *         client certificate, otherwise the error from looking up the endpoint or certificates. Command handlers
+     *         report any error as InvalidTLSEndpoint.
+     */
+    CHIP_ERROR LoadTLSEndpointCertificates(FabricIndex fabricIndex, uint16_t tlsEndpointID);
 
     std::optional<DataModel::ActionReturnStatus>
     HandleAllocatePushTransport(CommandHandler & handler, const ConcreteCommandPath & commandPath,
@@ -237,15 +258,6 @@ private:
      *         (e.g. CHIP_ERROR_NOT_FOUND if the endpoint is not provisioned for the fabric).
      */
     CHIP_ERROR MutateTLSEndpointReferenceCount(FabricIndex fabricIndex, uint16_t tlsEndpointID, int8_t delta);
-
-    /**
-     * @brief Checks that tlsEndpointID is a TLS endpoint a push transport can use, and passes its certificates to the
-     *        delegate through SetTLSCerts().
-     *
-     * @return CHIP_NO_ERROR if the endpoint is provisioned for fabricIndex, has a client certificate, and its certificates
-     *         could be loaded; an error otherwise, which callers report as InvalidTLSEndpoint.
-     */
-    CHIP_ERROR LoadTLSEndpointCertificates(FabricIndex fabricIndex, uint16_t tlsEndpointID);
 
     /**
      * @brief Raises the ReferenceCount of each TLS endpoint used by CurrentConnections to at least the number of

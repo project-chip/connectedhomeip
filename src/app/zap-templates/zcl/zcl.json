@@ -408,7 +408,9 @@
             "MeteredQuantity",
             "MeteredQuantityTimestamp",
             "TariffUnit",
-            "MaximumMeteredQuantities"
+            "MaximumMeteredQuantities",
+            "ClusterRevision",
+            "FeatureMap"
         ],
         "Descriptor": [
             "ClusterRevision",
@@ -930,7 +932,15 @@
             },
             "ClusterRevision"
         ],
-        "Channel": ["Lineup", "CurrentChannel"],
+        "Channel": [
+            "Lineup",
+            "CurrentChannel",
+            "ClusterRevision",
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            }
+        ],
         "Media Playback": [
             "ClusterRevision",
             {
