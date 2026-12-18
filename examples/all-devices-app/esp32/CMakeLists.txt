@@ -49,23 +49,34 @@ endif()
 
 # The Core2 shares the ESP32 chip with the Basic/Gray but, like the CoreS3 and
 # the Mosaico, uses the LVGL renderer instead of the vendored TFT library.
-# Kconfig has not run yet at this point, so its device type is read directly
-# from whichever settles it first: a previously generated sdkconfig, or the
-# contents of the SDKCONFIG_DEFAULTS file about to be loaded into a fresh one.
-# build_examples.py always copies the selected defaults file to a generic
-# sdkconfig.defaults in the output directory and points SDKCONFIG_DEFAULTS at
-# that copy, so the device type cannot be read from its file name.
+# Kconfig has not run yet at this point, so the device type is read from the
+# existing sdkconfig, or else from the contents of the SDKCONFIG_DEFAULTS files
+# (a -D variable or the environment, possibly a list) that will seed a fresh one.
+# File names cannot be used: build_examples.py copies the selected defaults to a
+# generic sdkconfig.defaults.
 set(_is_m5stack_core2 FALSE)
-if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig")
-    file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig" _core2_sdkconfig_match REGEX "^CONFIG_DEVICE_TYPE_M5STACK_CORE2=y$")
-    if(_core2_sdkconfig_match)
-        set(_is_m5stack_core2 TRUE)
+if(${IDF_TARGET} STREQUAL "esp32")
+    set(_core2_config_files "")
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig")
+        set(_core2_config_files "${CMAKE_CURRENT_LIST_DIR}/sdkconfig")
+    elseif(SDKCONFIG_DEFAULTS)
+        set(_core2_config_files "${SDKCONFIG_DEFAULTS}")
+    elseif(DEFINED ENV{SDKCONFIG_DEFAULTS})
+        set(_core2_config_files "$ENV{SDKCONFIG_DEFAULTS}")
     endif()
-elseif(EXISTS "$ENV{SDKCONFIG_DEFAULTS}")
-    file(STRINGS "$ENV{SDKCONFIG_DEFAULTS}" _core2_sdkconfig_match REGEX "^CONFIG_DEVICE_TYPE_M5STACK_CORE2=y$")
-    if(_core2_sdkconfig_match)
-        set(_is_m5stack_core2 TRUE)
-    endif()
+
+    foreach(_sdkcfg IN LISTS _core2_config_files)
+        if(NOT IS_ABSOLUTE "${_sdkcfg}")
+            set(_sdkcfg "${CMAKE_CURRENT_LIST_DIR}/${_sdkcfg}")
+        endif()
+        if(EXISTS "${_sdkcfg}")
+            file(STRINGS "${_sdkcfg}" _core2_sdkconfig_match REGEX "^CONFIG_DEVICE_TYPE_M5STACK_CORE2=y$")
+            if(_core2_sdkconfig_match)
+                set(_is_m5stack_core2 TRUE)
+                break()
+            endif()
+        endif()
+    endforeach()
 endif()
 
 if(${IDF_TARGET} STREQUAL "esp32" AND NOT _is_m5stack_core2)
