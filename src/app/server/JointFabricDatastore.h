@@ -227,7 +227,6 @@ enum RefreshState
     kRefreshingGroups,
     kRefreshingBindings,
     kFetchingGroupKeySetList,
-    kFetchingGroupKeySets,
     kRefreshingGroupKeySets,
     kRefreshingACLs,
 };
@@ -421,14 +420,6 @@ public:
 
         virtual CHIP_ERROR FetchGroupKeySetList(NodeId nodeId,
                                                 std::function<void(CHIP_ERROR, const std::vector<uint16_t> &)> onSuccess)
-        {
-            return CHIP_ERROR_NOT_IMPLEMENTED;
-        }
-
-        virtual CHIP_ERROR FetchGroupKeySet(
-            NodeId nodeId, uint16_t groupKeySetID,
-            std::function<void(CHIP_ERROR, const app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type &)>
-                onSuccess)
         {
             return CHIP_ERROR_NOT_IMPLEMENTED;
         }
@@ -1045,11 +1036,10 @@ private:
     // that define CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC but don't link JointFabricDatastore.cpp.
     void ResetRefreshState()
     {
-        mRefreshingNodeId           = kUndefinedNodeId;
-        mRefreshState               = kIdle;
-        mRefreshingEndpointIndex    = 0;
-        mRefreshingGroupKeySetIndex = 0;
-        mRefreshHadFailure          = false;
+        mRefreshingNodeId        = kUndefinedNodeId;
+        mRefreshState            = kIdle;
+        mRefreshingEndpointIndex = 0;
+        mRefreshHadFailure       = false;
         mRefreshingEndpointsList.clear();
         mRefreshingBindingEntries.clear();
         mRefreshingACLEntries.clear();
@@ -1110,10 +1100,9 @@ private:
     // return without touching the datastore if it has changed since.
     uint32_t mSyncGeneration = 0;
 
-    NodeId mRefreshingNodeId           = kUndefinedNodeId;
-    RefreshState mRefreshState         = kIdle;
-    size_t mRefreshingEndpointIndex    = 0;
-    size_t mRefreshingGroupKeySetIndex = 0;
+    NodeId mRefreshingNodeId        = kUndefinedNodeId;
+    RefreshState mRefreshState      = kIdle;
+    size_t mRefreshingEndpointIndex = 0;
     // Set when a stage of the active refresh fails without ending it; the node is then not marked Committed.
     bool mRefreshHadFailure = false;
 

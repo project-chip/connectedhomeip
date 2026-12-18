@@ -83,10 +83,6 @@ public:
             onSuccess) override;
     CHIP_ERROR FetchGroupKeySetList(NodeId nodeId,
                                     std::function<void(CHIP_ERROR, const std::vector<uint16_t> &)> onSuccess) override;
-    CHIP_ERROR FetchGroupKeySet(
-        NodeId nodeId, uint16_t groupKeySetID,
-        std::function<void(CHIP_ERROR, const app::Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type &)>
-            onSuccess) override;
     CHIP_ERROR FetchACLList(
         NodeId nodeId,
         std::function<void(CHIP_ERROR,
