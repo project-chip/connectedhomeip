@@ -346,7 +346,7 @@ protected:
     // adds the default datastore entries if they are missing.
     void RestoreJointFabricState(const FabricInfo & fabricInfo);
 
-    // Adds the datastore entries for the local JFA.
+    // Adds each datastore entry for the local JFA that is missing.
     void AddDefaultDatastoreEntries(const FabricInfo & fabricInfo);
 
     void ConnectToNode(ScopedNodeId scopedNodeId, OnConnectedAction onConnectedAction);
