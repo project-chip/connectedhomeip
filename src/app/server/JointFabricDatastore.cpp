@@ -1999,10 +1999,23 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
     auto & group = mGroupInformationEntries[index];
     if (group.groupCAT.ValueOr(0) == kAdminCATIdentifier || group.groupCAT.ValueOr(0) == kAnchorCATIdentifier)
     {
-        // If the group is an AdminCAT or AnchorCAT, we cannot update it
-        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+        // Administrator revocation raises the GroupCATVersion of these groups. Their GroupCAT can't change, and their
+        // Administer permission and null key set are required for the Administrator and Anchor CAT ACL entries.
+        VerifyOrReturnError(commandData.groupCAT.IsNull() || commandData.groupCAT == group.groupCAT,
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        VerifyOrReturnError(commandData.groupKeySetID.IsNull() || commandData.groupKeySetID == group.groupKeySetID,
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        VerifyOrReturnError(commandData.groupPermission.IsNull() || commandData.groupPermission.Value() == group.groupPermission,
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        // A NOC CAT matches an ACL CAT of the same or a lower version, so lowering the version would undo a revocation.
+        VerifyOrReturnError(commandData.groupCATVersion.IsNull() || group.groupCATVersion.IsNull() ||
+                                commandData.groupCATVersion.Value() >= group.groupCATVersion.Value(),
+                            CHIP_IM_GLOBAL_STATUS(ConstraintError));
     }
-    VerifyOrReturnError(IsAssignableGroupCat(commandData.groupCAT), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    else
+    {
+        VerifyOrReturnError(IsAssignableGroupCat(commandData.groupCAT), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    }
 
     // A CAT version of 0 is not a valid CASE Authenticated Tag.
     VerifyOrReturnError(commandData.groupCATVersion.IsNull() || commandData.groupCATVersion.Value() != 0,
