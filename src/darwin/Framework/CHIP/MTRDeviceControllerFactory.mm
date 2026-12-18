@@ -16,6 +16,7 @@
 
 #import "MTRDeviceControllerFactory.h"
 #import "MTRDeviceControllerFactory_Internal.h"
+#import "MTRDeviceControllerFactory_Test.h"
 
 #import <Matter/MTRDefines.h>
 
@@ -80,12 +81,6 @@ using namespace chip::Tracing::DarwinFramework;
 @end
 
 constexpr uint16_t kPublisherSelectedMaxIntervalFloor = 10 * 60;
-
-MTR_TESTABLE_DIRECT_MEMBERS
-@interface MTRDeviceControllerFactory ()
-+ (uint16_t)publisherSelectedMaxIntervalForMinInterval:(uint16_t)requestedMinInterval
-                                    maxIntervalCeiling:(uint16_t)requestedMaxInterval;
-@end
 
 class MTRApplicationCallback : public app::ReadHandler::ApplicationCallback {
     CHIP_ERROR OnSubscriptionRequested(app::ReadHandler & readHandler, Transport::SecureSession & secureSession) override
@@ -1457,13 +1452,7 @@ void MTRSetMessageReliabilityParameters(NSNumber * _Nullable idleRetransmitMs,
 }
 
 #ifdef DEBUG
-// Not in the direct-members implementation above, so tests can call these through a category.
-@interface MTRDeviceControllerFactory (TestDebug)
-- (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
-- (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID;
-- (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results;
-@end
-
+// Declared in MTRDeviceControllerFactory_Test.h.
 @implementation MTRDeviceControllerFactory (TestDebug)
 - (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain
 {
