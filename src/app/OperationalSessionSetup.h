@@ -248,6 +248,22 @@ public:
      */
     bool HasConnectionCallbacks() { return !mCallbacks.IsEmpty(); }
 
+    /**
+     * Returns true if anyone still depends on this session setup: someone is waiting for it to
+     * complete (see HasConnectionCallbacks), has a retry handler registered with it, or is being
+     * notified of a retry by it right now.
+     */
+    bool IsInUse()
+    {
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+        if (!mConnectionRetry.IsEmpty() || mNotifyingRetryHandlers)
+        {
+            return true;
+        }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+        return HasConnectionCallbacks();
+    }
+
     //////////// SessionEstablishmentDelegate Implementation ///////////////
     void OnSessionEstablished(const SessionHandle & session) override;
     void OnSessionEstablishmentError(CHIP_ERROR error, SessionEstablishmentStage stage) override;
@@ -359,6 +375,9 @@ private:
     uint8_t mResolveAttemptsAllowed = 0;
 
     Callback::TypedCallbackDeque<OnDeviceConnectionRetry> mConnectionRetry;
+
+    // True while NotifyRetryHandlers runs, when the handlers being notified are not in mConnectionRetry.
+    bool mNotifyingRetryHandlers = false;
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 #if CHIP_CONFIG_ENABLE_ADDRESS_RESOLVE_FALLBACK

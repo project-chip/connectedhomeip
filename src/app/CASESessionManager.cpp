@@ -218,7 +218,7 @@ void CASESessionManager::ReleaseSession(const ScopedNodeId & peerId)
 void CASESessionManager::ReleaseSessionSetupIfUnused(const ScopedNodeId & peerId)
 {
     auto * session = FindExistingSessionSetup(peerId);
-    VerifyOrReturn(session != nullptr && !session->HasConnectionCallbacks());
+    VerifyOrReturn(session != nullptr && !session->IsInUse());
 
     ChipLogDetail(CASESessionManager, "Releasing OperationalSessionSetup for " ChipLogFormatScopedNodeId ": nobody waits for it",
                   ChipLogValueScopedNodeId(peerId));

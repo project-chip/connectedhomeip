@@ -174,14 +174,14 @@ public:
 
     /**
      * Releases the session setup for the given peer, if there is one and nobody is waiting for it
-     * anymore, i.e. all callbacks passed to FindOrEstablishSession for it have since been cancelled.
-     * This stops any attempt to establish a session with the peer that would otherwise go on, retries
-     * included, with no one left to tell the outcome.
+     * anymore, i.e. all callbacks passed to FindOrEstablishSession for it, retry callbacks included,
+     * have since been cancelled. This stops any attempt to establish a session with the peer that
+     * would otherwise go on, retries included, with no one left to tell the outcome.
      *
      * Unlike ReleaseSession, this never fails a FindOrEstablishSession call that is still pending.
      *
-     * Must not be called from within a connection retry callback of the peer's session setup, since
-     * the setup is still in use while it notifies its retry handlers.
+     * If called while the session setup is notifying its retry callbacks (e.g. from within one of
+     * them), the setup is left alone, since it is still in use.
      */
     void ReleaseSessionSetupIfUnused(const ScopedNodeId & peerId);
 

@@ -909,9 +909,16 @@ void OperationalSessionSetup::NotifyRetryHandlers(CHIP_ERROR error, System::Cloc
     //
     // 3) If notifying the handler does not cancel it, add it back to our list
     //    of handlers so we will notify it on future retries.
+    //
+    // While we do this, the handlers are not in mConnectionRetry, so we flag
+    // that we are still in use for IsInUse(): a handler that stops using us
+    // (e.g. by stopping commissioning) must not get us released under our feet.
 
     TypedCallbackDeque<OnDeviceConnectionRetry> retryHandlerListSnapshot;
     mConnectionRetry.DequeueAll(retryHandlerListSnapshot);
+
+    const bool wasNotifyingRetryHandlers = mNotifyingRetryHandlers;
+    mNotifyingRetryHandlers              = true;
 
     while (auto * cb = retryHandlerListSnapshot.First())
     {
@@ -927,6 +934,8 @@ void OperationalSessionSetup::NotifyRetryHandlers(CHIP_ERROR error, System::Cloc
             AddRetryHandler(cb);
         }
     }
+
+    mNotifyingRetryHandlers = wasNotifyingRetryHandlers;
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 

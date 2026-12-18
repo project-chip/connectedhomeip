@@ -54,12 +54,13 @@ public:
     CHIP_ERROR Init(Inet::EndPointManager<Inet::UDPEndPoint> *) override { return CHIP_NO_ERROR; }
     bool IsInitialized() override { return true; }
     void Shutdown() override {}
-    void SetOperationalDelegate(Dnssd::OperationalResolveDelegate *) override {}
+    void SetOperationalDelegate(Dnssd::OperationalResolveDelegate * delegate) override { mOperationalDelegate = delegate; }
     CHIP_ERROR ResolveNodeId(const PeerId & peerId) override
     {
         if (peerId.GetNodeId() == kDeviceNodeId)
         {
             ++lookupsStarted;
+            mDevicePeerId = peerId;
         }
         return CHIP_NO_ERROR;
     }
@@ -77,8 +78,20 @@ public:
     CHIP_ERROR StopDiscovery(Dnssd::DiscoveryContext &) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
     CHIP_ERROR ReconfirmRecord(const char *, Inet::IPAddress, Inet::InterfaceId) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
+    // Reports that the last lookup of the device timed out, as operational discovery does when the
+    // device does not answer.
+    void TimeOutDeviceLookup()
+    {
+        ASSERT_NE(mOperationalDelegate, nullptr);
+        mOperationalDelegate->OnOperationalNodeResolutionFailed(mDevicePeerId, CHIP_ERROR_TIMEOUT);
+    }
+
     int lookupsStarted   = 0;
     int lookupsAbandoned = 0;
+
+private:
+    Dnssd::OperationalResolveDelegate * mOperationalDelegate = nullptr;
+    PeerId mDevicePeerId;
 };
 
 class RecordingCommissioningDelegate : public CommissioningDelegate
@@ -280,5 +293,92 @@ TEST_F(TestStopPairingDuringCASE, StopPairingKeepsASessionSetupSomeoneElseIsWait
     EXPECT_EQ(other.connected, 0);
     EXPECT_EQ(other.failures, 0);
 }
+
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+// Someone other than the commissioner who only wants to hear about retries to reach the device.
+struct RetryWatcher
+{
+    static void OnRetry(void * context, const ScopedNodeId &, CHIP_ERROR, System::Clock::Seconds16)
+    {
+        static_cast<RetryWatcher *>(context)->retries++;
+    }
+
+    int retries = 0;
+    Callback::Callback<OnDeviceConnectionRetry> onRetry{ OnRetry, this };
+};
+
+TEST_F(TestStopPairingDuringCASE, StopPairingKeepsASessionSetupSomeoneElseWatchesRetriesOf)
+{
+    ReachCASEStage();
+
+    RetryWatcher other;
+    state->commissioner.CASESessionMgr()->FindOrEstablishSession(state->commissioner.GetPeerScopedId(kDeviceNodeId), nullptr,
+                                                                 nullptr, /* attemptCount = */ 1, &other.onRetry);
+    EXPECT_EQ(resolver.lookupsStarted, 1); // joined the commissioner's setup
+
+    EXPECT_SUCCESS(state->commissioner.StopPairing(kDeviceNodeId));
+    EXPECT_EQ(state->delegate.mLastError, CHIP_ERROR_CANCELLED);
+
+    // The other consumer is still registered with the setup, so it should go on.
+    EXPECT_EQ(resolver.lookupsAbandoned, 0);
+
+    // And it should still tell the other consumer when it retries.
+    resolver.TimeOutDeviceLookup();
+    EXPECT_EQ(other.retries, 1);
+    EXPECT_EQ(resolver.lookupsStarted, 2);
+}
+
+// Pairing is stopped by a retry handler of the very session setup it releases.
+struct StoppingRetryWatcher
+{
+    static void OnRetry(void * context, const ScopedNodeId &, CHIP_ERROR, System::Clock::Seconds16)
+    {
+        auto * self                  = static_cast<StoppingRetryWatcher *>(context);
+        const int abandonedBefore    = self->resolver.lookupsAbandoned;
+        self->stopResult             = self->commissioner.StopPairing(kDeviceNodeId);
+        self->releasedDuringCallback = self->resolver.lookupsAbandoned != abandonedBefore;
+        self->retries++;
+        if (self->releasedDuringCallback)
+        {
+            // Unregister, so that the setup that is gone does not get touched on our account once we
+            // return, and the test fails on its expectations rather than on freed memory.
+            self->onRetry.Cancel();
+        }
+    }
+
+    StoppingRetryWatcher(DeviceCommissioner & aCommissioner, PendingResolver & aResolver) :
+        commissioner(aCommissioner), resolver(aResolver)
+    {}
+
+    DeviceCommissioner & commissioner;
+    PendingResolver & resolver;
+    int retries                 = 0;
+    bool releasedDuringCallback = false;
+    CHIP_ERROR stopResult       = CHIP_ERROR_INTERNAL;
+    Callback::Callback<OnDeviceConnectionRetry> onRetry{ OnRetry, this };
+};
+
+TEST_F(TestStopPairingDuringCASE, StopPairingFromARetryCallbackKeepsTheSessionSetupItIsNotifiedBy)
+{
+    // So that the commissioner's own retry handler, which runs first, does not try to extend the
+    // fail-safe over a PASE session this test never establishes.
+    state->delegate.mParams.SetSupportsConcurrentConnection(false);
+    ReachCASEStage();
+
+    StoppingRetryWatcher stopper(state->commissioner, resolver);
+    state->commissioner.CASESessionMgr()->FindOrEstablishSession(state->commissioner.GetPeerScopedId(kDeviceNodeId), nullptr,
+                                                                 nullptr, /* attemptCount = */ 1, &stopper.onRetry);
+
+    resolver.TimeOutDeviceLookup();
+    ASSERT_EQ(stopper.retries, 1);
+    EXPECT_SUCCESS(stopper.stopResult);
+    EXPECT_EQ(state->delegate.mLastError, CHIP_ERROR_CANCELLED);
+
+    // The setup is still notifying its retry handlers, so it must not go away under them.
+    EXPECT_FALSE(stopper.releasedDuringCallback);
+    EXPECT_EQ(resolver.lookupsStarted, 2);
+    EXPECT_EQ(resolver.lookupsAbandoned, 1); // only the lookup that timed out
+}
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 } // namespace
