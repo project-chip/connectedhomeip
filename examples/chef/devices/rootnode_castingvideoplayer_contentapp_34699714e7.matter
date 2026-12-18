@@ -2971,12 +2971,12 @@ endpoint 1 {
   server cluster TargetNavigator {
     emits event TargetUpdated;
     callback attribute targetList;
-    persist  attribute currentTarget default = 0;
+    callback attribute currentTarget default = 0;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }
@@ -3131,12 +3131,12 @@ endpoint 2 {
   server cluster TargetNavigator {
     emits event TargetUpdated;
     callback attribute targetList;
-    ram      attribute currentTarget default = 0xFF;
+    callback attribute currentTarget default = 0xFF;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 2;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }

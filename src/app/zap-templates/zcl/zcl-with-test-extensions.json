@@ -941,6 +941,15 @@
                 "keepDefault": true
             }
         ],
+        "Target Navigator": [
+            "TargetList",
+            {
+                "name": "CurrentTarget",
+                "keepDefault": true
+            },
+            "ClusterRevision",
+            "FeatureMap"
+        ],
         "Media Playback": [
             "ClusterRevision",
             {
