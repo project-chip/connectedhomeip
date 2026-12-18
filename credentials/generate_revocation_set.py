@@ -17,26 +17,30 @@
 # Note: py cryptography supports indirect CRLs trom version 44.0.0 and above.
 #       You may need to update your cryptography version.
 #
-# Generates a basic RevocationSet from TestNet
+# Generates a RevocationSet for testing, see docs/guides/device-attestation-revocation-guide.md
 # Usage:
 #     python ./credentials/generate-revocation-set.py --help
 
 import base64
 import dataclasses
+import datetime
 import json
 import logging
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from enum import Enum
 
 import click
 import requests
+from click.testing import CliRunner
 from click_option_group import AllOptionGroup, RequiredMutuallyExclusiveOptionGroup, optgroup
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, x25519
 from cryptography.x509.extensions import ExtensionNotFound
 from cryptography.x509.oid import NameOID
 
@@ -243,6 +247,30 @@ def validate_vid_pid(revocation_point: RevocationPoint, crl_signer_certificate: 
                 return False
 
     return True
+
+
+def validate_crl(crl: x509.CertificateRevocationList, crl_signer: x509.Certificate) -> bool:
+    '''
+    Validates that the CRL Signer certificate may sign CRLs and that it signed this CRL,
+    as part of Section 6.3 of RFC 5280.
+    '''
+    try:
+        crl_sign_allowed = crl_signer.extensions.get_extension_for_class(x509.KeyUsage).value.crl_sign
+    except ExtensionNotFound:
+        # Section 6.3.3 (f) of RFC 5280 checks cRLSign only when the key usage extension is present.
+        crl_sign_allowed = True
+    if not crl_sign_allowed:
+        log.warning("CRL Signer certificate does not have the cRLSign key usage, continue...")
+        return False
+
+    try:
+        signature_valid = crl.is_signature_valid(crl_signer.public_key())
+    except (TypeError, UnsupportedAlgorithm):
+        # The signer's key type cannot sign or is not supported, e.g. X25519 or an unknown curve.
+        signature_valid = False
+    if not signature_valid:
+        log.warning("CRL signature is not valid for the CRL Signer, continue...")
+    return signature_valid
 
 
 def generate_revocation_set_from_crl(crl_file: x509.CertificateRevocationList,
@@ -970,7 +998,9 @@ def from_dcl(use_main_net_dcld: str, use_test_net_dcld: str, use_main_net_http: 
                 log.warning("CRL Issuing Distribution Point URI is not CRL URL, continue...")
                 continue
 
-        # TODO: 8. Validate CRL as per Section 6.3 of RFC 5280
+        # 8. Validate the CRL signature as per Section 6.3 of RFC 5280
+        if not validate_crl(crl_file, crl_signer_certificate):
+            continue
 
         # 9. Decide on certificate authority name and AKID
         certificate_authority_name, certificate_akid_hex = get_certificate_authority_details(
@@ -1065,6 +1095,130 @@ class TestRevocationSetGeneration(unittest.TestCase):
             crl, crl_signer, ca_name_b64, ca_akid_hex, None)
 
         self.compare_revocation_sets(revocation_set, self.get_expected_revocation_set(2))
+
+    def test_validate_crl_accepts_in_tree_crls(self):
+        """Test that the in-tree CRLs, including delegated ones, pass validation against their signers"""
+        crl_and_signer_files = [
+            ('Chip-Test-PAA-FFF1-CRL.pem', 'Chip-Test-PAA-FFF1-Cert.pem'),
+            ('Matter-Development-PAI-FFF1-noPID-CRL.pem', 'Matter-Development-PAI-FFF1-noPID-Cert.pem'),
+            ('Chip-Test-PAI-FFF1-noPID-Revoked-CRL.pem', 'Chip-Test-PAI-FFF1-noPID-Revoked-Cert.pem'),
+            ('indirect/Chip-Test-PAA-FFF1-Delegated-CRL.pem', 'indirect/Chip-Test-PAA-Delegate-FFF1-Cert.pem'),
+            ('indirect/Chip-Test-PAI-FFF1-Delegated-CRL.pem', 'indirect/Chip-Test-PAI-Delegate-FFF1-01-Cert.pem'),
+        ]
+        for crl_file, signer_file in crl_and_signer_files:
+            with self.subTest(crl=crl_file):
+                with open(self.get_test_file_path(f'revoked-attestation-certificates/{crl_file}'), 'rb') as f:
+                    crl = x509.load_pem_x509_crl(f.read())
+                with open(self.get_test_file_path(f'revoked-attestation-certificates/{signer_file}'), 'rb') as f:
+                    crl_signer = x509.load_pem_x509_certificate(f.read())
+                self.assertTrue(validate_crl(crl, crl_signer))
+
+
+class TestCrlValidation(unittest.TestCase):
+    """Test that from-dcl only uses CRLs signed by a CRL Signer allowed to sign CRLs"""
+
+    REVOKED_SERIAL = 0x04D2
+
+    @classmethod
+    def setUpClass(cls):
+        cls.now = datetime.datetime.now(datetime.UTC)
+        cls.paa_key = ec.generate_private_key(ec.SECP256R1())
+        cls.pai_key = ec.generate_private_key(ec.SECP256R1())
+        cls.paa = cls.make_ca_cert('Test PAA', cls.paa_key.public_key(), 'Test PAA', cls.paa_key, path_length=1)
+        cls.pai = cls.make_ca_cert('Test PAI', cls.pai_key.public_key(), 'Test PAA', cls.paa_key, path_length=0)
+
+    @classmethod
+    def make_ca_cert(cls, subject_cn, public_key, issuer_cn, issuer_key, path_length, crl_sign=True):
+        def name(cn):
+            return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn), x509.NameAttribute(OID_VENDOR_ID, 'FFF1')])
+
+        key_usage = x509.KeyUsage(digital_signature=False, content_commitment=False, key_encipherment=False,
+                                  data_encipherment=False, key_agreement=False, key_cert_sign=True, crl_sign=crl_sign,
+                                  encipher_only=False, decipher_only=False)
+        return (x509.CertificateBuilder()
+                .subject_name(name(subject_cn))
+                .issuer_name(name(issuer_cn))
+                .public_key(public_key)
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(cls.now - datetime.timedelta(days=1))
+                .not_valid_after(cls.now + datetime.timedelta(days=365))
+                .add_extension(x509.BasicConstraints(ca=True, path_length=path_length), critical=True)
+                .add_extension(key_usage, critical=True)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
+                .sign(issuer_key, hashes.SHA256()))
+
+    def make_pai_crl(self, signing_key):
+        this_update = self.now - datetime.timedelta(days=1)
+        revoked = (x509.RevokedCertificateBuilder()
+                   .serial_number(self.REVOKED_SERIAL)
+                   .revocation_date(this_update)
+                   .build())
+        return (x509.CertificateRevocationListBuilder()
+                .issuer_name(self.pai.subject)
+                .last_update(this_update)
+                .next_update(self.now + datetime.timedelta(days=30))
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.pai_key.public_key()), critical=False)
+                .add_revoked_certificate(revoked)
+                .sign(signing_key, hashes.SHA256()))
+
+    def generate_revocation_set(self, crl, crl_signer=None):
+        crl_signer = crl_signer or self.pai
+        revocation_point = {
+            'vid': 0xFFF1, 'pid': 0, 'isPAA': False, 'label': 'test',
+            'crlSignerCertificate': crl_signer.public_bytes(serialization.Encoding.PEM).decode(),
+            'issuerSubjectKeyID': get_skid(crl_signer), 'dataURL': 'https://example.com/pai.crl',
+            'dataFileSize': '0', 'dataDigest': '', 'dataDigestType': 0, 'revocationType': RevocationType.CRL.value,
+            'schemaVersion': 0, 'crlSignerDelegator': '',
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            paa_path = os.path.join(tmp_dir, 'paa.pem')
+            crl_path = os.path.join(tmp_dir, 'pai.crl')
+            points_path = os.path.join(tmp_dir, 'points.json')
+            output_path = os.path.join(tmp_dir, 'revocation_set.json')
+            with open(paa_path, 'wb') as f:
+                f.write(self.paa.public_bytes(serialization.Encoding.PEM))
+            with open(crl_path, 'wb') as f:
+                f.write(crl.public_bytes(serialization.Encoding.DER))
+            with open(points_path, 'w') as f:
+                json.dump({'PkiRevocationDistributionPoint': [revocation_point]}, f)
+
+            result = CliRunner().invoke(cli, ['from-dcl', '--use-local-data', '--certificates', paa_path, '--crls', crl_path,
+                                              '--revocation-points-response', points_path, '--output', output_path])
+            self.assertEqual(result.exit_code, 0, result.output)
+            with open(output_path) as f:
+                return json.load(f)
+
+    def assert_revocation_set_used_crl(self, revocation_set):
+        self.assertEqual(len(revocation_set), 1)
+        self.assertEqual(revocation_set[0]['revoked_serial_numbers'], ['04D2'])
+
+    def test_valid_crl_is_used(self):
+        crl = self.make_pai_crl(self.pai_key)
+        self.assert_revocation_set_used_crl(self.generate_revocation_set(crl))
+
+    def test_crl_signed_by_other_key_is_skipped(self):
+        other_key = ec.generate_private_key(ec.SECP256R1())
+        crl = self.make_pai_crl(other_key)
+        self.assertEqual(self.generate_revocation_set(crl), [])
+
+    def test_crl_from_signer_without_crl_sign_key_usage_is_skipped(self):
+        pai_without_crl_sign = self.make_ca_cert('Test PAI', self.pai_key.public_key(), 'Test PAA', self.paa_key,
+                                                 path_length=0, crl_sign=False)
+        crl = self.make_pai_crl(self.pai_key)
+        self.assertEqual(self.generate_revocation_set(crl, pai_without_crl_sign), [])
+
+    def test_signer_with_key_that_cannot_sign_is_rejected(self):
+        x25519_signer = self.make_ca_cert('Test PAI', x25519.X25519PrivateKey.generate().public_key(), 'Test PAA',
+                                          self.paa_key, path_length=0)
+        self.assertFalse(validate_crl(self.make_pai_crl(self.pai_key), x25519_signer))
+
+    def test_signer_with_unsupported_curve_is_rejected(self):
+        prime256v1_oid = bytes.fromhex('2A8648CE3D030107')
+        unknown_curve_oid = bytes.fromhex('2A8648CE3D030109')
+        signer_der = self.pai.public_bytes(serialization.Encoding.DER).replace(prime256v1_oid, unknown_curve_oid)
+        unsupported_curve_signer = x509.load_der_x509_certificate(signer_der)
+        self.assertFalse(validate_crl(self.make_pai_crl(self.pai_key), unsupported_curve_signer))
 
 
 if __name__ == "__main__":
