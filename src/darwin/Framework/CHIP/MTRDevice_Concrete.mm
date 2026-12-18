@@ -1900,6 +1900,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     if (_lastSubscriptionAttemptWait < MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS) {
         _lastSubscriptionAttemptWait = MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS;
         secondsToWait = _lastSubscriptionAttemptWait;
+        if (retryDelay != nil) {
+            secondsToWait = std::max(retryDelay.doubleValue, secondsToWait);
+        }
     } else if (retryDelay != nil) {
         // The device responded but is currently busy. Keep backing off, so a
         // device that stays busy or fails next is not retried at the minimum

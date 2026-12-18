@@ -8976,6 +8976,12 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self _checkReattemptAfterResetsWithRetryDelays:@[ [NSNull null], @(3) ] expectedReattemptSeconds:3];
 }
 
+- (void)test009_FirstBusyResetWaitsForServerProvidedDelay
+{
+    // The first failure is a Busy reply asking for 3 s, longer than the 1 s minimum wait.
+    [self _checkReattemptAfterResetsWithRetryDelays:@[ @(3) ] expectedReattemptSeconds:3];
+}
+
 @end
 
 @interface MTRDeviceEncoderTests : XCTestCase
