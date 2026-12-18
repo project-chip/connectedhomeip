@@ -29,8 +29,8 @@ class IdentifyDelegateImpl : public IdentifyDelegate
 public:
     void OnIdentifyStart(IdentifyCluster & cluster) override { ChipLogProgress(Zcl, "OnIdentifyStart"); }
     void OnIdentifyStop(IdentifyCluster & cluster) override { ChipLogProgress(Zcl, "OnIdentifyStop"); }
-    void OnTriggerEffect(IdentifyCluster & cluster) override {}
-    bool IsTriggerEffectEnabled() const override { return false; }
+    void OnTriggerEffect(IdentifyCluster & cluster) override { ChipLogProgress(Zcl, "OnTriggerEffect"); }
+    bool IsTriggerEffectEnabled() const override { return true; }
 };
 
 // Common interface to get the Identify endpoint ID.
