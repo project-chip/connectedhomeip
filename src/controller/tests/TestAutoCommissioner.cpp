@@ -27,6 +27,7 @@
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <memory>
 #include <optional>
 
@@ -999,9 +1000,10 @@ TEST_F(AutoCommissionerTest, SetCommissioningParametersCopiesSpans)
     EXPECT_NE(storedParams.GetCountryCode().Value().data(), sourceCountryCode.data());
     EXPECT_TRUE(storedParams.GetCountryCode().Value().data_equal(sourceCountryCode));
 
-    ASSERT_TRUE(storedParams.GetFabricLabel().has_value());
-    EXPECT_NE(storedParams.GetFabricLabel()->data(), sourceFabricLabel.data());
-    EXPECT_TRUE(storedParams.GetFabricLabel()->data_equal(sourceFabricLabel));
+    std::optional<CharSpan> fabricLabel = storedParams.GetFabricLabel();
+    ASSERT_TRUE(fabricLabel.has_value());
+    EXPECT_NE(fabricLabel->data(), sourceFabricLabel.data());
+    EXPECT_TRUE(fabricLabel->data_equal(sourceFabricLabel));
 }
 
 // ---------------------------------------------------------------------------

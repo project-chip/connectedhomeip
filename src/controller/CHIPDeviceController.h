@@ -1024,7 +1024,7 @@ private:
     OnOperationalCertificateAddResponse(void * context,
                                         const app::Clusters::OperationalCredentials::Commands::NOCResponse::DecodableType & data);
 
-    /* Callbacks for UpdateFabricLabel; a rejected label does not fail commissioning */
+    /* Callbacks for UpdateFabricLabel; a label that is rejected or not sent does not fail commissioning */
     static void
     OnUpdateFabricLabelResponse(void * context,
                                 const app::Clusters::OperationalCredentials::Commands::NOCResponse::DecodableType & data);

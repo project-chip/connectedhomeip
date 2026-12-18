@@ -4268,9 +4268,9 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
                                                   kRootEndpointId, timeout);
         if (err != CHIP_NO_ERROR)
         {
-            // We won't get any async callbacks here, so just complete our stage.
+            // We won't get any async callbacks here. The label is best effort, so a failed send does not fail commissioning.
             ChipLogError(Controller, "Failed to send UpdateFabricLabel command: %" CHIP_ERROR_FORMAT, err.Format());
-            CommissioningStageComplete(err);
+            CommissioningStageComplete(CHIP_NO_ERROR);
             return;
         }
         break;

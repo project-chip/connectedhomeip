@@ -267,7 +267,7 @@ public:
     Optional<CharSpan> GetCountryCode() const { return mCountryCode; }
 
     // The label to set on the new fabric with UpdateFabricLabel right after AddNOC. Commissioning skips that
-    // step when no label is set, and does not fail if the device rejects the label (e.g. LabelConflict).
+    // step when no label is set, and does not fail if the label is not sent or the device rejects it (e.g. LabelConflict).
     std::optional<CharSpan> GetFabricLabel() const { return mFabricLabel; }
 
     Optional<TermsAndConditionsAcknowledgement> GetTermsAndConditionsAcknowledgement() const

@@ -27,6 +27,8 @@
 #include <controller/DevicePairingDelegate.h>
 #include <controller/tests/DeviceCommissionerTestAccess.h>
 #include <lib/core/StringBuilderAdapters.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
+#include <transport/GroupSession.h>
 
 #include <clusters/OperationalCredentials/Commands.h>
 
@@ -51,6 +53,16 @@ protected:
     bool IsSecureConnected() const override { return false; }
 };
 
+// Hands out a group session, which InvokeCommandRequest refuses before sending anything.
+class UnsendableDeviceProxy : public FakeDeviceProxy
+{
+public:
+    chip::Optional<SessionHandle> GetSecureSession() const override { return MakeOptional<SessionHandle>(mGroupSession); }
+
+private:
+    mutable Transport::IncomingGroupSession mGroupSession{ 1, 1, kTestNodeId };
+};
+
 // The commissioning delegate is left unset, so the flow stops after the pairing delegate sees the stage outcome.
 class MockPairingDelegate : public DevicePairingDelegate
 {
@@ -70,7 +82,7 @@ public:
 class TestUpdateFabricLabelResponses : public ::testing::Test
 {
 public:
-    static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
+    static void SetUpTestSuite() { ASSERT_SUCCESS(chip::Platform::MemoryInit()); }
     static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 
 protected:
@@ -85,10 +97,11 @@ protected:
     {
         ASSERT_EQ(mDelegate.mStatusUpdateCount, 1);
         EXPECT_EQ(mDelegate.mLastStageCompleted, CommissioningStage::kUpdateFabricLabel);
-        EXPECT_EQ(mDelegate.mLastError, CHIP_NO_ERROR);
+        EXPECT_SUCCESS(mDelegate.mLastError);
     }
 
     FakeDeviceProxy mDevice;
+    UnsendableDeviceProxy mUnsendableDevice;
     MockPairingDelegate mDelegate;
     DeviceCommissioner mCommissioner{};
     DeviceCommissionerTestAccess mAccess{ &mCommissioner };
@@ -113,6 +126,15 @@ TEST_F(TestUpdateFabricLabelResponses, LabelConflictDoesNotFailCommissioning)
 TEST_F(TestUpdateFabricLabelResponses, FailureDoesNotFailCommissioning)
 {
     DeviceCommissionerTestAccess::OnUpdateFabricLabelFailure(&mCommissioner, CHIP_IM_GLOBAL_STATUS(InvalidCommand));
+    ExpectStageSucceeded();
+}
+
+TEST_F(TestUpdateFabricLabelResponses, SendFailureDoesNotFailCommissioning)
+{
+    CommissioningParameters params;
+    params.SetFabricLabel("label"_span);
+    mCommissioner.PerformCommissioningStep(&mUnsendableDevice, CommissioningStage::kUpdateFabricLabel, params, nullptr,
+                                           kRootEndpointId, NullOptional);
     ExpectStageSucceeded();
 }
 
