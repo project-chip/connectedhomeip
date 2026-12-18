@@ -852,7 +852,7 @@ exit 0
             self.assertTrue(build_lines[1].startswith("docker|build "))
             self.assertIn("--cache-from ghcr.io/project-chip/test-img:2", build_lines[1])
 
-    def test_cirque_workflow_triggers_and_podman_gating(self):
+    def test_cirque_workflow_triggers_and_runtime_config(self):
         workflow_path = REPO_ROOT / ".github" / "workflows" / "cirque.yaml"
         content = workflow_path.read_text(encoding="utf-8")
         try:
@@ -870,15 +870,44 @@ exit 0
             self.assertIn("master", branches)
             self.assertIn("v*-branch", branches)
 
-            podman_job = workflow["jobs"]["cirque_podman"]
-            podman_if = podman_job.get("if", "")
-            self.assertIn("github.event_name == 'workflow_dispatch'", podman_if)
-            self.assertIn("github.event_name == 'push'", podman_if)
-            self.assertIn("github.ref == 'refs/heads/master'", podman_if)
+            jobs = workflow["jobs"]
+            self.assertNotIn("cirque_podman", jobs)
+
+            cirque_env = jobs["cirque"].get("env", {})
+            self.assertEqual(
+                cirque_env.get("CIRQUE_CONTAINER_RUNTIME"), "podman"
+            )
+            self.assertEqual(cirque_env.get("CONTAINER_CLI"), "podman")
+
+            android_steps = {
+                step.get("name"): step.get("run", "")
+                for step in jobs["cirque_android"].get("steps", [])
+                if isinstance(step, dict)
+            }
+            for step_name in ("Cirque Bootstrap", "Run Tests"):
+                step_run = android_steps.get(step_name, "")
+                self.assertIn("CIRQUE_CONTAINER_RUNTIME=docker", step_run)
+                self.assertIn("CONTAINER_CLI=docker", step_run)
         else:
             self.assertNotIn("\n    pull_request:\n", content)
             self.assertIn("\n    workflow_dispatch:\n", content)
-            self.assertIn("github.ref == 'refs/heads/master'", content)
+            self.assertIn("\n            - master\n", content)
+            self.assertIn("\n            - 'v*-branch'\n", content)
+            self.assertNotIn("\n    cirque_podman:\n", content)
+
+            cirque_section = content.split("\n    cirque:\n", 1)[1].split(
+                "\n    cirque_android_apks:\n", 1
+            )[0]
+            self.assertIn("CIRQUE_CONTAINER_RUNTIME: podman", cirque_section)
+            self.assertIn("CONTAINER_CLI: podman", cirque_section)
+
+            android_section = content.split("\n    cirque_android:\n", 1)[1]
+            self.assertGreaterEqual(
+                android_section.count("CIRQUE_CONTAINER_RUNTIME=docker"), 2
+            )
+            self.assertGreaterEqual(
+                android_section.count("CONTAINER_CLI=docker"), 2
+            )
 
 
 if __name__ == "__main__":
