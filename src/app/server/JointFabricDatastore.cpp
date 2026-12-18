@@ -1753,6 +1753,18 @@ JointFabricDatastore::AddGroupKeySetEntry(
     return CHIP_NO_ERROR;
 }
 
+bool JointFabricDatastore::IsAdministratorSubject(const Access::SubjectDescriptor & subject) const
+{
+    VerifyOrReturnValue(mAnchorFabricIndex != kUndefinedFabricIndex && subject.fabricIndex == mAnchorFabricIndex, false);
+    VerifyOrReturnValue(subject.authMode == Access::AuthMode::kCase, false);
+
+    auto adminGroup = std::find_if(mGroupInformationEntries.begin(), mGroupInformationEntries.end(),
+                                   [](const auto & group) { return group.groupCAT.ValueOr(0) == kAdminCATIdentifier; });
+    VerifyOrReturnValue(adminGroup != mGroupInformationEntries.end() && !adminGroup->groupCATVersion.IsNull(), false);
+
+    return subject.cats.CheckSubjectAgainstCATs(NodeIdFromCASEAuthTag(GetAdminCATWithVersion(adminGroup->groupCATVersion.Value())));
+}
+
 bool JointFabricDatastore::IsGroupKeySetEntryPresent(uint16_t groupKeySetId)
 {
     for (auto & entry : mGroupKeySetList)

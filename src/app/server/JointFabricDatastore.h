@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <access/SubjectDescriptor.h>
 #include <algorithm>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/data-model-provider/MetadataTypes.h>
@@ -480,6 +481,14 @@ public:
      */
     void SetAnchorFabricIndex(FabricIndex anchorFabricIndex) { mAnchorFabricIndex = anchorFabricIndex; }
     FabricIndex GetAnchorFabricIndex() const { return mAnchorFabricIndex; }
+
+    /**
+     * True if `subject` may read or invoke the Joint Fabric Datastore cluster: a CASE session on the anchor fabric whose NOC
+     * carries the Administrator CAT at a version at or above the Administrator group's GroupCATVersion. Raising that version
+     * revokes access for NOCs issued at a lower version (Matter Core 12.2.4.1). False before the anchor fabric and the
+     * Administrator group exist.
+     */
+    bool IsAdministratorSubject(const Access::SubjectDescriptor & subject) const;
 
     /**
      * Runs when a fabric is removed from the node's FabricTable. If the removed fabric is the anchor fabric, the entire datastore
