@@ -17,14 +17,37 @@
 
 #include <app/clusters/content-launch-server/ContentLaunchCluster.h>
 
+#include <app/CommandResponseHelper.h>
+#include <app/data-model/Decode.h>
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/ContentLauncher/Attributes.h>
+#include <clusters/ContentLauncher/Commands.h>
 #include <clusters/ContentLauncher/Metadata.h>
+#include <lib/support/logging/CHIPLogging.h>
 
 namespace chip::app::Clusters {
 
 using namespace ContentLauncher;
 using Protocols::InteractionModel::Status;
+
+namespace {
+
+/// A delegate that returns without answering leaves the command without a response. The cluster
+/// then answers Failure itself; otherwise the framework adds the status matching the delegate answer.
+template <typename ResponseType>
+std::optional<DataModel::ActionReturnStatus> StatusForUnansweredCommand(const CommandResponseHelper<ResponseType> & responder,
+                                                                        const ConcreteCommandPath & path)
+{
+    if (responder.HasSentResponse())
+    {
+        return std::nullopt;
+    }
+    ChipLogError(Zcl, "ContentLauncher: command " ChipLogFormatMEI " on endpoint %u was not answered by the delegate",
+                 ChipLogValueMEI(path.mCommandId), static_cast<unsigned>(path.mEndpointId));
+    return Status::Failure;
+}
+
+} // namespace
 
 ContentLaunchCluster::ContentLaunchCluster(EndpointId endpointId, ContentLauncher::Delegate & delegate) :
     DefaultServerCluster({ endpointId, ContentLauncher::Id }), mDelegate(delegate)
@@ -66,6 +89,89 @@ CHIP_ERROR ContentLaunchCluster::Attributes(const ConcreteClusterPath & path,
 
     AttributeListBuilder listBuilder(builder);
     return listBuilder.Append(Span(Attributes::kMandatoryMetadata), Span(optionalAttributes));
+}
+
+std::optional<DataModel::ActionReturnStatus> ContentLaunchCluster::InvokeCommand(const DataModel::InvokeRequest & request,
+                                                                                 TLV::TLVReader & input_arguments,
+                                                                                 CommandHandler * handler)
+{
+    switch (request.path.mCommandId)
+    {
+    case Commands::LaunchContent::Id: {
+        Commands::LaunchContent::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+
+        CommandResponseHelper<Commands::LauncherResponse::Type> responder(handler, request.path);
+        // An absent UseCurrentContext is treated as false.
+        mDelegate.HandleLaunchContent(responder, data.search.parameterList, data.autoPlay, data.data.ValueOr(CharSpan()),
+                                      data.playbackPreferences, data.useCurrentContext.ValueOr(false));
+        return StatusForUnansweredCommand(responder, request.path);
+    }
+    case Commands::LaunchURL::Id: {
+        Commands::LaunchURL::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+
+        CommandResponseHelper<Commands::LauncherResponse::Type> responder(handler, request.path);
+        mDelegate.HandleLaunchUrlRequest(responder, data);
+        return StatusForUnansweredCommand(responder, request.path);
+    }
+    case Commands::ContentReplicationRequest::Id: {
+        CommandResponseHelper<Commands::ContentReplicationResponse::Type> responder(handler, request.path);
+        mDelegate.HandleContentReplicationRequest(responder);
+        return StatusForUnansweredCommand(responder, request.path);
+    }
+    case Commands::PlayPreset::Id: {
+        Commands::PlayPreset::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+
+        // The delegate adds the status for this command itself.
+        mDelegate.HandlePlayPreset(handler, request.path, data.presetID);
+        return std::nullopt;
+    }
+    default:
+        return Status::UnsupportedCommand;
+    }
+}
+
+CHIP_ERROR ContentLaunchCluster::AcceptedCommands(const ConcreteClusterPath & path,
+                                                  ReadOnlyBufferBuilder<DataModel::AcceptedCommandEntry> & builder)
+{
+    const BitFlags<Feature> features = Features();
+
+    ReturnErrorOnFailure(builder.EnsureAppendCapacity(4));
+    if (features.Has(Feature::kContentSearch))
+    {
+        ReturnErrorOnFailure(builder.Append(Commands::LaunchContent::kMetadataEntry));
+    }
+    if (features.Has(Feature::kURLPlayback))
+    {
+        ReturnErrorOnFailure(builder.Append(Commands::LaunchURL::kMetadataEntry));
+    }
+    if (features.Has(Feature::kContentReplication))
+    {
+        ReturnErrorOnFailure(builder.Append(Commands::ContentReplicationRequest::kMetadataEntry));
+    }
+    if (features.Has(Feature::kPresets))
+    {
+        ReturnErrorOnFailure(builder.Append(Commands::PlayPreset::kMetadataEntry));
+    }
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR ContentLaunchCluster::GeneratedCommands(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<CommandId> & builder)
+{
+    const BitFlags<Feature> features = Features();
+
+    ReturnErrorOnFailure(builder.EnsureAppendCapacity(2));
+    if (features.HasAny(Feature::kContentSearch, Feature::kURLPlayback))
+    {
+        ReturnErrorOnFailure(builder.Append(Commands::LauncherResponse::Id));
+    }
+    if (features.Has(Feature::kContentReplication))
+    {
+        ReturnErrorOnFailure(builder.Append(Commands::ContentReplicationResponse::Id));
+    }
+    return CHIP_NO_ERROR;
 }
 
 } // namespace chip::app::Clusters
