@@ -582,8 +582,8 @@ TEST_F(TestWebRTCTransportProviderCluster, TestWebRTCSessionStorageMoveOps)
     const uint16_t * const originalAudioData = original.audioStreams.Value().data();
 
     WebRTCSessionStorage moveConstructed(std::move(original));
-    EXPECT_FALSE(original.videoStreams.HasValue());
-    EXPECT_FALSE(original.audioStreams.HasValue());
+    EXPECT_FALSE(original.videoStreams.HasValue()); // NOLINT(bugprone-use-after-move)
+    EXPECT_FALSE(original.audioStreams.HasValue()); // NOLINT(bugprone-use-after-move)
     ASSERT_TRUE(moveConstructed.videoStreams.HasValue());
     ASSERT_TRUE(moveConstructed.audioStreams.HasValue());
     EXPECT_EQ(moveConstructed.id, 42u);
@@ -598,8 +598,8 @@ TEST_F(TestWebRTCTransportProviderCluster, TestWebRTCSessionStorageMoveOps)
     otherRaw.id = 99;
     WebRTCSessionStorage moveAssigned(otherRaw);
     moveAssigned = std::move(moveConstructed);
-    EXPECT_FALSE(moveConstructed.videoStreams.HasValue());
-    EXPECT_FALSE(moveConstructed.audioStreams.HasValue());
+    EXPECT_FALSE(moveConstructed.videoStreams.HasValue()); // NOLINT(bugprone-use-after-move)
+    EXPECT_FALSE(moveConstructed.audioStreams.HasValue()); // NOLINT(bugprone-use-after-move)
     ASSERT_TRUE(moveAssigned.videoStreams.HasValue());
     ASSERT_TRUE(moveAssigned.audioStreams.HasValue());
     EXPECT_EQ(moveAssigned.id, 42u);
