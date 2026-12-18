@@ -2108,6 +2108,19 @@ exit:
     }
 }
 
+void DeviceCommissioner::OnUpdateFabricLabelResponse(void * context,
+                                                     const OperationalCredentials::Commands::NOCResponse::DecodableType & data)
+{
+    ChipLogProgress(Controller, "Device returned status %d on UpdateFabricLabel", to_underlying(data.statusCode));
+    static_cast<DeviceCommissioner *>(context)->CommissioningStageComplete(CHIP_NO_ERROR);
+}
+
+void DeviceCommissioner::OnUpdateFabricLabelFailure(void * context, CHIP_ERROR error)
+{
+    ChipLogError(Controller, "UpdateFabricLabel failed: %" CHIP_ERROR_FORMAT, error.Format());
+    static_cast<DeviceCommissioner *>(context)->CommissioningStageComplete(CHIP_NO_ERROR);
+}
+
 CHIP_ERROR DeviceCommissioner::SendTrustedRootCertificate(DeviceProxy * device, const ByteSpan & rcac,
                                                           Optional<System::Clock::Timeout> timeout)
 {
@@ -4238,6 +4251,26 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
             // We won't get any async callbacks here, so just complete our stage.
             ChipLogError(Controller, "Error installing operational certificate with AddNOC: %" CHIP_ERROR_FORMAT, err.Format());
             CommissioningStageComplete(err);
+            return;
+        }
+        break;
+    }
+    case CommissioningStage::kUpdateFabricLabel: {
+        if (!params.GetFabricLabel().has_value())
+        {
+            ChipLogError(Controller, "UpdateFabricLabel stage called with no fabric label");
+            CommissioningStageComplete(CHIP_ERROR_INVALID_ARGUMENT);
+            return;
+        }
+        OperationalCredentials::Commands::UpdateFabricLabel::Type request;
+        request.label  = *params.GetFabricLabel();
+        CHIP_ERROR err = SendCommissioningCommand(proxy, request, OnUpdateFabricLabelResponse, OnUpdateFabricLabelFailure,
+                                                  kRootEndpointId, timeout);
+        if (err != CHIP_NO_ERROR)
+        {
+            // We won't get any async callbacks here. The label is best effort, so a failed send does not fail commissioning.
+            ChipLogError(Controller, "Failed to send UpdateFabricLabel command: %" CHIP_ERROR_FORMAT, err.Format());
+            CommissioningStageComplete(CHIP_NO_ERROR);
             return;
         }
         break;

@@ -148,6 +148,18 @@ public:
         Controller::DeviceCommissioner::OnNetworkConfigResponse(commissioner, data);
     }
 
+    static void
+    OnUpdateFabricLabelResponse(Controller::DeviceCommissioner * commissioner,
+                                const app::Clusters::OperationalCredentials::Commands::NOCResponse::DecodableType & data)
+    {
+        Controller::DeviceCommissioner::OnUpdateFabricLabelResponse(commissioner, data);
+    }
+
+    static void OnUpdateFabricLabelFailure(Controller::DeviceCommissioner * commissioner, CHIP_ERROR error)
+    {
+        Controller::DeviceCommissioner::OnUpdateFabricLabelFailure(commissioner, error);
+    }
+
 private:
     Controller::DeviceCommissioner * mCommissioner = nullptr;
 };
