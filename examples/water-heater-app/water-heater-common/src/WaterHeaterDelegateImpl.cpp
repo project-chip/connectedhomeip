@@ -106,6 +106,11 @@ void WaterHeaterManagementDelegate::SetHeatDemand(BitMask<WaterHeaterHeatSourceB
         mHeatDemand = heatDemand;
 
         MatterReportingAttributeChangeCallback(mEndpointId, WaterHeaterManagement::Id, Attributes::HeatDemand::Id);
+
+        if (mpWaterTemperatureObserver != nullptr)
+        {
+            mpWaterTemperatureObserver->OnHeatDemandChanged(mHeatDemand.Raw() != 0);
+        }
     }
 }
 
@@ -461,6 +466,8 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
     {
         // If running a boost command with the oneShot parameter and turning heat off, then must have
         // reached the boost command target temperature -> that's the boost command complete.
+        Status boostCancelledStatus = Status::Success;
+
         if (mBoostState == BoostStateEnum::kActive && mBoostOneShot.HasValue() && mBoostOneShot.Value())
         {
             SetBoostState(BoostStateEnum::kInactive);
@@ -469,7 +476,7 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
 
             mBoostEmergencyBoost.ClearValue();
 
-            status = mpWaterHeaterManufacturer->BoostCommandCancelled();
+            boostCancelledStatus = mpWaterHeaterManufacturer->BoostCommandCancelled();
 
             CHIP_ERROR err = GenerateBoostEndedEvent();
             if (err != CHIP_NO_ERROR)
@@ -478,19 +485,28 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
                              err.Format());
             }
 
-            VerifyOrReturnError(status == Status::Success, status);
-
-            // The boost is over, so the heating is now governed by the mode and the target temperature again. The boost
+            // In Manual mode the heating is governed by the target temperature again once the boost is over, and the boost
             // target being reached says nothing about the target temperature, so decide again before turning the heating off.
-            HeatingOp heatingOpAfterBoost = HeatingOp::LeaveHeatingUnchanged;
+            if (boostCancelledStatus == Status::Success && WaterHeaterMode::Instance() != nullptr &&
+                WaterHeaterMode::Instance()->GetCurrentMode() == WaterHeaterMode::kModeManual)
+            {
+                HeatingOp heatingOpAfterBoost = HeatingOp::LeaveHeatingUnchanged;
 
-            status = DetermineIfChangingHeatingState(heatingOpAfterBoost);
-            VerifyOrReturnError(status == Status::Success, status);
-            VerifyOrReturnValue(heatingOpAfterBoost == HeatingOp::TurnHeatingOff, Status::Success);
+                if (DetermineIfChangingHeatingState(heatingOpAfterBoost) == Status::Success &&
+                    heatingOpAfterBoost != HeatingOp::TurnHeatingOff)
+                {
+                    return Status::Success;
+                }
+            }
         }
 
         // Turn the heating off
         status = mpWaterHeaterManufacturer->TurnHeatingOff();
+
+        if (boostCancelledStatus != Status::Success)
+        {
+            return boostCancelledStatus;
+        }
     }
 
     return status;
@@ -559,6 +575,8 @@ Status WaterHeaterManagementDelegate::SetWaterHeaterMode(uint8_t modeValue)
         ChipLogError(AppServer, "SetWaterHeaterMode updateMode failed 0x%02x", to_underlying(status));
         return status;
     }
+
+    WaterHeaterMode::NotifyModeChanged(modeValue);
 
     return ChangeHeatingIfNecessary();
 }

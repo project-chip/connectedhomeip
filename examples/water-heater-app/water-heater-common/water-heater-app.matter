@@ -3163,6 +3163,7 @@ endpoint 1 {
     callback attribute occupiedHeatingSetpoint default = 6000;
     callback attribute controlSequenceOfOperation default = 2;
     callback attribute systemMode;
+    callback attribute thermostatRunningState;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;

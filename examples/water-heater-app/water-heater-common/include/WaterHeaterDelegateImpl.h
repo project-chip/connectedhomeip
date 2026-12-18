@@ -38,8 +38,9 @@ enum HeatingOp
 };
 
 /**
- * @brief Notified when the tank water temperature or the target water temperature changes, so that the
- *        clusters exposing them (e.g. Thermostat LocalTemperature and OccupiedHeatingSetpoint) can report it.
+ * @brief Notified when the tank water temperature or the target water temperature or the heat demand
+ *        changes, so that the clusters exposing them (e.g. Thermostat LocalTemperature, OccupiedHeatingSetpoint and
+ *        ThermostatRunningState) can report it.
  */
 class WaterTemperatureObserver
 {
@@ -48,6 +49,7 @@ public:
 
     virtual void OnWaterTemperatureChanged(int16_t waterTemperature)             = 0;
     virtual void OnTargetWaterTemperatureChanged(int16_t targetWaterTemperature) = 0;
+    virtual void OnHeatDemandChanged(bool heating)                               = 0;
 };
 
 // This is an application level delegate to handle operational state commands according to the specific business logic.
@@ -168,6 +170,8 @@ public:
      * @param waterTemperature  The water temperature in 100th's Celsius
      */
     void SetWaterTemperature(int16_t waterTemperature);
+
+    int16_t GetWaterTemperature() const { return mWaterTemperature; }
 
     /**
      * @brief Set the target water temperature of the tank
