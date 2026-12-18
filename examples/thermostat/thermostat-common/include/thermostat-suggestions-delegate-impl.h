@@ -28,6 +28,8 @@
 #include <app/clusters/thermostat-server/ThermostatDelegate.h>
 #include <app/clusters/thermostat-server/ThermostatSuggestionStructWithOwnedMembers.h>
 
+#include <optional>
+
 namespace chip {
 namespace app {
 namespace Clusters {
@@ -82,9 +84,15 @@ private:
      */
     void ReEvaluateCurrentSuggestion(System::Clock::Seconds32 currentMatterEpochTimestamp);
 
-    CHIP_ERROR StartExpirationTimer(System::Clock::Seconds32 timeout);
+    /**
+     * @brief Returns the earliest EffectiveTime or ExpirationTime of any suggestion that is later than
+     * currentMatterEpochTimestamp, or std::nullopt if there is none. The current suggestion must be re-evaluated at that time.
+     */
+    std::optional<System::Clock::Seconds32> GetNextReEvaluationTime(System::Clock::Seconds32 currentMatterEpochTimestamp);
+
+    CHIP_ERROR StartReEvaluationTimer(System::Clock::Seconds32 timeout);
     static void TimerExpiredCallback(System::Layer * systemLayer, void * appState);
-    void CancelExpirationTimer();
+    void CancelReEvaluationTimer();
     CHIP_ERROR SetThermostatSuggestionNotFollowingReason(
         const DataModel::Nullable<ThermostatSuggestionNotFollowingReasonBitmap> & thermostatSuggestionNotFollowingReason);
     void SetCurrentThermostatSuggestion(size_t index);
@@ -99,7 +107,7 @@ private:
     size_t mIndexOfCurrentSuggestion;
     DataModel::Nullable<ThermostatSuggestionNotFollowingReasonBitmap> mThermostatSuggestionNotFollowingReason;
 
-    bool mIsExpirationTimerRunning = false;
+    bool mIsReEvaluationTimerRunning = false;
 };
 
 } // namespace Thermostat

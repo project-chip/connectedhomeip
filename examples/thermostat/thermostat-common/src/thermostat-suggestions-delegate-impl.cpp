@@ -44,7 +44,7 @@ ThermostatSuggestionsDelegate::ThermostatSuggestionsDelegate(EndpointId endpoint
 
 ThermostatSuggestionsDelegate::~ThermostatSuggestionsDelegate()
 {
-    CancelExpirationTimer();
+    CancelReEvaluationTimer();
 }
 
 uint8_t ThermostatSuggestionsDelegate::GetMaxThermostatSuggestions()
@@ -143,7 +143,7 @@ CHIP_ERROR ThermostatSuggestionsDelegate::RemoveFromThermostatSuggestionsList(si
     }
     if (indexToRemove == mIndexOfCurrentSuggestion)
     {
-        CancelExpirationTimer();
+        CancelReEvaluationTimer();
         SetCurrentThermostatSuggestion(GetMaxThermostatSuggestions());
     }
     else if (mIndexOfCurrentSuggestion < mNextFreeIndexInThermostatSuggestionsList && indexToRemove < mIndexOfCurrentSuggestion)
@@ -197,15 +197,14 @@ CHIP_ERROR ThermostatSuggestionsDelegate::GetUniqueID(uint8_t & uniqueID)
 }
 
 /**
- * @brief Starts a timer to wait for the expiration of the current thermostat suggestion.
+ * @brief Starts a timer to re-evaluate the current thermostat suggestion.
  *
  * @param[in] timeout The timeout in seconds.
  */
-CHIP_ERROR ThermostatSuggestionsDelegate::StartExpirationTimer(Seconds32 timeout)
+CHIP_ERROR ThermostatSuggestionsDelegate::StartReEvaluationTimer(Seconds32 timeout)
 {
-    ChipLogProgress(Zcl, "Starting timer to wait for %" PRIu32 "seconds for the current thermostat suggestion to expire",
-                    timeout.count());
-    mIsExpirationTimerRunning = true;
+    ChipLogProgress(Zcl, "Starting timer to re-evaluate the current thermostat suggestion in %" PRIu32 " seconds", timeout.count());
+    mIsReEvaluationTimerRunning = true;
     return DeviceLayer::SystemLayer().StartTimer(std::chrono::duration_cast<Milliseconds32>(timeout), TimerExpiredCallback,
                                                  static_cast<void *>(this));
 }
@@ -253,13 +252,13 @@ void ThermostatSuggestionsDelegate::RemoveExpiredSuggestions(Seconds32 currentMa
     }
 }
 
-void ThermostatSuggestionsDelegate::CancelExpirationTimer()
+void ThermostatSuggestionsDelegate::CancelReEvaluationTimer()
 {
-    if (mIsExpirationTimerRunning)
+    if (mIsReEvaluationTimerRunning)
     {
-        ChipLogProgress(Zcl, "Cancelling expiration timer for the current thermostat suggestion");
+        ChipLogProgress(Zcl, "Cancelling the timer to re-evaluate the current thermostat suggestion");
         DeviceLayer::SystemLayer().CancelTimer(TimerExpiredCallback, static_cast<void *>(this));
-        mIsExpirationTimerRunning = false;
+        mIsReEvaluationTimerRunning = false;
     }
 }
 
@@ -279,7 +278,7 @@ CHIP_ERROR ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion()
 
 void ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion(Seconds32 currentMatterEpochTimestamp)
 {
-    CancelExpirationTimer();
+    CancelReEvaluationTimer();
 
     // For the reference thermostat app, we will always choose a suggestion with the earliest effective time.
     SetCurrentThermostatSuggestion(GetThermostatSuggestionIndexWithEarliestEffectiveTime(currentMatterEpochTimestamp));
@@ -296,14 +295,30 @@ void ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion(Seconds32 curren
         // ThermostatSuggestionNotFollowingReason to null.
         TEMPORARY_RETURN_IGNORED mPresetsDelegate.SetActivePresetHandle(currentThermostatSuggestion.GetPresetHandle());
         TEMPORARY_RETURN_IGNORED SetThermostatSuggestionNotFollowingReason(DataModel::NullNullable);
+    }
 
-        // Start a timer from the timestamp in currentMatterEpochTimestamp to the timestamp in the expiration time.
-        if (currentThermostatSuggestion.GetExpirationTime() > currentMatterEpochTimestamp)
+    std::optional<Seconds32> nextReEvaluationTime = GetNextReEvaluationTime(currentMatterEpochTimestamp);
+    if (nextReEvaluationTime.has_value())
+    {
+        TEMPORARY_RETURN_IGNORED StartReEvaluationTimer(*nextReEvaluationTime - currentMatterEpochTimestamp);
+    }
+}
+
+std::optional<Seconds32> ThermostatSuggestionsDelegate::GetNextReEvaluationTime(Seconds32 currentMatterEpochTimestamp)
+{
+    std::optional<Seconds32> nextReEvaluationTime;
+
+    for (auto & suggestion : Span(mThermostatSuggestions, mNextFreeIndexInThermostatSuggestionsList))
+    {
+        for (Seconds32 time : { suggestion.GetEffectiveTime(), suggestion.GetExpirationTime() })
         {
-            TEMPORARY_RETURN_IGNORED StartExpirationTimer(currentThermostatSuggestion.GetExpirationTime() -
-                                                          currentMatterEpochTimestamp);
+            if (time > currentMatterEpochTimestamp && (!nextReEvaluationTime.has_value() || time < *nextReEvaluationTime))
+            {
+                nextReEvaluationTime = time;
+            }
         }
     }
+    return nextReEvaluationTime;
 }
 
 size_t ThermostatSuggestionsDelegate::GetThermostatSuggestionIndexWithEarliestEffectiveTime(Seconds32 currentMatterEpochTimestamp)
