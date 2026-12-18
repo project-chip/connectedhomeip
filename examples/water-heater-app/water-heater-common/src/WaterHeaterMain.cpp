@@ -25,6 +25,7 @@
 #include <app/server-cluster/ServerClusterContext.h>
 #include <app/server/Server.h>
 #include <lib/support/logging/CHIPLogging.h>
+#include <platform/CHIPDeviceLayer.h>
 
 #include <DeviceEnergyManagementDelegateImpl.h>
 #include <DeviceEnergyManagementManager.h>
@@ -277,6 +278,14 @@ public:
             mLastHeatingMode = mode;
         }
         VerifyOrReturn(!mApplyingSystemMode);
+
+        // The Mode cluster stores the new mode after this notification, so the heating is re-evaluated once it has.
+        LogErrorOnFailure(DeviceLayer::SystemLayer().ScheduleLambda([] {
+            if (gWaterHeaterMgmtDelegate)
+            {
+                LogErrorOnFailure(StatusIB(gWaterHeaterMgmtDelegate->ChangeHeatingIfNecessary()).ToChipError());
+            }
+        }));
 
         Thermostat::SystemModeEnum systemMode =
             (mode == WaterHeaterMode::kModeOff) ? Thermostat::SystemModeEnum::kOff : Thermostat::SystemModeEnum::kHeat;
