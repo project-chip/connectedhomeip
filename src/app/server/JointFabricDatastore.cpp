@@ -150,7 +150,10 @@ CHIP_ERROR JointFabricDatastore::SetAdminEntryWithOwnedStorage(
     destination.friendlyName = CharSpan(storage.friendlyName.data(), storage.friendlyName.size());
 
     ReturnErrorOnFailure(storage.icac.SetLength(icac.size()));
-    memcpy(storage.icac.Bytes(), icac.data(), icac.size());
+    if (!icac.empty())
+    {
+        memcpy(storage.icac.Bytes(), icac.data(), icac.size());
+    }
     destination.icac = storage.icac.Span();
 
     return CHIP_NO_ERROR;
@@ -1866,7 +1869,10 @@ CHIP_ERROR JointFabricDatastore::UpdateAdmin(NodeId nodeId, Optional<CharSpan> f
             {
                 const auto & icacVal = icac.Value();
                 ReturnErrorOnFailure(storage.icac.SetLength(icacVal.size()));
-                memcpy(storage.icac.Bytes(), icacVal.data(), icacVal.size());
+                if (!icacVal.empty())
+                {
+                    memcpy(storage.icac.Bytes(), icacVal.data(), icacVal.size());
+                }
                 entry.icac = storage.icac.Span();
             }
             return CHIP_NO_ERROR;
@@ -1878,6 +1884,8 @@ CHIP_ERROR JointFabricDatastore::UpdateAdmin(NodeId nodeId, Optional<CharSpan> f
 
 CHIP_ERROR JointFabricDatastore::RemoveAdmin(NodeId nodeId)
 {
+    // AdminList entry 0 SHALL be the anchor.
+    VerifyOrReturnError(nodeId != mAnchorNodeId, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     for (auto it = mAdminEntries.begin(); it != mAdminEntries.end(); ++it)
     {
         if (it->nodeID == nodeId)

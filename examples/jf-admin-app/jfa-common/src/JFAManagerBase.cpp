@@ -51,6 +51,11 @@ constexpr uint8_t kJFAdminShift     = 1;
 constexpr uint8_t kJFAnchorShift    = 2;
 constexpr uint8_t kJFDatastoreShift = 3;
 
+// GroupIDs of the default Administrator and Anchor CAT groups. These groups only carry CATs, so the IDs are taken from
+// the top of the application range to stay clear of groups that admins add.
+constexpr GroupId kAdminCATGroupId  = 0xFEFF;
+constexpr GroupId kAnchorCATGroupId = 0xFEFE;
+
 constexpr chip::EndpointId kJointFabricAdminEndpointId = 1;
 
 CHIP_ERROR JFAManagerBase::Init(Server & server)
@@ -444,25 +449,50 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     LogErrorOnFailure(datastore.AddGroupKeySetEntry(defaultGroupKeySetEntry));
     LogErrorOnFailure(datastore.ForceAddNodeKeySetEntry(0, nodeId));
 
+    // JCM issues NOCs with the CAT versions in GroupList, so the groups take the versions in the anchor's own NOC.
     // ForceAddGroup bypasses the CAT restrictions, because the JFA default groups use the Admin and Anchor CATs.
-    Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType addGroupCommandData;
-    addGroupCommandData.groupID       = 0;
-    addGroupCommandData.friendlyName  = "Default JFA Group Admin"_span;
-    addGroupCommandData.groupKeySetID = 0;
-    addGroupCommandData.groupCAT      = kAdminCATIdentifier;
-    addGroupCommandData.groupCATVersion.SetNonNull(1);
-    addGroupCommandData.groupPermission = Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kAdminister;
-    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
-    addGroupCommandData.friendlyName = "Default JFA Group Anchor"_span;
-    addGroupCommandData.groupID      = 1;
-    addGroupCommandData.groupCAT     = kAnchorCATIdentifier;
-    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
+    // The anchor's AdminList entry is added last: RestoreJointFabricState only adds these entries while it is missing.
+    CATValues nocCats;
+    if (CHIP_ERROR catsErr = mServer->GetFabricTable().FetchCATs(fabricIndex, nocCats); catsErr != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "AddDefaultDatastoreEntries: FetchCATs failed: %" CHIP_ERROR_FORMAT, catsErr.Format());
+        return;
+    }
+    auto addCatGroup = [&](GroupId groupId, CharSpan friendlyName, uint16_t catIdentifier) {
+        for (CASEAuthTag cat : nocCats.values)
+        {
+            if (cat != kUndefinedCAT && GetCASEAuthTagIdentifier(cat) == catIdentifier)
+            {
+                Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType group;
+                group.groupID      = groupId;
+                group.friendlyName = friendlyName;
+                group.groupKeySetID.SetNull();
+                group.groupCAT.SetNonNull(catIdentifier);
+                group.groupCATVersion.SetNonNull(GetCASEAuthTagVersion(cat));
+                group.groupPermission = Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kAdminister;
+                LogErrorOnFailure(datastore.ForceAddGroup(group));
+                return;
+            }
+        }
+        ChipLogError(JointFabric, "AddDefaultDatastoreEntries: NOC has no CAT 0x%04X", catIdentifier);
+    };
+    addCatGroup(kAdminCATGroupId, "Default JFA Group Admin"_span, kAdminCATIdentifier);
+    addCatGroup(kAnchorCATGroupId, "Default JFA Group Anchor"_span, kAnchorCATIdentifier);
+
+    // Other administrators need the anchor's ICAC to cross-sign theirs.
+    uint8_t icacBuffer[Credentials::kMaxDERCertLength];
+    MutableByteSpan icac(icacBuffer);
+    if (CHIP_ERROR icacErr = mServer->GetFabricTable().FetchICACert(fabricIndex, icac); icacErr != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "AddDefaultDatastoreEntries: FetchICACert failed: %" CHIP_ERROR_FORMAT, icacErr.Format());
+        icac.reduce_size(0);
+    }
 
     Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
     newAdmin.nodeID       = nodeId;
     newAdmin.friendlyName = "Default JFA Admin"_span;
     newAdmin.vendorID     = vendorId;
-    newAdmin.icac         = ByteSpan(mICACBuffer, mICACBufferLen);
+    newAdmin.icac         = icac;
 
     LogErrorOnFailure(datastore.AddAdmin(newAdmin));
 }
