@@ -406,6 +406,18 @@ function cirquetest_run_test() {
     fi
     export DEVICE_LOG_DIR="$LOG_DIR/$CURRENT_TEST"/device_logs
     mkdir -p "$DEVICE_LOG_DIR"
+    # Remove stale logs, captures, keys, and visualizer outputs when LOG_DIR is
+    # reused so a failing rerun never visualizes artifacts from a prior run.
+    rm -f "$DEVICE_LOG_DIR"/*.log \
+        "$DEVICE_LOG_DIR"/*.pcap \
+        "$DEVICE_LOG_DIR/matter_session_keys.txt" \
+        "$DEVICE_LOG_DIR/thread_network_key.txt" \
+        "$DEVICE_LOG_DIR/ieee802154_keys" \
+        "$DEVICE_LOG_DIR/cirque_flow_visualization.html" \
+        "$DEVICE_LOG_DIR/cirque_flow_trace.json"
+    # Captures in a shared CIRQUE_PCAP_DIR are only staged if newer than this.
+    local test_start_marker
+    test_start_marker=$(mktemp)
     FLASK_PID=""
     FLASK_CLEANED=0
     trap '__cirquetest_on_interrupt INT' INT
@@ -415,6 +427,7 @@ function cirquetest_run_test() {
         trap - EXIT INT TERM
         exitcode=1
         __cirquetest_clean_flask 0
+        rm -f "$test_start_marker"
         echo "Test log can be found at $DEVICE_LOG_DIR"
         return 1
     fi
@@ -433,6 +446,87 @@ function cirquetest_run_test() {
     fi
     trap - EXIT INT TERM
     __cirquetest_clean_flask "$timed_out"
+
+    # CIRQUE_FLOW_VISUALIZER controls when to generate the interactive HTML
+    # flow visualization (which embeds the trace JSON; set
+    # CIRQUE_FLOW_VISUALIZER_JSON=1 to also write cirque_flow_trace.json):
+    #   on-failure|fail|failure - generate only when the test fails (default)
+    #   1|on|always             - always generate (even on passing runs)
+    #   0|off|never             - skip
+    # Failures here never change the test result.
+    local flow_plugin="$TEST_DIR/helper/matter_flow_plugin.py"
+    local flow_viz_mode="${CIRQUE_FLOW_VISUALIZER:-on-failure}"
+    local run_flow_viz=1
+    case "$flow_viz_mode" in
+        0 | off | never)
+            echo "Flow visualizer skipped (CIRQUE_FLOW_VISUALIZER=$flow_viz_mode)"
+            run_flow_viz=0
+            ;;
+        on-failure | fail | failure)
+            if ((exitcode == 0)); then
+                echo "Flow visualizer skipped (test passed; CIRQUE_FLOW_VISUALIZER=$flow_viz_mode)"
+                run_flow_viz=0
+            fi
+            ;;
+        1 | on | always) ;;
+        *)
+            echo "Unknown CIRQUE_FLOW_VISUALIZER='$flow_viz_mode' (expected 0|1|on-failure); skipping" >&2
+            run_flow_viz=0
+            ;;
+    esac
+
+    # Keep PCAP captures for failing tests, or when explicitly requested via
+    # CIRQUE_FLOW_VISUALIZER=1|on|always or CIRQUE_KEEP_PASSING_PCAPS=1.
+    local keep_pcaps=1
+    if ((exitcode == 0)) && ((!run_flow_viz)) && [[ "${CIRQUE_KEEP_PASSING_PCAPS:-0}" != "1" ]]; then
+        keep_pcaps=0
+    fi
+
+    # If CIRQUE_PCAP_DIR is set to a separate (possibly shared) directory, stage
+    # this test's captures into DEVICE_LOG_DIR so flow_visualizer sees both
+    # captures and container logs. Files older than the test start belong to
+    # earlier tests and are skipped. Thread keys are already written to
+    # DEVICE_LOG_DIR by CHIPTestBase.
+    if ((keep_pcaps)) && [[ -n "${CIRQUE_PCAP_DIR:-}" && -d "$CIRQUE_PCAP_DIR" ]]; then
+        local pcap_real log_real
+        pcap_real=$(cd "$CIRQUE_PCAP_DIR" >/dev/null 2>&1 && pwd -P)
+        log_real=$(cd "$DEVICE_LOG_DIR" >/dev/null 2>&1 && pwd -P)
+        if [[ -n "$pcap_real" && "$pcap_real" != "$log_real" ]]; then
+            local f
+            for f in "$CIRQUE_PCAP_DIR"/*.pcap \
+                "$CIRQUE_PCAP_DIR/matter_session_keys.txt"; do
+                if [[ -f "$f" && "$f" -nt "$test_start_marker" ]]; then
+                    cp -f "$f" "$DEVICE_LOG_DIR/"
+                fi
+            done
+        fi
+    fi
+    rm -f "$test_start_marker"
+
+    if ((run_flow_viz)); then
+        local -a flow_viz_args=(
+            --pcap-dir "$DEVICE_LOG_DIR"
+            --output "$DEVICE_LOG_DIR/cirque_flow_visualization.html"
+            --plugin "$flow_plugin"
+            --require-non-empty
+        )
+        if [[ "${CIRQUE_FLOW_VISUALIZER_JSON:-0}" = "1" ]]; then
+            flow_viz_args+=(--json-output "$DEVICE_LOG_DIR/cirque_flow_trace.json")
+        fi
+        if PYTHONPATH="$REPO_DIR/third_party/cirque/repo${PYTHONPATH:+:$PYTHONPATH}" \
+            timeout --kill-after=15s "${CIRQUE_FLOW_VISUALIZER_TIMEOUT:-120}s" \
+            python3 -m cirque.pcap.flow_visualizer "${flow_viz_args[@]}"; then
+            echo "Flow visualizer generated at $DEVICE_LOG_DIR/cirque_flow_visualization.html"
+        else
+            rm -f "$DEVICE_LOG_DIR/cirque_flow_visualization.html" \
+                "$DEVICE_LOG_DIR/cirque_flow_trace.json"
+            echo "Flow visualizer FAILED (plugin: $flow_plugin); see stderr above" >&2
+        fi
+    fi
+    if ((!keep_pcaps)); then
+        rm -f "$DEVICE_LOG_DIR"/*.pcap
+    fi
+    chmod -R a+rX "$LOG_DIR/$CURRENT_TEST" 2>/dev/null || true
 
     # After test finished, the container is preserved and networks will not be deleted
     # when running locally, which aids debugging, while CI sets CLEANUP_DOCKER_FOR_CI=1.
@@ -472,7 +566,7 @@ function __cirquetest_run_tests() {
 
     __cirquetest_ensure_logs_readable
 
-    if [[ "$GITHUB_ACTION_RUN" = "1" ]]; then
+    if [[ "$GITHUB_ACTION_RUN" = "1" ]] && ((!test_pass)); then
         echo -e "[$BOLD_YELLOW_TEXT""INFO""$RESET_COLOR] Logs will be uploaded to artifacts."
     fi
 

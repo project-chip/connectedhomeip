@@ -41,6 +41,8 @@ REQUEST_TIMEOUT_SEC = 600
 CLEANUP_TOTAL_TIMEOUT_SEC = 25
 # Minimum time reserved within CLEANUP_TOTAL_TIMEOUT_SEC for destroy_home().
 DESTROY_HOME_TIMEOUT_SEC = 10
+# Per-command timeout cap for optional teardown exports (e.g. Thread keys).
+OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC = 15
 
 
 class _RequestDeadlineExceeded(requests.exceptions.Timeout):
@@ -133,6 +135,14 @@ class CHIPVirtualHome:
             except Exception:
                 test_ret = TestResult.SYSTEM_FAILURE
                 traceback.print_exc(file=sys.stderr)
+            # Optional exports run only after every save_device_logs() override
+            # has collected its logs, so a SIGTERM here never drops device logs.
+            log_dir = os.environ.get("DEVICE_LOG_DIR")
+            if log_dir and not terminated and self._cleanup_deadline is None:
+                try:
+                    self._save_thread_network_keys(log_dir)
+                except _TestTerminated:
+                    terminated = True
         try:
             if self._cleanup_deadline is not None:
                 destroy_timeout = max(1.0, self._cleanup_deadline - time.monotonic())
@@ -253,7 +263,8 @@ class CHIPVirtualHome:
         """Execute a device command, optionally requiring a successful exit status."""
         if stream and check:
             raise ValueError("Exit status checking requires a non-streaming command")
-        self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
+        if self.logger is not None:
+            self.logger.info("device: %s exec: %s", self.get_device_pretty_id(device_id), cmd)
         ret = requests.get(self._build_request_url('device_cmd', [self.home_id, device_id, cmd]),
                            params={'stream': stream},
                            stream=stream,
@@ -266,15 +277,19 @@ class CHIPVirtualHome:
         command_ret_code = ret_struct.get('return_code', None)
         if command_ret_code is None:
             # could be 0
-            self.logger.error("cannot get command return code")
+            if self.logger is not None:
+                self.logger.error("cannot get command return code")
             raise Exception("cannot get command return code")
-        self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
+        if self.logger is not None:
+            self.logger.info("command return code: %s", ret_struct.get('return_code', 'Unknown'))
         command_output = ret_struct.get('output', None)
         if command_output is None:
             # could be empty string
-            self.logger.error("cannot get command output")
+            if self.logger is not None:
+                self.logger.error("cannot get command output")
             raise Exception("cannot get command output")
-        self.logger.info("command output: \n%s", ret_struct.get('output', ''))
+        if self.logger is not None:
+            self.logger.info("command output: \n%s", ret_struct.get('output', ''))
         if check:
             label = check_description if check_description is not None else f"Command {cmd!r}"
             self.assertEqual(
@@ -470,6 +485,13 @@ class CHIPVirtualHome:
                 break
         return False
 
+    def _fail_assertion(self, note=None):
+        if note:
+            if self.logger is not None:
+                self.logger.error(note)
+            raise AssertionError(note)
+        raise AssertionError
+
     def assertTrue(self, exp, note=None):
         '''
         assert{True|False}
@@ -477,27 +499,19 @@ class CHIPVirtualHome:
         python unittest style functions that raise exceptions when condition not met
         '''
         if exp is not True:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def assertFalse(self, exp, note=None):
         if exp is not False:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def assertEqual(self, val1, val2, note=None):
         if val1 != val2:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def assertNotEqual(self, val1, val2, note=None):
         if val1 == val2:
-            if note:
-                self.logger.error(note)
-            raise AssertionError
+            self._fail_assertion(note)
 
     def _build_request_url(self, end_point, args=[]):
         if len(args) == 0:
@@ -555,11 +569,80 @@ class CHIPVirtualHome:
         self.ap_devices = [device for device in self.device_config.values()
                            if device['type'] == 'wifi_ap']
 
+    def _save_thread_network_keys(self, log_dir):
+        """Writes the active Thread dataset keys into this test's `log_dir`."""
+        out_dir = log_dir
+        if not out_dir or not os.path.isdir(out_dir):
+            return
+        candidates = list(getattr(self, "thread_devices", []) or [])
+        seen_ids = {d.get("id") for d in candidates if isinstance(d, dict)}
+        for dev in getattr(self, "non_ap_devices", []) or []:
+            if isinstance(dev, dict) and dev.get("id") not in seen_ids:
+                cap = dev.get("capability")
+                if dev.get("type") == "ThreadBorderRouter" or (
+                    isinstance(cap, Mapping) and cap.get("Thread") is not None
+                ):
+                    candidates.append(dev)
+                    seen_ids.add(dev.get("id"))
+        if not candidates:
+            return
+        candidates.sort(key=lambda d: 0 if isinstance(d, dict) and d.get("type") == "ThreadBorderRouter" else 1)
+        try:
+            from cirque.pcap.thread_keys import parse_ot_ctl_output, write_thread_key_files
+        except ImportError:
+            return
+
+        parsed = {}
+        for dev in candidates:
+            dev_id = dev.get("id") if isinstance(dev, dict) else None
+            if not dev_id:
+                continue
+            try:
+                res = self.execute_device_cmd(
+                    dev_id,
+                    'sh -c "ot-ctl dataset active -x 2>/dev/null; '
+                    'ot-ctl dataset active 2>/dev/null"',
+                    timeout=OPTIONAL_CLEANUP_CMD_TIMEOUT_SEC,
+                )
+                raw_out = res.get("output", "") if isinstance(res, dict) else ""
+                info = parse_ot_ctl_output(raw_out)
+                if info.get("network_key"):
+                    parsed = info
+                    break
+            except Exception as exc:
+                if self.logger is not None:
+                    self.logger.warning(
+                        "Failed to query Thread active dataset on %s: %s",
+                        self.get_device_pretty_id(dev_id),
+                        exc,
+                    )
+                continue
+
+        if not parsed.get("network_key"):
+            if self.logger is not None:
+                self.logger.warning(
+                    "Could not query active Thread network key from any candidate device; skipping key file export"
+                )
+            return
+
+        try:
+            write_thread_key_files(
+                out_dir,
+                network_key=parsed["network_key"],
+                pan_id=parsed.get("pan_id"),
+                ext_pan_id=parsed.get("ext_pan_id", ""),
+                channel=parsed.get("channel"),
+                dataset_tlvs_hex=parsed.get("dataset_tlvs_hex", ""),
+            )
+        except (OSError, ValueError) as exc:
+            if self.logger is not None:
+                self.logger.warning("Failed to save Thread network keys: %s", exc)
+
     def save_device_logs(self, timeout=REQUEST_TIMEOUT_SEC, deadline=None):
         timestamp = int(time.time())
         log_dir = os.environ.get("DEVICE_LOG_DIR")
         if log_dir is not None and not os.path.exists(log_dir):
-            os.makedirs("logs")
+            os.makedirs(log_dir, exist_ok=True)
 
         for device in self.non_ap_devices:
             if deadline is not None and time.monotonic() >= deadline:

@@ -20,6 +20,12 @@ on:
             - master
             - 'v*-branch'
     workflow_dispatch:
+        inputs:
+            upload_logs:
+                description: 'Upload Cirque test logs and flow visualization even when tests pass'
+                required: false
+                type: boolean
+                default: false
 
 concurrency:
     group: ${{ github.ref }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.number) || (github.event_name == 'workflow_dispatch' && github.run_number) || github.sha }}
@@ -330,12 +336,14 @@ jobs:
             - name: Run Tests
               env:
                 CIRQUE_SHARD: ${{ matrix.shard }}
+                CIRQUE_FLOW_VISUALIZER: ${{ (github.event_name == 'workflow_dispatch' && inputs.upload_logs) && '1' || 'on-failure' }}
               run: |
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
                      --env CIRQUE_SHARD="$CIRQUE_SHARD" \
+                     --env CIRQUE_FLOW_VISUALIZER="$CIRQUE_FLOW_VISUALIZER" \
                      --privileged \
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
@@ -347,10 +355,11 @@ jobs:
 
             - name: Uploading Binaries
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-              if: ${{ always() && !env.ACT }}
+              if: ${{ !env.ACT && (failure() || (github.event_name == 'workflow_dispatch' && inputs.upload_logs)) }}
               with:
                   name: cirque_log-${{ steps.outsuffix.outputs.value }}-shard-${{ matrix.shard }}-logs
                   path: /tmp/cirque_test_output/
+                  retention-days: 3
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure
@@ -669,11 +678,14 @@ jobs:
               # --pid=host is needed: the Android suites use Cirque's TCP-tunnelled virtual Wi-Fi
               # (use_virtual_wifi_tcp) and Bluetooth (use_virtual_bt_tcp) transports between
               # sibling Cirque containers, plus KVM (udev rule above) for the emulators.
+              env:
+                CIRQUE_FLOW_VISUALIZER: ${{ (github.event_name == 'workflow_dispatch' && inputs.upload_logs) && '1' || 'on-failure' }}
               run: |
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
+                     --env CIRQUE_FLOW_VISUALIZER="$CIRQUE_FLOW_VISUALIZER" \
                      --env ANDROID_HOME="$ANDROID_HOME" \
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
@@ -690,10 +702,11 @@ jobs:
 
             - name: Uploading Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-              if: ${{ always() && !env.ACT }}
+              if: ${{ !env.ACT && (failure() || (github.event_name == 'workflow_dispatch' && inputs.upload_logs)) }}
               with:
                   name: cirque_android_log-${{steps.outsuffix.outputs.value}}-logs
                   path: /tmp/cirque_test_output/
+                  retention-days: 3
             - name: Notify Slack on Failure
               if: failure()
               uses: ./.github/actions/notify-slack-failure
