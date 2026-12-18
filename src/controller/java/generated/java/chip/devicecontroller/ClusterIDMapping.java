@@ -2033,7 +2033,6 @@ public class ClusterIDMapping {
             ProductAppearance(20L),
             SpecificationVersion(21L),
             MaxPathsPerInvoke(22L),
-            DeviceLocation(23L),
             ConfigurationVersion(24L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
@@ -19970,7 +19969,7 @@ public class ClusterIDMapping {
                 }
                 throw new NoSuchFieldError();
             }
-        }public enum CreateTwoDCartesianZoneCommandField {Zone(0),NodeID(1),EndpointID(2),;
+        }public enum CreateTwoDCartesianZoneCommandField {Zone(0),;
                     private final int id;
                     CreateTwoDCartesianZoneCommandField(int id) {
                         this.id = id;
@@ -19987,7 +19986,7 @@ public class ClusterIDMapping {
                         }
                         throw new NoSuchFieldError();
                     }
-                }public enum UpdateTwoDCartesianZoneCommandField {ZoneID(0),Zone(1),NodeID(2),EndpointID(3),;
+                }public enum UpdateTwoDCartesianZoneCommandField {ZoneID(0),Zone(1),;
                     private final int id;
                     UpdateTwoDCartesianZoneCommandField(int id) {
                         this.id = id;
@@ -21012,7 +21011,6 @@ public class ClusterIDMapping {
         public enum Attribute {
             SupportedFormats(0L),
             CurrentConnections(1L),
-            MaxZones(2L),
             GeneratedCommandList(65528L),
             AcceptedCommandList(65529L),
             AttributeList(65531L),
@@ -21065,8 +21063,7 @@ public class ClusterIDMapping {
             ModifyPushTransport(3L),
             SetTransportStatus(4L),
             ManuallyTriggerTransport(5L),
-            FindTransport(6L),
-            UpdateMotionZoneOptions(8L),;
+            FindTransport(6L),;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -21180,23 +21177,6 @@ public class ClusterIDMapping {
                     }
                     public static FindTransportCommandField value(int id) throws NoSuchFieldError {
                         for (FindTransportCommandField field : FindTransportCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }public enum UpdateMotionZoneOptionsCommandField {ConnectionID(0),MotionZones(1),MotionSensitivity(2),;
-                    private final int id;
-                    UpdateMotionZoneOptionsCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static UpdateMotionZoneOptionsCommandField value(int id) throws NoSuchFieldError {
-                        for (UpdateMotionZoneOptionsCommandField field : UpdateMotionZoneOptionsCommandField.values()) {
                         if (field.getID() == id) {
                             return field;
                         }

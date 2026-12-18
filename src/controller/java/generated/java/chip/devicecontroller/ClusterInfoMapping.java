@@ -1363,27 +1363,6 @@ public class ClusterInfoMapping {
     }
   }
 
-  public static class DelegatedBasicInformationClusterDeviceLocationAttributeCallback implements ChipClusters.BasicInformationCluster.DeviceLocationAttributeCallback, DelegatedClusterCallback {
-    private ClusterCommandCallback callback;
-    @Override
-    public void setCallbackDelegate(ClusterCommandCallback callback) {
-      this.callback = callback;
-    }
-
-    @Override
-    public void onSuccess(@Nullable ChipStructs.BasicInformationClusterLocationDescriptorStruct value) {
-      Map<CommandResponseInfo, Object> responseValues = new LinkedHashMap<>();
-      CommandResponseInfo commandResponseInfo = new CommandResponseInfo("value", "ChipStructs.BasicInformationClusterLocationDescriptorStruct");
-      responseValues.put(commandResponseInfo, value);
-      callback.onSuccess(responseValues);
-    }
-
-    @Override
-    public void onError(Exception ex) {
-      callback.onFailure(ex);
-    }
-  }
-
   public static class DelegatedBasicInformationClusterGeneratedCommandListAttributeCallback implements ChipClusters.BasicInformationCluster.GeneratedCommandListAttributeCallback, DelegatedClusterCallback {
     private ClusterCommandCallback callback;
     @Override
@@ -21685,27 +21664,6 @@ public class ClusterInfoMapping {
     }
   }
 
-  public static class DelegatedPushAvStreamTransportClusterMaxZonesAttributeCallback implements ChipClusters.PushAvStreamTransportCluster.MaxZonesAttributeCallback, DelegatedClusterCallback {
-    private ClusterCommandCallback callback;
-    @Override
-    public void setCallbackDelegate(ClusterCommandCallback callback) {
-      this.callback = callback;
-    }
-
-    @Override
-    public void onSuccess(@Nullable Integer value) {
-      Map<CommandResponseInfo, Object> responseValues = new LinkedHashMap<>();
-      CommandResponseInfo commandResponseInfo = new CommandResponseInfo("value", "Integer");
-      responseValues.put(commandResponseInfo, value);
-      callback.onSuccess(responseValues);
-    }
-
-    @Override
-    public void onError(Exception ex) {
-      callback.onFailure(ex);
-    }
-  }
-
   public static class DelegatedPushAvStreamTransportClusterGeneratedCommandListAttributeCallback implements ChipClusters.PushAvStreamTransportCluster.GeneratedCommandListAttributeCallback, DelegatedClusterCallback {
     private ClusterCommandCallback callback;
     @Override
@@ -33858,24 +33816,12 @@ public class ClusterInfoMapping {
 
     Map<String, CommandParameterInfo> zoneManagementcreateTwoDCartesianZoneCommandParams = new LinkedHashMap<String, CommandParameterInfo>();
 
-
-    CommandParameterInfo zoneManagementcreateTwoDCartesianZonenodeIDCommandParameterInfo = new CommandParameterInfo("nodeID", Optional.class, Long.class);
-    zoneManagementcreateTwoDCartesianZoneCommandParams.put("nodeID",zoneManagementcreateTwoDCartesianZonenodeIDCommandParameterInfo);
-
-    CommandParameterInfo zoneManagementcreateTwoDCartesianZoneendpointIDCommandParameterInfo = new CommandParameterInfo("endpointID", Optional.class, Integer.class);
-    zoneManagementcreateTwoDCartesianZoneCommandParams.put("endpointID",zoneManagementcreateTwoDCartesianZoneendpointIDCommandParameterInfo);
     InteractionInfo zoneManagementcreateTwoDCartesianZoneInteractionInfo = new InteractionInfo(
       (cluster, callback, commandArguments) -> {
         ((ChipClusters.ZoneManagementCluster) cluster)
           .createTwoDCartesianZone((ChipClusters.ZoneManagementCluster.CreateTwoDCartesianZoneResponseCallback) callback
            , (ChipStructs.ZoneManagementClusterTwoDCartesianZoneStruct)
              commandArguments.get("zone")
-
-           , (Optional<Long>)
-             commandArguments.get("nodeID")
-
-           , (Optional<Integer>)
-             commandArguments.get("endpointID")
 
             );
         },
@@ -33889,12 +33835,6 @@ public class ClusterInfoMapping {
     CommandParameterInfo zoneManagementupdateTwoDCartesianZonezoneIDCommandParameterInfo = new CommandParameterInfo("zoneID", Integer.class, Integer.class);
     zoneManagementupdateTwoDCartesianZoneCommandParams.put("zoneID",zoneManagementupdateTwoDCartesianZonezoneIDCommandParameterInfo);
 
-
-    CommandParameterInfo zoneManagementupdateTwoDCartesianZonenodeIDCommandParameterInfo = new CommandParameterInfo("nodeID", Optional.class, Long.class);
-    zoneManagementupdateTwoDCartesianZoneCommandParams.put("nodeID",zoneManagementupdateTwoDCartesianZonenodeIDCommandParameterInfo);
-
-    CommandParameterInfo zoneManagementupdateTwoDCartesianZoneendpointIDCommandParameterInfo = new CommandParameterInfo("endpointID", Optional.class, Integer.class);
-    zoneManagementupdateTwoDCartesianZoneCommandParams.put("endpointID",zoneManagementupdateTwoDCartesianZoneendpointIDCommandParameterInfo);
     InteractionInfo zoneManagementupdateTwoDCartesianZoneInteractionInfo = new InteractionInfo(
       (cluster, callback, commandArguments) -> {
         ((ChipClusters.ZoneManagementCluster) cluster)
@@ -33903,10 +33843,6 @@ public class ClusterInfoMapping {
         commandArguments.get("zoneID")
         , (ChipStructs.ZoneManagementClusterTwoDCartesianZoneStruct)
         commandArguments.get("zone")
-        , (Optional<Long>)
-        commandArguments.get("nodeID")
-        , (Optional<Integer>)
-        commandArguments.get("endpointID")
         );
       },
       () -> new DelegatedDefaultClusterCallback(),
@@ -34889,31 +34825,6 @@ public class ClusterInfoMapping {
         pushAvStreamTransportfindTransportCommandParams
       );
     pushAvStreamTransportClusterInteractionInfoMap.put("findTransport", pushAvStreamTransportfindTransportInteractionInfo);
-
-    Map<String, CommandParameterInfo> pushAvStreamTransportupdateMotionZoneOptionsCommandParams = new LinkedHashMap<String, CommandParameterInfo>();
-
-    CommandParameterInfo pushAvStreamTransportupdateMotionZoneOptionsconnectionIDCommandParameterInfo = new CommandParameterInfo("connectionID", Integer.class, Integer.class);
-    pushAvStreamTransportupdateMotionZoneOptionsCommandParams.put("connectionID",pushAvStreamTransportupdateMotionZoneOptionsconnectionIDCommandParameterInfo);
-
-
-    CommandParameterInfo pushAvStreamTransportupdateMotionZoneOptionsmotionSensitivityCommandParameterInfo = new CommandParameterInfo("motionSensitivity", Optional.class, Integer.class);
-    pushAvStreamTransportupdateMotionZoneOptionsCommandParams.put("motionSensitivity",pushAvStreamTransportupdateMotionZoneOptionsmotionSensitivityCommandParameterInfo);
-    InteractionInfo pushAvStreamTransportupdateMotionZoneOptionsInteractionInfo = new InteractionInfo(
-      (cluster, callback, commandArguments) -> {
-        ((ChipClusters.PushAvStreamTransportCluster) cluster)
-        .updateMotionZoneOptions((DefaultClusterCallback) callback
-        , (Integer)
-        commandArguments.get("connectionID")
-        , (ArrayList<ChipStructs.PushAvStreamTransportClusterTransportZoneOptionsStruct>)
-        commandArguments.get("motionZones")
-        , (Optional<Integer>)
-        commandArguments.get("motionSensitivity")
-        );
-      },
-      () -> new DelegatedDefaultClusterCallback(),
-        pushAvStreamTransportupdateMotionZoneOptionsCommandParams
-    );
-    pushAvStreamTransportClusterInteractionInfoMap.put("updateMotionZoneOptions", pushAvStreamTransportupdateMotionZoneOptionsInteractionInfo);
 
     commandMap.put("pushAvStreamTransport", pushAvStreamTransportClusterInteractionInfoMap);
 

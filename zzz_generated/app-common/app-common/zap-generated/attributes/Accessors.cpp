@@ -32526,20 +32526,6 @@ Protocols::InteractionModel::Status Set(EndpointId endpoint, uint16_t value)
 namespace PushAvStreamTransport {
 namespace Attributes {
 
-namespace MaxZones {
-
-Protocols::InteractionModel::Status GetDefault(EndpointId endpoint, DataModel::Nullable<uint8_t> & value)
-{
-    AttributeDefaultValue defaultVal;
-    Protocols::InteractionModel::Status status =
-        emberAfGetAttributeDefaultValue(endpoint, Clusters::PushAvStreamTransport::Id, Id, defaultVal);
-    VerifyOrReturnError(Protocols::InteractionModel::Status::Success == status, status);
-    value = defaultVal.AsNullable<uint8_t>();
-    return Protocols::InteractionModel::Status::Success;
-}
-
-} // namespace MaxZones
-
 namespace FeatureMap {
 
 Protocols::InteractionModel::Status GetDefault(EndpointId endpoint, uint32_t & value)

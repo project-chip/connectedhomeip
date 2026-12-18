@@ -280,6 +280,14 @@ not_automated:
           https://github.com/project-chip/connectedhomeip/issues/71932
     - name: TC_AVANALYTestBase.py
       reason: Shared helper methods for AV Analysis tests, not a standalone test
+    - name: TC_ZONEMGMT_2_5.py
+      reason:
+          The RemoteZones feature is provisional in Matter 1.7 and not
+          certifiable or executable
+    - name: TC_PAVST_2_15.py
+      reason:
+          The UpdateMotionZoneOptions command is provisional in Matter 1.7 and
+          not certifiable or executable
 
 # Tests requiring specific builds or runtime environments. CI configures
 # these separately; `local.py python-tests` skips them.
