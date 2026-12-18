@@ -573,6 +573,60 @@ TEST_F(TestClosureControlCluster, TestHandleMoveToNoArgumentsAndInvalidState)
               Status::InvalidInState);
 }
 
+TEST_F(TestClosureControlCluster, TestHandleMoveToAlreadyAtTargetWhileStoppedSetsTargetWithoutDelegate)
+{
+    ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate).WithPositioning());
+    EXPECT_EQ(cluster.SetOverallCurrentState(PositioningState(CurrentPositionEnum::kFullyClosed)), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.SetMainState(MainStateEnum::kStopped), CHIP_NO_ERROR);
+
+    EXPECT_EQ(cluster.HandleMoveTo(Optional(TargetPositionEnum::kMoveToFullyClosed), NullOptional, NullOptional), Status::Success);
+    EXPECT_EQ(mockDelegate.moveToCommandCalls, 0);
+    EXPECT_EQ(mockDelegate.stopCommandCalls, 0);
+    EXPECT_EQ(cluster.GetMainState(), MainStateEnum::kStopped);
+
+    // Spec 5.4.8.2: OverallTargetState is updated on every successful MoveTo, including the already-at-target case.
+    DataModel::Nullable<GenericOverallTargetState> targetState = cluster.GetOverallTargetState();
+    ASSERT_FALSE(targetState.IsNull());
+    EXPECT_EQ(targetState.Value().position.Value().Value(), TargetPositionEnum::kMoveToFullyClosed);
+}
+
+TEST_F(TestClosureControlCluster, TestHandleMoveToAlreadyAtTargetWhileMovingStopsDelegate)
+{
+    ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate).WithPositioning());
+    EXPECT_EQ(cluster.SetOverallCurrentState(PositioningState(CurrentPositionEnum::kFullyClosed)), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.SetMainState(MainStateEnum::kMoving), CHIP_NO_ERROR);
+
+    EXPECT_EQ(cluster.HandleMoveTo(Optional(TargetPositionEnum::kMoveToFullyClosed), NullOptional, NullOptional), Status::Success);
+    EXPECT_EQ(mockDelegate.moveToCommandCalls, 0);
+    EXPECT_EQ(mockDelegate.stopCommandCalls, 1);
+    EXPECT_EQ(cluster.GetMainState(), MainStateEnum::kStopped);
+}
+
+TEST_F(TestClosureControlCluster, TestHandleMoveToAlreadyAtTargetWhileMovingKeepsStateWhenStopFails)
+{
+    ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate).WithPositioning());
+    EXPECT_EQ(cluster.SetOverallCurrentState(PositioningState(CurrentPositionEnum::kFullyClosed)), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.SetMainState(MainStateEnum::kMoving), CHIP_NO_ERROR);
+    mockDelegate.stopCommandStatus = Status::Busy;
+
+    EXPECT_EQ(cluster.HandleMoveTo(Optional(TargetPositionEnum::kMoveToFullyClosed), NullOptional, NullOptional), Status::Busy);
+    EXPECT_EQ(mockDelegate.moveToCommandCalls, 0);
+    EXPECT_EQ(cluster.GetMainState(), MainStateEnum::kMoving);
+}
+
+TEST_F(TestClosureControlCluster, TestHandleMoveToUnsupportedFeaturePositionConstraintErrorBeforeDelegate)
+{
+    // Positioning without Pedestrian: pedestrian target must be CONSTRAINT_ERROR and must not call the delegate.
+    ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate).WithPositioning());
+    EXPECT_EQ(cluster.SetOverallCurrentState(PositioningState(CurrentPositionEnum::kPartiallyOpened)), CHIP_NO_ERROR);
+    mockDelegate.moveToCommandCalls = 0;
+
+    EXPECT_EQ(cluster.HandleMoveTo(Optional(TargetPositionEnum::kMoveToPedestrianPosition), NullOptional, NullOptional),
+              Status::ConstraintError);
+    EXPECT_EQ(mockDelegate.moveToCommandCalls, 0);
+    EXPECT_EQ(cluster.GetMainState(), MainStateEnum::kStopped);
+}
+
 TEST_F(TestClosureControlCluster, TestHandleMoveToAllFeatures)
 {
     ClosureControlCluster cluster(Config(kTestEndpointId, mockDelegate, mockTimerDelegate)
