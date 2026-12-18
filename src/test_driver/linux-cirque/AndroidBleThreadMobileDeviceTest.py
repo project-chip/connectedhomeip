@@ -678,7 +678,7 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
 
     def _stage_chiptool_apk_if_needed(self, req_device_id: str) -> None:
         # Cirque device ids are container ids, which `<CONTAINER_CLI> cp` accepts directly.
-        container_cli = os.environ.get('CONTAINER_CLI') or (
+        container_cli = os.environ.get('CONTAINER_CLI', '').strip() or (
             'podman'
             if os.environ.get('CIRQUE_CONTAINER_RUNTIME', '').strip().lower() == 'podman'
             else 'docker'
@@ -698,7 +698,12 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
         if cp_res.returncode == 0:
             self.logger.info('Copied APK to %s:/tmp/CHIPTool.apk', req_device_id)
         else:
-            self.logger.warning('docker cp of CHIPTool APK failed (rc=%s): %s', cp_res.returncode, cp_res.stderr.strip())
+            self.logger.warning(
+                '%s cp of CHIPTool APK failed (rc=%s): %s',
+                container_cli,
+                cp_res.returncode,
+                cp_res.stderr.strip(),
+            )
 
     def _configure_post_boot_guest_routes(self, req_device_id: str) -> None:
         self.execute_device_cmd(

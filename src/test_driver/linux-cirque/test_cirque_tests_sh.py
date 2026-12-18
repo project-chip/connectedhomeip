@@ -86,58 +86,159 @@ class TestCirqueTestsSh(unittest.TestCase):
                 res = self._run_sourced("__cirquetest_should_use_venv", env=env, check=False)
                 self.assertEqual(res.returncode, expected_rc, res.stderr)
 
+    def test_auto_runtime_checks_docker_daemon_reachability(self):
+        # (a) docker reachable + podman present -> docker
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path, extra_cmds=("id",))
+            _write_executable(bin_dir / "docker", '#!/usr/bin/env bash\n[[ "$1" = "info" ]] && exit 0\nexit 1\n')
+            _write_executable(bin_dir / "podman", "#!/usr/bin/env bash\nexit 0\n")
+            env = {"PATH": str(bin_dir), "HOME": str(tmp_path / "home")}
+            res = self._run_sourced('printf "%s" "$CONTAINER_CLI"', env=env)
+            self.assertEqual(res.stdout, "docker")
+
+        # (b) docker unreachable + podman present -> podman
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path, extra_cmds=("id",))
+            _write_executable(bin_dir / "docker", '#!/usr/bin/env bash\nexit 1\n')
+            _write_executable(bin_dir / "podman", "#!/usr/bin/env bash\nexit 0\n")
+            env = {"PATH": str(bin_dir), "HOME": str(tmp_path / "home")}
+            res = self._run_sourced('printf "%s" "$CONTAINER_CLI"', env=env)
+            self.assertEqual(res.stdout, "podman")
+
+        # (c) docker missing + podman present -> podman
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path, extra_cmds=("id",))
+            _write_executable(bin_dir / "podman", "#!/usr/bin/env bash\nexit 0\n")
+            env = {"PATH": str(bin_dir), "HOME": str(tmp_path / "home")}
+            res = self._run_sourced('printf "%s" "$CONTAINER_CLI"', env=env)
+            self.assertEqual(res.stdout, "podman")
+
+        # (d) docker unreachable + podman absent -> docker
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path, extra_cmds=("id",))
+            _write_executable(bin_dir / "docker", '#!/usr/bin/env bash\nexit 1\n')
+            env = {"PATH": str(bin_dir), "HOME": str(tmp_path / "home")}
+            res = self._run_sourced('printf "%s" "$CONTAINER_CLI"', env=env)
+            self.assertEqual(res.stdout, "docker")
+
+        # (e) DOCKER_HOST=*podman* -> podman without invoking docker info
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = _make_isolated_bin(tmp_path, extra_cmds=("id",))
+            docker_called = tmp_path / "docker_called"
+            _write_executable(
+                bin_dir / "docker",
+                f'#!/usr/bin/env bash\necho "$*" >> "{docker_called}"\nexit 0\n',
+            )
+            _write_executable(bin_dir / "podman", "#!/usr/bin/env bash\nexit 0\n")
+            env = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "DOCKER_HOST": "unix:///run/user/1000/podman/podman.sock",
+            }
+            res = self._run_sourced('printf "%s" "$CONTAINER_CLI"', env=env)
+            self.assertEqual(res.stdout, "podman")
+            self.assertFalse(docker_called.exists())
+
     def test_docker_host_auto_resolution_for_podman(self):
+        probe = 'bash -c \'printf "%s|%s" "${DOCKER_HOST:-}" "${CONTAINER_HOST:-}"\''
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bin_dir = _make_isolated_bin(tmp_path, extra_cmds=("id",))
 
-            # 1. Uses XDG_RUNTIME_DIR when DOCKER_HOST is unset.
+            # 1. Uses XDG_RUNTIME_DIR when DOCKER_HOST is unset; CONTAINER_HOST stays unset.
             env = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
                 "CIRQUE_CONTAINER_RUNTIME": "podman",
                 "XDG_RUNTIME_DIR": "/tmp/xdg-test",
             }
-            res = self._run_sourced('printf "%s" "${DOCKER_HOST:-}"', env=env)
-            self.assertEqual(res.stdout, "unix:///tmp/xdg-test/podman/podman.sock")
+            res = self._run_sourced(probe, env=env)
+            self.assertEqual(res.stdout, "unix:///tmp/xdg-test/podman/podman.sock|")
 
-            # 2. Falls back to /run/user/$(id -u)/podman/podman.sock when XDG_RUNTIME_DIR is unset.
+            # 2. Falls back to /run/user/$(id -u)/podman/podman.sock when XDG_RUNTIME_DIR is unset; CONTAINER_HOST stays unset.
+            default_uid_sock = f"unix:///run/user/{os.getuid()}/podman/podman.sock"
             env_no_xdg = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
                 "CIRQUE_CONTAINER_RUNTIME": "podman",
             }
-            res = self._run_sourced('printf "%s" "${DOCKER_HOST:-}"', env=env_no_xdg)
-            self.assertEqual(res.stdout, f"unix:///run/user/{os.getuid()}/podman/podman.sock")
+            res = self._run_sourced(probe, env=env_no_xdg)
+            self.assertEqual(res.stdout, f"{default_uid_sock}|")
 
-            # 3. Respects CIRQUE_PODMAN_SOCKET override when DOCKER_HOST is unset.
-            env_sock = {
+            # 3. Leaves CONTAINER_HOST unset when CIRQUE_PODMAN_SOCKET or pre-set DOCKER_HOST equals the default socket.
+            env_default_sock_raw = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "XDG_RUNTIME_DIR": "/tmp/xdg-test",
+                "CIRQUE_PODMAN_SOCKET": "/tmp/xdg-test/podman/podman.sock",
+            }
+            res = self._run_sourced(probe, env=env_default_sock_raw)
+            self.assertEqual(res.stdout, "unix:///tmp/xdg-test/podman/podman.sock|")
+
+            env_default_docker_host = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "XDG_RUNTIME_DIR": "/tmp/xdg-test",
+                "DOCKER_HOST": "unix:///tmp/xdg-test/podman/podman.sock",
+            }
+            res = self._run_sourced(probe, env=env_default_docker_host)
+            self.assertEqual(res.stdout, "unix:///tmp/xdg-test/podman/podman.sock|")
+
+            # 4. Respects custom CIRQUE_PODMAN_SOCKET (raw path and unix:// URI) and exports CONTAINER_HOST.
+            env_sock_raw = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
                 "CIRQUE_CONTAINER_RUNTIME": "podman",
                 "CIRQUE_PODMAN_SOCKET": "/tmp/custom-podman.sock",
             }
-            res = self._run_sourced('printf "%s" "${DOCKER_HOST:-}"', env=env_sock)
-            self.assertEqual(res.stdout, "unix:///tmp/custom-podman.sock")
+            res = self._run_sourced(probe, env=env_sock_raw)
+            self.assertEqual(res.stdout, "unix:///tmp/custom-podman.sock|unix:///tmp/custom-podman.sock")
 
-            # 4. Preserves existing DOCKER_HOST.
+            env_sock_uri = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CIRQUE_PODMAN_SOCKET": "unix:///tmp/custom-podman-uri.sock",
+            }
+            res = self._run_sourced(probe, env=env_sock_uri)
+            self.assertEqual(res.stdout, "unix:///tmp/custom-podman-uri.sock|unix:///tmp/custom-podman-uri.sock")
+
+            # 5. Preserves existing non-default DOCKER_HOST and exports matching CONTAINER_HOST.
             env_existing = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
                 "CIRQUE_CONTAINER_RUNTIME": "podman",
                 "DOCKER_HOST": "unix:///tmp/already-set.sock",
             }
-            res = self._run_sourced('printf "%s" "${DOCKER_HOST:-}"', env=env_existing)
-            self.assertEqual(res.stdout, "unix:///tmp/already-set.sock")
+            res = self._run_sourced(probe, env=env_existing)
+            self.assertEqual(res.stdout, "unix:///tmp/already-set.sock|unix:///tmp/already-set.sock")
 
-            # 5. Leaves DOCKER_HOST untouched for docker runtime.
+            # 6. Preserves existing CONTAINER_HOST when already set in env.
+            env_existing_container_host = {
+                "PATH": str(bin_dir),
+                "HOME": str(tmp_path / "home"),
+                "CIRQUE_CONTAINER_RUNTIME": "podman",
+                "CIRQUE_PODMAN_SOCKET": "/tmp/custom-podman.sock",
+                "CONTAINER_HOST": "unix:///tmp/explicit-container-host.sock",
+            }
+            res = self._run_sourced(probe, env=env_existing_container_host)
+            self.assertEqual(res.stdout, "unix:///tmp/custom-podman.sock|unix:///tmp/explicit-container-host.sock")
+
+            # 7. Leaves DOCKER_HOST and CONTAINER_HOST untouched for docker runtime.
             env_docker = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
                 "CIRQUE_CONTAINER_RUNTIME": "docker",
             }
-            res = self._run_sourced('printf "%s" "${DOCKER_HOST:-}"', env=env_docker)
-            self.assertEqual(res.stdout, "")
+            res = self._run_sourced(probe, env=env_docker)
+            self.assertEqual(res.stdout, "|")
 
     def test_cirque_venv_bin_prepended_to_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -231,19 +332,27 @@ fi
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bin_dir = _make_isolated_bin(tmp_path)
+            python_marker = tmp_path / "python_called"
+            venv_dir = tmp_path / "cirque-venv"
             _write_executable(
                 bin_dir / "id",
                 '#!/usr/bin/env bash\nif [[ "$1" = "-u" ]]; then echo "1000"; else /usr/bin/id "$@"; fi\n',
+            )
+            _write_executable(
+                bin_dir / "python3",
+                f'#!/usr/bin/env bash\necho "$*" >> "{python_marker}"\nexit 0\n',
             )
             env = {
                 "PATH": str(bin_dir),
                 "HOME": str(tmp_path / "home"),
                 "CIRQUE_CONTAINER_RUNTIME": "podman",
-                "CIRQUE_VENV": str(tmp_path / "cirque-venv"),
+                "CIRQUE_VENV": str(venv_dir),
             }
             res = self._run_sourced("__cirquetest_bootstrap_python", env=env, check=False)
-            self.assertNotEqual(res.returncode, 0)
+            self.assertEqual(res.returncode, 1)
             self.assertIn("ERROR: 'socat' is required", res.stderr)
+            self.assertFalse(python_marker.exists())
+            self.assertFalse(venv_dir.exists())
 
     def test_rootful_docker_bootstrap_python_preserves_legacy_path(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -47,7 +47,7 @@ if [[ -z "${CONTAINER_CLI:-}" ]]; then
         CONTAINER_CLI="podman"
     elif [[ "$CIRQUE_CONTAINER_RUNTIME" = "docker" ]]; then
         CONTAINER_CLI="docker"
-    elif [[ "${DOCKER_HOST:-}" == *podman* ]] || { ! command -v docker >/dev/null 2>&1 && command -v podman >/dev/null 2>&1; }; then
+    elif [[ "${DOCKER_HOST:-}" == *podman* ]] || { command -v podman >/dev/null 2>&1 && { ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; }; }; then
         CONTAINER_CLI="podman"
     else
         CONTAINER_CLI="docker"
@@ -59,17 +59,26 @@ export CIRQUE_CONTAINER_RUNTIME CONTAINER_CLI
 
 # Resolve DOCKER_HOST for Podman when unset so docker-py and Flask children
 # connect to the rootless Podman socket without requiring manual exports.
-if [[ -z "${DOCKER_HOST:-}" && ("$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman") ]]; then
-    if [[ -n "${CIRQUE_PODMAN_SOCKET:-}" ]]; then
-        if [[ "$CIRQUE_PODMAN_SOCKET" == *"://"* ]]; then
-            DOCKER_HOST="$CIRQUE_PODMAN_SOCKET"
+if [[ "$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman" ]]; then
+    _cirquetest_default_xdg="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    _cirquetest_default_podman_socket="unix://${_cirquetest_default_xdg%/}/podman/podman.sock"
+    if [[ -z "${DOCKER_HOST:-}" ]]; then
+        if [[ -n "${CIRQUE_PODMAN_SOCKET:-}" ]]; then
+            if [[ "$CIRQUE_PODMAN_SOCKET" == *"://"* ]]; then
+                DOCKER_HOST="$CIRQUE_PODMAN_SOCKET"
+            else
+                DOCKER_HOST="unix://$CIRQUE_PODMAN_SOCKET"
+            fi
         else
-            DOCKER_HOST="unix://$CIRQUE_PODMAN_SOCKET"
+            DOCKER_HOST="$_cirquetest_default_podman_socket"
         fi
-    else
-        DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock"
+        export DOCKER_HOST
     fi
-    export DOCKER_HOST
+    if [[ -z "${CONTAINER_HOST:-}" && "$DOCKER_HOST" != "$_cirquetest_default_podman_socket" ]]; then
+        CONTAINER_HOST="$DOCKER_HOST"
+        export CONTAINER_HOST
+    fi
+    unset _cirquetest_default_xdg _cirquetest_default_podman_socket
 fi
 
 function __cirquetest_subuid_span() {
@@ -523,7 +532,7 @@ function __cirquetest_check_host_deps() {
 function __cirquetest_bootstrap_python() {
     local cirque_repo="$REPO_DIR/third_party/cirque/repo"
     if __cirquetest_should_use_venv; then
-        __cirquetest_check_host_deps
+        __cirquetest_check_host_deps || return 1
         if [[ ! -x "$CIRQUE_VENV/bin/python3" ]]; then
             mkdir -p "$(dirname "$CIRQUE_VENV")"
             python3 -m venv --system-site-packages "$CIRQUE_VENV"

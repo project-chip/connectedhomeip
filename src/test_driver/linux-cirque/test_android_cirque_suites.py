@@ -2081,6 +2081,60 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
 class AndroidCirqueSharedBaseTest(unittest.TestCase):
     """Covers helper/AndroidCirqueTestBase.py dataclasses, pure helpers, and mock contracts."""
 
+    def test_check_android_preconditions_uses_container_cli_for_inspect_and_errors(self):
+        base_env = {
+            k: v for k, v in os.environ.items() if k not in ('CONTAINER_CLI', 'CIRQUE_CONTAINER_RUNTIME')
+        }
+        image = 'cirque-android-runner:latest'
+
+        # 1. CONTAINER_CLI=' podman ' with missing image prints podman build hint.
+        seen_cmds = []
+
+        def _missing_runner(cmd, **_kwargs):
+            seen_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1)
+
+        stderr_buf = io.StringIO()
+        with mock.patch.object(BASE_MOD.os.path, 'exists', return_value=True), \
+                mock.patch.dict(os.environ, dict(base_env, CONTAINER_CLI=' podman '), clear=True), \
+                mock.patch.object(BASE_MOD.sys, 'stderr', stderr_buf):
+            ok = BASE_MOD.check_android_preconditions(runner_image=image, run_fn=_missing_runner)
+        self.assertFalse(ok)
+        self.assertEqual(seen_cmds, [['podman', 'image', 'inspect', image]])
+        self.assertIn(f'podman build -t {image}', stderr_buf.getvalue())
+        self.assertNotIn('docker build', stderr_buf.getvalue())
+
+        # 2. CIRQUE_CONTAINER_RUNTIME='podman' + whitespace CONTAINER_CLI='  ' + FileNotFoundError.
+        seen_cmds.clear()
+
+        def _not_found_runner(cmd, **_kwargs):
+            seen_cmds.append(cmd)
+            raise FileNotFoundError('podman not found')
+
+        stderr_buf = io.StringIO()
+        with mock.patch.object(BASE_MOD.os.path, 'exists', return_value=True), \
+                mock.patch.dict(
+                    os.environ,
+                    dict(base_env, CONTAINER_CLI='  ', CIRQUE_CONTAINER_RUNTIME='podman'),
+                    clear=True,
+                ), \
+                mock.patch.object(BASE_MOD.sys, 'stderr', stderr_buf):
+            ok = BASE_MOD.check_android_preconditions(runner_image=image, run_fn=_not_found_runner)
+        self.assertFalse(ok)
+        self.assertEqual(seen_cmds, [['podman', 'image', 'inspect', image]])
+        self.assertIn('Precondition failed: podman image inspect failed:', stderr_buf.getvalue())
+
+        # 3. Isolated default falls back to docker.
+        seen_cmds.clear()
+        stderr_buf = io.StringIO()
+        with mock.patch.object(BASE_MOD.os.path, 'exists', return_value=True), \
+                mock.patch.dict(os.environ, base_env, clear=True), \
+                mock.patch.object(BASE_MOD.sys, 'stderr', stderr_buf):
+            ok = BASE_MOD.check_android_preconditions(runner_image=image, run_fn=_missing_runner)
+        self.assertFalse(ok)
+        self.assertEqual(seen_cmds, [['docker', 'image', 'inspect', image]])
+        self.assertIn(f'docker build -t {image}', stderr_buf.getvalue())
+
     def test_domain_dataclasses_preserve_tuple_unpacking_and_immutability(self):
         tr = BASE_MOD.ToggleReadResult(toggle_ok=True, read_ok=False)
         t_ok, r_ok = tr

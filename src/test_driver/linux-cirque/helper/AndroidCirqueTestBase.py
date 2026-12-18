@@ -201,7 +201,7 @@ def check_android_preconditions(runner_image: str = DEFAULT_ANDROID_RUNNER_IMAGE
         )
         return False
     runner = subprocess.run if run_fn is None else run_fn
-    container_cli = os.environ.get('CONTAINER_CLI') or (
+    container_cli = os.environ.get('CONTAINER_CLI', '').strip() or (
         'podman'
         if os.environ.get('CIRQUE_CONTAINER_RUNTIME', '').strip().lower() == 'podman'
         else 'docker'
@@ -214,12 +214,13 @@ def check_android_preconditions(runner_image: str = DEFAULT_ANDROID_RUNNER_IMAGE
             timeout=5,
             check=False,
         )
-    except (subprocess.SubprocessError, FileNotFoundError) as exc:
-        sys.stderr.write(f'Precondition failed: docker inspect failed: {exc}\n')
+    except (subprocess.SubprocessError, OSError) as exc:
+        sys.stderr.write(f'Precondition failed: {container_cli} image inspect failed: {exc}\n')
         return False
     if res.returncode != 0:
         sys.stderr.write(
-            f"Precondition failed: Docker image '{runner_image}' not found. Build via: docker build -t {runner_image}"
+            f"Precondition failed: Container image '{runner_image}' not found."
+            f' Build via: {shlex.quote(container_cli)} build -t {shlex.quote(runner_image)}'
             ' -f third_party/cirque/repo/cirque/nodes/Dockerfile.android_runner'
             ' third_party/cirque/repo/cirque/nodes (see third_party/cirque/repo/README.md).\n'
         )
