@@ -32,6 +32,10 @@ executable("chip-bridge-app") {
     "${chip_root}/examples/bridge-app/bridge-common",
     "${chip_root}/examples/platform/linux:app-main",
     "${chip_root}/src/app/clusters/bridged-device-basic-information-server",
+    "${chip_root}/src/app/clusters/groups-server",
+    "${chip_root}/src/app/clusters/identify-server",
+    "${chip_root}/src/app/clusters/on-off-server",
+    "${chip_root}/src/app/clusters/scenes-server",
     "${chip_root}/src/lib",
   ]
 
