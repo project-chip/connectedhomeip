@@ -14,224 +14,236 @@
 
 import("//build_overrides/build.gni")
 import("//build_overrides/chip.gni")
-import("//build_overrides/efr32_sdk.gni")
-import("//build_overrides/pigweed.gni")
 
-import("${build_root}/config/defaults.gni")
-import("${silabs_sdk_build_root}/silabs_executable.gni")
+if (current_os == "linux") {
+  group("silabs") {
+    deps = [ "${chip_root}/examples/lighting-app/silabs/linux:chip-silabs-lighting-app" ]
+  }
 
-import("${chip_root}/examples/common/pigweed/pigweed_rpcs.gni")
-import("${chip_root}/src/platform/device.gni")
-import("${chip_root}/third_party/silabs/silabs_board.gni")
-
-if (chip_enable_pw_rpc) {
+  group("default") {
+    deps = [ ":silabs" ]
+  }
+} else {
+  import("//build_overrides/efr32_sdk.gni")
   import("//build_overrides/pigweed.gni")
-  import("$dir_pw_build/target_types.gni")
-}
 
-assert(current_os == "freertos")
+  import("${build_root}/config/defaults.gni")
+  import("${silabs_sdk_build_root}/silabs_executable.gni")
 
-silabs_project_dir = "${chip_root}/examples/lighting-app/silabs"
-examples_common_plat_dir = "${chip_root}/examples/platform/silabs"
-
-if (wifi_soc) {
-  import("${chip_root}/third_party/silabs/SiWx917_sdk.gni")
-  examples_plat_dir = "${chip_root}/examples/platform/silabs/SiWx917"
-} else {
-  import("${silabs_sdk_build_root}/efr32_sdk.gni")
-  examples_plat_dir = "${chip_root}/examples/platform/silabs/efr32"
-}
-
-import("${examples_common_plat_dir}/args.gni")
-
-declare_args() {
-  # Dump memory usage at link time.
-  chip_print_memory_usage = false
-}
-
-if (slc_generate) {
-  # Generate Project Specific config (Board, hardware used etc..)
-  print(exec_script("${chip_root}/third_party/silabs/slc_gen/run_slc.py",
-                    [
-                      rebase_path(chip_root),
-                      "${silabs_board}",
-                      "${disable_lcd}",
-                      "${use_wstk_buttons}",
-                      "${use_wstk_leds}",
-                      "${use_external_flash}",
-                      "${silabs_mcu}",
-                      rebase_path(slc_gen_path),
-                    ],
-                    "list lines"))
-}
-
-if (wifi_soc) {
-  siwx917_sdk("sdk") {
-    sources = [
-      "${examples_common_plat_dir}/freertos_config/FreeRTOSConfig.h",
-      "${silabs_project_dir}/include/CHIPProjectConfig.h",
-    ]
-
-    include_dirs = [
-      "${chip_root}/src/platform/silabs/SiWx",
-      "${silabs_project_dir}/include",
-      "${examples_plat_dir}",
-      "${chip_root}/src/lib",
-      "${examples_common_plat_dir}",
-      "${examples_common_plat_dir}/customer",
-      "${examples_common_plat_dir}/freertos_config",
-    ]
-
-    defines = []
-    if (chip_enable_pw_rpc) {
-      defines += [
-        "HAL_VCOM_ENABLE=1",
-        "PW_RPC_ENABLED",
-      ]
-    }
-    if (sl_enable_rgb_led) {
-      include_dirs += [ "${examples_common_plat_dir}/rgb_led" ]
-    }
-  }
-} else {
-  efr32_sdk("sdk") {
-    sources = [
-      "${examples_common_plat_dir}/freertos_config/FreeRTOSConfig.h",
-      "${silabs_project_dir}/include/CHIPProjectConfig.h",
-    ]
-
-    include_dirs = [
-      "${chip_root}/src/platform/silabs/efr32",
-      "${silabs_project_dir}/include",
-      "${examples_plat_dir}",
-      "${chip_root}/src/lib",
-      "${examples_common_plat_dir}",
-      "${examples_common_plat_dir}/freertos_config",
-      "${examples_common_plat_dir}/customer",
-      "${examples_common_plat_dir}/rgb_led",
-    ]
-
-    defines = []
-    if (chip_enable_pw_rpc) {
-      defines += [
-        "HAL_VCOM_ENABLE=1",
-        "PW_RPC_ENABLED",
-      ]
-    }
-    if (sl_enable_rgb_led) {
-      include_dirs += [ "${examples_common_plat_dir}/rgb_led" ]
-    }
-  }
-}
-silabs_executable("lighting_app") {
-  output_name = "matter-silabs-lighting-example.out"
-  include_dirs = [ "include" ]
-  defines = []
-
-  if (silabs_board == "BRD2704A") {
-    defines += [ "SL_STATUS_LED=0" ]
-  }
-
-  sources = [
-    "${examples_common_plat_dir}/customer/CustomerAppTask.cpp",
-    "src/AppTask.cpp",
-  ]
-
-  deps = [
-    ":sdk",
-    "${chip_root}/src/platform/logging:default",
-    app_data_model,
-  ]
-
-  if (wifi_soc) {
-    deps += [ "${examples_plat_dir}:siwx917-common" ]
-  } else {
-    deps += [ "${examples_plat_dir}:efr32-common" ]
-  }
+  import("${chip_root}/examples/common/pigweed/pigweed_rpcs.gni")
+  import("${chip_root}/src/platform/device.gni")
+  import("${chip_root}/third_party/silabs/silabs_board.gni")
 
   if (chip_enable_pw_rpc) {
-    defines += [
-      "PW_RPC_ENABLED",
-      "PW_RPC_ATTRIBUTE_SERVICE=1",
-      "PW_RPC_BUTTON_SERVICE=1",
-      "PW_RPC_DESCRIPTOR_SERVICE=1",
-      "PW_RPC_DEVICE_SERVICE=1",
-      "PW_RPC_LIGHTING_SERVICE=1",
-      "PW_RPC_OTCLI_SERVICE=1",
-      "PW_RPC_THREAD_SERVICE=1",
-      "PW_RPC_TRACING_SERVICE=1",
+    import("//build_overrides/pigweed.gni")
+    import("$dir_pw_build/target_types.gni")
+  }
+
+  assert(current_os == "freertos")
+
+  silabs_project_dir = "${chip_root}/examples/lighting-app/silabs"
+  examples_common_plat_dir = "${chip_root}/examples/platform/silabs"
+
+  if (wifi_soc) {
+    import("${chip_root}/third_party/silabs/SiWx917_sdk.gni")
+    examples_plat_dir = "${chip_root}/examples/platform/silabs/SiWx917"
+  } else {
+    import("${silabs_sdk_build_root}/efr32_sdk.gni")
+    examples_plat_dir = "${chip_root}/examples/platform/silabs/efr32"
+  }
+
+  import("${examples_common_plat_dir}/args.gni")
+
+  declare_args() {
+    # Dump memory usage at link time.
+    chip_print_memory_usage = false
+  }
+
+  if (slc_generate) {
+    # Generate Project Specific config (Board, hardware used etc..)
+    print(exec_script("${chip_root}/third_party/silabs/slc_gen/run_slc.py",
+                      [
+                        rebase_path(chip_root),
+                        "${silabs_board}",
+                        "${disable_lcd}",
+                        "${use_wstk_buttons}",
+                        "${use_wstk_leds}",
+                        "${use_external_flash}",
+                        "${silabs_mcu}",
+                        rebase_path(slc_gen_path),
+                      ],
+                      "list lines"))
+  }
+
+  if (wifi_soc) {
+    siwx917_sdk("sdk") {
+      sources = [
+        "${examples_common_plat_dir}/freertos_config/FreeRTOSConfig.h",
+        "${silabs_project_dir}/include/CHIPProjectConfig.h",
+      ]
+
+      include_dirs = [
+        "${chip_root}/src/platform/silabs/SiWx",
+        "${silabs_project_dir}/include",
+        "${examples_plat_dir}",
+        "${chip_root}/src/lib",
+        "${examples_common_plat_dir}",
+        "${examples_common_plat_dir}/customer",
+        "${examples_common_plat_dir}/freertos_config",
+      ]
+
+      defines = []
+      if (chip_enable_pw_rpc) {
+        defines += [
+          "HAL_VCOM_ENABLE=1",
+          "PW_RPC_ENABLED",
+        ]
+      }
+      if (sl_enable_rgb_led) {
+        include_dirs += [ "${examples_common_plat_dir}/rgb_led" ]
+      }
+    }
+  } else {
+    efr32_sdk("sdk") {
+      sources = [
+        "${examples_common_plat_dir}/freertos_config/FreeRTOSConfig.h",
+        "${silabs_project_dir}/include/CHIPProjectConfig.h",
+      ]
+
+      include_dirs = [
+        "${chip_root}/src/platform/silabs/efr32",
+        "${silabs_project_dir}/include",
+        "${examples_plat_dir}",
+        "${chip_root}/src/lib",
+        "${examples_common_plat_dir}",
+        "${examples_common_plat_dir}/freertos_config",
+        "${examples_common_plat_dir}/customer",
+        "${examples_common_plat_dir}/rgb_led",
+      ]
+
+      defines = []
+      if (chip_enable_pw_rpc) {
+        defines += [
+          "HAL_VCOM_ENABLE=1",
+          "PW_RPC_ENABLED",
+        ]
+      }
+      if (sl_enable_rgb_led) {
+        include_dirs += [ "${examples_common_plat_dir}/rgb_led" ]
+      }
+    }
+  }
+  silabs_executable("lighting_app") {
+    output_name = "matter-silabs-lighting-example.out"
+    include_dirs = [ "include" ]
+    defines = []
+
+    if (silabs_board == "BRD2704A") {
+      defines += [ "SL_STATUS_LED=0" ]
+    }
+
+    sources = [
+      "${examples_common_plat_dir}/customer/CustomerAppTask.cpp",
+      "src/AppTask.cpp",
     ]
 
-    sources += [
-      "${chip_root}/examples/common/pigweed/RpcService.cpp",
-      "${chip_root}/examples/common/pigweed/efr32/PigweedLoggerMutex.cpp",
-      "${examples_common_plat_dir}/pigweed_rpc/PigweedLogger.cpp",
-      "${examples_common_plat_dir}/pigweed_rpc/Rpc.cpp",
-    ]
-
-    deps += [
-      "$dir_pw_hdlc:default_addresses",
-      "$dir_pw_hdlc:rpc_channel_output",
-      "$dir_pw_stream:sys_io_stream",
-      "$dir_pw_trace",
-      "$dir_pw_trace_tokenized",
-      "$dir_pw_trace_tokenized:trace_rpc_service",
-      "${chip_root}/config/efr32/lib/pw_rpc:pw_rpc",
-      "${chip_root}/examples/common/pigweed:attributes_service.nanopb_rpc",
-      "${chip_root}/examples/common/pigweed:button_service.nanopb_rpc",
-      "${chip_root}/examples/common/pigweed:descriptor_service.nanopb_rpc",
-      "${chip_root}/examples/common/pigweed:device_service.nanopb_rpc",
-      "${chip_root}/examples/common/pigweed:lighting_service.nanopb_rpc",
-      "${chip_root}/examples/common/pigweed:ot_cli_service.nanopb_rpc",
-      "${chip_root}/examples/common/pigweed:thread_service.nanopb_rpc",
+    deps = [
+      ":sdk",
+      "${chip_root}/src/platform/logging:default",
+      app_data_model,
     ]
 
     if (wifi_soc) {
-      deps += [ "${examples_plat_dir}/pw_sys_io:pw_sys_io_siwx917" ]
+      deps += [ "${examples_plat_dir}:siwx917-common" ]
     } else {
-      deps += [ "${examples_common_plat_dir}/pw_sys_io:pw_sys_io_silabs" ]
+      deps += [ "${examples_plat_dir}:efr32-common" ]
     }
 
-    deps += pw_build_LINK_DEPS
+    if (chip_enable_pw_rpc) {
+      defines += [
+        "PW_RPC_ENABLED",
+        "PW_RPC_ATTRIBUTE_SERVICE=1",
+        "PW_RPC_BUTTON_SERVICE=1",
+        "PW_RPC_DESCRIPTOR_SERVICE=1",
+        "PW_RPC_DEVICE_SERVICE=1",
+        "PW_RPC_LIGHTING_SERVICE=1",
+        "PW_RPC_OTCLI_SERVICE=1",
+        "PW_RPC_THREAD_SERVICE=1",
+        "PW_RPC_TRACING_SERVICE=1",
+      ]
 
-    include_dirs += [
-      "${chip_root}/examples/common",
-      "${chip_root}/examples/common/pigweed/efr32",
-    ]
+      sources += [
+        "${chip_root}/examples/common/pigweed/RpcService.cpp",
+        "${chip_root}/examples/common/pigweed/efr32/PigweedLoggerMutex.cpp",
+        "${examples_common_plat_dir}/pigweed_rpc/PigweedLogger.cpp",
+        "${examples_common_plat_dir}/pigweed_rpc/Rpc.cpp",
+      ]
+
+      deps += [
+        "$dir_pw_hdlc:default_addresses",
+        "$dir_pw_hdlc:rpc_channel_output",
+        "$dir_pw_stream:sys_io_stream",
+        "$dir_pw_trace",
+        "$dir_pw_trace_tokenized",
+        "$dir_pw_trace_tokenized:trace_rpc_service",
+        "${chip_root}/config/efr32/lib/pw_rpc:pw_rpc",
+        "${chip_root}/examples/common/pigweed:attributes_service.nanopb_rpc",
+        "${chip_root}/examples/common/pigweed:button_service.nanopb_rpc",
+        "${chip_root}/examples/common/pigweed:descriptor_service.nanopb_rpc",
+        "${chip_root}/examples/common/pigweed:device_service.nanopb_rpc",
+        "${chip_root}/examples/common/pigweed:lighting_service.nanopb_rpc",
+        "${chip_root}/examples/common/pigweed:ot_cli_service.nanopb_rpc",
+        "${chip_root}/examples/common/pigweed:thread_service.nanopb_rpc",
+      ]
+
+      if (wifi_soc) {
+        deps += [ "${examples_plat_dir}/pw_sys_io:pw_sys_io_siwx917" ]
+      } else {
+        deps += [ "${examples_common_plat_dir}/pw_sys_io:pw_sys_io_silabs" ]
+      }
+
+      deps += pw_build_LINK_DEPS
+
+      include_dirs += [
+        "${chip_root}/examples/common",
+        "${chip_root}/examples/common/pigweed/efr32",
+      ]
+    }
+
+    if (is_clang) {
+      ldscript =
+          "${examples_common_plat_dir}/ldscripts/${silabs_family}-clang.ld"
+    } else {
+      ldscript = "${examples_common_plat_dir}/ldscripts/${silabs_family}.ld"
+    }
+
+    inputs = [ ldscript ]
+
+    ldflags = [ "-T" + rebase_path(ldscript, root_build_dir) ]
+
+    if (chip_print_memory_usage) {
+      ldflags += [
+        "-Wl,--print-memory-usage",
+        "-fstack-usage",
+      ]
+    }
+
+    # WiFi Settings
+    if (chip_enable_wifi) {
+      ldflags += [
+        "-Wl,--defsym",
+        "-Wl,SILABS_WIFI=1",
+      ]
+    }
+
+    output_dir = root_out_dir
   }
 
-  if (is_clang) {
-    ldscript = "${examples_common_plat_dir}/ldscripts/${silabs_family}-clang.ld"
-  } else {
-    ldscript = "${examples_common_plat_dir}/ldscripts/${silabs_family}.ld"
+  group("silabs") {
+    deps = [ ":lighting_app" ]
   }
 
-  inputs = [ ldscript ]
-
-  ldflags = [ "-T" + rebase_path(ldscript, root_build_dir) ]
-
-  if (chip_print_memory_usage) {
-    ldflags += [
-      "-Wl,--print-memory-usage",
-      "-fstack-usage",
-    ]
+  group("default") {
+    deps = [ ":silabs" ]
   }
-
-  # WiFi Settings
-  if (chip_enable_wifi) {
-    ldflags += [
-      "-Wl,--defsym",
-      "-Wl,SILABS_WIFI=1",
-    ]
-  }
-
-  output_dir = root_out_dir
-}
-
-group("silabs") {
-  deps = [ ":lighting_app" ]
-}
-
-group("default") {
-  deps = [ ":silabs" ]
 }

@@ -213,6 +213,292 @@ jobs:
               with:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
 
+    build_silabs_arm32:
+        name: Build ARM32 Silabs Lighting App
+
+        runs-on: ubuntu-latest
+        if: github.actor != 'restyled-io[bot]'
+        timeout-minutes: 90
+        permissions:
+            contents: read
+            actions: write
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Maximize runner disk
+              uses: ./.github/actions/maximize-runner-disk
+            - name: Checkout submodules
+              uses: ./.github/actions/checkout-submodules
+              with:
+                platform: linux
+            - name: Bootstrap Cache
+              uses: ./.github/actions/bootstrap-cache
+            - name: Bootstrap
+              run: |
+                  if [ ! -f .environment/cipd/packages/pigweed/clang_sysroot/lib/ld-linux-armhf.so.3 ]; then
+                    integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                      -- sh -c " \
+                         git config --global --add safe.directory '*' \
+                         && bash scripts/bootstrap.sh \
+                         && chown -R $(id -u):$(id -g) .environment \
+                      "
+                  fi
+            - name: ARM32 Silabs Build Cache
+              id: silabs-arm32-build-cache
+              if: ${{ !env.ACT }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-silabs-arm32-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lighting-app/silabs/**') }}
+                restore-keys: |
+                  cirque-silabs-arm32-build-cache-${{ runner.os }}-
+            - name: Install static qemu-arm
+              # Copied into CHIPEndDevice containers, so it must be static.
+              run: |
+                  sudo apt-get update
+                  # Ubuntu 26.04+ (QEMU 10) dropped qemu-user-static; its
+                  # static binaries now ship in qemu-user without the suffix.
+                  if apt-cache policy qemu-user-static | grep -q 'Candidate: [0-9]'; then
+                      sudo apt-get install -y qemu-user-static
+                      QEMU_ARM=/usr/bin/qemu-arm-static
+                  else
+                      sudo apt-get install -y qemu-user
+                      QEMU_ARM=/usr/bin/qemu-arm
+                  fi
+                  file -L "$QEMU_ARM" | grep -q static
+                  echo "QEMU_ARM=$QEMU_ARM" >> "$GITHUB_ENV"
+            - name: Build ARM32 chip-silabs-lighting-app and pty_bridge_linux
+              run: |
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    -- sh -c " \
+                       git config --global --add safe.directory '*' \
+                       && export CCACHE_DIR=\"\$PWD/.ccache\" \
+                       && mkdir -p \"\$CCACHE_DIR\" \
+                       && SILABS_ARM32_APPS=lighting scripts/build/gn_gen_cirque_silabs_arm32.sh \
+                       && chown -R $(id -u):$(id -g) .ccache out .environment \
+                      "
+                  cp -fL "$QEMU_ARM" out/host_libs/qemu-arm
+                  chmod 755 out/host_libs/qemu-arm
+            - name: Verify ARM32 artifacts
+              run: |
+                  file out/arm-silabs/chip-silabs-lighting-app | tee /dev/stderr | grep -q "ELF 32-bit LSB.*ARM"
+                  file out/host_libs/pty_bridge_linux | tee /dev/stderr | grep -q "ELF 64-bit LSB.*x86-64"
+                  file -L out/host_libs/qemu-arm | tee /dev/stderr | grep -q "static"
+            - name: Evict stale ccache entries
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              run: |
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    -- sh -c "CCACHE_DIR=\"\$PWD/.ccache\" ccache --evict-older-than 7d || true"
+            - name: Delete existing ccache before save
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: ./.github/actions/delete-cache
+              with:
+                cache-key: cirque-silabs-arm32-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lighting-app/silabs/**') }}
+                github-token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Save ARM32 Silabs Build Cache
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-silabs-arm32-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lighting-app/silabs/**') }}
+            - name: Upload ARM32 Silabs artifacts
+              if: ${{ !env.ACT }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: cirque-silabs-arm32-lighting-app
+                  path: |
+                      out/arm-silabs/chip-silabs-lighting-app
+                      out/host_libs/pty_bridge_linux
+                      out/host_libs/qemu-arm
+                  retention-days: 3
+                  if-no-files-found: error
+                  overwrite: true
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    build_silabs_arm32_thread:
+        name: Build ARM32 Silabs LIT ICD App
+
+        runs-on: ubuntu-latest
+        if: github.actor != 'restyled-io[bot]'
+        timeout-minutes: 90
+        permissions:
+            contents: read
+            actions: write
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Maximize runner disk
+              uses: ./.github/actions/maximize-runner-disk
+            - name: Checkout submodules
+              uses: ./.github/actions/checkout-submodules
+              with:
+                platform: linux
+            - name: Bootstrap Cache
+              uses: ./.github/actions/bootstrap-cache
+            - name: Bootstrap
+              run: |
+                  if [ ! -f .environment/cipd/packages/pigweed/clang_sysroot/lib/ld-linux-armhf.so.3 ]; then
+                    integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                      -- sh -c " \
+                         git config --global --add safe.directory '*' \
+                         && bash scripts/bootstrap.sh \
+                         && chown -R $(id -u):$(id -g) .environment \
+                      "
+                  fi
+            - name: ARM32 Silabs LIT ICD Build Cache
+              id: silabs-arm32-thread-build-cache
+              if: ${{ !env.ACT }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-silabs-arm32-thread-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lit-icd-app/silabs/**') }}
+                restore-keys: |
+                  cirque-silabs-arm32-thread-build-cache-${{ runner.os }}-
+            - name: Build ARM32 chip-silabs-lit-icd-app
+              run: |
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    -- sh -c " \
+                       git config --global --add safe.directory '*' \
+                       && export CCACHE_DIR=\"\$PWD/.ccache\" \
+                       && mkdir -p \"\$CCACHE_DIR\" \
+                       && SILABS_ARM32_APPS=lit-icd scripts/build/gn_gen_cirque_silabs_arm32.sh \
+                       && chown -R $(id -u):$(id -g) .ccache out .environment \
+                      "
+            - name: Verify ARM32 LIT ICD artifact
+              run: |
+                  file out/arm-silabs-thread/chip-silabs-lit-icd-app | tee /dev/stderr | grep -q "ELF 32-bit LSB.*ARM"
+            - name: Evict stale ccache entries
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              run: |
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    -- sh -c "CCACHE_DIR=\"\$PWD/.ccache\" ccache --evict-older-than 7d || true"
+            - name: Delete existing ccache before save
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: ./.github/actions/delete-cache
+              with:
+                cache-key: cirque-silabs-arm32-thread-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lit-icd-app/silabs/**') }}
+                github-token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Save ARM32 Silabs LIT ICD Build Cache
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-silabs-arm32-thread-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lit-icd-app/silabs/**') }}
+            - name: Upload ARM32 Silabs LIT ICD artifact
+              if: ${{ !env.ACT }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: cirque-silabs-arm32-lit-icd-app
+                  path: out/arm-silabs-thread/chip-silabs-lit-icd-app
+                  retention-days: 3
+                  if-no-files-found: error
+                  overwrite: true
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
+    build_silabs_arm32_lock:
+        name: Build ARM32 Silabs Lock App
+
+        runs-on: ubuntu-latest
+        if: github.actor != 'restyled-io[bot]'
+        timeout-minutes: 90
+        permissions:
+            contents: read
+            actions: write
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Maximize runner disk
+              uses: ./.github/actions/maximize-runner-disk
+            - name: Checkout submodules
+              uses: ./.github/actions/checkout-submodules
+              with:
+                platform: linux
+            - name: Bootstrap Cache
+              uses: ./.github/actions/bootstrap-cache
+            - name: Bootstrap
+              run: |
+                  if [ ! -f .environment/cipd/packages/pigweed/clang_sysroot/lib/ld-linux-armhf.so.3 ]; then
+                    integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                      -- sh -c " \
+                         git config --global --add safe.directory '*' \
+                         && bash scripts/bootstrap.sh \
+                         && chown -R $(id -u):$(id -g) .environment \
+                      "
+                  fi
+            - name: ARM32 Silabs Lock Build Cache
+              id: silabs-arm32-lock-build-cache
+              if: ${{ !env.ACT }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-silabs-arm32-lock-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lock-app/silabs/**') }}
+                restore-keys: |
+                  cirque-silabs-arm32-lock-build-cache-${{ runner.os }}-
+            - name: Build ARM32 chip-silabs-lock-app
+              run: |
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    -- sh -c " \
+                       git config --global --add safe.directory '*' \
+                       && export CCACHE_DIR=\"\$PWD/.ccache\" \
+                       && mkdir -p \"\$CCACHE_DIR\" \
+                       && SILABS_ARM32_APPS=\"lock lock-nopersist\" scripts/build/gn_gen_cirque_silabs_arm32.sh \
+                       && chown -R $(id -u):$(id -g) .ccache out .environment \
+                      "
+            - name: Verify ARM32 Lock artifact
+              run: |
+                  file out/arm-silabs-thread/chip-silabs-lock-app | tee /dev/stderr | grep -q "ELF 32-bit LSB.*ARM"
+                  file out/arm-silabs-thread/chip-silabs-lock-app-nopersist | tee /dev/stderr | grep -q "ELF 32-bit LSB.*ARM"
+            - name: Evict stale ccache entries
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              run: |
+                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                    -- sh -c "CCACHE_DIR=\"\$PWD/.ccache\" ccache --evict-older-than 7d || true"
+            - name: Delete existing ccache before save
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: ./.github/actions/delete-cache
+              with:
+                cache-key: cirque-silabs-arm32-lock-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lock-app/silabs/**') }}
+                github-token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Save ARM32 Silabs Lock Build Cache
+              if: ${{ !env.ACT && github.ref == 'refs/heads/master' }}
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: .ccache
+                key: cirque-silabs-arm32-lock-build-cache-${{ runner.os }}-${{ hashFiles('scripts/build/gn_gen_cirque_silabs_arm32.sh', 'build_overrides/**', 'examples/lock-app/silabs/**') }}
+            - name: Upload ARM32 Silabs Lock artifact
+              if: ${{ !env.ACT }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: cirque-silabs-arm32-lock-app
+                  path: |
+                    out/arm-silabs-thread/chip-silabs-lock-app
+                    out/arm-silabs-thread/chip-silabs-lock-app-nopersist
+                  retention-days: 3
+                  if-no-files-found: error
+                  overwrite: true
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
+
     cirque:
         name: Cirque (shard ${{ matrix.shard }}/3)
 
@@ -500,11 +786,14 @@ jobs:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
 
     cirque_android:
-        name: Cirque Android
+        name: Cirque Android (shard ${{ matrix.shard }}/3)
 
         needs:
             - cirque_android_apks
             - cirque_build_linux_all_clusters
+            - build_silabs_arm32
+            - build_silabs_arm32_thread
+            - build_silabs_arm32_lock
 
         env:
             GITHUB_CACHE_PATH: /tmp/cirque-cache
@@ -512,6 +801,11 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 90
         if: github.actor != 'restyled-io[bot]'
+
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3]
 
         steps:
             - name: Checkout
@@ -526,6 +820,18 @@ jobs:
               uses: ./.github/actions/checkout-submodules
               with:
                 platform: linux
+            - name: Bootstrap Cache
+              uses: ./.github/actions/bootstrap-cache
+            - name: Bootstrap Pigweed sysroot
+              run: |
+                  if [ ! -f .environment/cipd/packages/pigweed/clang_sysroot/lib/ld-linux-armhf.so.3 ]; then
+                    integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                      -- sh -c " \
+                         git config --global --add safe.directory '*' \
+                         && bash scripts/bootstrap.sh \
+                         && chown -R $(id -u):$(id -g) .environment \
+                      "
+                  fi
 
             - name: Get Cirque Bootstrap cache key
               id: cirque-bootstrap-cache-key
@@ -587,6 +893,26 @@ jobs:
                   test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
                   test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
                   test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                  mkdir -p out/arm-silabs out/arm-silabs-thread out/host_libs
+            - name: Download ARM32 Silabs artifacts
+              if: ${{ !env.ACT }}
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              with:
+                  name: cirque-silabs-arm32-lighting-app
+                  path: out
+            - name: Download ARM32 Silabs LIT ICD artifact
+              # A single-file artifact is stored without its directories.
+              if: ${{ !env.ACT }}
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              with:
+                  name: cirque-silabs-arm32-lit-icd-app
+                  path: out/arm-silabs-thread
+            - name: Download ARM32 Silabs Lock artifact
+              if: ${{ !env.ACT }}
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+              with:
+                  name: cirque-silabs-arm32-lock-app
+                  path: out/arm-silabs-thread
             - name: Build Binaries (Local ACT fallback)
               if: ${{ env.ACT }}
               run: |
@@ -634,6 +960,53 @@ jobs:
                   test -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk
                   test -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk
                   test -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk
+                  if [[ ! -x out/arm-silabs/chip-silabs-lighting-app || \
+                        ! -x out/arm-silabs-thread/chip-silabs-lit-icd-app || \
+                        ! -x out/arm-silabs-thread/chip-silabs-lock-app || \
+                        ! -x out/arm-silabs-thread/chip-silabs-lock-app-nopersist || \
+                        ! -x out/host_libs/pty_bridge_linux || \
+                        ! -x out/host_libs/qemu-arm ]]; then
+                    sudo apt-get update
+                    if apt-cache policy qemu-user-static | grep -q 'Candidate: [0-9]'; then
+                        sudo apt-get install -y qemu-user-static
+                        QEMU_ARM=/usr/bin/qemu-arm-static
+                    else
+                        sudo apt-get install -y qemu-user
+                        QEMU_ARM=/usr/bin/qemu-arm
+                    fi
+                    integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                      -- sh -c " \
+                         git config --global --add safe.directory '*' \
+                         && scripts/build/gn_gen_cirque_silabs_arm32.sh \
+                         && chown -R $(id -u):$(id -g) out .environment \
+                        "
+                    cp -fL "$QEMU_ARM" out/host_libs/qemu-arm
+                  fi
+            - name: Verify ARM32 Silabs artifacts
+              run: |
+                  chmod 755 out/arm-silabs/chip-silabs-lighting-app out/arm-silabs-thread/chip-silabs-lit-icd-app out/arm-silabs-thread/chip-silabs-lock-app out/arm-silabs-thread/chip-silabs-lock-app-nopersist out/host_libs/pty_bridge_linux out/host_libs/qemu-arm
+                  file out/arm-silabs/chip-silabs-lighting-app | grep -q "ELF 32-bit LSB.*ARM"
+                  file out/arm-silabs-thread/chip-silabs-lit-icd-app | grep -q "ELF 32-bit LSB.*ARM"
+                  file out/arm-silabs-thread/chip-silabs-lock-app | grep -q "ELF 32-bit LSB.*ARM"
+                  file out/arm-silabs-thread/chip-silabs-lock-app-nopersist | grep -q "ELF 32-bit LSB.*ARM"
+                  file -L out/host_libs/qemu-arm | grep -q "static"
+                  test -x out/host_libs/pty_bridge_linux
+                  test -f .environment/cipd/packages/pigweed/clang_sysroot/lib/ld-linux-armhf.so.3
+            - name: Export Android SDK path for cache paths
+              # The `env` expression context only contains workflow-defined variables, not the
+              # runner image's ANDROID_HOME, so publish it through GITHUB_ENV first.
+              run: echo "ANDROID_SDK_DIR=$ANDROID_HOME" >> "$GITHUB_ENV"
+            - name: Cache Android emulator and API 34 system image
+              id: android-emulator-cache
+              if: ${{ !env.ACT && env.ANDROID_SDK_DIR != '' }}
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                path: |
+                  ${{ env.ANDROID_SDK_DIR }}/emulator
+                  ${{ env.ANDROID_SDK_DIR }}/platform-tools
+                  ${{ env.ANDROID_SDK_DIR }}/system-images/android-34/google_apis/x86_64
+                  ${{ env.ANDROID_SDK_DIR }}/licenses
+                key: cirque-android-api34-emulator-${{ runner.os }}-v2
             - name: Set up Android emulator
               run: |
                   ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" \
@@ -669,11 +1042,14 @@ jobs:
               # --pid=host is needed: the Android suites use Cirque's TCP-tunnelled virtual Wi-Fi
               # (use_virtual_wifi_tcp) and Bluetooth (use_virtual_bt_tcp) transports between
               # sibling Cirque containers, plus KVM (udev rule above) for the emulators.
+              env:
+                CIRQUE_SHARD: ${{ matrix.shard }}
               run: |
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
+                     --env CIRQUE_SHARD="$CIRQUE_SHARD" \
                      --env ANDROID_HOME="$ANDROID_HOME" \
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
@@ -685,14 +1061,16 @@ jobs:
                      -- sh -c " \
                        trap 'chmod -R a+rX /tmp/cirque_test_output 2>/dev/null || true' EXIT; \
                        git config --global --add safe.directory '*' \
-                       && scripts/tests/cirque_tests.sh run_android_tests \
+                       && apt-get update -qq \
+                       && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tshark \
+                       && scripts/tests/cirque_tests.sh run_android_tests --shard \"\$CIRQUE_SHARD/3\" \
                       "
 
             - name: Uploading Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ always() && !env.ACT }}
               with:
-                  name: cirque_android_log-${{steps.outsuffix.outputs.value}}-logs
+                  name: cirque_android_log-${{ steps.outsuffix.outputs.value }}-shard-${{ matrix.shard }}-logs
                   path: /tmp/cirque_test_output/
             - name: Notify Slack on Failure
               if: failure()
