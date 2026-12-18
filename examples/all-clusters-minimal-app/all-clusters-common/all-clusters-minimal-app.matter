@@ -7355,6 +7355,8 @@ endpoint 1 {
 
   server cluster MediaPlayback {
     callback attribute currentState default = 0x00;
+    callback attribute availableCommands;
+    callback attribute contentInfo;
     callback attribute featureMap default = 0;
     callback attribute clusterRevision;
 

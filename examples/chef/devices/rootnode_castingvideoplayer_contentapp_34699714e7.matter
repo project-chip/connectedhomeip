@@ -2991,6 +2991,8 @@ endpoint 1 {
     callback attribute playbackSpeed default = 1;
     callback attribute seekRangeEnd;
     callback attribute seekRangeStart;
+    callback attribute availableCommands;
+    callback attribute contentInfo;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
@@ -3151,6 +3153,8 @@ endpoint 2 {
     callback attribute playbackSpeed default = 0;
     callback attribute seekRangeEnd;
     callback attribute seekRangeStart;
+    callback attribute availableCommands;
+    callback attribute contentInfo;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
