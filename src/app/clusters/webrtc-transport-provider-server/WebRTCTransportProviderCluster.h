@@ -24,6 +24,7 @@
 #include <clusters/WebRTCTransportProvider/Metadata.h>
 #include <credentials/FabricTable.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace chip {

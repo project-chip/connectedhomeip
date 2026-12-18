@@ -605,6 +605,32 @@ TEST_F(TestWebRTCTransportProviderCluster, TestWebRTCSessionStorageMoveOps)
     EXPECT_EQ(moveAssigned.id, 42u);
     EXPECT_EQ(moveAssigned.videoStreams.Value().data(), originalVideoData);
     EXPECT_EQ(moveAssigned.audioStreams.Value().data(), originalAudioData);
+    EXPECT_EQ(moveAssigned.videoStreams.Value().size(), 2u);
+    EXPECT_EQ(moveAssigned.audioStreams.Value().size(), 1u);
+    EXPECT_EQ(std::vector<uint16_t>(moveAssigned.videoStreams.Value().begin(), moveAssigned.videoStreams.Value().end()),
+              (std::vector<uint16_t>{ 10, 20 }));
+    EXPECT_EQ(std::vector<uint16_t>(moveAssigned.audioStreams.Value().begin(), moveAssigned.audioStreams.Value().end()),
+              (std::vector<uint16_t>{ 30 }));
+
+    // Self-move assignment via alias must leave storage intact.
+    WebRTCSessionStorage & selfAlias = moveAssigned;
+    moveAssigned                     = std::move(selfAlias);
+    ASSERT_TRUE(moveAssigned.videoStreams.HasValue());
+    ASSERT_TRUE(moveAssigned.audioStreams.HasValue());
+    EXPECT_EQ(moveAssigned.id, 42u);
+    EXPECT_EQ(moveAssigned.videoStreams.Value().data(), originalVideoData);
+    EXPECT_EQ(moveAssigned.audioStreams.Value().data(), originalAudioData);
+    EXPECT_EQ(moveAssigned.videoStreams.Value().size(), 2u);
+    EXPECT_EQ(moveAssigned.audioStreams.Value().size(), 1u);
+
+    // Move-assigning a session without stream lists over a populated one clears the lists.
+    WebRTCSessionStruct emptyRaw;
+    emptyRaw.id = 77;
+    WebRTCSessionStorage emptySession(emptyRaw);
+    moveAssigned = std::move(emptySession);
+    EXPECT_EQ(moveAssigned.id, 77u);
+    EXPECT_FALSE(moveAssigned.videoStreams.HasValue());
+    EXPECT_FALSE(moveAssigned.audioStreams.HasValue());
 }
 
 } // namespace
