@@ -24,6 +24,7 @@
 #include <crypto/CHIPCryptoPAL.h>
 #include <deque>
 #include <functional>
+#include <lib/core/CHIPConfig.h>
 #include <lib/core/CHIPPersistentStorageDelegate.h>
 #include <lib/core/CHIPVendorIdentifiers.hpp>
 #include <lib/core/DataModelTypes.h>
@@ -293,6 +294,15 @@ private:
 class JointFabricDatastore
 {
 public:
+    static constexpr size_t kMaxNodes                  = CHIP_CONFIG_JFDS_MAX_NODES;
+    static constexpr size_t kMaxAdmins                 = CHIP_CONFIG_JFDS_MAX_ADMINS;
+    static constexpr size_t kMaxGroupKeySets           = CHIP_CONFIG_JFDS_MAX_GROUP_KEY_SETS;
+    static constexpr size_t kMaxNodeKeySetEntries      = CHIP_CONFIG_JFDS_MAX_NODE_KEY_SET_ENTRIES;
+    static constexpr size_t kMaxEndpointEntries        = CHIP_CONFIG_JFDS_MAX_ENDPOINT_ENTRIES;
+    static constexpr size_t kMaxEndpointGroupIDEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_GROUP_ID_ENTRIES;
+    static constexpr size_t kMaxEndpointBindingEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_BINDING_ENTRIES;
+    static constexpr size_t kMaxACLEntries             = CHIP_CONFIG_JFDS_MAX_ACL_ENTRIES;
+
     static JointFabricDatastore & GetInstance()
     {
         static JointFabricDatastore sInstance;
@@ -680,12 +690,7 @@ private:
         Crypto::SensitiveDataBuffer<Credentials::kMaxDERCertLength> icac;
     };
 
-    static constexpr size_t kMaxNodes            = 256;
-    static constexpr size_t kMaxAdminNodes       = 32;
-    static constexpr size_t kMaxGroups           = kMaxNodes / 16;
-    static constexpr size_t kMaxGroupKeySet      = kMaxGroups * 16;
     static constexpr size_t kMaxFriendlyNameSize = 32;
-    static constexpr size_t kMaxACLs             = 64;
 
     uint8_t mAnchorRootCA[Credentials::kMaxDERCertLength] = { 0 };
     size_t mAnchorRootCALength                            = 0;
@@ -1067,6 +1072,8 @@ private:
     CHIP_ERROR QueueNodeKeySetSyncs(const std::vector<NodeId> & nodeIds, uint16_t groupKeySetId);
     // Nodes with an endpoint in `groupId`.
     std::unordered_set<NodeId> NodesInGroup(GroupId groupId) const;
+    // True if NodeKeySetList has room for an entry of `groupKeySetId` for each node in the group that lacks one.
+    bool HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeySetId) const;
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
 

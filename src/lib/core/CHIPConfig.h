@@ -2180,6 +2180,48 @@ extern const char CHIP_NON_PRODUCTION_MARKER[];
 #endif // CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
 
 /**
+ * @name Joint Fabric Datastore list limits
+ *
+ * @brief
+ *   The maximum number of entries in each Joint Fabric Datastore list, across all nodes. An add that would exceed a
+ *   limit fails with RESOURCE_EXHAUSTED. The defaults are the list maxima of the Joint Fabric Datastore cluster.
+ *
+ *  @{
+ */
+#ifndef CHIP_CONFIG_JFDS_MAX_NODES
+#define CHIP_CONFIG_JFDS_MAX_NODES 1024
+#endif
+
+#ifndef CHIP_CONFIG_JFDS_MAX_ADMINS
+#define CHIP_CONFIG_JFDS_MAX_ADMINS 32
+#endif
+
+#ifndef CHIP_CONFIG_JFDS_MAX_GROUP_KEY_SETS
+#define CHIP_CONFIG_JFDS_MAX_GROUP_KEY_SETS 254
+#endif
+
+#ifndef CHIP_CONFIG_JFDS_MAX_NODE_KEY_SET_ENTRIES
+#define CHIP_CONFIG_JFDS_MAX_NODE_KEY_SET_ENTRIES 8192
+#endif
+
+#ifndef CHIP_CONFIG_JFDS_MAX_ENDPOINT_ENTRIES
+#define CHIP_CONFIG_JFDS_MAX_ENDPOINT_ENTRIES 8192
+#endif
+
+#ifndef CHIP_CONFIG_JFDS_MAX_ENDPOINT_GROUP_ID_ENTRIES
+#define CHIP_CONFIG_JFDS_MAX_ENDPOINT_GROUP_ID_ENTRIES 8192
+#endif
+
+#ifndef CHIP_CONFIG_JFDS_MAX_ENDPOINT_BINDING_ENTRIES
+#define CHIP_CONFIG_JFDS_MAX_ENDPOINT_BINDING_ENTRIES 8192
+#endif
+
+#ifndef CHIP_CONFIG_JFDS_MAX_ACL_ENTRIES
+#define CHIP_CONFIG_JFDS_MAX_ACL_ENTRIES 8192
+#endif
+/** @} */
+
+/**
  * @def CHIP_MEMORY_SANITIZER_ENABLED
  *
  * @brief True when building with Clang MemorySanitizer (MSan).
