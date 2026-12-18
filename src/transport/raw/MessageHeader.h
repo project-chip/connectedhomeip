@@ -63,6 +63,10 @@ static constexpr size_t kMaxApplicationPayloadAndMICSizeBytes =
     std::min(kMaxPerSpecApplicationPayloadAndMICSizeBytes, kMaxPacketBufferApplicationPayloadAndMICSizeBytes);
 } // namespace detail
 
+// Largest Matter message (headers, payload and MIC) that fits in the 1280-byte IPv6 minimum MTU with the minimum
+// IPv6 and UDP headers. A larger message never fits; with IPv6 extension headers, a smaller one may not fit either.
+static constexpr size_t kMaxUDPMessageSizeBytes = detail::kMaxIPPacketSizeBytes - detail::kMaxUDPAndIPHeaderSizeBytes;
+
 static constexpr size_t kMaxTagLen = Crypto::CHIP_CRYPTO_AEAD_MIC_LENGTH_BYTES;
 
 static_assert(detail::kMaxApplicationPayloadAndMICSizeBytes > kMaxTagLen, "Need to be able to fit our tag in a message");

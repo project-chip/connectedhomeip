@@ -76,6 +76,13 @@ chip_test_suite("tests") {
     test_sources += [ "TestBleFallback.cpp" ]
   }
 
+  # Uses the real device layer and UDP sockets, so it runs only on Linux and
+  # Darwin hosts.
+  if (chip_support_commissioning_in_controller && chip_build_controller &&
+      (chip_device_platform == "darwin" || chip_device_platform == "linux")) {
+    test_sources += [ "TestDeviceControllerFactory.cpp" ]
+  }
+
   cflags = [ "-Wconversion" ]
 
   sources = [

@@ -188,6 +188,10 @@ struct FactoryInitParams
     // networks when activeRetransTimeout is too small.
     // Note: Setting this parameter to a nonzero value is not spec-compliant.
     Optional<uint32_t> minimumLITBackoffInterval;
+
+    // Drop received UDP messages larger than kMaxUDPMessageSizeBytes, which cannot fit in the IPv6 minimum MTU.
+    // Off by default so controllers still accept them from non-compliant in-field devices.
+    bool enforceUdpSizeLimit = false;
 };
 
 class DeviceControllerFactory
@@ -326,6 +330,7 @@ private:
     bool mEnableServerInteractions                                      = false;
     bool mEnableTCPServer                                               = false;
     bool mPreventDnssdPortOverwrite                                     = false;
+    bool mEnforceUdpSizeLimit                                           = false;
 };
 
 } // namespace Controller
