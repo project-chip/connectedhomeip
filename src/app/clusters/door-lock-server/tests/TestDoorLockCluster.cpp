@@ -747,6 +747,8 @@ namespace {
 constexpr size_t kStorageUsers        = 10;
 constexpr size_t kStorageCredentials  = 10;
 constexpr uint16_t kClearAllUserIndex = 0xFFFE;
+// The schedule clear-all wildcard: 0xFE on the wire (0xFFFE in the event).
+constexpr uint8_t kDoorLockAllSchedulesIndex = 0xFE;
 // Seed slot lists carry the uint16_t type of the userIndex field: ranged-for
 // literal lists would otherwise deduce unsigned int and trip -Wconversion.
 constexpr uint16_t kSeedUserSlots12[] = { 1, 2 };
@@ -929,6 +931,13 @@ public:
     DlStatus SetSchedule(ScheduleIndex weekDayIndex, UserIndex userIndex, DlScheduleStatus status, DaysMaskMap daysMask,
                          uint8_t startHour, uint8_t startMinute, uint8_t endHour, uint8_t endMinute) override
     {
+        // Test hook: a clear write to this slot fails, for the bulk-clear
+        // partial-failure path.
+        if (status == DlScheduleStatus::kAvailable && failScheduleClearSlot.HasValue() &&
+            failScheduleClearSlot.Value() == weekDayIndex.OneBased())
+        {
+            return DlStatus::kFailure;
+        }
         VerifyOrReturnValue(IsValidScheduleIndex(weekDayIndex.OneBased(), userIndex.OneBased()), DlStatus::kFailure);
         auto & slot = mWeekDaySchedules[userIndex.ZeroBased()][weekDayIndex.ZeroBased()];
         if (status == DlScheduleStatus::kAvailable && slot.status == DlScheduleStatus::kAvailable)
@@ -955,6 +964,11 @@ public:
     DlStatus SetSchedule(ScheduleIndex yearDayIndex, UserIndex userIndex, DlScheduleStatus status, uint32_t localStartTime,
                          uint32_t localEndTime) override
     {
+        if (status == DlScheduleStatus::kAvailable && failScheduleClearSlot.HasValue() &&
+            failScheduleClearSlot.Value() == yearDayIndex.OneBased() + 100)
+        {
+            return DlStatus::kFailure;
+        }
         VerifyOrReturnValue(IsValidScheduleIndex(yearDayIndex.OneBased(), userIndex.OneBased()), DlStatus::kFailure);
         auto & slot = mYearDaySchedules[userIndex.ZeroBased()][yearDayIndex.ZeroBased()];
         if (status == DlScheduleStatus::kAvailable && slot.status == DlScheduleStatus::kAvailable)
@@ -1001,6 +1015,9 @@ public:
     chip::Optional<CredentialTypeEnum> failSetCredentialType;
     /// Test hook: SetUser rejects (leaving storage untouched) writes to this slot.
     chip::Optional<UserIndex> failSetUserSlot;
+    /// Test hook: a schedule clear write to this weekday slot (or year-day
+    /// slot + 100) fails, to exercise the bulk-clear partial-failure path.
+    chip::Optional<uint8_t> failScheduleClearSlot;
 
     size_t fabricRemovedCalls = 0;
 
@@ -2702,7 +2719,7 @@ TEST_F(TestDoorLockClusterStorage, SetYearDayScheduleValidation)
 
     // Clear the user: the schedule clear-all variant (0xFE) answers Success.
     Commands::ClearYearDaySchedule::Type clearRequest;
-    clearRequest.yearDayIndex = 0xFE;
+    clearRequest.yearDayIndex = kDoorLockAllSchedulesIndex;
     clearRequest.userIndex    = 1;
     {
         auto clearResult = tester.Invoke(Commands::ClearYearDaySchedule::Id, clearRequest);
@@ -2958,3 +2975,88 @@ TEST_F(TestDoorLockClusterStorage, ClearYearDayScheduleTwiceReturnsSuccess)
 }
 
 } // namespace
+
+TEST_F(TestDoorLockClusterStorage, ClearWeekDayScheduleAllReturnsFailureWhenADelegateClearFails)
+{
+    // The bulk clear stops at the failing slot and reports Failure after
+    // earlier slots cleared.
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
+    EXPECT_EQ(mDelegate->SetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied,
+                                     DaysMaskMap(0x01), 6, 0, 8, 0),
+              DlStatus::kSuccess);
+    EXPECT_EQ(mDelegate->SetSchedule(ScheduleIndex::FromOneBased(2), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied,
+                                     DaysMaskMap(0x02), 7, 0, 9, 0),
+              DlStatus::kSuccess);
+    tester.GetNextGeneratedEvent();
+
+    mDelegate->failScheduleClearSlot = chip::Optional<uint8_t>(2);
+
+    Commands::ClearWeekDaySchedule::Type clearAllRequest;
+    clearAllRequest.weekDayIndex = kDoorLockAllSchedulesIndex;
+    clearAllRequest.userIndex    = 1;
+    auto result                  = tester.Invoke(Commands::ClearWeekDaySchedule::Id, clearAllRequest);
+    ASSERT_TRUE(result.status.has_value());
+    if (result.status.has_value())
+    {
+        EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Failure);
+    }
+
+    // Slot 1 cleared, slot 2 survived, and no event goes out for the partial run.
+    WeekDaySchedule scheduleInfo{ DaysMaskMap(0) };
+    EXPECT_EQ(mDelegate->GetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), scheduleInfo),
+              DlStatus::kNotFound);
+    EXPECT_EQ(mDelegate->GetSchedule(ScheduleIndex::FromOneBased(2), UserIndex::FromOneBased(1), scheduleInfo), DlStatus::kSuccess);
+    EXPECT_FALSE(tester.GetNextGeneratedEvent().has_value());
+    EXPECT_TRUE(tester.GetNextGeneratedEvent().has_value() == false);
+}
+
+TEST_F(TestDoorLockClusterStorage, ClearYearDayScheduleAllReturnsFailureWhenADelegateClearFails)
+{
+    SeedUserWithPinCredentials(*mDelegate, UserIndex::FromOneBased(1), kTestOwnerFabric, "alice", { 1 });
+    EXPECT_EQ(
+        mDelegate->SetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied, 100, 200),
+        DlStatus::kSuccess);
+    EXPECT_EQ(
+        mDelegate->SetSchedule(ScheduleIndex::FromOneBased(2), UserIndex::FromOneBased(1), DlScheduleStatus::kOccupied, 300, 400),
+        DlStatus::kSuccess);
+
+    mDelegate->failScheduleClearSlot = chip::Optional<uint8_t>(2 + 100);
+
+    Commands::ClearYearDaySchedule::Type clearAllRequest;
+    clearAllRequest.yearDayIndex = kDoorLockAllSchedulesIndex;
+    clearAllRequest.userIndex    = 1;
+    auto result                  = tester.Invoke(Commands::ClearYearDaySchedule::Id, clearAllRequest);
+    ASSERT_TRUE(result.status.has_value());
+    if (result.status.has_value())
+    {
+        EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::Failure);
+    }
+
+    YearDaySchedule yearInfo{};
+    EXPECT_EQ(mDelegate->GetSchedule(ScheduleIndex::FromOneBased(1), UserIndex::FromOneBased(1), yearInfo), DlStatus::kNotFound);
+    EXPECT_EQ(mDelegate->GetSchedule(ScheduleIndex::FromOneBased(2), UserIndex::FromOneBased(1), yearInfo), DlStatus::kSuccess);
+}
+
+TEST_F(TestDoorLockClusterStorage, ClearHolidayScheduleRejectsInvalidIndices)
+{
+    // Index 0 and one past the configured capacity are both InvalidCommand.
+    Commands::ClearHolidaySchedule::Type clearRequest;
+    clearRequest.holidayIndex = 0;
+    {
+        auto result = tester.Invoke(Commands::ClearHolidaySchedule::Id, clearRequest);
+        ASSERT_TRUE(result.status.has_value());
+        if (result.status.has_value())
+        {
+            EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
+        }
+    }
+    clearRequest.holidayIndex = kStorageSchedules + 1;
+    {
+        auto result = tester.Invoke(Commands::ClearHolidaySchedule::Id, clearRequest);
+        ASSERT_TRUE(result.status.has_value());
+        if (result.status.has_value())
+        {
+            EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Protocols::InteractionModel::Status::InvalidCommand);
+        }
+    }
+}
