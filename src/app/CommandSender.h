@@ -700,6 +700,7 @@ private:
     // invoke.
     Optional<uint16_t> mTimedInvokeTimeoutMs;
     TLV::TLVType mDataElementContainerType = TLV::kTLVType_NotSpecified;
+    TLV::TLVWriter mCommandFieldsStart;
 
     chip::System::PacketBufferTLVWriter mCommandMessageWriter;
 

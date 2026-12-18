@@ -38,12 +38,14 @@
 #include <app/tests/AppTestContext.h>
 #include <app/tests/suites/commands/interaction_model/InteractionModel.h>
 #include <app/tests/test-interaction-model-api.h>
+#include <clusters/OnOff/Commands.h>
 #include <credentials/GroupDataProviderImpl.h>
 #include <lib/core/CHIPCore.h>
 #include <lib/core/ErrorStr.h>
 #include <lib/core/Optional.h>
 #include <lib/core/StringBuilderAdapters.h>
 #include <lib/core/TLV.h>
+#include <lib/core/TLVData.h>
 #include <lib/core/TLVDebug.h>
 #include <lib/core/TLVUtilities.h>
 #include <lib/support/TestGroupData.h>
@@ -605,6 +607,9 @@ public:
     void TestCommandResponseSender_GroupcastValidationFailureSendsNoStatusResponse();
     void TestCommandResponseSender_MalformedGroupcastSendsNoStatusResponse();
     void TestInteractionModelCommands_SendCommandWithoutSession();
+    void TestCommandSender_OmitsEmptyCommandFields();
+    void TestCommandSender_OmitsEmptyCommandFieldsInBatch();
+    void TestCommandSender_ProcessInvokeResponseWithOmittedCommandFields();
 
     enum class FirstResponse
     {
@@ -3647,6 +3652,343 @@ TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandHandler_SmallResponseBuff
     }
     EXPECT_EQ(previous, 2u);
     EXPECT_EQ(InvokeTwoCommandsAndCountResponses(kDefaultAppMessageLen), 2u);
+}
+
+namespace {
+
+class EmptyTLVPayload : public app::DataModel::EncodableToTLV
+{
+public:
+    CHIP_ERROR EncodeTo(TLV::TLVWriter & aWriter, TLV::Tag aTag) const override
+    {
+        TLV::TLVType outerType;
+        ReturnErrorOnFailure(aWriter.StartContainer(aTag, TLV::kTLVType_Structure, outerType));
+        return aWriter.EndContainer(outerType);
+    }
+};
+
+CHIP_ERROR BuildInvokeRequestWithEmptyCommandFields(const CommandPathParams & aPath, System::PacketBufferHandle & aOutBuf)
+{
+    aOutBuf = System::PacketBufferHandle::New(kMaxSecureSduLengthBytes);
+    VerifyOrReturnError(!aOutBuf.IsNull(), CHIP_ERROR_NO_MEMORY);
+
+    System::PacketBufferTLVWriter writer;
+    writer.Init(std::move(aOutBuf));
+
+    InvokeRequestMessage::Builder invokeRequestMessage;
+    ReturnErrorOnFailure(invokeRequestMessage.Init(&writer));
+    invokeRequestMessage.SuppressResponse(false).TimedRequest(false);
+    ReturnErrorOnFailure(invokeRequestMessage.GetError());
+
+    InvokeRequests::Builder & invokeRequests = invokeRequestMessage.CreateInvokeRequests();
+    ReturnErrorOnFailure(invokeRequestMessage.GetError());
+
+    CommandDataIB::Builder & commandData = invokeRequests.CreateCommandData();
+    ReturnErrorOnFailure(invokeRequests.GetError());
+
+    CommandPathIB::Builder & path = commandData.CreatePath();
+    ReturnErrorOnFailure(commandData.GetError());
+    ReturnErrorOnFailure(path.Encode(aPath));
+
+    TLV::TLVType outerType = TLV::kTLVType_NotSpecified;
+    ReturnErrorOnFailure(
+        commandData.GetWriter()->StartContainer(TLV::ContextTag(CommandDataIB::Tag::kFields), TLV::kTLVType_Structure, outerType));
+    ReturnErrorOnFailure(commandData.GetWriter()->EndContainer(outerType));
+
+    ReturnErrorOnFailure(commandData.EndOfCommandDataIB());
+    ReturnErrorOnFailure(invokeRequests.EndOfInvokeRequests());
+    ReturnErrorOnFailure(invokeRequestMessage.EndOfInvokeRequestMessage());
+    return writer.Finalize(&aOutBuf);
+}
+
+} // namespace
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_OmitsEmptyCommandFields)
+{
+    // 1. AddRequestData with a generated zero-argument command omits CommandFields and saves 3 bytes on the wire.
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdNoData);
+        app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+        Clusters::OnOff::Commands::Toggle::Type toggleCmd;
+        ASSERT_SUCCESS(commandSender.AddRequestData(commandPath, toggleCmd));
+
+        System::PacketBufferHandle omittedBuf;
+        ASSERT_SUCCESS(commandSender.Finalize(omittedBuf));
+
+        System::PacketBufferHandle withEmptyFieldsBuf;
+        ASSERT_SUCCESS(BuildInvokeRequestWithEmptyCommandFields(commandPath, withEmptyFieldsBuf));
+        EXPECT_EQ(omittedBuf->DataLength() + 3u, withEmptyFieldsBuf->DataLength());
+
+        System::PacketBufferTLVReader reader;
+        reader.Init(omittedBuf.Retain());
+        InvokeRequestMessage::Parser invokeRequestMessage;
+        InvokeRequests::Parser invokeRequests;
+        TLV::TLVReader invokeRequestsReader;
+        ASSERT_SUCCESS(invokeRequestMessage.Init(reader));
+        ASSERT_SUCCESS(invokeRequestMessage.GetInvokeRequests(&invokeRequests));
+        invokeRequests.GetReader(&invokeRequestsReader);
+        ASSERT_SUCCESS(invokeRequestsReader.Next());
+
+        CommandDataIB::Parser commandData;
+        ASSERT_SUCCESS(commandData.Init(invokeRequestsReader));
+        TLV::TLVReader fieldsReader;
+        EXPECT_EQ(commandData.GetFields(&fieldsReader), CHIP_END_OF_TLV);
+
+        // Verify CommandHandlerImpl dispatches the request with omitted CommandFields.
+        BasicCommandPathRegistry<4> basicCommandPathRegistry;
+        MockCommandResponder mockCommandResponder;
+        CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockCommandResponder };
+        CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+        isCommandDispatched    = false;
+        commandDispatchedCount = 0;
+        EXPECT_EQ(commandHandler.ProcessInvokeRequest(std::move(omittedBuf), /* isTimedInvoke = */ false),
+                  Protocols::InteractionModel::Status::Success);
+        EXPECT_TRUE(isCommandDispatched);
+        EXPECT_EQ(commandDispatchedCount, 1u);
+    }
+
+    // 2. Groupcast AddRequestData with an empty command omits CommandFields and dispatches cleanly on server.
+    {
+        constexpr GroupId kTestGroupId = 0x0101;
+        CommandPathParams groupPath    = MakeTestGroupCommandPath(kTestGroupId, kTestClusterId, kTestCommandIdNoData);
+        SessionHandle groupSession     = GetSessionBobToFriends();
+        app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), groupSession);
+        Clusters::OnOff::Commands::On::Type onCmd;
+        ASSERT_SUCCESS(commandSender.AddRequestData(groupPath, onCmd));
+
+        System::PacketBufferHandle omittedBuf;
+        ASSERT_SUCCESS(commandSender.Finalize(omittedBuf));
+
+        System::PacketBufferHandle withEmptyFieldsBuf;
+        ASSERT_SUCCESS(BuildInvokeRequestWithEmptyCommandFields(groupPath, withEmptyFieldsBuf));
+        EXPECT_EQ(omittedBuf->DataLength() + 3u, withEmptyFieldsBuf->DataLength());
+
+        BasicCommandPathRegistry<4> basicCommandPathRegistry;
+        MockGroupCommandResponder mockGroupCommandResponder(kTestGroupId, GetBobFabricIndex());
+        CommandHandlerImpl::TestOnlyOverrides testOnlyOverrides{ &basicCommandPathRegistry, &mockGroupCommandResponder };
+        CommandHandlerImpl commandHandler(testOnlyOverrides, &mockCommandHandlerDelegate);
+
+        isCommandDispatched    = false;
+        commandDispatchedCount = 0;
+        EXPECT_EQ(commandHandler.ProcessInvokeRequest(std::move(omittedBuf), /* isTimedInvoke = */ false),
+                  Protocols::InteractionModel::Status::Success);
+        EXPECT_TRUE(isCommandDispatched);
+        EXPECT_EQ(commandDispatchedCount, 1u);
+    }
+
+    // 3. PrepareCommand(startDataStruct=true) + FinishCommand(endDataStruct=true) with no fields omits CommandFields.
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdNoData);
+        app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+        app::CommandSender::PrepareCommandParameters prepareParams;
+        prepareParams.SetStartDataStruct(true);
+        ASSERT_SUCCESS(commandSender.PrepareCommand(commandPath, prepareParams));
+
+        app::CommandSender::FinishCommandParameters finishParams;
+        finishParams.SetEndDataStruct(true);
+        ASSERT_SUCCESS(commandSender.FinishCommand(finishParams));
+
+        System::PacketBufferHandle buf;
+        ASSERT_SUCCESS(commandSender.Finalize(buf));
+
+        System::PacketBufferTLVReader reader;
+        reader.Init(std::move(buf));
+        InvokeRequestMessage::Parser invokeRequestMessage;
+        InvokeRequests::Parser invokeRequests;
+        TLV::TLVReader invokeRequestsReader;
+        ASSERT_SUCCESS(invokeRequestMessage.Init(reader));
+        ASSERT_SUCCESS(invokeRequestMessage.GetInvokeRequests(&invokeRequests));
+        invokeRequests.GetReader(&invokeRequestsReader);
+        ASSERT_SUCCESS(invokeRequestsReader.Next());
+
+        CommandDataIB::Parser commandData;
+        ASSERT_SUCCESS(commandData.Init(invokeRequestsReader));
+        TLV::TLVReader fieldsReader;
+        EXPECT_EQ(commandData.GetFields(&fieldsReader), CHIP_END_OF_TLV);
+    }
+
+    // 4. Pre-encoded CopyContainer path (used by Python/Android controllers) omits empty CommandFields.
+    {
+        static constexpr uint8_t kEmptyAnonymousStruct[] = {
+            CHIP_TLV_STRUCTURE(CHIP_TLV_TAG_ANONYMOUS),
+            CHIP_TLV_END_OF_CONTAINER,
+        };
+        CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdNoData);
+        app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+        app::CommandSender::PrepareCommandParameters prepareParams;
+        ASSERT_SUCCESS(commandSender.PrepareCommand(commandPath, prepareParams));
+
+        TLV::TLVWriter * writer = commandSender.GetCommandDataIBTLVWriter();
+        ASSERT_NE(writer, nullptr);
+        TLV::TLVReader preEncodedReader;
+        preEncodedReader.Init(kEmptyAnonymousStruct);
+        ASSERT_SUCCESS(preEncodedReader.Next());
+        ASSERT_SUCCESS(writer->CopyContainer(TLV::ContextTag(CommandDataIB::Tag::kFields), preEncodedReader));
+
+        app::CommandSender::FinishCommandParameters finishParams;
+        ASSERT_SUCCESS(commandSender.FinishCommand(finishParams));
+
+        System::PacketBufferHandle buf;
+        ASSERT_SUCCESS(commandSender.Finalize(buf));
+
+        System::PacketBufferTLVReader reader;
+        reader.Init(std::move(buf));
+        InvokeRequestMessage::Parser invokeRequestMessage;
+        InvokeRequests::Parser invokeRequests;
+        TLV::TLVReader invokeRequestsReader;
+        ASSERT_SUCCESS(invokeRequestMessage.Init(reader));
+        ASSERT_SUCCESS(invokeRequestMessage.GetInvokeRequests(&invokeRequests));
+        invokeRequests.GetReader(&invokeRequestsReader);
+        ASSERT_SUCCESS(invokeRequestsReader.Next());
+
+        CommandDataIB::Parser commandData;
+        ASSERT_SUCCESS(commandData.Init(invokeRequestsReader));
+        TLV::TLVReader fieldsReader;
+        EXPECT_EQ(commandData.GetFields(&fieldsReader), CHIP_END_OF_TLV);
+    }
+
+    // 5. Non-empty CommandFields are preserved unchanged.
+    {
+        CommandPathParams commandPath = MakeTestCommandPath(kTestCommandIdWithData);
+        app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+        app::CommandSender::AddRequestDataParameters addParams;
+        SimpleTLVPayload nonEmptyPayload;
+        ASSERT_SUCCESS(commandSender.AddRequestData(commandPath, nonEmptyPayload, addParams));
+
+        System::PacketBufferHandle buf;
+        ASSERT_SUCCESS(commandSender.Finalize(buf));
+
+        System::PacketBufferTLVReader reader;
+        reader.Init(std::move(buf));
+        InvokeRequestMessage::Parser invokeRequestMessage;
+        InvokeRequests::Parser invokeRequests;
+        TLV::TLVReader invokeRequestsReader;
+        ASSERT_SUCCESS(invokeRequestMessage.Init(reader));
+        ASSERT_SUCCESS(invokeRequestMessage.GetInvokeRequests(&invokeRequests));
+        invokeRequests.GetReader(&invokeRequestsReader);
+        ASSERT_SUCCESS(invokeRequestsReader.Next());
+
+        CommandDataIB::Parser commandData;
+        ASSERT_SUCCESS(commandData.Init(invokeRequestsReader));
+        TLV::TLVReader fieldsReader;
+        ASSERT_SUCCESS(commandData.GetFields(&fieldsReader));
+        TLV::TLVType containerType = TLV::kTLVType_NotSpecified;
+        ASSERT_SUCCESS(fieldsReader.EnterContainer(containerType));
+        ASSERT_SUCCESS(fieldsReader.Next(TLV::ContextTag(1)));
+        bool val = false;
+        ASSERT_SUCCESS(fieldsReader.Get(val));
+        EXPECT_TRUE(val);
+    }
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_OmitsEmptyCommandFieldsInBatch)
+{
+    PendingResponseTrackerImpl pendingResponseTracker;
+    app::CommandSender commandSender(kCommandSenderTestOnlyMarker, &mockCommandSenderExtendedDelegate, &GetExchangeManager(),
+                                     std::nullopt, &pendingResponseTracker);
+    app::CommandSender::ConfigParameters config;
+    config.SetRemoteMaxPathsPerInvoke(2);
+    ASSERT_SUCCESS(commandSender.SetCommandSenderConfig(config));
+
+    {
+        app::CommandSender::AddRequestDataParameters addParams;
+        addParams.SetCommandRef(0);
+        EmptyTLVPayload emptyPayload;
+        ASSERT_SUCCESS(commandSender.AddRequestData(MakeTestCommandPath(kTestCommandIdNoData), emptyPayload, addParams));
+    }
+    {
+        app::CommandSender::AddRequestDataParameters addParams;
+        addParams.SetCommandRef(1);
+        SimpleTLVPayload nonEmptyPayload;
+        ASSERT_SUCCESS(commandSender.AddRequestData(MakeTestCommandPath(kTestCommandIdWithData), nonEmptyPayload, addParams));
+    }
+
+    System::PacketBufferHandle buf;
+    ASSERT_SUCCESS(commandSender.Finalize(buf));
+
+    System::PacketBufferTLVReader reader;
+    reader.Init(std::move(buf));
+    InvokeRequestMessage::Parser invokeRequestMessage;
+    InvokeRequests::Parser invokeRequests;
+    TLV::TLVReader invokeRequestsReader;
+    ASSERT_SUCCESS(invokeRequestMessage.Init(reader));
+    ASSERT_SUCCESS(invokeRequestMessage.GetInvokeRequests(&invokeRequests));
+    invokeRequests.GetReader(&invokeRequestsReader);
+
+    // Command 0: CommandFields omitted, CommandRef = 0 preserved.
+    ASSERT_SUCCESS(invokeRequestsReader.Next());
+    {
+        CommandDataIB::Parser commandData;
+        ASSERT_SUCCESS(commandData.Init(invokeRequestsReader));
+        TLV::TLVReader fieldsReader;
+        EXPECT_EQ(commandData.GetFields(&fieldsReader), CHIP_END_OF_TLV);
+        uint16_t ref = 0xFFFF;
+        ASSERT_SUCCESS(commandData.GetRef(&ref));
+        EXPECT_EQ(ref, 0u);
+    }
+
+    // Command 1: CommandFields preserved, CommandRef = 1 preserved.
+    ASSERT_SUCCESS(invokeRequestsReader.Next());
+    {
+        CommandDataIB::Parser commandData;
+        ASSERT_SUCCESS(commandData.Init(invokeRequestsReader));
+        TLV::TLVReader fieldsReader;
+        ASSERT_SUCCESS(commandData.GetFields(&fieldsReader));
+        uint16_t ref = 0xFFFF;
+        ASSERT_SUCCESS(commandData.GetRef(&ref));
+        EXPECT_EQ(ref, 1u);
+    }
+
+    EXPECT_EQ(invokeRequestsReader.Next(), CHIP_END_OF_TLV);
+}
+
+TEST_F_FROM_FIXTURE(TestCommandInteraction, TestCommandSender_ProcessInvokeResponseWithOmittedCommandFields)
+{
+    class EmptyResponseCallback : public CommandSender::Callback
+    {
+    public:
+        void OnResponse(CommandSender * apCommandSender, const ConcreteCommandPath & aPath, const StatusIB & aStatus,
+                        TLV::TLVReader * aData) override
+        {
+            IgnoreUnusedVariable(apCommandSender);
+            IgnoreUnusedVariable(aPath);
+            EXPECT_TRUE(aStatus.IsSuccess());
+            ASSERT_NE(aData, nullptr);
+            EXPECT_EQ(aData->GetType(), TLV::kTLVType_Structure);
+
+            TLV::TLVType containerType = TLV::kTLVType_NotSpecified;
+            ASSERT_SUCCESS(aData->EnterContainer(containerType));
+            EXPECT_EQ(aData->Next(), CHIP_END_OF_TLV);
+            EXPECT_SUCCESS(aData->ExitContainer(containerType));
+            mOnResponseCalled++;
+        }
+
+        void OnError(const CommandSender * apCommandSender, CHIP_ERROR aError) override
+        {
+            IgnoreUnusedVariable(apCommandSender);
+            IgnoreUnusedVariable(aError);
+            mOnErrorCalled++;
+        }
+
+        void OnDone(CommandSender * apCommandSender) override { IgnoreUnusedVariable(apCommandSender); }
+
+        int mOnResponseCalled = 0;
+        int mOnErrorCalled    = 0;
+    };
+
+    EmptyResponseCallback callback;
+    app::CommandSender commandSender(&callback, &GetExchangeManager(), std::nullopt);
+
+    System::PacketBufferHandle buf = System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize);
+    ASSERT_FALSE(buf.IsNull());
+    GenerateInvokeResponse(buf, kTestCommandIdNoData);
+
+    bool moreChunkedMessages = false;
+    EXPECT_SUCCESS(commandSender.ProcessInvokeResponse(std::move(buf), moreChunkedMessages));
+    EXPECT_FALSE(moreChunkedMessages);
+    EXPECT_EQ(callback.mOnResponseCalled, 1);
+    EXPECT_EQ(callback.mOnErrorCalled, 0);
 }
 
 } // namespace app
