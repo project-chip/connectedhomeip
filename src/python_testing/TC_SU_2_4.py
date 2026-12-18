@@ -319,9 +319,8 @@ class TC_SU_2_4(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             stall_timeout_sec=1800,
             liveness_matcher=progress_liveness_s1,
         )
-        logger.info("%s - DUT reached kDelayedOnApply to allow read the named pipe for GetApplyUpdateRequestStatus", step_number_s1)
-        # Poll for a max of 30 seconds the read the last ApplyUpdateRequest that the OTA-P received from the DUT to avoid a race condition.
-        # A delayedApplyActionTimeSec of 60 secs to cover the poll time.
+        logger.info("%s - DUT reached kApplying to allow read the named pipe for GetApplyUpdateRequestStatus", step_number_s1)
+        # Poll for a max of 10 seconds the read the last ApplyUpdateRequest that the OTA-P received from the DUT to avoid a race condition.
         # The provider exposes this snapshot via the "GetApplyUpdateRequestStatus" pipe command,
         # which returns UpdateToken and NewVersion under Payload alongside the existing fields.
         poll_command_timeout_sec = 10
