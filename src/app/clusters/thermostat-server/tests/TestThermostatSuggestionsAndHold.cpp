@@ -292,6 +292,10 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadesToStaleSuggestion)
     mSuggestionsDelegate.mSuggestions.push_back(suggestion);
     mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(suggestion);
 
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
     ClusterTester tester(cluster);
@@ -361,6 +365,10 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalLeavesSurvivingPresetSuggestionAl
     mSuggestionsDelegate.mSuggestions.push_back(suggestion);
     mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(suggestion);
 
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
     ClusterTester tester(cluster);
@@ -421,6 +429,10 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnEnumerationFailure
     suggestion.SetExpirationTime(kFarFutureExpirationTime);
     mSuggestionsDelegate.mSuggestions.push_back(suggestion);
     mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(suggestion);
+
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
 
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
@@ -487,6 +499,10 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnSuggestionLookupFa
     suggestion.SetExpirationTime(kFarFutureExpirationTime);
     mSuggestionsDelegate.mSuggestions.push_back(suggestion);
     mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(suggestion);
+
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
 
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
@@ -558,6 +574,10 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnRemovalFailure)
     suggestion2.SetExpirationTime(kFarFutureExpirationTime);
     mSuggestionsDelegate.mSuggestions.push_back(suggestion2);
 
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
     ClusterTester tester(cluster);
@@ -625,6 +645,10 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeReportsCurrentSuggestionCh
     currentSuggestion.SetExpirationTime(kFarFutureExpirationTime);
     mSuggestionsDelegate.mSuggestions.push_back(currentSuggestion);
     mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(currentSuggestion);
+
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
 
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
@@ -714,6 +738,10 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeDoesNotDoubleNotifyCurrent
     mSuggestionsDelegate.mSuggestions.push_back(staleCurrentSuggestion);
     mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(staleCurrentSuggestion);
 
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
     ClusterTester tester(cluster);
@@ -779,6 +807,10 @@ TEST_F(ThermostatTestFixture, TestPresetCommitRemovesExpiredSuggestionBeforeReev
     expiredSuggestion.SetExpirationTime(Seconds32(1));
     mSuggestionsDelegate.mSuggestions.push_back(expiredSuggestion);
     mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(expiredSuggestion);
+
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
 
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
@@ -848,6 +880,10 @@ TEST_F(ThermostatTestFixture, TestExpirationCascadeMarksListDirtyOnPartialRemova
     suggestion2.SetEffectiveTime(Seconds32(0));
     suggestion2.SetExpirationTime(Seconds32(1));
     mSuggestionsDelegate.mSuggestions.push_back(suggestion2);
+
+    // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
 
     ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
                               mPresetsDelegate, mSuggestionsDelegate);
