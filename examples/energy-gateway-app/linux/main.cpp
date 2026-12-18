@@ -47,7 +47,7 @@ EndpointId GetIdentifyEndpointId()
 void ApplicationInit()
 {
     ChipLogDetail(AppServer, "Energy Gateway App: ApplicationInit()");
-    SuccessOrDie(IdentifyInit());
+    SuccessOrDie(IdentifyInit(true));
 
     // If we are emulating Electrical Energy Tariff device type then call this
     // TODO consider how other clusters / endpoints should be used in this example app
