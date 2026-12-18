@@ -236,6 +236,10 @@ class TC_DEM_2_1(MatterTestCommissionedDevice, DEMTestBase):
                 asserts.assert_is_instance(power_range_adjustment.cause,
                                            Clusters.DeviceEnergyManagement.Enums.PowerAdjustReasonEnum)
 
+                asserts.assert_not_equal(power_range_adjustment.cause,
+                                         Clusters.DeviceEnergyManagement.Enums.PowerAdjustReasonEnum.kUnknownEnumValue,
+                                         "PowerRangeAdjustment has an unknown Cause value.")
+
                 asserts.assert_greater(power_range_adjustment.endTime, self.get_current_utc_time_in_seconds(),
                                        "PowerRangeAdjustment EndTime must be in the future.")
 
