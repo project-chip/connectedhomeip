@@ -69,6 +69,13 @@ private:
      *
      */
     size_t GetThermostatSuggestionIndexWithEarliestEffectiveTime(System::Clock::Seconds32 currentMatterEpochTimestamp);
+
+    /**
+     * @brief Removes every suggestion whose ExpirationTime is at or before currentMatterEpochTimestamp, and reports
+     * ThermostatSuggestions if any entry was removed.
+     */
+    void RemoveExpiredSuggestions(System::Clock::Seconds32 currentMatterEpochTimestamp);
+
     CHIP_ERROR StartExpirationTimer(System::Clock::Seconds32 timeout);
     static void TimerExpiredCallback(System::Layer * systemLayer, void * appState);
     void CancelExpirationTimer();

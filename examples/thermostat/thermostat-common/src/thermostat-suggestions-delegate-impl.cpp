@@ -218,7 +218,39 @@ void ThermostatSuggestionsDelegate::TimerExpiredCallback(System::Layer * systemL
         ChipLogError(Zcl, "TimerExpiredCallback: Failed to ReEvaluateCurrentSuggestion since context is null");
         return;
     }
+
+    uint32_t currentMatterEpochTimestampInSeconds = 0;
+    CHIP_ERROR err                                = System::Clock::GetClock_MatterEpochS(currentMatterEpochTimestampInSeconds);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "TimerExpiredCallback: Failed to get the current time stamp with error: %" CHIP_ERROR_FORMAT,
+                     err.Format());
+        return;
+    }
+
+    // ReEvaluateCurrentSuggestion() requires its caller to remove expired suggestions first.
+    ctx->RemoveExpiredSuggestions(Seconds32(currentMatterEpochTimestampInSeconds));
     TEMPORARY_RETURN_IGNORED ctx->ReEvaluateCurrentSuggestion();
+}
+
+void ThermostatSuggestionsDelegate::RemoveExpiredSuggestions(Seconds32 currentMatterEpochTimestamp)
+{
+    bool removedAnEntry = false;
+
+    // Walk backwards so that removing an entry does not shift the entries not yet visited.
+    for (size_t index = GetNumberOfThermostatSuggestions(); index > 0; index--)
+    {
+        if (mThermostatSuggestions[index - 1].GetExpirationTime() <= currentMatterEpochTimestamp &&
+            RemoveFromThermostatSuggestionsList(index - 1) == CHIP_NO_ERROR)
+        {
+            removedAnEntry = true;
+        }
+    }
+
+    if (removedAnEntry)
+    {
+        MatterReportingAttributeChangeCallback(mEndpointId, Thermostat::Id, Attributes::ThermostatSuggestions::Id);
+    }
 }
 
 void ThermostatSuggestionsDelegate::CancelExpirationTimer()
