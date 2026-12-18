@@ -647,7 +647,7 @@ void DefaultOTARequestor::OnDownloadStateChanged(OTADownloader::State state, OTA
         {
             // The provider answered the download with RESPONDER_BUSY. The driver schedules the same retry as for a Busy
             // QueryImageResponse; the Idle transition below still generates the DownloadError event.
-            TEMPORARY_RETURN_IGNORED mOtaRequestorDriver->UpdateNotFound(UpdateNotFoundReason::kBusy, System::Clock::kZero);
+            RETURN_SAFELY_IGNORED mOtaRequestorDriver->UpdateNotFound(UpdateNotFoundReason::kBusy, System::Clock::kZero);
         }
         if (reason != OTAChangeReasonEnum::kSuccess)
         {

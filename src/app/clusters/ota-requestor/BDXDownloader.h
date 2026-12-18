@@ -111,6 +111,8 @@ public:
     //   third resume without progress      kept                discarded             0
     //   resumed data starts with a header  kept                discarded             0, restarted in the same attempt
     //   StatusReport START_OFFSET_N/S      kept                discarded             0, restarted in the same attempt
+    //   StatusReport RESPONDER_BUSY        kept                suspended             (as above), not a resume attempt
+    //   RESPONDER_BUSY after the EOF block cleared             discarded             0
     //   other failure, local abort         kept                discarded             0
     //   BlockAckEOF sent                   cleared             complete image        0
     //   processor reports a failed check   cleared             discarded             0

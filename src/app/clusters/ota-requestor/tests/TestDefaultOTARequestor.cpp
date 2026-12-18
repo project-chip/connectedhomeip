@@ -19,6 +19,7 @@
 #include <app/clusters/ota-requestor/DefaultOTARequestorDriver.h>
 
 #include <lib/support/CHIPMem.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <optional>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/OTAImageProcessor.h>
@@ -207,8 +208,8 @@ BusyProvider gBusyProvider;
 
 void RunScheduledWork()
 {
-    TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().ScheduleWork(
-        [](intptr_t) { TEMPORARY_RETURN_IGNORED DeviceLayer::PlatformMgr().StopEventLoopTask(); });
+    EXPECT_SUCCESS(
+        DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t) { EXPECT_SUCCESS(DeviceLayer::PlatformMgr().StopEventLoopTask()); }));
     DeviceLayer::PlatformMgr().RunEventLoop();
 }
 
