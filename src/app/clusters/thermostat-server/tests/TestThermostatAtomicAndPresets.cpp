@@ -285,7 +285,10 @@ TEST_F(ThermostatTestFixture, TestPresetSetpointsOutsideLimitsRejected)
     result                      = tester.Invoke(commitReq);
     EXPECT_TRUE(result.IsSuccess());
     ASSERT_TRUE(result.response.has_value());
-    EXPECT_EQ(result.response.value().statusCode, to_underlying(Status::Success));
+    if (result.response.has_value())
+    {
+        EXPECT_EQ(result.response.value().statusCode, to_underlying(Status::Success));
+    }
 
     ASSERT_EQ(mPresetsDelegate.mPresets.size(), 1u);
     EXPECT_EQ(mPresetsDelegate.mPresets[0].GetHeatingSetpoint().Value(), 3000);
