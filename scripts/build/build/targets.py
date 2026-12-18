@@ -928,6 +928,7 @@ def BuildTelinkTarget():
 
     target.AppendFixedTargets(app_parts)
 
+    target.AppendModifier('aliro', enable_aliro=True).OnlyIfRe(r'(?:^|-)(tl3238x|tl7218x)-lock(?:-|$)')
     target.AppendModifier('ota', enable_ota=True)
     target.AppendModifier('dfu-smp', enable_dfu_smp=True)
     target.AppendModifier('shell', enable_shell=True)

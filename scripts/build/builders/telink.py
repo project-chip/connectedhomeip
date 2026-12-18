@@ -180,6 +180,7 @@ class TelinkBuilder(Builder):
                  app: TelinkApp = TelinkApp,
                  board: TelinkBoard = TelinkBoard,
                  enable_ota: bool = False,
+                 enable_aliro: bool = False,
                  enable_dfu_smp: bool = False,
                  enable_shell: bool = False,
                  enable_rpcs: bool = False,
@@ -200,6 +201,7 @@ class TelinkBuilder(Builder):
         self.app = app
         self.board = board
         self.enable_ota = enable_ota
+        self.enable_aliro = enable_aliro
         self.enable_dfu_smp = enable_dfu_smp
         self.enable_shell = enable_shell
         self.enable_rpcs = enable_rpcs
@@ -235,6 +237,9 @@ class TelinkBuilder(Builder):
         os.makedirs(self.output_dir, exist_ok=True)
 
         flags = []
+        if self.enable_aliro:
+            flags.append("-DTELINK_ENABLE_ALIRO=y")
+
         if self.enable_ota:
             flags.append("-DCONFIG_CHIP_OTA_REQUESTOR=y")
 

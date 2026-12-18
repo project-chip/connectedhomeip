@@ -216,7 +216,7 @@ provisioning and Aliro NFC access on `tl3238x`. The application is
 commissioned over Matter BLE, operates on a Thread network, and uses a CLRC663
 NFC frontend for Aliro standard transactions.
 
-Enable Aliro with `-DTELINK_ENABLE_ALIRO=ON`. The application uses
+Enable Aliro with `-DTELINK_ENABLE_ALIRO=y`. The application uses
 `prj_aliro.conf` for both supported boards, with board-specific transport
 defaults in `Kconfig.aliro`. On `tl7218x`, BLE and BLE + UWB flows are enabled
 by default. The default BLE + UWB configuration requires the external SR150
@@ -351,14 +351,14 @@ You just need to checkout specific branch of Zephyr using current Matter revisio
    Aliro NFC transport on TL3238X:
 
     ```bash
-    west build -p always -b tl3238x -d build-tl3238x-nfc examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=ON
+    west build -p always -b tl3238x -d build-tl3238x-nfc examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=y
     ```
 
    Aliro BLE/BLE + UWB on TL7218X requires the matching Telink concurrent
    BLE/Thread Zephyr, HAL, and controller revisions:
 
     ```bash
-    west build -p always -b tl7218x -d build-tl7218x-ble examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=ON
+    west build -p always -b tl7218x -d build-tl7218x-ble examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=y
     ```
 
    To enable Matter OTA, LZMA compression, and factory data on TL7218X with
@@ -367,7 +367,7 @@ You just need to checkout specific branch of Zephyr using current Matter revisio
     ```bash
     west build -p always -b tl7218x -d build-tl7218x-aliro-ota \
         examples/lock-app/telink -- \
-        -DTELINK_ENABLE_ALIRO=ON \
+        -DTELINK_ENABLE_ALIRO=y \
         -DFLASH_SIZE=4m \
         -DCONFIG_CHIP_OTA_REQUESTOR=y \
         -DCONFIG_COMPRESS_LZMA=y \
@@ -387,6 +387,36 @@ You just need to checkout specific branch of Zephyr using current Matter revisio
 4. Flash the generated `<build-directory>/zephyr/merged.bin` using the normal
    procedure for the selected Telink board. The current board definitions do
    not enable a `west flash` runner.
+
+#### Build using the Matter build script
+
+From the connectedhomeip root, use the `aliro` target modifier to enable Aliro
+support. The standard lock target remains unchanged when the modifier is omitted.
+
+TL3238X (NFC):
+
+```bash
+./scripts/run_in_build_env.sh \
+    "./scripts/build/build_examples.py --target telink-tl3238x-lock-aliro build"
+```
+
+TL7218X (BLE and BLE + UWB):
+
+```bash
+./scripts/run_in_build_env.sh \
+    "./scripts/build/build_examples.py --target telink-tl7218x-lock-aliro build"
+```
+
+TL7218X with Matter OTA, LZMA compression, factory data, and 4 MiB flash:
+
+```bash
+./scripts/run_in_build_env.sh \
+    "./scripts/build/build_examples.py --target telink-tl7218x-lock-aliro-ota-compress-lzma-factory-data-4mb build"
+```
+
+These targets require a compatible published Aliro SDK. To build with a local
+SDK checkout or a different SDK archive, use the direct `west build` commands
+above with the appropriate SDK override.
 
 ### Hardware connections
 
