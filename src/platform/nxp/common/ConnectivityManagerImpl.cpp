@@ -497,6 +497,14 @@ void ConnectivityManagerImpl::ProcessWlanEvent(enum wlan_event_reason wlanEvent)
 
     case WLAN_REASON_USER_DISCONNECT:
         ChipLogProgress(DeviceLayer, "Disconnected from WLAN network");
+        /* A disconnect while a join is in flight ends that join. Answer it before RevertConfiguration below can start the
+         * saved network's join, so that join keeps its own record.
+         */
+        if ((mWiFiStationState == kWiFiStationState_Connecting) || (mWiFiStationState == kWiFiStationState_Connecting_Failed))
+        {
+            NetworkCommissioning::NXPWiFiDriver::GetInstance().OnConnectWiFiNetwork(
+                NetworkCommissioning::Status::kOtherConnectionFailure, CharSpan(), wlanEvent);
+        }
         /*
          * If a disconnect was scheduled by the fail-safe timer while Wi-Fi was still in the connecting state,
          * a new call to RevertConfiguration must be made to remove the Wi-Fi credentials from the driver.
@@ -509,12 +517,6 @@ void ConnectivityManagerImpl::ProcessWlanEvent(enum wlan_event_reason wlanEvent)
         {
             TEMPORARY_RETURN_IGNORED NetworkCommissioning::NXPWiFiDriver::GetInstance().RevertConfiguration();
             mWifiIsProvisioned = false;
-        }
-        /* A disconnect while a join is in flight ends that join. */
-        if ((mWiFiStationState == kWiFiStationState_Connecting) || (mWiFiStationState == kWiFiStationState_Connecting_Failed))
-        {
-            NetworkCommissioning::NXPWiFiDriver::GetInstance().OnConnectWiFiNetwork(
-                NetworkCommissioning::Status::kOtherConnectionFailure, CharSpan(), wlanEvent);
         }
         sInstance._SetWiFiStationState(kWiFiStationState_NotConnected);
         sInstance.OnStationDisconnected();
