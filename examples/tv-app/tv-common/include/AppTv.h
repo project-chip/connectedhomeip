@@ -112,11 +112,7 @@ public:
     ContentControllerDelegate * GetContentControlDelegate() override { return &mContentControlDelegate; };
     KeypadInputDelegate * GetKeypadInputDelegate() override { return &mKeypadInputDelegate; };
     MediaPlaybackDelegate * GetMediaPlaybackDelegate() override { return &mMediaPlaybackDelegate; };
-    TargetNavigatorDelegate * GetTargetNavigatorDelegate() override
-    {
-        mTargetNavigatorDelegate.SetEndpointId(GetEndpointId());
-        return &mTargetNavigatorDelegate;
-    };
+    TargetNavigatorDelegate * GetTargetNavigatorDelegate() override { return &mTargetNavigatorDelegate; };
     bool MatchesPidVid(uint16_t productId, uint16_t vendorId)
     {
         return vendorId == mApplicationBasicDelegate.HandleGetVendorId() &&
@@ -126,6 +122,7 @@ public:
     void SetEndpointId(EndpointId id) override
     {
         ContentApp::SetEndpointId(id);
+        mTargetNavigatorDelegate.SetEndpointId(id);
         if (mOAuthAccountLoginDelegate != nullptr)
         {
             mOAuthAccountLoginDelegate->SetEndpointId(id);
