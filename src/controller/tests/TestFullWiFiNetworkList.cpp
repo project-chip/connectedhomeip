@@ -368,7 +368,8 @@ public:
         mLastError = err;
         if (report.Is<WiFiNetworksInfo>())
         {
-            mNetworks = report.Get<WiFiNetworksInfo>();
+            mNetworks         = report.Get<WiFiNetworksInfo>();
+            mReportedNetworks = true;
         }
         return CHIP_NO_ERROR;
     }
@@ -377,7 +378,8 @@ public:
     int mStepsFinished            = 0;
     CommissioningStage mLastStage = kError;
     CHIP_ERROR mLastError         = CHIP_NO_ERROR;
-    std::optional<WiFiNetworksInfo> mNetworks;
+    bool mReportedNetworks        = false;
+    WiFiNetworksInfo mNetworks;
 };
 
 class TestReadWiFiNetworks : public AppContext
@@ -440,14 +442,14 @@ TEST_F(TestReadWiFiNetworks, ReportsTheWiFiNetworkList)
     ASSERT_EQ(mDelegate.mStepsFinished, 1);
     EXPECT_EQ(mDelegate.mLastStage, kReadWiFiNetworks);
     EXPECT_EQ(mDelegate.mLastError, CHIP_NO_ERROR);
-    ASSERT_TRUE(mDelegate.mNetworks.has_value());
-    EXPECT_EQ(mDelegate.mNetworks->maxNetworks, 2);
-    ASSERT_EQ(mDelegate.mNetworks->networkCount, 2u);
-    ASSERT_EQ(mDelegate.mNetworks->storedCount, 2u);
-    EXPECT_TRUE(mDelegate.mNetworks->networks[0].NetworkID().data_equal(ByteSpan(kOldSsid)));
-    EXPECT_TRUE(mDelegate.mNetworks->networks[0].connected);
-    EXPECT_TRUE(mDelegate.mNetworks->networks[1].NetworkID().data_equal(ByteSpan(kOtherSsid)));
-    EXPECT_FALSE(mDelegate.mNetworks->networks[1].connected);
+    ASSERT_TRUE(mDelegate.mReportedNetworks);
+    EXPECT_EQ(mDelegate.mNetworks.maxNetworks, 2);
+    ASSERT_EQ(mDelegate.mNetworks.networkCount, 2u);
+    ASSERT_EQ(mDelegate.mNetworks.storedCount, 2u);
+    EXPECT_TRUE(mDelegate.mNetworks.networks[0].NetworkID().data_equal(ByteSpan(kOldSsid)));
+    EXPECT_TRUE(mDelegate.mNetworks.networks[0].connected);
+    EXPECT_TRUE(mDelegate.mNetworks.networks[1].NetworkID().data_equal(ByteSpan(kOtherSsid)));
+    EXPECT_FALSE(mDelegate.mNetworks.networks[1].connected);
 }
 
 TEST_F(TestReadWiFiNetworks, IgnoresOtherEndpoints)
@@ -459,10 +461,10 @@ TEST_F(TestReadWiFiNetworks, IgnoresOtherEndpoints)
     SetNetworks(kWiFiEndpoint, 1, wifiNetworks);
 
     FinishRead();
-    ASSERT_TRUE(mDelegate.mNetworks.has_value());
-    EXPECT_EQ(mDelegate.mNetworks->maxNetworks, 1);
-    ASSERT_EQ(mDelegate.mNetworks->storedCount, 1u);
-    EXPECT_TRUE(mDelegate.mNetworks->networks[0].NetworkID().data_equal(ByteSpan(kOldSsid)));
+    ASSERT_TRUE(mDelegate.mReportedNetworks);
+    EXPECT_EQ(mDelegate.mNetworks.maxNetworks, 1);
+    ASSERT_EQ(mDelegate.mNetworks.storedCount, 1u);
+    EXPECT_TRUE(mDelegate.mNetworks.networks[0].NetworkID().data_equal(ByteSpan(kOldSsid)));
 }
 
 TEST_F(TestReadWiFiNetworks, FailedReadFailsTheStage)
@@ -473,7 +475,7 @@ TEST_F(TestReadWiFiNetworks, FailedReadFailsTheStage)
     ASSERT_EQ(mDelegate.mStepsFinished, 1);
     EXPECT_EQ(mDelegate.mLastStage, kReadWiFiNetworks);
     EXPECT_EQ(mDelegate.mLastError, CHIP_ERROR_TIMEOUT);
-    EXPECT_FALSE(mDelegate.mNetworks.has_value());
+    EXPECT_FALSE(mDelegate.mReportedNetworks);
 }
 
 } // namespace
