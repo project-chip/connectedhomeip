@@ -17,7 +17,6 @@
  */
 
 #include "ThreadTimeSync.h"
-#include <ctime>
 #include <system/SystemClock.h>
 #include <zephyr/net/openthread.h>
 
@@ -133,14 +132,6 @@ void ThreadTimeSync::on_ntp_time_response_wrap(void * ctx, uint64_t time, otErro
         thread_time_sync->m_already_sync.store(true);
         thread_time_sync->m_in_progress.store(false);
         LOG_INF("[%s] SNTP time sync timestamp %llu", m_unit_name, time);
-
-        time_t ts = time;
-        struct tm info;
-        char tm_str[40];
-
-        localtime_r(&ts, &info);
-        strftime(tm_str, sizeof(tm_str), "%A %d %B %Y %H:%M:%S", &info);
-        LOG_INF("[%s] SNTP sync at %s", m_unit_name, tm_str);
     }
     else
     {
