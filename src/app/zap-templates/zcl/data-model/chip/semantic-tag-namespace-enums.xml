@@ -16,7 +16,7 @@ limitations under the License.
 -->
 <configurator>
 
-  <enum name="SemanticTagNamespaceId" type="enum8">
+  <enum name="SemanticTagNamespaceID" type="enum8">
     <item value="0x02" name="CompassDirection"/>
     <item value="0x03" name="CompassLocation"/>
     <item value="0x04" name="Direction"/>
@@ -26,7 +26,7 @@ limitations under the License.
     <item value="0x08" name="Position"/>
     <item value="0x0A" name="ElectricalMeasurement"/>
     <item value="0x0B" name="CommodityTariffChronology"/>
-    <item value="0x0D" name="CommodityTariffDirection"/>
+    <item value="0x0D" name="CommodityTariffCommodity"/>
     <item value="0x0E" name="Laundry"/>
     <item value="0x0F" name="PowerSource"/>
     <item value="0x10" name="CommonArea"/>
